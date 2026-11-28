@@ -173,7 +173,8 @@ in
   # The skill catalog. Agent-agnostic because SKILL.md is a shared format.
   inherit skills;
 
-  # The `ctx` and `state` commands, the ones the base profile's runtime puts on PATH.
+  # The `ctx` and `state` commands, the ones the base profile's runtime puts on
+  # PATH. The home profile installs `state` too, for any shell.
   inherit ctx state;
 
   # The kernel's Haskell package, whose build runs its test suite: the haskell

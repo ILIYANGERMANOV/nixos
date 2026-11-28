@@ -3,6 +3,7 @@
     ./nvim.nix
     ./terminal.nix
     ./herdr.nix
+    ./agents.nix
     ./claude-code.nix
     ./bitwarden.nix
     ./git.nix
