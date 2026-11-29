@@ -109,6 +109,7 @@ owedBy (SomeMeter s) = \case
         ByOpening -> Just Opens
         ByClosing -> Just Closes
         ByExit -> Nothing
+        ByExitAs -> Nothing
         ByContinuing -> Nothing
         ByTaking -> Nothing
 

@@ -129,16 +129,20 @@ class
     decoders :: [Decoder k]
 
 {- | How a step ends: by its exit, by continuing, or, when
-its out is a sum, by continuing into the summand labelled @l@, @'Took' l@.
+its out is a sum, by continuing into the summand labelled @l@, @'Took' l@;
+when its exit is a sum, by exiting as the summand labelled @l@, @'ExitedAs' l@.
 A forked step ('State.Category.Flow.Fork') ends by none: it opens a child,
 which closes by its hand-back. A kind only: no
 value of a 'Symbol' exists.
 -}
-data Leg = Exited | Continued | Took Symbol | Opened | Closed
+data Leg = Exited | ExitedAs Symbol | Continued | Took Symbol | Opened | Closed
 
 -- | The proof a leg fits a signature: matching it recovers the signature's shape.
 data LegOf (sig :: Sig3) (l :: Leg) where
-    ByExit :: LegOf '(i, 'Just x, o) 'Exited
+    ByExit :: (NotSum x) => LegOf '(i, 'Just x, o) 'Exited
+    ByExitAs ::
+        (KnownSymbol l, HasLabel l ss ~ 'True) =>
+        LegOf '(i, 'Just ('Sum ss), o) ('ExitedAs l)
     ByContinuing :: (NotSum o) => LegOf '(i, e, o) 'Continued
     ByTaking ::
         (KnownSymbol l, HasLabel l ss ~ 'True) => LegOf '(i, e, 'Sum ss) ('Took l)
@@ -147,7 +151,8 @@ data LegOf (sig :: Sig3) (l :: Leg) where
 
 deriving stock instance Show (LegOf sig l)
 
-{- | The legs a signature has: an exit only with an exit type, a plain continue only into one type and 'Took' only
+{- | The legs a signature has: a plain exit only by one exit type, 'ExitedAs'
+only by a sum exit with that label, a plain continue only into one type and 'Took' only
 into a sum with that label. A refusal names the signature, the sum or the
 label, where GHC would print a missing instance; 'Took' into one type is
 the missing instance itself, which names the signature too.
@@ -155,8 +160,14 @@ the missing instance itself, which names the signature too.
 class Fits (sig :: Sig3) (l :: Leg) where
     legOf :: LegOf sig l
 
-instance Fits '(i, 'Just x, o) 'Exited where
+instance (NotSum x) => Fits '(i, 'Just x, o) 'Exited where
     legOf = ByExit
+
+instance
+    (KnownSymbol l, HasLabel l ss ~ 'True) =>
+    Fits '(i, 'Just ('Sum ss), o) ('ExitedAs l)
+    where
+    legOf = ByExitAs
 
 instance
     ( Unsatisfiable
@@ -205,9 +216,13 @@ sameOutcome (SomeOutcome (_ :: Sing s) leg o) (SomeOutcome (_ :: Sing t) leg' o'
     Just HRefl -> case (leg, leg') of
         (ByExit, ByExit) -> o == o'
         (ByExit, _) -> False
+        (ByExitAs, ByExitAs) -> case sameLabel leg leg' of
+            Just Refl -> o == o'
+            Nothing -> False
+        (ByExitAs, _) -> False
         (ByContinuing, ByContinuing) -> o == o'
         (ByContinuing, _) -> False
-        (ByTaking, ByTaking) -> case sameTaken leg leg' of
+        (ByTaking, ByTaking) -> case sameLabel leg leg' of
             Just Refl -> o == o'
             Nothing -> False
         (ByTaking, _) -> False
@@ -216,11 +231,13 @@ sameOutcome (SomeOutcome (_ :: Sing s) leg o) (SomeOutcome (_ :: Sing t) leg' o'
         (ByClosing, ByClosing) -> o == o'
         (ByClosing, _) -> False
 
--- | Whether two legs into a sum take one summand.
-sameTaken ::
-    forall sig l m.
-    LegOf sig ('Took l) -> LegOf sig ('Took m) -> Maybe ('Took l :~: 'Took m)
-sameTaken ByTaking ByTaking = (\Refl -> Refl) <$> sameSymbol (Proxy @l) (Proxy @m)
+-- | Whether two labelled legs of one kind, into a sum or out by one, name one summand.
+sameLabel ::
+    forall sig f l m.
+    LegOf sig (f l) -> LegOf sig (f m) -> Maybe (f l :~: f m)
+sameLabel = \cases
+    ByTaking ByTaking -> (\Refl -> Refl) <$> sameSymbol (Proxy @l) (Proxy @m)
+    ByExitAs ByExitAs -> (\Refl -> Refl) <$> sameSymbol (Proxy @l) (Proxy @m)
 
 -- | The packing 'pack' does per outcome, where the leg must fit the step.
 packed ::
@@ -240,14 +257,17 @@ payload (SomeOutcome _ _ o) = encodeOutcome o
 legEvent :: (StepSet k) => Sing (s :: k) -> LegOf (Sig s) l -> EventName
 legEvent s = \case
     ByExit -> exitEvent s
+    leg@ByExitAs -> EventName (stepName s) (OutcomeName (legLabel leg))
     ByContinuing -> continueEvent s
-    leg@ByTaking -> EventName (stepName s) (OutcomeName (takenLabel leg))
+    leg@ByTaking -> EventName (stepName s) (OutcomeName (legLabel leg))
     ByOpening -> EventName (stepName s) spawnedOutcome
     ByClosing -> EventName (stepName s) handedBackOutcome
 
--- | The label of the summand a leg takes: its outcome's name.
-takenLabel :: forall sig l. LegOf sig ('Took l) -> Text
-takenLabel ByTaking = Text.pack (symbolVal (Proxy @l))
+-- | The label of the summand a leg takes or exits as: its outcome's name.
+legLabel :: forall sig f l. LegOf sig (f l) -> Text
+legLabel = \case
+    ByTaking -> Text.pack (symbolVal (Proxy @l))
+    ByExitAs -> Text.pack (symbolVal (Proxy @l))
 
 {- | The reader of one outcome. Its key is derived from the type it reads, so
 a reader cannot sit under another outcome's name.
@@ -307,13 +327,23 @@ newtype OutcomeName = OutcomeName Text
 
 {- | A step's outcome names, indexed by its exit and its out. A step that
 branches continues into any summand, each one type, and has no exit:
-no step needs both yet.
+no step needs both yet. A step whose exit is a sum exits as any summand,
+and continues into one type.
 -}
 data Outcomes (e :: Maybe Ty) (o :: Ty) where
     Continues :: (NotSum o) => OutcomeName -> Outcomes 'Nothing o
     -- | The exit outcome, then the continuing one.
     ExitsOr ::
-        (KnownTy x, NotSum o) => OutcomeName -> OutcomeName -> Outcomes ('Just x) o
+        (KnownTy x, NotSum x, Typeable x, NotSum o) =>
+        OutcomeName ->
+        OutcomeName ->
+        Outcomes ('Just x) o
+    {- | One exit outcome per summand of the exit, named by its label, in the
+    sum's order, then the continuing one.
+    -}
+    ExitsOneOf ::
+        (Summands ss, Typeable ss, NotSum o) =>
+        OutcomeName -> Outcomes ('Just ('Sum ss)) o
     -- | One outcome per summand, named by its label, in the sum's order.
     Branches :: (Summands ss) => Outcomes 'Nothing ('Sum ss)
     {- | A step that spawns a child, which hands back: drawn only by a
@@ -326,12 +356,17 @@ outcomeNames :: Outcomes e o -> [OutcomeName]
 outcomeNames = \case
     Continues continue -> [continue]
     ExitsOr exit continue -> [exit, continue]
+    exits@(ExitsOneOf continue) -> exitNames exits <> [continue]
     branches@Branches -> branchNames branches
     OpensChildren -> [spawnedOutcome, handedBackOutcome]
 
 -- | A branching step's outcome names: its summands' labels, in the sum's order.
 branchNames :: forall ss. Outcomes 'Nothing ('Sum ss) -> [OutcomeName]
 branchNames Branches = [OutcomeName label | (label, _) <- labelledTys @ss]
+
+-- | A sum-exiting step's exit outcome names: its exit's labels, in the sum's order.
+exitNames :: forall ss o. Outcomes ('Just ('Sum ss)) o -> [OutcomeName]
+exitNames (ExitsOneOf _) = [OutcomeName label | (label, _) <- labelledTys @ss]
 
 -- | An event of a run, @<step>.<outcome>@ on the wire, such as @review.rows@.
 data EventName = EventName {step :: StateName, outcome :: OutcomeName}
@@ -346,11 +381,15 @@ continueEvent ::
 continueEvent s = EventName (stepName s) $ case outcomes s of
     Continues continue -> continue
     ExitsOr _ continue -> continue
+    ExitsOneOf continue -> continue
     -- Unreached: a forked step declares no continuing outcome, and the step table's catalog check refuses a reader of one.
     OpensChildren -> error (show (stepName s) <> " is forked: it has no continuing outcome")
 
--- | The event a step's exit outcome appends: only a step with an exit has one.
-exitEvent :: (StepSet k, ExitOf (Sig s) ~ 'Just x) => Sing (s :: k) -> EventName
+{- | The event a step's exit outcome appends: only a step with an exit of
+one type has one; a sum exit's are its labels ('ExitedAs').
+-}
+exitEvent ::
+    (StepSet k, ExitOf (Sig s) ~ 'Just x, NotSum x) => Sing (s :: k) -> EventName
 exitEvent s = case outcomes s of
     ExitsOr exit _ -> EventName (stepName s) exit
 

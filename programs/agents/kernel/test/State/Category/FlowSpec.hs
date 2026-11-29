@@ -139,6 +139,18 @@ spec = describe "State.Category.Flow" $ do
                     )
                 )
 
+        {- A sum exit comes only from a step's labelled exits: an 'Exit' of
+        a sum would not say which summand it leaves as.
+        -}
+        it "an exit of a sum" $
+            rejectedShown
+                "A sum State.Category.Ty.Sum"
+                ( graph
+                    ( Catch (Do Triage :> Exit)
+                        :> Case (#small :-> Do Describe :& #big :-> Do Implement :> Do Describe :& End)
+                    )
+                )
+
     {- 'Unhandled' names the effects left, in 'Eff''s order. 'Eff' is not
     imported, so GHC prints its constructors qualified.
     -}

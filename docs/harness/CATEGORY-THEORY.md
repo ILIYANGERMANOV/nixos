@@ -112,8 +112,8 @@ Extra structure, one constructor each:
 | Constructor | Structure | Plain words |
 |---|---|---|
 | `Case` | copairing out of a labelled sum (CWM III.3). Beta and fusion are tested. Eta cannot be written: the core has no injections | each summand runs the branch of its label |
-| `Exit`, `Catch` | raise into the exit; `Catch` post-composes the codiagonal `[id, id] : b + b -> b` | leave early; go on from the exit as if it were the out |
-| `Loop` | Elgot-shaped: a body `a -> a + b` (out `a` goes round, exit `b` leaves) gives `a -> b`, like Elgot's `f†`. Fixpoint law tested: `Loop n f = Catch (f :> Loop n f)` | run the body until it exits |
+| `Exit`, `Catch` | raise into the exit; `Catch` post-composes the codiagonal `[id, id] : b + b -> b`. `Exit` raises one type; a sum `b` is raised only by a step's labelled exits, and `Catch` passes each summand on as the out's summand of its label | leave early; go on from the exit as if it were the out |
+| `Loop` | Elgot-shaped: a body `a -> a + b` (out `a` goes round, exit `b` leaves) gives `a -> b`, like Elgot's `f†`. `b` may be a sum, routed by label to a `Case` after the loop. Fixpoint law tested: `Loop n f = Catch (f :> Loop n f)`, with a sum exit too | run the body until it exits, one of several ways |
 | `Each` | map over a list, `a -> b` to `List a -> List b` | the body once per item, in order |
 | `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]) | start child runs, then wait for all, results in fork order |
 | `Capped` | a meter: a limit per Fuel level, then `AtCap = Refuse \| Stop \| Extend` ([Meter.hs][meter]) | at most this many spends, then refuse, stop or ask the user |
@@ -360,15 +360,16 @@ otherwise. Names are the current test names.
 
 | Law | Plain meaning | Test |
 |---|---|---|
-| Typed gluing | a wrong wiring, an uncaught exit or an unhandled effect does not compile | `Category/FlowSpec.hs`: should-not-typecheck cases, such as "a block whose out is not the next block's in", "a whole flow with an uncaught exit", "a pick no handler takes" |
+| Typed gluing | a wrong wiring, an uncaught exit, an `Exit` of a sum or an unhandled effect does not compile | `Category/FlowSpec.hs`: should-not-typecheck cases, such as "a block whose out is not the next block's in", "a whole flow with an uncaught exit", "an exit of a sum", "a pick no handler takes" |
 | Identity | `Id :> f = f = f :> Id` | `Category/LawsSpec.hs` `identity_is_a_unit_of_series` |
 | Into | `f :> Into` walks as `f` | `LawsSpec` `into_walks_as_identity` |
 | Associativity | `(f :> g) :> h = f :> (g :> h)` | `LawsSpec` `series_is_associative` |
 | Case beta | a step's edge `l` into a sum walks as branch `l` | `LawsSpec` `case_beta_each_summand_walks_as_its_branch` |
 | Case fusion | `Case bs :> h = Case (each b :> h)` | `LawsSpec` `case_fusion_series_distributes_into_each_branch` |
+| Sum exit beta | a loop's exit edge `l`, of a sum exit, walks as branch `l` of the `Case` after it | `LawsSpec` `a_sum_exit_s_each_label_walks_as_its_case_branch` |
 | Case order | the order of a choice's branches changes no walk | `LawsSpec` `the_order_of_a_choice_s_branches_changes_nothing_a_run_walks` |
 | Catch | `Catch Exit = Id`; `Catch (f :> g) = f :> Catch g` for `f` with no exit; `Catch` goes into a case | `LawsSpec` `catching_exit_is_identity`, `catch_moves_past_a_side_with_no_exit`, `catch_distributes_over_a_case` |
-| Elgot fixpoint | a loop walks as its body unrolled once, up to bisimulation | `LawsSpec` `a_loop_walks_as_its_body_unrolled_once`, `a_choice_loop_walks_as_its_choice_unrolled_once` |
+| Elgot fixpoint | a loop walks as its body unrolled once, up to bisimulation, a sum exit too | `LawsSpec` `a_loop_walks_as_its_body_unrolled_once`, `a_sum_exiting_loop_walks_as_its_body_unrolled_once`, `a_choice_loop_walks_as_its_choice_unrolled_once` |
 | choiceLoop order | the order of the actions changes no walk | `LawsSpec` `the_order_of_the_actions_changes_nothing_a_run_walks` |
 | Parallel | `parallel g Id`, `parallel g f` and `parallel g (f :> h)` draw one parent graph; the merge gets results in fork order | `LawsSpec` `par_identity_and_composition_draw_one_parent_graph`; `Protocol/AdviceSpec.hs` `parallel_identity_gives_the_merge_the_prs_in_fork_order_whatever_order_the_engineers_hand_back_in` |
 | Handle | `Handle h f` draws as `f` | `LawsSpec` `a_handler_draws_as_the_flow_it_handles` |

@@ -74,6 +74,7 @@ choiceLoop ::
     , PickLabels ('("enough", a) ': ss) ('("enough", a) ': ss)
     , Typeable a
     , Typeable ss
+    , Typeable b
     ) =>
     Name ->
     Flow f a 'Nothing b ->

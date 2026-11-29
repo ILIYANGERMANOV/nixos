@@ -154,6 +154,21 @@ spec = describe "laws" $ do
                 )
                 === Right []
 
+        it "a_sum_exit_s_each_label_walks_as_its_case_branch" . hedgehog $ do
+            (AnyFlow f, AnyFlow g) <- forAll genSorted
+            let walked label = case graph (sorted sorts f g) of
+                    Right whole
+                        | Just (Edge {to = At entry}) <-
+                            Map.lookup
+                                (whole.inPort, EventName (StateName "sort") (OutcomeName label))
+                                whole.edges ->
+                            Right whole {inPort = entry}
+                    other -> other
+            ( bisimilar <$> walked "small" <*> graph f
+                , bisimilar <$> walked "big" <*> graph (Do Implement :> g)
+                )
+                === (Right [], Right [])
+
         it "the_order_of_a_choice_s_branches_changes_nothing_a_run_walks" . hedgehog $ do
             (AnyFlow f, AnyFlow g) <- forAll genCase
             ( bisimilar
@@ -192,6 +207,22 @@ spec = describe "laws" $ do
                     (Gen.filter (\(AnyFlow body) -> isRight (graph (Loop "review" body))) genBody)
             let loop = Loop "review" body
             (bisimilar <$> graph loop <*> graph (Catch (Scope copy body :> loop)))
+                === Right []
+
+        it "a_sum_exiting_loop_walks_as_its_body_unrolled_once" . hedgehog $ do
+            (AnyFlow f, AnyFlow g) <- forAll genSorted
+            AnyFlow before <-
+                forAll
+                    ( Gen.filter
+                        (\(AnyFlow before) -> isRight (graph (sorted (before :> sorts) f g)))
+                        (genEndo diffKit)
+                    )
+            let body = before :> sorts
+                branches = Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+            ( bisimilar
+                    <$> graph (sorted body f g)
+                    <*> graph (Catch (Scope copy body :> Loop "sort" body) :> branches)
+                )
                 === Right []
 
         it "a_choice_loop_walks_as_its_choice_unrolled_once" . hedgehog $ do
@@ -323,6 +354,25 @@ triaged ::
     Flow (DoS Triage :>> CaseS '[f, DoS Implement :>> g]) 'Diff 'Nothing 'PR
 triaged f g = Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End)
 
+{- | A loop of the body, which exits as a sum, then a case of its two
+summands: the shape of a sum exit, as 'triaged' is of a sum out.
+-}
+sorted ::
+    Flow s 'Diff ('Just ('Sum '[ '("small", 'Diff), '("big", 'Plan)])) 'Diff ->
+    Flow f 'Diff 'Nothing 'PR ->
+    Flow g 'Diff 'Nothing 'PR ->
+    Flow (LoopS s :>> CaseS '[f, DoS Implement :>> g]) 'Diff 'Nothing 'PR
+sorted body f g = Loop "sort" body :> Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+
+-- | A capped sort: what bounds a loop that exits as a sum.
+sorts ::
+    Flow
+        (CappedS (DoS Sort))
+        'Diff
+        ('Just ('Sum '[ '("small", 'Diff), '("big", 'Plan)]))
+        'Diff
+sorts = upTo 3 Stop (Step Sort)
+
 -- | The group 'parallel' forks its children into, in the laws.
 engineers :: Group 'Diff
 engineers = Group "engineers" (AgentRole "engineer")
@@ -345,6 +395,13 @@ genCase =
             isRight (graph (triaged f g))
                 && isRight (graph (choice "route" (#small :-> f :& #big :-> g :& End)))
         )
+        ((,) <$> genBranching <*> genBranching)
+
+-- | Two branches whose case after a loop of sorts builds, as 'genCase' after a triage.
+genSorted :: Gen (AnyFlow 'Diff 'Nothing 'PR, AnyFlow 'Diff 'Nothing 'PR)
+genSorted =
+    Gen.filter
+        (\(AnyFlow f, AnyFlow g) -> isRight (graph (sorted sorts f g)))
         ((,) <$> genBranching <*> genBranching)
 
 {- | The scope a law's copied subterm sits under: one loop name drawn twice
