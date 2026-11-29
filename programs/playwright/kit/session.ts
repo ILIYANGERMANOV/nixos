@@ -191,7 +191,7 @@ async function serve(
     process.exit(1);
   });
   process.send?.({ endpoint });
-  process.disconnect();
+  process.disconnect?.();
 }
 
 // The controls a probe calls from its page through the binding. The arguments
