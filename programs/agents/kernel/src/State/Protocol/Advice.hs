@@ -758,7 +758,11 @@ which one the lead meant is a guess, so the hook records none.
 -}
 pickInto :: OpenGraph -> Node -> Place -> Maybe EventName
 pickInto g at forking =
-    case [into | ((from, into), edge) <- Map.toList g.edges, At from == at, edge.to == At forking] of
+    case [ into
+         | ((from, into), edge) <- Map.toList g.edges
+         , At from == at
+         , edge.to == At forking
+         ] of
         [into] -> Just into
         _ -> Nothing
 
@@ -1379,16 +1383,21 @@ atLine steps g state = case state.at of
                         <> "; then state next"
             Nothing ->
                 "children at work - each runs on its own; do what each unindented line says, then state next"
-    -- A hook can miss its line: the advice names the command that records it by hand.
+    {- A hook can miss its line: the advice names the command that records it
+    by hand. A background worker's hand-back line lands in its own transcript,
+    not the lead's, so only advice still naming its spawn shows it missed.
+    -}
     hooked role = \case
         Just spawned ->
-            "its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after one, run state record "
+            "its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record "
                 <> eventText spawned
-                <> ", or pipe the hand-back into state handback "
-                <> roleText role
+                <> "; "
+                <> missedHandback role
         Nothing ->
-            "its hand-back is recorded by the hook, best effort: with no recorded line after it, pipe it into state handback "
-                <> roleText role
+            "its hand-back is recorded by the hook, best effort: " <> missedHandback role
+    missedHandback role =
+        "once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback "
+            <> roleText role
     spawnedAt place =
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]

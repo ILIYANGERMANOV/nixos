@@ -226,7 +226,7 @@ hookLines steps g = case hooked of
     [] -> []
     _ ->
         hooked
-            <> [ "best effort: with no recorded line after a spawn or hand-back, run state record <step>.spawned or state handback <role>"
+            <> [ "best effort: with no recorded line after a spawn, run state record <step>.spawned; once a worker handed back, if state next still advises its SPAWN, pipe the hand-back into state handback <role>"
                ]
   where
     hooked =

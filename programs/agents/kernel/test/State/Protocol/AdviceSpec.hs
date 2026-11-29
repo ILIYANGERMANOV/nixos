@@ -343,7 +343,7 @@ spec = describe "State.Protocol.Advice" $ do
                 explained
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
-                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after one, run state record gather/research.spawned, or pipe the hand-back into state handback researcher; then state next"
+                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next"
                                , "outcomes:"
                                , "  gather/research.spawned - back to gather, the gather loop's next round"
                                ]
@@ -417,7 +417,7 @@ spec = describe "State.Protocol.Advice" $ do
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
         explainedAt (runAt (knobs Balanced <> take 16 happyPath))
-            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: with no recorded line after it, pipe it into state handback review-lead; then state next"
+            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback review-lead; then state next"
                        , "outcomes:"
                        , "  review.clean - on to describe"
                        , "  review.rows - on to pick"
@@ -456,8 +456,9 @@ spec = describe "State.Protocol.Advice" $ do
                                ]
                            ]
 
-        it "offers pick.final beside the re-review once Stuck was answered at fix in this round" $
-            filter
+        it
+            "offers pick.final beside the re-review once Stuck was answered at fix in this round"
+            $ filter
                 ("pick.final" `Text.isInfixOf`)
                 ( explainedAt
                     ( atPick
