@@ -218,8 +218,19 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
             (Edits (Just "/w/a.hs"))
             `shouldSatisfy` maybe
                 False
-                ( "fix: state init --notes /tmp/n resumes run 0a1b2c3d and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                ( "fix: cd /w && state init --notes /tmp/n resumes run 0a1b2c3d and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                     `Text.isSuffixOf`
+                )
+
+    it "quotes a notes path the shell would split in the init that resumes it" $
+        gate
+            engineer
+            (Just (Binding (runId "0a1b2c3d") "/tmp/n's" "/w"))
+            (Edits (Just "/w/a.hs"))
+            `shouldSatisfy` maybe
+                False
+                ( "fix: cd /w && state init --notes '/tmp/n'\\''s' resumes run 0a1b2c3d"
+                    `Text.isInfixOf`
                 )
 
     it "points a spawned lead at its prompt's init even where a run lives" $

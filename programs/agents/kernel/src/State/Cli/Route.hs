@@ -47,6 +47,7 @@ import State.Cli.Command (
     failureText,
     initFix,
     parseCommand,
+    pathWord,
     resumeInit,
     tenXInitFix,
  )
@@ -55,7 +56,6 @@ import State.Protocol.Hook (Gate (..), LeadSkill (..))
 import State.Protocol.Record (Recording (NeedDone))
 import State.Role (FlowName (..), leads)
 import State.Run.Event (AgentRole, RunId, runIdText)
-import State.Step.Artifact (shellPath)
 import State.Table (Steps)
 import System.FilePath (splitDirectories, (</>))
 
@@ -265,8 +265,8 @@ sandbox.
 
 A skill lead in a worktree whose live run binds no session, as a session
 taking a run over, is told the init that resumes that run and binds it
-first, then its skill's init for a new run. A spawned lead's prompt names its
-init, which resumes its run too.
+first, in its worktree as Resume prints it, then its skill's init for a new
+run. A spawned lead's prompt names its init, which resumes its run too.
 -}
 gate :: Lead -> Maybe Binding -> Gate -> Maybe Text
 gate lead resumable call = case lead of
@@ -278,7 +278,7 @@ gate lead resumable call = case lead of
     resumeOr fresh = case resumable of
         Nothing -> fresh
         Just run ->
-            resumeInit run.notes
+            cdThen run.toplevel (resumeInit run.notes)
                 <> " resumes run "
                 <> runIdText run.run
                 <> " and binds this session; a new run: "
@@ -385,13 +385,7 @@ recorded = \case
 
 -- | A shell line that runs this command in this directory.
 cdThen :: FilePath -> Text -> Text
-cdThen dir command = "cd " <> shellWord dir <> " && " <> command
-
--- | A path as a shell line reads it back: bare when it can be, else single-quoted.
-shellWord :: FilePath -> Text
-shellWord path = case shellPath path of
-    Just _ -> Text.pack path
-    Nothing -> "'" <> Text.replace "'" "'\\''" (Text.pack path) <> "'"
+cdThen dir command = "cd " <> pathWord dir <> " && " <> command
 
 -- | A simple command: its text as written, and its words, quotes read and redirections dropped.
 data Segment = Segment {written :: Text, tokens :: [Text]}

@@ -24,6 +24,7 @@ module State.Cli.Command (
     optparseText,
     failureText,
     initFix,
+    pathWord,
     resumeInit,
     tenXInitFix,
     architectInitFix,
@@ -364,7 +365,13 @@ notes, and binds the session that runs it: init is idempotent, and only its
 output binds (the @bind@ hook).
 -}
 resumeInit :: FilePath -> Text
-resumeInit notes = "state init --notes " <> Text.pack notes
+resumeInit notes = "state init --notes " <> pathWord notes
+
+-- | A path as a shell line reads it back: bare when it can be, else single-quoted.
+pathWord :: FilePath -> Text
+pathWord path = case shellPath path of
+    Just _ -> Text.pack path
+    Nothing -> "'" <> Text.replace "'" "'\\''" (Text.pack path) <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text

@@ -2982,6 +2982,7 @@ spec = describe "the state binary" $ do
                     "deny a typed /engineer's edit in a worktree whose live run binds no session, naming the init that resumes it"
                     $ \repo -> do
                         run <- startedRun bin repo
+                        top <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "--show-toplevel"]
                         _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
 
                         said <- succeeded =<< hook hookBin repo "route" (edited repo Null)
@@ -2989,7 +2990,9 @@ spec = describe "the state binary" $ do
                         replyField "reason" said
                             `shouldSatisfy` maybe
                                 False
-                                ( ( "fix: state init --notes "
+                                ( ( "fix: cd "
+                                        <> top
+                                        <> " && state init --notes "
                                         <> Text.pack repo.notes
                                         <> " resumes run "
                                         <> run
