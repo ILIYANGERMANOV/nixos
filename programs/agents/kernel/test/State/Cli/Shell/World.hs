@@ -56,6 +56,7 @@ module State.Cli.Shell.World (
     spawnedAs,
     spawnedBy,
     toolRan,
+    warnLimit,
     agentStarted,
     stateCall,
     editCall,
@@ -174,7 +175,12 @@ newWorld = do
     steps <- BS.readFile =<< getEnv "STATE_STEPS"
     newIORef
         World
-            { env = Map.fromList [("STATE_STEPS", stepsPath), ("HOME", "/home")]
+            { env =
+                Map.fromList
+                    [ ("STATE_STEPS", stepsPath)
+                    , ("HOME", "/home")
+                    , ("STATE_CONTEXT_WARN", show warnLimit)
+                    ]
             , executables = Set.empty
             , disk =
                 Disk
@@ -608,8 +614,16 @@ spawnedBy spawnerRole spawner role =
         ]
 
 -- | The agent (@Null@: the lead) read a file: any tool's call, done.
-toolRan :: Value -> LBS.ByteString
-toolRan agent =
+
+{- | The main session's context warning in tokens the world's @state-hook@
+is installed with, as the build sets it from @hooks/context.json@.
+-}
+warnLimit :: Int
+warnLimit = 300_000
+
+-- | A read the agent ran, its context this many tokens.
+toolRan :: Value -> Int -> LBS.ByteString
+toolRan agent tokens =
     hookEvent
         agent
         [ "event" .= String "afterTool"
@@ -617,7 +631,7 @@ toolRan agent =
         , "call" .= Null
         , "input" .= object ["file_path" .= String "/work/a.hs"]
         , "output" .= String "module A where"
-        , "context" .= Null
+        , "context" .= object ["tokens" .= tokens, "previous" .= Null]
         ]
 
 {- | The tool call that spawns this agent: its spawn and its result share it.

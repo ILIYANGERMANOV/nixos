@@ -21,7 +21,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
         it "prints idle before the warning, then one nudge, then the clear" $ \world -> do
             _ <- startedRun world
             before' <- state world ["relay"]
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
             nudged <- state world ["relay"]
             cleared <- state world ["relay"]
 
@@ -33,7 +33,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
 
         it "records the nudge it prints, once" $ \world -> do
             _ <- startedRun world
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
             replicateM_ 3 (state world ["relay"])
 
             types <- loggedEvents world
@@ -41,7 +41,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
 
         it "clears with no nudge once the agent handed over past the warning" $ \world -> do
             _ <- startedRun world
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
             _ <- succeeded =<< state world handover
 
             relayLine world `shouldReturnSatisfy` ("clear Resume run " `Text.isPrefixOf`)
@@ -49,14 +49,14 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
         it "stays idle while a spawned agent is at work" $ \world -> do
             _ <- startedRun world
             _ <- hook world "spawn" (spawned "researcher")
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
 
             relayLine world `shouldReturnSatisfy` (== "idle")
 
         it "stays idle while a question waits for its answer, but not once it is parked" $ \world -> do
             _ <- startedRun world
             qid <- askedQId world ["--kind", "Design", "which", "store?"]
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
             asking <- relayLine world
             _ <-
                 succeeded =<< state world ["answer", qid, "--park", "the", "user", "is", "away"]
@@ -66,7 +66,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
 
         it "is idle again in the generation a session start begins" $ \world -> do
             _ <- startedRun world
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
             _ <- hook world "resume" sessionStart
 
             relayLine world `shouldReturnSatisfy` (== "idle")
@@ -77,7 +77,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
                 world
                 (bindings <> "/main")
                 ("run " <> run <> " " <> Text.pack notes <> " /work\n")
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
 
             said <- succeeded =<< state world ["relay", "--session", "s1"]
 
@@ -86,9 +86,9 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
     describe "the warn hook" $ do
         it "records the main session's warning once a generation" $ \world -> do
             _ <- startedRun world
-            said <- traverse (hook world "warn") [toolRan Null, toolRan Null]
+            said <- traverse (hook world "warn") [pastWarning, pastWarning]
             _ <- hook world "resume" sessionStart
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
 
             types <- loggedEvents world
             (map (.out) said, count "context_warned" types) `shouldBe` ([[], []], 2)
@@ -99,10 +99,31 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
                 hook
                     world
                     "warn"
-                    (toolRan (object ["id" .= String "a1", "role" .= String "engineer"]))
+                    ( toolRan
+                        (object ["id" .= String "a1", "role" .= String "engineer"])
+                        warnLimit
+                    )
 
             types <- loggedEvents world
             count "context_warned" types `shouldBe` 0
+
+        it "records nothing below the warning" $ \world -> do
+            _ <- startedRun world
+            said <- hook world "warn" (toolRan Null (warnLimit - 1))
+
+            types <- loggedEvents world
+            (said.out, count "context_warned" types) `shouldBe` ([], 0)
+
+        it "tells, recording nothing, when it is installed with no warning" $ \world -> do
+            _ <- startedRun world
+            modifyIORef' world (\w -> w {env = Map.delete "STATE_CONTEXT_WARN" w.env})
+            said <- hook world "warn" pastWarning
+
+            types <- loggedEvents world
+            ( any ("STATE_CONTEXT_WARN is not set" `Text.isInfixOf`) said.out
+                , count "context_warned" types
+                )
+                `shouldBe` (True, 0)
 
     describe "route" $ do
         it "denies the main session's spawn in a warned generation, naming the handover" $ \world -> do
@@ -112,7 +133,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
                 (bindings <> "/main")
                 ("run " <> run <> " " <> Text.pack notes <> " /work\n")
             allowed <- hook world "route" (spawned "researcher")
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
             denied <- hook world "route" (spawned "researcher")
 
             (allowed.out, denied.out)
@@ -126,7 +147,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
             let binding = "run " <> run <> " " <> Text.pack notes <> " /work\n"
             putFile world (bindings <> "/main") binding
             putFile world (bindings <> "/a1") binding
-            _ <- hook world "warn" (toolRan Null)
+            _ <- hook world "warn" pastWarning
 
             said <- hook world "route" (spawnedBy "engineer" "a1" "researcher")
 
@@ -161,6 +182,7 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
 
             filter ("drive:" `Text.isPrefixOf`) said `shouldBe` []
   where
+    pastWarning = toolRan Null warnLimit
     count name = length . filter (== name)
     handover =
         [ "handover"

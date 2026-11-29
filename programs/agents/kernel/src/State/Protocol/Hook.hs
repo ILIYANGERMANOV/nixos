@@ -14,7 +14,7 @@ route     beforeTool shell      denies a @state@ command aimed at another run th
 begin     agentStart            context: how a spawned lead begins, or a worker's brief
           promptExpansion       context: how a typed lead skill begins; marks the agent a lead
           beforeTool skill      context: how a called lead skill begins; marks the agent a lead
-warn      afterTool             records context_warned for the main session, once a generation
+warn      afterTool             records context_warned for the main session past its warning, once a generation
 stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too
           afterTool stopAgent   records the stopped agent's span and child run ended so
 @
@@ -38,6 +38,8 @@ module State.Protocol.Hook (
     Call (..),
     callOf,
     ToolCallId (..),
+    ContextTokens (..),
+    pastWarning,
     Spawn (..),
     Agent (..),
     Tool (..),
@@ -201,8 +203,10 @@ data HookEvent
     = SessionStart Call Opened
     | -- | The tool's call, its input, and the tokens of a hand-back ('unreported' for any other tool).
       BeforeTool Call Tool (Maybe ToolCallId) Object Usage
-    | -- | The tool's call, its input, and its output as the client gave it.
-      AfterTool Call Tool (Maybe ToolCallId) Object Value
+    | {- | The tool's call, its input, its output as the client gave it, and
+      the context the newest model call sent, when the client knows it.
+      -}
+      AfterTool Call Tool (Maybe ToolCallId) Object Value (Maybe ContextTokens)
     | -- | A subagent starts, before its first turn.
       AgentStart Call
     | -- | A typed @/name@ expanded to its skill or command, by that name.
@@ -230,7 +234,7 @@ callOf :: HookEvent -> Call
 callOf = \case
     SessionStart call _ -> call
     BeforeTool call _ _ _ _ -> call
-    AfterTool call _ _ _ _ -> call
+    AfterTool call _ _ _ _ _ -> call
     AgentStart call -> call
     PromptExpansion call _ -> call
     AgentStop call _ _ -> call
@@ -240,6 +244,16 @@ callOf = \case
 -}
 newtype ToolCallId = ToolCallId Text
     deriving stock (Eq, Show)
+
+{- | Tokens of context a model call sent (@agent_hook.py@'s
+@context.tokens@), or a limit on them (@hooks/context.json@).
+-}
+newtype ContextTokens = ContextTokens Int
+    deriving stock (Eq, Ord, Show)
+
+-- | Whether a context of this size is past the warning at this limit.
+pastWarning :: ContextTokens -> ContextTokens -> Bool
+pastWarning limit size = size >= limit
 
 -- | The subagent making the call; the lead is none. Either field is absent when its agent gives none.
 data Agent = Agent {agentId :: Maybe AgentId, role :: Maybe AgentRole}
@@ -325,8 +339,14 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     <*> o .: "input"
                     <*> usage o
             "afterTool" -> do
-                _ <- o .: "context" :: Parser Value
-                AfterTool call <$> tool o <*> toolCall o <*> o .: "input" <*> o .: "output"
+                AfterTool call
+                    <$> tool o
+                    <*> toolCall o
+                    <*> o .: "input"
+                    <*> o .: "output"
+                    <*> ( o .: "context"
+                            >>= traverse (withObject "context" (\c -> ContextTokens <$> c .: "tokens"))
+                        )
             "agentStart" -> pure (AgentStart call)
             "promptExpansion" -> PromptExpansion call <$> o .: "skill"
             "agentStop" ->
@@ -420,7 +440,7 @@ data Want
     | -- | Any other subagent's hand-back, its message and tokens: only its span ends.
       SpanHandback Text Usage
     | -- | The main session's context passed its warning.
-      ContextWarning
+      ContextWarning ContextTokens
     deriving stock (Eq, Show)
 
 {- | A subagent spawned, as its spawn call names it: the call, its role, its
@@ -515,7 +535,7 @@ wants steps hook event = case hook of
         PromptExpansion _ _ -> undeclared
         AgentStop {} -> undeclared
     BindHook -> case event of
-        AfterTool _ tool toolCall input output -> Right (Binds <$> bindOf steps tool toolCall input output)
+        AfterTool _ tool toolCall input output _ -> Right (Binds <$> bindOf steps tool toolCall input output)
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
@@ -554,7 +574,7 @@ wants steps hook event = case hook of
     StopHook -> case event of
         AgentStop call running usage -> Right (Just (Ends (Stops (keyOf call.agent) running usage)))
         -- The id of the agent a call stopped is in its input, as @agent_hook.py@ passes it.
-        AfterTool _ tool _ input _ ->
+        AfterTool _ tool _ input _ _ ->
             Right
                 ( Ends . StopsAgent . AgentId
                     <$> (guard (tool == StopAgent) *> textAt "task_id" input)
@@ -563,10 +583,10 @@ wants steps hook event = case hook of
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
         PromptExpansion _ _ -> undeclared
-    -- When the context passed its warning is the caller's to know: the hook records it for the main session.
+    -- The main session's context, when known; the shell weighs it against the warning.
     WarnHook -> case event of
-        AfterTool call _ _ _ _ -> Right $ case keyOf call.agent of
-            Main -> Just (Asks ContextWarning)
+        AfterTool call _ _ _ _ size -> Right $ case keyOf call.agent of
+            Main -> Asks . ContextWarning <$> size
             AgentKey _ -> Nothing
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
@@ -674,7 +694,7 @@ delivery want key slot bound linked = case want of
     ResumeRun _ -> ToRun
     SpawnRole _ _ -> ToRun
     StartsSpan _ -> ToRun
-    ContextWarning -> ToRun
+    ContextWarning _ -> ToRun
   where
     waits :: Maybe a -> Delivery
     waits found = case (key, found) of
@@ -955,7 +975,7 @@ toldOf job said = case job of
     Asks (StartsSpan _) -> Allow said
     Asks (HandedBack {}) -> Allow said
     Asks (SpanHandback {}) -> Allow said
-    Asks ContextWarning -> Note said
+    Asks (ContextWarning _) -> Note said
     Binds _ -> Note said
     Routes _ -> Allow said
     Begins SpawnedLead -> Note said

@@ -14,13 +14,15 @@
 # `steps` is the flows' step table as JSON (programs/agents/flows), which the
 # suite holds equal to the kernel's steps. `vocabulary` is the hook contract's
 # names (programs/agents/hooks/vocabulary.json), which the suite holds the hook's
-# enums to.
+# enums to. `context` is the context limits (programs/agents/hooks/context.json):
+# `state-hook warn` gets the main session's warning from it.
 {
   pkgs,
   # programs/haskell: the dev shell, runners and lint check.
   haskell,
   steps,
   vocabulary,
+  context,
 }:
 let
   inherit (pkgs) lib;
@@ -175,4 +177,6 @@ pkgs.runCommand "state"
         --set STATE_STEPS ${steps} \
         --suffix PATH : ${fallbackPath}
     done
+    wrapProgram "$out/bin/state-hook" \
+      --set STATE_CONTEXT_WARN ${toString (lib.importJSON context).main.warn}
   ''

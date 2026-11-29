@@ -212,6 +212,7 @@ import State.Protocol.Handback qualified as Handback
 import State.Protocol.Hook (
     Bind (..),
     Call (..),
+    ContextTokens (..),
     Delivery (..),
     End (..),
     Gate (..),
@@ -349,6 +350,7 @@ import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
 import System.IO qualified as IO
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Env.ByteString qualified as Posix
+import Text.Read (readMaybe)
 
 {- | Every effect the shell runs on. A run store it cannot open is an
 'OpenRefusal' it tells as a failure.
@@ -535,18 +537,27 @@ jobReply steps name input call job = case job of
                         slot
                 pure
                     (maybe Quiet Deny (Route.gate (leadOf ((.role) =<< call.agent) began) gate))
-    Asks want ->
+    -- Weighed before any read: the hook runs after every tool call.
+    Asks (ContextWarning size) ->
+        loadWarnLimit >>= \case
+            Left failure -> pure (replyOf job (failureText ("hook " <> hookName name) failure))
+            Right limit
+                | Hook.pastWarning limit size -> asked (ContextWarning size)
+                | otherwise -> pure Quiet
+    Asks want -> asked want
+    Binds bind ->
+        callerBinding call >>= \(slot, bound) ->
+            replyOf job
+                <$> telling name ((.run) <$> bound) (bindAnswer steps name call bind slot bound)
+    Ends end -> replyOf job <$> agentsEnded steps input call end
+  where
+    asked want =
         callerBinding call >>= \(slot, bound) ->
             replyOf job
                 <$> telling
                     name
                     ((.run) <$> bound)
                     (wantAnswer steps name input call want slot bound)
-    Binds bind ->
-        callerBinding call >>= \(slot, bound) ->
-            replyOf job
-                <$> telling name ((.run) <$> bound) (bindAnswer steps name call bind slot bound)
-    Ends end -> replyOf job <$> agentsEnded steps input call end
 
 {- | Why the bound run denies the call where it is: by the flow running
 there. Read under the log's lock, appending nothing; no git is read, as a
@@ -729,7 +740,7 @@ wantAt steps name call want bound linked = case want of
     ResumeRun _ -> atRun steps name call want bound
     SpawnRole _ _ -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
-    ContextWarning -> atRun steps name call want bound
+    ContextWarning _ -> atRun steps name call want bound
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
@@ -1127,7 +1138,7 @@ runAnswer ::
     Steps -> Call -> Maybe Binding -> Maybe RunId -> Want -> Eff es Text
 runAnswer steps call bound found want = case want of
     -- Under the caller's session, as the hook's own session start is.
-    ContextWarning ->
+    ContextWarning _ ->
         maybe
             (pure "")
             ( fmap (either (failureText "warn") (.text))
@@ -1325,6 +1336,24 @@ outageAware act =
                         (tshow e)
                         "retry once the disk and git work"
                     )
+                )
+
+{- | The main session's context warning in tokens, which the installed
+@state-hook@ sets in @STATE_CONTEXT_WARN@ from @hooks/context.json@.
+-}
+loadWarnLimit :: (Environment :> es) => Eff es (Either Failure ContextTokens)
+loadWarnLimit =
+    lookupEnv "STATE_CONTEXT_WARN" <&> \case
+        Just raw | Just tokens <- readMaybe raw -> Right (ContextTokens tokens)
+        unset ->
+            Left
+                ( Failure
+                    Outage
+                    ( "STATE_CONTEXT_WARN is "
+                        <> maybe "not set" (("not a token count: " <>) . Text.pack) unset
+                    )
+                    "it holds the main session's context warning"
+                    "run the installed state-hook, which sets it"
                 )
 
 -- | The flows' step table, which the installed @state@ names in @STATE_STEPS@.
