@@ -201,17 +201,18 @@ written once).
 
 ```text
 state next:  RUN state record present.done
-state next:  ASK Confirm 9387cd01:5: Build this plan? A) Yes, build it B) No, adjust - notify the user, then write the question as your final text, ...
+state next:  ASK Confirm 9387cd01:5: Build this plan? A) Yes, build it (Recommended) B) No, adjust C) Ask questions first - notify the user, then write the question as your final text, ...
 ```
 
 - The lead wrote `present.md`: what and why, decisions, a flow sketch.
-- It asked the user to confirm. `No, adjust` would have gone back to
-  `gather`.
+- It asked the user to confirm. `No, adjust` would have gone to `adjust`,
+  which records the correction, then back to `gather`. `Ask questions first`
+  would have gone back to `present`, to answer them, then asked again.
 
 ```json
 {"seq":58,"time":"12:45:18","type":"present.done","data":{}}
-{"seq":59,"time":"12:45:20","type":"asked","data":{"qid":"9387cd01:5","question_kind":"confirm","question":"Build this plan? A) Yes, build it B) No, adjust","step":"confirm","from":{"kind":"self"}}}
-{"seq":61,"time":"12:49:04","type":"answered","data":{"qid":"9387cd01:5","reply":"chose","answer":"A) Yes, build it","by":{"kind":"user"}}}
+{"seq":59,"time":"12:45:20","type":"asked","data":{"qid":"9387cd01:5","question_kind":"confirm","question":"Build this plan? A) Yes, build it (Recommended) B) No, adjust C) Ask questions first","step":"confirm","from":{"kind":"self"}}}
+{"seq":61,"time":"12:49:04","type":"answered","data":{"qid":"9387cd01:5","reply":"chose","answer":"A) Yes, build it (Recommended)","by":{"kind":"user"}}}
 {"seq":62,"time":"12:49:04","type":"confirm.confirmed","data":{}}
 ```
 

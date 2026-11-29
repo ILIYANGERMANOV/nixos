@@ -137,7 +137,8 @@ every child handed back: wait there, never record it.
 | standards_plan | researcher | done: align_plan |
 | align_plan | reviewer | done: present |
 | present | you | done: confirm |
-| confirm | you | adjusted: gather; confirmed: draft |
+| confirm | you | adjusted: adjust; confirmed: draft; questions: present |
+| adjust | you | done: gather |
 | draft | you | done: implement |
 | implement | implementer | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: review |
@@ -225,9 +226,10 @@ settled decision, and log every row, taken or not, in the plan's
 in the plan, never in the PR body.
 
 `present` composes the plan message; `confirm` sends it with one `Confirm`
-question as its final text, once: "Yes, build it (Recommended)" / "No,
-adjust". On adjust, gather again for the correction only, keeping all you
-learned and the Fuel.
+question as its final text: "Yes, build it (Recommended)" / "No, adjust" /
+"Ask questions first". On questions, `present` answers them and shows only
+what changed, then confirm asks again. On adjust, `adjust` records the
+correction; gather again for it only, keeping all you learned and the Fuel.
 
 ### Build: draft, implement, refactor
 

@@ -116,7 +116,8 @@ Intake -> Gather -> Propose the breakdown -> user confirms
 | standards_plan | researcher | done: align_plan |
 | align_plan | reviewer | done: present |
 | present | you | done: confirm |
-| confirm | you | adjusted: gather; confirmed: breakdown |
+| confirm | you | adjusted: adjust; confirmed: breakdown; questions: present |
+| adjust | you | done: gather |
 | breakdown | you | done: spawn_engineers |
 | spawn_engineers | fan-out | each_done: engineers; spawned: spawn_engineers |
 | engineers | await | done: merge; handed_back: engineers |
@@ -211,8 +212,9 @@ trade-off is the user's. Log every row, taken or not and why, in the plan's
 
 `present` composes the message as
 `~/.claude/skills/engineer/references/present.md` says, its breakdown layout;
-`confirm` sends it with one `Confirm` question as its final text, once:
-"Yes, start (Recommended)" / "No, adjust". No engineer starts before this, a
+`confirm` sends it with one `Confirm` question as its final text:
+"Yes, start (Recommended)" / "No, adjust" / "Ask questions first". Questions
+and adjust go as in the engineer skill. No engineer starts before this, a
 base fix included (Failures).
 
 ### Breakdown

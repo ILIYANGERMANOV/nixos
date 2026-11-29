@@ -111,7 +111,7 @@ starts again at round 1, so the re-review cap and the stuck guard reset.
 `state stop <reason> <why>` ends the run; `state next` then prints `STOP
 <reason>`, or under a parent the `HANDBACK` line to send instead.
 
-- `rounds`: a budget that stops ran out - Plan rounds 3 adjusts, CI fixes 5,
+- `rounds`: a budget that stops ran out - Plan rounds 5 adjusts, CI fixes 5,
   a 10x's Rounds 9 next rounds, at every Fuel. Tell the user what is left.
 - `blocked` or `failed`: tell the user why, with the head SHA and what remains.
 - `replan`: the Re-plan above.

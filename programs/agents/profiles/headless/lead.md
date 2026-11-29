@@ -14,7 +14,8 @@ included). Wait in the foreground instead.
 - A child hands back `NEEDS_DECISION`: triage it as `state` says. If the
   question would go up to the user, answer it the same way.
 - A plan confirm, a grilling question, an architect review or a 10x
-  approval: answer with the recommended option, the same way.
+  approval: answer with the recommended option, the same way. Never pick
+  "Ask questions first": nobody would read the answers.
 - Never write a question as your final text. Never notify anyone.
 
 ## Never stop early
