@@ -36,9 +36,10 @@ let
     {
       # Claude Code reads a trailing `:*` as the legacy prefix form, where an
       # earlier `*` is literal, so such a rule never matches.
-      ok = !lib.any (r: lib.hasSuffix ":*)" r && lib.hasInfix "*" (lib.removeSuffix ":*)" r)) (
-        policy.permissions.deny
-      );
+      ok =
+        !lib.any (
+          r: lib.hasSuffix ":*)" r && lib.hasInfix "*" (lib.removeSuffix ":*)" r)
+        ) policy.permissions.deny;
       msg = "a deny rule mixes * with a trailing :*, so it never matches";
     }
     {

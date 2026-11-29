@@ -50,7 +50,8 @@ let
         # form, which reads the first `*` literally and never matches. Not
         # `main*` either, which denies a branch like `maintenance`.
         "Bash(git push * main:**)"
-        "Bash(git push * HEAD:main)"
+        # `<src>:main`, `HEAD:main` included. Not `feature:maintenance`.
+        "Bash(git push * *:main)"
         "Bash(git push --force *)"
         "Bash(git push -f *)"
         "Read(~/.claude/.credentials.json)"
