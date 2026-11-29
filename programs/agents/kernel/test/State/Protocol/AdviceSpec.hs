@@ -456,6 +456,35 @@ spec = describe "State.Protocol.Advice" $ do
                                ]
                            ]
 
+        it "offers pick.final beside the re-review once Stuck was answered at fix in this round" $
+            filter
+                ("pick.final" `Text.isInfixOf`)
+                ( explainedAt
+                    ( atPick
+                        Balanced
+                        (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
+                    )
+                )
+                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                           ]
+
+        it "stuck_is_asked_once_a_round" . hedgehog $ do
+            same <- forAll (Gen.element ["A", "B", "C"])
+            first <- forAll (Gen.subsequence ["A", "B", "C"])
+            second <- forAll (Gen.subsequence ["A", "B", "C"])
+            third <- forAll (Gen.subsequence ["A", "B", "C"])
+            answer <- forAll (Gen.element ["go on", "stop", "change course"])
+            let answered = stuckRounds (same : first) (same : second) <> answeredStuck answer
+                isStuck = \case
+                    Ask Stuck _ -> True
+                    _ -> False
+            -- The round goes on from fix to re-review: its Stuck question stays answered.
+            isStuck (next noFacts (atPick Max (answered <> [fixDone]))) === False
+            -- The re-review's rows start the next round: still stuck, it is asked again.
+            isStuck
+                (next noFacts (atPick Max (answered <> fixed <> [picked (same : third)])))
+                === True
+
     describe "confirm" $ do
         it "asks Confirm at confirm" $
             next noFacts atConfirm `shouldSatisfy` \case
@@ -1313,6 +1342,16 @@ spec = describe "State.Protocol.Advice" $ do
         ]
     atPick fuel rest =
         runAt (knobs fuel <> take 16 happyPath <> [stepTook (ReviewRows sha)] <> rest)
+    picked rows = stepTook (PickLoop (Picks (Set.fromList (map Label rows)) Map.empty))
+    fixDone = stepTook (FixDone commit)
+    fixed = [fixDone, stepTook (ReReviewRows sha)]
+    -- Two review rounds picking these rows, at fix in the second.
+    stuckRounds one two = [picked one] <> fixed <> [picked two]
+    answeredStuck answer =
+        [ Asked (Asking goOn (StateName "fix") Itself)
+        , Forwarded goOn.qid TheUser
+        , Answered goOn.qid (Chose answer) TheUser
+        ]
     -- A Design question the run's own row forwards: asked, then forwarded at once.
     askedUp line above =
         ( which

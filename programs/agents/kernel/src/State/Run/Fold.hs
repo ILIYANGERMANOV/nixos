@@ -258,7 +258,8 @@ data RunState = RunState
     -}
     , askedHere :: [Question]
     {- ^ The questions asked since the run last moved, oldest first: advice asks a step's
-    question once. Also emptied when a question uses up its step's budget, so the
+    question once. A stuck loop's Stuck question stays to the end of its round
+    ('askedAfter'), so it too is asked once. Also emptied when a question uses up its step's budget, so the
     question whether to go on is asked after that, whatever was asked before.
     An extend drops only that go-on question, so it may be asked once more.
     -}
@@ -1182,24 +1183,35 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     fans <- Bifunctor.first FanRefused (effect.fanned state.fans)
     let noted = fmap (noteProblems effect.problems) state.rounds
         rounds = enter g n edge.back state.at edge.to noted
-    -- A stay is no move: the questions asked here still are.
-    Right
-        state
-            { at = edge.to
-            , fuel = effect.level <|> state.fuel
-            , rounds
-            , fans
-            , meters = kept g edge.to meters
-            , askedHere = if edge.to == state.at then state.askedHere else []
-            , onTarget = if effect.anew then Nothing else state.onTarget
-            , focus = if effect.anew then nextTask state else state.focus
-            , drafted = effect.draft <|> state.drafted
-            , published = effect.pr <|> state.published
-            , ticket = effect.written <|> state.ticket
-            , latest =
-                (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
-            , corrections = maybe id (Map.insert n) effect.corrected state.corrections
-            }
+        moved =
+            state
+                { at = edge.to
+                , fuel = effect.level <|> state.fuel
+                , rounds
+                , fans
+                , meters = kept g edge.to meters
+                , onTarget = if effect.anew then Nothing else state.onTarget
+                , focus = if effect.anew then nextTask state else state.focus
+                , drafted = effect.draft <|> state.drafted
+                , published = effect.pr <|> state.published
+                , ticket = effect.written <|> state.ticket
+                , latest =
+                    (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
+                , corrections = maybe id (Map.insert n) effect.corrected state.corrections
+                }
+    Right moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
+
+{- | The questions still asked after a move along this edge. A stay is no
+move: the questions asked here still are. A stuck loop's Stuck question
+belongs to its round, not its step: it stays answered while the round goes
+on, and a back edge, which starts the next round, or leaving the loop,
+which ends the stuck, asks it again.
+-}
+askedAfter :: Node -> Edge Node -> [Stuck] -> [Question] -> [Question]
+askedAfter from edge stuckNow questions = case (edge.to == from, edge.back, stuckNow) of
+    (True, _, _) -> questions
+    (False, Nothing, _ : _) -> filter ((== Ask.Stuck) . (.kind)) questions
+    (False, _, _) -> []
 
 -- | The refusal of an edge into a step whose budget is used up.
 usedUpAt :: OpenGraph -> RunState -> Edge Node -> Maybe Refusal
