@@ -1041,7 +1041,7 @@ runHere dir =
         pointedRun >>= \case
             Just (Right started)
                 | Just start <- Fold.runStart started.event ->
-                    either (const Nothing) (Just . Binding started.run start.notes) <$> Git.toplevel
+                    bindingAtTop started.run start.notes
             Just _ -> pure Nothing
             Nothing -> pure Nothing
 
@@ -1059,9 +1059,11 @@ liveHere dir =
                     Nothing -> pure Nothing
                     Just run -> case liveness run of
                         Ended _ -> pure Nothing
-                        Live ->
-                            either (const Nothing) (Just . Binding run.run run.start.notes)
-                                <$> Git.toplevel
+                        Live -> bindingAtTop run.run run.start.notes
+
+-- | The binding of a run in these notes to the worktree the current directory is in; none outside one.
+bindingAtTop :: (Git :> es) => RunId -> FilePath -> Eff es (Maybe Binding)
+bindingAtTop run notes = either (const Nothing) (Just . Binding run notes) <$> Git.toplevel
 
 {- | The worktree's run a spawned worker works for, if one reads: without
 one, its brief is the whole of it, as with no run.

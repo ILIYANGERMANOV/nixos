@@ -40,7 +40,7 @@ import State.Category.Step (
  )
 import State.Cli.Render qualified as Render
 import State.FlowName (fixedFuel, namedFlowText)
-import State.Protocol.Advice (Facts (..), factLines, taskLine)
+import State.Protocol.Advice (Facts (..), factLines, missedHandback, taskLine)
 import State.Protocol.Hook (
     Begin (..),
     HookName (HandbackHook, SpawnHook),
@@ -226,7 +226,8 @@ hookLines steps g = case hooked of
     [] -> []
     _ ->
         hooked
-            <> [ "best effort: with no recorded line after a spawn, run state record <step>.spawned; once a worker handed back, if state next still advises its SPAWN, pipe the hand-back into state handback <role>"
+            <> [ "best effort: with no recorded line after a spawn, run state record <step>.spawned; "
+                    <> missedHandback "a worker" "<role>"
                ]
   where
     hooked =

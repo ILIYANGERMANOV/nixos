@@ -29,6 +29,7 @@ module State.Protocol.Advice (
     taskLine,
     childBudget,
     pickInto,
+    missedHandback,
 ) where
 
 import Control.Applicative ((<|>))
@@ -1392,15 +1393,23 @@ atLine steps g state = case state.at of
             "its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record "
                 <> eventText spawned
                 <> "; "
-                <> missedHandback role
+                <> missedHandback "it" (roleText role)
         Nothing ->
-            "its hand-back is recorded by the hook, best effort: " <> missedHandback role
-    missedHandback role =
-        "once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback "
-            <> roleText role
+            "its hand-back is recorded by the hook, best effort: "
+                <> missedHandback "it" (roleText role)
     spawnedAt place =
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
+
+{- | How to record a worker's missed hand-back by hand, the worker named
+as given and its role as given.
+-}
+missedHandback :: Text -> Text -> Text
+missedHandback worker role =
+    "once "
+        <> worker
+        <> " handed back, if state next still advises its SPAWN, pipe the hand-back into state handback "
+        <> role
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text
