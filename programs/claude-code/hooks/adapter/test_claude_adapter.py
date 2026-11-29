@@ -599,7 +599,9 @@ def test_a_lead_started_as_an_agent_type_is_still_the_lead() -> None:
 @pytest.mark.parametrize(
     ("payload", "error"),
     [
-        pytest.param(SESSION_START | {"source": "clear"}, "clear", id="unknown source"),
+        pytest.param(
+            SESSION_START | {"source": "logout"}, "logout", id="unknown source"
+        ),
         pytest.param(
             SESSION_START | {"transcript_path": "p/abc123.jsonl"},
             "not an absolute normalised transcript path",

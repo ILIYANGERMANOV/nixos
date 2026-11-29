@@ -21,6 +21,7 @@ import Data.Map.Strict qualified as Map
 import Data.Payload.Event (eventRow, runRow)
 import Data.Payload.Upcast (Upcasts, shipped)
 import Data.Projection (Projections)
+import Data.Set qualified as Set
 import Database.SQLite.Simple (Connection)
 import Database.SQLite.Simple qualified as SQLite
 import Doubles.Environment (runEnvironmentGiven)
@@ -341,7 +342,7 @@ atStoreWith ::
 atStoreWith upcasts dir program =
     runEff
         ( runErrorNoCallStack @OpenRefusal
-            . runEnvironmentGiven (Map.fromList [("XDG_STATE_HOME", dir)])
+            . runEnvironmentGiven (Map.fromList [("XDG_STATE_HOME", dir)]) Set.empty
             . runLogIO upcasts Full
             $ program
         )

@@ -201,7 +201,7 @@
         // pkgs.lib.optionalAttrs (self.packages.${pkgs.stdenv.hostPlatform.system} ? claude-kategory) {
           kategory = import ./programs/claude-code/kategory/check.nix {
             inherit pkgs;
-            inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) claude-kategory;
+            inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) claude-kategory claude-kategory-drive;
           };
         }
         # opencode-kategory run offline against what it promises: see
@@ -322,6 +322,13 @@
               inherit inputs pkgs;
               root = self;
             }).kategory;
+          # claude-kategory on Remote Control, clearing its context in place:
+          # `claude-kategory-drive [--name <n>] [<prompt>]`.
+          claude-kategory-drive =
+            (import ./adapters/claude-code.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).kategoryDrive;
           # The same harness in OpenCode on DeepSeek, in ~/.opencode-kategory:
           # `nix run github:ILIYANGERMANOV/nixos#opencode-kategory`.
           opencode-kategory =

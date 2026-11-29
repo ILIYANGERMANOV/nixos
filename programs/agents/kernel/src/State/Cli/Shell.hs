@@ -39,7 +39,12 @@ import Effects.Clock (Clock, runClockIO)
 import Effects.Clock qualified as Clock
 import Effects.Console (Console, runConsoleIO)
 import Effects.Console qualified as Console
-import Effects.Environment (Environment, lookupEnv, runEnvironmentIO)
+import Effects.Environment (
+    Environment,
+    findExecutable,
+    lookupEnv,
+    runEnvironmentIO,
+ )
 import Effects.FileSystem (RoFileSystem, WrFileSystem, runFileSystemIO)
 import Effects.FileSystem qualified as FileSystem
 import Effects.Gh (Gh, runGhIO)
@@ -207,6 +212,7 @@ import State.Protocol.Handback qualified as Handback
 import State.Protocol.Hook (
     Bind (..),
     Call (..),
+    ContextTokens (..),
     Delivery (..),
     End (..),
     Gate (..),
@@ -247,6 +253,7 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
+import State.Protocol.Relay qualified as Relay
 import State.Role (RoleDef (..), SomeFlow (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -343,6 +350,7 @@ import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
 import System.IO qualified as IO
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Env.ByteString qualified as Posix
+import Text.Read (readMaybe)
 
 {- | Every effect the shell runs on. A run store it cannot open is an
 'OpenRefusal' it tells as a failure.
@@ -520,7 +528,7 @@ jobReply steps name input call job = case job of
                                     (_, Removed) -> pure Quiet
                         Edits _ -> pure Quiet
                         Writes _ -> pure Quiet
-                        Spawns -> pure Quiet
+                        Spawns -> maybe Quiet Deny <$> spawnRefusalAt (keyOf call.agent) binding.run
             (Nothing, _) -> do
                 began <-
                     maybe
@@ -529,26 +537,34 @@ jobReply steps name input call job = case job of
                         slot
                 pure
                     (maybe Quiet Deny (Route.gate (leadOf ((.role) =<< call.agent) began) gate))
-    Asks want ->
+    -- Weighed before any read: the hook runs after every tool call.
+    Asks (ContextWarning size) ->
+        loadWarnLimit >>= \case
+            Left failure -> pure (replyOf job (failureText ("hook " <> hookName name) failure))
+            Right limit
+                | Hook.pastWarning limit size -> asked (ContextWarning size)
+                | otherwise -> pure Quiet
+    Asks want -> asked want
+    Binds bind ->
+        callerBinding call >>= \(slot, bound) ->
+            replyOf job
+                <$> telling name ((.run) <$> bound) (bindAnswer steps name call bind slot bound)
+    Ends end -> replyOf job <$> agentsEnded steps input call end
+  where
+    asked want =
         callerBinding call >>= \(slot, bound) ->
             replyOf job
                 <$> telling
                     name
                     ((.run) <$> bound)
                     (wantAnswer steps name input call want slot bound)
-    Binds bind ->
-        callerBinding call >>= \(slot, bound) ->
-            replyOf job
-                <$> telling name ((.run) <$> bound) (bindAnswer steps name call bind slot bound)
-    Ends end -> replyOf job <$> agentsEnded steps input call end
 
 {- | Why the bound run denies the call where it is: by the flow running
 there. Read under the log's lock, appending nothing; no git is read, as a
 route runs before every edit. The run is replayed, as a scope inside it may
 run another flow, unless its first line starts a flow that writes code in
 every scope: an engineer's or a 10x's route reads one line, however long its
-log. A run that is gone or does not replay denies nothing: its other hooks
-tell what is wrong with it.
+log. A run that is gone or does not replay denies nothing.
 -}
 readOnlyAt ::
     (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
@@ -563,22 +579,37 @@ readOnlyAt run gate =
             (const Nothing)
             (fmap (.flow) . Fold.runStart . (.event))
     denialAt =
-        onRunLog
-            ( \_ loaded ->
-                ( []
-                , Right
-                    ( Route.readOnly
-                        loaded.state.start.notes
-                        (Role.flowAt loaded.state.start.flow (askedAt loaded.state))
-                        gate
-                    )
-                )
+        lockedRead
+            ( \loaded ->
+                Route.readOnly
+                    loaded.state.start.notes
+                    (Role.flowAt loaded.state.start.flow (askedAt loaded.state))
+                    gate
             )
             run
-            <&> \case
-                Ran (Right denial) -> denial
-                Ran (Left _) -> Nothing
-                NoRun -> Nothing
+
+{- | Why the run refuses the caller's spawn: the main session's, past its
+context warning ("State.Protocol.Relay").
+-}
+spawnRefusalAt ::
+    (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
+    Key -> RunId -> Eff es (Maybe Text)
+spawnRefusalAt key =
+    lockedRead
+        (\loaded -> Relay.spawnRefusalOf key loaded.state (toList loaded.logged))
+
+{- | What a hook reads of the run under the log's lock, appending nothing. A
+run that is gone or does not replay reads as nothing: its other hooks tell
+what is wrong with it.
+-}
+lockedRead ::
+    (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
+    (Loaded -> Maybe a) -> RunId -> Eff es (Maybe a)
+lockedRead reading run =
+    onRunLog (\_ loaded -> ([], Right (reading loaded))) run <&> \case
+        Ran (Right found) -> found
+        Ran (Left _) -> Nothing
+        NoRun -> Nothing
 
 -- | Whether a run of this flow may deny a write: some state of its graph runs, by its scopes, a flow that writes no code.
 mayDeny :: FlowName -> Bool
@@ -706,6 +737,7 @@ wantAt steps name call want bound linked = case want of
     ResumeRun _ -> atRun steps name call want bound
     SpawnRole _ _ -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
+    ContextWarning _ -> atRun steps name call want bound
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
@@ -1088,6 +1120,7 @@ unreadByHook name unread = case name of
     RouteHook -> ""
     BeginHook -> ""
     StopHook -> ""
+    WarnHook -> ""
   where
     byHand =
         "state hook "
@@ -1101,6 +1134,26 @@ runAnswer ::
     (Shell es) =>
     Steps -> Call -> Maybe Binding -> Maybe RunId -> Want -> Eff es Text
 runAnswer steps call bound found want = case want of
+    -- Under the caller's session, as the hook's own session start is.
+    ContextWarning _ ->
+        maybe
+            (pure "")
+            ( fmap (either (failureText "warn") (.text))
+                . onLog
+                    ( \stamp run ->
+                        record
+                            (Stamp stamp.ts stamp.head call.session)
+                            run
+                            (repeat Cli)
+                            ( Right
+                                ( Plan
+                                    (maybeToList (Relay.warningOf run.state (toList run.logged)))
+                                    (\_ _ -> mempty)
+                                )
+                            )
+                    )
+            )
+            found
     -- A hook reads no registered file, so a flow its advice ends re-snapshots none (a known gap).
     ResumeRun opened -> do
         -- Read before the lock, as @state next@ does: GitHub may take its whole timeout.
@@ -1282,6 +1335,24 @@ outageAware act =
                     )
                 )
 
+{- | The main session's context warning in tokens, which the installed
+@state-hook@ sets in @STATE_CONTEXT_WARN@ from @hooks/context.json@.
+-}
+loadWarnLimit :: (Environment :> es) => Eff es (Either Failure ContextTokens)
+loadWarnLimit =
+    lookupEnv "STATE_CONTEXT_WARN" <&> \case
+        Just raw | Just tokens <- readMaybe raw -> Right (ContextTokens tokens)
+        unset ->
+            Left
+                ( Failure
+                    Outage
+                    ( "STATE_CONTEXT_WARN is "
+                        <> maybe "not set" (("not a token count: " <>) . Text.pack) unset
+                    )
+                    "it holds the main session's context warning"
+                    "run the installed state-hook, which sets it"
+                )
+
 -- | The flows' step table, which the installed @state@ names in @STATE_STEPS@.
 loadSteps ::
     (Environment :> es, RoFileSystem :> es) => Eff es (Either Failure Steps)
@@ -1335,6 +1406,8 @@ execute steps = \case
     Report kind window -> Right <$> Log.report kind window
     Sql statement -> Bifunctor.first sqlRefused <$> Log.sql statement
     Resume run k -> resumePacket run k
+    Relay session -> relayed session
+    Prompt run -> pure (Right (Relay.clearPrompt run <> "\n"))
     Next -> do
         -- Read before the lock: GitHub may take its whole timeout.
         (facts, told) <- readFacts
@@ -2000,13 +2073,46 @@ resumePacket named k =
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))
-resumedRun =
-    stateSession
-        >>= (`slotFor` Main)
+resumedRun = sessionRun =<< stateSession
+
+-- | The run this session's main agent is bound to, else the worktree's run, if any.
+sessionRun ::
+    (Shell es) => Maybe SessionId -> Eff es (Either Failure (Maybe RunId))
+sessionRun session =
+    slotFor session Main
         >>= slotBinding
         >>= \case
             Just binding -> pure (Right (Just binding.run))
             Nothing -> gitDir >>= traverse readPointer
+
+{- | @state relay [--session <id>]@: what a driver does at the main session's
+turn end ("State.Protocol.Relay"), of the session's run, the session named
+else @STATE_SESSION@'s. A nudge is recorded under the lock, so a generation
+gets one. A session bound to no run is idle: a driver asks at every turn's
+end, before any @state init@ ran.
+-}
+relayed :: (Shell es) => Maybe SessionId -> Eff es (Either Failure Text)
+relayed named = do
+    session <- maybe stateSession (pure . Just) named
+    sessionRun session >>= \case
+        Left failure -> pure (Left failure)
+        Right Nothing -> pure (Right (Relay.relayLine Relay.RelayIdle))
+        Right (Just run) ->
+            fmap (.text)
+                <$> onLog (\stamp loaded -> relayOn (Stamp stamp.ts stamp.head session) loaded) run
+  where
+    relayOn stamp loaded =
+        let decided = Relay.relayOf loaded.state (toList loaded.logged)
+         in record
+                stamp
+                loaded
+                (repeat Cli)
+                ( Right
+                    ( Plan
+                        [Nudged | Relay.RelayNudge _ <- [decided]]
+                        (\_ _ -> printed (Relay.relayLine decided))
+                    )
+                )
 
 -- | What a command appends, and what it prints from the state reached and the lines written.
 data Plan = Plan {events :: [Event], say :: RunState -> [Written] -> Output}
@@ -3065,6 +3171,7 @@ initRun gd args = do
     began <- startOf args
     top <- worktreeTop
     repo <- originRepoHere
+    host <- hostHere
     case (,,) <$> held <*> began <*> (topPath =<< top) of
         Left failure -> pure (Left failure)
         Right (resuming, Begin {principal, flow, fuel}, worktree) -> do
@@ -3117,7 +3224,10 @@ initRun gd args = do
                 (Right said, ByCaller _) -> pure (Right said)
                 (Left failure, _) -> pure (Left failure)
             traverse
-                (\(verb, run) -> writePointer gd run $> initLines verb run worktree)
+                ( \(verb, run) ->
+                    writePointer gd run
+                        $> initLines verb run worktree (View.driveStep host flow principal run)
+                )
                 accepted
   where
     notes = shellPathText args.notes
@@ -3127,11 +3237,12 @@ initRun gd args = do
         ByUser _ -> Set.fromList [minBound .. maxBound]
         ByRole {} -> Set.empty
         ByCaller _ -> Set.empty
-    initLines verb run worktree =
+    initLines verb run worktree drive =
         Text.unlines
             [ verb <> " " <> runIdText run
             , renderBinding (Binding run notes (absPathText worktree))
             ]
+            <> drive
             <> nextLine
 
 {- | Whether the user's init is the flow a scope of the worktree's unfinished
@@ -3563,6 +3674,13 @@ now =
         <$> Clock.now
         <*> Git.headSha
         <*> stateSession
+
+-- | Where @state@ runs, from the @factory-ctl@ on @PATH@ and @KATEGORY_DRIVEN@, which a driver sets.
+hostHere :: (Environment :> es) => Eff es View.Host
+hostHere =
+    View.hostOf
+        <$> findExecutable "factory-ctl"
+        <*> (fmap Text.pack <$> lookupEnv "KATEGORY_DRIVEN")
 
 -- | The session @STATE_SESSION@ names, if any.
 stateSession :: (Environment :> es) => Eff es (Maybe SessionId)

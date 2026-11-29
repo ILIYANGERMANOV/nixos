@@ -73,9 +73,14 @@ let
   # in the same directory, because the admin agent changes the box rather than
   # a checkout.
   #
+  # `drive` hosts one session of the unwrapped binary for `factory-ctl drive`:
+  # `factory-drive <dir> <name> <prompt>`, its unit's command.
+  #
   #   claude          - the flavor wrapper, which rewrites ~/.claude on launch
   #   claudeUnwrapped - the binary the wrapper execs
   #   ghToken         - path to the bot's GitHub token, exported for `gh`
+  #   drive           - the driver (programs/claude-code/drive) bound to
+  #                     claudeUnwrapped: `<drive> --name <n> <prompt>`
   #
   # Every server launches through the same wrapper and the wrapper rewrites
   # shared files, so concurrent starts would race. The wrapper therefore runs
@@ -88,6 +93,7 @@ let
       claudeUnwrapped,
       ghToken,
       label,
+      drive,
     }:
     let
       settings = lib.toShellVars {
@@ -125,6 +131,14 @@ let
           local dir="${adminDir}"
           mkdir -p "$dir"
           serve "$dir" admin ${lib.escapeShellArgs remoteControlArgs.admin}
+        }
+      '';
+
+      drive = launcher "factory-drive" ''
+        drive_bin=${lib.escapeShellArg (lib.getExe drive)}
+        main() {
+          enter "$1"
+          exec "$drive_bin" --name "$2 · $server_label" "$3"
         }
       '';
     };
@@ -189,17 +203,26 @@ let
   #   deployRepo     - owner/repo of this flake, which deploys are requested on
   #   deployWorkflow - the workflow file that requests them
   #   deployHost     - this factory's hostname, the workflow's `host` choice
+  #   driveLauncher  - mkRemoteControl's `drive`, what `drive` runs in its unit
+  #   driveService   - the Environment and UnsetEnvironment of the Remote
+  #                    Control units, so a driven session runs as theirs do
   mkCtl =
     {
       opsStateDir,
       deployRepo,
       deployWorkflow,
       deployHost,
+      driveLauncher,
+      driveService,
       gcrootsAuto ? "/nix/var/nix/gcroots/auto",
       tmpDir ? "/tmp",
     }:
     let
       settings = lib.toShellVars {
+        drive_launcher = lib.getExe driveLauncher;
+        drive_unit_args = map (env: "--setenv=${env}") driveService.Environment ++ [
+          "--property=UnsetEnvironment=${lib.concatStringsSep " " driveService.UnsetEnvironment}"
+        ];
         admin_unit = adminUnit;
         deploy_repo = deployRepo;
         deploy_workflow = deployWorkflow;
@@ -214,6 +237,7 @@ let
         ./ctl/lib.sh
         ./ctl/repo.sh
         ./ctl/sessions.sh
+        ./ctl/drive.sh
         ./space.sh
         ./ctl/status.sh
         ./ctl/disk.sh

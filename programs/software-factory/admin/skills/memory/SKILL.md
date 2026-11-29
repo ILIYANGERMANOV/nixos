@@ -19,8 +19,8 @@ argument-hint: "[worktree or pid]"
      `factory-ctl kill ghcid --all`.
    - A process: `factory-ctl kill <pid>`. It sends TERM, then KILL after 3
      seconds, and only to the factory user's own processes.
-3. Never end a Remote Control server (`claude-rc@*`) unless the person asks:
-   it ends every session it carries. `factory-ctl kill` refuses one with exit 2;
+3. Never end a Remote Control server (`claude-rc@*`) or a driver
+   (`claude-drive-*`) unless the person asks: it ends every session it carries. `factory-ctl kill` refuses one with exit 2;
    show what it printed and rerun with `--force` only on a clear yes. To end
    sessions but keep the servers, use the terminate-sessions skill.
 4. Run `factory-ctl mem` again and confirm the memory came back.

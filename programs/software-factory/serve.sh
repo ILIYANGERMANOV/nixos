@@ -6,18 +6,25 @@
 serve() {
   local dir="$1" name="$2"
   shift 2
+  enter "$dir"
+  exec "$claude_unwrapped" remote-control --name "$name · $server_label" \
+    --remote-control-session-name-prefix "$server_label" "$@"
+}
 
+# enter <dir>: what every Claude process the factory starts needs first. The
+# flavor applied under the lock, the directory trusted, the bot's GitHub token
+# exported and the directory entered. The token is read here, at run time:
+# never an argument or a unit property, where `ps` and `systemctl show` print it.
+enter() {
   open_factory_lock
   flock 9
   "$claude_bin" --version >/dev/null
-  trust "$dir"
+  trust "$1"
   exec 9>&-
 
   GH_TOKEN=$(cat "$gh_token_file")
   export GH_TOKEN
-  cd "$dir" || exit
-  exec "$claude_unwrapped" remote-control --name "$name · $server_label" \
-    --remote-control-session-name-prefix "$server_label" "$@"
+  cd "$1" || exit
 }
 
 # Remote Control refuses an untrusted directory when nobody is at a

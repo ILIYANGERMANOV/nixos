@@ -385,6 +385,8 @@ eventData = \case
             <> foldMap (("transcript_path" .=) . absPathText) session.transcript
             <> "source" .= session.trigger
             <> foldMap ("request_model" .=) session.model
+    ContextWarned -> mempty
+    Nudged -> mempty
     -- The gap is its line's seq in this run, as a void names its line.
     GapMoved n move ->
         "gap" .= n <> case move of
@@ -494,6 +496,8 @@ eventOf kind obj = case kind of
                     <*> obj .: "source"
                     <*> obj .:? "request_model"
                 )
+    "context_warned" -> pure ContextWarned
+    "nudged" -> pure Nudged
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
     "gap_wont_fix" -> GapMoved <$> gapSeq <*> (Close . WontFix <$> oneLineAt "reason" obj)

@@ -71,6 +71,12 @@ in
       on = "agentStop";
       command = command "stop";
     };
+    # Records the main session's context warning, once its context passes
+    # hooks/context.json's, for the drain and the relay (State.Protocol.Relay).
+    state-warn = {
+      on = "afterTool";
+      command = command "warn";
+    };
     state-stop-call = {
       on = "afterTool";
       tools = [ "stopAgent" ];

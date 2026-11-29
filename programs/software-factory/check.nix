@@ -61,15 +61,25 @@ let
     '';
 
   fakeClaude = recorder "claude-factory";
+
+  # The kernel's `state`, as `drive` calls it: a run's prompt.
+  fakeState = pkgs.writeShellScriptBin "state" ''
+    echo "state $*" >>"$CALLS"
+    echo "prompt of $2"
+  '';
   fakeClaudeUnwrapped = pkgs.writeShellScriptBin "claude" ''
     echo "claude $* GH_TOKEN=$GH_TOKEN PWD=$PWD" >>"$CALLS"
   '';
+
+  # The driver bound to Claude Code: fakes/drive.sh.
+  fakeDrive = pkgs.writeShellScriptBin "claude-factory-drive" (builtins.readFile ./fakes/drive.sh);
 
   remoteControl = factory.mkRemoteControl {
     claude = fakeClaude;
     claudeUnwrapped = fakeClaudeUnwrapped;
     ghToken = "${work}/gh-token";
     label = "factory-test";
+    drive = fakeDrive;
   };
 
   relinkSkills = factory.mkRelinkSkills { lockSeconds = 1; };
@@ -79,6 +89,17 @@ let
     deployRepo = "owner/nixos";
     deployWorkflow = "deploy-factory.yml";
     deployHost = "software-factory-lenovo";
+    driveLauncher = remoteControl.drive;
+    driveService = {
+      Environment = [
+        "PATH=/run/current-system/sw/bin"
+        "PLAYWRIGHT_BROWSERS_PATH=/nix/store/browsers"
+      ];
+      UnsetEnvironment = [
+        "ANTHROPIC_API_KEY"
+        "ANTHROPIC_BASE_URL"
+      ];
+    };
     inherit gcrootsAuto tmpDir;
   };
 
@@ -118,6 +139,9 @@ let
 
   # Prints a fixed table, as `systemd-cgtop -b` does.
   fakeCgtop = pkgs.writeShellScriptBin "systemd-cgtop" (builtins.readFile ./fakes/systemd-cgtop.sh);
+
+  # Starts a unit of the in-memory systemd: fakes/systemd-run.sh.
+  fakeSystemdRun = pkgs.writeShellScriptBin "systemd-run" (builtins.readFile ./fakes/systemd-run.sh);
 
   # The real one: escaping is pure string work.
   systemdEscape = pkgs.writeShellScriptBin "systemd-escape" ''
@@ -198,6 +222,7 @@ pkgs.runCommand "shell-tests"
       pkgs.flock
       remoteControl.repo
       remoteControl.admin
+      remoteControl.drive
       relinkSkills
       (import ../skills-link { inherit pkgs; })
       ctl
@@ -205,7 +230,9 @@ pkgs.runCommand "shell-tests"
       deploy
       maintenance
       gcOnPressure
+      fakeState
       fakeSystemctl
+      fakeSystemdRun
       fakeCgtop
       systemdEscape
       fakeGh

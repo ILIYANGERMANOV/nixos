@@ -110,11 +110,12 @@ class Tool(StrEnum):
 
 
 class Source(StrEnum):
-    """Why a session started: a new one, a resumed one, or one just compacted."""
+    """Why a session started: a new one, a resumed one, one just compacted or cleared."""
 
     STARTUP = "startup"
     RESUME = "resume"
     COMPACT = "compact"
+    CLEAR = "clear"
 
 
 @dataclass(frozen=True, slots=True)

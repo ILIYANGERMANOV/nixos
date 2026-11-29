@@ -45,9 +45,12 @@ disable_repo() {
   mv "$state_file.tmp" "$state_file"
 }
 
-# A session is a `claude --print --sdk-url` process; its working directory is
-# the repository or one of its worktrees.
-session_pattern='--sdk-url'
+# A session is a `claude --print --sdk-url` process, a Remote Control server's
+# child, or the `claude -p --input-format stream-json` a driver hosts
+# (`factory-ctl drive`); its working directory is the repository or one of its
+# worktrees. An extended regex, as pgrep reads it.
+rc_session_flag='--sdk-url'
+session_pattern="$rc_session_flag|--input-format stream-json"
 
 # Live sessions as "pid<TAB>cwd".
 sessions() {

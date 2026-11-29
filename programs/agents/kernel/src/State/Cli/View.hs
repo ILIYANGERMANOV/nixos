@@ -12,6 +12,9 @@ module State.Cli.View (
     taskBrief,
     briefOf,
     beginText,
+    Host (..),
+    hostOf,
+    driveStep,
     cardLines,
     minutesSince,
     epicRow,
@@ -53,7 +56,7 @@ import State.Run.Ask (
     ChildTask (..),
     Link (..),
     Parent (..),
-    Principal (ByRole),
+    Principal (ByRole, ByUser),
     Question (..),
     kindName,
     oneLineText,
@@ -77,9 +80,10 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch,
-    FlowName,
+    FlowName (TenXFlow),
     Note (..),
     Repo (..),
+    RunId,
     Shape (..),
     Start (..),
     Stop (..),
@@ -435,6 +439,36 @@ taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
         [] -> "none"
         items -> Text.intercalate ", " items
     yesNo = bool "no" "yes"
+
+{- | Where @state@ runs: on the software factory (@factory-ctl@ on @PATH@),
+in a session there a driver hosts (@KATEGORY_DRIVEN=1@), or elsewhere.
+-}
+data Host = Factory | FactoryDriven | Elsewhere
+    deriving stock (Eq, Show)
+
+-- | The host of the @factory-ctl@ @PATH@ finds, if any, and @KATEGORY_DRIVEN@'s value: exactly @1@ is driven.
+hostOf :: Maybe FilePath -> Maybe Text -> Host
+hostOf factoryCtl driven = case (factoryCtl, driven) of
+    (Nothing, _) -> Elsewhere
+    (Just _, Just "1") -> FactoryDriven
+    (Just _, _) -> Factory
+
+{- | The step @state init@ prints for the user's own 10x run on the factory,
+in a session no driver hosts: moving the run into one that clears its own
+context and goes on (#473). Nothing for any other run or host.
+-}
+driveStep :: Host -> FlowName -> Principal -> RunId -> Text
+driveStep host flow principal run = case host of
+    Factory
+        | flow == TenXFlow
+        , ByUser _ <- principal ->
+            "drive: factory-ctl drive "
+                <> runIdText run
+                <> " --name \"<the task in a few words>\"\n"
+                <> "  a driven session takes the run over and clears its own context as it fills; this session then ends\n"
+        | otherwise -> ""
+    FactoryDriven -> ""
+    Elsewhere -> ""
 
 -- | The line that starts a child run under this one: on this flow, in these notes, taking this task, if at a fan-out.
 initLine :: RunState -> FlowName -> Text -> Maybe Text -> Text

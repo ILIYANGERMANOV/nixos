@@ -5,22 +5,26 @@ tokens the newest model call sent and those of the last earlier call that ran a
 tool, the last the hook saw. So it needs no state, loses no crossing on a
 text-only reply, and speaks only when the context crosses a line: once at the
 warn limit, at the stop limit, then every STOP_STEP past it. The limits depend
-on who calls: the top-level session (no agent), an agent by its role, or
-OTHER for any role the table does not name. With no earlier call the
-newest one counts as a crossing. Calls sent together share a message and may
+on who calls: the top-level session (no agent), an agent by its role, or the
+other limits for any role the table does not name. `hooks/context.json` holds
+them, for this guard and the state kernel's warn hook alike. With no earlier
+call the newest one counts as a crossing. Calls sent together share a message and may
 each repeat the notice. The hook only talks: blocking tools here would also
 block the commit and the push the notice asks for. Everything else, including
 any input this script does not understand or an event with no context, prints
 nothing: the guard fails open.
 """
 
+import json
 import sys
-from typing import NamedTuple
+from pathlib import Path
+from typing import NamedTuple, cast
 
 from agent_hook import (
     AfterTool,
     Agent,
     ContextSize,
+    Json,
     Note,
     Role,
     emit_result,
@@ -53,10 +57,38 @@ class Limits(NamedTuple):
     stop_text: str = HAND_BACK
 
 
-# Orchestrators get more room for large tasks.
-LEAD = Limits(warn=300_000, stop=400_000, stop_text=RESUME)
-ROLE_LIMITS = {Role("engineer"): Limits(warn=260_000, stop=350_000)}
-OTHER = Limits(warn=220_000, stop=300_000)
+class Sizes(NamedTuple):
+    """What the guard reads of `hooks/context.json`: the main session's limits,
+    those of the roles it names, and those of every other role."""
+
+    main: Limits
+    roles: dict[Role, Limits]
+    other: Limits
+
+
+def read_sizes(text: str) -> Sizes:
+    """`hooks/context.json`, which the build substitutes the path of."""
+    match cast("Json", json.loads(text)):
+        case {"main": main, "roles": dict() as roles, "other": other}:
+            return Sizes(
+                # The table gives orchestrators more room for large tasks.
+                main=limit_of(main, RESUME),
+                roles={Role(r): limit_of(s, HAND_BACK) for r, s in roles.items()},
+                other=limit_of(other, HAND_BACK),
+            )
+        case unknown:
+            raise ValueError(f"not a context table: {unknown!r}")
+
+
+def limit_of(sizes: Json, stop_text: str) -> Limits:
+    match sizes:
+        case {"warn": int(warn), "stop": int(stop)}:
+            return Limits(warn=warn, stop=stop, stop_text=stop_text)
+        case unknown:
+            raise ValueError(f"not a warn and stop limit: {unknown!r}")
+
+
+SIZES = read_sizes(Path("@context@").read_text())
 
 
 def main() -> None:
@@ -77,12 +109,12 @@ def main() -> None:
 
 
 def limits(agent: Agent | None) -> Limits:
-    """The warn and stop limits of the caller; a role-less agent gets OTHER."""
+    """The warn and stop limits of the caller; a role-less agent gets the other's."""
     match agent:
         case None:
-            return LEAD
+            return SIZES.main
         case Agent(role=role):
-            return ROLE_LIMITS.get(role, OTHER) if role else OTHER
+            return SIZES.roles.get(role, SIZES.other) if role else SIZES.other
 
 
 def notice(previous: int, current: int, limit: Limits) -> str | None:

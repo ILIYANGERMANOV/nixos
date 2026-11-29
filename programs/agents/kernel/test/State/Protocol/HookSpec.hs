@@ -188,7 +188,21 @@ spec = describe "the hooks" $ do
                         Nothing
                         KeyMap.empty
                         (String "ok")
+                        Nothing
                     )
+
+        it "reads an afterTool's context tokens" $
+            parseHookEvent
+                ( encodeObject
+                    ( KeyMap.insert
+                        "context"
+                        (object ["tokens" .= (300_600 :: Int), "previous" .= Null])
+                        (afterToolFields "read")
+                    )
+                )
+                `shouldSatisfy` \case
+                    Right (AfterTool _ _ _ _ _ size) -> size == Just (ContextTokens 300_600)
+                    _ -> False
 
         it "refuses an afterTool with no output, as the contract requires one" $
             parseHookEvent (encodeObject (KeyMap.delete "output" (afterToolFields "shell")))
@@ -314,6 +328,7 @@ spec = describe "the hooks" $ do
                     Nothing
                     (KeyMap.fromList [("task_id", String "c1")])
                     (object [])
+                    Nothing
                 )
             | tool <- [StopAgent, Shell]
             ]
@@ -431,6 +446,7 @@ spec = describe "the hooks" $ do
                         Nothing
                         (KeyMap.fromList [("command", String command)])
                         (object ["stdout" .= (stdout :: Text), "stderr" .= ("" :: Text)])
+                        Nothing
                     )
             spawnedOf role =
                 wants
@@ -442,6 +458,7 @@ spec = describe "the hooks" $ do
                         (Just spawnCall)
                         (KeyMap.fromList [("subagent_type", String role)])
                         (object ["status" .= ("completed" :: Text), "agentId" .= ("c1" :: Text)])
+                        Nothing
                     )
         it "binds the caller to the run its state init printed" $
             ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d /n /wt\n"
@@ -855,7 +872,7 @@ eventOf = \case
 toolOf :: HookEvent -> Maybe Tool
 toolOf = \case
     BeforeTool _ tool _ _ _ -> Just tool
-    AfterTool _ tool _ _ _ -> Just tool
+    AfterTool _ tool _ _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing
     PromptExpansion _ _ -> Nothing

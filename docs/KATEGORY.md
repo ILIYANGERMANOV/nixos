@@ -77,6 +77,11 @@ claude-kategory
 
 To remove it: `nix profile remove claude-kategory`.
 
+To drive it from your phone, run `claude-kategory-drive [--name <n>]`
+instead (`nix run "github:ILIYANGERMANOV/nixos#claude-kategory-drive"`). It
+hosts one session on Remote Control, and a long run clears its own context
+and goes on without you.
+
 ## What you get
 
 The skills to run, `/engineer` first:

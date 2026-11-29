@@ -104,6 +104,10 @@ stateCalls steps cwd command =
         Register {} -> True
         -- It writes nothing, whatever run it reads.
         Resume _ _ -> False
+        -- It records a nudge in the session's run.
+        Relay _ -> True
+        -- It names its run and reads nothing.
+        Prompt _ -> False
         -- It opens with the run's id, so it reads another run's state safely (#432).
         OnRun ShowRun -> False
         -- It names the need's run, whatever directory it runs in, as a gap move does.
@@ -152,6 +156,8 @@ reachOf = \case
     MoveGap _ _ -> OwnRun
     Register {} -> OwnRun
     Resume _ _ -> OwnRun
+    Relay _ -> OwnRun
+    Prompt _ -> OwnRun
     Report _ _ -> OwnRun
     Sql _ -> OwnRun
 

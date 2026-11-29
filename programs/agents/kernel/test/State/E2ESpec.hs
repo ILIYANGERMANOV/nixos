@@ -6,7 +6,7 @@ slice C's.
 module State.E2ESpec (spec) where
 
 import Concurrently (bothAtOnce)
-import Control.Monad (replicateM_, void, (<=<))
+import Control.Monad (filterM, replicateM_, void, (<=<))
 import Data.Aeson (Value (..), encode, object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -14,7 +14,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Foldable (for_)
-import Data.List (isSuffixOf)
+import Data.List (intercalate, isSuffixOf)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
@@ -53,7 +53,12 @@ import System.Directory (
  )
 import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (..))
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath (
+    searchPathSeparator,
+    splitSearchPath,
+    takeDirectory,
+    (</>),
+ )
 import System.IO (utf8)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
@@ -4036,9 +4041,14 @@ withRepo :: (Repo -> IO ()) -> IO ()
 withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
     inherited <- getEnvironment
     sh <- fromMaybe (error "no sh on PATH") <$> findExecutable "sh"
+    -- The host's own factory-ctl would make init print the factory's drive step (State.Cli.View.driveStep).
+    hostPath <-
+        filterM
+            (fmap not . doesFileExist . (</> "factory-ctl"))
+            (foldMap splitSearchPath (lookup "PATH" inherited))
     let bin = root </> "bin"
         prJson = root </> "pr.json"
-        path = bin <> maybe "" (":" <>) (lookup "PATH" inherited)
+        path = intercalate [searchPathSeparator] (bin : hostPath)
         fixed =
             [ ("PATH", path)
             , ("HOME", root)
@@ -4055,7 +4065,12 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
                 , work = root </> "work"
                 , notes = root </> "notes"
                 , prJson
-                , env = fixed <> [kv | kv@(name, _) <- inherited, name `notElem` map fst fixed]
+                , env =
+                    fixed
+                        <> [ kv
+                           | kv@(name, _) <- inherited
+                           , name `notElem` "KATEGORY_DRIVEN" : map fst fixed
+                           ]
                 }
     createDirectory bin
     -- `gh pr view [<url>] --json ...` as gh answers it: the PR a URL names, open
