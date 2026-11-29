@@ -327,6 +327,14 @@ spec = describe "state-hook over the doubles" $ do
                             ]
                         )
 
+            it "records the span of a researcher spawned past the researchers' budget" $ \world -> do
+                _ <- drive world [Record ["fuel.set", "low"], Record ["gather.research"]]
+                _ <- hook world "spawn" (spawnedAs "researcher" "a1")
+
+                _ <- hook world "spawn" (spawnedAs "researcher" "a2")
+
+                length . filter (== "span_started") <$> loggedEvents world `shouldReturn` 2
+
             it "tells a researcher's hand-back with another still running to wait for it" $ \world -> do
                 _ <- drive world researching
                 _ <- hook world "spawn" (spawnedAs "researcher" "a0")

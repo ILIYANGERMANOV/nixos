@@ -1159,8 +1159,12 @@ runAnswer steps call bound found want = case want of
                     , event <- spawnedAt steps run.g run.state.at role
                     ]
              in case commit stamp run (opening <> spanStarted run parent spawn) of
+                    -- A refused opening (a budget used up) still records its span: the agent runs either way.
                     Left refusal ->
-                        ( []
+                        ( either
+                            (const [])
+                            (map (.envelope) . fst)
+                            (commit stamp run (spanStarted run parent spawn))
                         , failureText "spawn" (explainIn run.g run.state refusal)
                         )
                     Right (written, after) ->
