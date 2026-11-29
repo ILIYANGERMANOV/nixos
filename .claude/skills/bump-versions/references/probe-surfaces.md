@@ -88,9 +88,7 @@ Always test both sides: what must be denied, and what must still work
 ## OpenCode
 
 - Read the release notes and the upstream compare
-  (`gh api repos/<owner>/opencode/compare/v<old>...v<new>`; `llm-agents`'
-  `packages/opencode` names the repo) for config, plugin, permission, CLI or
-  env changes.
-- Run `nix build --no-link .#checks.x86_64-linux.opencode
-  .#checks.x86_64-linux.opencode-headless`. They run offline against a
-  scripted model.
+  (`gh api repos/sst/opencode/compare/v<old>...v<new>`) for config, plugin,
+  permission, CLI or env changes.
+- The OpenCode checks in step 4 of the skill run offline against a scripted
+  model.
