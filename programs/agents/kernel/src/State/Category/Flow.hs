@@ -21,6 +21,8 @@ module State.Category.Flow (
     AgentRole (..),
     roleText,
     Join,
+    Joins (..),
+    Joined (..),
     Name (..),
     nameText,
     scoped,
@@ -64,7 +66,6 @@ import State.Category.Step (
     spawnedOutcome,
  )
 import State.Category.Ty (KnownTy, NotSum, Ty, TyOf (..))
-import Type.Reflection (Typeable)
 
 {- | The exit of @f ':>' g@: either side's, and the same type when both have
 one. The last equation turns a mismatch into a message naming both types,
@@ -82,6 +83,30 @@ type family Join a b where
                 ':<>: 'Text " and "
                 ':<>: 'ShowType b
             )
+
+{- | The exits two sides of a ':>' may have, as 'Join' joins them: its
+witness tells the graph which side's exit is the whole's. Two exits of
+different types have no instance, and 'Join' names both.
+-}
+class Joins (e1 :: Maybe Ty) (e2 :: Maybe Ty) where
+    joined :: Joined e1 e2
+
+{- | Whose exit the whole's is: the right side's, as the left has none; the
+left's, as the right has none; or both sides', one type.
+-}
+data Joined (e1 :: Maybe Ty) (e2 :: Maybe Ty) where
+    RightExit :: Joined 'Nothing e
+    LeftExit :: Joined ('Just a) 'Nothing
+    SameExit :: Joined ('Just a) ('Just a)
+
+instance Joins 'Nothing e where
+    joined = RightExit
+
+instance Joins ('Just a) 'Nothing where
+    joined = LeftExit
+
+instance Joins ('Just a) ('Just a) where
+    joined = SameExit
 
 {- | A flow's structure, one constructor per 'Flow' constructor: each
 builds its own, so a term's type holds its whole structure, and
@@ -160,7 +185,9 @@ data Flow (s :: Shape) (i :: Ty) (e :: Maybe Ty) (o :: Ty) where
     {- | Series: an exit of either side exits the whole. Law: associative,
     @(f :> g) :> h = f :> (g :> h)@.
     -}
-    (:>) :: Flow f a e1 b -> Flow g b e2 c -> Flow (f :>> g) a (Join e1 e2) c
+    (:>) ::
+        (Joins e1 e2) =>
+        Flow f a e1 b -> Flow g b e2 c -> Flow (f :>> g) a (Join e1 e2) c
     {- | A step, or a 'Fork' of a step, whose events spend a budget, its
     step's 'Meter': at most the limit at the run's Fuel, then what 'AtCap'
     says. A step with no 'Meter' cannot be capped, nor can any other flow
@@ -177,7 +204,7 @@ data Flow (s :: Shape) (i :: Ty) (e :: Maybe Ty) (o :: Ty) where
     once, @Loop n f = Catch (f :> Loop n f)@.
     -}
     Loop ::
-        (NotSum a, Typeable b) =>
+        (NotSum a) =>
         Name -> Flow f a ('Just b) a -> Flow (LoopS f) a 'Nothing b
     {- | The copairing: each summand runs its branch, the branch of its
     label, so a branch missing or out of the sum's order does not compile.
@@ -191,7 +218,7 @@ data Flow (s :: Shape) (i :: Ty) (e :: Maybe Ty) (o :: Ty) where
     summand, so a sum exit comes only from a step's labelled exits. Law:
     @Catch (Exit) = Id@.
     -}
-    Exit :: (NotSum b, Typeable b) => Flow ExitS b ('Just b) c
+    Exit :: (NotSum b) => Flow ExitS b ('Just b) c
     {- | The body once per item, in order, in this run: #351's @map@.
     Law: a fold over the list, the body's states drawn once, its out going
     back to its first state for the next item; @<first>.each_done@ leaves.
@@ -221,7 +248,7 @@ data Flow (s :: Shape) (i :: Ty) (e :: Maybe Ty) (o :: Ty) where
     Laws: @Catch (f :> g) = f :> Catch g@ for an @f@ with no exit, and
     @Catch (Case bs) = Case (each b, Catch b)@.
     -}
-    Catch :: (Typeable b) => Flow f a ('Just b) b -> Flow (CatchS f) a 'Nothing b
+    Catch :: Flow f a ('Just b) b -> Flow (CatchS f) a 'Nothing b
     {- | The body's states, loops, skips and groups named @scope/name@, so
     a flow can sit twice in one graph. The root is unprefixed. Laws:
     @Scope s (f :> g) = Scope s f :> Scope s g@, and
@@ -244,6 +271,7 @@ parentheses (@:>@ binds tighter):
 data Branches (bs :: [Shape]) (ss :: [(Symbol, Ty)]) (e :: Maybe Ty) (c :: Ty) where
     End :: Branches '[] '[] 'Nothing c
     (:&) ::
+        (Joins e1 e2) =>
         Branch f l a e1 c ->
         Branches bs ss e2 c ->
         Branches (f ': bs) ('(l, a) ': ss) (Join e1 e2) c

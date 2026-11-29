@@ -161,3 +161,6 @@ capping a step with no meter). Graph rules are `Clash`es in `GraphSpec` (`NotAwa
   `Catch` drop `NotSum` on their exit and route each summand by its label;
   `Exit` gains `NotSum`. A loop can then end two ways into a `Case`, as
   plan confirm's confirmed and adjusted do.
+  The graph's parts carry the exit in their type, and `:>` and a case's
+  branches take a `Joins e1 e2` witness of which side exits. So a loop or
+  catch takes its body's exit as its out with no run-time type check.

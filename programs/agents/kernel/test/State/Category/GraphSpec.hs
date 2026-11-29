@@ -233,7 +233,7 @@ questions = upTo 3 Extend (Step Interview)
 
 -- | The graphs of two terms and of their series, over terms that build: 'Clash' has its own cases.
 seqGraphs ::
-    (NotSum a, NotSum b, NotSum c) =>
+    (NotSum a, NotSum b, NotSum c, Flow.Joins e1 e2) =>
     Gen (AnyFlow a e1 b) ->
     Gen (AnyFlow b e2 c) ->
     PropertyT IO (OpenGraph, OpenGraph, OpenGraph)

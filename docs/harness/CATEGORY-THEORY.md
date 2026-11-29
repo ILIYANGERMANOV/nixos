@@ -101,7 +101,9 @@ flowchart LR
 - **Identity.** `Id :: Flow IdS a 'Nothing a`.
 - **Composition.** Series `f :> g`. The whole's exit is [`Join e1 e2`][join]:
   either side's exit. When both sides exit, the types must match, else the
-  term does not compile. So composition is partial on exits.
+  term does not compile. So composition is partial on exits. The class
+  `Joins e1 e2` hands `graph` a witness of which side exits, so the graph
+  keeps the exit's type too.
 - **Exits as exceptions (a reading).** Fix an exit type `E`. Terms with no
   exit or exit `E` behave like Kleisli arrows `a -> o + E` of the exception
   monad `- + E` (CWM VI.5). `Id` is its unit, `Exit` raises (`b -> c + b`),

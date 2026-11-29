@@ -334,7 +334,7 @@ data Outcomes (e :: Maybe Ty) (o :: Ty) where
     Continues :: (NotSum o) => OutcomeName -> Outcomes 'Nothing o
     -- | The exit outcome, then the continuing one.
     ExitsOr ::
-        (KnownTy x, NotSum x, Typeable x, NotSum o) =>
+        (KnownTy x, NotSum x, NotSum o) =>
         OutcomeName ->
         OutcomeName ->
         Outcomes ('Just x) o
@@ -342,7 +342,7 @@ data Outcomes (e :: Maybe Ty) (o :: Ty) where
     sum's order, then the continuing one.
     -}
     ExitsOneOf ::
-        (Summands ss, Typeable ss, NotSum o) =>
+        (Summands ss, NotSum o) =>
         OutcomeName -> Outcomes ('Just ('Sum ss)) o
     -- | One outcome per summand, named by its label, in the sum's order.
     Branches :: (Summands ss) => Outcomes 'Nothing ('Sum ss)
