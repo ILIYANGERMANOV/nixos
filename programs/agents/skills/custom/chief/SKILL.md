@@ -121,9 +121,6 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   <ref>:<path>`, so its path-scoped rules load); spawn a researcher to
   search. A research brief names `roots: <path> at origin/main <sha>` and
   the area's rule files.
-- **Hooks are best effort.** A hook prints a `recorded` line after a spawn or
-  a hand-back. No `recorded` line means it missed: record it yourself,
-  `state record <step>.spawned` or `state handback <role>`.
 - **Gaps.** A **gap** is friction an agent actually hit with a flow, a
   skill or `state` (a bug that makes agent runs harder counts). Code tech
   debt (refactors, DRY, large files) is not a gap. Record only a gap you
@@ -135,6 +132,13 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   which row holds what and how to close it.
 - **Writing.** Follow "Writing for people". Each message fits a phone screen
   or two. Separate what you **verified** from what you **inferred**.
+
+**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
+with none, run `state record <step>.spawned`. A worker's hand-back line
+lands in its own transcript, so the hooks may miss it. After a worker's
+hand-back arrives, if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it), pipe
+the hand-back into `state handback <role>`; otherwise never.
 
 ## States
 

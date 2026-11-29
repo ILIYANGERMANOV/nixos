@@ -700,7 +700,18 @@ spec = describe "State.Run.Fold" $ do
                 Left (NoEdge _ _) -> True
                 _ -> False
 
-        it "refuses pick.final at fix once the run moved on from the Stuck ask" $
+        it "exits by pick.final at re_review once Stuck was asked at fix in this round" $
+            atName
+                <$> replay
+                    g
+                    ( logOf
+                        ( started :| fuelSet Balanced
+                            : stuckAtFix <> [askStuck, stepTook (FixDone commit), final]
+                        )
+                    )
+                `shouldBe` Right (Just (StateName "describe"))
+
+        it "refuses pick.final once the next round started after the Stuck ask" $
             replay
                 g
                 ( logOf

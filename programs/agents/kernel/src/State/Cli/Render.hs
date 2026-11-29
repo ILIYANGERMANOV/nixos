@@ -10,9 +10,11 @@ module State.Cli.Render (
     kinds,
     stopRule,
     planWrong,
+    hooksRule,
     handbackRule,
 ) where
 
+import Data.Char (toUpper)
 import Data.List (nub, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -45,6 +47,7 @@ import State.Category.Step (
     StepSet (stepName),
     stateNameText,
  )
+import State.Protocol.Advice (missedHandback)
 import State.Protocol.Handback (
     TokenWord (NeedsDecisionWord),
     tokenWordText,
@@ -233,6 +236,33 @@ planWrong =
         , "> the usual report. Every other finding, security included, goes in the table"
         , "> as usual."
         ]
+
+{- | The paragraph each lead skill carries on what the hooks may miss: its
+hand-back rule is the advice's own ('missedHandback'), wrapped as Markdown.
+-}
+hooksRule :: Text
+hooksRule =
+    Text.unlines . wrap 76 . Text.words $
+        "**Hooks are best effort.** A hook prints a `recorded` line after a spawn; with none, run `state record <step>.spawned`. A worker's hand-back line lands in its own transcript, so the hooks may miss it. "
+            <> capitalised (missedHandback (\command -> "`" <> command <> "`") "<role>")
+            <> "."
+  where
+    capitalised text = case Text.uncons text of
+        Just (first, rest) -> Text.cons (toUpper first) rest
+        Nothing -> text
+
+-- | Words into lines of at most this many characters, greedily; a longer word stands alone.
+wrap :: Int -> [Text] -> [Text]
+wrap width = go
+  where
+    go = \case
+        [] -> []
+        word : rest -> fill word rest
+    fill current = \case
+        word : rest
+            | Text.length current + 1 + Text.length word <= width ->
+                fill (current <> " " <> word) rest
+        rest -> current : go rest
 
 {- | The line every step runner's brief carries: a hand-back whose line 1
 opens with no token goes unrecorded where the run needs one (#439).

@@ -494,7 +494,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
     Nothing -> recorded <$> done (not forked)
     Just (Ready _) -> recorded <$> done False
     Just token@(NeedsDecision need) ->
-        closing <$> case need of
+        deciding <$> case need of
             Asks question -> Right (recorded (asked question))
             StuckOn why -> Right (recorded (asked (Question stuckQId Stuck why)))
             PlanWrong _ -> triage token
@@ -506,14 +506,25 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
   where
     recorded events = Typed events Nothing
     -- A forked worker is done whatever it says: its child hands back first.
-    closing typed = typed {events = donePrefix <> typed.events}
-    donePrefix = case (forked, done False) of
+    closing = prefixed (donePrefix forked)
+    {- A report step's worker delivered its findings beside its decision: the
+    step is done too. One whose done needs a field it lacks (a review's head) is not.
+    -}
+    deciding = prefixed decidedPrefix
+    decidedPrefix = donePrefix (forked || reports)
+    prefixed prefix typed = typed {events = prefix <> typed.events}
+    donePrefix closes = case (closes, done False) of
         (True, Right events) -> events
         _ -> []
     -- The question's line comes after the done prefix: its qid is that line's id.
     stuckQId = case next of
-        QId run n -> QId run (n + genericLength donePrefix)
+        QId run n -> QId run (n + genericLength decidedPrefix)
     forked = isJust (forkedStep steps g state agent)
+    reports = case stepHere steps g state agent of
+        Just (place, step) -> case fst (doneOf place.scope step) of
+            AsReport -> True
+            WithToken -> False
+        Nothing -> False
     -- Logged, so @state next@ advises the triage until the run asks it.
     triage token =
         (\line -> Typed [Event.WorkerHandedBack agent line] (Just line))

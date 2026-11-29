@@ -48,6 +48,41 @@ setup() {
   [ "$(stale_inputs)" = state.cabal ]
 }
 
+# A live daemon whose verdict settled, a stand-in for one GHCi stopped at a
+# failing module: a later source edit is outside what it loaded.
+settled_daemon() {
+  bash -c 'sleep 1000; :' "ghcid --outputfile $outf" >/dev/null 2>&1 3>&- &
+  daemon=$!
+  version=1
+  echo "$version" >"$stamp"
+  respawn_on=()
+  settle_seconds=0
+  spawn_seconds=0
+}
+
+@test "a red verdict that stopped watching still shows GHC's errors" {
+  printf 'src/A.hs:1:1: error\n' >"$outf"
+  touch -d '-10 seconds' "$outf"
+  touch src/B.hs
+  settled_daemon
+  run typecheck
+  kill "$daemon"
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = 'src/A.hs:1:1: error' ]
+  [ "${lines[-1]}" = src/B.hs ]
+}
+
+@test "a green verdict that stopped watching names what is unchecked" {
+  echo 'All good' >"$outf"
+  touch -d '-10 seconds' "$outf"
+  touch src/B.hs
+  settled_daemon
+  run typecheck
+  kill "$daemon"
+  [ "$status" -eq 2 ]
+  [ "${lines[-1]}" = src/B.hs ]
+}
+
 @test "a filter that runs no example fails" {
   request_id=7
   echo '7 0 0' >"$test_result"

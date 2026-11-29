@@ -60,11 +60,12 @@ import State.Run.Fold (
     Problem (..),
     Round (..),
     RunState (..),
+    Standing (..),
     fuelOf,
     goalOf,
     nodeName,
-    over,
     recordedPr,
+    standingOf,
  )
 
 projection :: Projection
@@ -179,11 +180,10 @@ runStateRow trace =
   where
     state = snd (NonEmpty.last trace)
     (worktree, repo) = placeOf state.start (fmap fst trace)
-    status = case state.stopped of
-        Just stop -> Stopped stop
-        Nothing
-            | over state -> Finished
-            | otherwise -> Active
+    status = case standingOf state of
+        RunActive -> Active
+        RunStopped stop -> Stopped stop
+        RunFinished -> Finished
 
 {- | Each stay: a line moves the run in when the state it leaves the run at
 differs from the one before, or when it opens a round, as a loop's back edge

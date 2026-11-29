@@ -121,6 +121,7 @@ import State.Cli.Command (
     parseHook,
     refusalCode,
     refusedNote,
+    resumeInit,
     retryOf,
     sqlRefused,
     tenXInitFix,
@@ -130,6 +131,7 @@ import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
 import State.Cli.Resume qualified as Resume
 import State.Cli.Route (
+    Lead (..),
     StateCall (..),
     Target (..),
     cdThen,
@@ -527,8 +529,12 @@ jobReply steps name input call job = case job of
                         (pure Nothing)
                         (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
                         slot
-                pure
-                    (maybe Quiet Deny (Route.gate (leadOf ((.role) =<< call.agent) began) gate))
+                let lead = leadOf ((.role) =<< call.agent) began
+                resumable <- case lead of
+                    SkillLead _ -> liveHere call.cwd
+                    RoleLead -> pure Nothing
+                    NotLead -> pure Nothing
+                pure (maybe Quiet Deny (Route.gate lead resumable gate))
     Asks want ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
@@ -1035,9 +1041,29 @@ runHere dir =
         pointedRun >>= \case
             Just (Right started)
                 | Just start <- Fold.runStart started.event ->
-                    either (const Nothing) (Just . Binding started.run start.notes) <$> Git.toplevel
+                    bindingAtTop started.run start.notes
             Just _ -> pure Nothing
             Nothing -> pure Nothing
+
+{- | The live run the pointer of the worktree a directory is in names, as
+the binding its @state init@ would write; none for a run that ended, is gone
+or does not replay.
+-}
+liveHere :: (Shell es) => FilePath -> Eff es (Maybe Binding)
+liveHere dir =
+    FileSystem.inDirectory dir $
+        gitDir >>= \case
+            Left _ -> pure Nothing
+            Right gd ->
+                pointed gd >>= \case
+                    Nothing -> pure Nothing
+                    Just run -> case liveness run of
+                        Ended _ -> pure Nothing
+                        Live -> bindingAtTop run.run run.start.notes
+
+-- | The binding of a run in these notes to the worktree the current directory is in; none outside one.
+bindingAtTop :: (Git :> es) => RunId -> FilePath -> Eff es (Maybe Binding)
+bindingAtTop run notes = either (const Nothing) (Just . Binding run notes) <$> Git.toplevel
 
 {- | The worktree's run a spawned worker works for, if one reads: without
 one, its brief is the whole of it, as with no run.
@@ -1126,15 +1152,19 @@ runAnswer steps call bound found want = case want of
         parent <- callerSpan call
         (facts, told) <- readFacts
         onHook facts.pr $ \stamp run ->
-            -- At a choice, the spawn of an action's worker opens a child; elsewhere it records nothing.
+            -- At a fork, or a choice with one pick into it, the spawn of its worker opens a child; elsewhere it records nothing.
             let opening =
                     [ (Cli, event)
                     | Just role <- [spawned]
-                    , Just event <- [spawnedAt steps run.state.at role]
+                    , event <- spawnedAt steps run.g run.state.at role
                     ]
              in case commit stamp run (opening <> spanStarted run parent spawn) of
+                    -- A refused opening (a budget used up) still records its span: the agent runs either way.
                     Left refusal ->
-                        ( []
+                        ( either
+                            (const [])
+                            (map (.envelope) . fst)
+                            (commit stamp run (spanStarted run parent spawn))
                         , failureText "spawn" (explainIn run.g run.state refusal)
                         )
                     Right (written, after) ->
@@ -3362,7 +3392,7 @@ heldHere gd notes =
     elsewhere =
         liveIn notes
             >>= maybe (pure (Right Nothing)) (\run -> Left . heldThere run <$> boundTop run)
-    resume = "state init --notes " <> Text.pack notes
+    resume = resumeInit notes
     heldThere run top =
         Failure
             BadInput
@@ -3438,10 +3468,10 @@ spawnedIn parent child task worktree =
 data Liveness = Live | Ended Text
 
 liveness :: RunState -> Liveness
-liveness state = case (state.stopped, Fold.over state) of
-    (Just stop, _) -> Ended ("stopped: " <> reasonText stop.reason <> " " <> stop.why)
-    (Nothing, True) -> Ended "finished"
-    (Nothing, False) -> Live
+liveness state = case Fold.standingOf state of
+    Fold.RunActive -> Live
+    Fold.RunStopped stop -> Ended ("stopped: " <> reasonText stop.reason <> " " <> stop.why)
+    Fold.RunFinished -> Ended "finished"
 
 -- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
 data Begin = Begin {principal :: Principal, flow :: FlowName, fuel :: Maybe Fuel}
@@ -3621,6 +3651,7 @@ rendered steps block flow = case block of
     Kinds -> Render.kinds
     StopRule -> Render.stopRule
     PlanWrong -> Render.planWrong
+    HooksRule -> Render.hooksRule
     InitLine -> case flow of
         EngineerFlow -> initFix <> "\n"
         TenXFlow -> tenXInitFix <> "\n"

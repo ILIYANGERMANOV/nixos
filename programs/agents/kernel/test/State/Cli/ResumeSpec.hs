@@ -71,6 +71,22 @@ spec = describe "state resume over the doubles" . before newWorld $ do
         ran <- state world ["resume"]
         pure (golden "resume/fresh.txt" (decodeUtf8Lenient ran.stdout))
 
+    it "names the init that binds a fresh session to an active run" $ \world -> do
+        _ <- startedRun world
+        run <- runOf world
+        out <- succeeded =<< state world ["resume"]
+        filter (Text.isPrefixOf "take over: ") out
+            `shouldBe` [ "take over: cd /work && state init --notes /notes   (resumes run "
+                            <> run
+                            <> ", binds this session)"
+                       ]
+
+    it "names no take-over for a stopped run" $ \world -> do
+        _ <- startedRun world
+        _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+        out <- succeeded =<< state world ["resume"]
+        filter (Text.isPrefixOf "take over: ") out `shouldBe` []
+
     it "lists an older goal in force by its seq, but not the goal line's" $ \world -> do
         _ <- startedIn world ["--goal", "first"]
         _ <- succeeded =<< state world ["record", "instructed", "goal", "second"]

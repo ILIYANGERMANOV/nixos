@@ -46,6 +46,10 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   }
 
   block ${engineer}/SKILL.md "states --flow engineer"
+  block ${engineer}/SKILL.md hooks
+  block ${tenX}/SKILL.md hooks
+  block ${architect}/SKILL.md hooks
+  block ${chief}/SKILL.md hooks
   block ${engineer}/references/blockers.md stop-rule
   block ${engineer}/references/blockers.md plan-wrong
   block ${engineer}/references/blockers.md kinds

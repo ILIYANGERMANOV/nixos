@@ -343,7 +343,7 @@ spec = describe "State.Protocol.Advice" $ do
                 explained
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
-                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after one, run state record gather/research.spawned, or pipe the hand-back into state handback researcher; then state next"
+                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next"
                                , "outcomes:"
                                , "  gather/research.spawned - back to gather, the gather loop's next round"
                                ]
@@ -417,7 +417,7 @@ spec = describe "State.Protocol.Advice" $ do
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
         explainedAt (runAt (knobs Balanced <> take 16 happyPath))
-            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: with no recorded line after it, pipe it into state handback review-lead; then state next"
+            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
                        , "outcomes:"
                        , "  review.clean - on to describe"
                        , "  review.rows - on to pick"
@@ -455,6 +455,36 @@ spec = describe "State.Protocol.Advice" $ do
                                [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
                                ]
                            ]
+
+        it
+            "offers pick.final beside the re-review once Stuck was answered at fix in this round"
+            $ filter
+                ("pick.final" `Text.isInfixOf`)
+                ( explainedAt
+                    ( atPick
+                        Balanced
+                        (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
+                    )
+                )
+                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                           ]
+
+        it "stuck_is_asked_once_a_round" . hedgehog $ do
+            same <- forAll (Gen.element ["A", "B", "C"])
+            first <- forAll (Gen.subsequence ["A", "B", "C"])
+            second <- forAll (Gen.subsequence ["A", "B", "C"])
+            third <- forAll (Gen.subsequence ["A", "B", "C"])
+            answer <- forAll (Gen.element ["go on", "stop", "change course"])
+            let answered = stuckRounds (same : first) (same : second) <> answeredStuck answer
+                isStuck = \case
+                    Ask Stuck _ -> True
+                    _ -> False
+            -- The round goes on from fix to re-review: its Stuck question stays answered.
+            isStuck (next noFacts (atPick Max (answered <> [fixDone]))) === False
+            -- The re-review's rows start the next round: still stuck, it is asked again.
+            isStuck
+                (next noFacts (atPick Max (answered <> fixed <> [picked (same : third)])))
+                === True
 
     describe "confirm" $ do
         it "asks Confirm at confirm" $
@@ -1313,6 +1343,16 @@ spec = describe "State.Protocol.Advice" $ do
         ]
     atPick fuel rest =
         runAt (knobs fuel <> take 16 happyPath <> [stepTook (ReviewRows sha)] <> rest)
+    picked rows = stepTook (PickLoop (Picks (Set.fromList (map Label rows)) Map.empty))
+    fixDone = stepTook (FixDone commit)
+    fixed = [fixDone, stepTook (ReReviewRows sha)]
+    -- Two review rounds picking these rows, at fix in the second.
+    stuckRounds one two = [picked one] <> fixed <> [picked two]
+    answeredStuck answer =
+        [ Asked (Asking goOn (StateName "fix") Itself)
+        , Forwarded goOn.qid TheUser
+        , Answered goOn.qid (Chose answer) TheUser
+        ]
     -- A Design question the run's own row forwards: asked, then forwarded at once.
     askedUp line above =
         ( which

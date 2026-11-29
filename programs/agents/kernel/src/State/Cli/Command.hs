@@ -24,6 +24,8 @@ module State.Cli.Command (
     optparseText,
     failureText,
     initFix,
+    pathWord,
+    resumeInit,
     tenXInitFix,
     architectInitFix,
     chiefInitFix,
@@ -318,7 +320,15 @@ data Raise = AsAsked | ToSecurity
 data AnswerMode = AsChosen | AsOther | AsPark
 
 -- | What @state render@ prints: each a block the skills paste.
-data Block = States | FuelRows | Mermaid | Kinds | StopRule | PlanWrong | InitLine
+data Block
+    = States
+    | FuelRows
+    | Mermaid
+    | Kinds
+    | StopRule
+    | PlanWrong
+    | HooksRule
+    | InitLine
     deriving stock (Eq, Show, Enum, Bounded)
 
 {- | Why a command did nothing, as @state <sub>: what - why@ and a @fix:@
@@ -349,6 +359,19 @@ failureText sub failure =
 -- | The fix where a run is missing: start one, its notes dir as the skills name it.
 initFix :: Text
 initFix = "state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+
+{- | The init that resumes the live run a worktree's pointer names in these
+notes, and binds the session that runs it: init is idempotent, and only its
+output binds (the @bind@ hook).
+-}
+resumeInit :: FilePath -> Text
+resumeInit notes = "state init --notes " <> pathWord notes
+
+-- | A path as a shell line reads it back: bare when it can be, else single-quoted.
+pathWord :: FilePath -> Text
+pathWord path = case shellPath path of
+    Just _ -> Text.pack path
+    Nothing -> "'" <> Text.replace "'" "'\\''" (Text.pack path) <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text
@@ -1140,6 +1163,7 @@ blockName = \case
     Kinds -> "kinds"
     StopRule -> "stop-rule"
     PlanWrong -> "plan-wrong"
+    HooksRule -> "hooks"
     InitLine -> "init"
 
 -- | A log whose first line starts no run: it has no flow to explain against.
