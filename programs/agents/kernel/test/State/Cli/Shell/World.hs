@@ -613,8 +613,6 @@ spawnedBy spawnerRole spawner role =
         , "usage" .= Null
         ]
 
--- | The agent (@Null@: the lead) read a file: any tool's call, done.
-
 {- | The main session's context warning in tokens the world's @state-hook@
 is installed with, as the build sets it from @hooks/context.json@.
 -}
