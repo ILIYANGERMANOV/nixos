@@ -20,8 +20,10 @@ stateDiagram-v2
   standards_plan --> align_plan: done
   align_plan --> present: done
   present --> confirm: done
-  confirm --> gather: adjusted
+  confirm --> adjust: adjusted
   confirm --> draft: confirmed
+  confirm --> present: questions
+  adjust --> gather: done
   draft --> implement: done
   implement --> skip_refactor: done
   skip_refactor --> refactor: run

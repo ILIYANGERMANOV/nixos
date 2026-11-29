@@ -44,7 +44,7 @@ spec = Hspec.describe "State.Flow.Block" $ do
             `shouldBe` ([] :: [String])
 
     {- Each cap keeps today's rounds as spends: a round after the first is
-    an adjusted plan, a fix of a red CI, a re-review.
+    an adjusted plan, a question about the plan, a fix of a red CI, a re-review.
     -}
     it "caps each loop's metered step, and says what a spend past it does" $
         Map.fromList
@@ -56,7 +56,8 @@ spec = Hspec.describe "State.Flow.Block" $ do
                 ( Map.fromList
                     [ ("Researchers", (PerFuel (UpTo 1) (UpTo 5) PerGroup, Extend))
                     , ("Interview questions", (UpTo <$> PerFuel 15 30 50, Extend))
-                    , ("Plan rounds", (always (UpTo 3), Stop))
+                    , ("Plan rounds", (always (UpTo 5), Stop))
+                    , ("Questions", (always (UpTo 10), Extend))
                     , ("Re-reviews", (UpTo <$> PerFuel 1 3 5, Refuse))
                     , ("CI fixes", (always (UpTo 5), Stop))
                     ]

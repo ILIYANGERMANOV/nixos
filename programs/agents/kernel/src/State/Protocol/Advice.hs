@@ -100,6 +100,7 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Category.Ty (KnownTy (..), TyOf (..), TyVal)
+import State.Flow.Block (gatherName)
 import State.Protocol.Handback (
     Need (Asks),
     Token (NeedsDecision),
@@ -196,6 +197,7 @@ import State.Run.Fold (
     awaitedOpen,
     budgets,
     childFork,
+    correction,
     currentFan,
     fanIn,
     fuelOf,
@@ -221,7 +223,11 @@ import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (fanNamed)
 import State.Step.Fuel (Sing (Fuel))
-import State.Step.Plan (Outcome (..), Sing (Confirm, Present))
+import State.Step.Plan (
+    Outcome (..),
+    Sing (Confirm, PlanS, Present),
+    correctionText,
+ )
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
@@ -1067,6 +1073,11 @@ stuckText found =
 factLines :: OpenGraph -> Facts -> RunState -> [Text]
 factLines g facts state =
     ["fuel: " <> fuelName (fuelOf state)]
+        <> [ "Re-plan for: " <> correctionText c
+           | At place <- [state.at]
+           , place.name `elem` [namedState gatherName, stepName PlanS]
+           , Just c <- [correction state]
+           ]
         <> map (spentText . snd) (shownBudgets g state)
         <> ["changed lines: " <> tshow changed | Just changed <- [facts.changedLines]]
         <> [ "PR: " <> urlText pr.draft.url <> readinessText pr.readiness

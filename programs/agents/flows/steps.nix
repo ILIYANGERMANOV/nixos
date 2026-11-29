@@ -260,7 +260,7 @@ in
     };
     present = {
       runner = "inline";
-      task = "Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Ask nothing: `confirm` asks.";
+      task = "Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or \"no change\". Never re-send the whole plan. Ask nothing: `confirm` asks.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -272,7 +272,19 @@ in
     };
     confirm = {
       runner = "inline";
-      task = "Propose: one message, `<notes>/present.md` then one Confirm question as its final text. `confirmed` builds it; `adjusted` gathers again.";
+      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`.";
+      tools = [ ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ "ask" ];
+      flows = [
+        "engineer"
+        "10x"
+      ];
+    };
+    adjust = {
+      runner = "inline";
+      task = "Propose: record what the user wants changed, in one line, in their words: `state record adjust.done \"<correction>\"`. If they did not say, ask them first. The next gather and plan are for that correction only.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;

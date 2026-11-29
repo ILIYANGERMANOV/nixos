@@ -91,6 +91,50 @@ spec = describe "the state binary" $ do
                            ]
 
         it
+            "takes questions on the plan, then an adjust that gathers again, then a confirm on to draft"
+            $ \repo -> do
+                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                adjusted <-
+                    drive
+                        bin
+                        repo
+                        ( Record ["fuel.set", "low"]
+                            : proposed
+                                <> [ Record ["confirm.questions"]
+                                   , Record ["present.done"]
+                                   , Record ["confirm.adjusted"]
+                                   , Record ["adjust.done", "one module, not two"]
+                                   ]
+                        )
+                atGather <- succeeded =<< state bin repo ["next"]
+                confirmed <- driveOn bin repo (proposed <> [Record ["confirm.confirmed"]])
+                (adjusted, filter (Text.isInfixOf "Re-plan for") atGather, confirmed)
+                    `shouldBe` (
+                                   [ "fuel.set -> gather"
+                                   , "gather.enough -> gather/notes"
+                                   , "gather/notes.done -> plan"
+                                   , "artifact -> plan"
+                                   , "plan.done -> skip_refine"
+                                   , "skip_refine.skip -> present"
+                                   , "present.done -> confirm"
+                                   , "confirm.questions -> present"
+                                   , "present.done -> confirm"
+                                   , "confirm.adjusted -> adjust"
+                                   , "adjust.done -> gather"
+                                   ]
+                               , ["  Re-plan for: one module, not two"]
+                               ,
+                                   [ "gather.enough -> gather/notes"
+                                   , "gather/notes.done -> plan"
+                                   , "artifact -> plan"
+                                   , "plan.done -> skip_refine"
+                                   , "skip_refine.skip -> present"
+                                   , "present.done -> confirm"
+                                   , "confirm.confirmed -> draft"
+                                   ]
+                               )
+
+        it
             "runs a user's round on an existing PR: GitHub's PR is its draft, unasked, and ready is skipped"
             $ \repo -> do
                 _ <- startedIn bin repo ["--notes", repo.notes, "--pr", roundUrlString]
@@ -161,7 +205,8 @@ spec = describe "the state binary" $ do
                            , "engineer/present.done -> engineer/confirm"
                            ]
             asked <- succeeded =<< state bin repo ["next"]
-            take 1 asked `shouldSatisfy` all (Text.isInfixOf "confirmed, or adjusted?")
+            take 1 asked
+                `shouldSatisfy` all (Text.isInfixOf "confirmed, or adjusted, or questions?")
 
         it
             "walks a chief's architect request: its ticket written, then edited, and enough on to next"
@@ -550,7 +595,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                ]
                            )
 

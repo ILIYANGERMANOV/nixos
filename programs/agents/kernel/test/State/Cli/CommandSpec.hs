@@ -861,9 +861,18 @@ spec = describe "State.Cli.Command" $ do
             (explain g Balanced (runAt researching).at (OutOfBudget (capOf "Researchers") 5)).fix
                 `shouldBe` "state record extend <why> | state record gather/research.spawned"
 
-        it "fixes a plan round past the cap by confirming or stopping" $
-            (explain g Balanced (runAt planned).at (OutOfBudget (capOf "Plan rounds") 3)).fix
-                `shouldBe` "state record confirm.confirmed | state stop rounds <why>"
+        it "fixes a plan round past the cap by stopping" $
+            ( explain
+                g
+                Balanced
+                (runAt (planned <> [stepTook ConfirmAdjusted])).at
+                (OutOfBudget (capOf "Plan rounds") 5)
+            ).fix
+                `shouldBe` "state stop rounds <why>"
+
+        it "fixes a question past the cap by extending, confirming or adjusting" $
+            (explain g Balanced (runAt planned).at (OutOfBudget (capOf "Questions") 10)).fix
+                `shouldBe` "state record extend <why> | state record confirm.adjusted | state record confirm.confirmed"
 
         it "fixes a re-review past the cap by the loop's exit alone" $
             (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fix

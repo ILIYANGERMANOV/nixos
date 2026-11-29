@@ -554,6 +554,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Plan.PlanS -> inline s
             Plan.Present -> inline s
             Plan.Confirm -> inline s
+            Plan.Adjust -> inline s
         BuildLayer -> case s of
             -- An implementer that names no areas may have touched any (#360's state help).
             Build.Implement ->

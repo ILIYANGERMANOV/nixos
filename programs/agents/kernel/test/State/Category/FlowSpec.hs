@@ -39,6 +39,7 @@ import State.Step.Build (Sing (..))
 import State.Step.Fan (Sing (..), engineers)
 import State.Step.Gather (Sing (..))
 import State.Step.Plan (Sing (..))
+import State.Step.Request (Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
 import State.Step.Ship (Sing (..))
 import Test.Hspec (Expectation, Spec, describe, expectationFailure, it)
@@ -58,8 +59,8 @@ spec = describe "State.Category.Flow" $ do
 
         it "an optional step with an exit" $
             rejected
-                "Couldn't match type: Just State.Category.Ty.Plan with: Nothing"
-                (skippable Confirm (always Never))
+                "Couldn't match type: Just State.Category.Ty.PR with: Nothing"
+                (skippable AwaitCi (always Never))
 
         it "a loop whose body never exits" $
             rejected
@@ -86,13 +87,13 @@ spec = describe "State.Category.Flow" $ do
         -}
         it "a series whose two sides exit with different types" $
             rejected
-                "Both sides of :> exit, with different types: State.Category.Ty.PR and State.Category.Ty.Plan"
-                ( Do (Merge engineers) :> Do PlanS :> Do Confirm ::
+                "Both sides of :> exit, with different types: State.Category.Ty.PR and State.Category.Ty.Diff"
+                ( Do (Merge engineers) :> Do OpenBranch :> Do Review ::
                     Flow
                         _
                         ('State.Category.Ty.List 'State.Category.Ty.PR)
                         ('Just 'State.Category.Ty.PR)
-                        'State.Category.Ty.Ctx
+                        'State.Category.Ty.Findings
                 )
 
         it "capping a flow that is neither a step nor a fork of one" $

@@ -6,6 +6,7 @@ module State.Flow.Block (
     agree,
     AgreeS,
     gather,
+    gatherName,
     GatherS,
     gatherResearcherLimit,
     research,
@@ -58,7 +59,7 @@ import State.Step.Review (ReviewStep (..), Sing (..))
 import State.Step.Ship (ShipStep (..), Sing (..))
 
 {- | Gather and propose until a plan is confirmed: both flows open with it.
-Three adjusted plans are the cap, then a stop: a plan that never settles
+Five adjusted plans are the cap, then a stop: a plan that never settles
 needs the user.
 -}
 agree :: Flow AgreeS 'Ctx 'Nothing 'Plan
@@ -75,12 +76,16 @@ the user is asked whether to go on, and @extend@ grants both again.
 gather :: Flow GatherS 'Ctx 'Nothing 'Ctx
 gather =
     researchLoop
-        "gather"
+        gatherName
         gatherResearcherLimit
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
     -- The questions the user is asked in an interview, by Fuel.
     questionLimit = UpTo <$> PerFuel 15 30 50
+
+-- | The gathering's loop and pick state.
+gatherName :: Name
+gatherName = "gather"
 
 type GatherS = ResearchLoopS '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
 
@@ -163,14 +168,25 @@ type MergedS = ScopeS (AwaitS :>> DoS Notes)
 gatherResearcherLimit :: PerFuel Limit
 gatherResearcherLimit = PerFuel (UpTo 1) (UpTo 5) PerGroup
 
-{- | A confirmed plan exits; an adjusted one goes back to gathering. Confirm
-is asked at every level, after the plan is presented to the user.
--}
+-- | Write the plan, refine it, then settle it with the user.
 propose :: Flow ProposeS 'Ctx ('Just 'Plan) 'Ctx
-propose = Do PlanS :> refine :> Do Present :> upTo 3 Stop (Step Confirm)
+propose = Do PlanS :> refine :> settle
 
-type ProposeS =
-    DoS PlanS :>> SkippableS 'Plan RefineS :>> DoS Present :>> CappedS (DoS Confirm)
+type ProposeS = DoS PlanS :>> SkippableS 'Plan RefineS :>> SettleS
+
+{- | Present the plan and confirm it, at every level. Questions about it
+present it again, with the answers: ten per plan round, then the user is
+asked whether to go on. A confirmed plan exits; an adjusted one takes the
+user's correction and goes back round, five times at most, then a stop.
+-}
+settle :: Flow SettleS 'Plan ('Just 'Plan) 'Ctx
+settle =
+    Loop "questions" (Do Present :> upTo 10 Extend (Step Confirm))
+        :> Case (#confirmed :-> Exit :& #adjusted :-> upTo 5 Stop (Step Adjust) :& End)
+
+type SettleS =
+    LoopS (DoS Present :>> CappedS (DoS Confirm))
+        :>> CaseS '[ExitS, CappedS (DoS Adjust)]
 
 {- | The passes that refine a plan, in order: add or drop one here. Each
 hands back findings; the lead alone edits the plan. Low may skip the block

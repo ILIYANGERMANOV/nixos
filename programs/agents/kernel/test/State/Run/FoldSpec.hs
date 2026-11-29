@@ -90,6 +90,7 @@ import State.Run.Event hiding (Merge)
 import State.Run.EventGen (
     absolutePath,
     bareGap,
+    corrected,
     fuelSet,
     genInstruction,
     genOneLine,
@@ -797,7 +798,7 @@ spec = describe "State.Run.Fold" $ do
                             (Took mempty)
                             ( [outcome (PlanDone "p")]
                                 <> refined
-                                <> [outcome ConfirmAdjusted]
+                                <> [outcome ConfirmAdjusted, outcome (AdjustDone (corrected "fewer files"))]
                             )
                         <> gather
             Map.map length . (.rounds)
@@ -1468,7 +1469,7 @@ gatherBudgets = describe "the gather's choice" $ do
                         <> enoughIn "gather"
                         <> [stepTook (PlanDone "p")]
                         <> map (Took mempty) refined
-                        <> [stepTook ConfirmAdjusted]
+                        <> [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
             replay
                 g
                 (logged Balanced (adjusted <> asks 31 30 <> spawns 5))
@@ -1847,6 +1848,37 @@ proposeWalk = describe "the propose block" $ do
             atName <$> planned (ByUser OwnPr) fuel refined
                 `shouldBe` Right (Just (StateName "confirm"))
 
+    it "takes an adjusted plan to adjust, whose correction gathers again" $
+        map
+            (fmap atName . replay g . logOf . (started :|) . (fuelSet Balanced :))
+            [ toConfirm <> [stepTook ConfirmAdjusted]
+            , toConfirm <> adjustedOnce
+            ]
+            `shouldBe` [Right (Just (StateName "adjust")), Right (Just (StateName "gather"))]
+
+    it "takes questions back to present, then confirm again" $
+        map
+            (fmap atName . replay g . logOf . (started :|) . (fuelSet Balanced :))
+            [ toConfirm <> [stepTook ConfirmQuestions]
+            , toConfirm <> [stepTook ConfirmQuestions, stepTook PresentDone]
+            ]
+            `shouldBe` [Right (Just (StateName "present")), Right (Just (StateName "confirm"))]
+
+    it "refuses a 6th adjusted plan's correction: five plan rounds, then a stop" $
+        ( atName <$> afterFiveAdjusts []
+        , outOf "Plan rounds" 5 (afterFiveAdjusts adjustedOnce)
+        )
+            `shouldBe` (Right (Just (StateName "confirm")), True)
+
+    it "refuses an 11th question until extended, which leaves Plan rounds alone" $ do
+        let questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
+            extended = questioned 10 <> [Extended "the user goes on"] <> questioned 10
+        ( outOf "Questions" 10 (afterFiveAdjusts (questioned 11))
+            , atName <$> afterFiveAdjusts extended
+            , outOf "Plan rounds" 5 (afterFiveAdjusts (extended <> adjustedOnce))
+            )
+            `shouldBe` (True, Right (Just (StateName "confirm")), True)
+
     it "skips the refine block, straight to present, at Low only" $
         [ atName <$> planned (ByUser OwnPr) fuel [skipOf "refine"]
         | fuel <- [minBound .. maxBound]
@@ -1862,6 +1894,18 @@ proposeWalk = describe "the propose block" $ do
             $ atName <$> planned settled fuel [skipOf "refine"]
                 `shouldBe` Right (Just (StateName "present"))
   where
+    toConfirm = take 11 happyPath
+    -- The engineer's run at its 6th confirm, five plans adjusted, then these events.
+    afterFiveAdjusts events =
+        replay
+            g
+            ( logOf
+                ( started
+                    :| fuelSet Balanced
+                    : concat (replicate 5 (toConfirm <> adjustedOnce)) <> toConfirm <> events
+                )
+            )
+    adjustedOnce = [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
     settled =
         ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ParentDecided
     -- The engineer's run past its plan's done, then these outcomes.

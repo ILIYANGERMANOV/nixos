@@ -36,12 +36,12 @@ by `state record fuel.set <level>` at the run's first step. It decides:
   ([`fullReview`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Fuel.hs#L101)).
 
 A cap is a **meter** on one step: what that step's outcomes spend (each
-`pick.loop` one re-review, each `confirm.adjusted` one plan round). Its
+`pick.loop` one re-review, each `adjust.done` one plan round). Its
 **limit** is `up to n` or `one per group` of the plan
 ([`Limit`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L54)).
 The kernel only counts a `one per group` limit; it refuses nothing there.
 
-The nine meters:
+The ten meters:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
@@ -49,7 +49,8 @@ The nine meters:
 | Researchers | `research` (design) | architect, chief discussion | 10 | 30 | 60 | Extend |
 | Interview questions | `interview` | engineer, 10x | 15 | 30 | 50 | Extend |
 | Discussion questions | `discuss` | architect, chief discussion | 50 | 100 | 200 | Extend |
-| Plan rounds | `confirm.adjusted` | engineer, 10x | 3 | 3 | 3 | Stop |
+| Questions | `confirm.questions` | engineer, 10x | 10 | 10 | 10 | Extend |
+| Plan rounds | `adjust.done` | engineer, 10x | 5 | 5 | 5 | Stop |
 | Re-reviews | `pick.loop` | engineer | 1 | 3 | 5 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 9 | 9 | Stop: 10 rounds in all |

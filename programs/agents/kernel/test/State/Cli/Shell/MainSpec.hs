@@ -341,7 +341,10 @@ spec = describe "state over the doubles" $ do
                                 , filter ("ASK Confirm" `Text.isPrefixOf`) said
                                 , map ("ASK user" `Text.isPrefixOf`) confirm
                                 )
-                                `shouldBe` (skips, ["ASK Confirm the presented plan: confirmed, or adjusted?"], [True])
+                                `shouldBe` ( skips
+                                           , ["ASK Confirm the presented plan: confirmed, or adjusted, or questions?"]
+                                           , [True]
+                                           )
 
             it "prints each record it advises with its arguments" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : gathered)
@@ -631,7 +634,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                    ]
                                )
 
@@ -2067,7 +2070,7 @@ spec = describe "state over the doubles" $ do
             it "prints its version with --version, exit 0" $ \world -> do
                 ran <- state world ["--version"]
 
-                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.3.0"], [])
+                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.4.0"], [])
 
             it "prints a command's help on stdout, exit 0" $ \world -> do
                 ran <- state world ["record", "--help"]
