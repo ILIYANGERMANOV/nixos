@@ -1407,6 +1407,7 @@ execute steps = \case
     Sql statement -> Bifunctor.first sqlRefused <$> Log.sql statement
     Resume run k -> resumePacket run k
     Relay session -> relayed session
+    Prompt run -> pure (Right (Relay.clearPrompt run <> "\n"))
     Next -> do
         -- Read before the lock: GitHub may take its whole timeout.
         (facts, told) <- readFacts

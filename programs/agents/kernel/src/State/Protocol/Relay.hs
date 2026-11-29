@@ -19,6 +19,7 @@ module State.Protocol.Relay (
     relay,
     drainOf,
     relayLine,
+    clearPrompt,
     warning,
     spawnRefusal,
 ) where

@@ -15,8 +15,8 @@ teardown() {
 run_id="run 1/a"
 unit='claude-drive-run\x201-a.service'
 export OUT="$work/out"
-# shellcheck disable=SC2016 # backquotes the prompt holds, not a substitution
-prompt='Resume run run 1/a: run `state resume`, then `state next`.'
+# What the fake state prints for the run's prompt.
+prompt="prompt of $run_id"
 
 # A Remote Control session in worktree $1, running factory-ctl drive with the
 # rest of the arguments; $! is its pid. What drive printed lands in

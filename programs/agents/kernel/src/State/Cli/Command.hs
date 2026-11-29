@@ -239,6 +239,8 @@ data Command
       session is bound to, else @STATE_SESSION@'s, else the worktree's.
       -}
       Relay (Maybe SessionId)
+    | -- | The prompt a driven session of this run starts each generation from.
+      Prompt RunId
     | {- | The gap logged at this line moves on, in its own run: a fix
       proposed, fixed, or not to be fixed.
       -}
@@ -672,6 +674,8 @@ commandInfo steps scope =
                 Right . Relay . (parseSessionId =<<)
                     <$> optional
                         (textOption "session" "<id>" "the session whose turn ended")
+            , sub "prompt" "Print a driven run's resume prompt (#600 drops it)" $
+                fmap Prompt . runId <$> textArgument "<run>"
             , Optparse.command
                 "gap"
                 ( Optparse.info

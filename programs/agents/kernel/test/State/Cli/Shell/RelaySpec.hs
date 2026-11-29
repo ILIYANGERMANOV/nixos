@@ -49,6 +49,15 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
 
             relayLine world `shouldReturnSatisfy` ("clear Resume run " `Text.isPrefixOf`)
 
+        it "clears with the prompt state prompt prints for the run" $ \world -> do
+            run <- startedRun world
+            _ <- hook world "warn" pastWarning
+            _ <- succeeded =<< state world handover
+            cleared <- relayLine world
+
+            prompt <- succeeded =<< state world ["prompt", run]
+            cleared `shouldBe` ("clear " <> Text.strip (Text.concat prompt))
+
         it "stays idle while a spawned agent is at work" $ \world -> do
             _ <- startedRun world
             _ <- hook world "spawn" (spawned "researcher")

@@ -29,7 +29,8 @@ cmd_drive() {
   dir=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git worktree: run drive in the run's worktree"
   unit="claude-drive-$(systemd-escape -- "$run").service"
   log="$drive_log_dir/$unit.log"
-  prompt=$(resume_prompt "$run")
+  # The kernel's prompt: `state` comes from the calling session's PATH.
+  prompt=$(state prompt "$run")
   mkdir -p "$drive_log_dir"
 
   # The unit's name is the lock: systemd refuses a second unit of one name, and
@@ -53,10 +54,6 @@ cmd_drive() {
 }
 
 drive_usage() { die "usage: drive <run> --name <name>"; }
-
-# The driven session's first message, the one each later generation gets too:
-# State.Protocol.Relay's clearPrompt in the kernel, word for word.
-resume_prompt() { echo "Resume run $1: run \`state resume\`, then \`state next\`."; }
 
 unit_active() { systemctl --user is-active "$1" >/dev/null; }
 

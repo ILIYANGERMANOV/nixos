@@ -61,6 +61,12 @@ let
     '';
 
   fakeClaude = recorder "claude-factory";
+
+  # The kernel's `state`, as `drive` calls it: a run's prompt.
+  fakeState = pkgs.writeShellScriptBin "state" ''
+    echo "state $*" >>"$CALLS"
+    echo "prompt of $2"
+  '';
   fakeClaudeUnwrapped = pkgs.writeShellScriptBin "claude" ''
     echo "claude $* GH_TOKEN=$GH_TOKEN PWD=$PWD" >>"$CALLS"
   '';
@@ -224,6 +230,7 @@ pkgs.runCommand "shell-tests"
       deploy
       maintenance
       gcOnPressure
+      fakeState
       fakeSystemctl
       fakeSystemdRun
       fakeCgtop
