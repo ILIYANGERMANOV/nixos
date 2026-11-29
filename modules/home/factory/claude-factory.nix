@@ -70,6 +70,8 @@ let
   serverService = {
     Environment = [
       "PATH=${path}"
+      # Nobody watches a session: wait out 429s and usage limits, never end the turn (#473).
+      "CLAUDE_CODE_RETRY_WATCHDOG=1"
     ]
     ++ lib.mapAttrsToList (name: value: "${name}=${value}") (
       playwright.env // kotlin.android.env // gitOverrides
