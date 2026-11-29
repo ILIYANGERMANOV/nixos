@@ -15,6 +15,7 @@ see there. Write it from facts and never claim proof that was not run.
   `ctx diff origin/<base>` is a folder, `<base>` the PR's base branch. Read its
   `index`, then each file's range of `diff`. The commits are in its `log`.
 - The issue it closes, if the branch, the commits or the conversation name one.
+- The plan's `## Trade-offs & gaps`, if a plan exists.
 - What was observed that CI cannot show, and what it printed. Only what you or
   a subagent really ran in this session.
 
@@ -78,6 +79,12 @@ the usage snippet among them.
 
 </details>
 
+<details><summary>Out of scope</summary>
+
+<each item the plan leaves out, with why>
+
+</details>
+
 <details><summary>After merge</summary>
 
 <steps to take once it lands>
@@ -119,6 +126,8 @@ Security-sensitive: <topics>
   bug, a trade-off, a shortcut. Each with why it is accepted. Unhappy paths
   are handled by default. Only an edge case whose fix needs complexity, where
   risk, effort and ROI say skip, is left and listed. Omit when there are none.
+- **Out of scope** - the plan's Out of scope list as it stands, one line each
+  with why. Omit when it is `None`.
 - **After merge**, **Follow-ups** (only fixes planned for later, each with its
   reason: a won't-fix is a known gap), **Feedback log**, **QA** - only when
   they have content. QA stays last: `qa` writes it. QA on
@@ -127,9 +136,7 @@ Security-sensitive: <topics>
   no bottom line.
 - **Drop** - rename tables, acceptance-criteria checklists and considered
   options (they live in the plan), test lists, "found in review / QA" lists,
-  internal ids (projects, deployments, dashboards), general out-of-scope
-  lists (they live in the plan; a known gap goes in its block), file
-  names.
+  internal ids (projects, deployments, dashboards), file names.
 
 ### Budget
 

@@ -177,8 +177,8 @@ Invoke `grilling` for every design and UX question, up front, and skip its
 last confirmation: `confirm` is the only one. An issue in the design-issue
 format (`## Decisions`, `## Open questions`), from the user or `/architect`,
 has settled its Decisions: interview only its Open questions and new gaps,
-and carry its Decisions and Acceptance criteria into the task's brief as they
-stand.
+and carry its Decisions, Trade-offs & gaps and Acceptance criteria into the
+task's brief as they stand.
 
 ### Propose: plan, refine, present, confirm
 
@@ -193,6 +193,7 @@ The plan is the breakdown, `plan.md` in the notes directory:
 | QA | yes or no |
 | Heavy | Gradle or Next.js build: yes or no, for the record only |
 | Security-sensitive | topics from `ci`, `auth`, `database`, `secrets`, or none |
+| Trade-offs & gaps | the task's three lists, as `~/.claude/skills/engineer/references/present.md` says |
 
 Add the pre-flight table: one row for every pair of tasks sharing a file or an
 interface, what one produces against what the other consumes, and what you
@@ -207,7 +208,7 @@ otherwise independent PRs.
 
 The refine passes run, each handing back findings, never a plan. You alone
 edit `plan.md`: apply a row where the Rule test holds, as a ruling; a real
-trade-off is the user's. Log every row, taken or not and why, in the plan's
+open choice is the user's. Log every row, taken or not and why, in the plan's
 `## Considered options` table, `| Pass | Finding | Taken? | Why |`.
 
 `present` composes the message as

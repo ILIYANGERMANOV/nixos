@@ -78,9 +78,10 @@ retry's head is what `state retry` prints.
 
 <exact targeted commands, the repo's lint and format included>
 
-## Out of scope
+## Trade-offs & gaps
 
-- <item>
+<the task's three lists from the plan, as they stand, as
+`~/.claude/skills/engineer/references/present.md` says>
 
 ## Notes
 
