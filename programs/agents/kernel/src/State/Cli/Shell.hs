@@ -564,8 +564,7 @@ there. Read under the log's lock, appending nothing; no git is read, as a
 route runs before every edit. The run is replayed, as a scope inside it may
 run another flow, unless its first line starts a flow that writes code in
 every scope: an engineer's or a 10x's route reads one line, however long its
-log. A run that is gone or does not replay denies nothing: its other hooks
-tell what is wrong with it.
+log. A run that is gone or does not replay denies nothing.
 -}
 readOnlyAt ::
     (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
@@ -580,39 +579,37 @@ readOnlyAt run gate =
             (const Nothing)
             (fmap (.flow) . Fold.runStart . (.event))
     denialAt =
-        onRunLog
-            ( \_ loaded ->
-                ( []
-                , Right
-                    ( Route.readOnly
-                        loaded.state.start.notes
-                        (Role.flowAt loaded.state.start.flow (askedAt loaded.state))
-                        gate
-                    )
-                )
+        lockedRead
+            ( \loaded ->
+                Route.readOnly
+                    loaded.state.start.notes
+                    (Role.flowAt loaded.state.start.flow (askedAt loaded.state))
+                    gate
             )
             run
-            <&> \case
-                Ran (Right denial) -> denial
-                Ran (Left _) -> Nothing
-                NoRun -> Nothing
 
-{- | Why the run refuses the caller's spawn, read under the log's lock,
-appending nothing: the main session's, past its context warning
-("State.Protocol.Relay"). A run that is gone or does not replay refuses none.
+{- | Why the run refuses the caller's spawn: the main session's, past its
+context warning ("State.Protocol.Relay").
 -}
 spawnRefusalAt ::
     (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
     Key -> RunId -> Eff es (Maybe Text)
-spawnRefusalAt key run =
-    onRunLog
-        ( \_ loaded -> ([], Right (Relay.spawnRefusalOf key loaded.state (toList loaded.logged)))
-        )
-        run
-        <&> \case
-            Ran (Right refusal) -> refusal
-            Ran (Left _) -> Nothing
-            NoRun -> Nothing
+spawnRefusalAt key =
+    lockedRead
+        (\loaded -> Relay.spawnRefusalOf key loaded.state (toList loaded.logged))
+
+{- | What a hook reads of the run under the log's lock, appending nothing. A
+run that is gone or does not replay reads as nothing: its other hooks tell
+what is wrong with it.
+-}
+lockedRead ::
+    (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
+    (Loaded -> Maybe a) -> RunId -> Eff es (Maybe a)
+lockedRead reading run =
+    onRunLog (\_ loaded -> ([], Right (reading loaded))) run <&> \case
+        Ran (Right found) -> found
+        Ran (Left _) -> Nothing
+        NoRun -> Nothing
 
 -- | Whether a run of this flow may deny a write: some state of its graph runs, by its scopes, a flow that writes no code.
 mayDeny :: FlowName -> Bool
