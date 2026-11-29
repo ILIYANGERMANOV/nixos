@@ -37,7 +37,6 @@ import State.Artifact (
     urlKindText,
  )
 import State.Category.Fuel (fuelName)
-import State.Category.Graph (Node (..))
 import State.Category.Step (stateNameText)
 import State.Cli.Command (resumeInit)
 import State.Cli.Route (cdThen)
@@ -94,11 +93,13 @@ import State.Run.Fold (
     Answer (..),
     Pending (..),
     RunState (..),
+    Standing (..),
     Waits (..),
     askedAt,
     fuelOf,
     goalOf,
     recordedPr,
+    standingOf,
     unvoided,
  )
 import State.Run.Gap (
@@ -185,19 +186,10 @@ header input =
     ]
 
 -- | Where a run stands, as the header names it.
-data Standing = RunActive | RunStopped | RunFinished
-
-standingOf :: RunState -> Standing
-standingOf state = case (state.stopped, state.at) of
-    (Just _, _) -> RunStopped
-    (Nothing, At _) -> RunActive
-    (Nothing, Out) -> RunFinished
-    (Nothing, Exit) -> RunFinished
-
 standingText :: Standing -> Text
 standingText = \case
     RunActive -> "active"
-    RunStopped -> "stopped"
+    RunStopped _ -> "stopped"
     RunFinished -> "finished"
 
 goal :: Input -> [Text]
@@ -258,7 +250,7 @@ takeOver input = case standingOf input.state of
             <> runIdText input.state.run
             <> ", binds this session)"
         ]
-    RunStopped -> []
+    RunStopped _ -> []
     RunFinished -> []
   where
     (worktree, _) = placeOf input.state.start (kept input)

@@ -3468,10 +3468,10 @@ spawnedIn parent child task worktree =
 data Liveness = Live | Ended Text
 
 liveness :: RunState -> Liveness
-liveness state = case (state.stopped, Fold.over state) of
-    (Just stop, _) -> Ended ("stopped: " <> reasonText stop.reason <> " " <> stop.why)
-    (Nothing, True) -> Ended "finished"
-    (Nothing, False) -> Live
+liveness state = case Fold.standingOf state of
+    Fold.RunActive -> Live
+    Fold.RunStopped stop -> Ended ("stopped: " <> reasonText stop.reason <> " " <> stop.why)
+    Fold.RunFinished -> Ended "finished"
 
 -- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
 data Begin = Begin {principal :: Principal, flow :: FlowName, fuel :: Maybe Fuel}

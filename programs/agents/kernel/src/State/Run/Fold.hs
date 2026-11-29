@@ -75,6 +75,8 @@ module State.Run.Fold (
     askingChildren,
     askedAt,
     nodeName,
+    Standing (..),
+    standingOf,
     over,
     recordedPr,
     forks,
@@ -1879,13 +1881,22 @@ nodeName = \case
 recordedPr :: RunState -> Maybe Url
 recordedPr state = state.published <|> (.url) <$> state.drafted
 
+-- | Where a run stands: it goes on, it stopped, or it left its flow.
+data Standing = RunActive | RunStopped Stop | RunFinished
+
+standingOf :: RunState -> Standing
+standingOf state = case (state.stopped, state.at) of
+    (Just stop, _) -> RunStopped stop
+    (Nothing, At _) -> RunActive
+    (Nothing, Out) -> RunFinished
+    (Nothing, Exit) -> RunFinished
+
 -- | The run stopped, or left its flow.
 over :: RunState -> Bool
-over state = case (state.stopped, state.at) of
-    (Just _, _) -> True
-    (Nothing, At _) -> False
-    (Nothing, Out) -> True
-    (Nothing, Exit) -> True
+over state = case standingOf state of
+    RunActive -> False
+    RunStopped _ -> True
+    RunFinished -> True
 
 -- | Questions go up to, and answers come down from, whoever started the run.
 fromAbove :: Principal -> Above -> Either Refusal ()
