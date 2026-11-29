@@ -117,6 +117,17 @@ typecheck() {
       exit 2
       ;;
     3)
+      # GHCi stops at the first module that fails, so a red verdict still holds:
+      # the stale files are ones it never reached.
+      local first="" red
+      read -r first <"$outf" || true
+      # shellcheck disable=SC2310 # its status is the verdict
+      if [ "$first" != "Ghcid has stopped." ] && ! red=$(report); then
+        printf '%s\n' "$red"
+        printf '%s: ghcid stops before these, so they are unchecked:\n' "$name" >&2
+        stale_inputs >&2
+        exit 1
+      fi
       printf '%s\n' \
         "$name: ghcid is not watching these, so they cannot be checked. A new" \
         "module needs registering in ${cabal_files[0]}; a scratch file needs deleting." >&2
