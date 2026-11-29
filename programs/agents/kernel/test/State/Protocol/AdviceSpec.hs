@@ -529,6 +529,28 @@ spec = describe "State.Protocol.Advice" $ do
                         ]
 
         it
+            "asks Confirm no second time once extend follows its answer at the questions' cap"
+            $ do
+                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 10)
+                    (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
+                    extended =
+                        runAt
+                            ( knobs Balanced
+                                <> take 11 happyPath
+                                <> questioned 10
+                                <> asked
+                                <> [ Answered question.qid (Chose "questions") TheUser
+                                   , Extended "the user asks questions first"
+                                   ]
+                            )
+                commandsOnly (next noFacts extended)
+                    `shouldBe` offering
+                        [ "state record confirm.confirmed"
+                        , "state record confirm.adjusted"
+                        , "state record confirm.questions"
+                        ]
+
+        it
             "shows the correction at gather and plan, and no more once the plan is written"
             $ do
                 let adjusted =

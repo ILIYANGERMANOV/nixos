@@ -178,7 +178,14 @@ RUN state record adjust.done <correction>
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Propose: record what the user wants changed, in one line, in their words, from a quoted heredoc so the shell expands nothing: `state record adjust.done "$(cat <<'EOF'`, the correction on its own line, `EOF`, then `)"`. If they did not say, ask them first. The next gather and plan are for that correction only.
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == breakdown
 RUN state record breakdown.done --tasks <file.json>

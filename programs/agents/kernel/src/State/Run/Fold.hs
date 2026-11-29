@@ -260,6 +260,7 @@ data RunState = RunState
     {- ^ The questions asked since the run last moved, oldest first: advice asks a step's
     question once. Also emptied when a question uses up its step's budget, so the
     question whether to go on is asked after that, whatever was asked before.
+    An extend drops only that go-on question, so it may be asked once more.
     -}
     , rulings :: [Ruling]
     -- ^ Every ruling the run made, oldest first: @show@ and the hand-back list them (law Audit).
@@ -1546,13 +1547,27 @@ asked g state asking
 
 {- | An @extend@ grants again every budget the user may extend that holds
 the run: their meters start afresh, and the run may ask whether to go on
-once more.
+once more. The other questions asked here stay asked: a Confirm answered
+at the cap is not asked again after the extend it led to.
 -}
 extended :: OpenGraph -> RunState -> Either Refusal RunState
 extended g state = case extendable g state of
     [] -> Left NothingToExtend
     regranted ->
-        Right state {meters = foldr Map.delete state.meters regranted, askedHere = []}
+        Right
+            state
+                { meters = foldr Map.delete state.meters regranted
+                , askedHere = filter (not . goesOn . (.kind)) state.askedHere
+                }
+  where
+    goesOn = \case
+        Ask.Stuck -> True
+        Ask.Fact -> False
+        Ask.Pick -> False
+        Ask.Design -> False
+        Ask.Scope -> False
+        Ask.Confirm -> False
+        Ask.Security -> False
 
 -- | The budgets holding the run that the user may extend: what an @extend@ grants again.
 extendable :: OpenGraph -> RunState -> [Metered]

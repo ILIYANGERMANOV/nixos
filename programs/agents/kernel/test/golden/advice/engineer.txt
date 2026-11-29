@@ -139,7 +139,14 @@ RUN state record adjust.done <correction>
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: low
   Plan rounds: 0 of 5 used, 5 left
-Propose: record what the user wants changed, in one line, in their words, from a quoted heredoc so the shell expands nothing: `state record adjust.done "$(cat <<'EOF'`, the correction on its own line, `EOF`, then `)"`. If they did not say, ask them first. The next gather and plan are for that correction only.
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == draft
 RUN state record draft.done <url> <base> <branch>
@@ -403,7 +410,14 @@ RUN state record adjust.done <correction>
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: balanced
   Plan rounds: 0 of 5 used, 5 left
-Propose: record what the user wants changed, in one line, in their words, from a quoted heredoc so the shell expands nothing: `state record adjust.done "$(cat <<'EOF'`, the correction on its own line, `EOF`, then `)"`. If they did not say, ask them first. The next gather and plan are for that correction only.
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == draft
 RUN state record draft.done <url> <base> <branch>
@@ -667,7 +681,14 @@ RUN state record adjust.done <correction>
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: max
   Plan rounds: 0 of 5 used, 5 left
-Propose: record what the user wants changed, in one line, in their words, from a quoted heredoc so the shell expands nothing: `state record adjust.done "$(cat <<'EOF'`, the correction on its own line, `EOF`, then `)"`. If they did not say, ask them first. The next gather and plan are for that correction only.
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == draft
 RUN state record draft.done <url> <base> <branch>

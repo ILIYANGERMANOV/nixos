@@ -149,6 +149,18 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( ["ASK Confirm the presented plan: confirmed, or adjusted, or questions?"]
                            , ["  Questions: 10 of 10 used, none left"]
                            )
+            -- The user asks questions first: extend, then the 11th round, with Confirm asked once.
+            _ <-
+                driveOn
+                    bin
+                    repo
+                    [ AskUser "Confirm" ["the", "plan", "holds?"]
+                    , Record ["extend", "the", "user", "asks", "questions", "first"]
+                    ]
+            extended <- succeeded =<< state bin repo ["next"]
+            path <- driveOn bin repo [Record ["confirm.questions"]]
+            (filter (Text.isPrefixOf "ASK") extended, path)
+                `shouldBe` ([], ["confirm.questions -> present"])
 
         it
             "runs a user's round on an existing PR: GitHub's PR is its draft, unasked, and ready is skipped"

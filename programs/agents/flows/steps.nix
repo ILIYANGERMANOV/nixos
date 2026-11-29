@@ -284,7 +284,7 @@ in
     };
     adjust = {
       runner = "inline";
-      task = "Propose: record what the user wants changed, in one line, in their words, from a quoted heredoc so the shell expands nothing: `state record adjust.done \"$(cat <<'EOF'`, the correction on its own line, `EOF`, then `)\"`. If they did not say, ask them first. The next gather and plan are for that correction only.";
+      task = "Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:\n```\nstate record adjust.done \"$(cat <<'EOF'\n<the user's correction, in one line>\nEOF\n)\"\n```\nIf they did not say, ask them first. The next gather and plan are for that correction only.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;
