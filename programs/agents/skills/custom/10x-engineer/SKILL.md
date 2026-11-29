@@ -12,11 +12,12 @@ and do what it says. The hooks enforce it: until `state init`, your edits,
 writes, commits, pushes, PRs and spawns are denied. If no hook fired (no
 `state` context at the start), run `state init` and `state next` yourself.
 
-**Hooks are best effort.** A hook prints a `recorded` line after a spawn.
-No `recorded` line after a spawn means it missed: `state record
-<step>.spawned`. A worker's hand-back line may land in its transcript, not
-yours: only when `state next` still advises the `SPAWN` of a worker that
-has handed back, pipe its hand-back into `state handback <role>`.
+**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
+with none, run `state record <step>.spawned`. A worker's hand-back line
+lands in its own transcript, so the hooks may miss it. After a worker's
+hand-back arrives, if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it), pipe
+the hand-back into `state handback <role>`; otherwise never.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who
 decides; you make their intent real. Every task ends merged, kept (a round on

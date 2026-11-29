@@ -59,11 +59,6 @@ far. If it is empty, ask in one plain line what to look at before `state init`.
   <ref>:<path>`, so its path-scoped rules load); spawn a researcher to
   search. A research brief names `roots: <path> at origin/main <sha>` and
   the area's rule files.
-- **Hooks are best effort.** A hook prints a `recorded` line after a spawn.
-  No `recorded` line after a spawn means it missed: `state record
-  <step>.spawned`. A worker's hand-back line may land in its transcript, not
-  yours: only when `state next` still advises the `SPAWN` of a worker that
-  has handed back, pipe its hand-back into `state handback <role>`.
 - **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
   permission wall, slow CI) when you hit it: `state record gap --kind <k>
   --severity <s> "<text>"`, plus `--area` and `--evidence` when known
@@ -87,6 +82,13 @@ far. If it is empty, ask in one plain line what to look at before `state init`.
   or two; code blocks stay under ~45 characters wide. Separate what you
   **verified** from what you **inferred**. Restate confirmed decisions; never
   re-ask them.
+
+**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
+with none, run `state record <step>.spawned`. A worker's hand-back line
+lands in its own transcript, so the hooks may miss it. After a worker's
+hand-back arrives, if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it), pipe
+the hand-back into `state handback <role>`; otherwise never.
 
 ## The ticket
 

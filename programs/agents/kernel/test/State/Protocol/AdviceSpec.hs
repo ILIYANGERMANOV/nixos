@@ -343,7 +343,7 @@ spec = describe "State.Protocol.Advice" $ do
                 explained
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
-                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next"
+                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next"
                                , "outcomes:"
                                , "  gather/research.spawned - back to gather, the gather loop's next round"
                                ]
@@ -417,7 +417,7 @@ spec = describe "State.Protocol.Advice" $ do
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
         explainedAt (runAt (knobs Balanced <> take 16 happyPath))
-            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback review-lead; then state next"
+            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
                        , "outcomes:"
                        , "  review.clean - on to describe"
                        , "  review.rows - on to pick"

@@ -1393,23 +1393,29 @@ atLine steps g state = case state.at of
             "its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record "
                 <> eventText spawned
                 <> "; "
-                <> missedHandback "it" (roleText role)
+                <> missedHandback id (roleText role)
         Nothing ->
             "its hand-back is recorded by the hook, best effort: "
-                <> missedHandback "it" (roleText role)
+                <> missedHandback id (roleText role)
     spawnedAt place =
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
 
-{- | How to record a worker's missed hand-back by hand, the worker named
-as given and its role as given.
+{- | How to record a worker's missed hand-back by hand, its role as given,
+each command through @code@: the advice prints it bare, a skill as a code
+span ('State.Cli.Render.hooksRule').
 -}
-missedHandback :: Text -> Text -> Text
-missedHandback worker role =
-    "once "
-        <> worker
-        <> " handed back, if state next still advises its SPAWN, pipe the hand-back into state handback "
-        <> role
+missedHandback :: (Text -> Text) -> Text -> Text
+missedHandback code role =
+    "after a worker's hand-back arrives, if "
+        <> code "state next"
+        <> " or "
+        <> code "state show"
+        <> " still counts that worker as running (a "
+        <> code "SPAWN"
+        <> " still advised, or an await still waiting on it), pipe the hand-back into "
+        <> code ("state handback " <> role)
+        <> "; otherwise never"
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text

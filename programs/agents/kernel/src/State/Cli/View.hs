@@ -227,7 +227,7 @@ hookLines steps g = case hooked of
     _ ->
         hooked
             <> [ "best effort: with no recorded line after a spawn, run state record <step>.spawned; "
-                    <> missedHandback "a worker" "<role>"
+                    <> missedHandback id "<role>"
                ]
   where
     hooked =

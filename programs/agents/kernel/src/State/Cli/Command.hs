@@ -319,7 +319,15 @@ data Raise = AsAsked | ToSecurity
 data AnswerMode = AsChosen | AsOther | AsPark
 
 -- | What @state render@ prints: each a block the skills paste.
-data Block = States | FuelRows | Mermaid | Kinds | StopRule | PlanWrong | InitLine
+data Block
+    = States
+    | FuelRows
+    | Mermaid
+    | Kinds
+    | StopRule
+    | PlanWrong
+    | HooksRule
+    | InitLine
     deriving stock (Eq, Show, Enum, Bounded)
 
 {- | Why a command did nothing, as @state <sub>: what - why@ and a @fix:@
@@ -1148,6 +1156,7 @@ blockName = \case
     Kinds -> "kinds"
     StopRule -> "stop-rule"
     PlanWrong -> "plan-wrong"
+    HooksRule -> "hooks"
     InitLine -> "init"
 
 -- | A log whose first line starts no run: it has no flow to explain against.

@@ -55,7 +55,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == gather/research
 SPAWN researcher background: no
-  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next
+  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
   outcomes:
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: balanced
@@ -106,7 +106,7 @@ RUN state record skip_refine.run
 
 == simplify_plan
 SPAWN researcher background: no
-  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next
+  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: balanced
@@ -118,7 +118,7 @@ Propose: one researcher, naming the plan, the research notes paths and the notes
 
 == standards_plan
 SPAWN researcher background: no
-  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next
+  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
   outcomes:
     standards_plan.done - on to align_plan
   fuel: balanced
@@ -130,7 +130,7 @@ Propose: one researcher, naming the plan, the research notes paths and the notes
 
 == align_plan
 SPAWN reviewer background: no
-  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback reviewer; then state next
+  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer; otherwise never; then state next
   outcomes:
     align_plan.done - on to present
   fuel: balanced

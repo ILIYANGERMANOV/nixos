@@ -3651,6 +3651,7 @@ rendered steps block flow = case block of
     Kinds -> Render.kinds
     StopRule -> Render.stopRule
     PlanWrong -> Render.planWrong
+    HooksRule -> Render.hooksRule
     InitLine -> case flow of
         EngineerFlow -> initFix <> "\n"
         TenXFlow -> tenXInitFix <> "\n"

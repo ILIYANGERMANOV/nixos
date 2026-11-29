@@ -43,7 +43,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next
+  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
   outcomes:
     architect/research.spawned - back to architect, the architect loop's next round
   fuel: low
@@ -118,7 +118,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next
+  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
   outcomes:
     architect/research.spawned - back to architect, the architect loop's next round
   fuel: balanced
@@ -193,7 +193,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; once it handed back, if state next still advises its SPAWN, pipe the hand-back into state handback researcher; then state next
+  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
   outcomes:
     architect/research.spawned - back to architect, the architect loop's next round
   fuel: max

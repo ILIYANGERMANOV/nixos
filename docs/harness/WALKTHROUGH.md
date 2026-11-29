@@ -110,7 +110,7 @@ one misses:
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: with no recorded line after a spawn, run state record <step>.spawned; once a worker handed back, if state next still advises its SPAWN, pipe the hand-back into state handback <role>
+  best effort: with no recorded line after a spawn, run state record <step>.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback <role>; otherwise never
 ```
 
 Read: [GUARDRAILS: hooks](GUARDRAILS.md#hooks),

@@ -162,13 +162,15 @@ research and the final fixer.
 ## State hooks
 
 **Hooks are best effort.** A hook prints a `recorded` line after a spawn;
-none means it missed: `state record <step>.spawned`.
+with none, run `state record <step>.spawned`. A worker's hand-back line
+lands in its own transcript, so the hooks may miss it. After a worker's
+hand-back arrives, if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it), pipe
+the hand-back into `state handback <role>`; otherwise never.
 
-Where hooks reach your session, they record a worker's hand-back, its line
-in the worker's transcript, and add context. Under a parent, your `state` records your own hand-back in the
-parent's run. When `state next` still advises the `SPAWN` of a worker that has
-handed back, its hand-back went unrecorded: pipe it into `state handback
-<role>`. `state next`, `state show` and every hook read the PR from GitHub
+Where hooks reach your session, they record a worker's hand-back and add
+context. Under a parent, your `state` records your own hand-back in the
+parent's run. `state next`, `state show` and every hook read the PR from GitHub
 first. Offline (`PR sync skipped`): `state record draft.done <url>
 <base> <branch>` or `ready.done <url>`. Once drafted, the hooks go silent off
 its branch, on a merged or closed PR, or on an older `state`'s log; there
