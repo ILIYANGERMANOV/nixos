@@ -19,19 +19,28 @@ A typed `/close-gaps` starts no run, so loading `engineer` does.
 - **Reconcile first:** for each `proposed` gap in `state report gaps`, run
   `gh pr view <url> --json state`.
   - `MERGED`: `state gap fixed <run:seq> --pr <url>`.
-  - `CLOSED`: triage the gap again.
-- **Collect:** the open gaps from `state report gaps`. Group duplicates.
-- **Research:** one researcher per group. It reports: proven on
-  `origin/main` or not, a fix sketch, its size, its risk and a clear-win
-  verdict by the test in `agent-gaps.md`.
-- **Triage:** show the user a table: each gap, its verdict, risk and
-  complexity. Not a clear win: `state gap wontfix <run:seq> "<reason>"`. The
+  - `OPEN`: skip the gap; its PR may still fix it.
+  - `CLOSED`: it counts as open again. Triage it with the rest: `state gap
+    wontfix` and a new `state gap proposed` both accept a proposed gap.
+- **Collect:** the open gaps from `state report gaps`. Triage only gaps
+  about this repo's harness; leave the others open. Group duplicates.
+- **Research:** pack the groups into the researchers your Fuel row allows.
+  Each reports per gap: proven on `origin/main` or not, a fix sketch, its
+  size, its risk and a clear-win verdict by the test in `agent-gaps.md`.
+- **Triage:** the triage table is the plan: each gap, its verdict, risk and
+  complexity. The `confirm` state asks it. After the user confirms, run
+  `state gap wontfix <run:seq> "<reason>"` for each rejected gap. The
   reason may name a tracking issue.
 - **Build:** the clear wins in one PR. Each fix has a red-first test or a
-  probe proving the gap is gone. Once the PR opens, run
-  `state gap proposed <run:seq> --pr <url>` for each gap it fixes.
+  probe proving the gap is gone. After the final diff, before `gh pr
+  ready`, run `state gap proposed <run:seq> --pr <url>` for each gap it
+  fixes.
 - **Privacy, every host:** the store mixes gaps from every repo this machine
   ran. Commits, PRs, issues and comments restate each friction in generic
-  words. Never quote gap text. Never name a run id or a repo.
-- **macOS** (`uname -s` prints `Darwin`): show the user every public text
-  first. Post nothing public until they approve it.
+  words. Never quote gap text. Never name a run id or a repo. Keep
+  `<run:seq>` and gap text in the notes only: the plan, which becomes the
+  PR body, names each fix in generic words. Put this Privacy line in every
+  brief you write.
+- **macOS** (`uname -s` prints `Darwin`): post nothing public unapproved.
+  Before `gh pr create`, each push and `gh pr ready`, show the user the text
+  it makes public in a `Confirm` ask.
