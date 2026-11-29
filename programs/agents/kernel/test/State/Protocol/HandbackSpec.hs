@@ -217,6 +217,32 @@ typing = describe "typeHandback" $ do
                        , Right (Typed [stepTook AlignPlanDone] Nothing)
                        ]
 
+    it "records a refine pass done on a NEEDS_DECISION, then triages its decision" $
+        typed (runAt (fuelSet Balanced : take 8 happyPath)) "researcher" "NEEDS_DECISION keep both?"
+            `shouldBe` Right
+                ( Typed
+                    [ stepTook StandardsPlanDone
+                    , Event.WorkerHandedBack (AgentRole "researcher") (oneLine "NEEDS_DECISION keep both?")
+                    ]
+                    (Just (oneLine "NEEDS_DECISION keep both?"))
+                )
+
+    it "leaves a review-lead's NEEDS_DECISION with no reviewed head to triage alone" $
+        typed atReview "review-lead" "NEEDS_DECISION which rows?"
+            `shouldBe` Right
+                ( Typed
+                    [Event.WorkerHandedBack (AgentRole "review-lead") (oneLine "NEEDS_DECISION which rows?")]
+                    (Just (oneLine "NEEDS_DECISION which rows?"))
+                )
+
+    it "leaves a refine pass's BLOCKED to triage alone" $
+        typed (runAt (fuelSet Balanced : take 8 happyPath)) "researcher" "BLOCKED no access"
+            `shouldBe` Right
+                ( Typed
+                    [Event.WorkerHandedBack (AgentRole "researcher") (oneLine "BLOCKED no access")]
+                    (Just (oneLine "BLOCKED no access"))
+                )
+
     it "refuses a refine pass's findings from a role that does not run it" $
         typed (runAt (fuelSet Balanced : take 9 happyPath)) "researcher" findings
             `shouldSatisfy` isLeft
