@@ -168,9 +168,8 @@ hand-back arrives, if `state next` or `state show` still counts that worker
 as running (a `SPAWN` still advised, or an await still waiting on it), pipe
 the hand-back into `state handback <role>`; otherwise never.
 
-Where hooks reach your session, they record a worker's hand-back and add
-context. Under a parent, your `state` records your own hand-back in the
-parent's run. `state next`, `state show` and every hook read the PR from GitHub
+Under a parent, your `state` records your own hand-back in the parent's
+run. `state next`, `state show` and every hook read the PR from GitHub
 first. Offline (`PR sync skipped`): `state record draft.done <url>
 <base> <branch>` or `ready.done <url>`. Once drafted, the hooks go silent off
 its branch, on a merged or closed PR, or on an older `state`'s log; there
