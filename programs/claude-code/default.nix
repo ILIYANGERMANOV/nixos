@@ -209,6 +209,18 @@ rec {
     inherit ((import ../software-factory { inherit pkgs lib; }).managedSettingsValue.permissions) deny;
   };
 
+  # `drive { name; claude; }`: a Claude Code program hosted on Remote Control,
+  # cleared in place as the kernel says (drive/).
+  drive = import ./drive {
+    inherit pkgs lib;
+    inherit (agents) state;
+  };
+  # claude-kategory so hosted, started from a terminal on any machine.
+  kategoryDrive = drive {
+    name = "claude-kategory-drive";
+    claude = lib.getExe kategory;
+  };
+
   # The adapter running a profile's hooks and the tool table it reads, for
   # `python-tests` to run.
   hookAdapter = { inherit (claudeHookAdapter) bin toolsFile; };
