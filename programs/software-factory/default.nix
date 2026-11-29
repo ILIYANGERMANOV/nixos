@@ -220,9 +220,9 @@ let
     let
       settings = lib.toShellVars {
         drive_launcher = lib.getExe driveLauncher;
-        drive_unit_args =
-          map (env: "--setenv=${env}") driveService.Environment
-          ++ [ "--property=UnsetEnvironment=${lib.concatStringsSep " " driveService.UnsetEnvironment}" ];
+        drive_unit_args = map (env: "--setenv=${env}") driveService.Environment ++ [
+          "--property=UnsetEnvironment=${lib.concatStringsSep " " driveService.UnsetEnvironment}"
+        ];
         admin_unit = adminUnit;
         deploy_repo = deployRepo;
         deploy_workflow = deployWorkflow;
