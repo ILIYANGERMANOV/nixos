@@ -46,8 +46,11 @@ let
       disableBypassPermissionsMode = "disable";
       deny = [
         "Bash(git push * main)"
-        "Bash(git push * main:*)"
-        "Bash(git push * HEAD:main)"
+        # `main:<dst>`. Not `main:*`, which never matches (check.nix says
+        # why), nor `main*`, which denies a branch like `maintenance`.
+        "Bash(git push * main:**)"
+        # `<src>:main`, `HEAD:main` included. Not `feature:maintenance`.
+        "Bash(git push * *:main)"
         "Bash(git push --force *)"
         "Bash(git push -f *)"
         "Read(~/.claude/.credentials.json)"

@@ -34,6 +34,15 @@ let
       msg = "sessions must start in auto mode";
     }
     {
+      # Claude Code reads a trailing `:*` as the legacy prefix form, where an
+      # earlier `*` is literal, so such a rule never matches.
+      ok =
+        !lib.any (
+          r: lib.hasSuffix ":*)" r && lib.hasInfix "*" (lib.removeSuffix ":*)" r)
+        ) policy.permissions.deny;
+      msg = "a deny rule mixes * with a trailing :*, so it never matches";
+    }
+    {
       ok = lib.all (lib.elem "$defaults") (lib.attrValues policy.autoMode);
       msg = "every autoMode list must keep \"$defaults\", or it drops the built-in rules";
     }
