@@ -47,6 +47,7 @@ import State.Cli.Command (
     failureText,
     initFix,
     parseCommand,
+    resumeInit,
     tenXInitFix,
  )
 import State.Protocol.Binding (Binding (..))
@@ -261,19 +262,27 @@ pushes, opens or merges a PR and spawns only once its run exists. Reads,
 research and @state@ itself go on, as does every call of an agent that leads
 nothing. A command this reader leaves be goes on: the gate is a nudge, not a
 sandbox.
+
+A skill lead in a worktree whose live run binds no session, as a session
+taking a run over, is told the init that resumes that run and binds it
+first, then its skill's init for a new run. A spawned lead's prompt names its
+init, which resumes its run too.
 -}
-gate :: Lead -> Gate -> Maybe Text
-gate lead call = case lead of
+gate :: Lead -> Maybe Binding -> Gate -> Maybe Text
+gate lead resumable call = case lead of
     NotLead -> Nothing
-    SkillLead EngineerSkill -> denial initFix <$> writeOf call
-    SkillLead TenXSkill ->
-        denial (tenXInitFix <> ", in the run directory Intake or Resume names")
-            <$> writeOf call
-    SkillLead ArchitectSkill -> denial architectInitFix <$> writeOf call
-    SkillLead ChiefSkill -> denial chiefInitFix <$> writeOf call
+    SkillLead skill -> denial (resumeOr (skillInit skill)) <$> writeOf call
     RoleLead ->
         denial "run the `state init` line in your prompt, as written" <$> writeOf call
   where
+    resumeOr fresh = case resumable of
+        Nothing -> fresh
+        Just run ->
+            resumeInit run.notes
+                <> " resumes run "
+                <> runIdText run.run
+                <> " and binds this session; a new run: "
+                <> fresh
     denial fix act =
         failureText
             "init"
@@ -283,6 +292,14 @@ gate lead call = case lead of
                 , why = "a lead's writes go in its run's record, which `state init` starts"
                 , fix
                 }
+
+-- | The init a lead skill's run starts with, as its skill names it.
+skillInit :: LeadSkill -> Text
+skillInit = \case
+    EngineerSkill -> initFix
+    TenXSkill -> tenXInitFix <> ", in the run directory Intake or Resume names"
+    ArchitectSkill -> architectInitFix
+    ChiefSkill -> chiefInitFix
 
 {- | Why a call is denied where this flow runs, in a run whose notes dir is
 given: the architect's design goes into its notes and its ticket, so it

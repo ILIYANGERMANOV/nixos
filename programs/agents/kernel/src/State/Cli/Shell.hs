@@ -121,6 +121,7 @@ import State.Cli.Command (
     parseHook,
     refusalCode,
     refusedNote,
+    resumeInit,
     retryOf,
     sqlRefused,
     tenXInitFix,
@@ -130,6 +131,7 @@ import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
 import State.Cli.Resume qualified as Resume
 import State.Cli.Route (
+    Lead (..),
     StateCall (..),
     Target (..),
     cdThen,
@@ -527,8 +529,12 @@ jobReply steps name input call job = case job of
                         (pure Nothing)
                         (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
                         slot
-                pure
-                    (maybe Quiet Deny (Route.gate (leadOf ((.role) =<< call.agent) began) gate))
+                let lead = leadOf ((.role) =<< call.agent) began
+                resumable <- case lead of
+                    SkillLead _ -> liveHere call.cwd
+                    RoleLead -> pure Nothing
+                    NotLead -> pure Nothing
+                pure (maybe Quiet Deny (Route.gate lead resumable gate))
     Asks want ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
@@ -1038,6 +1044,24 @@ runHere dir =
                     either (const Nothing) (Just . Binding started.run start.notes) <$> Git.toplevel
             Just _ -> pure Nothing
             Nothing -> pure Nothing
+
+{- | The live run the pointer of the worktree a directory is in names, as
+the binding its @state init@ would write; none for a run that ended, is gone
+or does not replay.
+-}
+liveHere :: (Shell es) => FilePath -> Eff es (Maybe Binding)
+liveHere dir =
+    FileSystem.inDirectory dir $
+        gitDir >>= \case
+            Left _ -> pure Nothing
+            Right gd ->
+                pointed gd >>= \case
+                    Nothing -> pure Nothing
+                    Just run -> case liveness run of
+                        Ended _ -> pure Nothing
+                        Live ->
+                            either (const Nothing) (Just . Binding run.run run.start.notes)
+                                <$> Git.toplevel
 
 {- | The worktree's run a spawned worker works for, if one reads: without
 one, its brief is the whole of it, as with no run.
@@ -3362,7 +3386,7 @@ heldHere gd notes =
     elsewhere =
         liveIn notes
             >>= maybe (pure (Right Nothing)) (\run -> Left . heldThere run <$> boundTop run)
-    resume = "state init --notes " <> Text.pack notes
+    resume = resumeInit notes
     heldThere run top =
         Failure
             BadInput

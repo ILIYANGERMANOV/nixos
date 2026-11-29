@@ -2979,6 +2979,40 @@ spec = describe "the state binary" $ do
                             )
 
                 it
+                    "deny a typed /engineer's edit in a worktree whose live run binds no session, naming the init that resumes it"
+                    $ \repo -> do
+                        run <- startedRun bin repo
+                        _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
+
+                        said <- succeeded =<< hook hookBin repo "route" (edited repo Null)
+
+                        replyField "reason" said
+                            `shouldSatisfy` maybe
+                                False
+                                ( ( "fix: state init --notes "
+                                        <> Text.pack repo.notes
+                                        <> " resumes run "
+                                        <> run
+                                        <> " and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                  )
+                                    `Text.isSuffixOf`
+                                )
+
+                it
+                    "let a typed /engineer edit once the init the deny names resumed the live run and bound it"
+                    $ \repo -> do
+                        run <- startedRun bin repo
+                        _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
+                        let argv = ["--notes", repo.notes]
+                            command = "cd " <> repo.work <> " && state init " <> unwords argv
+                        printed <- succeeded =<< state bin repo ("init" : argv)
+                        _ <- succeeded =<< hook hookBin repo "bind" (ranShell repo Null command printed)
+
+                        said <- succeeded =<< hook hookBin repo "route" (edited repo Null)
+
+                        (take 1 printed, said) `shouldBe` (["resumed " <> run], [])
+
+                it
                     "deny a typed /10x-engineer's commit before its state init, naming the 10x's init"
                     $ \repo -> do
                         _ <- succeeded =<< hook hookBin repo "begin" (typed repo "10x-engineer")

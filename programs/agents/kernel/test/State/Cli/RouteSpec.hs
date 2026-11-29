@@ -199,17 +199,34 @@ spec = describe "routing a shell command's state calls" $ do
 
 gateSpec :: Spec
 gateSpec = describe "the gate of an agent bound to no run" $ do
-    let denied lead = map (gate lead)
+    let denied lead = map (gate lead Nothing)
         writes =
             [Edits (Just "/w/a.hs"), Writes (Just "/w/b.md"), Spawns]
                 <> map RunsShell recordedCommands
         initFix = "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
     it "denies a typed /engineer's edit, naming the init that starts its run" $
-        gate engineer (Edits (Just "/w/a.hs"))
+        gate engineer Nothing (Edits (Just "/w/a.hs"))
             `shouldBe` Just
                 ( "state init: this lead has no run, so its edit waits - a lead's writes go in its run's record, which `state init` starts\n"
                     <> initFix
                 )
+
+    it "names the init that resumes the worktree's live run, then a new run's" $
+        gate
+            engineer
+            (Just (Binding (runId "0a1b2c3d") "/tmp/n" "/w"))
+            (Edits (Just "/w/a.hs"))
+            `shouldSatisfy` maybe
+                False
+                ( "fix: state init --notes /tmp/n resumes run 0a1b2c3d and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                    `Text.isSuffixOf`
+                )
+
+    it "points a spawned lead at its prompt's init even where a run lives" $
+        gate RoleLead (Just (Binding (runId "0a1b2c3d") "/tmp/n" "/w")) Spawns
+            `shouldSatisfy` maybe
+                False
+                ("fix: run the `state init` line in your prompt, as written\n" `Text.isSuffixOf`)
 
     it
         "denies a skill lead's every write, spawn, commit, push and PR opened or merged"
@@ -245,7 +262,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
                 )
 
     it "names the command it denies, found among a compound's simple commands" $
-        gate engineer (RunsShell "git add . && git commit -m x")
+        gate engineer Nothing (RunsShell "git add . && git commit -m x")
             `shouldSatisfy` maybe
                 False
                 ("state init: this lead has no run, so `git commit -m x` waits" `Text.isPrefixOf`)
@@ -265,7 +282,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
 
     it "never_gates_an_agent_that_leads_nothing" . hedgehog $ do
         call <- forAll (Gen.element (writes <> map RunsShell readCommands))
-        gate NotLead call === Nothing
+        gate NotLead Nothing call === Nothing
 
     it "leads by a role that leads a flow, else by a lead skill begun" $
         [ leadOf (Just (AgentRole "engineer")) (Just TenXSkill)

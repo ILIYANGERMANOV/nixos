@@ -24,6 +24,7 @@ module State.Cli.Command (
     optparseText,
     failureText,
     initFix,
+    resumeInit,
     tenXInitFix,
     architectInitFix,
     chiefInitFix,
@@ -349,6 +350,13 @@ failureText sub failure =
 -- | The fix where a run is missing: start one, its notes dir as the skills name it.
 initFix :: Text
 initFix = "state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+
+{- | The init that resumes the live run a worktree's pointer names in these
+notes, and binds the session that runs it: init is idempotent, and only its
+output binds (the @bind@ hook).
+-}
+resumeInit :: FilePath -> Text
+resumeInit notes = "state init --notes " <> Text.pack notes
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text

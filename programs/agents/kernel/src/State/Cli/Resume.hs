@@ -39,6 +39,8 @@ import State.Artifact (
 import State.Category.Fuel (fuelName)
 import State.Category.Graph (Node (..))
 import State.Category.Step (stateNameText)
+import State.Cli.Command (resumeInit)
+import State.Cli.Route (cdThen)
 import State.Cli.View (answerLine, epicRow, gapHeadline, pendingLines, section)
 import State.Run.Ask (Principal (..), Question (..), qidText, rulingLine)
 import State.Run.Codec (
@@ -135,6 +137,7 @@ sections =
     , instructions
     , place
     , pr
+    , takeOver
     , next
     , owed
     , epics
@@ -163,7 +166,7 @@ header input =
         <> " ("
         <> flowText input.state.start.flow
         <> "), "
-        <> standing
+        <> standingText (standingOf input.state)
         <> " at "
         <> stateNameText (askedAt input.state)
         <> ": "
@@ -180,12 +183,22 @@ header input =
                     <> ")"
             Nothing -> "no handover yet"
     ]
-  where
-    standing = case (input.state.stopped, input.state.at) of
-        (Just _, _) -> "stopped"
-        (Nothing, At _) -> "active"
-        (Nothing, Out) -> "finished"
-        (Nothing, Exit) -> "finished"
+
+-- | Where a run stands, as the header names it.
+data Standing = RunActive | RunStopped | RunFinished
+
+standingOf :: RunState -> Standing
+standingOf state = case (state.stopped, state.at) of
+    (Just _, _) -> RunStopped
+    (Nothing, At _) -> RunActive
+    (Nothing, Out) -> RunFinished
+    (Nothing, Exit) -> RunFinished
+
+standingText :: Standing -> Text
+standingText = \case
+    RunActive -> "active"
+    RunStopped -> "stopped"
+    RunFinished -> "finished"
 
 goal :: Input -> [Text]
 goal input = ["goal: " <> verbatimText text | Just (_, text) <- [goalOf input.state]]
@@ -231,6 +244,24 @@ pr input =
         <> "   notes dir: "
         <> Text.pack input.state.start.notes
     ]
+
+{- | How a fresh session takes an active run over: only init binds a
+session, and init in the run's own notes resumes it. A run that ended takes
+no one over.
+-}
+takeOver :: Input -> [Text]
+takeOver input = case standingOf input.state of
+    RunActive ->
+        [ "take over: "
+            <> cdThen (absPathText worktree) (resumeInit input.state.start.notes)
+            <> "   (resumes run "
+            <> runIdText input.state.run
+            <> ", binds this session)"
+        ]
+    RunStopped -> []
+    RunFinished -> []
+  where
+    (worktree, _) = placeOf input.state.start (kept input)
 
 -- | The next steps the latest handover named.
 next :: Input -> [Text]
