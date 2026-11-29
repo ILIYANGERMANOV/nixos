@@ -1150,11 +1150,11 @@ runAnswer steps call bound found want = case want of
         parent <- callerSpan call
         (facts, told) <- readFacts
         onHook facts.pr $ \stamp run ->
-            -- At a choice, the spawn of an action's worker opens a child; elsewhere it records nothing.
+            -- At a fork, or a choice with one pick into it, the spawn of its worker opens a child; elsewhere it records nothing.
             let opening =
                     [ (Cli, event)
                     | Just role <- [spawned]
-                    , Just event <- [spawnedAt steps run.state.at role]
+                    , event <- spawnedAt steps run.g run.state.at role
                     ]
              in case commit stamp run (opening <> spanStarted run parent spawn) of
                     Left refusal ->

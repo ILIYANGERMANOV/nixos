@@ -12,7 +12,11 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.FileSystem (Disk (..))
+import Hedgehog (forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
+import State.Category.Flow (scopePath)
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
@@ -21,7 +25,9 @@ import State.Run.Event (
     Event (SessionStarted),
     Harness (..),
     Session (..),
+    tookIn,
  )
+import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
     Spec,
     before,
@@ -32,6 +38,7 @@ import Test.Hspec (
     shouldReturn,
     shouldSatisfy,
  )
+import Test.Hspec.Hedgehog (evalIO, hedgehog)
 
 spec :: Spec
 spec = describe "state-hook over the doubles" $ do
@@ -270,11 +277,10 @@ spec = describe "state-hook over the doubles" $ do
                     contextOf said `shouldBe` Just (Text.unlines section)
 
             it
-                "tells a recorded spawn's line, the researchers left, and the pick to record before each more spawn, not the advice"
+                "records the pick into research and the spawn of a researcher spawned at the gather, and tells the researchers left, not the advice"
                 $ \world -> do
                     _ <- drive world researching
                     first <- hook world "spawn" (spawned "researcher")
-                    _ <- state world ["record", "gather.research"]
 
                     said <- hook world "spawn" (spawned "researcher")
 
@@ -284,17 +290,27 @@ spec = describe "state-hook over the doubles" $ do
                                         ( Text.unlines
                                             [ "run " <> run <> ": recorded event 4 gather/research.spawned -> gather"
                                             , "  researchers: 4 of 5 left"
-                                            , "  next: for each more, `state record gather.research`, then spawn it in a message of its own; or end your turn until they hand back"
+                                            , "  next: spawn more, the hook records gather.research before each; or end your turn until they hand back"
                                             ]
                                         )
                                    , Just
                                         ( Text.unlines
                                             [ "run " <> run <> ": recorded event 7 gather/research.spawned -> gather"
                                             , "  researchers: 3 of 5 left"
-                                            , "  next: for each more, `state record gather.research`, then spawn it in a message of its own; or end your turn until they hand back"
+                                            , "  next: spawn more, the hook records gather.research before each; or end your turn until they hand back"
+                                            , "state: recorded 6 gather.research -> gather/research"
                                             ]
                                         )
                                    )
+
+            it "records_each_of_k_researchers_spawned_at_the_gather" $ \_ -> hedgehog $ do
+                k <- forAll (Gen.int (Range.linear 1 4))
+                spawns <- evalIO $ do
+                    world <- newWorld
+                    _ <- drive world researching
+                    for_ [1 .. k] (const (hook world "spawn" (spawned "researcher")))
+                    length . filter isSpawn . map (.event) <$> logged world
+                spawns === k
 
             it "tells a spawn that spends the researchers' budget only to wait" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "low"], Record ["gather.research"]]
@@ -919,6 +935,10 @@ bindings = "/home/.local/state/state/bindings/s1"
 -- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
 researching :: [Act]
 researching = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
+
+-- | A researcher's spawn, as the hook records it at the gather's research state.
+isSpawn :: Event -> Bool
+isSpawn = (== tookIn (scopePath "gather") ResearchSpawned)
 
 {- | A 10x at its fan-out, and its engineer @e1@ on task t1, bound by its
 init's hook to the child run in @/child@, where later calls run; the child's id.

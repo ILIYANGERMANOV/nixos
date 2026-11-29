@@ -99,15 +99,22 @@ import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString.Lazy qualified as LBS
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty, toList)
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Artifact (AbsPath, absPath)
 import State.Category.Flow (ScopePath)
-import State.Category.Graph (Metered (..), Node (..), OpenGraph, Place (..))
+import State.Category.Graph (
+    Edge (..),
+    Metered (..),
+    Node (..),
+    OpenGraph (..),
+    Place (..),
+    outOf,
+ )
 import State.Category.Step (Sing, SomeOutcome (..), SomeStep (..), stepName)
-import State.Protocol.Advice (Readiness (..))
+import State.Protocol.Advice (Readiness (..), pickInto)
 import State.Protocol.Binding (
     AgentId (..),
     Binding (..),
@@ -116,7 +123,7 @@ import State.Protocol.Binding (
     SpanLink,
     bindingIn,
  )
-import State.Role (leads)
+import State.Role (drawnOutcomes, leads)
 import State.Run.Codec (usageOf)
 import State.Run.Event (
     AgentRole (..),
@@ -136,6 +143,7 @@ import State.Run.Event (
     parseSessionId,
     roleText,
     runIdText,
+    tookEvent,
     tookIn,
     unreported,
  )
@@ -740,20 +748,33 @@ followedAt steps g state role =
     runs = stepsRunBy steps role
 
 {- | What a lead's spawn of this role records: at a fork of the step the
-role runs, the spawn of a child the group then waits for. The spawn hook
-carries no child id, so a spawn seen twice records twice: none is deduplicated.
+role runs, the spawn of a child the group then waits for. At a place one
+pick leads from into that fork, the pick and then the spawn: each spawn
+leads back there, so parallel spawns in one message each record theirs.
+The spawn hook carries no child id, so a spawn seen twice records twice:
+none is deduplicated.
 -}
-spawnedAt :: Steps -> Node -> AgentRole -> Maybe Event
-spawnedAt steps at spawned = case at of
+spawnedAt :: Steps -> OpenGraph -> Node -> AgentRole -> [Event]
+spawnedAt steps g at spawned = case at of
     At place ->
-        listToMaybe
-            [ event
-            | AnyStep l (SomeStep s) <- stepsRunBy steps spawned
+        fromMaybe [] . listToMaybe $
+            [ [event]
+            | AnyStep l (SomeStep s) <- runs
             , stepName s == place.name
             , Just event <- [opening place.scope l s]
             ]
-    Out -> Nothing
-    Exit -> Nothing
+                <> [ [Took place.scope pick, event]
+                   | AnyStep l (SomeStep s) <- runs
+                   , (into, Edge {to = At forking}) <- outOf place g.edges
+                   , forking.name == stepName s
+                   , pickInto g at forking == Just into
+                   , pick <- take 1 [o | o <- drawnOutcomes, tookEvent place.scope o == into]
+                   , Just event <- [opening forking.scope l s]
+                   ]
+    Out -> []
+    Exit -> []
+  where
+    runs = stepsRunBy steps spawned
 
 -- | Whether a lead's spawn of this step's role records the step's spawn: 'spawnedAt's rule, scope aside.
 opensChild :: Layer k -> Sing (s :: k) -> Bool

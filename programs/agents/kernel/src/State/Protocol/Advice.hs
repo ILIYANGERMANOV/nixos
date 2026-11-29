@@ -28,6 +28,7 @@ module State.Protocol.Advice (
     factLines,
     taskLine,
     childBudget,
+    pickInto,
 ) where
 
 import Control.Applicative ((<|>))
@@ -731,12 +732,7 @@ shownBudgets g state =
 advice, which parallel spawns would each repeat:
 
 > researchers: 3 of 5 left
-> next: for each more, `state record gather.research`, then spawn it in a message of its own; or end your turn until they hand back
-
-Each spawn is one pick into the forking step: the hook records the spawn
-only at that step, so a second spawn in the turn needs the pick again. Two
-spawns in one message both reach the hook before the lead reads this, so
-the second finds no pick.
+> next: spawn more, the hook records gather.research before each; or end your turn until they hand back
 
 A hand-back tells the children of its group's role still open in the
 run's 'State.Run.Fold.ledger' instead: a spawn's own child is not in it
@@ -748,24 +744,25 @@ childBudget g state event =
         [ childLines
             owed
             budget
-            (pickInto metered.place)
+            (eventText <$> pickInto g state.at metered.place)
             (genericLength (filter ((== group.runner) . (.role)) (ledger g state)))
         | Event.Took _ (AnyOutcome _ some) <- [event]
         , (metered, budget) <- shownBudgets g state
         , Just owed <- [owedBy budget.cap.meter (RecordedOutcome some)]
         , Just (Forking group) <- [Map.lookup metered.place g.groupStates]
         ]
-  where
-    -- The event that leads from where the run is into the forking step, if one does.
-    pickInto forking =
-        listToMaybe
-            [ eventText into
-            | ((from, into), edge) <- Map.toList g.edges
-            , At from == state.at
-            , edge.to == At forking
-            ]
 
--- | The lines under a child's line; @pick@ is the event to record before each further spawn, if any.
+{- | The event that leads from this node into the forking step, when exactly
+one does: the pick the spawn hook records before a spawn there. With two,
+which one the lead meant is a guess, so the hook records none.
+-}
+pickInto :: OpenGraph -> Node -> Place -> Maybe EventName
+pickInto g at forking =
+    case [into | ((from, into), edge) <- Map.toList g.edges, At from == at, edge.to == At forking] of
+        [into] -> Just into
+        _ -> Nothing
+
+-- | The lines under a child's line; @pick@ is the event the hook records before each further spawn, if any.
 childLines :: Owed -> Budget -> Maybe Text -> Natural -> [Text]
 childLines owed budget pick open =
     [ Text.toLower (someMeterName budget.cap.meter)
@@ -786,11 +783,7 @@ childLines owed budget pick open =
         Opens ->
             maybe
                 "spawn more,"
-                ( \event ->
-                    "for each more, `state record "
-                        <> event
-                        <> "`, then spawn it in a message of its own;"
-                )
+                (\event -> "spawn more, the hook records " <> event <> " before each;")
                 pick
                 <> " or end your turn until they hand back"
         Closes | open == 0 -> "state next"
