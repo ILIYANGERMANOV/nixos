@@ -887,6 +887,8 @@ eventGoldens =
             (Just "opus")
         )
         :| [SessionStarted (Session (Harness "opencode") Nothing "resume" Nothing)]
+    , ContextWarned :| []
+    , Nudged :| []
     , SpanStarted
         ( SpanStart
             implementer

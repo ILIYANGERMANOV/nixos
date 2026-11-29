@@ -309,6 +309,13 @@ data Event
       HandedOver Handover
     | -- | A harness session started on the run (written by the session-start hook).
       SessionStarted Session
+    | {- | The main session's context passed its warn limit (written by the
+      context hook): from here to the next 'SessionStarted', its own spawns are
+      refused, and the run hands over once its agents are done ("State.Protocol.Relay").
+      -}
+      ContextWarned
+    | -- | The relay asked the main session once, this generation, for its handover.
+      Nudged
     | {- | The gap logged at this seq of the run moves on: a fix proposed, or
       closed. Taken whatever state the run is in, a finished one too.
       -}
@@ -393,7 +400,7 @@ data Session = Session
     -}
     , trigger :: Text
     {- ^ The hook's own word for why the session started, its @source@:
-    @startup@, @resume@, @compact@. Not @source@: an envelope's is who wrote it.
+    @startup@, @resume@, @compact@, @clear@, or @init@ for a run's own start. Not @source@: an envelope's is who wrote it.
     -}
     , model :: Maybe Text
     -- ^ The model the harness asked for, when the hook names it.

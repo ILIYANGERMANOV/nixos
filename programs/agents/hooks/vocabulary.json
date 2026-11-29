@@ -19,5 +19,5 @@
     "stopAgent",
     "other"
   ],
-  "sources": ["startup", "resume", "compact"]
+  "sources": ["startup", "resume", "compact", "clear"]
 }

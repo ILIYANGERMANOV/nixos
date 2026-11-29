@@ -54,6 +54,8 @@ module State.Cli.Shell.World (
     handedBack,
     spawned,
     spawnedAs,
+    spawnedBy,
+    toolRan,
     agentStarted,
     stateCall,
     editCall,
@@ -90,6 +92,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Payload.Event (Decoded (..), decodeRow, eventRow)
 import Data.Payload.Upcast (shipped)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -146,6 +149,8 @@ counted: each changes one line, as the e2e's do.
 -}
 data World = World
     { env :: Map String String
+    , executables :: Set FilePath
+    -- ^ The executable files @PATH@ may find: none but those a spec puts.
     , disk :: Disk
     , runs :: Runs
     -- ^ The run store's runs, apart from the disk as the real store's are.
@@ -170,6 +175,7 @@ newWorld = do
     newIORef
         World
             { env = Map.fromList [("STATE_STEPS", stepsPath), ("HOME", "/home")]
+            , executables = Set.empty
             , disk =
                 Disk
                     { files = Map.singleton stepsPath steps
@@ -213,7 +219,7 @@ run world input program = atomicModifyIORef' world $ \w ->
             runPureEff
                 . runClockFixed w.clock
                 . runConsoleCaptured input
-                . runEnvironmentGiven w.env
+                . runEnvironmentGiven w.env w.executables
                 . runState w.disk
                 . runFileSystemInMemory
                 . runGhScripted w.pr
@@ -585,6 +591,33 @@ spawnedAs role agent =
             .= object ["subagent_type" .= role, "prompt" .= ("Work as the " <> role <> ".")]
         , "history" .= ([] :: [Text])
         , "usage" .= Null
+        ]
+
+-- | A subagent of this role and id spawns a subagent of that role.
+spawnedBy :: Text -> Text -> Text -> LBS.ByteString
+spawnedBy spawnerRole spawner role =
+    hookEvent
+        (object ["id" .= spawner, "role" .= spawnerRole])
+        [ "event" .= String "beforeTool"
+        , "tool" .= String "delegate"
+        , "call" .= spawnCall (spawner <> "-child")
+        , "input"
+            .= object ["subagent_type" .= role, "prompt" .= ("Work as the " <> role <> ".")]
+        , "history" .= ([] :: [Text])
+        , "usage" .= Null
+        ]
+
+-- | The agent (@Null@: the lead) read a file: any tool's call, done.
+toolRan :: Value -> LBS.ByteString
+toolRan agent =
+    hookEvent
+        agent
+        [ "event" .= String "afterTool"
+        , "tool" .= String "read"
+        , "call" .= Null
+        , "input" .= object ["file_path" .= String "/work/a.hs"]
+        , "output" .= String "module A where"
+        , "context" .= Null
         ]
 
 {- | The tool call that spawns this agent: its spawn and its result share it.

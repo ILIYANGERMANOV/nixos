@@ -1,0 +1,3 @@
+idle
+nudge Context is past its warning and no agent is at work: hand the run over now. Run `state handover --reason context --summary "<where the work stands>" --next "<the next step>"`, then end your turn. The session then clears and resumes the run.
+clear Resume run 00010203: run `state resume`, then `state next`.

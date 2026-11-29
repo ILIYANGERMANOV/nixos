@@ -14,6 +14,7 @@ route     beforeTool shell      denies a @state@ command aimed at another run th
 begin     agentStart            context: how a spawned lead begins, or a worker's brief
           promptExpansion       context: how a typed lead skill begins; marks the agent a lead
           beforeTool skill      context: how a called lead skill begins; marks the agent a lead
+warn      afterTool             records context_warned for the main session, once a generation
 stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too
           afterTool stopAgent   records the stopped agent's span and child run ended so
 @
@@ -165,6 +166,7 @@ data HookName
     | RouteHook
     | BeginHook
     | StopHook
+    | WarnHook
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | As @kernel/hooks.nix@ names them on the command line.
@@ -177,6 +179,7 @@ hookName = \case
     RouteHook -> "route"
     BeginHook -> "begin"
     StopHook -> "stop"
+    WarnHook -> "warn"
 
 -- | What the hook does, as @state-hook --help@ lists it.
 hookPurpose :: HookName -> Text
@@ -188,6 +191,7 @@ hookPurpose = \case
     RouteHook -> "Denies a state call off its run, a write before init"
     BeginHook -> "At a spawn or a lead skill: how its work begins"
     StopHook -> "At an agent's stop: records a child run's agent ended"
+    WarnHook -> "Records the main session's context warning"
 
 {- | One event of the neutral contract. @history@ and @context@ are required,
 never read. A tool's call carries the harness's id of it, when it gives one; a
@@ -256,7 +260,7 @@ data Tool
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | Why a session started: @vocabulary.json@'s sources, in its order.
-data StartSource = Startup | Resumed | Compact
+data StartSource = Startup | Resumed | Compact | Clear
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | What a session start tells beside its caller: why it started, and the model it asked for.
@@ -382,6 +386,7 @@ startSourceName = \case
     Startup -> "startup"
     Resumed -> "resume"
     Compact -> "compact"
+    Clear -> "clear"
 
 {- | What a hook does: ask the caller's run, bind an agent to its run, route
 a call to the agent's run, or tell how work begins.
@@ -414,6 +419,8 @@ data Want
       HandedBack Text Agent AgentRole Usage
     | -- | Any other subagent's hand-back, its message and tokens: only its span ends.
       SpanHandback Text Usage
+    | -- | The main session's context passed its warning.
+      ContextWarning
     deriving stock (Eq, Show)
 
 {- | A subagent spawned, as its spawn call names it: the call, its role, its
@@ -556,6 +563,16 @@ wants steps hook event = case hook of
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
         PromptExpansion _ _ -> undeclared
+    -- When the context passed its warning is the caller's to know: the hook records it for the main session.
+    WarnHook -> case event of
+        AfterTool call _ _ _ _ -> Right $ case keyOf call.agent of
+            Main -> Just (Asks ContextWarning)
+            AgentKey _ -> Nothing
+        SessionStart {} -> undeclared
+        BeforeTool {} -> undeclared
+        AgentStart _ -> undeclared
+        PromptExpansion _ _ -> undeclared
+        AgentStop {} -> undeclared
   where
     lead call want = if isLead steps call.agent then Just (Asks want) else Nothing
     undeclared = Left ("state-hook " <> hookName hook <> " does not run at " <> eventName)
@@ -657,6 +674,7 @@ delivery want key slot bound linked = case want of
     ResumeRun _ -> ToRun
     SpawnRole _ _ -> ToRun
     StartsSpan _ -> ToRun
+    ContextWarning -> ToRun
   where
     waits :: Maybe a -> Delivery
     waits found = case (key, found) of
@@ -841,13 +859,15 @@ offAdvice steps at advised spawned
 
 {- | What a session start records: a fresh or resumed session lost every
 agent the lead had at work, its workers too, so the advice sends them again;
-a compacted one lost none. A run with no agent at work records nothing.
+a compacted or cleared one lost none. A run with no agent at work records nothing.
 -}
 restartOf :: Steps -> StartSource -> RunState -> Maybe Event
 restartOf steps source state = case source of
     Startup -> lost
     Resumed -> lost
     Compact -> Nothing
+    -- The relay clears only once no agent is at work ("State.Protocol.Relay").
+    Clear -> Nothing
   where
     lost =
         if all (Set.null . (.atWork)) state.fans && null (atWork steps state)
@@ -935,6 +955,7 @@ toldOf job said = case job of
     Asks (StartsSpan _) -> Allow said
     Asks (HandedBack {}) -> Allow said
     Asks (SpanHandback {}) -> Allow said
+    Asks ContextWarning -> Note said
     Binds _ -> Note said
     Routes _ -> Allow said
     Begins SpawnedLead -> Note said

@@ -158,6 +158,7 @@ import State.Run.Event (
     Note (..),
     RefusalCode (..),
     RunId,
+    SessionId,
     SpanId (..),
     StateName (..),
     Stop (..),
@@ -167,6 +168,7 @@ import State.Run.Event (
     TaskState (Kept),
     Verbatim,
     parseRunId,
+    parseSessionId,
     parseTaskNo,
     parseVerbatim,
     roleText,
@@ -233,6 +235,10 @@ data Command
       session's or the worktree's, as it was after this line, if one is given.
       -}
       Resume (Maybe RunId) (Maybe Until)
+    | {- | What a driver does at the main session's turn end, of the run this
+      session is bound to, else @STATE_SESSION@'s, else the worktree's.
+      -}
+      Relay (Maybe SessionId)
     | {- | The gap logged at this line moves on, in its own run: a fix
       proposed, fixed, or not to be fixed.
       -}
@@ -662,6 +668,10 @@ commandInfo steps scope =
                             "<seq>"
                             "the packet as it was after the line of this seq"
                         )
+            , sub "relay" "At a turn's end: idle, nudge <text> or clear <prompt>" $
+                Right . Relay . (parseSessionId =<<)
+                    <$> optional
+                        (textOption "session" "<id>" "the session whose turn ended")
             , Optparse.command
                 "gap"
                 ( Optparse.info

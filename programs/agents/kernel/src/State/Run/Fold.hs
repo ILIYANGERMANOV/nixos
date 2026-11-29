@@ -48,6 +48,7 @@ module State.Run.Fold (
     handle,
     replay,
     unvoided,
+    generation,
     runStart,
     fold,
     append,
@@ -530,6 +531,20 @@ unvoided logged = partition (\envelope -> Set.notMember envelope.seq voided) log
         Set.fromList
             (concat [[envelope.seq, n] | envelope <- logged, Voided n _ <- [envelope.event]])
 
+{- | The run's current generation: its events since its latest
+'SessionStarted', a cleared session's too, voided lines dropped. A log with
+no session start is one generation.
+-}
+generation :: [Envelope] -> [Event]
+generation logged =
+    reverse
+        ( takeWhile
+            (\event -> null [() | SessionStarted _ <- [event]])
+            (reverse unvoidedEvents)
+        )
+  where
+    unvoidedEvents = map (.event) (fst (unvoided logged))
+
 {- | One more line to the log the state replays. A void is no step of the
 fold, so the log is replayed with it: it must name a line the replay keeps,
 and the log without that line must still replay.
@@ -652,6 +667,8 @@ runStart = \case
     Noted _ _ -> Nothing
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
+    ContextWarned -> Nothing
+    Nudged -> Nothing
     GapMoved _ _ -> Nothing
     SpanStarted _ -> Nothing
     SpanEnded {} -> Nothing
@@ -808,6 +825,8 @@ applyEvent g state n = \case
     Noted _ _ -> going (Right state)
     HandedOver _ -> going (Right state)
     SessionStarted _ -> going (Right state)
+    ContextWarned -> going (Right state)
+    Nudged -> going (Right state)
     -- A gap's fix may land after its run stopped or finished: taken in any state.
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
     SpanStarted start ->

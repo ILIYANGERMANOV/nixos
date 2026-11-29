@@ -212,6 +212,8 @@ genEvent =
                     <*> genText
                     <*> Gen.maybe genText
                 )
+        , pure ContextWarned
+        , pure Nudged
         , GapMoved <$> genIJsonNatural <*> genGapMove
         , SpanStarted
             <$> ( SpanStart . AgentRole

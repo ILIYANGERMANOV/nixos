@@ -108,6 +108,8 @@ eventType = \case
     Noted _ _ -> "note"
     HandedOver _ -> "handover"
     SessionStarted _ -> "session_started"
+    ContextWarned -> "context_warned"
+    Nudged -> "nudged"
     GapMoved _ move -> case move of
         Propose _ -> "gap_fix_proposed"
         Close (Fixed _) -> "gap_fixed"
