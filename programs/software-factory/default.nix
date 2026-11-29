@@ -46,7 +46,10 @@ let
       disableBypassPermissionsMode = "disable";
       deny = [
         "Bash(git push * main)"
-        "Bash(git push * main:*)"
+        # `main:<dst>`. Not `main:*`: a trailing `:*` is the legacy prefix
+        # form, which reads the first `*` literally and never matches. Not
+        # `main*` either, which denies a branch like `maintenance`.
+        "Bash(git push * main:**)"
         "Bash(git push * HEAD:main)"
         "Bash(git push --force *)"
         "Bash(git push -f *)"
