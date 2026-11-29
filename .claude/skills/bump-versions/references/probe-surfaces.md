@@ -8,9 +8,18 @@ cannot tell the two apart proves nothing: aim it at the changed behavior.
 - Build both binaries into store paths: the old one from the locked
   `llm-agents` rev, the new one from the bumped rev
   (`nix build --no-link --print-out-paths github:numtide/llm-agents.nix/<rev>#claude-code`).
-- Build the settings files our config generates (Claude Code settings, the
-  factory and admin settings, the managed settings) into one store path, and
-  pass them with `--settings <file>`.
+- Build the settings files our config generates and pass each with
+  `--settings <file>`. The sources and the eval that builds each:
+
+  | File | Source | Build |
+  |---|---|---|
+  | factory settings | `programs/claude-code/codegen/settings.nix` | `rg -o '/nix/store/[^ "]*settings[^ "]*\.json' <home.path>/bin/claude-factory` |
+  | admin settings | `modules/home/factory/admin.nix` | `nix eval --raw '<hm>.home.file."admin/.claude/settings.json".source'` |
+  | managed settings | `modules/nixos/server/claude-policy.nix` | `nix eval --raw '<host>.environment.etc."claude-code/managed-settings.json".source'` |
+
+  Here `<host>` is `.#nixosConfigurations.software-factory.config`, `<hm>` is
+  `<host>.home-manager.users.factory`, and `<home.path>` is the output of
+  `nix build --no-link --print-out-paths '<hm>.home.path'`.
 - Run each probe in a throwaway `HOME` under `/tmp`, with a clean env:
   `env -i PATH="$PATH" HOME=<tmp> USER=probe TERM=dumb`. It then reads no
   real login and writes nothing outside `/tmp`.
@@ -40,8 +49,9 @@ cannot tell the two apart proves nothing: aim it at the changed behavior.
 
 Two ways, from cheap to sure:
 
-1. **The bundle's own matcher.** Copy the Bash rule parser and the wildcard
-   matcher out of `bin/.claude-wrapped` into a `.js` file. Find the parser by
+1. **The bundle's own matcher.** `bin/.claude-wrapped` is an ELF binary
+   with the JS bundle embedded. Extract with `rg -a -o`, and copy the Bash
+   rule parser and the wildcard matcher into a `.js` file. Find the parser by
    its legacy-prefix regex (`/^(.+):\*$/`) and the matcher by its
    `(e,n,r=!1,o=!1){if(e.includes(` signature. Then match a table of
    commands against each candidate rule with `node`. Rule type matters: a
@@ -66,7 +76,8 @@ Always test both sides: what must be denied, and what must still work
 ## Statusline
 
 - Take the example statusline payload from the current docs. Pipe it into
-  our statusline command and check the output renders. A new or renamed field
+  our statusline command (`programs/claude-code/statusline/statusline.nix`)
+  and check the output renders. A new or renamed field
   shows up here first.
 
 ## Remote Control
@@ -82,13 +93,13 @@ Always test both sides: what must be denied, and what must still work
     `<tmp>/.claude.json`.
 - Read the `process.exit(...)` calls near the Remote Control code in the
   bundle for cases you cannot trigger, such as a clean stop.
-- Match each code to the systemd `Restart=` policy of the Remote Control
-  units. A new nonzero code means a restart: say whether that is wanted.
+- Match each code to the `Restart=` lines of the Remote Control units in
+  `modules/home/factory/claude-factory.nix`. A new nonzero code means a restart: say whether that is wanted.
 
 ## OpenCode
 
 - Read the release notes and the upstream compare
-  (`gh api repos/sst/opencode/compare/v<old>...v<new>`) for config, plugin,
+  (`gh api repos/anomalyco/opencode/compare/v<old>...v<new>`) for config, plugin,
   permission, CLI or env changes.
 - The OpenCode checks in step 4 of the skill run offline against a scripted
   model.
