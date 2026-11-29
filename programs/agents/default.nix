@@ -219,6 +219,16 @@ in
       path = skills.check;
     }
     {
+      # This repository's own skills: Claude Code loads them from the checkout,
+      # so no install builds them.
+      name = "repo-skills";
+      path = skills.mkCheck (
+        lib.mapAttrs (name: _: ../../.claude/skills + "/${name}") (
+          lib.filterAttrs (_: type: type == "directory") (builtins.readDir ../../.claude/skills)
+        )
+      );
+    }
+    {
       name = "instructions";
       path = instructionsLib.check;
     }
