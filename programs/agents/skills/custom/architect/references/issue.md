@@ -32,14 +32,7 @@ says. The rest is the contract the engineer plans from.
 
 ## Trade-offs & gaps
 
-**Trade-offs**
-- <what we give up> - <why it is worth it>
-
-**Known gaps**
-- <what still will not work> - <why we accept it>
-
-**Out of scope**
-- <what this issue does not do> - <why, or where it goes instead>
+<three lists, as `~/.claude/skills/engineer/references/present.md` says>
 
 ## Acceptance criteria
 

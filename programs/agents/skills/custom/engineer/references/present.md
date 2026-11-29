@@ -33,7 +33,8 @@ In this order:
 ## Trade-offs & gaps
 
 plan.md's `## Trade-offs & gaps` section, the source of the message and the
-draft PR body. R0 adds its trade-offs and gaps to the PR's `Known gaps` and
+draft PR body. The draft PR body shows it visible, as item 3, never in
+`<details>`. R0 adds its trade-offs and gaps to the PR's `Known gaps` and
 copies its Out of scope list to the PR's `Out of scope`. Three lists in this
 order. Each entry is one line: the item, a hyphen, then its cost or why it is
 accepted. An empty list says `None`, so the user sees it was checked.
@@ -42,6 +43,9 @@ accepted. An empty list says `None`, so the user sees it was checked.
 - **Known gaps**: what will not work or not be done once merged, as
   `pr-description`'s Known gaps defines it, minus the trade-offs above.
 - **Out of scope**: what was asked about or sits nearby that this does not do.
+
+An older issue with only `## Out of scope` fills the Out of scope list, each
+line given a why. Fill the other two lists, or write `None`.
 
 ```markdown
 **Trade-offs**

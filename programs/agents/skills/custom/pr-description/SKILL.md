@@ -15,6 +15,7 @@ see there. Write it from facts and never claim proof that was not run.
   `ctx diff origin/<base>` is a folder, `<base>` the PR's base branch. Read its
   `index`, then each file's range of `diff`. The commits are in its `log`.
 - The issue it closes, if the branch, the commits or the conversation name one.
+- The plan's `## Trade-offs & gaps`, if a plan exists.
 - What was observed that CI cannot show, and what it printed. Only what you or
   a subagent really ran in this session.
 

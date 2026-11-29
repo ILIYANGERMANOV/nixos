@@ -80,7 +80,8 @@ retry's head is what `state retry` prints.
 
 ## Trade-offs & gaps
 
-<the task's three lists from the plan, as they stand>
+<the task's three lists from the plan, as they stand, as
+`~/.claude/skills/engineer/references/present.md` says>
 
 ## Notes
 
