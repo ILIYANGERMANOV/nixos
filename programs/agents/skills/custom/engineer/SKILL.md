@@ -100,8 +100,9 @@ who owns each decision.
   a product, scope or design answer among them is its own kind. `refactor`'s
   big items come back as proposals: Build says what to do with them.
 - **Simplicity over completeness**, as the engineering instructions say. A
-  known gap from a hand-back or your own ruling goes to R0 for the PR body's
-  `Known gaps` block, with why.
+  plan's trade-offs and known gaps, a hand-back's gap or your own ruling go
+  to R0 for the PR body's `Known gaps`, with why; the plan's Out of scope
+  list goes to its `Out of scope`.
 - **Protect your context window.** Subagents read, implement, verify and
   triage logs; keep only their conclusions. After launching a background
   agent, or on a wake that needs nothing, end the turn without a tool call and
@@ -215,9 +216,10 @@ them. Interview only its open questions and the gaps research opens.
 ### Propose: plan, refine, present, confirm
 
 Write the plan, one `plan.md`: goals, the approach and the standards it
-follows, decisions, out of scope, Fuel, the tests per layer, and a file tree
-of the files it adds or changes. A brief or design issue's Goal, Decisions,
-Out of scope and Acceptance criteria carry over as they stand.
+follows, decisions, trade-offs & gaps (`references/present.md`), Fuel, the
+tests per layer, and a file tree of the files it adds or changes. A brief or
+design issue's Goal, Decisions, Trade-offs & gaps (or an older issue's Out of
+scope) and Acceptance criteria carry over as they stand.
 
 The refine passes run unless Low skips them: each hands back findings, never
 a plan. You alone edit `plan.md`: apply the rows you accept, never against a
@@ -237,7 +239,7 @@ correction; gather again for it only, keeping all you learned and the Fuel.
 or keep the current branch when the worktree already holds the task branch.
 Commit the first change or an empty commit `Draft: <task> (plan only)`, push,
 and open a **draft** PR against `<base>` (`gh pr create --draft --base <base>`)
-whose body is the agreed plan: goals, decisions, out of scope, the `Fuel:` line and
+whose body is the agreed plan: goals, decisions, trade-offs & gaps, the `Fuel:` line and
 the **acceptance criteria** - each goal as a checkable
 statement, input to observable outcome. A plan touching auth, sessions,
 authorization, databases, secrets or CI states `Security-sensitive: <topics>`

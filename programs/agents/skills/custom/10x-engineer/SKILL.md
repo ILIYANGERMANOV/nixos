@@ -193,6 +193,7 @@ The plan is the breakdown, `plan.md` in the notes directory:
 | QA | yes or no |
 | Heavy | Gradle or Next.js build: yes or no, for the record only |
 | Security-sensitive | topics from `ci`, `auth`, `database`, `secrets`, or none |
+| Trade-offs & gaps | the task's three lists, as `~/.claude/skills/engineer/references/present.md` says |
 
 Add the pre-flight table: one row for every pair of tasks sharing a file or an
 interface, what one produces against what the other consumes, and what you

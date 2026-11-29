@@ -30,9 +30,16 @@ says. The rest is the contract the engineer plans from.
 
 - <a confirmed decision> - <why, or the alternative it beat>
 
-## Out of scope
+## Trade-offs & gaps
 
-- <what this issue does not do>
+**Trade-offs**
+- <what we give up> - <why it is worth it>
+
+**Known gaps**
+- <what still will not work> - <why we accept it>
+
+**Out of scope**
+- <what this issue does not do> - <why, or where it goes instead>
 
 ## Acceptance criteria
 
@@ -50,4 +57,6 @@ says. The rest is the contract the engineer plans from.
   confirmed is an Open question.
 - **Acceptance criteria** are observable: a behaviour, a command's result, a
   screen. Never "the code is clean".
+- **Trade-offs & gaps** follow
+  `~/.claude/skills/engineer/references/present.md`'s format.
 - No section is dropped. An empty one says `None`.
