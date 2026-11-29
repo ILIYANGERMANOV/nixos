@@ -161,13 +161,11 @@ research and the final fixer.
 
 ## State hooks
 
-**Hooks are best effort.** A hook prints a `recorded` line after a spawn.
-No `recorded` line after a spawn means it missed: `state record
-<step>.spawned`.
+**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
+none means it missed: `state record <step>.spawned`.
 
-Where hooks reach your session, they record a worker's hand-back and add
-context. A background worker's `recorded` line lands in its transcript, not
-yours. Under a parent, your `state` records your own hand-back in the
+Where hooks reach your session, they record a worker's hand-back, its line
+in the worker's transcript, and add context. Under a parent, your `state` records your own hand-back in the
 parent's run. When `state next` still advises the `SPAWN` of a worker that has
 handed back, its hand-back went unrecorded: pipe it into `state handback
 <role>`. `state next`, `state show` and every hook read the PR from GitHub
