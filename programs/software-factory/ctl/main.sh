@@ -8,6 +8,7 @@ main() {
     restart) cmd_restart "$@" ;;
     resolve) cmd_resolve "$@" ;;
     terminate) cmd_terminate "$@" ;;
+    drive) cmd_drive "$@" ;;
     status) cmd_status ;;
     stats) cmd_stats ;;
     mem) cmd_mem ;;
@@ -34,6 +35,8 @@ factory-ctl - run the software factory
   restart [--force] <name>      restart a running server
   resolve <name>                SSH URLs of the bot's repositories named <name>
   terminate [--force] [name]    end live sessions; servers keep running
+  drive <run> --name <name>     move a run into a session that clears its own
+                                context; the calling session ends
   status                        servers, sessions, local work, last deploy
   stats                         RAM, disk, CPU, temps, fan, battery; health
   mem                           the biggest cgroups and processes by memory

@@ -2090,14 +2090,15 @@ sessionRun session =
 {- | @state relay [--session <id>]@: what a driver does at the main session's
 turn end ("State.Protocol.Relay"), of the session's run, the session named
 else @STATE_SESSION@'s. A nudge is recorded under the lock, so a generation
-gets one.
+gets one. A session bound to no run is idle: a driver asks at every turn's
+end, before any @state init@ ran.
 -}
 relayed :: (Shell es) => Maybe SessionId -> Eff es (Either Failure Text)
 relayed named = do
     session <- maybe stateSession (pure . Just) named
     sessionRun session >>= \case
         Left failure -> pure (Left failure)
-        Right Nothing -> pure (Left noRun)
+        Right Nothing -> pure (Right (Relay.relayLine Relay.RelayIdle))
         Right (Just run) ->
             fmap (.text)
                 <$> onLog (\stamp loaded -> relayOn (Stamp stamp.ts stamp.head session) loaded) run

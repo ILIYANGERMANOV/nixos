@@ -35,6 +35,11 @@ let
       secretsConfig.gh-token
         or (throw "software-factory: the host must declare myConfig.secrets.gh-token for gh");
     inherit (osConfig.myConfig.factory) label;
+    # The binary the servers run, after the same locked wrapper launch.
+    drive = claude.drive {
+      name = "claude-factory-drive";
+      claude = lib.getExe claude.factory.unwrapped;
+    };
   };
 
   relinkSkills = factory.mkRelinkSkills { };
@@ -44,6 +49,8 @@ let
     deployRepo = osConfig.myConfig.factory.deploy.repo;
     deployWorkflow = "deploy-factory.yml";
     deployHost = osConfig.networking.hostName;
+    driveLauncher = remoteControl.drive;
+    driveService = serverService;
   };
 
   # A systemd unit's PATH holds only systemd's own directories. Agents need

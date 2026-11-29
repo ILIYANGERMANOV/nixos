@@ -74,8 +74,8 @@ ghcid_scopes() {
     unit=$unit awk 'index(substr($1, length(ENVIRON["unit"]) + 1), "-.claude-worktrees-") == 0 { print $1 }'
 }
 
-# Only the factory user's own processes, and never a Remote Control server
-# unless forced: ending one ends every session it carries.
+# Only the factory user's own processes, and never a Remote Control server or
+# a driver unless forced: ending one ends every session it carries.
 kill_pid() {
   local pid="$1" uid servers
   uid=$(awk '/^Uid:/ { print $2 }' "$kernel_root/proc/$pid/status" 2>/dev/null) || true
@@ -86,7 +86,7 @@ kill_pid() {
   esac
   servers=$(rc_server_pids)
   if [ "$force" -eq 0 ] && grep -qxF "$pid" <<<"$servers"; then
-    refuse "process $pid is a Remote Control server; killing it ends all its sessions"
+    refuse "process $pid is a Remote Control server or driver; killing it ends all its sessions"
   fi
 
   kill -TERM "$pid"
@@ -103,7 +103,7 @@ kill_pid() {
   echo "Killed $pid (KILL, it ignored TERM)."
 }
 
-rc_server_pids() { systemctl --user show -p MainPID --value 'claude-rc@*.service' "$admin_unit"; }
+rc_server_pids() { systemctl --user show -p MainPID --value 'claude-rc@*.service' 'claude-drive-*.service' "$admin_unit"; }
 
 # A zombie has ended: it holds no memory, only its parent's wait.
 # The state follows the last ")": the name before it may hold spaces.

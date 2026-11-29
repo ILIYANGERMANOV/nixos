@@ -31,6 +31,9 @@ spec = describe "the context relay over the doubles" $ before newWorld $ do
                     (foldMap (decodeUtf8Lenient . (.stdout)) [before', nudged, cleared])
                 )
 
+        it "prints idle in a session bound to no run" $ \world ->
+            relayLine world `shouldReturnSatisfy` (== "idle")
+
         it "records the nudge it prints, once" $ \world -> do
             _ <- startedRun world
             _ <- hook world "warn" pastWarning
