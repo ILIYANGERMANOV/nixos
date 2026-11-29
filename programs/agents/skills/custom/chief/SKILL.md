@@ -164,7 +164,8 @@ is no arrow: it leaves a request at its state and turns to another.
 | engineer/standards_plan | researcher | done: engineer/align_plan |
 | engineer/align_plan | reviewer | done: engineer/present |
 | engineer/present | you | done: engineer/confirm |
-| engineer/confirm | you | adjusted: engineer/gather; confirmed: engineer/draft |
+| engineer/confirm | you | adjusted: engineer/adjust; confirmed: engineer/draft; questions: engineer/present |
+| engineer/adjust | you | done: engineer/gather |
 | engineer/draft | you | done: engineer/implement |
 | engineer/implement | implementer | done: engineer/skip_refactor |
 | engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/review |
@@ -191,7 +192,8 @@ is no arrow: it leaves a request at its state and turns to another.
 | 10x/standards_plan | researcher | done: 10x/align_plan |
 | 10x/align_plan | reviewer | done: 10x/present |
 | 10x/present | you | done: 10x/confirm |
-| 10x/confirm | you | adjusted: 10x/gather; confirmed: 10x/breakdown |
+| 10x/confirm | you | adjusted: 10x/adjust; confirmed: 10x/breakdown; questions: 10x/present |
+| 10x/adjust | you | done: 10x/gather |
 | 10x/breakdown | you | done: 10x/spawn_engineers |
 | 10x/spawn_engineers | fan-out | each_done: 10x/engineers; spawned: 10x/spawn_engineers |
 | 10x/engineers | await | done: 10x/merge; handed_back: 10x/engineers |
@@ -217,14 +219,16 @@ is no arrow: it leaves a request at its state and turns to another.
 | agreeing/standards_plan | researcher | done: agreeing/align_plan |
 | agreeing/align_plan | reviewer | done: agreeing/present |
 | agreeing/present | you | done: agreeing/confirm |
-| agreeing/confirm | you | adjusted: agreeing/gather; confirmed: next |
+| agreeing/confirm | you | adjusted: agreeing/adjust; confirmed: next; questions: agreeing/present |
+| agreeing/adjust | you | done: agreeing/gather |
 | proposing/plan | you | done: proposing/skip_refine |
 | proposing/skip_refine | you | run: proposing/simplify_plan; skip: proposing/present |
 | proposing/simplify_plan | researcher | done: proposing/standards_plan |
 | proposing/standards_plan | researcher | done: proposing/align_plan |
 | proposing/align_plan | reviewer | done: proposing/present |
 | proposing/present | you | done: proposing/confirm |
-| proposing/confirm | you | adjusted: proposing/plan; confirmed: next |
+| proposing/confirm | you | adjusted: proposing/adjust; confirmed: next; questions: proposing/present |
+| proposing/adjust | you | done: proposing/plan |
 | building/open_plan | you | done: building/draft |
 | building/draft | you | done: building/implement |
 | building/implement | implementer | done: building/skip_refactor |

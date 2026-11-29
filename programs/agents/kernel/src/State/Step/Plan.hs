@@ -1,21 +1,29 @@
 {-# LANGUAGE TypeData #-}
 
--- | The steps that propose a plan: write it, refine it, present it, confirm it.
+{- | The steps that propose a plan: write it, refine it, present it, confirm
+it, and take the user's adjustment.
+-}
 module State.Step.Plan (
     PlanStep (..),
     Sing (..),
     Outcome (..),
+    Correction,
+    parseCorrection,
+    correctionText,
     refineName,
 ) where
 
 import Data.Aeson ((.:), (.=))
+import Data.Aeson.Types (Object, Parser)
+import Data.Text (Text)
 import State.Category.Effect (OpOf (Confirms))
 import State.Category.Flow (Name)
 import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
+import State.Step.Artifact (NonBlank, nonBlankText, parseNonBlank)
 
-type data PlanStep = PlanS | SimplifyP | StandardsP | AlignP | Present | Confirm
+type data PlanStep = PlanS | SimplifyP | StandardsP | AlignP | Present | Confirm | Adjust
 
 instance StepSet PlanStep where
     type Raises PlanS = '[]
@@ -24,13 +32,19 @@ instance StepSet PlanStep where
     type Raises AlignP = '[]
     type Raises Present = '[]
     type Raises Confirm = '[ 'Confirms "the presented plan"]
+    type Raises Adjust = '[]
 
     type Sig PlanS = '( 'Ctx, 'Nothing, 'Plan)
     type Sig SimplifyP = '( 'Plan, 'Nothing, 'Plan)
     type Sig StandardsP = '( 'Plan, 'Nothing, 'Plan)
     type Sig AlignP = '( 'Plan, 'Nothing, 'Plan)
     type Sig Present = '( 'Plan, 'Nothing, 'Plan)
-    type Sig Confirm = '( 'Plan, 'Just 'Plan, 'Ctx)
+
+    -- A confirmed plan exits the agree block; an adjusted one exits to 'Adjust'.
+    type
+        Sig Confirm =
+            '( 'Plan, 'Just ('Sum '[ '("confirmed", 'Plan), '("adjusted", 'Ctx)]), 'Plan)
+    type Sig Adjust = '( 'Ctx, 'Nothing, 'Ctx)
 
     data Sing s where
         PlanS :: Sing PlanS
@@ -39,6 +53,7 @@ instance StepSet PlanStep where
         AlignP :: Sing AlignP
         Present :: Sing Present
         Confirm :: Sing Confirm
+        Adjust :: Sing Adjust
 
     data Outcome s l where
         -- \| The plan file.
@@ -47,8 +62,12 @@ instance StepSet PlanStep where
         StandardsPlanDone :: Outcome StandardsP 'Continued
         AlignPlanDone :: Outcome AlignP 'Continued
         PresentDone :: Outcome Present 'Continued
-        ConfirmConfirmed :: Outcome Confirm 'Exited
-        ConfirmAdjusted :: Outcome Confirm 'Continued
+        ConfirmConfirmed :: Outcome Confirm ('ExitedAs "confirmed")
+        ConfirmAdjusted :: Outcome Confirm ('ExitedAs "adjusted")
+        -- \| The user asks about the plan: it is presented again, with the answers.
+        ConfirmQuestions :: Outcome Confirm 'Continued
+        -- \| The user's correction, which the next plan round is for.
+        AdjustDone :: Correction -> Outcome Adjust 'Continued
 
     layerSteps =
         [ SomeStep PlanS
@@ -57,6 +76,7 @@ instance StepSet PlanStep where
         , SomeStep AlignP
         , SomeStep Present
         , SomeStep Confirm
+        , SomeStep Adjust
         ]
       where
         _listsEvery :: Sing (s :: PlanStep) -> ()
@@ -67,6 +87,7 @@ instance StepSet PlanStep where
             AlignP -> ()
             Present -> ()
             Confirm -> ()
+            Adjust -> ()
 
     stepName =
         StateName . \case
@@ -76,6 +97,7 @@ instance StepSet PlanStep where
             AlignP -> "align_plan"
             Present -> "present"
             Confirm -> "confirm"
+            Adjust -> "adjust"
 
     outcomes = \case
         PlanS -> Continues (OutcomeName "done")
@@ -83,7 +105,8 @@ instance StepSet PlanStep where
         StandardsP -> Continues (OutcomeName "done")
         AlignP -> Continues (OutcomeName "done")
         Present -> Continues (OutcomeName "done")
-        Confirm -> ExitsOr (OutcomeName "confirmed") (OutcomeName "adjusted")
+        Confirm -> ExitsOneOf (OutcomeName "questions")
+        Adjust -> Continues (OutcomeName "done")
 
     pack = \case
         o@(PlanDone _) -> packed PlanS o
@@ -93,6 +116,8 @@ instance StepSet PlanStep where
         o@PresentDone -> packed Present o
         o@ConfirmConfirmed -> packed Confirm o
         o@ConfirmAdjusted -> packed Confirm o
+        o@ConfirmQuestions -> packed Confirm o
+        o@(AdjustDone _) -> packed Adjust o
 
     encodeOutcome = \case
         PlanDone path -> "path" .= path
@@ -102,6 +127,8 @@ instance StepSet PlanStep where
         PresentDone -> mempty
         ConfirmConfirmed -> mempty
         ConfirmAdjusted -> mempty
+        ConfirmQuestions -> mempty
+        AdjustDone correction -> "correction" .= correctionText correction
 
     decoders =
         [ Decoder PlanS (\obj -> PlanDone <$> obj .: "path")
@@ -111,6 +138,8 @@ instance StepSet PlanStep where
         , Decoder Present (const (pure PresentDone))
         , Decoder Confirm (const (pure ConfirmConfirmed))
         , Decoder Confirm (const (pure ConfirmAdjusted))
+        , Decoder Confirm (const (pure ConfirmQuestions))
+        , Decoder Adjust (fmap AdjustDone . correctionOf)
         ]
 
 {- | The block of passes that refine a plan, its skip @skip_refine@. Named
@@ -124,10 +153,35 @@ deriving stock instance Show (Sing (s :: PlanStep))
 deriving stock instance Show (Outcome (s :: PlanStep) l)
 deriving stock instance Eq (Outcome (s :: PlanStep) l)
 
--- | Each adjusted plan: another round of gathering and proposing.
+{- | What the user wants changed in the plan, in one line: the next round of
+gathering and planning is for it. Built by 'parseCorrection' alone.
+-}
+newtype Correction = Correction NonBlank
+    deriving stock (Eq, Show)
+
+parseCorrection :: Text -> Maybe Correction
+parseCorrection = fmap Correction . parseNonBlank
+
+correctionText :: Correction -> Text
+correctionText (Correction text) = nonBlankText text
+
+correctionOf :: Object -> Parser Correction
+correctionOf obj =
+    obj .: "correction"
+        >>= maybe (fail "the correction is blank or not one line") pure . parseCorrection
+
+-- | Each round of questions about the presented plan, before it is confirmed or adjusted.
 instance Meter Confirm where
-    meterName Confirm = "Plan rounds"
+    meterName Confirm = "Questions"
     spends Confirm = \case
-        Ends _ ConfirmAdjusted -> 1
+        Ends _ ConfirmQuestions -> 1
         Ends _ ConfirmConfirmed -> 0
+        Ends _ ConfirmAdjusted -> 0
+        Asks -> 0
+
+-- | Each adjusted plan: another round of gathering and proposing.
+instance Meter Adjust where
+    meterName Adjust = "Plan rounds"
+    spends Adjust = \case
+        Ends _ (AdjustDone _) -> 1
         Asks -> 0

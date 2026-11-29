@@ -59,6 +59,7 @@ module State.Run.Fold (
     shape,
     onRound,
     planSettled,
+    correction,
     settledSkips,
     Stuck (..),
     stuck,
@@ -228,7 +229,7 @@ import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (FanStep, Outcome (..), fanNamed, fanOf, mergeName)
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Fuel, Skip))
 import State.Step.Pick (PickStep)
-import State.Step.Plan (refineName)
+import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Request (Outcome (..), RequestStep)
 import State.Step.Request qualified as Request
 import State.Step.Review (Outcome (..), ReviewStep)
@@ -259,6 +260,7 @@ data RunState = RunState
     {- ^ The questions asked since the run last moved, oldest first: advice asks a step's
     question once. Also emptied when a question uses up its step's budget, so the
     question whether to go on is asked after that, whatever was asked before.
+    An extend drops only that go-on question, so it may be asked once more.
     -}
     , rulings :: [Ruling]
     -- ^ Every ruling the run made, oldest first: @show@ and the hand-back list them (law Audit).
@@ -310,6 +312,8 @@ data RunState = RunState
     {- ^ Each stopgap in force, its newest value: the store's @stopgaps@ table.
     Nothing the run decides reads it.
     -}
+    , corrections :: Map Natural Correction
+    -- ^ Every correction @adjust@ recorded, by its line's seq: 'correction' reads the current one.
     }
     deriving stock (Eq, Show)
 
@@ -404,7 +408,8 @@ data Waits
 
 {- | One round of a loop: the seq of the line that opened it, and what went
 wrong in it, which the stuck rule compares two of. The seq is kept for the
-store's @loop_rounds@ only (#552 s9, D9): no line names the round it opens,
+store's @loop_rounds@ (#552 s9, D9) and for the 'correction' an @adjust@'s
+line opens a round with: no line names the round it opens,
 and a loop restarted at its first round looks, from its rounds alone, like
 one left as it was.
 -}
@@ -608,6 +613,7 @@ begin g envelope = case runStart envelope.event of
                 , instructions = Map.empty
                 , needs = Map.empty
                 , stopgaps = Map.empty
+                , corrections = Map.empty
                 }
 
 -- | The run an event starts: a log's first line must start one.
@@ -1192,6 +1198,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
             , ticket = effect.written <|> state.ticket
             , latest =
                 (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
+            , corrections = maybe id (Map.insert n) effect.corrected state.corrections
             }
 
 -- | The refusal of an edge into a step whose budget is used up.
@@ -1247,6 +1254,8 @@ data Effect = Effect
     -- ^ The outcome skips a block, which the run's Fuel or its shape must allow.
     , bases :: [Base]
     -- ^ The bases of the tasks a breakdown lists: each epic they name, the run opened.
+    , corrected :: Maybe Correction
+    -- ^ The user's correction the next plan round is for.
     }
 
 -- | Why a block may be skipped: a level that skips it, or a round on an existing PR, which keeps it.
@@ -1260,7 +1269,7 @@ outcome's scope.
 effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> none
-    PlanLayer -> none
+    PlanLayer -> none {corrected = correctedBy o}
     BuildLayer -> none {draft = built o}
     ReviewLayer -> none {problems = reviewProblems o}
     ShipLayer ->
@@ -1283,7 +1292,21 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , level = Nothing
             , skip = Nothing
             , bases = []
+            , corrected = Nothing
             }
+
+-- | The correction an @adjust@ records.
+correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction
+correctedBy = \case
+    AdjustDone c -> Just c
+    PlanDone _ -> Nothing
+    SimplifyPlanDone -> Nothing
+    StandardsPlanDone -> Nothing
+    AlignPlanDone -> Nothing
+    PresentDone -> Nothing
+    ConfirmConfirmed -> Nothing
+    ConfirmAdjusted -> Nothing
+    ConfirmQuestions -> Nothing
 
 -- | The level a 'Fuel' step sets; a skip sets none.
 fuelOutcome :: Outcome (s :: FuelStep) l -> Maybe Fuel
@@ -1413,6 +1436,20 @@ planSettled state =
     principalPlan state.start.principal == ParentDecided
         || maybe False (not . (.designAsked)) state.onTarget
 
+{- | The correction the current plan round is for: the latest @adjust@'s, while
+the loop round it opened is still the run's. Its line opens a round of the
+loop it goes back round, so leaving that loop, or entering it anew (a chief's
+next request), leaves none.
+-}
+correction :: RunState -> Maybe Correction
+correction state =
+    snd
+        <$> Map.lookupMax
+            ( Map.filterWithKey
+                (\n _ -> any (any ((== n) . (.opened))) state.rounds)
+                state.corrections
+            )
+
 -- | Whether a settled plan skips the block: the refine passes, at any Fuel.
 settledSkips :: RunState -> Name -> Bool
 settledSkips state block = block == refineName && planSettled state
@@ -1510,13 +1547,27 @@ asked g state asking
 
 {- | An @extend@ grants again every budget the user may extend that holds
 the run: their meters start afresh, and the run may ask whether to go on
-once more.
+once more. The other questions asked here stay asked: a Confirm answered
+at the cap is not asked again after the extend it led to.
 -}
 extended :: OpenGraph -> RunState -> Either Refusal RunState
 extended g state = case extendable g state of
     [] -> Left NothingToExtend
     regranted ->
-        Right state {meters = foldr Map.delete state.meters regranted, askedHere = []}
+        Right
+            state
+                { meters = foldr Map.delete state.meters regranted
+                , askedHere = filter (not . goesOn . (.kind)) state.askedHere
+                }
+  where
+    goesOn = \case
+        Ask.Stuck -> True
+        Ask.Fact -> False
+        Ask.Pick -> False
+        Ask.Design -> False
+        Ask.Scope -> False
+        Ask.Confirm -> False
+        Ask.Security -> False
 
 -- | The budgets holding the run that the user may extend: what an @extend@ grants again.
 extendable :: OpenGraph -> RunState -> [Metered]

@@ -111,7 +111,7 @@ import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (Outcome (..), Sing (..), fanOuts)
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
-import State.Step.Plan (Outcome (..), Sing (..))
+import State.Step.Plan (Outcome (..), Sing (..), parseCorrection)
 import State.Step.Request (Outcome (..), Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
 import State.Step.Ship (Outcome (..), Sing (..))
@@ -373,6 +373,12 @@ recordables =
            , nothing PresentDone
            , nothing ConfirmConfirmed
            , nothing ConfirmAdjusted
+           , nothing ConfirmQuestions
+           , outcome (builtEvent Adjust AdjustDone) "<correction>" [] $ \a ->
+                maybe
+                    (Left "the user's correction, one line")
+                    (Right . Plain . tookIn a.scope . AdjustDone)
+                    (parseCorrection (Text.unwords a.positional))
            , outcome (builtEvent Draft DraftDone) "<url> <base> <branch>" [] $ \a -> case a.positional of
                 [link, base, branch] ->
                     Right

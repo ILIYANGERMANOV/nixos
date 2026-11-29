@@ -31,6 +31,7 @@ import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     absolutePath,
+    corrected,
     fuelSet,
     genStart,
     genStopgapEvent,
@@ -471,7 +472,117 @@ spec = describe "State.Protocol.Advice" $ do
                             <> [Answered question.qid (Chose "confirmed") TheUser]
                         )
             next noFacts answered
-                `shouldBe` offering ["state record confirm.confirmed", "state record confirm.adjusted"]
+                `shouldBe` offering
+                    [ "state record confirm.confirmed"
+                    , "state record confirm.adjusted"
+                    , "state record confirm.questions"
+                    ]
+
+        it "asks Confirm again once questions take the plan back through present" $ do
+            let (question, asked, _) = byRow atConfirm Confirm (oneLine "the plan holds?")
+                again =
+                    runAt
+                        ( knobs Balanced
+                            <> take 11 happyPath
+                            <> asked
+                            <> [ Answered question.qid (Chose "questions") TheUser
+                               , stepTook ConfirmQuestions
+                               , stepTook PresentDone
+                               ]
+                        )
+            next noFacts again `shouldSatisfy` \case
+                Ask Confirm _ -> True
+                _ -> False
+
+        it "still asks Confirm past the 10th question, and extend grants 10 more" $ do
+            let atQuestion n = runAt (knobs Balanced <> take 11 happyPath <> questioned n)
+                extended = questioned 10 <> [Extended "the user goes on"]
+            ( next noFacts (atQuestion 9)
+                , next noFacts (atQuestion 10)
+                , concatMap
+                    (spentOf "Questions")
+                    [atQuestion 10, runAt (knobs Balanced <> take 11 happyPath <> extended)]
+                )
+                `shouldBe` ( Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
+                           , Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
+                           , ["Questions: 10 of 10 used, none left", "Questions: 0 of 10 used, 10 left"]
+                           )
+
+        it
+            "offers extend before the exits once Confirm is answered at the questions' cap"
+            $ do
+                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 10)
+                    (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
+                    answered =
+                        runAt
+                            ( knobs Balanced
+                                <> take 11 happyPath
+                                <> questioned 10
+                                <> asked
+                                <> [Answered question.qid (Chose "questions") TheUser]
+                            )
+                commandsOnly (next noFacts answered)
+                    `shouldBe` offering
+                        [ "state record extend <why>"
+                        , "state record confirm.adjusted"
+                        , "state record confirm.confirmed"
+                        ]
+
+        it
+            "asks Confirm no second time once extend follows its answer at the questions' cap"
+            $ do
+                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 10)
+                    (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
+                    extended =
+                        runAt
+                            ( knobs Balanced
+                                <> take 11 happyPath
+                                <> questioned 10
+                                <> asked
+                                <> [ Answered question.qid (Chose "questions") TheUser
+                                   , Extended "the user asks questions first"
+                                   ]
+                            )
+                commandsOnly (next noFacts extended)
+                    `shouldBe` offering
+                        [ "state record confirm.confirmed"
+                        , "state record confirm.adjusted"
+                        , "state record confirm.questions"
+                        ]
+
+        it
+            "shows the correction at gather and plan, and no more once the plan is written"
+            $ do
+                let adjusted =
+                        knobs Balanced
+                            <> take 11 happyPath
+                            <> [stepTook ConfirmAdjusted, stepTook (AdjustDone fewer)]
+                map
+                    (replanned . runAt)
+                    [adjusted, adjusted <> take 5 happyPath, adjusted <> take 6 happyPath]
+                    `shouldBe` [[shownFewer], [shownFewer], []]
+
+        it "shows no correction of an earlier request at the next one's gather" $ do
+            let request =
+                    [ fuelSet Balanced
+                    , Took mempty (pickOf "route" "blocks")
+                    , Took mempty (pickOf "block" "agreeing")
+                    ]
+                adjusted =
+                    request
+                        <> within
+                            "agreeing"
+                            (take 11 happyPath <> [stepTook ConfirmAdjusted, stepTook (AdjustDone fewer)])
+                confirmed = within "agreeing" (take 11 happyPath <> [stepTook ConfirmConfirmed])
+                chiefAt =
+                    either (error . show) id
+                        . replay chiefGraph
+                        . logOf
+                        . (Started start {Event.flow = ChiefFlow} :|)
+            map
+                (replanned' chiefGraph . chiefAt)
+                [adjusted, adjusted <> confirmed <> [stepTook NextRequest] <> request]
+                `shouldBe` [[shownFewer], []]
 
     describe "the architect" $ do
         let architectRun = architectOf . (knobs Balanced <>)
@@ -1131,7 +1242,16 @@ spec = describe "State.Protocol.Advice" $ do
     inTenXScope =
         either (error . show) id (replay (scopedIn "10x" tenX) (logOf (started :| [])))
     atConfirm = runAt (knobs Balanced <> take 11 happyPath)
+    fewer = corrected "fewer files, one module"
+    shownFewer = "Re-plan for: fewer files, one module"
+    replanned = replanned' g
+    replanned' graph = filter ("Re-plan for: " `Text.isPrefixOf`) . factLines graph noFacts
+    spentOf meter state =
+        [ line | line <- factLines g noFacts state, (meter <> ": ") `Text.isPrefixOf` line
+        ]
     atRefactor = runAt (knobs Balanced <> take 14 happyPath)
+    -- This many question rounds on the presented plan, each back through present.
+    questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
     tenXRun events =
         either
             (error . show)

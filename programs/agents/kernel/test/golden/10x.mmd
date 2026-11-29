@@ -20,8 +20,10 @@ stateDiagram-v2
   standards_plan --> align_plan: done
   align_plan --> present: done
   present --> confirm: done
-  confirm --> gather: adjusted
+  confirm --> adjust: adjusted
   confirm --> breakdown: confirmed
+  confirm --> present: questions
+  adjust --> gather: done
   breakdown --> spawn_engineers: done
   spawn_engineers --> engineers: each_done
   spawn_engineers --> spawn_engineers: spawned

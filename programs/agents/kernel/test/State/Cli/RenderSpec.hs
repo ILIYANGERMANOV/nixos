@@ -25,7 +25,8 @@ spec = describe "State.Cli.Render" $ do
 
         it "names who runs each state and where each outcome goes" $
             rows
-                `shouldContain` [ "| confirm | you | adjusted: gather; confirmed: draft |"
+                `shouldContain` [ "| confirm | you | adjusted: adjust; confirmed: draft; questions: present |"
+                                , "| adjust | you | done: gather |"
                                 , "| draft | you | done: implement |"
                                 ]
 

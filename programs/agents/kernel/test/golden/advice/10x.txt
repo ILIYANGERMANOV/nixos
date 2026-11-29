@@ -19,7 +19,7 @@ RUN one option below
   fuel: balanced
   Researchers: 0 of 5 used, 5 left
   Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -34,7 +34,7 @@ RUN end your turn
   fuel: balanced
   Researchers: 0 of 5 used, 5 left
   Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -47,7 +47,7 @@ RUN state record gather/notes.done
   fuel: balanced
   Researchers: 0 of 5 used, 5 left
   Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -61,7 +61,7 @@ SPAWN researcher background: no
   fuel: balanced
   Researchers: 0 of 5 used, 5 left
   Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -75,7 +75,7 @@ RUN state record interview.asked
   fuel: balanced
   Researchers: 0 of 5 used, 5 left
   Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -87,7 +87,7 @@ RUN state record plan.done <path>
   options:
     state record plan.done <path> - on to skip_refine
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -99,7 +99,7 @@ RUN state record skip_refine.run
   options:
     state record skip_refine.run - on to simplify_plan
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -110,7 +110,7 @@ SPAWN researcher background: no
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -122,7 +122,7 @@ SPAWN researcher background: no
   outcomes:
     standards_plan.done - on to align_plan
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -134,7 +134,7 @@ SPAWN reviewer background: no
   outcomes:
     align_plan.done - on to present
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
@@ -146,24 +146,46 @@ RUN state record present.done
   options:
     state record present.done - on to confirm
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Questions: 0 of 10 used, 10 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Ask nothing: `confirm` asks.
+Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
 
 == confirm
-ASK Confirm the presented plan: confirmed, or adjusted?
+ASK Confirm the presented plan: confirmed, or adjusted, or questions?
   at confirm: a step you run - do the task below, run the option that fits its result, then state next
   outcomes:
-    state record confirm.adjusted - back to gather, the plan loop's next round
+    state record confirm.adjusted - on to adjust
     state record confirm.confirmed - on to breakdown
+    state record confirm.questions - back to present, the questions loop's next round
   fuel: balanced
-  Plan rounds: 0 of 3 used, 3 left
+  Questions: 0 of 10 used, 10 left
+  Plan rounds: 0 of 5 used, 5 left
   Rounds: 0 of 9 used, 9 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Propose: one message, `<notes>/present.md` then one Confirm question as its final text. `confirmed` builds it; `adjusted` gathers again.
+Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
+
+== adjust
+RUN state record adjust.done <correction>
+  at adjust: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record adjust.done <correction> - back to gather, the plan loop's next round
+  fuel: balanced
+  Plan rounds: 0 of 5 used, 5 left
+  Rounds: 0 of 9 used, 9 left
+  task t1: not started, tries 0
+  task t2: not started, tries 0
+Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
+```
+state record adjust.done "$(cat <<'EOF'
+<the user's correction, in one line>
+EOF
+)"
+```
+If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == breakdown
 RUN state record breakdown.done --tasks <file.json>

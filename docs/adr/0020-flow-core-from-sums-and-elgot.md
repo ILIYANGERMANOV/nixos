@@ -27,9 +27,9 @@ fixReReview =
   | `Into` | retype as `Result`: no step, no event |
   | `f :> g` | series; an exit of either side exits the whole |
   | `Case bs` | copairing: one branch per label of a `Sum`, in its order |
-  | `Exit` | leave to the innermost `Catch` or `Loop` |
-  | `Catch f` | the codiagonal: the exit goes on as the out |
-  | `Loop name f` | repeat until the body exits: the shape of Elgot iteration |
+  | `Exit` | leave to the innermost `Catch` or `Loop`, by an exit of one type |
+  | `Catch f` | the codiagonal: the exit goes on as the out, a sum exit summand by summand |
+  | `Loop name f` | repeat until the body exits: the shape of Elgot iteration; the exit may be a sum |
   | `Capped limits atCap c` | a step, or a `Fork` of one, whose `Meter` spends a budget |
   | `Fork g f` | start `f` as a child in the typed group `g`, go on with the input |
   | `Await g` | wait for every open child of `g`'s role: their results, in fork order |
@@ -40,7 +40,11 @@ fixReReview =
 - **Sums are labelled.** `Ty` has `Sum [(Symbol, Ty)]`. A step into a sum
   has one outcome per label; the label is its event name. `Case` takes
   branches indexed by the label list, so a missing or mislabelled branch is
-  a compile error. An uncaught `Exit` is a compile error too.
+  a compile error. An uncaught `Exit` is a compile error too. A step may
+  also exit as a sum: one exit outcome per label (`ExitsOneOf`, leg
+  `ExitedAs l`) beside its continuing one. A `Loop` or `Catch` around it
+  has that sum as its out, so a `Case` after it takes each exit to its
+  branch. `Exit` takes one type only: it would not say which summand.
 - **The library builds the rest.** `State/Flow/Combinator.hs`:
 
   | Function | Term |
@@ -109,8 +113,8 @@ is tested, but naturality, codiagonal and uniformity are not. `Case` is
 copairing with beta and fusion tested; eta cannot be written.
 
 Type rules are should-not-typecheck cases in `FlowSpec` (a missing or
-mislabelled `Case` branch, an uncaught `Exit`, capping a step with no
-meter). Graph rules are `Clash`es in `GraphSpec` (`NotAwaited`,
+mislabelled `Case` branch, an uncaught `Exit`, an `Exit` of a sum,
+capping a step with no meter). Graph rules are `Clash`es in `GraphSpec` (`NotAwaited`,
 `SameState`, an unbounded loop, a `Refuse` with no way out).
 
 ## Considered options
@@ -153,3 +157,10 @@ meter). Graph rules are `Clash`es in `GraphSpec` (`NotAwaited`,
 - #577: the ledger keys a subagent by its span. `worker_spawned` and
   `worker_returned` are gone: no kernel writes them since spans, and only
   new runs matter, so a log that holds one no longer decodes.
+- #561: a step may exit as a sum (`ExitsOneOf`, `ExitedAs l`). `Loop` and
+  `Catch` drop `NotSum` on their exit and route each summand by its label;
+  `Exit` gains `NotSum`. A loop can then end two ways into a `Case`, as
+  plan confirm's confirmed and adjusted do.
+  The graph's parts carry the exit in their type, and `:>` and a case's
+  branches take a `Joins e1 e2` witness of which side exits. So a loop or
+  catch takes its body's exit as its out with no run-time type check.

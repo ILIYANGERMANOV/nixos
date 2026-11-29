@@ -40,6 +40,7 @@ import State.Category.Flow (
     Flow (..),
     Group (..),
     Join,
+    Joins,
     Name (..),
     ScopePath,
     Shape (..),
@@ -92,7 +93,8 @@ data AnyFlow i e o where
 deriving stock instance Show (AnyFlow i e o)
 
 -- | The series of two terms of any structure.
-series :: AnyFlow a e1 b -> AnyFlow b e2 c -> AnyFlow a (Join e1 e2) c
+series ::
+    (Joins e1 e2) => AnyFlow a e1 b -> AnyFlow b e2 c -> AnyFlow a (Join e1 e2) c
 series (AnyFlow f) (AnyFlow g) = AnyFlow (f :> g)
 
 -- | The term's graph builds: no clash refuses it.

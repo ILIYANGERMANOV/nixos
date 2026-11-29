@@ -30,6 +30,7 @@ module State.Run.EventGen (
     genDepsEdit,
     genSeq,
     titled,
+    corrected,
     verbatim,
     epicNamed,
     genEpicName,
@@ -126,14 +127,20 @@ import State.Run.Gap (
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (EventRef (..), breaksLine, parseEventId)
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
-import State.Step.Artifact (ShellPath, parseEpicName, parseNonBlank, shellPath)
+import State.Step.Artifact (
+    ShellPath,
+    nonBlankText,
+    parseEpicName,
+    parseNonBlank,
+    shellPath,
+ )
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), Layer (..), outcome, outcomeEvent)
 import State.Step.Fan (Outcome (..), fanOuts)
 import State.Step.Fuel (Outcome (..))
 import State.Step.Gather (Outcome (..))
 import State.Step.Pick qualified as Pick
-import State.Step.Plan (Outcome (..))
+import State.Step.Plan (Correction, Outcome (..), parseCorrection)
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
@@ -471,6 +478,10 @@ genNonBlank = do
 titled :: Text -> NonBlank
 titled = fromMaybe (error "a test's title is not blank") . parseNonBlank
 
+-- | A user's correction of a test's plan, which is one line and not blank.
+corrected :: Text -> Correction
+corrected = fromMaybe (error "a test's correction is one line") . parseCorrection
+
 -- | A user's words for a test's instruction, which are not blank.
 verbatim :: Text -> Verbatim
 verbatim = fromMaybe (error "a test's instruction is not blank") . parseVerbatim
@@ -607,6 +618,8 @@ templates =
     , outcome PresentDone
     , outcome ConfirmConfirmed
     , outcome ConfirmAdjusted
+    , outcome ConfirmQuestions
+    , outcome (AdjustDone (corrected "x"))
     , outcome (DraftDone (DraftPr (Url "") (Branch "") (Branch "")))
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
     , outcome (RefactorDone (Sha ""))
@@ -684,6 +697,8 @@ likeIn = \case
         PresentDone -> pure PresentDone
         ConfirmConfirmed -> pure ConfirmConfirmed
         ConfirmAdjusted -> pure ConfirmAdjusted
+        ConfirmQuestions -> pure ConfirmQuestions
+        AdjustDone _ -> AdjustDone . corrected . nonBlankText <$> genNonBlank
     BuildLayer -> \case
         DraftDone _ ->
             DraftDone

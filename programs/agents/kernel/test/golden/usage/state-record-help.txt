@@ -29,6 +29,8 @@ Available commands:
   present.done             no arguments
   confirm.confirmed        no arguments
   confirm.adjusted         no arguments
+  confirm.questions        no arguments
+  adjust.done              <correction>
   draft.done               <url> <base> <branch>
   implement.done           [--touches <area>,...|none]
   refactor.done            no arguments

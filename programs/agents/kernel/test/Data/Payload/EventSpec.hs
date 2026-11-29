@@ -148,6 +148,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (
     absolutePath,
+    corrected,
     epicNamed,
     gapText,
     genEnvelope,
@@ -1015,6 +1016,10 @@ outcomeGoldens =
     , ("url", outcome (TicketWritten ticket) :| [])
     , ("branch", outcome (OpenBranchDone (Branch "feature")) :| [])
     , ("note", outcome (DirectDone "renamed the README's title") :| [])
+    ,
+        ( "correction"
+        , outcome (AdjustDone (corrected "keep the retry, drop the cache")) :| []
+        )
     ,
         ( "tasks"
         , outcome (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [everyKey])))
