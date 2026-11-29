@@ -134,6 +134,22 @@ spec = describe "the state binary" $ do
                                    ]
                                )
 
+        it "still asks Confirm after the 10th question round, its cap shown beside it" $ \repo -> do
+            _ <-
+                drive
+                    bin
+                    repo
+                    ( Record ["fuel.set", "low"]
+                        : gathered
+                            <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                            <> concat (replicate 10 [Record ["confirm.questions"], Record ["present.done"]])
+                    )
+            atCap <- succeeded =<< state bin repo ["next"]
+            (take 1 atCap, filter (Text.isInfixOf "Questions: ") atCap)
+                `shouldBe` ( ["ASK Confirm the presented plan: confirmed, or adjusted, or questions?"]
+                           , ["  Questions: 10 of 10 used, none left"]
+                           )
+
         it
             "runs a user's round on an existing PR: GitHub's PR is its draft, unasked, and ready is skipped"
             $ \repo -> do

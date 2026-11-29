@@ -551,9 +551,11 @@ advise steps g facts state =
                             ]
                         )
                     )
+        -- A step that asks Confirm asks it even at the cap: its own answer is the user's go-on.
         (At place, _)
             | Just budget <- usedUpAt place
-            , Extend <- budget.cap.atCap ->
+            , Extend <- budget.cap.atCap
+            , not (confirmsAt place) ->
                 plain (extendOrGo place budget)
         (At place, _) -> case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s) <> told s)
@@ -563,6 +565,15 @@ advise steps g facts state =
                     one
                         ("state record the " <> stateNameText (placeName place) <> " state's outcome")
                         "goes on"
+    confirmsAt place = case stepNamed place.name of
+        Just (AnyStep _ (SomeStep s)) -> any confirms (opsOf s)
+        Nothing -> False
+    confirms = \case
+        Op.Confirms _ -> True
+        Op.Picks -> False
+        Op.Focuses -> False
+        Op.Discusses -> False
+        Op.Awaits _ -> False
     usedUpAt place = mfilter usedUp (listToMaybe [budget | (_, budget) <- budgetsAt place])
     budgetsAt place =
         [ (metered.step, budget)

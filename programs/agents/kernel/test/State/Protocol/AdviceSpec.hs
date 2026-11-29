@@ -494,9 +494,8 @@ spec = describe "State.Protocol.Advice" $ do
                 Ask Confirm _ -> True
                 _ -> False
 
-        it "asks to go on past the 10th question, and extend grants 10 more" $ do
-            let questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
-                atQuestion n = runAt (knobs Balanced <> take 11 happyPath <> questioned n)
+        it "still asks Confirm past the 10th question, and extend grants 10 more" $ do
+            let atQuestion n = runAt (knobs Balanced <> take 11 happyPath <> questioned n)
                 extended = questioned 10 <> [Extended "the user goes on"]
             ( next noFacts (atQuestion 9)
                 , next noFacts (atQuestion 10)
@@ -505,9 +504,29 @@ spec = describe "State.Protocol.Advice" $ do
                     [atQuestion 10, runAt (knobs Balanced <> take 11 happyPath <> extended)]
                 )
                 `shouldBe` ( Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
-                           , Ask Stuck "Questions: 10 of 10 used, none left: go on?"
+                           , Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
                            , ["Questions: 10 of 10 used, none left", "Questions: 0 of 10 used, 10 left"]
                            )
+
+        it
+            "offers extend before the exits once Confirm is answered at the questions' cap"
+            $ do
+                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 10)
+                    (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
+                    answered =
+                        runAt
+                            ( knobs Balanced
+                                <> take 11 happyPath
+                                <> questioned 10
+                                <> asked
+                                <> [Answered question.qid (Chose "questions") TheUser]
+                            )
+                commandsOnly (next noFacts answered)
+                    `shouldBe` offering
+                        [ "state record extend <why>"
+                        , "state record confirm.adjusted"
+                        , "state record confirm.confirmed"
+                        ]
 
         it
             "shows the correction at gather and plan, and no more once the plan is written"
@@ -1209,6 +1228,8 @@ spec = describe "State.Protocol.Advice" $ do
         [ line | line <- factLines g noFacts state, (meter <> ": ") `Text.isPrefixOf` line
         ]
     atRefactor = runAt (knobs Balanced <> take 14 happyPath)
+    -- This many question rounds on the presented plan, each back through present.
+    questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
     tenXRun events =
         either
             (error . show)

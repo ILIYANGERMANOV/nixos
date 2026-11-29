@@ -272,7 +272,7 @@ in
     };
     confirm = {
       runner = "inline";
-      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`.";
+      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, \"Ask questions first\" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -284,7 +284,7 @@ in
     };
     adjust = {
       runner = "inline";
-      task = "Propose: record what the user wants changed, in one line, in their words: `state record adjust.done \"<correction>\"`. If they did not say, ask them first. The next gather and plan are for that correction only.";
+      task = "Propose: record what the user wants changed, in one line, in their words, from a quoted heredoc so the shell expands nothing: `state record adjust.done \"$(cat <<'EOF'`, the correction on its own line, `EOF`, then `)\"`. If they did not say, ask them first. The next gather and plan are for that correction only.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;

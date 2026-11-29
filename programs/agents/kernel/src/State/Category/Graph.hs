@@ -286,25 +286,20 @@ data Sel (t :: Ty) where
     Here :: (IsSum t ~ 'False) => Sel t
     In :: (IsSum a ~ 'False) => Elem ss l a -> Sel ('Sum ss)
 
--- | Where an edge of a part goes: a state, a summand of the part's out, or a summand of its exit.
+{- | Where an edge of a part goes, or a summand of its in enters: a state,
+a summand of the part's out (straight on, as 'Id' does), or a summand of its
+exit (as 'Exit' does).
+-}
 data To (e :: Maybe Ty) (o :: Ty) where
     ToState :: Place -> To e o
     ToOut :: Sel o -> To e o
     ToExit :: Sel x -> To ('Just x) o
 
-{- | Where a summand of a part's in enters: a state, straight on to a
-summand of its out, as 'Id' does, or out by the exit, as 'Exit' does.
--}
-data Entry (e :: Maybe Ty) (o :: Ty) where
-    Enters :: Place -> Entry e o
-    Passes :: Sel o -> Entry e o
-    Exits :: Sel x -> Entry ('Just x) o
-
 {- | The graph of a term inside a flow: one in port per summand of @i@, out
 edges typed by summand of @o@, exit edges by summand of the exit @e@.
 -}
 data Part i e o = Part
-    { inPorts :: Sel i -> Entry e o
+    { inPorts :: Sel i -> To e o
     , edges :: Map (Place, EventName) (Edge (To e o))
     , loops :: Map Name LoopAt
     , caps :: Map Metered Cap
@@ -325,8 +320,8 @@ part = \case
     Do s -> stepPart s
     Capped limit atCap (Step s) -> cappedPart limit atCap s
     Capped limit atCap (ForkOf (Group group runner) s) -> Right (cappedFork limit atCap (GroupOf group runner) s)
-    Id -> Right (passing Passes)
-    Into -> Right (passing (\Here -> Passes Here))
+    Id -> Right (passing ToOut)
+    Into -> Right (passing (\Here -> ToOut Here))
     f :> g -> do
         left <- part f
         right <- part g
@@ -334,7 +329,7 @@ part = \case
     Loop name body -> closeLoop name =<< part body
     Case branches -> casePart 0 branches
     -- 'Here' takes 'Exit''s 'NotSum': an exit of a sum deferred to run time fires when drawn.
-    Flow.Exit -> Right (passing (\_ -> Exits Here))
+    Flow.Exit -> Right (passing (\_ -> ToExit Here))
     Each body -> eachPart =<< part body
     Fork (Group group runner) body -> Right (forkPart (GroupOf group runner) (forkName group body))
     Await (Group group runner) -> Right (awaitPart (GroupOf group runner))
@@ -352,10 +347,7 @@ glue left right = do
     loops <- unionLoops first.loops second.loops
     pure
         Part
-            { inPorts = \sel -> case first.inPorts sel of
-                Enters place -> Enters place
-                Passes on -> second.inPorts on
-                Exits exit -> Exits exit
+            { inPorts = into . first.inPorts
             , edges = Map.union (fmap (fmap into) first.edges) second.edges
             , loops
             , caps = Map.union first.caps second.caps
@@ -365,7 +357,7 @@ glue left right = do
     first = within 0 left
     second = within 1 right
     into = \case
-        ToOut sel -> entering (second.inPorts sel)
+        ToOut sel -> second.inPorts sel
         ToState place -> ToState place
         ToExit exit -> ToExit exit
 
@@ -392,23 +384,12 @@ rightJoin = \case
 -- | The part's exit as the whole's around it, given that its exit, if any, is the whole's.
 exitAs ::
     (forall x. (e ~ 'Just x) => e' :~: 'Just x) -> Part i e o -> Part i e' o
-exitAs same p = p {inPorts = entry . p.inPorts, edges = fmap (fmap to) p.edges}
+exitAs same p = p {inPorts = to . p.inPorts, edges = fmap (fmap to) p.edges}
   where
-    entry = \case
-        Enters place -> Enters place
-        Passes sel -> Passes sel
-        Exits exit -> case same of Refl -> Exits exit
     to = \case
         ToState place -> ToState place
         ToOut sel -> ToOut sel
         ToExit exit -> case same of Refl -> ToExit exit
-
--- | Where an edge into this in port goes: the state it enters, or on to the out.
-entering :: Entry e o -> To e o
-entering = \case
-    Enters place -> ToState place
-    Passes sel -> ToOut sel
-    Exits exit -> ToExit exit
 
 {- | Case: each summand's in port is its branch's, the branches beside each
 other, the @n@th under path prefix @n@.
@@ -433,7 +414,7 @@ casePart n = \case
                 }
 
 -- | 'Id', 'Into' or 'Exit': no state, each summand of its in passes on to where it enters.
-passing :: (Sel i -> Entry e o) -> Part i e o
+passing :: (Sel i -> To e o) -> Part i e o
 passing inPorts =
     Part
         { inPorts
@@ -445,17 +426,13 @@ passing inPorts =
 
 -- | The codiagonal: the body's exit edges, and an in port straight to its exit, go on as its out.
 caught :: forall a b. Part a ('Just b) b -> Part a 'Nothing b
-caught body = body {inPorts = inPort, edges = fmap out body.edges}
+caught body = body {inPorts = out . body.inPorts, edges = fmap (fmap out) body.edges}
   where
-    inPort sel = case body.inPorts sel of
-        Exits exit -> Passes exit
-        Passes sel' -> Passes sel'
-        Enters place -> Enters place
-    out :: Edge (To ('Just b) b) -> Edge (To 'Nothing b)
-    out edge = case edge.to of
-        ToExit exit -> edge {to = ToOut exit}
-        ToOut sel -> edge {to = ToOut sel}
-        ToState place -> edge {to = ToState place}
+    out :: To ('Just b) b -> To 'Nothing b
+    out = \case
+        ToExit exit -> ToOut exit
+        ToOut sel -> ToOut sel
+        ToState place -> ToState place
 
 {- | Every name inside the part prefixed with the scope's: its states, their
 events, its loops, skips and groups.
@@ -579,15 +556,15 @@ closeLoop name body = do
     if any ((`Set.notMember` nested) . (.place)) (Map.keys body.caps)
         then
             pure
-                body {inPorts = \Here -> Enters entry, edges = fmap closed body.edges, loops}
+                body {inPorts = \Here -> ToState entry, edges = fmap closed body.edges, loops}
         else Left (Unbounded name)
 
 -- | The state a part over one type starts at, if it runs a step before it ends.
 entryOf :: (NotSum a) => Part a e o -> Either Clash Place
 entryOf p = case p.inPorts Here of
-    Enters place -> Right place
-    Passes _ -> Left NoStep
-    Exits _ -> Left NoStep
+    ToState place -> Right place
+    ToOut _ -> Left NoStep
+    ToExit _ -> Left NoStep
 
 {- | The body's states once: its out goes back to its first state for the
 next item, and @<first>.each_done@ leaves once the items are spent. A body
@@ -598,9 +575,9 @@ eachPart ::
     (KnownTy a, KnownTy b, NotSum a, NotSum b) =>
     Part a e b -> Either Clash (Part ('List a) e ('List b))
 eachPart body = case body.inPorts Here of
-    Passes Here -> Right (passing (\Here -> Passes Here))
-    Exits exit -> Right (passing (\Here -> Exits exit))
-    Enters entry -> do
+    ToOut Here -> Right (passing (\Here -> ToOut Here))
+    ToExit exit -> Right (passing (\Here -> ToExit exit))
+    ToState entry -> do
         let next edge = case edge.to of
                 ToOut Here -> edge {to = ToState entry}
                 ToState place -> edge {to = ToState place}
@@ -615,7 +592,7 @@ eachPart body = case body.inPorts Here of
                     Nothing
                 )
                 (fmap next body.edges)
-        pure body {inPorts = \Here -> Enters entry, edges}
+        pure body {inPorts = \Here -> ToState entry, edges}
 
 -- | The outcome that leaves an 'Each' once its items are spent.
 eachDoneOutcome :: OutcomeName
@@ -715,7 +692,7 @@ oneState ::
     Place -> Map (Place, EventName) (Edge (To e o)) -> Part i e o
 oneState place edges =
     Part
-        { inPorts = \Here -> Enters place
+        { inPorts = \Here -> ToState place
         , edges
         , loops = Map.empty
         , caps = Map.empty
@@ -773,10 +750,7 @@ within branch = movePlaces (\place -> place {path = branch : place.path})
 movePlaces :: (Place -> Place) -> Part i e o -> Part i e o
 movePlaces move p =
     Part
-        { inPorts = \sel -> case p.inPorts sel of
-            Enters place -> Enters (move place)
-            Passes on -> Passes on
-            Exits exit -> Exits exit
+        { inPorts = node . p.inPorts
         , edges =
             Map.fromList
                 [ ((move from, event), fmap node edge)
