@@ -38,6 +38,12 @@
     # Intentionally NOT following nixpkgs: llm-agents tracks nixpkgs-unstable
     # so we always get the latest claude-code release. flake.lock pins the rev.
     llm-agents.url = "github:numtide/llm-agents.nix";
+    # A second nixpkgs, read by adapters/elixir.nix for Expert alone: 26.05
+    # ships Expert 0.1.5, and 0.2 is the one whose references and call
+    # hierarchy work across an umbrella. nixpkgs-unstable, not
+    # nixos-unstable, for the reason ADR 0004 gives: the darwin jobset gates
+    # it, so its darwin binaries are cached. Nothing follows it.
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     herdr = {
       url = "github:ogulcancelik/herdr";
       inputs.nixpkgs.follows = "nixpkgs";
