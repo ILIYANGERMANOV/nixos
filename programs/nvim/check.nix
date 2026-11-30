@@ -522,17 +522,18 @@ in
       -- Then: Expert is on, runs the packaged binary, serves Elixir and its
       -- templates, and ElixirLS is gone.
       local config = vim.lsp.config.expert
+      local elixir_filetypes = { "elixir", "eelixir", "heex" }
       expect("expert enabled", vim.lsp.is_enabled("expert"), true)
       expect("expert cmd", config.cmd, { "expert", "--stdio" })
       expect("expert binary on PATH", vim.fn.executable(config.cmd[1]), 1)
-      for _, filetype in ipairs({ "elixir", "eelixir", "heex" }) do
+      for _, filetype in ipairs(elixir_filetypes) do
         expect("expert serves " .. filetype, vim.tbl_contains(config.filetypes, filetype), true)
       end
       expect("elixirls enabled", vim.lsp.is_enabled("elixirls"), false)
 
       -- Then: mix formats Elixir and its templates.
       local formatters = require("conform").formatters_by_ft
-      for _, filetype in ipairs({ "elixir", "eelixir", "heex" }) do
+      for _, filetype in ipairs(elixir_filetypes) do
         expect(filetype .. " formatters", formatters[filetype], { "mix" })
       end
 
