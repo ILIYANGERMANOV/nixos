@@ -27,6 +27,30 @@
       options.desc = "Go to Implementation (Telescope)";
     }
     {
+      mode = "n";
+      key = "<leader>fs";
+      action = "<cmd>Telescope lsp_document_symbols<CR>";
+      options.desc = "Document Symbols";
+    }
+    {
+      mode = "n";
+      key = "<leader>fS";
+      action = "<cmd>Telescope lsp_dynamic_workspace_symbols<CR>";
+      options.desc = "Workspace Symbols";
+    }
+    {
+      mode = "n";
+      key = "<leader>gc";
+      action = "<cmd>Telescope lsp_incoming_calls<CR>";
+      options.desc = "Incoming Calls";
+    }
+    {
+      mode = "n";
+      key = "<leader>gC";
+      action = "<cmd>Telescope lsp_outgoing_calls<CR>";
+      options.desc = "Outgoing Calls";
+    }
+    {
       mode = [
         "n"
         "v"

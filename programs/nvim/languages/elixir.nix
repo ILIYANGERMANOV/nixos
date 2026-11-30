@@ -21,7 +21,8 @@
       heex
     ];
 
-    lsp.servers.elixirls = {
+    # expert comes from Home Manager (modules/home/languages/elixir.nix).
+    lsp.servers.expert = {
       enable = true;
       package = null;
     };

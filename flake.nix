@@ -99,6 +99,11 @@
           nvimChecks = import ./programs/nvim/check.nix {
             inherit pkgs inputs;
             root = self;
+            expert =
+              (import ./adapters/elixir.nix {
+                inherit inputs pkgs;
+                root = self;
+              }).lsp;
           };
         in
         {
@@ -231,6 +236,11 @@
         # `./gradlew test` in a Gradle project. Only where a kotlin-lsp release
         # is pinned.
         // pkgs.lib.optionalAttrs (nvimChecks ? kotlin) { nvim-kotlin = nvimChecks.kotlin; }
+        # That an Elixir file gets Expert running the binary adapters/elixir.nix
+        # picks, rooted at the umbrella, that <leader>gd and references resolve
+        # across umbrella apps against the real server, the navigation keys,
+        # and that <leader>tt runs `mix test`. Only where Expert builds.
+        // pkgs.lib.optionalAttrs (nvimChecks ? elixir) { nvim-elixir = nvimChecks.elixir; }
         # The /qa runtime: the wallet helper against a synthetic dApp with a
         # generated key (EIP-6963 discovery, connect, signatures that verify,
         # the key absent from the page, a receipt wait), a recording transcoded

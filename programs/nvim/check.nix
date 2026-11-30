@@ -17,16 +17,20 @@
 # And a picker key that does the wrong thing only shows up when the keys are
 # actually pressed, so `checks.nvim-search` presses them.
 #
-# Only `checks.nvim-python` starts a language server, basedpyright, because
-# what it asserts (the client capabilities sent at initialize) exists only on
-# an attached client. Elsewhere nothing is `:edit`ed, no filetype is set, and
-# the `root_dir` hooks are called directly on named buffers. That keeps them
-# hermetic and fast, and is also their limit - the TypeScript one proves which
-# server claims a root, not that the server then starts.
+# Only `checks.nvim-python` and `checks.nvim-elixir` start a language server:
+# basedpyright, because what it asserts (the client capabilities sent at
+# initialize) exists only on an attached client, and Expert, whose cross-app
+# answers are the point of it. Elsewhere nothing is `:edit`ed, no filetype is
+# set, and the `root_dir` hooks are called directly on named buffers. That
+# keeps them hermetic and fast, and is also their limit - the TypeScript one
+# proves which server claims a root, not that the server then starts.
 {
   pkgs,
   inputs,
   root,
+  # Expert, as adapters/elixir.nix picks it. Passed in: a program never
+  # imports an adapter.
+  expert,
 }:
 
 let
@@ -34,6 +38,11 @@ let
   inherit (pkgs.stdenv.hostPlatform) system;
 
   kotlinLsp = (import "${root}/programs/kotlin" { inherit pkgs; }).lsp;
+
+  # Expert 0.2.4 has no x86_64-darwin build. There, nixpkgs-unstable throws on
+  # any package it is asked for (26.11 dropped the platform), so `tryEval`
+  # turns that throw into the same "not available" answer.
+  expertBuilds = (builtins.tryEval (lib.meta.availableOn pkgs.stdenv.hostPlatform expert)).value;
 
   nvim = inputs.nixvim.legacyPackages.${system}.makeNixvimWithModule {
     inherit pkgs;
@@ -60,6 +69,7 @@ let
       name,
       body,
       fixtures ? "",
+      timeoutSeconds ? 30,
     }:
     let
       script = pkgs.writeText "nvim-${name}-assertions.lua" ''
@@ -102,7 +112,7 @@ let
         vim.defer_fn(function()
           table.insert(failures, "timed out: the check never called finish()")
           finish()
-        end, 30000)
+        end, ${toString (timeoutSeconds * 1000)})
 
         ${body}
       '';
@@ -486,6 +496,128 @@ in
       vim.cmd.cd("gradle-project")
       _G.SmartRun("test")
       expect("gradle test command", ran, { { "./gradlew test", 1 } })
+
+      finish()
+    '';
+  };
+}
+# Expert runs under the name lspconfig picks and must claim the umbrella root,
+# not the app a file sits in, or nothing resolves across apps. It is also the
+# one server here driven to a real answer: its cross-app definitions are the
+# reason it replaced ElixirLS.
+// lib.optionalAttrs expertBuilds {
+  elixir = mkCheck {
+    name = "elixir";
+    # A cold start builds Expert's engine and compiles the fixture: about 20s
+    # on an M-series Mac.
+    timeoutSeconds = 180;
+
+    fixtures = ''
+      export PATH="${lib.getBin expert}/bin:${lib.getBin pkgs.elixir}/bin:$PATH"
+      cp -r ${./fixtures/elixir-umbrella} umbrella
+      chmod -R u+w umbrella
+    '';
+
+    body = ''
+      -- Then: Expert is on, runs the packaged binary, serves Elixir and its
+      -- templates, and ElixirLS is gone.
+      local config = vim.lsp.config.expert
+      expect("expert enabled", vim.lsp.is_enabled("expert"), true)
+      expect("expert cmd", config.cmd, { "expert", "--stdio" })
+      expect("expert binary on PATH", vim.fn.executable(config.cmd[1]), 1)
+      for _, filetype in ipairs({ "elixir", "eelixir", "heex" }) do
+        expect("expert serves " .. filetype, vim.tbl_contains(config.filetypes, filetype), true)
+      end
+      expect("elixirls enabled", vim.lsp.is_enabled("elixirls"), false)
+
+      -- Then: mix formats Elixir and its templates.
+      local formatters = require("conform").formatters_by_ft
+      for _, filetype in ipairs({ "elixir", "eelixir", "heex" }) do
+        expect(filetype .. " formatters", formatters[filetype], { "mix" })
+      end
+
+      -- Then: each navigation key opens its Telescope LSP picker. The leader
+      -- is a space, so that is what the stored lhs looks like.
+      local keymaps = {
+        { key = " gd", picker = "lsp_definitions" },
+        { key = " gr", picker = "lsp_references" },
+        { key = " gi", picker = "lsp_implementations" },
+        { key = " fs", picker = "lsp_document_symbols" },
+        { key = " fS", picker = "lsp_dynamic_workspace_symbols" },
+        { key = " gc", picker = "lsp_incoming_calls" },
+        { key = " gC", picker = "lsp_outgoing_calls" },
+      }
+      for _, case in ipairs(keymaps) do
+        expect(case.key, vim.fn.maparg(case.key, "n"), "<Cmd>Telescope " .. case.picker .. "<CR>")
+      end
+
+      -- Given: a test file in one app of an umbrella. Then: Expert's root is
+      -- the umbrella, so every app and its tests are one project. The probe
+      -- buffer is never loaded, so it names a file nothing below opens.
+      local umbrella = vim.fn.getcwd() .. "/umbrella"
+      local probe = vim.api.nvim_create_buf(false, false)
+      vim.api.nvim_buf_set_name(probe, umbrella .. "/apps/a/test/a_test.exs")
+      local claimed
+      config.root_dir(probe, function(dir)
+        claimed = dir
+      end)
+      expect("expert root for an umbrella app", claimed, umbrella)
+
+      -- Given: the umbrella. When: <leader>tt's runner is asked to test.
+      -- Then: it runs mix test, in the test terminal.
+      local ran = {}
+      require("toggleterm").exec = function(cmd, term)
+        table.insert(ran, { cmd, term })
+      end
+      vim.cmd.cd(umbrella)
+      _G.SmartRun("test")
+      expect("mix test command", ran, { { "mix test", 1 } })
+
+      -- Given: app b calls A.greet, opened for real so Expert starts.
+      vim.cmd.edit("apps/b/lib/b.ex")
+      local b = vim.api.nvim_get_current_buf()
+      vim.api.nvim_win_set_cursor(0, { 2, 17 })
+      local params = vim.lsp.util.make_position_params(0, "utf-16")
+
+      -- Expert answers null until it has built its engine and indexed the
+      -- project, so ask until it answers.
+      local client
+      local ready = vim.wait(150000, function()
+        client = vim.lsp.get_clients({ bufnr = b, name = "expert" })[1]
+        if client == nil or not client.initialized then
+          return false
+        end
+        local response = client:request_sync("textDocument/definition", params, 5000, b)
+        return response ~= nil and response.result ~= nil and not vim.tbl_isempty(response.result)
+      end, 1000)
+      expect("expert indexed the umbrella", ready, true)
+      if not ready then
+        return finish()
+      end
+
+      -- When: <leader>gd on A.greet. Then: it lands on its definition in app a.
+      vim.api.nvim_feedkeys(vim.keycode("<Space>gd"), "x", false)
+      local jumped = vim.wait(10000, function()
+        return vim.api.nvim_buf_get_name(0) == umbrella .. "/apps/a/lib/a.ex"
+      end)
+      expect("<leader>gd lands in app a", jumped, true)
+      expect("<leader>gd lands on greet", vim.api.nvim_win_get_cursor(0), { 2, 6 })
+
+      -- When: references to A.greet are asked from its definition. Then: the
+      -- one call, in app b, is found. Expert answers empty until it has read
+      -- the file the jump just opened, so ask until it answers.
+      local request = vim.lsp.util.make_position_params(0, "utf-16")
+      request.context = { includeDeclaration = false }
+      local references = {}
+      vim.wait(30000, function()
+        local response = client:request_sync("textDocument/references", request, 5000, 0)
+        references = vim.tbl_get(response or {}, "result") or {}
+        return not vim.tbl_isempty(references)
+      end, 500)
+      local files = vim.tbl_map(function(location)
+        return vim.uri_to_fname(location.uri)
+      end, references)
+      expect("references to A.greet", files, { umbrella .. "/apps/b/lib/b.ex" })
 
       finish()
     '';
