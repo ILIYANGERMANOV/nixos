@@ -313,6 +313,16 @@ spec = describe "laws" $ do
             (stateNames <$> graph (f :> Scope "inner" g))
                 === liftA2 (<>) (stateNames <$> graph f) (stateNames <$> graph (Scope "inner" g))
 
+    describe "every role's flow"
+        $ it
+            "glues: each fork is awaited on every way out, each loop caps a step of its own"
+        $ [ (r.name, clash)
+          | r <- roles
+          , SomeFlow f <- [r.flow]
+          , Left clash <- [graph f]
+          ]
+            `shouldBe` []
+
     describe "PerFuel" $ do
         it
             "allows each level at least the spends and runs of the level below, in every role's flow"

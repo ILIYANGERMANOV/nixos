@@ -150,7 +150,7 @@ ticketUrl = Url "https://github.com/o/r/issues/1"
 -- | The ticket picked at the architect's discussion and written at 'ticketUrl': the run is back at the pick.
 ticketWritten :: [Event]
 ticketWritten =
-    [Took mempty (pickOf "architect" "ticket"), stepTook (TicketWritten ticketUrl)]
+    [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten ticketUrl)]
 
 {- | The user's word at a step that asks Confirm: the question asked there,
 forwarded to the user and answered. @n@ numbers it, unique in its log.

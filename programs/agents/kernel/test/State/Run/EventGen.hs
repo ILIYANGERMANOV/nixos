@@ -684,6 +684,12 @@ templates =
     , outcome (ReadyDone (Url ""))
     , outcome (ReadySkipped (Url ""))
     , outcome (TicketWritten (Url ""))
+    , outcome ExplainDone
+    , outcome (DocWritten "")
+    , outcome BriefConfirmed
+    , outcome BriefAdjusted
+    , outcome ReviewCodeSpawned
+    , outcome ReviewCodeHandedBack
     , outcome (OpenPlanDone (Url ""))
     , outcome (OpenBranchDone (Branch ""))
     , outcome (OpenPrDone (Url ""))
@@ -774,6 +780,12 @@ likeIn = \case
         ReadySkipped _ -> ReadySkipped . Url <$> genText
     TicketLayer -> \case
         TicketWritten _ -> TicketWritten . Url <$> genText
+        ExplainDone -> pure ExplainDone
+        DocWritten _ -> DocWritten <$> Gen.string (Range.linear 1 30) Gen.unicode
+        BriefConfirmed -> pure BriefConfirmed
+        BriefAdjusted -> pure BriefAdjusted
+        ReviewCodeSpawned -> pure ReviewCodeSpawned
+        ReviewCodeHandedBack -> pure ReviewCodeHandedBack
     RequestLayer -> \case
         OpenPlanDone _ -> OpenPlanDone . Url <$> genText
         OpenBranchDone _ -> OpenBranchDone . Branch <$> genText

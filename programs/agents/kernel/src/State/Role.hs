@@ -129,7 +129,7 @@ role flowName = case flowName of
     ArchitectFlow ->
         RoleDef
             (AgentRole (flowText flowName))
-            (SomeFlow (Handle AskHandler architect))
+            (SomeFlow (Handle AskHandler (Handle AwaitHandler architect)))
             Lead
     ChiefFlow ->
         RoleDef

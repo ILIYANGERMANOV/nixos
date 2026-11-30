@@ -135,12 +135,19 @@ the run ends.
 | State | Run by | Arrows out |
 |---|---|---|
 | fuel | you | set: architect |
-| architect | you | discuss: discuss; enough: architect/researchers; research: architect/research; ticket: ticket |
+| architect | you | discuss: discuss; doc: doc; engineer: brief; enough: architect/researchers; explain: explain; issue: ticket; research: architect/research; review: review/review_code |
 | architect/researchers | await | done: architect/notes; handed_back: architect/researchers |
-| architect/notes | you | done: end |
+| architect/notes | you | done: review/reviewers |
 | architect/research | researcher | spawned: architect |
 | discuss | you | asked: architect |
+| explain | you | done: architect |
+| review/review_code | review-lead | spawned: architect |
 | ticket | you | written: architect |
+| doc | you | written: architect |
+| brief | you | adjusted: architect; confirmed: spawn_delegates |
+| spawn_delegates | fan-out | spawned: architect |
+| review/reviewers | await | done: delegates; handed_back: review/reviewers |
+| delegates | await | done: end; handed_back: delegates |
 
 ## Permalinks
 

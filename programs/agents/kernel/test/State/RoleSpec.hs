@@ -82,26 +82,26 @@ spec = describe "State.Role" $ do
                 SomeFlow flow -> graph flow `shouldSatisfy` isRight
 
         it
-            "keeps the engineer's and the 10x's flows ending in a PR, the architect's in its context, the chief's in a request's result"
+            "keeps the engineer's and the 10x's flows ending in a PR, the architect's in its child engineers' PRs, the chief's in a request's result"
             $ map (flowOut . (.flow) . role) [minBound .. maxBound]
-                `shouldBe` [PR, PR, Ctx, Result]
+                `shouldBe` [PR, PR, List PR, Result]
 
     describe "Effects"
         $ it
-            "each registered flow raises picks and questions, one that ships PRs its waits, a forked engineer its questions and waits, a root none: checked as this module compiles"
+            "each registered flow raises picks and questions, one that ships or forks PRs its waits, a forked engineer its questions and waits, a root none: checked as this module compiles"
         $ do
             effectsRaised `shouldBe` (Refl, Refl, Refl, Refl, Refl)
             rootsHandled `shouldBe` (Refl, Refl, Refl, Refl)
 
 {- | The effects each registered flow's body leaves to its handlers. The 10x
-forks handled engineers: their picks are their own, their questions and
-waits bubble up to the 10x.
+and the architect fork handled engineers: their picks are their own, their
+questions and waits bubble up to the forking flow.
 -}
 effectsRaised ::
     ( Effects EngineerS :~: '[PickE, AskE, AwaitE]
     , Effects TenXS :~: '[PickE, AskE, AwaitE]
     , Effects ChiefS :~: '[PickE, AskE, FocusE, AwaitE]
-    , Effects ArchitectS :~: '[PickE, AskE]
+    , Effects ArchitectS :~: '[PickE, AskE, AwaitE]
     , Effects (ParallelS (HandleS PickE EngineerS)) :~: '[AskE, AwaitE]
     )
 effectsRaised = (Refl, Refl, Refl, Refl, Refl)
@@ -112,6 +112,6 @@ rootsHandled ::
     , Effects (HandleS AskE (HandleS AwaitE (HandleS PickE TenXS))) :~: '[]
     , Effects (HandleS AskE (HandleS AwaitE (HandleS PickE (HandleS FocusE ChiefS))))
         :~: '[]
-    , Effects (HandleS AskE (HandleS PickE ArchitectS)) :~: '[]
+    , Effects (HandleS AskE (HandleS AwaitE (HandleS PickE ArchitectS))) :~: '[]
     )
 rootsHandled = (Refl, Refl, Refl, Refl)

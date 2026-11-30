@@ -150,12 +150,19 @@ is no arrow: it leaves a request at its state and turns to another.
 | fuel | you | set: route |
 | route | you | 10x: 10x/fuel; architect: architect/fuel; blocks: block; delegate: spawn_delegates; discussion: discussion/discussing; engineer: engineer/fuel; other: direct |
 | architect/fuel | you | set: architect/architect |
-| architect/architect | you | discuss: architect/discuss; enough: architect/architect/researchers; research: architect/architect/research; ticket: architect/ticket |
+| architect/architect | you | discuss: architect/discuss; doc: architect/doc; engineer: architect/brief; enough: architect/architect/researchers; explain: architect/explain; issue: architect/ticket; research: architect/architect/research; review: architect/review/review_code |
 | architect/architect/researchers | await | done: architect/architect/notes; handed_back: architect/architect/researchers |
-| architect/architect/notes | you | done: next |
+| architect/architect/notes | you | done: architect/review/reviewers |
 | architect/architect/research | researcher | spawned: architect/architect |
 | architect/discuss | you | asked: architect/architect |
+| architect/explain | you | done: architect/architect |
+| architect/review/review_code | review-lead | spawned: architect/architect |
 | architect/ticket | you | written: architect/architect |
+| architect/doc | you | written: architect/architect |
+| architect/brief | you | adjusted: architect/architect; confirmed: architect/spawn_delegates |
+| architect/spawn_delegates | fan-out | spawned: architect/architect |
+| architect/review/reviewers | await | done: architect/delegates; handed_back: architect/review/reviewers |
+| architect/delegates | await | done: next; handed_back: architect/delegates |
 | engineer/fuel | you | set: engineer/gather |
 | engineer/gather | you | enough: engineer/gather/researchers; interview: engineer/interview; research: engineer/gather/research |
 | engineer/gather/researchers | await | done: engineer/gather/notes; handed_back: engineer/gather/researchers |

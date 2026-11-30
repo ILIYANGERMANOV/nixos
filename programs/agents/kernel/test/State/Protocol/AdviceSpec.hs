@@ -622,22 +622,46 @@ spec = describe "State.Protocol.Advice" $ do
             next noFacts (architectOf []) `shouldBe` next noFacts (runAt [])
 
         it
-            "offers research, the discussion's questions, the ticket and enough at its one pick"
+            "offers each talk action and enough at its one pick"
             $ next noFacts (architectRun [])
                 `shouldBe` offering
                     [ "state record architect.discuss"
+                    , "state record architect.doc"
+                    , "state record architect.engineer"
                     , "state record architect.enough"
+                    , "state record architect.explain"
+                    , "state record architect.issue"
                     , "state record architect.research"
-                    , "state record architect.ticket"
+                    , "state record architect.review"
                     ]
+
+        it "runs an explain inline, back to the pick" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "explain")])
+                `shouldBe` offering ["state record explain.done"]
+
+        it "spawns a review-lead at review" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "review")])
+                `shouldBe` Spawn (AgentRole "review-lead") Nothing
+
+        it "writes the issue at the ticket step, its url recorded" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "issue")])
+                `shouldBe` offering ["state record ticket.written <url>"]
+
+        it "writes a doc, its path recorded" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "doc")])
+                `shouldBe` offering ["state record doc.written <path>"]
+
+        it "asks the user to confirm the engineer's brief before a child starts" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "engineer")])
+                `shouldBe` Ask Confirm "the engineer's brief: confirmed, or adjusted?"
 
         it "ends with no ticket on enough, naming its notes file" $
             next noFacts (architectRun (enoughIn "architect"))
-                `shouldBe` Done (ArchitectEnd architectNotes Nothing)
+                `shouldBe` Done (ArchitectEnd architectNotes Nothing [])
 
         it "ends naming its notes file and the ticket's url it wrote" $
             next noFacts (architectRun (ticketWritten <> enoughIn "architect"))
-                `shouldBe` Done (ArchitectEnd architectNotes (Just ticketUrl))
+                `shouldBe` Done (ArchitectEnd architectNotes (Just ticketUrl) [])
 
         it
             "tells the discussion to send its Explain message before each question, in the same turn"

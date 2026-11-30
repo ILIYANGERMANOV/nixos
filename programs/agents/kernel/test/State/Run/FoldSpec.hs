@@ -175,8 +175,11 @@ spec = describe "State.Run.Fold" $ do
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
         -- child's init. A scope's are named bare. An await goes on by no event, and a researcher
-        -- hands back by no edge: wherever the run is.
-        Set.delete (outcomeEvent (outcome ResearchHandedBack)) outcomeNames
+        -- or review-lead hands back by no edge: wherever the run is.
+        foldr
+            (Set.delete . outcomeEvent)
+            outcomeNames
+            [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
                 | flow <- [g, tenXGraph, architectGraph, chiefGraph]
@@ -1610,7 +1613,7 @@ architectRun = describe "the architect's run" $ do
                     <> researchedIn "architect"
                     <> discussed
                     <> ticketWritten
-                    <> [Took mempty (pickOf "architect" "ticket"), stepTook (TicketWritten edited)]
+                    <> [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten edited)]
                 )
             `shouldBe` Right (Just "architect", Just edited, Just edited)
 

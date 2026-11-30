@@ -53,6 +53,8 @@ module State.Run.Fan (
     askerOf,
     pullRequest,
     statePr,
+    saidPr,
+    finishedPrs,
     childrenOf,
     settled,
     unsettled,
@@ -74,8 +76,9 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text qualified as Text
 import Numeric.Natural (Natural)
-import State.Run.Ask (QId)
+import State.Run.Ask (OneLine, QId, oneLineText)
 import State.Run.Event (
     Base,
     Child (..),
@@ -91,7 +94,7 @@ import State.Run.Event (
     TaskRef (TaskRef, task),
     TaskState (..),
     Tasks,
-    Url,
+    Url (..),
     builtOn,
     tasksInOrder,
  )
@@ -608,6 +611,21 @@ statePr = \case
     Round url -> Just url
     Parked _ url -> url
     Delivered url -> Just url
+
+-- | The PR a child's READY names, when its summary opens on one.
+saidPr :: OneLine -> Maybe Url
+saidPr summary = case Text.words (oneLineText summary) of
+    pr : _ | "https://" `Text.isPrefixOf` pr -> Just (Url pr)
+    _ -> Nothing
+
+-- | The PR each child that finished last named, oldest child first.
+finishedPrs :: Fan -> [Url]
+finishedPrs fan =
+    [ pr
+    | childRun <- fan.children
+    , Just (Finished summary) <- [latest childRun]
+    , Just pr <- [saidPr summary]
+    ]
 
 -- | The task's children, oldest first.
 childrenOf :: Fan -> TaskId -> [ChildRun]

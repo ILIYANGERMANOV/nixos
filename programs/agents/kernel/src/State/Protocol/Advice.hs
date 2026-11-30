@@ -357,8 +357,10 @@ data Action
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
 data End
-    = -- | An architect's notes file, then its ticket's url if it wrote one.
-      ArchitectEnd FilePath (Maybe Url)
+    = {- | An architect's notes file, its ticket's url if it wrote one, then
+      the PR each child engineer finished with.
+      -}
+      ArchitectEnd FilePath (Maybe Url) [Url]
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
     deriving stock (Eq, Show)
@@ -1010,12 +1012,16 @@ recordTask task =
         <> taskStateArgs (InReview (Url "<url>"))
 
 {- | What a run names at its end. An architect's is its notes file, the
-fixed name its skill writes, then its ticket's url if it wrote one: by the
-run's flow, not its output. Any other run names its flow's output url.
+fixed name its skill writes, its ticket's url if it wrote one, then its
+child engineers' PRs: by the run's flow, not its output. Any other run names its flow's output url.
 -}
 endOf :: Facts -> RunState -> End
 endOf facts state = case state.start.flow of
-    ArchitectFlow -> ArchitectEnd (state.start.notes </> "notes.md") state.ticket
+    ArchitectFlow ->
+        ArchitectEnd
+            (state.start.notes </> "notes.md")
+            state.ticket
+            (foldMap Fan.finishedPrs state.fans)
     EngineerFlow -> output
     TenXFlow -> output
     ChiefFlow -> output
@@ -1027,7 +1033,8 @@ endOf facts state = case state.start.flow of
 -- | The words an 'End' names, in order.
 endRefs :: End -> [Text]
 endRefs = \case
-    ArchitectEnd notes ticket -> Text.pack notes : maybeToList (urlText <$> ticket)
+    ArchitectEnd notes ticket prs ->
+        Text.pack notes : map urlText (maybeToList ticket <> prs)
     OutputEnd url -> maybeToList (urlText <$> url)
 
 {- | The url of what the run's flow ends in, when the run keeps one: a PR's,

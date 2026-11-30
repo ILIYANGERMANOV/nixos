@@ -97,14 +97,13 @@ import State.Run.Event (
     Task (..),
     TaskState (..),
     TokenWord (..),
-    Url (..),
     Waiting (..),
     parseRunId,
     runIdText,
     tookIn,
  )
 import State.Run.Event qualified as Event
-import State.Run.Fan (Fan, childRef, lookupTask)
+import State.Run.Fan (Fan, childRef, lookupTask, saidPr)
 import State.Run.Fold (
     RunState (..),
     ScopedFan (..),
@@ -441,10 +440,10 @@ fromChild state fan handback = case handback.run of
         said = HandedBack child (childRef fan child)
         -- A round's READY keeps its PR; any other naming its PR first puts the task in review.
         prMoved summary = case childRef fan child >>= \ref -> (ref,) <$> lookupTask fan ref.task of
-            Just (ref, task) -> case (task.shape, Text.words (oneLineText summary)) of
+            Just (ref, task) -> case (task.shape, saidPr summary) of
                 (RoundOn pr, _) -> [TaskMoved ref (Kept pr)]
-                (OwnPr, pr : _) | "https://" `Text.isPrefixOf` pr -> [TaskMoved ref (InReview (Url pr))]
-                (OwnPr, _) -> []
+                (OwnPr, Just pr) -> [TaskMoved ref (InReview pr)]
+                (OwnPr, Nothing) -> []
             Nothing -> []
         -- Read back as the log reads it, so an out-of-rounds stop stays one.
         ended token = case parseStopLine (tokenLine token) of
@@ -592,6 +591,10 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Ship.Ready -> inline s
         TicketLayer -> case s of
             Ticket.WriteTicket -> inline s
+            Ticket.Explain -> inline s
+            Ticket.Doc -> inline s
+            Ticket.Brief -> inline s
+            Ticket.ReviewCode -> reported (took Ticket.ReviewCodeHandedBack)
         RequestLayer -> case s of
             Request.OpenPlan -> inline s
             Request.OpenBranch -> inline s

@@ -107,8 +107,8 @@ read outside the flow algebra. A step's needs now live in its type alone:
   operation reduces to its flag at the step, so no `Symbol` travels
   through a `Shape`.
 - **Await is handled at the root.** The engineer, the 10x and the chief
-  ship PRs, so their roots add `Handle AwaitHandler`; the architect needs
-  none. Its handler is real: `applyEvent` routes the outcome of a step
+  ship PRs, and the architect forks a child engineer that does, so their
+  roots add `Handle AwaitHandler`. Its handler is real: `applyEvent` routes the outcome of a step
   that awaits (`Settles`) to it before the generic step arm, and it moves
   the run as any outcome does. No event changes. `TaskMoved` is not the
   wait's answer, as it arrives for any task while a fan-out is open.
@@ -169,3 +169,5 @@ read outside the flow algebra. A step's needs now live in its type alone:
   agent a `worker_spawned` line bound, and no kernel writes that line
   since spans: the advice could never fire for a new run. Only new runs
   matter, so no reader is kept for old logs.
+- #563: the architect forks one child engineer, so its root handles Await
+  too.

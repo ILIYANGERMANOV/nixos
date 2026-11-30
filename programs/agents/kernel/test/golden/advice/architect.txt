@@ -12,15 +12,25 @@ RUN one option below
   at architect: a branch you pick - take one option below, then state next
   options:
     state record architect.discuss - on to discuss
+    state record architect.doc - on to doc
+    state record architect.engineer - on to brief
     state record architect.enough - on to architect/researchers
+    state record architect.explain - on to explain
+    state record architect.issue - on to ticket
     state record architect.research - on to architect/research, which spawns a researcher in the foreground
-    state record architect.ticket - on to ticket
+    state record architect.review - on to review/review_code, which spawns a review-lead in the foreground
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
+Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
+Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
-Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.
+Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
 RUN end your turn
@@ -30,15 +40,19 @@ RUN end your turn
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
 
 == architect/notes
 RUN state record architect/notes.done
   at architect/notes: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record architect/notes.done - the flow ends
+    state record architect/notes.done - on to review/reviewers
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
 
 == architect/research
@@ -49,6 +63,8 @@ SPAWN researcher background: no
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == discuss
@@ -60,7 +76,33 @@ RUN one option below
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+
+== explain
+RUN state record explain.done
+  at explain: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record explain.done - back to architect, the architect loop's next round
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
+
+== review/review_code
+SPAWN review-lead background: no
+  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record review/review_code.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  outcomes:
+    review/review_code.spawned - back to architect, the architect loop's next round
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == ticket
 RUN state record ticket.written <url>
@@ -70,7 +112,59 @@ RUN state record ticket.written <url>
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
-Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
+
+== doc
+RUN state record doc.written <path>
+  at doc: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record doc.written <path> - back to architect, the architect loop's next round
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+
+== brief
+ASK Confirm the engineer's brief: confirmed, or adjusted?
+  at brief: a step you run - do the task below, run the option that fits its result, then state next
+  outcomes:
+    state record brief.adjusted - back to architect, the architect loop's next round
+    state record brief.confirmed - on to spawn_delegates
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
+
+== spawn_delegates
+RUN state brief engineer
+  at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
+  fuel: low
+  Researchers: 0 of 10 used, 10 left
+  Discussion questions: 0 of 50 used, 50 left
+  Reviewers: 0 of 2 used, 2 left
+  Engineers: 0 of 1 used, 1 left
+
+== review/reviewers
+RUN end your turn
+  at review/reviewers: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: low
+
+== delegates
+RUN end your turn
+  at delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: low
 
 
 == fuel
@@ -87,15 +181,25 @@ RUN one option below
   at architect: a branch you pick - take one option below, then state next
   options:
     state record architect.discuss - on to discuss
+    state record architect.doc - on to doc
+    state record architect.engineer - on to brief
     state record architect.enough - on to architect/researchers
+    state record architect.explain - on to explain
+    state record architect.issue - on to ticket
     state record architect.research - on to architect/research, which spawns a researcher in the foreground
-    state record architect.ticket - on to ticket
+    state record architect.review - on to review/review_code, which spawns a review-lead in the foreground
   fuel: balanced
   Researchers: 0 of 30 used, 30 left
   Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
+Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
+Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
-Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.
+Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
 RUN end your turn
@@ -105,15 +209,19 @@ RUN end your turn
   fuel: balanced
   Researchers: 0 of 30 used, 30 left
   Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
 
 == architect/notes
 RUN state record architect/notes.done
   at architect/notes: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record architect/notes.done - the flow ends
+    state record architect/notes.done - on to review/reviewers
   fuel: balanced
   Researchers: 0 of 30 used, 30 left
   Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
 
 == architect/research
@@ -124,6 +232,8 @@ SPAWN researcher background: no
   fuel: balanced
   Researchers: 0 of 30 used, 30 left
   Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == discuss
@@ -135,7 +245,33 @@ RUN one option below
   fuel: balanced
   Researchers: 0 of 30 used, 30 left
   Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+
+== explain
+RUN state record explain.done
+  at explain: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record explain.done - back to architect, the architect loop's next round
+  fuel: balanced
+  Researchers: 0 of 30 used, 30 left
+  Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
+Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
+
+== review/review_code
+SPAWN review-lead background: no
+  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record review/review_code.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  outcomes:
+    review/review_code.spawned - back to architect, the architect loop's next round
+  fuel: balanced
+  Researchers: 0 of 30 used, 30 left
+  Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
+Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == ticket
 RUN state record ticket.written <url>
@@ -145,7 +281,59 @@ RUN state record ticket.written <url>
   fuel: balanced
   Researchers: 0 of 30 used, 30 left
   Discussion questions: 0 of 100 used, 100 left
-Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
+Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
+
+== doc
+RUN state record doc.written <path>
+  at doc: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record doc.written <path> - back to architect, the architect loop's next round
+  fuel: balanced
+  Researchers: 0 of 30 used, 30 left
+  Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
+Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+
+== brief
+ASK Confirm the engineer's brief: confirmed, or adjusted?
+  at brief: a step you run - do the task below, run the option that fits its result, then state next
+  outcomes:
+    state record brief.adjusted - back to architect, the architect loop's next round
+    state record brief.confirmed - on to spawn_delegates
+  fuel: balanced
+  Researchers: 0 of 30 used, 30 left
+  Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
+Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
+
+== spawn_delegates
+RUN state brief engineer
+  at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
+  fuel: balanced
+  Researchers: 0 of 30 used, 30 left
+  Discussion questions: 0 of 100 used, 100 left
+  Reviewers: 0 of 5 used, 5 left
+  Engineers: 0 of 1 used, 1 left
+
+== review/reviewers
+RUN end your turn
+  at review/reviewers: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
+
+== delegates
+RUN end your turn
+  at delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
 
 
 == fuel
@@ -162,15 +350,25 @@ RUN one option below
   at architect: a branch you pick - take one option below, then state next
   options:
     state record architect.discuss - on to discuss
+    state record architect.doc - on to doc
+    state record architect.engineer - on to brief
     state record architect.enough - on to architect/researchers
+    state record architect.explain - on to explain
+    state record architect.issue - on to ticket
     state record architect.research - on to architect/research, which spawns a researcher in the foreground
-    state record architect.ticket - on to ticket
+    state record architect.review - on to review/review_code, which spawns a review-lead in the foreground
   fuel: max
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
+Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
+Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
-Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.
+Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
 RUN end your turn
@@ -180,15 +378,19 @@ RUN end your turn
   fuel: max
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
 
 == architect/notes
 RUN state record architect/notes.done
   at architect/notes: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record architect/notes.done - the flow ends
+    state record architect/notes.done - on to review/reviewers
   fuel: max
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
 
 == architect/research
@@ -199,6 +401,8 @@ SPAWN researcher background: no
   fuel: max
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == discuss
@@ -210,7 +414,33 @@ RUN one option below
   fuel: max
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+
+== explain
+RUN state record explain.done
+  at explain: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record explain.done - back to architect, the architect loop's next round
+  fuel: max
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
+
+== review/review_code
+SPAWN review-lead background: no
+  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record review/review_code.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  outcomes:
+    review/review_code.spawned - back to architect, the architect loop's next round
+  fuel: max
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == ticket
 RUN state record ticket.written <url>
@@ -220,6 +450,58 @@ RUN state record ticket.written <url>
   fuel: max
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
-Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
+
+== doc
+RUN state record doc.written <path>
+  at doc: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record doc.written <path> - back to architect, the architect loop's next round
+  fuel: max
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+
+== brief
+ASK Confirm the engineer's brief: confirmed, or adjusted?
+  at brief: a step you run - do the task below, run the option that fits its result, then state next
+  outcomes:
+    state record brief.adjusted - back to architect, the architect loop's next round
+    state record brief.confirmed - on to spawn_delegates
+  fuel: max
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
+
+== spawn_delegates
+RUN state brief engineer
+  at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
+  fuel: max
+  Researchers: 0 of 60 used, 60 left
+  Discussion questions: 0 of 200 used, 200 left
+  Reviewers: 0 of 10 used, 10 left
+  Engineers: 0 of 1 used, 1 left
+
+== review/reviewers
+RUN end your turn
+  at review/reviewers: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: max
+
+== delegates
+RUN end your turn
+  at delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: max
 
 

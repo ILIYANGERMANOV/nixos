@@ -1049,7 +1049,7 @@ childFork :: OpenGraph -> Place -> Maybe (Edge Node, ScopedFan)
 childFork g place = case Map.lookup place g.groupStates of
     Just (Forking group) -> do
         _ <- Role.leads group.runner
-        edge <- step g place (fanEvent Spawns place.name)
+        edge <- step g place (fanEvent Spawns (placeName place))
         (edge,)
             <$> listToMaybe
                 [ ScopedFan awaited.scope (Name name)
@@ -1352,6 +1352,12 @@ keeps = \case
 ticketOf :: Outcome (s :: TicketStep) l -> Maybe Url
 ticketOf = \case
     TicketWritten url -> Just url
+    ExplainDone -> Nothing
+    DocWritten _ -> Nothing
+    BriefConfirmed -> Nothing
+    BriefAdjusted -> Nothing
+    ReviewCodeSpawned -> Nothing
+    ReviewCodeHandedBack -> Nothing
 
 -- | The PR an @open_pr@ names: a ship from it waits on that PR's CI.
 openedPr :: Outcome (s :: RequestStep) l -> Maybe Url

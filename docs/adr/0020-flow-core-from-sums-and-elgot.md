@@ -78,7 +78,10 @@ fixReReview =
 - **The gather is a `choiceLoop`.** Its actions are `research`, a capped
   `Fork` of the researcher into the `researchers` group, and `interview`.
   `enough` is `Await` of the group, then `notes.done`, then `Exit`. The
-  architect's `exploring` and `discussing` are the same shape.
+  chief's `exploring` and `discussing` are the same shape, and so is the
+  architect's talk. Its other actions add a capped `Fork` of review-leads
+  and a confirmed brief before one child engineer's `Fork`, each group
+  awaited after the loop.
 - **Hub rules are steps.** Every role's flow opens with `Do Fuel`: the
   level is the event `fuel.set <level>`. The chief's request is `Do Fuel`
   then `choice "route"`. The fold has no rule keyed by a state's name.
@@ -164,3 +167,6 @@ capping a step with no meter). Graph rules are `Clash`es in `GraphSpec` (`NotAwa
   The graph's parts carry the exit in their type, and `:>` and a case's
   branches take a `Joins e1 e2` witness of which side exits. So a loop or
   catch takes its body's exit as its out with no run-time type check.
+- #563: the architect's talk is the shared discussion with its own
+  actions. A child-run fork is found by its scoped state name, so one
+  nested in a chief's branch takes its spawn.
