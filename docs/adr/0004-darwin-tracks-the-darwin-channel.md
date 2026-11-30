@@ -90,6 +90,15 @@ rather than solved: the alternative is a second nixpkgs input plus per-system
 is rebuilt rarely. `docs/NON-DARWIN-NIXOS-ISSUES.md` tracks what to do if it
 starts hurting.
 
+One second nixpkgs input exists all the same: `nixpkgs-unstable`, read by
+`adapters/elixir.nix` for the Expert language server alone, because 26.05
+ships a release too old to navigate an umbrella. It is the exception, not
+the per-system split rejected above. Nothing follows it and no other package
+comes from it, so the lock grows by one entry. It tracks `nixpkgs-unstable`,
+not `nixos-unstable`, for the reason this ADR gives: the darwin jobset gates
+it. `just cache-check-aarch64-darwin` covers it, since Expert is in the
+`macos-main` closure.
+
 `modules/home/languages/haskell.nix` hard-pins `haskell.packages.ghc9103`. That
 is currently also nixpkgs' default `haskellPackages` compiler, which is the only
 reason HLS is a cache hit. When nixpkgs moves its default, that set leaves the
