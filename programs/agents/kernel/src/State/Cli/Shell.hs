@@ -21,6 +21,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, maybeToList)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -293,6 +294,7 @@ import State.Run.Event (
     RefusalCode (..),
     Repo,
     RunId,
+    RunLabel,
     Session (..),
     SessionId (..),
     Sha,
@@ -1146,7 +1148,9 @@ runAnswer steps call bound found want = case want of
             Right (restart, after) ->
                 let (new, _, out) = adviceOf steps facts told Nothing stamp after
                  in ( map (.envelope) restart <> new
-                    , recordedLines restart <> showRun steps after.g after.state <> out.text
+                    , recordedLines restart
+                        <> showRun steps after.g after.state (keptLines after)
+                        <> out.text
                     )
     SpawnRole spawned spawn -> do
         parent <- callerSpan call
@@ -1360,7 +1364,7 @@ execute steps = \case
     ShowArtifact ref -> showArtifact ref
     MoveGap ref move -> moveGap ref move
     OnRun (Record (NeedDone ref note)) -> closeNeed ref note
-    Register location from by -> registerArtifact location from by
+    Register location from by labels -> registerArtifact location from by labels
     Dump run -> dump run
     Report kind window -> Right <$> Log.report kind window
     Sql statement -> Bifunctor.first sqlRefused <$> Log.sql statement
@@ -1419,7 +1423,17 @@ execute steps = \case
                     (readBytes (toList file))
                     stamp
                     run
-                    (planOf steps stamp.head file unknown run.g run.state (nextAsk run) command)
+                    ( planOf
+                        steps
+                        stamp.head
+                        file
+                        unknown
+                        run.g
+                        run.state
+                        (keptLines run)
+                        (nextAsk run)
+                        command
+                    )
             )
             <&> \case
                 -- With no run, nothing says where the run is: every event is named.
@@ -1455,7 +1469,7 @@ execute steps = \case
         Park _ _ -> Nothing
         StopRun _ -> Nothing
         Pending -> Nothing
-        NoteOn _ _ -> Nothing
+        NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
@@ -1577,8 +1591,8 @@ readable (path, contents) = case contents of
 pathText :: AbsPath -> Text
 pathText = Text.pack . absPathText
 
-{- | @state artifact <path|url> --kind <k> [--from <seq>] [--span <seq>]@:
-the worktree's run registers a file or a URL. A file is read once, before
+{- | @state artifact <path|url> --kind <k> [--from <seq>] [--span <seq>]
+[--label <l>]...@: the worktree's run registers a file or a URL. A file is read once, before
 the lock, and its digest and blob come from those bytes, in the append that
 logs it; a file that may not be read logs a refusal.
 -}
@@ -1587,8 +1601,9 @@ registerArtifact ::
     Location FilePath ->
     Maybe Natural ->
     Maybe SpanId ->
+    Set RunLabel ->
     Eff es (Either Failure Text)
-registerArtifact location from by = do
+registerArtifact location from by labels = do
     named <- traverse readAt location
     fmap (.text) . orNoRun
         <$> appendingOn
@@ -1599,12 +1614,13 @@ registerArtifact location from by = do
                         stamp
                         run
                         (repeat Cli)
-                        (traverse readable named >>= \found -> unlogged (registerPlan run found from by))
+                        ( traverse readable named >>= \found -> unlogged (registerPlan run found from by labels)
+                        )
                     )
             )
 
 {- | The artifact a location read gives, derived from the run's artifact of
-this seq and made by the agent of this span, if any. A span is any the run
+this seq and made by the agent of this span, if any, under these labels. A span is any the run
 started, open or ended: a lead often registers a report after its hand-back.
 -}
 registerPlan ::
@@ -1612,13 +1628,14 @@ registerPlan ::
     Location (AbsPath, ByteString) ->
     Maybe Natural ->
     Maybe SpanId ->
+    Set RunLabel ->
     Either Failure Plan
-registerPlan run found from by = do
+registerPlan run found from by labels = do
     for_ from derivable
     for_ by spanned
     Right
         ( Plan
-            [ArtifactLogged artifact from by]
+            [ArtifactLogged artifact from by labels]
             ( \_ written ->
                 printed
                     ( foldMap
@@ -1754,9 +1771,14 @@ resnapshotOf run again =
             (File fresh.file)
             (fst <$> Map.lookup fresh.file.ref.path latest)
             Nothing
+            mempty
       | fresh <- snapshots
       ]
-        <> [ ArtifactLogged (File (register Transcript path bytes).file) Nothing Nothing
+        <> [ ArtifactLogged
+                (File (register Transcript path bytes).file)
+                Nothing
+                Nothing
+                mempty
            | (path, Readable bytes) <- again.transcripts
            , path `elem` unregistered run
            ]
@@ -1855,7 +1877,7 @@ showArtifact ref =
             Left unread -> pure (Left (unreadRefusal ref.run unread))
             Right NoSuchRun -> pure (Left (noArtifact "no such run in the run store"))
             Right NoSuchLine -> pure (Left (noArtifact "the run has no such line"))
-            Right (StoredLine line) -> case [artifact | ArtifactLogged artifact _ _ <- [line.event]] of
+            Right (StoredLine line) -> case [artifact | ArtifactLogged artifact _ _ _ <- [line.event]] of
                 [] -> pure (Left (noArtifact ("it is a " <> eventType line.event <> " line")))
                 artifact : _ -> case artifact of
                     Url _ uri -> pure (Right (uriText uri <> "\n"))
@@ -2120,10 +2142,12 @@ planOf ::
     [EventRef] ->
     OpenGraph ->
     RunState ->
+    -- | The run's log, voided lines left out.
+    [Envelope] ->
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file unstoredEvidence g state next = \case
+planOf steps worktreeHead file unstoredEvidence g state kept next = \case
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -2164,10 +2188,10 @@ planOf steps worktreeHead file unstoredEvidence g state next = \case
                 (registered <> [event])
                 (\_ written -> printed unread <> recordedAs recording written)
             )
-    NoteOn topic text ->
+    NoteOn topic text labels ->
         Right
             ( Plan
-                [Noted topic text]
+                [Noted topic text labels]
                 ( \_ written ->
                     printed
                         ( foldMap
@@ -2182,18 +2206,18 @@ planOf steps worktreeHead file unstoredEvidence g state next = \case
             (Plan [EpicMoved epic move] (\after _ -> printed (epicMoved after epic move)))
     Override target why -> Right (Plan [Overridden target why] (const recorded))
     Void n why -> Right (Plan [Voided n why] (const recorded))
-    AskOwn kind how text -> do
+    AskOwn kind how text labels -> do
         unlogged (notOpenYet state Itself text)
         (question, events, line) <-
-            Bifunctor.first (Told . notSent kind) (ownAsk state next how kind text)
+            Bifunctor.first (Told . notSent kind) (ownAsk state next how kind text labels)
         Right (Plan events (\after _ -> asked question <> delivered after line))
-    AskFrom kind from text ->
+    AskFrom kind from text labels ->
         unlogged (notOpenYet state from text) >> do
             let question = Question next kind text
                 asking = Asking question (askedAt state) from
             Right
                 ( Plan
-                    [Asked asking]
+                    [Asked asking labels]
                     ( \after _ ->
                         asked question
                             <> delivered
@@ -2232,7 +2256,7 @@ planOf steps worktreeHead file unstoredEvidence g state next = \case
                         (Ask.flattened "another child run on the task")
                         Nothing
              in Plan
-                    [ Asked (Asking question (askedAt state) (ChildRun child.run))
+                    [ Asked (Asking question (askedAt state) (ChildRun child.run)) mempty
                     , RuledOn question.qid ruling
                     ]
                     ( \after _ ->
@@ -2280,7 +2304,7 @@ planOf steps worktreeHead file unstoredEvidence g state next = \case
                         <> delivered after (deliver after.start (Advice.Stopped stop))
                 )
             )
-    ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state)))
+    ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     Brief role (Whole task) -> case brief steps g state role task of
         Left unknown ->
@@ -2378,7 +2402,7 @@ fileRead recording file = case recording of
             )
             (decodeUtf8' bytes)
     registering kind found =
-        [ ArtifactLogged (File (register kind path bytes).file) Nothing Nothing
+        [ ArtifactLogged (File (register kind path bytes).file) Nothing Nothing mempty
         | (path, bytes) <- toList found
         ]
 
@@ -2709,6 +2733,10 @@ data Loaded = Loaded
     , logged :: NonEmpty Envelope
     , rows :: Natural
     }
+
+-- | The run's log, voided lines left out: what @show@ lists.
+keptLines :: Loaded -> [Envelope]
+keptLines run = fst (Fold.unvoided (toList run.logged))
 
 {- | The lines for these events, each written by its source, in order, and the
 run they reach, or the first refusal. An id already logged appends nothing.

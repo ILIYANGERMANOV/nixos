@@ -630,7 +630,7 @@ runStart = \case
     Stopped _ -> Nothing
     Overridden _ _ -> Nothing
     Refused _ -> Nothing
-    Asked _ -> Nothing
+    Asked _ _ -> Nothing
     RetaggedSecurity _ -> Nothing
     RuledOn _ _ -> Nothing
     Forwarded _ _ -> Nothing
@@ -652,7 +652,7 @@ runStart = \case
     Voided _ _ -> Nothing
     WorktreeMoved _ _ -> Nothing
     ArtifactLogged {} -> Nothing
-    Noted _ _ -> Nothing
+    Noted {} -> Nothing
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
@@ -751,7 +751,7 @@ applyEvent g state n = \case
         | otherwise -> going (working <$> took g state n scope outcome)
     Stopped stop -> going (Right state {stopped = Just stop, pending = []})
     Overridden name _ -> going (overridden g n state name)
-    Asked asking -> going (handle AskHandler g state (Asks asking))
+    Asked asking _ -> going (handle AskHandler g state (Asks asking))
     RetaggedSecurity qid -> going (handle AskHandler g state (Retags qid))
     RuledOn qid proposal -> going (handle AskHandler g state (RulesOn qid proposal))
     Forwarded qid to -> going (handle AskHandler g state (Forwards qid to))
@@ -808,7 +808,7 @@ applyEvent g state n = \case
     -- Context facts for a fresh agent: they move nothing.
     WorktreeMoved _ _ -> going (Right state)
     ArtifactLogged {} -> going (Right state)
-    Noted _ _ -> going (Right state)
+    Noted {} -> going (Right state)
     HandedOver _ -> going (Right state)
     SessionStarted _ -> going (Right state)
     -- A gap's fix may land after its run stopped or finished: taken in any state.

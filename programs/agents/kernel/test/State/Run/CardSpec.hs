@@ -41,7 +41,7 @@ spec = do
                                 (absolutePath "/work")
                                 Nothing
                             )
-                            :| [ Asked (asked 1 Design)
+                            :| [ Asked (asked 1 Design) mempty
                                , Forwarded (QId run 1) TheUser
                                , SpanStarted
                                     ( SpanStart
@@ -52,7 +52,7 @@ spec = do
                                         Nothing
                                     )
                                , Suspended (TaskNo 1) (oneLine "asked which store")
-                               , Asked (asked 5 Pick)
+                               , Asked (asked 5 Pick) mempty
                                , RuledOn
                                     (QId run 5)
                                     (Proposal (oneLine "sqlite") (oneLine "one user") (oneLine "none") Nothing)

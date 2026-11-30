@@ -629,6 +629,21 @@ CREATE TABLE stopgaps (
   CONSTRAINT stopgaps_task_id_iff_breakdown_id CHECK ((task_id IS NOT NULL) = (breakdown_id IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX stopgaps_run_id_scope_key_key ON stopgaps (run_id, coalesce(breakdown_id, -1), coalesce(task_id, ''), key);
+CREATE TABLE labels (
+  -- A label on a note, question or artifact, which a later session selects by.
+  -- Join on event_seq to notes.id, questions.id or artifacts.id.
+
+  -- The run.
+  run_id    TEXT    NOT NULL REFERENCES runs (id),
+  -- The seq of the note, asked or artifact event that carries the label.
+  event_seq INTEGER NOT NULL,
+  -- The label: 1 to 63 letters, digits, -, _ or ., a letter or digit at each end.
+  -- A Kubernetes label value, never empty. Case counts.
+  label     TEXT    NOT NULL,
+  PRIMARY KEY (run_id, event_seq, label),
+  FOREIGN KEY (run_id, event_seq) REFERENCES events (run_id, seq)
+) STRICT;
+CREATE INDEX labels_run_id_label_idx ON labels (run_id, label);
 CREATE TABLE spans (
   -- One row per subagent a run's lead spawned: from its brief to its hand-back.
   -- OpenTelemetry GenAI invoke_agent span. The lead itself has no span.

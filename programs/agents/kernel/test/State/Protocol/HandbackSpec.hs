@@ -268,6 +268,7 @@ typing = describe "typeHandback" $ do
                             implement
                             (Subagent (AgentRole "implementer"))
                         )
+                        mempty
                     ]
                     Nothing
                 )
@@ -275,7 +276,7 @@ typing = describe "typeHandback" $ do
     it
         "asks a forked worker's stuck question under its line's id, after the line closing its child"
         $ fmap
-            (\typed' -> [asking.question.qid | Asked asking <- typed'.events])
+            (\typed' -> [asking.question.qid | Asked asking _ <- typed'.events])
             (typed atGather "researcher" "NEEDS_DECISION stuck: two sources disagree")
             `shouldBe` Right [QId run 8]
 
@@ -289,6 +290,7 @@ typing = describe "typeHandback" $ do
                             implement
                             (ChildRun (runId "c1"))
                         )
+                        mempty
                     ]
                     Nothing
                 )
@@ -311,6 +313,7 @@ typing = describe "typeHandback" $ do
                             implement
                             (Subagent (AgentRole "implementer"))
                         )
+                        mempty
                     ]
                     Nothing
                 )
@@ -319,7 +322,7 @@ typing = describe "typeHandback" $ do
         "keeps a question's qid when its hand-back names gaps, each met at the step it closes"
         $ fmap
             ( \typed' ->
-                ( [asking.question.qid | Asked asking <- typed'.events]
+                ( [asking.question.qid | Asked asking _ <- typed'.events]
                 , [gap.area | Gapped gap <- typed'.events]
                 )
             )
@@ -362,6 +365,7 @@ typing = describe "typeHandback" $ do
                                 engineers
                                 (ChildRun c1)
                             )
+                            mempty
                         ]
                         Nothing
                     )

@@ -137,7 +137,7 @@ reachOf = \case
         Park _ _ -> OwnRun
         StopRun _ -> OwnOrChildRun
         Pending -> OwnRun
-        NoteOn _ _ -> OwnRun
+        NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
     HandbackOf _ _ -> OwnRun

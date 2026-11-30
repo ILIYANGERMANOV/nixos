@@ -99,7 +99,9 @@ rows trace =
 askedAt :: NonEmpty (Envelope, RunState) -> Map QId Natural
 askedAt trace =
     Map.fromList
-        [ (asking.question.qid, e.seq) | (e, _) <- toList trace, Asked asking <- [e.event]
+        [ (asking.question.qid, e.seq)
+        | (e, _) <- toList trace
+        , Asked asking _ <- [e.event]
         ]
 
 {- | A question as it reached the run, by the seq of its @asked@ line: the
@@ -160,7 +162,7 @@ questionRows trace =
         last'.asking.question.kind
         (standing qid last'.waits)
     | (e, _) <- toList trace
-    , Asked asking <- [e.event]
+    , Asked asking _ <- [e.event]
     , let qid = asking.question.qid
           last' = Map.findWithDefault (Pending asking ForTriage) qid pending
     ]

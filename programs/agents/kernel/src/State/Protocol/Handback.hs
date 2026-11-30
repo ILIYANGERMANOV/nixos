@@ -407,7 +407,7 @@ typeDirectHandback state child handback = case handback.token of
 
 -- | A question a child run asked in its own run, put to this one.
 childAsked :: RunState -> RunId -> Question -> Event
-childAsked state child question = Asked (Asking question (askedAt state) (ChildRun child))
+childAsked state child question = Asked (Asking question (askedAt state) (ChildRun child)) mempty
 
 unaskedByChild :: Refusal
 unaskedByChild =
@@ -529,7 +529,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
     triage token =
         (\line -> Typed [Event.WorkerHandedBack agent line] (Just line))
             <$> Bifunctor.first Why (oneLine (tokenLine token))
-    asked question = [Asked (Asking question (askedAt state) asker)]
+    asked question = [Asked (Asking question (askedAt state) asker) mempty]
     asker = maybe (Subagent agent) ChildRun handback.run
     done isReport = do
         (place, step@(AnyStep _ (SomeStep s))) <-

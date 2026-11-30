@@ -1,8 +1,9 @@
 {- | The context projection (#552 Appendix A and c3): what a run keeps for
 a later session to read. Its notes (@notes@), the files and URLs it
 registered (@artifacts@), its hand-overs (@handovers@,
-@handover_next_steps@), each born of one line of the trace and keyed by its
-seq; and the stopgaps in force (@stopgaps@), the last state's.
+@handover_next_steps@), the labels of its notes, questions and artifacts
+(@labels@), each born of one line of the trace and keyed by its seq; and
+the stopgaps in force (@stopgaps@), the last state's.
 -}
 module Data.Projection.Context (
     projection,
@@ -11,10 +12,12 @@ module Data.Projection.Context (
     ArtifactRow (..),
     HandoverRow (..),
     StopgapRow (..),
+    LabelRow (..),
     noteInsert,
     artifactInsert,
     handoverInserts,
     stopgapInsert,
+    labelInsert,
 ) where
 
 import Control.Monad (mfilter)
@@ -61,7 +64,10 @@ import State.Run.Event (
     Event (..),
     Handover (..),
     RunId,
+    RunLabel,
     TaskRef (..),
+    labelsOf,
+    runLabelText,
  )
 import State.Run.Fold (RunState (..))
 import State.Run.IJson (ijsonValue)
@@ -73,14 +79,14 @@ projection :: Projection
 projection =
     Projection
         { name = "context"
-        , version = 2
-        , tables = notes :| [artifacts, handovers, handoverNextSteps, stopgaps]
+        , version = 3
+        , tables = notes :| [artifacts, handovers, handoverNextSteps, stopgaps, labels]
         }
 
 -- | The run's rows in every table of this projection, from its trace.
 rows :: NonEmpty (Envelope, RunState) -> [Insert]
 rows trace =
-    concatMap lineRows lines'
+    concatMap (\e -> lineRows e <> labelRows e) lines'
         <> [ stopgapInsert (StopgapRow final.run at stopgap)
            | (at, stopgap) <- Map.toList final.stopgaps
            ]
@@ -88,8 +94,8 @@ rows trace =
     lines' = toList (fmap fst trace)
     final = snd (NonEmpty.last trace)
     lineRows e = case e.event of
-        Noted topic text -> [noteInsert (NoteRow e.run e.seq topic text)]
-        ArtifactLogged artifact source span' ->
+        Noted topic text _ -> [noteInsert (NoteRow e.run e.seq topic text)]
+        ArtifactLogged artifact source span' _ ->
             [ artifactInsert
                 ( ArtifactRow
                     e.run
@@ -101,6 +107,10 @@ rows trace =
             ]
         HandedOver handover -> handoverInserts (HandoverRow e.run e.seq handover)
         _ -> []
+    labelRows e =
+        [ labelInsert (LabelRow e.run e.seq label)
+        | label <- Set.toList (labelsOf e.event)
+        ]
     -- A void drops the line an artifact names as its source or span: the row names none.
     registered = Set.fromList [e.seq | e <- lines', ArtifactLogged {} <- [e.event]]
     started = Set.fromList [e.seq | e <- lines', SpanStarted _ <- [e.event]]
@@ -127,6 +137,10 @@ data HandoverRow = HandoverRow {runId :: RunId, id :: Natural, handover :: Hando
 
 -- | A stopgap in force, where it lives.
 data StopgapRow = StopgapRow {runId :: RunId, at :: StopgapAt, stopgap :: Stopgap}
+    deriving stock (Eq, Show)
+
+-- | A label on the note, question or artifact of the line of this seq.
+data LabelRow = LabelRow {runId :: RunId, eventSeq :: Natural, label :: RunLabel}
     deriving stock (Eq, Show)
 
 data LocationKind = FileLocation | UrlLocation
@@ -190,6 +204,16 @@ handoverInserts row =
                 )
           | (ordinal, step) <- zip [1 ..] (toList row.handover.next)
           ]
+
+labelInsert :: LabelRow -> Insert
+labelInsert row =
+    insertInto
+        "labels"
+        ( ("run_id", runIdValue row.runId)
+            :| [ ("event_seq", integer row.eventSeq)
+               , ("label", SqlText (runLabelText row.label))
+               ]
+        )
 
 stopgapInsert :: StopgapRow -> Insert
 stopgapInsert row =
@@ -358,4 +382,23 @@ stopgaps =
             , "  PRIMARY KEY (run_id, id),"
             , "  FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq),"
             , "  CONSTRAINT stopgaps_task_id_iff_breakdown_id CHECK ((task_id IS NOT NULL) = (breakdown_id IS NOT NULL))"
+            ]
+
+labels :: Table
+labels =
+    indexed ["run_id", "label"] $
+        strictTable
+            "labels"
+            [ "  -- A label on a note, question or artifact, which a later session selects by."
+            , "  -- Join on event_seq to notes.id, questions.id or artifacts.id."
+            , ""
+            , "  -- The run."
+            , "  run_id    TEXT    NOT NULL REFERENCES runs (id),"
+            , "  -- The seq of the note, asked or artifact event that carries the label."
+            , "  event_seq INTEGER NOT NULL,"
+            , "  -- The label: 1 to 63 letters, digits, -, _ or ., a letter or digit at each end."
+            , "  -- A Kubernetes label value, never empty. Case counts."
+            , "  label     TEXT    NOT NULL,"
+            , "  PRIMARY KEY (run_id, event_seq, label),"
+            , "  FOREIGN KEY (run_id, event_seq) REFERENCES events (run_id, seq)"
             ]

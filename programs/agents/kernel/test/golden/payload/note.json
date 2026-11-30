@@ -1,3 +1,4 @@
 [
-{"topic":"decisions","text":"the cap stays at 1 MiB"}
+{"topic":"decisions","text":"the cap stays at 1 MiB"},
+{"topic":"decisions","text":"the cap stays at 1 MiB","labels":["design"]}
 ]

@@ -1381,6 +1381,72 @@ spec = describe "the state binary" $ do
                     lines' <- dumpOf bin repo run
                     length (filter ("stopgap_" `Text.isInfixOf`) lines') `shouldBe` 2
 
+            it
+                "finds a note, a question and an artifact by label: in state sql, show, and the packet's load lines"
+                $ \repo -> do
+                    _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
+                    run <- runOf bin repo
+                    before <- length <$> dumpOf bin repo run
+                    let at n = run <> ":" <> Text.pack (show (before + n))
+                    writeFile (repo.work </> "doc.md") "v1\n"
+                    for_
+                        [
+                            [ "note"
+                            , "--topic"
+                            , "design"
+                            , "--label"
+                            , "design"
+                            , "--label"
+                            , "Idea"
+                            , "one"
+                            , "store"
+                            ]
+                        , ["ask", "--kind", "Design", "--label", "design", "which", "store?"]
+                        , ["artifact", "doc.md", "--kind", "plan", "--label", "code"]
+                        , ["note", "--topic", "live", "no", "label"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    noted <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                [ "sql"
+                                , "select n.text from notes n join labels l on l.run_id = n.run_id and l.event_seq = n.id where l.label = 'design'"
+                                ]
+                    shown <- succeeded =<< state bin repo ["show"]
+                    packet <- succeeded =<< state bin repo ["resume"]
+                    counts <-
+                        traverse
+                            ( \sql ->
+                                subtract 1 . length <$> (succeeded =<< state bin repo ["sql", Text.unpack sql])
+                            )
+                            ( mapMaybe
+                                sqlLoaded
+                                ( takeWhile
+                                    ("  load: " `Text.isPrefixOf`)
+                                    (drop 1 (dropWhile (not . ("labels: " `Text.isPrefixOf`)) packet))
+                                )
+                            )
+                    ( noted
+                        , takeWhile ("  " `Text.isPrefixOf`) (drop 1 (dropWhile (/= "labels:") shown))
+                        , filter ("labels: " `Text.isPrefixOf`) packet
+                        , counts
+                        )
+                        `shouldBe` ( ["text", "one store"]
+                                   , ["  Idea: " <> at 1, "  code: " <> at 4, "  design: " <> at 1 <> ", " <> at 2]
+                                   ,
+                                       [ "labels: Idea 1 (last "
+                                            <> at 1
+                                            <> "), code 1 (last "
+                                            <> at 4
+                                            <> "), design 2 (last "
+                                            <> at 2
+                                            <> ")"
+                                       ]
+                                   , [1, 1, 2]
+                                   )
+
         describe "audit" $ do
             it "puts every ruling of a child run in show and in its hand-back" $ \repo -> do
                 parent <- tenXAtFanOut bin repo

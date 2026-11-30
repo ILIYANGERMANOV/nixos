@@ -3,6 +3,7 @@ brief@; and the texts that need no run: a role's brief and how work begins.
 -}
 module State.Cli.View (
     showRun,
+    labelled,
     section,
     pendingLines,
     answerLine,
@@ -18,6 +19,9 @@ module State.Cli.View (
 ) where
 
 import Data.Bool (bool)
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -77,16 +81,20 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch,
+    Envelope (..),
     FlowName,
     Note (..),
     Repo (..),
+    RunLabel,
     Shape (..),
     Start (..),
     Stop (..),
     Task (..),
     TaskId,
+    labelsOf,
     roleText,
     runIdText,
+    runLabelText,
     taskNoText,
  )
 import State.Run.Fan (Breakdown (..), Fan (..), asFan, tasksOf, tries)
@@ -112,7 +120,7 @@ import State.Run.Gap (
     gapTextText,
     severityText,
  )
-import State.Run.Id (eventRefText)
+import State.Run.Id (eventRefText, numberedText)
 import State.Show (tshow)
 import State.Step.Artifact (
     EpicName,
@@ -126,11 +134,12 @@ import State.Step.Catalog (AnyStep (..))
 import State.Table (Row (..), Steps, agentRoles, row, stepsRunBy)
 
 {- | Where the run is and what it carries: step, mode, rounds, tasks,
-the tasks of each breakdown a later one replaced, questions, rulings, gaps;
-and which hook records which of the flow's events.
+the tasks of each breakdown a later one replaced, questions, rulings, the
+lines each label is on, gaps; and which hook records which of the flow's
+events. The lines are the run's log, voided ones left out.
 -}
-showRun :: Steps -> OpenGraph -> RunState -> Text
-showRun steps g state =
+showRun :: Steps -> OpenGraph -> RunState -> [Envelope] -> Text
+showRun steps g state kept =
     Text.unlines $
         ["run: " <> runIdText state.run <> " (" <> flowText state.start.flow <> ")"]
             <> concat [linkLine parent.link | ByRole parent _ _ <- [state.start.principal]]
@@ -153,6 +162,13 @@ showRun steps g state =
             <> section "pending:" (pendingLines state)
             <> section "rulings:" (map rulingLine state.rulings)
             <> section "answered:" (map answerLine state.answers)
+            <> section
+                "labels:"
+                [ runLabelText label
+                    <> ": "
+                    <> Text.intercalate ", " (map (numberedText state.run) (toList seqs))
+                | (label, seqs) <- Map.toList (labelled kept)
+                ]
             <> section "gaps:" [gapShown n tracked | (n, tracked) <- state.gaps]
             <> section "hooks:" (hookLines steps g)
   where
@@ -197,6 +213,13 @@ gapHeadline gap =
         , severityText gap.severity
         , "\"" <> gapTextText gap.text <> "\""
         ]
+
+-- | The seqs of the lines that carry each label, oldest first: notes, questions and artifacts.
+labelled :: [Envelope] -> Map RunLabel (NonEmpty Natural)
+labelled logged =
+    Map.fromListWith
+        (flip (<>))
+        [(label, e.seq :| []) | e <- logged, label <- Set.toList (labelsOf e.event)]
 
 -- | A titled section, its items indented under it; none when it has no items.
 section :: Text -> [Text] -> [Text]

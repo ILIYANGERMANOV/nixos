@@ -21,6 +21,10 @@ module State.Run.EventGen (
     genBasis,
     genReply,
     genText,
+    genRunLabel,
+    genRunLabels,
+    runLabels,
+    unlabelled,
     genOneLine,
     bareGap,
     genTasks,
@@ -168,7 +172,9 @@ genEvent =
         , Stopped <$> (Stop <$> Gen.enumBounded <*> genText)
         , Overridden . StateName <$> genText <*> genText
         , Refused <$> (Note . RefusalCode <$> genText <*> genText <*> genText)
-        , Asked <$> (Asking <$> genQuestion <*> (StateName <$> genText) <*> genAsker)
+        , Asked
+            <$> (Asking <$> genQuestion <*> (StateName <$> genText) <*> genAsker)
+            <*> genRunLabels
         , RetaggedSecurity <$> genQId
         , RuledOn <$> genQId <*> genProposal
         , Forwarded <$> genQId <*> genAbove
@@ -198,7 +204,8 @@ genEvent =
             <$> genArtifact
             <*> Gen.maybe genIJsonNatural
             <*> Gen.maybe (SpanId <$> genIJsonNatural)
-        , Noted <$> genText <*> genText
+            <*> genRunLabels
+        , Noted <$> genText <*> genText <*> genRunLabels
         , HandedOver
             <$> ( Handover
                     <$> Gen.enumBounded
@@ -490,6 +497,19 @@ verbatim = fromMaybe (error "a test's instruction is not blank") . parseVerbatim
 epicNamed :: Text -> EpicName
 epicNamed = fromMaybe (error "a test's epic name is a slug") . parseEpicName
 
+-- | The event with no labels, as a log written before labels holds it.
+unlabelled :: Event -> Event
+unlabelled = \case
+    Asked asking' _ -> Asked asking' mempty
+    ArtifactLogged artifact from by _ -> ArtifactLogged artifact from by mempty
+    Noted topic text _ -> Noted topic text mempty
+    other -> other
+
+-- | Labels for a test, each a valid one.
+runLabels :: [Text] -> Set RunLabel
+runLabels =
+    Set.fromList . map (fromMaybe (error "a test's label is valid") . parseRunLabel)
+
 -- | A base for the task @ti@: the default, an epic, or one of @t1@ to the one before it.
 genBaseAt :: Int -> Gen Base
 genBaseAt i =
@@ -567,6 +587,31 @@ genAsker :: Gen Asker
 genAsker =
     Gen.choice
         [pure Itself, Subagent . AgentRole <$> genText, ChildRun <$> genRunId]
+
+{- | None to a few labels, half the time none, as most events carry: the
+shortest and longest a label may be, and its every character, drawn.
+-}
+genRunLabels :: Gen (Set RunLabel)
+genRunLabels =
+    Gen.frequency
+        [ (1, pure Set.empty)
+        , (1, Set.fromList <$> Gen.list (Range.linear 1 3) genRunLabel)
+        ]
+
+genRunLabel :: Gen RunLabel
+genRunLabel =
+    Gen.just
+        ( parseRunLabel
+            <$> Gen.choice
+                [ Text.singleton <$> end
+                , (\a middle b -> Text.cons a (Text.snoc middle b))
+                    <$> end
+                    <*> Gen.text (Range.linear 0 61) (Gen.choice [end, Gen.element ['-', '_', '.']])
+                    <*> end
+                ]
+        )
+  where
+    end = Gen.choice [Gen.alphaNum, Gen.element ['A', 'Z', 'a', 'z', '0', '9']]
 
 genAbove :: Gen Above
 genAbove = Gen.choice [pure TheUser, ParentRun <$> genRunId, pure TheCaller]

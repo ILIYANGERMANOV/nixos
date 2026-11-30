@@ -42,7 +42,9 @@ import Data.Field qualified as Field
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Payload.Upcast (Upcasts (..), typeOf)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -123,6 +125,7 @@ import State.Run.Event (
     Reply (..),
     Repo,
     RunId,
+    RunLabel,
     Said (..),
     Session (..),
     Source (..),
@@ -139,9 +142,11 @@ import State.Run.Event (
     Url (..),
     parseHarness,
     parseRunId,
+    parseRunLabel,
     parseTaskNo,
     parseVerbatim,
     runIdText,
+    runLabelText,
     taskNoText,
     verbatimText,
  )
@@ -339,12 +344,13 @@ eventData = \case
     Overridden (StateName to) why -> "to" .= to <> "reason" .= why
     Refused note ->
         "code" .= note.code.codeText <> "message" .= note.message <> "fix" .= note.fix
-    Asked Asking {question, step = StateName step, from} ->
+    Asked Asking {question, step = StateName step, from} labels ->
         qidData question.qid
             <> "question_kind" .= questionKindName question.kind
             <> "question" .= oneLineText question.text
             <> "step" .= step
             <> pair "from" (askerEncoding from)
+            <> labelsData labels
     -- #360 writes the kind, though it is only ever Security.
     RetaggedSecurity qid -> qidData qid <> "question_kind" .= questionKindName Security
     RuledOn qid proposal ->
@@ -371,11 +377,12 @@ eventData = \case
     Focused task -> "request" .= taskNoText task
     Voided n why -> "seq" .= n <> "reason" .= why
     WorktreeMoved worktree repo -> "worktree" .= absPathText worktree <> repoData repo
-    ArtifactLogged artifact from by ->
+    ArtifactLogged artifact from by labels ->
         artifactData artifact
             <> foldMap ("derived_from" .=) from
             <> foldMap (("span" .=) . (.spanSeq)) by
-    Noted topic text -> "topic" .= topic <> "text" .= text
+            <> labelsData labels
+    Noted topic text labels -> "topic" .= topic <> "text" .= text <> labelsData labels
     HandedOver handover ->
         "reason" .= handoverReasonText handover.reason
             <> "summary" .= handover.summary
@@ -441,7 +448,7 @@ eventOf kind obj = case kind of
     "refused" ->
         Refused
             <$> (Note . RefusalCode <$> obj .: "code" <*> obj .: "message" <*> obj .: "fix")
-    "asked" -> Asked <$> askingOf obj
+    "asked" -> Asked <$> askingOf obj <*> labelsOf obj
     "retagged" -> RetaggedSecurity <$> qidOf obj <* (obj .: "question_kind" >>= security)
     "ruled" ->
         RuledOn
@@ -478,7 +485,8 @@ eventOf kind obj = case kind of
             <$> artifactOf obj
             <*> (obj .:? "derived_from" >>= traverse ijsonNatural)
             <*> (obj .:? "span" >>= traverse spanIdOf)
-    "note" -> Noted <$> obj .: "topic" <*> obj .: "text"
+            <*> labelsOf obj
+    "note" -> Noted <$> obj .: "topic" <*> obj .: "text" <*> labelsOf obj
     "handover" ->
         HandedOver
             <$> ( Handover
@@ -885,6 +893,19 @@ askingOf obj = do
     step <- StateName <$> obj .: "step"
     from <- obj .: "from" >>= askerOf
     pure Asking {question = Question qid kind question, step, from}
+
+{- | An event's labels, an optional key: none is left out, so a log written
+before labels reads as none, and an event with none writes as it did then.
+-}
+labelsData :: Set RunLabel -> Series
+labelsData labels
+    | Set.null labels = mempty
+    | otherwise = "labels" .= map runLabelText (Set.toList labels)
+
+labelsOf :: Object -> Parser (Set RunLabel)
+labelsOf obj =
+    Set.fromList . fromMaybe []
+        <$> (obj .:? "labels" >>= traverse (traverse (named "label" parseRunLabel)))
 
 qidOf :: Object -> Parser QId
 qidOf obj = obj .: "qid" >>= named "question id" parseQId

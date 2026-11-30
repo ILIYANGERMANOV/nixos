@@ -1,15 +1,16 @@
 module State.Cli.ViewSpec (spec) where
 
 import Data.Either (fromRight)
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
 import State.Category.Fuel (Fuel (Balanced))
 import State.Cli.Render qualified as Render
 import State.Cli.View (beginText, brief, briefOf, briefSection, showRun)
 import State.Protocol.Handback (tokenWords)
 import State.Protocol.Hook (Begin (..), LeadSkill (..))
-import State.Run.Event (AgentRole (..), Event (Gapped), StateName (..))
-import State.Run.EventGen (bareGap, fuelSet)
+import State.Run.Event (AgentRole (..), Event (Gapped, Noted), StateName (..))
+import State.Run.EventGen (bareGap, fuelSet, logOf, runLabels, started)
 import State.Run.RunGen (g, happyPath, loadSteps, runAt)
 import State.Table (agentRoles)
 import Test.Hspec (
@@ -84,7 +85,7 @@ spec = describe "the texts that need no run" $ do
     describe "state show" $ do
         it
             "lists which hook records the spawn and the hand-back of each step a subagent runs"
-            $ showRun steps g (runAt []) `shouldSatisfy` \text ->
+            $ showRun steps g (runAt []) [] `shouldSatisfy` \text ->
                 all
                     (`Text.isInfixOf` text)
                     [ "hooks:\n"
@@ -94,9 +95,23 @@ spec = describe "the texts that need no run" $ do
                     ]
 
         it "lists the run's gaps, oldest first, each after its seq" $
-            showRun steps g (runAt [Gapped (bareGap "one"), Gapped (bareGap "two")])
+            showRun steps g (runAt [Gapped (bareGap "one"), Gapped (bareGap "two")]) []
                 `shouldSatisfy` Text.isInfixOf
                     "gaps:\n  1 other slowdown \"one\" (area plan, by engineer): open\n  2 other slowdown \"two\" (area plan, by engineer): open\n"
+
+        it "lists the lines each label is on, oldest first, by label" $ do
+            let events =
+                    [ fuelSet Balanced
+                    , Noted "traps" "cold cache" (runLabels ["design"])
+                    , Noted "live" "on main" mempty
+                    , Noted "traps" "warm cache" (runLabels ["code", "design"])
+                    ]
+            showRun steps g (runAt events) (toList (logOf (started :| events)))
+                `shouldSatisfy` Text.isInfixOf "labels:\n  code: r7f2:4\n  design: r7f2:2, r7f2:4\n"
+
+        it "lists no labels when no line carries one" $
+            showRun steps g (runAt [fuelSet Balanced, Noted "traps" "cold cache" mempty]) []
+                `shouldSatisfy` (not . Text.isInfixOf "labels:")
 
     describe "how work begins" $ do
         it "gives a spawned step runner its brief" $

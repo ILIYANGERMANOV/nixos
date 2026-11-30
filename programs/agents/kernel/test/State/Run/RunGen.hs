@@ -157,7 +157,7 @@ forwarded to the user and answered. @n@ numbers it, unique in its log.
 -}
 userConfirms :: Natural -> StateName -> [Event]
 userConfirms n at =
-    [ Asked (Asking question at Itself)
+    [ Asked (Asking question at Itself) mempty
     , Forwarded question.qid TheUser
     , Answered question.qid (Chose "yes") TheUser
     ]

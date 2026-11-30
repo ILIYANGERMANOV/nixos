@@ -50,6 +50,7 @@ import Data.Maybe (
     mapMaybe,
     maybeToList,
  )
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -166,6 +167,7 @@ import State.Run.Event (
     Event (Asked, Forwarded),
     Requirement (..),
     RunId,
+    RunLabel,
     Said (..),
     Start (..),
     Stop (..),
@@ -1313,8 +1315,8 @@ deliverPrompt start advice
         advice.prompt <> " Then notify."
     | otherwise = advice.prompt
 
-{- | The run's own question: the events to record, oldest first, and the line
-saying where it goes. Its @asked@ line comes first, so its qid is that
+{- | The run's own question, under these labels: the events to record,
+oldest first, and the line saying where it goes. Its @asked@ line comes first, so its qid is that
 line's id. A question the run's row forwards, or one sent to the user at
 once, is forwarded at once, before any answer can come down; one sent to the
 user that the row answers itself is refused.
@@ -1326,8 +1328,9 @@ ownAsk ::
     Route ->
     Kind ->
     OneLine ->
+    Set RunLabel ->
     Either Ask.Refusal (Question, [Event], Text)
-ownAsk state qid how kind text =
+ownAsk state qid how kind text labels =
     sent
         <$> Ask.route
             how
@@ -1336,7 +1339,11 @@ ownAsk state qid how kind text =
             question
   where
     question = Question qid kind text
-    sent delivery = (question, Asked (Asking question (askedAt state) Itself) : forward, line)
+    sent delivery =
+        ( question
+        , Asked (Asking question (askedAt state) Itself) labels : forward
+        , line
+        )
       where
         (forward, line) = case delivery of
             AnswerSelf -> ([], "ANSWER yourself")
