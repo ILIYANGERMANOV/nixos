@@ -43,10 +43,14 @@ updates:
           - "llm-agents"
           - "herdr"
           - "*skills*"
-      # Anything not classified above, so nothing is ever left un-updated. It
-      # matches nothing today; an input landing here is the prompt to decide
-      # whether it belongs in a curated group, not a failure. `lanzaboote` is
-      # in `ignore` above, so it stays out of this and every other group.
+      # Anything not classified above, so nothing is ever left un-updated. An
+      # input landing here is the prompt to decide whether it belongs in a
+      # curated group, not a failure. `lanzaboote` is in `ignore` above, so it
+      # stays out of this and every other group.
+      #
+      # `nixpkgs-unstable` (Expert only) stays here on purpose: in
+      # `nixpkgs-core` a bad unstable rev would hold back the 26.05 bumps,
+      # and the `nixpkgs` pattern there matches that exact name only.
       ungrouped:
         patterns:
           - "*"

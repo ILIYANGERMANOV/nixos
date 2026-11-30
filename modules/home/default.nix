@@ -20,6 +20,7 @@
     ./languages/nix.nix
     ./languages/yaml.nix
     ./languages/d2.nix
+    ./languages/elixir.nix
   ];
 
   home = {
