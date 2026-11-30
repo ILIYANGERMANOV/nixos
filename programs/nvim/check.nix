@@ -504,8 +504,9 @@ in
 # Expert runs under the name lspconfig picks and must claim the umbrella root,
 # not the app a file sits in, or nothing resolves across apps. It is also the
 # one server here driven to a real answer: its cross-app definitions are the
-# reason it replaced ElixirLS.
-// lib.optionalAttrs expertBuilds {
+# reason it replaced ElixirLS. Darwin only: Elixir is only used on the Mac,
+# and Expert fails to find the Elixir/OTP runtime in the Linux sandbox.
+// lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && expertBuilds) {
   elixir =
     let
       # Each wait below, in seconds. A cold start builds Expert's engine and
@@ -527,13 +528,8 @@ in
       # the steps between them.
       timeoutSeconds = wait.index + wait.jump + wait.references + 2 * wait.request + 20;
 
-      # Expert looks for the project's `erl` and `elixir` on PATH, as a dev
-      # shell puts them there. On Linux elixir's bin has no `erl`, so both
-      # come from one BEAM set, which built that elixir with that erlang.
-      # Without a UTF-8 locale the VM falls back to latin1 file names.
       fixtures = ''
-        export LANG=C.UTF-8
-        export PATH="${lib.getBin expert}/bin:${lib.getBin pkgs.beamPackages.elixir}/bin:${lib.getBin pkgs.beamPackages.erlang}/bin:$PATH"
+        export PATH="${lib.getBin expert}/bin:${lib.getBin pkgs.elixir}/bin:$PATH"
         cp -r ${./fixtures/elixir-umbrella} umbrella
         chmod -R u+w umbrella
       '';
@@ -613,17 +609,6 @@ in
         end, 1000)
         expect("expert indexed the umbrella", ready, true)
         if not ready then
-          -- The builder sandbox is gone once this fails, so print why: Expert
-          -- logs under its root, and Neovim keeps the server's stderr. Debug
-          -- lines and the lines each poll above logs would bury the cause.
-          local logs = { umbrella .. "/.expert/expert.log", umbrella .. "/.expert/project.log", vim.lsp.log.get_filename() }
-          for _, log in ipairs(logs) do
-            local lines = vim.fn.filereadable(log) == 1 and vim.fn.readfile(log) or { "(absent)" }
-            lines = vim.tbl_filter(function(line)
-              return line ~= "" and not line:find("[debug]", 1, true) and not line:find("textDocument/definition", 1, true)
-            end, lines)
-            io.stderr:write("==> " .. log .. "\n" .. table.concat(lines, "\n", math.max(1, #lines - 59)) .. "\n")
-          end
           return finish()
         end
 
