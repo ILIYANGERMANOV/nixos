@@ -527,8 +527,13 @@ in
       # the steps between them.
       timeoutSeconds = wait.index + wait.jump + wait.references + 2 * wait.request + 20;
 
+      # Expert looks for the project's `erl` and `elixir` on PATH, as a dev
+      # shell puts them there. On Linux elixir's bin has no `erl`, so both
+      # come from one BEAM set, which built that elixir with that erlang.
+      # Without a UTF-8 locale the VM falls back to latin1 file names.
       fixtures = ''
-        export PATH="${lib.getBin expert}/bin:${lib.getBin pkgs.elixir}/bin:$PATH"
+        export LANG=C.UTF-8
+        export PATH="${lib.getBin expert}/bin:${lib.getBin pkgs.beamPackages.elixir}/bin:${lib.getBin pkgs.beamPackages.erlang}/bin:$PATH"
         cp -r ${./fixtures/elixir-umbrella} umbrella
         chmod -R u+w umbrella
       '';
