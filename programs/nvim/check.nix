@@ -608,6 +608,17 @@ in
         end, 1000)
         expect("expert indexed the umbrella", ready, true)
         if not ready then
+          -- The builder sandbox is gone once this fails, so print why: Expert
+          -- logs under its root, and Neovim keeps the server's stderr. Debug
+          -- lines and the lines each poll above logs would bury the cause.
+          local logs = { umbrella .. "/.expert/expert.log", umbrella .. "/.expert/project.log", vim.lsp.log.get_filename() }
+          for _, log in ipairs(logs) do
+            local lines = vim.fn.filereadable(log) == 1 and vim.fn.readfile(log) or { "(absent)" }
+            lines = vim.tbl_filter(function(line)
+              return line ~= "" and not line:find("[debug]", 1, true) and not line:find("textDocument/definition", 1, true)
+            end, lines)
+            io.stderr:write("==> " .. log .. "\n" .. table.concat(lines, "\n", math.max(1, #lines - 59)) .. "\n")
+          end
           return finish()
         end
 
