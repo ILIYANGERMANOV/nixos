@@ -191,7 +191,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather; prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
 | `state-handback` | before a hand-back | records the worker's hand-back | `handbackPlan` | best effort |
 | `state-bind` | after a shell or a spawn | binds the agent to its run after `state init`, and a spawned worker | `bindOf` | best effort |
-| `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate`, `readOnly` | deny |
+| `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back | `agentsEnded` | best effort |
 
@@ -201,10 +201,7 @@ Seven state hooks, each `state-hook <name>`
 - a subagent's `state init` with no `--parent`;
 - a `state` call aimed at another run than the agent's own or its child's;
 - a lead's edit, write, spawn, `git commit`, `git push`, `gh pr create` or
-  `gh pr merge` before its `state init`;
-- in an architect run, or a chief request routed to the architect or a
-  discussion: an edit or write outside the notes dir, a commit, a push or
-  a PR.
+  `gh pr merge` before its `state init`.
 
 Hooks keep the run's record in step with what the agents do, so the model
 need not remember to record it

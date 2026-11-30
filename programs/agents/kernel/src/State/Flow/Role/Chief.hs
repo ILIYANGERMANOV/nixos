@@ -1,5 +1,5 @@
 {- | The chief flow: a loop of requests. Each request is routed once to a
-whole flow, a block, a read-only discussion or a request no flow fits, runs
+whole flow, a block, a discussion or a request no flow fits, runs
 inline in this run, and ends in 'Result'; or it is handed whole to a child
 run beside this one. Then the run takes the next request or ends, once
 every such child has. A whole flow's branch and scope are its flow's name, so
@@ -124,7 +124,7 @@ type RequestFlows =
      , ForkS (HandleS PickE EngineerS) :>> IntoS
      ]
 
--- | The read-only discussion's branch and scope: "State.Role" runs it as the architect's.
+-- | The discussion's branch and scope: "State.Role" runs it as the architect's.
 discussion :: Name
 discussion = "discussion"
 

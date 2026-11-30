@@ -118,9 +118,8 @@ hooks run for their effect alone: what they print is dropped. The tool
 `stopAgent` is one agent stopping another. The state hooks are `kernel/hooks.nix`, run by the Haskell
 `state-hook`: each finds its run through the agent's binding, at any depth,
 and `route`, their one denying hook, refuses a `state` call aimed at another
-run, a subagent's `state init` with no parent, a lead's write before its
-`state init`, and a code write in a read-only flow (the architect, the chief's
-discussion).
+run, a subagent's `state init` with no parent and a lead's write before its
+`state init`.
 Why: `docs/adr/0016-hooks-drive-the-state-record.md`.
 
 `hooks/guards/` holds the guards, Python programs on the contract that stop an

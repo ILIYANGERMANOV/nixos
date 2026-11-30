@@ -586,7 +586,7 @@ spec = describe "State.Cli.Command" $ do
                 , "_x"
                 , "a b"
                 , "a/b"
-                , "caf\233"
+                , "x\233"
                 , "a=b"
                 ]
                 `shouldBe` map
@@ -598,7 +598,7 @@ spec = describe "State.Cli.Command" $ do
                     , "_x"
                     , "a b"
                     , "a/b"
-                    , "caf\233"
+                    , "x\233"
                     , "a=b"
                     ]
 

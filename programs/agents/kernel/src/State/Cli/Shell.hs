@@ -86,7 +86,7 @@ import State.Artifact (
  )
 import State.Category.Flow (Name)
 import State.Category.Fuel (Fuel (Balanced), PerFuel, SkipWhen)
-import State.Category.Graph (Node (..), OpenGraph (..), placeName)
+import State.Category.Graph (Node (..), OpenGraph (..))
 import State.Category.Step (StateName, stateNameText)
 import State.Cli.Command (
     Block (..),
@@ -487,9 +487,8 @@ hook argv = case parseHook argv of
     usage line = Console.err (line <> "\n") $> ExitFailure 2
 
 {- | A hook's reply to its job: how work begins needs no run, a lead skill
-marking its agent a lead; a route denies a write where the caller's run is
-read-only, a @state@ call at another run than the caller's, and an unbound
-lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
+marking its agent a lead; a route denies a @state@ call at another run than
+the caller's and an unbound lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
 known: the bound one, then the one found. One before either, such as reading
 the caller's binding, names none, as no run is known yet.
 -}
@@ -509,22 +508,19 @@ jobReply steps name input call job = case job of
             pure (Deny why)
     Routes gate ->
         callerBinding call >>= \(slot, bound) -> case (bound, gate) of
-            (Just binding, _) ->
-                readOnlyAt binding.run gate >>= \case
-                    Just why -> pure (Deny why)
-                    Nothing -> case gate of
-                        RunsShell command -> case stateCalls steps call.cwd command of
-                            [] -> pure Quiet
-                            calls ->
-                                standing binding >>= \case
-                                    (_, Standing) ->
-                                        maybe Quiet Deny . route binding
-                                            <$> traverse (\c -> (c,) <$> targetAt c.dir) calls
-                                    -- A removed worktree's run is done: no call strays from it.
-                                    (_, Removed) -> pure Quiet
-                        Edits _ -> pure Quiet
-                        Writes _ -> pure Quiet
-                        Spawns -> pure Quiet
+            (Just binding, _) -> case gate of
+                RunsShell command -> case stateCalls steps call.cwd command of
+                    [] -> pure Quiet
+                    calls ->
+                        standing binding >>= \case
+                            (_, Standing) ->
+                                maybe Quiet Deny . route binding
+                                    <$> traverse (\c -> (c,) <$> targetAt c.dir) calls
+                            -- A removed worktree's run is done: no call strays from it.
+                            (_, Removed) -> pure Quiet
+                Edits _ -> pure Quiet
+                Writes _ -> pure Quiet
+                Spawns -> pure Quiet
             (Nothing, _) -> do
                 began <-
                     maybe
@@ -549,51 +545,6 @@ jobReply steps name input call job = case job of
             replyOf job
                 <$> telling name ((.run) <$> bound) (bindAnswer steps name call bind slot bound)
     Ends end -> replyOf job <$> agentsEnded steps input call end
-
-{- | Why the bound run denies the call where it is: by the flow running
-there. Read under the log's lock, appending nothing; no git is read, as a
-route runs before every edit. The run is replayed, as a scope inside it may
-run another flow, unless its first line starts a flow that writes code in
-every scope: an engineer's or a 10x's route reads one line, however long its
-log. A run that is gone or does not replay denies nothing: its other hooks
-tell what is wrong with it.
--}
-readOnlyAt ::
-    (Clock :> es, Environment :> es, Git :> es, Log :> es) =>
-    RunId -> Gate -> Eff es (Maybe Text)
-readOnlyAt run gate =
-    Log.firstEvent run >>= \first -> case startedFlow =<< first of
-        Just flow | mayDeny flow -> denialAt
-        _ -> pure Nothing
-  where
-    startedFlow =
-        either
-            (const Nothing)
-            (fmap (.flow) . Fold.runStart . (.event))
-    denialAt =
-        onRunLog
-            ( \_ loaded ->
-                ( []
-                , Right
-                    ( Route.readOnly
-                        loaded.state.start.notes
-                        (Role.flowAt loaded.state.start.flow (askedAt loaded.state))
-                        gate
-                    )
-                )
-            )
-            run
-            <&> \case
-                Ran (Right denial) -> denial
-                Ran (Left _) -> Nothing
-                NoRun -> Nothing
-
--- | Whether a run of this flow may deny a write: some state of its graph runs, by its scopes, a flow that writes no code.
-mayDeny :: FlowName -> Bool
-mayDeny flow =
-    any
-        (Route.writesNoCode . Role.flowAt flow . placeName . fst)
-        (Map.keys (graphOf flow).edges)
 
 -- | Marks the caller a lead of the skill it began; a disk error is told, the skill begins regardless.
 markLead :: (Shell es) => Call -> LeadSkill -> Eff es Text

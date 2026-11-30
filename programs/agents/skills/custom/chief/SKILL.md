@@ -1,6 +1,6 @@
 ---
 name: chief
-description: The user's one point of contact. Takes each request in turn and routes it, inline in one run, to /architect, /engineer, /10x-engineer, a single block (research, gather, agree, propose, build, review, describe, ship), a read-only discussion, or a direct fix; then takes the next request. Guesses the route and the Fuel, says both, and asks only when the request is ambiguous. Driven by the `state` kernel, resumable with `resume`.
+description: The user's one point of contact. Takes each request in turn and routes it, inline in one run, to /architect, /engineer, /10x-engineer, a single block (research, gather, agree, propose, build, review, describe, ship), a discussion, or a direct fix; then takes the next request. Guesses the route and the Fuel, says both, and asks only when the request is ambiguous. Driven by the `state` kernel, resumable with `resume`.
 disable-model-invocation: true
 argument-hint: "[request] | resume"
 ---
@@ -81,8 +81,8 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   second line, `RESUME <child> stopped, no hand-back: a fresh <role> from
   its notes <dir>`: on it, spawn a fresh agent of that role, briefed from
   those notes. `state focus rK` prints `rK`'s card.
-- **Discussion.** The repo stays read-only: no repo edits, commits, pushes
-  or PRs; the hooks deny them. Edit and Write work only on files directly in the notes dir.
+- **Discussion.** A talk, not a change: notes go in the notes dir, and a
+  code change the user wants routes to a flow, such as `/engineer`.
   Issue writes only when the user asks: `gh issue create`, or `gh issue
   edit` or `comment` on the issue they name. Explain and show: findings,
   diagrams, pseudo-code, tables; then ask the next question, your

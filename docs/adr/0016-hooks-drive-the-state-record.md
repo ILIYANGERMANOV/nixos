@@ -56,9 +56,7 @@ tool call.
     <its worktree> && state ...`; a child's run is read by that child;
   - a subagent's `state init` with no parent run;
   - a lead's write before its `state init`: an edit, a write, a spawn,
-    `git commit`, `git push`, `gh pr create` and `gh pr merge` (#378);
-  - a code write, commit, push or PR in a read-only flow (the architect,
-    or the chief in its discussion), outside the notes directory.
+    `git commit`, `git push`, `gh pr create` and `gh pr merge` (#378).
 
   Reads, research and `state` pass. A shell command the simple reader
   cannot follow passes: the guard is a nudge, not a sandbox.
@@ -145,3 +143,4 @@ tool call.
 - #378: the guard on a lead's writes before `state init`.
 - #402, #403, #411: bindings reach subagents at any depth.
 - #489, #502, #525: the asked hook goes; questions are plain text.
+- #563: the read-only denial in the architect and the chief's discussion goes.
