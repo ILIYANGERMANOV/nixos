@@ -9,6 +9,7 @@
     ../typos.nix
     ../languages/typescript.nix
     ../languages/haskell.nix
+    ../languages/elixir.nix
     ../languages/kotlin.nix
     ../languages/python.nix
     ../languages/nix.nix
