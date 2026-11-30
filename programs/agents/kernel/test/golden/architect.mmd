@@ -3,15 +3,31 @@ stateDiagram-v2
   state "architect/researchers" as architect__researchers
   state "architect/notes" as architect__notes
   state "architect/research" as architect__research
+  state "review/review_code" as review__review_code
+  state "review/reviewers" as review__reviewers
   [*] --> fuel
   fuel --> architect: set
   architect --> discuss: discuss
+  architect --> doc: doc
+  architect --> brief: engineer
   architect --> architect__researchers: enough
+  architect --> explain: explain
+  architect --> ticket: issue
   architect --> architect__research: research
-  architect --> ticket: ticket
+  architect --> review__review_code: review
   architect__researchers --> architect__notes: done
   architect__researchers --> architect__researchers: handed_back
-  architect__notes --> [*]: done
+  architect__notes --> review__reviewers: done
   architect__research --> architect: spawned
   discuss --> architect: asked
+  explain --> architect: done
+  review__review_code --> architect: spawned
   ticket --> architect: written
+  doc --> architect: written
+  brief --> architect: adjusted
+  brief --> spawn_delegates: confirmed
+  spawn_delegates --> architect: spawned
+  review__reviewers --> delegates: done
+  review__reviewers --> review__reviewers: handed_back
+  delegates --> [*]: done
+  delegates --> delegates: handed_back

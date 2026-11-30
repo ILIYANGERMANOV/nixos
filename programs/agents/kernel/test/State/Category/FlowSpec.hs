@@ -183,7 +183,9 @@ spec = describe "State.Category.Flow" $ do
                 (flowOut (SomeFlow (Handle AskHandler (Handle AwaitHandler (unhandled tenX)))))
             rejectedShown
                 fragment
-                (flowOut (SomeFlow (Handle AskHandler (unhandled architect))))
+                ( flowOut
+                    (SomeFlow (Handle AskHandler (Handle AwaitHandler (unhandled architect))))
+                )
             rejectedShown
                 fragment
                 (flowOut (SomeFlow (Handle AskHandler (Handle AwaitHandler (unhandled chief)))))
@@ -194,14 +196,17 @@ spec = describe "State.Category.Flow" $ do
                 let fragment = "A whole flow leaves effects unhandled: '[State.Category.Effect.AskE]"
                 rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler engineer)))
                 rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler tenX)))
-                rejectedShown fragment (flowOut (SomeFlow architect))
+                rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler architect)))
                 rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler chief)))
 
-        it "each flow that ships a PR, its wait handler removed: its waits bubble out" $ do
-            let fragment = "A whole flow leaves effects unhandled: '[State.Category.Effect.AwaitE]"
-            rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler engineer)))
-            rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler tenX)))
-            rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler chief)))
+        it
+            "each flow that ships or forks a PR, its wait handler removed: its waits bubble out"
+            $ do
+                let fragment = "A whole flow leaves effects unhandled: '[State.Category.Effect.AwaitE]"
+                rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler engineer)))
+                rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler tenX)))
+                rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler architect)))
+                rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler chief)))
 
     describe "ill_typed_outcomes_do_not_compile" $ do
         it "an exit of a step with none" $

@@ -1,6 +1,6 @@
 ---
 name: chief
-description: The user's one point of contact. Takes each request in turn and routes it, inline in one run, to /architect, /engineer, /10x-engineer, a single block (research, gather, agree, propose, build, review, describe, ship), a read-only discussion, or a direct fix; then takes the next request. Guesses the route and the Fuel, says both, and asks only when the request is ambiguous. Driven by the `state` kernel, resumable with `resume`.
+description: The user's one point of contact. Takes each request in turn and routes it, inline in one run, to /architect, /engineer, /10x-engineer, a single block (research, gather, agree, propose, build, review, describe, ship), a discussion, or a direct fix; then takes the next request. Guesses the route and the Fuel, says both, and asks only when the request is ambiguous. Driven by the `state` kernel, resumable with `resume`.
 disable-model-invocation: true
 argument-hint: "[request] | resume"
 ---
@@ -81,8 +81,8 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   second line, `RESUME <child> stopped, no hand-back: a fresh <role> from
   its notes <dir>`: on it, spawn a fresh agent of that role, briefed from
   those notes. `state focus rK` prints `rK`'s card.
-- **Discussion.** The repo stays read-only: no repo edits, commits, pushes
-  or PRs; the hooks deny them. Edit and Write work only on files directly in the notes dir.
+- **Discussion.** A talk, not a change: notes go in the notes dir, and a
+  code change the user wants routes to a flow, such as `/engineer`.
   Issue writes only when the user asks: `gh issue create`, or `gh issue
   edit` or `comment` on the issue they name. Explain and show: findings,
   diagrams, pseudo-code, tables; then ask the next question, your
@@ -150,12 +150,19 @@ is no arrow: it leaves a request at its state and turns to another.
 | fuel | you | set: route |
 | route | you | 10x: 10x/fuel; architect: architect/fuel; blocks: block; delegate: spawn_delegates; discussion: discussion/discussing; engineer: engineer/fuel; other: direct |
 | architect/fuel | you | set: architect/architect |
-| architect/architect | you | discuss: architect/discuss; enough: architect/architect/researchers; research: architect/architect/research; ticket: architect/ticket |
+| architect/architect | you | discuss: architect/discuss; doc: architect/doc; engineer: architect/brief; enough: architect/architect/researchers; explain: architect/explain; issue: architect/ticket; research: architect/architect/research; review: architect/review/review_code |
 | architect/architect/researchers | await | done: architect/architect/notes; handed_back: architect/architect/researchers |
-| architect/architect/notes | you | done: next |
+| architect/architect/notes | you | done: architect/review/reviewers |
 | architect/architect/research | researcher | spawned: architect/architect |
 | architect/discuss | you | asked: architect/architect |
+| architect/explain | you | done: architect/architect |
+| architect/review/review_code | review-lead | spawned: architect/architect |
 | architect/ticket | you | written: architect/architect |
+| architect/doc | you | written: architect/architect |
+| architect/brief | you | adjusted: architect/architect; confirmed: architect/spawn_delegates |
+| architect/spawn_delegates | fan-out | spawned: architect/architect |
+| architect/review/reviewers | await | done: architect/delegates; handed_back: architect/review/reviewers |
+| architect/delegates | await | done: next; handed_back: architect/delegates |
 | engineer/fuel | you | set: engineer/gather |
 | engineer/gather | you | enough: engineer/gather/researchers; interview: engineer/interview; research: engineer/gather/research |
 | engineer/gather/researchers | await | done: engineer/gather/notes; handed_back: engineer/gather/researchers |

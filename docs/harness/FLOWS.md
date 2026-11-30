@@ -138,14 +138,21 @@ Each child is a full engineer run of its own, with its own log, linked to the
 
 ## Architect
 
-From an idea to a design, changing no code. Each round the agent picks one:
+A talk with the user about a design, on the levels Idea > Principles >
+Design > Architecture > Code. Each round the agent picks one:
 
-- spawn a researcher on a fact gap;
+- explain, at the level the question needs, noting each finding with its
+  level as a label;
 - ask the user design questions;
-- write or edit the ticket.
+- spawn a researcher on a fact gap, or a review-lead on code, in the
+  background;
+- write or edit an issue, or a markdown doc in the repo or its notes;
+- brief one child engineer, which starts once the user confirms the brief.
 
-`enough` waits for every researcher, merges their notes and ends the run.
-Source: [`Architect.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Flow/Role/Architect.hs#L17).
+`enough` waits for every researcher and merges their notes, then waits for
+every review-lead and the child engineer. The end names the notes, the
+issue and the child's PR.
+Source: [`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 ```mermaid
 
@@ -154,18 +161,34 @@ stateDiagram-v2
   state "architect/researchers" as architect__researchers
   state "architect/notes" as architect__notes
   state "architect/research" as architect__research
+  state "review/review_code" as review__review_code
+  state "review/reviewers" as review__reviewers
   [*] --> fuel
   fuel --> architect: set
   architect --> discuss: discuss
+  architect --> doc: doc
+  architect --> brief: engineer
   architect --> architect__researchers: enough
+  architect --> explain: explain
+  architect --> ticket: issue
   architect --> architect__research: research
-  architect --> ticket: ticket
+  architect --> review__review_code: review
   architect__researchers --> architect__notes: done
   architect__researchers --> architect__researchers: handed_back
-  architect__notes --> [*]: done
+  architect__notes --> review__reviewers: done
   architect__research --> architect: spawned
   discuss --> architect: asked
+  explain --> architect: done
+  review__review_code --> architect: spawned
   ticket --> architect: written
+  doc --> architect: written
+  brief --> architect: adjusted
+  brief --> spawn_delegates: confirmed
+  spawn_delegates --> architect: spawned
+  review__reviewers --> delegates: done
+  review__reviewers --> review__reviewers: handed_back
+  delegates --> [*]: done
+  delegates --> delegates: handed_back
 
 ```
 
@@ -202,7 +225,7 @@ hand; the full render is [at the end](#chief).
 |---|---|---|
 | `engineer`, `10x`, `architect` | the whole flow, inline in the chief's run | above |
 | `blocks` | one part of the engineer flow, alone | [Blocks](#blocks) |
-| `discussion` | a read-only talk with researchers, no code | the architect's loop, without the ticket |
+| `discussion` | a talk with researchers | the shared `discuss` block the architect's talk also uses, with no other action |
 | `other` | a request no flow fits: the chief does it itself (`direct`) | - |
 | `delegate` | an engineer or a 10x as a background child run | the chief takes the next request at once and waits for it at the end |
 
@@ -308,7 +331,14 @@ stateDiagram-v2
   state "architect/architect/notes" as architect__architect__notes
   state "architect/architect/research" as architect__architect__research
   state "architect/discuss" as architect__discuss
+  state "architect/explain" as architect__explain
+  state "architect/review/review_code" as architect__review__review_code
   state "architect/ticket" as architect__ticket
+  state "architect/doc" as architect__doc
+  state "architect/brief" as architect__brief
+  state "architect/spawn_delegates" as architect__spawn_delegates
+  state "architect/review/reviewers" as architect__review__reviewers
+  state "architect/delegates" as architect__delegates
   state "engineer/fuel" as engineer__fuel
   state "engineer/gather" as engineer__gather
   state "engineer/gather/researchers" as engineer__gather__researchers
@@ -419,15 +449,29 @@ stateDiagram-v2
   route --> direct: other
   architect__fuel --> architect__architect: set
   architect__architect --> architect__discuss: discuss
+  architect__architect --> architect__doc: doc
+  architect__architect --> architect__brief: engineer
   architect__architect --> architect__architect__researchers: enough
+  architect__architect --> architect__explain: explain
+  architect__architect --> architect__ticket: issue
   architect__architect --> architect__architect__research: research
-  architect__architect --> architect__ticket: ticket
+  architect__architect --> architect__review__review_code: review
   architect__architect__researchers --> architect__architect__notes: done
   architect__architect__researchers --> architect__architect__researchers: handed_back
-  architect__architect__notes --> next: done
+  architect__architect__notes --> architect__review__reviewers: done
   architect__architect__research --> architect__architect: spawned
   architect__discuss --> architect__architect: asked
+  architect__explain --> architect__architect: done
+  architect__review__review_code --> architect__architect: spawned
   architect__ticket --> architect__architect: written
+  architect__doc --> architect__architect: written
+  architect__brief --> architect__architect: adjusted
+  architect__brief --> architect__spawn_delegates: confirmed
+  architect__spawn_delegates --> architect__architect: spawned
+  architect__review__reviewers --> architect__delegates: done
+  architect__review__reviewers --> architect__review__reviewers: handed_back
+  architect__delegates --> next: done
+  architect__delegates --> architect__delegates: handed_back
   engineer__fuel --> engineer__gather: set
   engineer__gather --> engineer__gather__researchers: enough
   engineer__gather --> engineer__interview: interview

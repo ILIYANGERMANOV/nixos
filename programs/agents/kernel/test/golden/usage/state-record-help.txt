@@ -52,6 +52,12 @@ Available commands:
   ready.done               <url>
   ready.skipped            <url>
   ticket.written           <url>
+  explain.done             no arguments
+  doc.written              <path>
+  brief.confirmed          no arguments
+  brief.adjusted           no arguments
+  review_code.spawned      no arguments
+  review_code.handed_back  no arguments
   open_plan.done           <url>
   open_branch.done         <branch|sha>
   open_pr.done             <url>
@@ -80,7 +86,11 @@ Available commands:
   architect.enough         no arguments
   architect.research       no arguments
   architect.discuss        no arguments
-  architect.ticket         no arguments
+  architect.explain        no arguments
+  architect.review         no arguments
+  architect.issue          no arguments
+  architect.doc            no arguments
+  architect.engineer       no arguments
   route.architect          no arguments
   route.engineer           no arguments
   route.10x                no arguments

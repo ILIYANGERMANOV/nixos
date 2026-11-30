@@ -600,52 +600,22 @@ spec = describe "state-hook over the doubles" $ do
 
         describe "route" $ do
             it
-                "denies a session bound to an architect run its edit, commit, push and PR, letting a spawn, gh issue and a heredoc through"
-                $ \world -> do
-                    run <- startedIn world ["--flow", "architect"]
-                    putFile
-                        world
-                        (bindings <> "/main")
-                        ("run " <> run <> " " <> Text.pack notes <> " /work\n")
-
-                    let denied = editCall : map stateCall writing
-                        allowed = spawned "researcher" : map stateCall issuing
-                    said <- traverse (fmap denies . hook world "route") (denied <> allowed)
-
-                    said `shouldBe` map (const True) denied <> map (const False) allowed
-
-            it "lets a session bound to an engineer run edit, commit and push" $ \world -> do
-                run <- startedRun world
-                putFile
-                    world
-                    (bindings <> "/main")
-                    ("run " <> run <> " " <> Text.pack notes <> " /work\n")
-
-                said <- traverse (hook world "route") (editCall : map stateCall writing)
-
-                map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
-
-            it
-                "denies a session bound to a chief run in its discussion or architect branch its edit, commit, push and PR, letting a spawn and a heredoc through"
+                "lets a session bound to an engineer or an architect run edit, commit and push"
                 $ \_ ->
-                    for_ ["route.discussion", "route.architect"] $ \branch -> do
+                    for_ [[], ["--flow", "architect"]] $ \flow -> do
                         world <- newWorld
-                        run <- startedIn world ["--flow", "chief"]
-                        _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
-                        _ <- succeeded =<< state world ["record", branch]
+                        run <- startedIn world flow
                         putFile
                             world
                             (bindings <> "/main")
                             ("run " <> run <> " " <> Text.pack notes <> " /work\n")
 
-                        let denied = editCall : map stateCall writing
-                            allowed = spawned "researcher" : map stateCall issuing
-                        said <- traverse (fmap denies . hook world "route") (denied <> allowed)
+                        said <- traverse (hook world "route") (editCall : map stateCall writing)
 
-                        said `shouldBe` map (const True) denied <> map (const False) allowed
+                        map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
 
             it
-                "lets a session bound to a chief run edit, commit and push at its Fuel, its hub and in its engineer, 10x, blocks or other branch"
+                "lets a session bound to a chief run edit, commit and push at its Fuel, its hub and in every branch, its discussion and architect too"
                 $ \_ ->
                     for_
                         [ []
@@ -654,6 +624,8 @@ spec = describe "state-hook over the doubles" $ do
                         , [["fuel.set", "balanced"], ["route.10x"]]
                         , [["fuel.set", "balanced"], ["route.blocks"]]
                         , [["fuel.set", "balanced"], ["route.other"]]
+                        , [["fuel.set", "balanced"], ["route.discussion"]]
+                        , [["fuel.set", "balanced"], ["route.architect"]]
                         ]
                         $ \picks -> do
                             world <- newWorld
@@ -902,20 +874,9 @@ spec = describe "state-hook over the doubles" $ do
                 after <- logRows world
                 after `shouldBe` before'
 
--- | Calls the architect's run denies: a commit, a push, a PR opened.
+-- | Calls that change code: a commit, a push, a PR opened.
 writing :: [Text]
 writing = ["git commit -m x", "git push -u origin HEAD", "gh pr create --draft"]
-
--- | Calls the architect's run lets through: its ticket, by @gh issue@ and a heredoc.
-issuing :: [Text]
-issuing =
-    [ "gh issue create --repo o/r --title t --body x"
-    , "gh issue edit 1 --repo o/r --body-file - <<'EOF'\n# Design\nEOF"
-    ]
-
--- | Whether the route hook denied the call, naming the architect flow.
-denies :: Ran -> Bool
-denies said = any ("the architect flow changes no code" `Text.isInfixOf`) said.out
 
 -- | The @context@ of the reply printed, if any.
 contextOf :: Ran -> Maybe Text

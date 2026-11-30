@@ -50,6 +50,7 @@ import Data.Maybe (
     mapMaybe,
     maybeToList,
  )
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -166,6 +167,7 @@ import State.Run.Event (
     Event (Asked, Forwarded),
     Requirement (..),
     RunId,
+    RunLabel,
     Said (..),
     Start (..),
     Stop (..),
@@ -355,8 +357,10 @@ data Action
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
 data End
-    = -- | An architect's notes file, then its ticket's url if it wrote one.
-      ArchitectEnd FilePath (Maybe Url)
+    = {- | An architect's notes file, its ticket's url if it wrote one, then
+      the PR each child engineer finished with.
+      -}
+      ArchitectEnd FilePath (Maybe Url) [Url]
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
     deriving stock (Eq, Show)
@@ -1008,12 +1012,16 @@ recordTask task =
         <> taskStateArgs (InReview (Url "<url>"))
 
 {- | What a run names at its end. An architect's is its notes file, the
-fixed name its skill writes, then its ticket's url if it wrote one: by the
-run's flow, not its output. Any other run names its flow's output url.
+fixed name its skill writes, its ticket's url if it wrote one, then its
+child engineers' PRs: by the run's flow, not its output. Any other run names its flow's output url.
 -}
 endOf :: Facts -> RunState -> End
 endOf facts state = case state.start.flow of
-    ArchitectFlow -> ArchitectEnd (state.start.notes </> "notes.md") state.ticket
+    ArchitectFlow ->
+        ArchitectEnd
+            (state.start.notes </> "notes.md")
+            state.ticket
+            (foldMap Fan.finishedPrs state.fans)
     EngineerFlow -> output
     TenXFlow -> output
     ChiefFlow -> output
@@ -1025,7 +1033,8 @@ endOf facts state = case state.start.flow of
 -- | The words an 'End' names, in order.
 endRefs :: End -> [Text]
 endRefs = \case
-    ArchitectEnd notes ticket -> Text.pack notes : maybeToList (urlText <$> ticket)
+    ArchitectEnd notes ticket prs ->
+        Text.pack notes : map urlText (maybeToList ticket <> prs)
     OutputEnd url -> maybeToList (urlText <$> url)
 
 {- | The url of what the run's flow ends in, when the run keeps one: a PR's,
@@ -1313,8 +1322,8 @@ deliverPrompt start advice
         advice.prompt <> " Then notify."
     | otherwise = advice.prompt
 
-{- | The run's own question: the events to record, oldest first, and the line
-saying where it goes. Its @asked@ line comes first, so its qid is that
+{- | The run's own question, under these labels: the events to record,
+oldest first, and the line saying where it goes. Its @asked@ line comes first, so its qid is that
 line's id. A question the run's row forwards, or one sent to the user at
 once, is forwarded at once, before any answer can come down; one sent to the
 user that the row answers itself is refused.
@@ -1326,8 +1335,9 @@ ownAsk ::
     Route ->
     Kind ->
     OneLine ->
+    Set RunLabel ->
     Either Ask.Refusal (Question, [Event], Text)
-ownAsk state qid how kind text =
+ownAsk state qid how kind text labels =
     sent
         <$> Ask.route
             how
@@ -1336,7 +1346,11 @@ ownAsk state qid how kind text =
             question
   where
     question = Question qid kind text
-    sent delivery = (question, Asked (Asking question (askedAt state) Itself) : forward, line)
+    sent delivery =
+        ( question
+        , Asked (Asking question (askedAt state) Itself) labels : forward
+        , line
+        )
       where
         (forward, line) = case delivery of
             AnswerSelf -> ([], "ANSWER yourself")

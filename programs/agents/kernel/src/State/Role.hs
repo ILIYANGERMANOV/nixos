@@ -129,7 +129,7 @@ role flowName = case flowName of
     ArchitectFlow ->
         RoleDef
             (AgentRole (flowText flowName))
-            (SomeFlow (Handle AskHandler architect))
+            (SomeFlow (Handle AskHandler (Handle AwaitHandler architect)))
             Lead
     ChiefFlow ->
         RoleDef
@@ -146,7 +146,7 @@ leads agent = find (\flowName -> (role flowName).name == agent) [minBound .. max
 
 {- | The flow a scope runs inline: a scope named after a flow's wire name,
 @Scope "10x" tenX@, runs that flow. The chief's @discussion@ runs as the
-architect's, read-only and at its rung. Other scopes (@security@) run no flow
+architect's, at its rung. Other scopes (@security@) run no flow
 of their own.
 -}
 scopeFlow :: Name -> Maybe FlowName

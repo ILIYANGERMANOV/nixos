@@ -68,32 +68,72 @@ let
     };
   };
 
-  # The architect's steps: the design discussion's questions and the ticket
-  # it writes or edits at any point, each run by the lead, who changes no
-  # code.
-  architectSteps = {
-    discuss = {
-      runner = "inline";
-      task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
-      tools = [
-        "read"
-        "web"
-      ];
-      skills = [ "architect" ];
-      prose = leadProse;
-      ops = [ "ask" ];
-      flows = [ "architect" ];
+  # The architect's talk actions, each back to its discussion's pick: run by
+  # the lead, but for the review-lead it spawns. The skill holds the prose.
+  architectSteps =
+    let
+      architectStep =
+        step:
+        {
+          runner = "inline";
+          skills = [ "architect" ];
+          prose = leadProse;
+          ops = [ ];
+          flows = [ "architect" ];
+        }
+        // step;
+    in
+    {
+      discuss = architectStep {
+        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
+        tools = [
+          "read"
+          "web"
+        ];
+        ops = [ "ask" ];
+      };
+      explain = architectStep {
+        task = "Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.";
+        tools = [
+          "read"
+          "shell"
+          "web"
+        ];
+      };
+      ticket = architectStep {
+        task = "Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.";
+        tools = [ "shell" ];
+      };
+      doc = architectStep {
+        task = "Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+        ];
+      };
+      brief = architectStep {
+        task = "Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.";
+        tools = [
+          "read"
+          "edit"
+        ];
+        ops = [ "ask" ];
+      };
+      review_code = {
+        runner = "review-lead";
+        lead = "Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
+        task = "Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.";
+        tools = [
+          "read"
+          "shell"
+        ];
+        skills = [ "pragmatic-review" ];
+        prose = engProse;
+        ops = [ "spawn:reviewer" ];
+        flows = [ "architect" ];
+      };
     };
-    ticket = {
-      runner = "inline";
-      task = "Ticket: write the design so far into the ticket, or edit it, at any point and as often as the design changes: the skill's `references/issue.md` sections from a quoted heredoc (`<<'EOF'`), into the ticket the request named (`gh issue edit <number> --repo <owner>/<repo> --body-file -`), else a new one (`gh issue create --repo <owner>/<repo>`), or a Linear issue when the request names Linear; `gh issue comment` adds to it. Then record `ticket.written <url>`, back to the discussion's pick. The ticket is optional: `enough` ends the run with or without one.";
-      tools = [ "shell" ];
-      skills = [ "architect" ];
-      prose = leadProse;
-      ops = [ ];
-      flows = [ "architect" ];
-    };
-  };
 
   # The chief's steps around a request: the inputs a block opens, a request
   # no flow fits, and the next request. The lead runs each.

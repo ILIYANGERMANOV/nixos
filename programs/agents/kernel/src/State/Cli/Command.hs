@@ -52,6 +52,7 @@ import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isJust)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -160,6 +161,7 @@ import State.Run.Event (
     Note (..),
     RefusalCode (..),
     RunId,
+    RunLabel,
     SpanId (..),
     StateName (..),
     Stop (..),
@@ -169,6 +171,7 @@ import State.Run.Event (
     TaskState (Kept),
     Verbatim,
     parseRunId,
+    parseRunLabel,
     parseTaskNo,
     parseVerbatim,
     roleText,
@@ -228,9 +231,10 @@ data Command
     | -- | The artifact a run logged at this seq: its bytes, its URL, or why neither.
       ShowArtifact EventRef
     | {- | A file or URL the worktree's run registers, derived from its
-      artifact of this seq, and made by the agent of this span, if any.
+      artifact of this seq, and made by the agent of this span, if any, under
+      these labels.
       -}
-      Register (Location FilePath) (Maybe Natural) (Maybe SpanId)
+      Register (Location FilePath) (Maybe Natural) (Maybe SpanId) (Set RunLabel)
     | {- | The packet a fresh agent resumes from: of the run named, else the
       session's or the worktree's, as it was after this line, if one is given.
       -}
@@ -261,10 +265,10 @@ data RunCommand
     | Override StateName Text
     | -- | The line of this seq is void, and why.
       Void Natural Text
-    | -- | The run's own question, sent as its row says or to the user at once.
-      AskOwn Kind Route OneLine
-    | -- | A question a worker or a child run put to the run.
-      AskFrom Kind Asker OneLine
+    | -- | The run's own question, sent as its row says or to the user at once, under these labels.
+      AskOwn Kind Route OneLine (Set RunLabel)
+    | -- | A question a worker or a child run put to the run, under these labels.
+      AskFrom Kind Asker OneLine (Set RunLabel)
     | -- | A question's id as typed, checked against the run's open ones ('openQid').
       RuleOn Text Raise Proposal
     | Forward Text Raise
@@ -276,8 +280,8 @@ data RunCommand
       Park Text OneLine
     | StopRun Stop
     | Pending
-    | -- | A note under its topic, then its text.
-      NoteOn Text Text
+    | -- | A note under its topic, then its text and labels.
+      NoteOn Text Text (Set RunLabel)
     | -- | An epic of the run opened, made ready for review or merged.
       MoveEpic EpicName EpicMove
 
@@ -572,6 +576,7 @@ commandInfo steps scope =
                             "user"
                             "the run's own question, sent up at once: asked of the user, or handed back by a child"
                         )
+                    <*> labelsOption
                     <*> sentence "<question>"
             , sub "rule" "Rule on a question: the answer, why and its cost" $
                 ( \qid strays answer why cost basis raise ->
@@ -660,8 +665,9 @@ commandInfo steps scope =
                     )
                 )
             , freeText "note" "Note context for a fresh agent, under a topic" $
-                (\topic text -> Right (OnRun (NoteOn topic text)))
+                (\topic labels text -> OnRun . NoteOn topic text <$> labels)
                     <$> textOption "topic" "<t>" "what the note is about"
+                    <*> labelsOption
                     <*> sentence "<text>"
             , sub
                 "epic"
@@ -774,11 +780,12 @@ commandInfo steps scope =
                 "an artifact is named <run:seq>, as state artifact printed it"
                 (parseEventRef raw)
     artifactRegister =
-        ( \raw kind from by ->
+        ( \raw kind from by labels ->
             Register
                 <$> locationOf raw kind
                 <*> traverse seqOf from
                 <*> traverse (fmap SpanId . seqOf) by
+                <*> labels
         )
             <$> textArgument "<path|url>"
             <*> textOption
@@ -799,6 +806,7 @@ commandInfo steps scope =
                     "<seq>"
                     "the seq of the span_started of the agent that made it"
                 )
+            <*> labelsOption
     epicOpen =
         sub "open" "Open an epic: the branch its tasks build on" $
             ( \name repo branch ->
@@ -886,7 +894,7 @@ commandInfo steps scope =
     above = \case
         "user" -> Right TheUser
         raw -> ParentRun <$> runId raw
-    askOf kind from to question = case (from, to) of
+    askOf kind from to labels question = case (from, to) of
         (Nothing, Nothing) -> own ByRow
         (Nothing, Just "user") -> own ToUser
         (Nothing, Just other) -> Left (usage ("--to " <> other) "a question is only sent to the user")
@@ -898,9 +906,16 @@ commandInfo steps scope =
                 )
         (Just raw, Nothing) ->
             OnRun
-                <$> (AskFrom <$> kindOf kind <*> asker (agentRoles steps) raw <*> oneLine question)
+                <$> ( AskFrom
+                        <$> kindOf kind
+                        <*> asker (agentRoles steps) raw
+                        <*> oneLine question
+                        <*> labels
+                    )
       where
-        own route = OnRun <$> (AskOwn <$> kindOf kind <*> pure route <*> oneLine question)
+        own route =
+            OnRun
+                <$> (AskOwn <$> kindOf kind <*> pure route <*> oneLine question <*> labels)
     answerOf qid mode words' by = case (mode, by) of
         (AsChosen, _) -> OnRun . Answer qid (Chose words') <$> traverse above by
         (AsOther, _) -> OnRun . Answer qid (Other words') <$> traverse above by
@@ -1071,6 +1086,23 @@ textOption name value about =
             <> Optparse.metavar (Text.unpack value)
             <> Optparse.help about
         )
+
+-- | Each @--label@ given, none to many: a repeat is one label.
+labelsOption :: Optparse.Parser (Either Failure (Set RunLabel))
+labelsOption =
+    fmap Set.fromList . traverse labelOf
+        <$> many
+            ( textOption
+                "label"
+                "<l>"
+                "a label to select it by later, as state sql reads the labels table; repeatable"
+            )
+  where
+    labelOf raw =
+        parsedOr
+            ("--label " <> raw)
+            "a label is 1 to 63 ASCII letters, digits, -, _ or ., a letter or digit at each end"
+            (parseRunLabel raw)
 
 textArgument :: Text -> Optparse.Parser Text
 textArgument value = Optparse.strArgument (Optparse.metavar (Text.unpack value))

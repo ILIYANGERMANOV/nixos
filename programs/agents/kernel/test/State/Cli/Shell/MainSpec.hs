@@ -2161,7 +2161,7 @@ ownAsked :: [Envelope] -> [(Text, Text)]
 ownAsked envelopes =
     [ (Ask.qidText qid, numberedText envelope.run envelope.seq)
     | envelope <- envelopes
-    , Asked asking <- [envelope.event]
+    , Asked asking _ <- [envelope.event]
     , let qid@(Ask.QId asker _) = asking.question.qid
     , asker == envelope.run
     ]

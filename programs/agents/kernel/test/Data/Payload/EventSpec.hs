@@ -143,6 +143,7 @@ import State.Run.Event (
     Url (..),
     Usage (..),
     Waiting (..),
+    labelsOf,
     stepTook,
     tookIn,
  )
@@ -162,9 +163,11 @@ import State.Run.EventGen (
     oneLine,
     replacing,
     runId,
+    runLabels,
     stopgapKey,
     tasksOf,
     titled,
+    unlabelled,
     uri,
     verbatim,
  )
@@ -262,6 +265,19 @@ spec = describe "Data.Payload.Event" $ do
                             (payloadValue (eventRow e).payload)
                         )
                 decodeRow shipped (eventRow e) {Row.payload = jsonText payload} === Known e
+
+        it
+            "reads_no_labels_key_as_none: a payload with its labels left out reads as the event with none"
+            . hedgehog
+            $ do
+                e <- forAll genEnvelope
+                cover 1 "labelled" (not (Set.null (labelsOf e.event)))
+                let row = eventRow e
+                    keyless = case payloadValue row.payload of
+                        Object o -> Object (KeyMap.delete "labels" o)
+                        other -> other
+                decodeRow shipped row {Row.payload = jsonText keyless}
+                    === Known e {event = unlabelled e.event}
 
     it "decode_is_total: any row decodes, its type and data kept when not known"
         . hedgehog
@@ -793,18 +809,24 @@ eventGoldens =
     , Refused (Note (RefusalCode "no_edge") "no such step" "run state next") :| []
     , Asked
         (Asking (Question qid Design (oneLine "v1 or v2?")) (StateName "plan") Itself)
+        mempty
         :| [ Asked
                 ( Asking
                     (Question qid Fact (oneLine "which port?"))
                     (StateName "plan")
                     (Subagent researcher)
                 )
+                mempty
            , Asked
                 ( Asking
                     (Question qid Stuck (oneLine "what now?"))
                     (StateName "plan")
                     (ChildRun child)
                 )
+                mempty
+           , Asked
+                (Asking (Question qid Design (oneLine "v1 or v2?")) (StateName "plan") Itself)
+                (runLabels ["code", "Design"])
            ]
     , RetaggedSecurity qid :| []
     , ruled Nothing
@@ -870,12 +892,20 @@ eventGoldens =
         )
         (Just 4)
         (Just (SpanId 9))
+        mempty
         :| [ ArtifactLogged
                 (Registry.Url Pr (uri "https://github.com/o/r/pull/7"))
                 Nothing
                 Nothing
+                mempty
+           , ArtifactLogged
+                (Registry.Url Pr (uri "https://github.com/o/r/pull/7"))
+                Nothing
+                Nothing
+                (runLabels ["design", "v2.1_draft-B"])
            ]
-    , Noted "decisions" "the cap stays at 1 MiB" :| []
+    , Noted "decisions" "the cap stays at 1 MiB" mempty
+        :| [Noted "decisions" "the cap stays at 1 MiB" (runLabels ["design"])]
     , HandedOver
         (Handover Context "slice A built" ("build slice B" :| ["open the PR"]))
         :| []

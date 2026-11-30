@@ -7,8 +7,7 @@ import Hedgehog.Range qualified as Range
 import State.Cli.Route
 import State.Protocol.Binding (Binding (..))
 import State.Protocol.Hook (Gate (..), LeadSkill (..))
-import State.Role (FlowName (..), flowAt)
-import State.Run.Event (AgentRole (..), StateName (..))
+import State.Run.Event (AgentRole (..))
 import State.Run.EventGen (runId)
 import State.Run.RunGen (loadSteps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
@@ -195,7 +194,6 @@ spec = describe "routing a shell command's state calls" $ do
                 `shouldSatisfy` maybe False ("fix: cd '/home/me/my repo' && state next\n" `Text.isSuffixOf`)
 
     gateSpec
-    readOnlySpec
 
 gateSpec :: Spec
 gateSpec = describe "the gate of an agent bound to no run" $ do
@@ -321,67 +319,6 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         , "state init --notes /tmp/n --task t"
         , "echo git commit"
         ]
-
-readOnlySpec :: Spec
-readOnlySpec = describe "the architect's read-only run" $ do
-    let notes = "/tmp/notes"
-        codeWrites =
-            [ Edits (Just "/wt/src/a.hs")
-            , Writes (Just "/wt/README.md")
-            , Writes (Just (notes <> "/../x"))
-            , Edits (Just (notes <> "/./../notes2/n.md"))
-            , Writes Nothing
-            , Edits (Just (notes <> "/worktrees/T1/src/a.hs"))
-            , Writes (Just (notes <> "/sub/n.md"))
-            ]
-                <> map
-                    RunsShell
-                    [ "git commit -m x"
-                    , "git -C /wt push -u origin HEAD"
-                    , "gh pr create --draft"
-                    , "gh pr merge 7 --squash"
-                    ]
-        ticketWrites =
-            map
-                RunsShell
-                [ "gh issue create --repo o/r --title t --body b"
-                , "gh issue edit 1 --repo o/r --body-file - <<'EOF'\nbody\nEOF"
-                , "gh issue comment 1 --repo o/r --body b"
-                ]
-        notesWrites =
-            [ Writes (Just (notes <> "/notes.md"))
-            , Edits (Just (notes <> "/notes.md"))
-            , Writes (Just (notes <> "/./r/../notes.md"))
-            ]
-        readCalls = [Spawns] <> map RunsShell ["gh issue view 1", "git status", "state next"]
-        -- Each run where the architect's flow runs: its own states, and the chief's discussion and architect request.
-        architectAt =
-            [ (ArchitectFlow, "architect")
-            , (ArchitectFlow, "architect/ticket")
-            , (ChiefFlow, "discussion/discussing")
-            , (ChiefFlow, "architect/architect")
-            ]
-        deniedAt (flow, at) = readOnly notes (flowAt flow (StateName at))
-    it
-        "denies an edit or write outside the notes dir or below it, a commit, a push and a PR opened or merged at every state, naming the ticket as the write"
-        $ [deniedAt place call | place <- architectAt, call <- codeWrites]
-            `shouldSatisfy` all (maybe False ("write or edit the ticket at any point" `Text.isInfixOf`))
-
-    it
-        "lets the ticket be written, edited or commented on, a researcher spawn and reads go on, at every state"
-        $ [deniedAt place call | place <- architectAt, call <- ticketWrites <> readCalls]
-            `shouldSatisfy` all (== Nothing)
-
-    it
-        "lets Edit and Write change the files directly in the notes dir, at every state"
-        $ [deniedAt place call | place <- architectAt, call <- notesWrites]
-            `shouldSatisfy` all (== Nothing)
-
-    it "never_denies_the_engineer_or_the_10x" . hedgehog $ do
-        flow <- forAll (Gen.element [EngineerFlow, TenXFlow])
-        call <-
-            forAll (Gen.element (codeWrites <> notesWrites <> ticketWrites <> readCalls))
-        readOnly notes flow call === Nothing
 
 -- | An absolute directory of plain path words, which a shell reads as written.
 genDir :: Gen FilePath

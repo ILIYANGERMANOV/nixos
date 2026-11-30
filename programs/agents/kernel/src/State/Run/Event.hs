@@ -95,13 +95,17 @@ module State.Run.Event (
     Verbatim,
     parseVerbatim,
     verbatimText,
+    RunLabel,
+    parseRunLabel,
+    runLabelText,
+    labelsOf,
     Need (..),
     artifactsOf,
     spansOf,
     placeOf,
 ) where
 
-import Data.Char (isSpace)
+import Data.Char (isAlphaNum, isAscii, isSpace)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -228,9 +232,10 @@ data Event
     | -- | Terminal: it ends every question still pending too.
       Stopped Stop
     | {- | A question for this run to rule on or forward: its own, or one handed
-      up to it, under the id it was first asked by.
+      up to it, under the id it was first asked by, and the labels it was
+      asked with. The fold reads the 'Asking' alone.
       -}
-      Asked Asking
+      Asked Asking (Set RunLabel)
     | {- | The question is 'State.Run.Ask.Security' from here on. The event names no
       kind, so none re-tags a question away from it (law Ceiling).
       -}
@@ -299,12 +304,12 @@ data Event
       -}
       WorktreeMoved AbsPath (Maybe Repo)
     | {- | A file or URL the run registered, derived from the artifact of
-      this seq in the same run, if any (@prov:wasDerivedFrom@), and made by
-      the agent of this span, if any (@prov:wasGeneratedBy@).
+      this seq in the same run, if any (@prov:wasDerivedFrom@), made by
+      the agent of this span, if any (@prov:wasGeneratedBy@), and its labels.
       -}
-      ArtifactLogged Artifact (Maybe Natural) (Maybe SpanId)
-    | -- | A note under its topic, then its text: context a fresh agent reads.
-      Noted Text Text
+      ArtifactLogged Artifact (Maybe Natural) (Maybe SpanId) (Set RunLabel)
+    | -- | A note under its topic, then its text and labels: context a fresh agent reads.
+      Noted Text Text (Set RunLabel)
     | -- | The agent hands the run over to a fresh one, and why.
       HandedOver Handover
     | -- | A harness session started on the run (written by the session-start hook).
@@ -528,6 +533,80 @@ parseVerbatim raw
 verbatimText :: Verbatim -> Text
 verbatimText (Verbatim text) = text
 
+{- | A label on a note, question or artifact, which a later read selects by
+(@state sql@ over @labels@). Its syntax is a Kubernetes label value's, though
+never empty: 1 to 63 ASCII letters, digits, @-@, @_@ or @.@, a letter or digit
+at each end. Case counts. Built by 'parseRunLabel' alone. Named apart from
+the @Label@ of a summand in a flow ("State.Category.Flow") and of a picked
+row ('Label').
+-}
+newtype RunLabel = RunLabel Text
+    deriving stock (Eq, Ord, Show)
+
+parseRunLabel :: Text -> Maybe RunLabel
+parseRunLabel raw = case (Text.uncons raw, Text.unsnoc raw) of
+    (Just (first, _), Just (_, final))
+        | Text.length raw <= 63
+        , alphaNum first
+        , alphaNum final
+        , Text.all inner raw ->
+            Just (RunLabel raw)
+    _ -> Nothing
+  where
+    alphaNum c = isAscii c && isAlphaNum c
+    inner c = alphaNum c || c `elem` ['-', '_', '.']
+
+runLabelText :: RunLabel -> Text
+runLabelText (RunLabel text) = text
+
+-- | The labels an event carries: a note's, a question's or an artifact's; none on any other.
+labelsOf :: Event -> Set RunLabel
+labelsOf = \case
+    Asked _ labels -> labels
+    ArtifactLogged _ _ _ labels -> labels
+    Noted _ _ labels -> labels
+    Started {} -> mempty
+    Targeted {} -> mempty
+    Extended {} -> mempty
+    Gapped {} -> mempty
+    Took {} -> mempty
+    Stopped {} -> mempty
+    RetaggedSecurity {} -> mempty
+    RuledOn {} -> mempty
+    Forwarded {} -> mempty
+    Answered {} -> mempty
+    QuestionParked {} -> mempty
+    Overridden {} -> mempty
+    Refused {} -> mempty
+    Spawning {} -> mempty
+    Spawned {} -> mempty
+    Resumed {} -> mempty
+    HandedBack {} -> mempty
+    TaskMoved {} -> mempty
+    Held {} -> mempty
+    ActedOn {} -> mempty
+    TaskAdded {} -> mempty
+    Restarted -> mempty
+    WorkerHandedBack {} -> mempty
+    AgentEnded {} -> mempty
+    Suspended {} -> mempty
+    Focused {} -> mempty
+    Voided {} -> mempty
+    WorktreeMoved {} -> mempty
+    HandedOver {} -> mempty
+    SessionStarted {} -> mempty
+    GapMoved {} -> mempty
+    SpanStarted {} -> mempty
+    SpanEnded {} -> mempty
+    EpicMoved {} -> mempty
+    TaskHead {} -> mempty
+    TaskBaseChanged {} -> mempty
+    Instructed {} -> mempty
+    UserNeeded {} -> mempty
+    UserNeededDone {} -> mempty
+    StopgapSet {} -> mempty
+    StopgapUnset {} -> mempty
+
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind
     = GoalInstruction
@@ -545,7 +624,9 @@ data Need = Need {text :: NonBlank, blocks :: Set TaskRef, url :: Maybe Uri}
 -- | The artifacts these lines log, each with its seq.
 artifactsOf :: (Foldable t) => t Envelope -> [(Natural, Artifact)]
 artifactsOf logged =
-    [ (e.seq, artifact) | e <- toList logged, ArtifactLogged artifact _ _ <- [e.event]
+    [ (e.seq, artifact)
+    | e <- toList logged
+    , ArtifactLogged artifact _ _ _ <- [e.event]
     ]
 
 -- | Where these lines leave the run: the worktree and repo it last moved to, else its start's.

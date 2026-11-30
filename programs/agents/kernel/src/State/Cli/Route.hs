@@ -11,8 +11,7 @@ reader leaves be (a subshell, a substitution, a heredoc, an open quote, a
 @cd@ to a variable) routes nothing: the call goes on.
 
 An agent bound to no run is gated instead (#378): a lead's write waits for
-its run ('gate'), so its record starts before its work does. One bound to a
-run where the architect flow runs writes no code ('readOnly').
+its run ('gate'), so its record starts before its work does.
 -}
 module State.Cli.Route (
     StateCall (..),
@@ -25,13 +24,11 @@ module State.Cli.Route (
     Lead (..),
     leadOf,
     gate,
-    readOnly,
-    writesNoCode,
 ) where
 
 import Control.Monad (guard)
 import Data.Char (isDigit, isSpace)
-import Data.List (isInfixOf, stripPrefix)
+import Data.List (isInfixOf)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -54,10 +51,10 @@ import State.Cli.Command (
 import State.Protocol.Binding (Binding (..))
 import State.Protocol.Hook (Gate (..), LeadSkill (..))
 import State.Protocol.Record (Recording (NeedDone))
-import State.Role (FlowName (..), leads)
+import State.Role (leads)
 import State.Run.Event (AgentRole, RunId, runIdText)
 import State.Table (Steps)
-import System.FilePath (splitDirectories, (</>))
+import System.FilePath ((</>))
 
 -- | A @state@ call that reads a run: the directory it runs in, its subcommand, its text as written, and whose run it may reach.
 data StateCall = StateCall {dir :: FilePath, sub :: Text, written :: Text, reach :: Reach}
@@ -137,7 +134,7 @@ reachOf = \case
         Park _ _ -> OwnRun
         StopRun _ -> OwnOrChildRun
         Pending -> OwnRun
-        NoteOn _ _ -> OwnRun
+        NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
     HandbackOf _ _ -> OwnRun
@@ -300,67 +297,6 @@ skillInit = \case
     TenXSkill -> tenXInitFix <> ", in the run directory Intake or Resume names"
     ArchitectSkill -> architectInitFix
     ChiefSkill -> chiefInitFix
-
-{- | Why a call is denied where this flow runs, in a run whose notes dir is
-given: the architect's design goes into its notes and its ticket, so it
-edits and writes only files directly in the notes dir, none below it, and commits, pushes and
-opens or merges a PR nowhere. It writes, edits or comments on the ticket
-(@gh issue create@, @edit@, @comment@) at any state, as its researchers
-spawn and its shell reads. Other flows write, the chief where no scope runs
-the architect's.
--}
-readOnly :: FilePath -> FlowName -> Gate -> Maybe Text
-readOnly notes flow call = guard (writesNoCode flow) *> (denial <$> codeWrite)
-  where
-    codeWrite = case call of
-        Spawns -> Nothing
-        Edits file -> outsideNotes file
-        Writes file -> outsideNotes file
-        RunsShell _ -> writeOf call
-    outsideNotes file = guard (not (any (directlyIn notes) file)) *> writeOf call
-    denial act =
-        failureText
-            "architect"
-            Failure
-                { exit = BadInput
-                , what = "the architect flow changes no code, so " <> act <> " is denied"
-                , why =
-                    "an architect run writes only its notes, in "
-                        <> Text.pack notes
-                        <> ", and its ticket"
-                , fix =
-                    "keep the design in the discussion and in "
-                        <> Text.pack (notes </> "notes.md")
-                        <> ", which Edit and Write may change; write or edit the ticket at any point: a quoted heredoc (<<'EOF') into `gh issue create` or `gh issue edit <number> --body-file -`"
-                }
-
-{- | Whether an absolute path is a file directly in a directory, read
-lexically: @.@ and @..@ resolved, so @<dir>/../x@ is outside. Nothing
-deeper counts: a worktree may sit below the notes dir, and its code is not
-the notes. Symlinks are not followed: a route reads no disk before every
-edit, and a link in the notes dir is the run's own.
--}
-directlyIn :: FilePath -> FilePath -> Bool
-directlyIn dir path = case stripPrefix (lexical dir) (lexical path) of
-    Just [_] -> True
-    Just _ -> False
-    Nothing -> False
-  where
-    lexical = reverse . foldl' step [] . splitDirectories
-    step parts part = case (part, parts) of
-        (".", _) -> parts
-        -- The root's parent is the root.
-        ("..", _ : up@(_ : _)) -> up
-        ("..", _) -> parts
-        _ -> part : parts
-
--- | Whether a flow changes no code, so 'readOnly' denies its writes.
-writesNoCode :: FlowName -> Bool
-writesNoCode = \case
-    ArchitectFlow -> True
-    EngineerFlow -> False
-    TenXFlow -> False
-    ChiefFlow -> False
 
 -- | A write a run must see, as a denial names it; 'Nothing' for any other call.
 writeOf :: Gate -> Maybe Text

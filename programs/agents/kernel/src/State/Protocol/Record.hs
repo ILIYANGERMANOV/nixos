@@ -410,6 +410,14 @@ recordables =
            , url "the PR's url" Ready ReadyDone
            , url "the PR's url" Ready ReadySkipped
            , url "the issue's url" WriteTicket TicketWritten
+           , nothing ExplainDone
+           , outcome (builtEvent Doc DocWritten) "<path>" [] $ \a -> case a.positional of
+                [path] -> Right (Plain (tookIn a.scope (DocWritten (Text.unpack path))))
+                _ -> Left "the doc's path"
+           , nothing BriefConfirmed
+           , nothing BriefAdjusted
+           , nothing ReviewCodeSpawned
+           , nothing ReviewCodeHandedBack
            , url "the issue's url" OpenPlan OpenPlanDone
            , outcome (builtEvent OpenBranch OpenBranchDone) "<branch|sha>" [] $ \a -> case a.positional of
                 [ref] -> Right (Plain (tookIn a.scope (OpenBranchDone (Branch ref))))

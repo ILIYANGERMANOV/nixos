@@ -26,6 +26,7 @@ module State.Flow.Block (
     DescribeS,
     ship,
     ShipS,
+    delegates,
 ) where
 
 import Data.Typeable (Typeable)
@@ -51,6 +52,7 @@ import State.Flow.Combinator (
     skippableBlock,
     upTo,
  )
+import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Gather (GatherStep (..), Sing (..))
 import State.Step.Pick (Over, PickLabels)
@@ -253,3 +255,10 @@ ship =
 
 type ShipS =
     LoopS (DoS AwaitCi :>> CappedS (DoS FixPR)) :>> DoS Ready :>> CaseS '[IdS, IdS]
+
+{- | The child engineer runs a lead hands a request to whole, each beside it:
+its init (@state init --parent@) at the fork is its spawn. An engineer's, or a
+10x's: the child's own init names its flow, as the body is not drawn.
+-}
+delegates :: Group 'PR
+delegates = Group "delegates" (AgentRole (flowText EngineerFlow))

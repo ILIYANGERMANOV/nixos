@@ -4,70 +4,87 @@ Read before any agent design. Paths are under `programs/agents/`, a
 `State/...` path under `kernel/src/`, ADRs under `docs/adr/`. How it all
 works today: [`docs/harness/`](../../docs/harness/README.md).
 
-## What kategory is
+This page walks the ladder the `/architect` skill uses, top-down: Idea,
+Principles, Design, Architecture, then Direction
+(`skills/custom/architect/references/levels.md`).
+
+## Idea
 
 A harness-wrapper: it wraps an agent harness, Claude Code today, and runs
 each flow as a state machine. The pitch, owned there:
 [`docs/harness/README.md`](../../docs/harness/README.md#what-kategory-is).
 
-## North star
-
-Agent loops that are reliable and do big work.
-
-Yardstick: one request becomes an epic of N merged PRs, with no lost work and
-no silent stalls.
+North star: agent loops that are reliable and do big work. Yardstick: one
+request becomes an epic of N merged PRs, with no lost work and no silent
+stalls.
 
 ## Principles
 
-- **Lean subagents.** Each subagent does one small, focused task with a
-  small context. Small contexts are fast and cheap, and they leave less
-  room for mistakes.
-- **Separation of concerns.** The kernel decides, hooks see the moment,
-  prose holds judgment. Each rule lives in one place.
-- **Single responsibility.** One role, one job: a researcher finds facts,
-  an implementer builds one slice, a reviewer reviews. A lead plans and
-  orchestrates; its workers do the focused work.
-- **Programs over prose** (ADR 0013): a mechanical step becomes a program
-  the agent calls.
+What we care about. *(law)*: it becomes an equation of the Design below.
+*(guide)*: it steers choices only. Unranked.
 
-## Design method
+- **Lean subagents** *(guide)*: each subagent does one small, focused task
+  with a small context, which is fast and cheap and leaves less room for
+  mistakes. Example: a researcher only finds facts. (`flows/steps.nix`)
+- **Single responsibility** *(guide)*: one role, one job; a lead plans and
+  orchestrates, and its workers do the focused work. Example: an
+  implementer builds one slice. (`flows/steps.nix`)
+- **Separation of concerns** *(guide)*: the kernel decides, hooks see the
+  moment, prose holds judgment, and each rule lives in one place. Example:
+  the next action is kernel code, never a sentence in a skill.
+  (`.claude/rules/agents-logic-ladder.md`)
+- **Programs over prose** *(guide)*: a mechanical step becomes a program
+  the agent calls. Example: `ctx diff` replaced hand-typed diff reads.
+  (ADR 0013)
+- **Hooks make the agent deterministic** *(guide)*: the client fires a hook
+  at moments only it sees, a tool call before it runs, a spawn, a hand-back,
+  and the hook calls our lawful, tested code, whether or not the model
+  remembers to. Hooks are best effort, so prose names the fallback.
+  Example: the `state-spawn` hook records each spawn.
+  (`kernel/hooks.nix`, ADR 0016)
+- **A run is its log** *(law)*: what a run knows is a pure fold over its
+  events, so the same log gives the same state. Example: a fresh agent
+  resumes a run from the store alone. (`State/Run/Fold.hs`, ADR 0014)
+- **Every loop is bounded** *(law)*: every loop has a budget or a cap, and
+  past it the run ends or asks the user. Example: "Researchers: 5 of 30
+  used". (`State/Category/Meter.hs`)
+- **Flows compose lawfully** *(law)*: flows are terms built from small
+  flows, and every rule of the algebra has a test. Example: the engineer
+  flow is six blocks in series. (ADR 0020, `State/Flow/Role/Engineer.hs`)
+- **Authority is code** *(law)*: who answers each kind of question is a
+  table in the kernel, not a sentence in a prompt. Example: a worker's
+  Design question climbs to its lead. (`State/Run/Ask.hs`)
+- **Nothing waits silently** *(law)*: every wait is named, and a loop that
+  repeats itself becomes a question. Example: `state next` prints
+  `AWAIT ci <PR>`. (`State/Protocol/Advice.hs`)
+- **Judgment stays in prose** *(guide)*: taste and judgment are not
+  automated away. Example: how to plan well is the engineer skill's prose;
+  `state override` is the escape hatch. (`skills/custom/engineer/SKILL.md`)
 
-Category first. Encouraged, not mandatory.
+## Design
 
-1. Name the objects, the arrows and the laws (ADR 0018, ADR 0020,
-   ADR 0021).
-2. Ask which properties those laws give.
-3. Put each rule on the first rung of the logic ladder that can hold it.
+Category first: name the objects, the arrows and the laws (ADR 0018,
+ADR 0020, ADR 0021). The concepts live in `State/Category/`; agents use
+them through `state`.
 
-The concepts live in `State/Category/`; agents use them through `state`.
+```text
+agent, hooks ──append──► Log ──fold──► RunState ──advise──► next action
+```
 
-## Properties (draft)
+**Properties, as laws.** Each is an equation or rule of the Design, gives a
+principle above, and has a test. They hold whatever model drives the flow:
+a cheaper model lowers only the quality of the judgment steps, never these.
 
-They hold whatever model drives the flow. Today a cheaper model lowers only
-the quality of the judgment steps, never these; Direction's end goal closes
-that gap.
+| Property | Law | Gives | Where |
+|---|---|---|---|
+| Replayable | `fold s (a ++ b) = fold (fold s a) b` | a run is its log | `State/Run/Fold.hs` |
+| Resumable | the next action is a function of the log alone | a run is its log | the context guard, `hooks/guards/context-guard/` |
+| Bounded | every cap refuses the spend past it; a higher Fuel never allows less | every loop is bounded | `State/Category/Meter.hs`, `kernel/test/State/Category/FuelSpec.hs` |
+| Lawful composition | `Id :> f = f = f :> Id`; `Loop n f = Catch (f :> Loop n f)` | flows compose lawfully | `kernel/test/State/Category/LawsSpec.hs` |
+| Authority as code | `authority :: Rung -> Kind -> Rule`, total | authority is code | `State/Run/Ask.hs` |
+| Nothing waits silently | every state has an edge out; the same problems two rounds running become a question | nothing waits silently | `State/Category/Graph.hs`, `State/Run/Fold.hs`, `hooks/guards/wait-guard/` |
 
-- **Bounded.** Every loop has a budget or a cap. Past it, the run ends or asks
-  the user (`State/Category/Meter.hs`, law Bounded in `State/Run/Fold.hs`).
-- **Resumable.** The run lives in its event log, not in an agent's context.
-  An agent past its context budget hands back and a fresh agent starts from
-  zero context, losing nothing (the context guard,
-  `hooks/guards/context-guard/`; the 10x's `Resumed` and `Restarted` events in
-  `State/Run/Event.hs`).
-- **Lawful composition.** Flows are terms built from small flows, and every
-  rule of the algebra is a law with a test (ADR 0020,
-  `kernel/test/State/Category/LawsSpec.hs`).
-- **Authority as code.** Who answers each kind of question is a table in the
-  kernel (`State/Run/Ask.hs`), not a sentence in a prompt.
-- **Nothing waits silently.** Every wait is named: `state next` prints
-  `AWAIT` or `HANDBACK` (`State/Protocol/Advice.hs`), the kernel's stuck rule
-  turns the same problems two rounds in a row into a question
-  (`State/Run/Fold.hs`), and the wait guard denies blind sleeps
-  (`hooks/guards/wait-guard/`).
-- **Replayable.** What a run knows is a pure fold over its log. Same log, same
-  state (ADR 0014, `State/Run/Fold.hs`).
-
-## How
+## Architecture
 
 - The reliability pyramid
   ([`docs/harness/README.md`](../../docs/harness/README.md)): the logic
@@ -77,8 +94,10 @@ that gap.
   the last gate, outside the harness.
 - The logic ladder (`.claude/rules/agents-logic-ladder.md`): the kernel is
   the source of truth, hooks are thin adapters, prose only encourages.
-- Today the hooks gate a lead's work until it runs `state init`, so every
-  lead knows `state` and is pushed to use it (`State/Cli/Route.hs`).
+- The hooks gate a lead's work until it runs `state init`, so every lead
+  knows `state` and is pushed to use it (`State/Cli/Route.hs`).
+- The kernel's layers, data flow, tech stack and decisions:
+  [`docs/harness/ARCHITECTURE.md`](../../docs/harness/ARCHITECTURE.md).
 
 ## Direction
 

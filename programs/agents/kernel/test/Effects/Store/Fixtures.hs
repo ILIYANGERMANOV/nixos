@@ -99,6 +99,7 @@ import State.Run.EventGen (
     genOneLine,
     genProposal,
     genReply,
+    genRunLabels,
     genSpanEnding,
     genText,
     genUsage,
@@ -159,6 +160,7 @@ asking events = do
                     <$> Gen.enumBounded
                     <*> genOneLine
                     <*> Gen.element [Itself, Subagent (AgentRole "researcher")]
+                    <*> genRunLabels
               )
                 : [ Gen.choice
                         [ pure (Event.RetaggedSecurity qid)
@@ -173,11 +175,12 @@ asking events = do
             )
     contextOn state before =
         Gen.choice
-            ( [ Noted <$> genText <*> genText
+            ( [ Noted <$> genText <*> genText <*> genRunLabels
               , ArtifactLogged
                     <$> genArtifact
                     <*> Gen.maybe (Gen.element (dangling : artifacts))
                     <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
+                    <*> genRunLabels
               , HandedOver
                     <$> ( Handover
                             <$> Gen.enumBounded
@@ -273,6 +276,7 @@ contextRun =
                         (File (FileArtifact Artifact.Plan fileRef))
                         Nothing
                         (Just (SpanId 3))
+                        mempty
                    )
                ,
                    ( Nothing
@@ -280,11 +284,12 @@ contextRun =
                         (Artifact.Url Artifact.Doc (uri "https://example.com/d"))
                         (Just 5)
                         (Just (SpanId 4))
+                        mempty
                    )
                , (Nothing, SpanEnded (SpanId 3) (WithHandback ReadyWord "READY") unreported)
                , (Nothing, SpanEnded (SpanId 4) NoHandback unreported)
                , (s1, SessionStarted (Session (Harness "claude-code") Nothing "startup" Nothing))
-               , (s1, Noted "traps" "cold cache")
+               , (s1, Noted "traps" "cold cache" mempty)
                ,
                    ( Nothing
                    , StopgapSet

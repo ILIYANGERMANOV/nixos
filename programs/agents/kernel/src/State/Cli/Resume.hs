@@ -16,6 +16,7 @@ import Data.Aeson (Value (String))
 import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
@@ -40,7 +41,14 @@ import State.Category.Fuel (fuelName)
 import State.Category.Step (stateNameText)
 import State.Cli.Command (resumeInit)
 import State.Cli.Route (cdThen)
-import State.Cli.View (answerLine, epicRow, gapHeadline, pendingLines, section)
+import State.Cli.View (
+    answerLine,
+    epicRow,
+    gapHeadline,
+    labelled,
+    pendingLines,
+    section,
+ )
 import State.Run.Ask (Principal (..), Question (..), qidText, rulingLine)
 import State.Run.Codec (
     flowText,
@@ -77,6 +85,7 @@ import State.Run.Event (
     artifactsOf,
     placeOf,
     runIdText,
+    runLabelText,
     spansOf,
     verbatimText,
  )
@@ -148,6 +157,7 @@ sections =
     , decisions
     , openGaps
     , notesByTopic
+    , labels
     , stopgaps
     , \input ->
         ""
@@ -488,9 +498,41 @@ notesByTopic input = case topics of
                 Map.toList
                     ( Map.fromListWith
                         (<>)
-                        [(topic, line.seq :| []) | line <- kept input, Noted topic _ <- [line.event]]
+                        [(topic, line.seq :| []) | line <- kept input, Noted topic _ _ <- [line.event]]
                     )
             ]
+
+-- | Each label's count of lines and its newest, by label, with the command that loads its lines.
+labels :: Input -> [Text]
+labels input = case Map.toList (labelled (kept input)) of
+    [] -> []
+    byLabel ->
+        ( "labels: "
+            <> Text.intercalate
+                ", "
+                [ runLabelText label
+                    <> " "
+                    <> tshow (length seqs)
+                    <> " (last "
+                    <> here input (NonEmpty.last seqs)
+                    <> ")"
+                | (label, seqs) <- byLabel
+                ]
+        )
+            : [ "  load: "
+                    <> sqlLoad
+                        ( "select seq, type, data from events where run_id = "
+                            <> run
+                            <> " and seq in (select event_seq from labels where run_id = "
+                            <> run
+                            <> " and label = "
+                            <> sqlText (runLabelText label)
+                            <> ") order by seq"
+                        )
+              | (label, _) <- byLabel
+              ]
+  where
+    run = sqlText (runIdText input.state.run)
 
 -- | The newest snapshot of each file the run registered, oldest first, with the count of older ones.
 files :: Input -> [Text]

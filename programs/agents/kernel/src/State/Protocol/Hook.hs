@@ -162,6 +162,7 @@ import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
 import State.Step.Gather qualified as Gather
+import State.Step.Ticket qualified as Ticket
 import State.Table (Steps, agentRoles, stepsRunBy)
 import System.FilePath ((</>))
 
@@ -792,7 +793,12 @@ opening scope l s = case l of
     BuildLayer -> Nothing
     ReviewLayer -> Nothing
     ShipLayer -> Nothing
-    TicketLayer -> Nothing
+    TicketLayer -> case s of
+        Ticket.ReviewCode -> Just (tookIn scope Ticket.ReviewCodeSpawned)
+        Ticket.WriteTicket -> Nothing
+        Ticket.Explain -> Nothing
+        Ticket.Doc -> Nothing
+        Ticket.Brief -> Nothing
     RequestLayer -> Nothing
     FanLayer -> Nothing
     PickLayer -> Nothing

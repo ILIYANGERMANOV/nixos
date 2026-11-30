@@ -6,7 +6,14 @@ stateDiagram-v2
   state "architect/architect/notes" as architect__architect__notes
   state "architect/architect/research" as architect__architect__research
   state "architect/discuss" as architect__discuss
+  state "architect/explain" as architect__explain
+  state "architect/review/review_code" as architect__review__review_code
   state "architect/ticket" as architect__ticket
+  state "architect/doc" as architect__doc
+  state "architect/brief" as architect__brief
+  state "architect/spawn_delegates" as architect__spawn_delegates
+  state "architect/review/reviewers" as architect__review__reviewers
+  state "architect/delegates" as architect__delegates
   state "engineer/fuel" as engineer__fuel
   state "engineer/gather" as engineer__gather
   state "engineer/gather/researchers" as engineer__gather__researchers
@@ -117,15 +124,29 @@ stateDiagram-v2
   route --> direct: other
   architect__fuel --> architect__architect: set
   architect__architect --> architect__discuss: discuss
+  architect__architect --> architect__doc: doc
+  architect__architect --> architect__brief: engineer
   architect__architect --> architect__architect__researchers: enough
+  architect__architect --> architect__explain: explain
+  architect__architect --> architect__ticket: issue
   architect__architect --> architect__architect__research: research
-  architect__architect --> architect__ticket: ticket
+  architect__architect --> architect__review__review_code: review
   architect__architect__researchers --> architect__architect__notes: done
   architect__architect__researchers --> architect__architect__researchers: handed_back
-  architect__architect__notes --> next: done
+  architect__architect__notes --> architect__review__reviewers: done
   architect__architect__research --> architect__architect: spawned
   architect__discuss --> architect__architect: asked
+  architect__explain --> architect__architect: done
+  architect__review__review_code --> architect__architect: spawned
   architect__ticket --> architect__architect: written
+  architect__doc --> architect__architect: written
+  architect__brief --> architect__architect: adjusted
+  architect__brief --> architect__spawn_delegates: confirmed
+  architect__spawn_delegates --> architect__architect: spawned
+  architect__review__reviewers --> architect__delegates: done
+  architect__review__reviewers --> architect__review__reviewers: handed_back
+  architect__delegates --> next: done
+  architect__delegates --> architect__delegates: handed_back
   engineer__fuel --> engineer__gather: set
   engineer__gather --> engineer__gather__researchers: enough
   engineer__gather --> engineer__interview: interview

@@ -4,6 +4,7 @@ import Data.Either (fromLeft, fromRight)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -75,6 +76,7 @@ import State.Run.Event (
     Need (..),
     Picks (..),
     RunId,
+    RunLabel,
     SpanId (..),
     StateName (..),
     Stop (..),
@@ -92,6 +94,7 @@ import State.Run.EventGen (
     ijson,
     oneLine,
     runId,
+    runLabels,
     stopgapKey,
     titled,
     uri,
@@ -139,6 +142,9 @@ spec = describe "State.Cli.Command" $ do
             Left said -> case usage "state" said of
                 Right _ -> Left "help"
                 Left text -> Left (Text.takeWhile (/= '\n') text)
+        -- The labels a note given this one --label parses to.
+        noteLabelled raw =
+            labelled (parse ["note", "--topic", "t", "--label", raw, "text"])
         -- The event @record@ appends, at HEAD 'sha' when it records one.
         recorded argv = case parse ("record" : argv) of
             Right (OnRun (Record (Plain event))) -> Right event
@@ -529,7 +535,7 @@ spec = describe "State.Cli.Command" $ do
             "takes the seq of the span that made an artifact, and refuses one that is no number"
             $ map
                 ( \argv -> case parse (["artifact", "a.md", "--kind", "report"] <> argv) of
-                    Right (Register _ _ by) -> Right by
+                    Right (Register _ _ by _) -> Right by
                     Right _ -> Left "not a register"
                     Left why -> Left why
                 )
@@ -547,8 +553,42 @@ spec = describe "State.Cli.Command" $ do
 
         it "takes a note's topic and the rest as its text" $
             case parse ["note", "--topic", "traps", "the", "cache", "-lies"] of
-                Right (OnRun (NoteOn topic text)) -> (topic, text) `shouldBe` ("traps", "the cache -lies")
+                Right (OnRun (NoteOn topic text labels)) ->
+                    (topic, text, labels) `shouldBe` ("traps", "the cache -lies", mempty)
                 _ -> expectationFailure "not a note"
+
+        it "takes each --label of a note, a question and an artifact, a repeat once" $
+            map
+                ( labelled
+                    . parse
+                    . (<> ["--label", "design", "--label", "code", "--label", "design"])
+                )
+                [ ["note", "--topic", "traps", "cold"]
+                , ["ask", "--kind", "Pick", "which?"]
+                , ["ask", "--kind", "Fact", "--from", "researcher", "which?"]
+                , ["artifact", "a.md", "--kind", "plan"]
+                ]
+                `shouldBe` replicate 4 (Right (runLabels ["code", "design"]))
+
+        it "takes a label of 1 to 63 letters, digits, - _ or ., case kept" $ do
+            let valid = ["a", "Design", "v2.1_draft-B", Text.replicate 63 "x"]
+            map noteLabelled valid `shouldBe` map (\raw -> Right (runLabels [raw])) valid
+
+        it
+            "refuses a label past 63 characters, with an edge not a letter or digit, or another character"
+            $ do
+                let invalid =
+                        [ ""
+                        , Text.replicate 64 "x"
+                        , "-design"
+                        , "design."
+                        , "_x"
+                        , "a b"
+                        , "a/b"
+                        , "x\233"
+                        , "a=b"
+                        ]
+                map noteLabelled invalid `shouldBe` map (Left . ("--label " <>)) invalid
 
         it "takes a handover's next steps in order" $
             handedOver
@@ -578,7 +618,7 @@ spec = describe "State.Cli.Command" $ do
     describe "other commands" $ do
         it "takes a question's words as one line, asked by the run itself" $
             case parse ["ask", "--kind", "Scope", "include", "docs?"] of
-                Right (OnRun (AskOwn kind how question)) -> (kind, how, oneLineText question) `shouldBe` (Scope, ByRow, "include docs?")
+                Right (OnRun (AskOwn kind how question _)) -> (kind, how, oneLineText question) `shouldBe` (Scope, ByRow, "include docs?")
                 _ -> expectationFailure "not a question"
 
         it
@@ -586,7 +626,7 @@ spec = describe "State.Cli.Command" $ do
             $ case ( parse ["ask", "--kind", "Pick", "--to", "user", "which", "rows?"]
                    , parse ["ask", "--kind", "Pick", "--to", "user", "--from", "fixer", "q?"]
                    ) of
-                (Right (OnRun (AskOwn kind how question)), Left refused) ->
+                (Right (OnRun (AskOwn kind how question _)), Left refused) ->
                     (kind, how, oneLineText question, refused)
                         `shouldBe` (Pick, ToUser, "which rows?", "--to with --from")
                 _ -> expectationFailure "not a question sent to the user and a refusal"
@@ -626,7 +666,7 @@ spec = describe "State.Cli.Command" $ do
                  , parse ["answer", "r1:1", "use", "-f", "--by", "user"]
                  ) of
                 ( Right (OnRun (StopRun stop))
-                    , Right (OnRun (AskOwn _ _ question))
+                    , Right (OnRun (AskOwn _ _ question _))
                     , Right (OnRun (Answer _ answer by))
                     ) ->
                         (stop.why, oneLineText question, answer, by)
@@ -636,7 +676,7 @@ spec = describe "State.Cli.Command" $ do
         it "takes a question's kind in any case" $
             [ kind
             | kindName <- ["design", "DESIGN", "Design"]
-            , Right (OnRun (AskOwn kind _ _)) <- [parse ["ask", "--kind", kindName, "q?"]]
+            , Right (OnRun (AskOwn kind _ _ _)) <- [parse ["ask", "--kind", kindName, "q?"]]
             ]
                 `shouldBe` [Design, Design, Design]
 
@@ -1042,10 +1082,18 @@ spec = describe "State.Cli.Command" $ do
     goalOf = \case
         Init args -> verbatimText <$> args.goal
         _ -> Nothing
+    labelled :: Either Text Command -> Either Text (Set RunLabel)
+    labelled = \case
+        Right (OnRun (NoteOn _ _ labels)) -> Right labels
+        Right (OnRun (AskOwn _ _ _ labels)) -> Right labels
+        Right (OnRun (AskFrom _ _ _ labels)) -> Right labels
+        Right (Register _ _ _ labels) -> Right labels
+        Right _ -> Left "not a labelled command"
+        Left why -> Left why
     registered ::
         Either Text Command -> Either Text (Location FilePath, Maybe Natural)
     registered = \case
-        Right (Register location from _) -> Right (location, from)
+        Right (Register location from _ _) -> Right (location, from)
         Right _ -> Left "not a register"
         Left why -> Left why
     handedOver :: Either Text Command -> Either Text Handover

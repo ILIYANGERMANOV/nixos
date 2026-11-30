@@ -236,6 +236,7 @@ spec = describe "State.Protocol.Advice" $ do
                         (StateName "engineer/gather")
                         Itself
                     )
+                    mempty
             -- A whole flow's events in its scope, past its root's Fuel.
             inScope scope events = within scope (fuelSet Balanced : events)
             pickAsked =
@@ -245,6 +246,7 @@ spec = describe "State.Protocol.Advice" $ do
                         (StateName "route")
                         Itself
                     )
+                    mempty
                 , Forwarded (QId run 1) TheUser
                 , Answered (QId run 1) (Chose "engineer") TheUser
                 ]
@@ -387,7 +389,7 @@ spec = describe "State.Protocol.Advice" $ do
             "asks the user whether to go on at the questions' end, after a Stuck question before it"
             $ do
                 let stuckFirst =
-                        [ Asked (Asking goOn gathering Itself)
+                        [ Asked (Asking goOn gathering Itself) mempty
                         , Forwarded goOn.qid TheUser
                         , Answered goOn.qid (Chose "yes") TheUser
                         ]
@@ -402,7 +404,7 @@ spec = describe "State.Protocol.Advice" $ do
             let onStuck =
                     knobs Balanced
                         <> questions 30
-                        <> [ Asked (Asking goOn gathering Itself)
+                        <> [ Asked (Asking goOn gathering Itself) mempty
                            , Forwarded goOn.qid TheUser
                            , Answered goOn.qid (Chose "yes") TheUser
                            ]
@@ -445,7 +447,7 @@ spec = describe "State.Protocol.Advice" $ do
                 finalLeads
                 [ []
                 ,
-                    [ Asked (Asking goOn (StateName "fix") Itself)
+                    [ Asked (Asking goOn (StateName "fix") Itself) mempty
                     , Forwarded goOn.qid TheUser
                     , Answered goOn.qid (Chose "stop") TheUser
                     ]
@@ -620,22 +622,46 @@ spec = describe "State.Protocol.Advice" $ do
             next noFacts (architectOf []) `shouldBe` next noFacts (runAt [])
 
         it
-            "offers research, the discussion's questions, the ticket and enough at its one pick"
+            "offers each talk action and enough at its one pick"
             $ next noFacts (architectRun [])
                 `shouldBe` offering
                     [ "state record architect.discuss"
+                    , "state record architect.doc"
+                    , "state record architect.engineer"
                     , "state record architect.enough"
+                    , "state record architect.explain"
+                    , "state record architect.issue"
                     , "state record architect.research"
-                    , "state record architect.ticket"
+                    , "state record architect.review"
                     ]
+
+        it "runs an explain inline, back to the pick" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "explain")])
+                `shouldBe` offering ["state record explain.done"]
+
+        it "spawns a review-lead at review" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "review")])
+                `shouldBe` Spawn (AgentRole "review-lead") Nothing
+
+        it "writes the issue at the ticket step, its url recorded" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "issue")])
+                `shouldBe` offering ["state record ticket.written <url>"]
+
+        it "writes a doc, its path recorded" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "doc")])
+                `shouldBe` offering ["state record doc.written <path>"]
+
+        it "asks the user to confirm the engineer's brief before a child starts" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "engineer")])
+                `shouldBe` Ask Confirm "the engineer's brief: confirmed, or adjusted?"
 
         it "ends with no ticket on enough, naming its notes file" $
             next noFacts (architectRun (enoughIn "architect"))
-                `shouldBe` Done (ArchitectEnd architectNotes Nothing)
+                `shouldBe` Done (ArchitectEnd architectNotes Nothing [])
 
         it "ends naming its notes file and the ticket's url it wrote" $
             next noFacts (architectRun (ticketWritten <> enoughIn "architect"))
-                `shouldBe` Done (ArchitectEnd architectNotes (Just ticketUrl))
+                `shouldBe` Done (ArchitectEnd architectNotes (Just ticketUrl) [])
 
         it
             "tells the discussion to send its Explain message before each question, in the same turn"
@@ -735,7 +761,7 @@ spec = describe "State.Protocol.Advice" $ do
             fromChild =
                 [ Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (AsksUp asks.qid)
-                , Asked (Asking asks (StateName "engineers") (ChildRun (runId "c1")))
+                , Asked (Asking asks (StateName "engineers") (ChildRun (runId "c1"))) mempty
                 ]
         it "spawns the next free task" $
             next noFacts (tenXAt (t1 :| [t2]) [Spawned (childOf "c1" "t1")])
@@ -798,7 +824,7 @@ spec = describe "State.Protocol.Advice" $ do
                             <> [ RuledOn asks.qid ruling
                                , Spawned (childOf "c2" "t2")
                                , HandedBack (runId "c2") Nothing (AsksUp asks2.qid)
-                               , Asked (Asking asks2 (StateName "engineers") (ChildRun (runId "c2")))
+                               , Asked (Asking asks2 (StateName "engineers") (ChildRun (runId "c2"))) mempty
                                , RuledOn asks2.qid ruling
                                ]
                 map
@@ -845,7 +871,7 @@ spec = describe "State.Protocol.Advice" $ do
                 (next noFacts . tenXAt (t1 :| []))
                 [ stopped
                 , stopped
-                    <> [ Asked (Asking triaged (StateName "engineers") (ChildRun (runId "c1")))
+                    <> [ Asked (Asking triaged (StateName "engineers") (ChildRun (runId "c1"))) mempty
                        , RuledOn triaged.qid ruling
                        ]
                 ]
@@ -858,7 +884,7 @@ spec = describe "State.Protocol.Advice" $ do
                 twice =
                     [ Spawned (childOf "c1" "t1")
                     , HandedBack (runId "c1") Nothing (Ended stop)
-                    , Asked (Asking triaged (StateName "engineers") (ChildRun (runId "c1")))
+                    , Asked (Asking triaged (StateName "engineers") (ChildRun (runId "c1"))) mempty
                     , RuledOn triaged.qid ruling
                     , Spawned (childOf "c2" "t1")
                     , HandedBack (runId "c2") Nothing (Ended stop)
@@ -870,7 +896,9 @@ spec = describe "State.Protocol.Advice" $ do
                 noFacts
                 ( tenXAt
                     (t1 :| [])
-                    (twice <> [Asked (Asking again (StateName "engineers") (ChildRun (runId "c2")))])
+                    ( twice
+                        <> [Asked (Asking again (StateName "engineers") (ChildRun (runId "c2"))) mempty]
+                    )
                 )
                 `shouldBe` Triage again ForwardsOnly
         it "waits on the user's answer to a stopped child's question before a retry" $ do
@@ -878,7 +906,7 @@ spec = describe "State.Protocol.Advice" $ do
                 forwarded =
                     [ Spawned (childOf "c1" "t1")
                     , HandedBack (runId "c1") Nothing (Ended (Stop Blocked "no access"))
-                    , Asked (Asking stuckOn (StateName "engineers") (ChildRun (runId "c1")))
+                    , Asked (Asking stuckOn (StateName "engineers") (ChildRun (runId "c1"))) mempty
                     , Forwarded stuckOn.qid TheUser
                     ]
             map
@@ -940,7 +968,7 @@ spec = describe "State.Protocol.Advice" $ do
                         <> [ RuledOn asks.qid ruling
                            , Spawned (childOf "c2" "t2")
                            , HandedBack (runId "c2") Nothing (AsksUp asks2.qid)
-                           , Asked (Asking asks2 (StateName "engineers") (ChildRun (runId "c2")))
+                           , Asked (Asking asks2 (StateName "engineers") (ChildRun (runId "c2"))) mempty
                            , Forwarded asks2.qid TheUser
                            ]
             map
@@ -1224,13 +1252,14 @@ spec = describe "State.Protocol.Advice" $ do
                            ,
                                [ Asked
                                     (Asking (Question (QId run 1) Pick (oneLine "which rows?")) implement Itself)
+                                    mempty
                                ]
                            , "ANSWER yourself"
                            )
 
         it
             "sends a question its row answers to the user at once, asked and forwarded: up to a parent from a child"
-            $ [ ownAsk state (QId state.run 1) ToUser Pick (oneLine "which rows?")
+            $ [ ownAsk state (QId state.run 1) ToUser Pick (oneLine "which rows?") mempty
               | state <- [atImplement, runUnder child (knobs Balanced <> take 13 happyPath)]
               ]
                 `shouldBe` [ Right (askedPick askUser TheUser)
@@ -1239,7 +1268,7 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
 
         it "refuses to send the user a question the run's row must answer itself" $
-            ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?")
+            ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?") mempty
                 `shouldBe` Left (MustAnswer Lead Fact)
   where
     -- The user reads the question as the turn's last text, so no tool call may follow it;
@@ -1313,6 +1342,7 @@ spec = describe "State.Protocol.Advice" $ do
                             (StateName "interview")
                             Itself
                         )
+                        mempty
                   , Forwarded (QId run i) TheUser
                   , Answered (QId run i) (Chose "yes") TheUser
                   ]
@@ -1349,24 +1379,28 @@ spec = describe "State.Protocol.Advice" $ do
     -- Two review rounds picking these rows, at fix in the second.
     stuckRounds one two = [picked one] <> fixed <> [picked two]
     answeredStuck answer =
-        [ Asked (Asking goOn (StateName "fix") Itself)
+        [ Asked (Asking goOn (StateName "fix") Itself) mempty
         , Forwarded goOn.qid TheUser
         , Answered goOn.qid (Chose answer) TheUser
         ]
     -- A Design question the run's own row forwards: asked, then forwarded at once.
     askedUp line above =
         ( which
-        , [Asked (Asking which implement Itself), Forwarded which.qid above]
+        , [Asked (Asking which implement Itself) mempty, Forwarded which.qid above]
         , line
         )
     -- A Pick question the run's own row answers, sent to the user at once.
     askedPick line above =
         let rows = Question (QId run 1) Pick (oneLine "which rows?")
-         in (rows, [Asked (Asking rows implement Itself), Forwarded rows.qid above], line)
+         in ( rows
+            , [Asked (Asking rows implement Itself) mempty, Forwarded rows.qid above]
+            , line
+            )
 
 -- | The run's own question as its row sends it, which no row refuses.
 byRow :: RunState -> Kind -> OneLine -> (Question, [Event], Text)
-byRow state kind text = either (error . show) id (ownAsk state (QId state.run 1) ByRow kind text)
+byRow state kind text =
+    either (error . show) id (ownAsk state (QId state.run 1) ByRow kind text mempty)
 
 knobs :: Fuel -> [Event]
 knobs fuel = [fuelSet fuel]

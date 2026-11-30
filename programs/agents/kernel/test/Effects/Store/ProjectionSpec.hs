@@ -608,6 +608,7 @@ spec = describe "Effects.Store.Projection" $ do
             cover 5 "an answer" ("answers" `elem` tables)
             cover 5 "a gap with evidence" ("gap_evidence" `elem` tables)
             cover 5 "a note" ("notes" `elem` tables)
+            cover 5 "a label" ("labels" `elem` tables)
             cover 5 "a hand-over" ("handover_next_steps" `elem` tables)
             cover 5 "a stopgap in force" ("stopgaps" `elem` tables)
             cover
@@ -1213,6 +1214,7 @@ tenXRun =
     asked n kind from =
         Asked
             (Asking (Question (q n) kind (oneLine "which way?")) (StateName "engineers") from)
+            mempty
     ruling = Proposal (oneLine "this way") (oneLine "it fits") (oneLine "none")
 
 -- | The store's text of the time of 'contextRun''s line at this seq.

@@ -83,7 +83,7 @@ eventType = \case
     Stopped _ -> "stop"
     Overridden _ _ -> "overridden"
     Refused _ -> "refused"
-    Asked _ -> "asked"
+    Asked _ _ -> "asked"
     RetaggedSecurity _ -> "retagged"
     RuledOn _ _ -> "ruled"
     Forwarded _ _ -> "forwarded"
@@ -105,7 +105,7 @@ eventType = \case
     Voided _ _ -> "voided"
     WorktreeMoved _ _ -> "worktree_moved"
     ArtifactLogged {} -> "artifact"
-    Noted _ _ -> "note"
+    Noted {} -> "note"
     HandedOver _ -> "handover"
     SessionStarted _ -> "session_started"
     GapMoved _ move -> case move of

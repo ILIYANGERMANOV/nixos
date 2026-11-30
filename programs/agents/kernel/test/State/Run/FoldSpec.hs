@@ -12,6 +12,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Effects.Store.Fixtures qualified as Fixtures
 import Hedgehog (
     Gen,
     PropertyT,
@@ -111,6 +112,7 @@ import State.Run.EventGen (
     started,
     tasksOf,
     titled,
+    unlabelled,
     verbatim,
  )
 import State.Run.Fan qualified as Fan
@@ -173,8 +175,11 @@ spec = describe "State.Run.Fold" $ do
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
         -- child's init. A scope's are named bare. An await goes on by no event, and a researcher
-        -- hands back by no edge: wherever the run is.
-        Set.delete (outcomeEvent (outcome ResearchHandedBack)) outcomeNames
+        -- or review-lead hands back by no edge: wherever the run is.
+        foldr
+            (Set.delete . outcomeEvent)
+            outcomeNames
+            [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
                 | flow <- [g, tenXGraph, architectGraph, chiefGraph]
@@ -358,7 +363,7 @@ spec = describe "State.Run.Fold" $ do
             $ do
                 let stopped c = HandedBack (runId c) Nothing (Ended (Stop Blocked "no access"))
                     stuckOn n = Question (QId (runId "r") n) Ask.Stuck (oneLine "retry?")
-                    askedBy c question = Asked (Asking question (StateName "engineers") (ChildRun (runId c)))
+                    askedBy c question = Asked (Asking question (StateName "engineers") (ChildRun (runId c))) mempty
                     retry = Proposal (oneLine "retry") (oneLine "a hint") (oneLine "a child") Nothing
                     spent =
                         toEngineers
@@ -689,6 +694,7 @@ spec = describe "State.Run.Fold" $ do
                         (StateName "fix")
                         Itself
                     )
+                    mempty
             final = stepTook (PickFinal (Picks (Set.singleton (Label "A")) Map.empty))
         it "exits by pick.final at fix once Stuck was asked there" $
             atName
@@ -773,6 +779,7 @@ spec = describe "State.Run.Fold" $ do
                         (StateName "fix_pr")
                         Itself
                     )
+                    mempty
         replay
             g
             ( logOf
@@ -830,6 +837,15 @@ spec = describe "State.Run.Fold" $ do
         again <- forAll (Gen.element (NonEmpty.toList logged))
         append g state again === Right AlreadyLogged
 
+    it
+        "labels_move_no_run: a log replays to the run it replays to with its labels dropped"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            cover 20 "a label" (not (all (Set.null . labelsOf . (.event)) logged))
+            replay g (fmap (\e -> e {event = unlabelled e.event}) logged)
+                === replay g logged
+
     it "logs a hook record fired twice once" $ do
         let atFork =
                 [line 1 (fuelSet Balanced), line 2 (Took mempty (pickOf "gather" "research"))]
@@ -850,7 +866,7 @@ spec = describe "State.Run.Fold" $ do
             (flow, written, live) <- forAll genShellLog
             let events = map (.event) (NonEmpty.toList written)
             cover 30 "a pick" (or [isPick took | Took _ took <- events])
-            cover 10 "a question" (or [True | Asked _ <- events])
+            cover 10 "a question" (or [True | Asked _ _ <- events])
             cover 20 "a void" (or [True | Voided _ _ <- events])
             replay flow written === Right live
 
@@ -976,7 +992,7 @@ spec = describe "State.Run.Fold" $ do
                         pure
                         ( chief
                             [ fuelSet Balanced
-                            , Asked asking
+                            , Asked asking mempty
                             , Forwarded (QId run 1) TheUser
                             , Suspended (TaskNo 1) (oneLine "asked the store")
                             ]
@@ -1548,6 +1564,7 @@ gatherBudgets = describe "the gather's choice" $ do
                 (StateName "interview")
                 Itself
             )
+            mempty
     -- The lanes' events merged in any order, each lane's in its own.
     merged :: [[Event]] -> Gen [Event]
     merged lanes = case filter (not . null) lanes of
@@ -1596,7 +1613,7 @@ architectRun = describe "the architect's run" $ do
                     <> researchedIn "architect"
                     <> discussed
                     <> ticketWritten
-                    <> [Took mempty (pickOf "architect" "ticket"), stepTook (TicketWritten edited)]
+                    <> [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten edited)]
                 )
             `shouldBe` Right (Just "architect", Just edited, Just edited)
 
@@ -1792,6 +1809,7 @@ chiefRequests = describe "the chief's requests" $ do
                 (StateName "engineer/gather")
                 Itself
             )
+            mempty
 
 {- | A task's events while another request has focus: they reach the
 waiting request's fan-out that holds the task, the focus staying put.
@@ -2069,6 +2087,7 @@ tenXRounds = describe "the 10x's rounds" $ do
                 (StateName "interview")
                 Itself
             )
+            mempty
 
 -- | The ask events, on the engineer flow's graph: they never move the run.
 questions :: Spec
@@ -2338,7 +2357,8 @@ questions = describe "questions" $ do
         let events = NonEmpty.toList logged
         let security =
                 Set.fromList
-                    ( [asking.question.qid | Asked asking <- events, asking.question.kind == Security]
+                    ( [ asking.question.qid | Asked asking _ <- events, asking.question.kind == Security
+                      ]
                         <> [qid | RetaggedSecurity qid <- events]
                     )
             kinds =
@@ -2393,9 +2413,11 @@ questions = describe "questions" $ do
                 (StateName "implement")
                 Itself
             )
+            mempty
     askIn at kind =
         Asked
             (Asking (Question (q 1) kind (oneLine "a question")) (StateName at) Itself)
+            mempty
     proposal = Proposal (oneLine "yes") (oneLine "reversible") (oneLine "an hour") Nothing
     -- A question asked on a hook's line, after the run's own lines 0 and 1.
     asked =
@@ -2436,7 +2458,7 @@ userFacts = describe "the user's instructions and needs" $ do
             replayed
             [ [Instructed goal (Just 1)]
             , [Instructed goal Nothing, Instructed rule (Just 1), Instructed goal (Just 1)]
-            , [Noted "topic" "text", Instructed goal (Just 1)]
+            , [Noted "topic" "text" mempty, Instructed goal (Just 1)]
             ]
             `shouldBe` [ Left (NoActiveInstruction 1)
                        , Left (NoActiveInstruction 1)
@@ -2456,7 +2478,7 @@ userFacts = describe "the user's instructions and needs" $ do
             replayed
             [ [UserNeededDone 1 Nothing]
             , [UserNeeded need, UserNeededDone 1 Nothing, UserNeededDone 1 Nothing]
-            , [Noted "topic" "text", UserNeededDone 1 Nothing]
+            , [Noted "topic" "text" mempty, UserNeededDone 1 Nothing]
             ]
             `shouldBe` [Left (NoOpenNeed 1), Left (NoOpenNeed 1), Left (NoOpenNeed 1)]
 
@@ -2669,6 +2691,7 @@ genAskLog = do
                     , ( \kind text ->
                             ( Asked
                                 (Asking (Question (QId run fresh) kind text) (StateName "implement") Itself)
+                                mempty
                             , fresh + 1
                             )
                       )
@@ -2732,7 +2755,7 @@ climb from question = \case
         reading <- forAll genReading
         stops <- forAll (Gen.frequency [(9, pure False), (1, pure True)])
         fallback <- forAll genProposal
-        let asked = [Asked (Asking question (StateName "implement") from)]
+        let asked = [Asked (Asking question (StateName "implement") from) mempty]
             retag =
                 [ RetaggedSecurity question.qid
                 | reading.kind == Security

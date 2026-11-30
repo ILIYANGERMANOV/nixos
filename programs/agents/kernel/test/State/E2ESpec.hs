@@ -237,7 +237,7 @@ spec = describe "the state binary" $ do
                 `shouldSatisfy` all (Text.isInfixOf "confirmed, or adjusted, or questions?")
 
         it
-            "walks a chief's architect request: its ticket written, then edited, and enough on to next"
+            "walks a chief's architect request: its issue written, then edited, and enough on to next"
             $ \repo -> do
                 _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
                 transcript <-
@@ -247,9 +247,9 @@ spec = describe "the state binary" $ do
                         [ Record ["fuel.set", "low"]
                         , Record ["route.architect"]
                         , Record ["fuel.set", "low"]
-                        , Record ["architect.ticket"]
+                        , Record ["architect.issue"]
                         , Record ["ticket.written", "https://github.com/o/r/issues/3"]
-                        , Record ["architect.ticket"]
+                        , Record ["architect.issue"]
                         , Record ["ticket.written", "https://github.com/o/r/issues/3"]
                         , Record ["architect.enough"]
                         , Record ["architect/notes.done"]
@@ -258,9 +258,9 @@ spec = describe "the state binary" $ do
                     `shouldBe` [ "fuel.set -> route"
                                , "route.architect -> architect/fuel"
                                , "architect/fuel.set -> architect/architect"
-                               , "architect/architect.ticket -> architect/ticket"
+                               , "architect/architect.issue -> architect/ticket"
                                , "architect/ticket.written -> architect/architect"
-                               , "architect/architect.ticket -> architect/ticket"
+                               , "architect/architect.issue -> architect/ticket"
                                , "architect/ticket.written -> architect/architect"
                                , "architect/architect.enough -> architect/architect/notes"
                                , "architect/architect/notes.done -> next"
@@ -268,6 +268,88 @@ spec = describe "the state binary" $ do
                 atNext <- succeeded =<< state bin repo ["next"]
                 atNext
                     `shouldSatisfy` any (Text.isSuffixOf "The last result: https://github.com/o/r/issues/3")
+
+        it
+            "walks an architect's talk: a labelled explain, a researcher, one confirmed child engineer, enough waiting for it, and an end naming the notes and its PR"
+            $ \repo -> do
+                architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                explained <-
+                    driveOn bin repo [Record ["fuel.set", "low"], Record ["architect.explain"]]
+                _ <-
+                    succeeded
+                        =<< state bin repo ["note", "--topic", "design", "--label", "Idea", "one", "store"]
+                talked <-
+                    driveOn
+                        bin
+                        repo
+                        [ Record ["explain.done"]
+                        , Record ["architect.research"]
+                        , Spawn "researcher"
+                        , Record ["architect.engineer"]
+                        , AskUser "Confirm" ["the", "brief?"]
+                        , Record ["brief.confirmed"]
+                        ]
+                w1 <- worktree repo "w1"
+                child <- directChild bin w1 architect "n1"
+                capped <- state bin repo ["record", "architect.engineer"]
+                ended <-
+                    driveOn
+                        bin
+                        repo
+                        [ Record ["architect.enough"]
+                        , HandsBack "researcher" researched
+                        , Record ["architect/notes.done"]
+                        ]
+                waiting <- succeeded =<< state bin repo ["next"]
+                _ <-
+                    succeeded
+                        =<< stateIn
+                            bin
+                            repo
+                            ("READY https://github.com/o/r/pull/7\nRun: " <> Text.unpack child)
+                            ["handback", "engineer", "--child", Text.unpack child]
+                done <- succeeded =<< state bin repo ["next"]
+                labelled <-
+                    succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "sql"
+                            , "select n.text from notes n join labels l on l.run_id = n.run_id and l.event_seq = n.id where l.label = 'Idea'"
+                            ]
+                ( explained <> talked <> ended
+                    , (capped.code, take 1 capped.err)
+                    , take 1 waiting
+                    , take 1 done
+                    , drop 1 labelled
+                    )
+                    `shouldBe` (
+                                   [ "fuel.set -> architect"
+                                   , "architect.explain -> explain"
+                                   , "explain.done -> architect"
+                                   , "architect.research -> architect/research"
+                                   , "architect/research.spawned -> architect"
+                                   , "architect.engineer -> brief"
+                                   , "brief.confirmed -> spawn_delegates"
+                                   , "architect.enough -> architect/researchers"
+                                   , "architect/research.handed_back -> architect/researchers"
+                                   , "span_ended -> architect/notes"
+                                   , "architect/notes.done -> delegates"
+                                   ]
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state record: the spend at architect - Engineers allows 1 at this Fuel, all spent"
+                                       ]
+                                   )
+                               , ["RUN end your turn"]
+                               ,
+                                   [ "DONE "
+                                        <> Text.pack (repo.notes </> "notes.md")
+                                        <> " https://github.com/o/r/pull/7"
+                                   ]
+                               , ["one store"]
+                               )
 
         it "refuses init --pr of no GitHub PR URL in the house format" $ \repo -> do
             refused <-
@@ -1380,6 +1462,72 @@ spec = describe "the state binary" $ do
                     stopgaps `shouldReturn` ["key\tvalue\treason"]
                     lines' <- dumpOf bin repo run
                     length (filter ("stopgap_" `Text.isInfixOf`) lines') `shouldBe` 2
+
+            it
+                "finds a note, a question and an artifact by label: in state sql, show, and the packet's load lines"
+                $ \repo -> do
+                    _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
+                    run <- runOf bin repo
+                    before <- length <$> dumpOf bin repo run
+                    let at n = run <> ":" <> Text.pack (show (before + n))
+                    writeFile (repo.work </> "doc.md") "v1\n"
+                    for_
+                        [
+                            [ "note"
+                            , "--topic"
+                            , "design"
+                            , "--label"
+                            , "design"
+                            , "--label"
+                            , "Idea"
+                            , "one"
+                            , "store"
+                            ]
+                        , ["ask", "--kind", "Design", "--label", "design", "which", "store?"]
+                        , ["artifact", "doc.md", "--kind", "plan", "--label", "code"]
+                        , ["note", "--topic", "live", "no", "label"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    noted <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                [ "sql"
+                                , "select n.text from notes n join labels l on l.run_id = n.run_id and l.event_seq = n.id where l.label = 'design'"
+                                ]
+                    shown <- succeeded =<< state bin repo ["show"]
+                    packet <- succeeded =<< state bin repo ["resume"]
+                    counts <-
+                        traverse
+                            ( \sql ->
+                                subtract 1 . length <$> (succeeded =<< state bin repo ["sql", Text.unpack sql])
+                            )
+                            ( mapMaybe
+                                sqlLoaded
+                                ( takeWhile
+                                    ("  load: " `Text.isPrefixOf`)
+                                    (drop 1 (dropWhile (not . ("labels: " `Text.isPrefixOf`)) packet))
+                                )
+                            )
+                    ( noted
+                        , takeWhile ("  " `Text.isPrefixOf`) (drop 1 (dropWhile (/= "labels:") shown))
+                        , filter ("labels: " `Text.isPrefixOf`) packet
+                        , counts
+                        )
+                        `shouldBe` ( ["text", "one store"]
+                                   , ["  Idea: " <> at 1, "  code: " <> at 4, "  design: " <> at 1 <> ", " <> at 2]
+                                   ,
+                                       [ "labels: Idea 1 (last "
+                                            <> at 1
+                                            <> "), code 1 (last "
+                                            <> at 4
+                                            <> "), design 2 (last "
+                                            <> at 2
+                                            <> ")"
+                                       ]
+                                   , [1, 1, 2]
+                                   )
 
         describe "audit" $ do
             it "puts every ruling of a child run in show and in its hand-back" $ \repo -> do

@@ -1,5 +1,5 @@
 {- | The chief flow: a loop of requests. Each request is routed once to a
-whole flow, a block, a read-only discussion or a request no flow fits, runs
+whole flow, a block, a discussion or a request no flow fits, runs
 inline in this run, and ends in 'Result'; or it is handed whole to a child
 run beside this one. Then the run takes the next request or ends, once
 every such child has. A whole flow's branch and scope are its flow's name, so
@@ -19,12 +19,10 @@ import State.Category.Effect (
     Handler (FocusHandler, PickHandler),
  )
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
     Flow (..),
-    Group (..),
     Label (..),
     Name (..),
     Shape (..),
@@ -44,6 +42,7 @@ import State.Flow.Block (
     ShipS,
     agree,
     build,
+    delegates,
     describe,
     discuss,
     gather,
@@ -57,7 +56,6 @@ import State.Flow.Combinator (BranchS, ChoiceS, branch, choice)
 import State.Flow.Role.Architect (ArchitectS, architect)
 import State.Flow.Role.Engineer (EngineerS, engineer)
 import State.Flow.Role.TenX (TenXS, tenX)
-import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Request (RequestStep (..), Sing (..))
 
@@ -90,11 +88,6 @@ chief =
             :& (Label @"other" :-> Do Direct :> Into)
             :& (Label @"delegate" :-> Fork delegates engineer :> Into)
             :& End
-    -- The requests handed on whole, each a child run beside the chief: its
-    -- init (@state init --parent@) at the fork is its spawn. An engineer's, or a
-    -- 10x's: the child's own init names its flow, as the body is not drawn.
-    delegates :: Group 'PR
-    delegates = Group "delegates" (AgentRole (flowText EngineerFlow))
 
 type ChiefS =
     LoopS (DoS Fuel :>> ChoiceS 'Ctx Requests RequestFlows :>> CappedS (DoS Next))
@@ -124,7 +117,7 @@ type RequestFlows =
      , ForkS (HandleS PickE EngineerS) :>> IntoS
      ]
 
--- | The read-only discussion's branch and scope: "State.Role" runs it as the architect's.
+-- | The discussion's branch and scope: "State.Role" runs it as the architect's.
 discussion :: Name
 discussion = "discussion"
 
