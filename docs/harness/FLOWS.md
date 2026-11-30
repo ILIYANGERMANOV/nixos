@@ -138,14 +138,21 @@ Each child is a full engineer run of its own, with its own log, linked to the
 
 ## Architect
 
-From an idea to a design, changing no code. Each round the agent picks one:
+A talk with the user about a design, on the levels Idea > Principles >
+Design > Architecture > Code. Each round the agent picks one:
 
-- spawn a researcher on a fact gap;
+- explain, at the level the question needs, noting each finding with its
+  level as a label;
 - ask the user design questions;
-- write or edit the ticket.
+- spawn a researcher on a fact gap, or a review-lead on code, in the
+  background;
+- write or edit an issue, or a doc;
+- brief one child engineer, which starts once the user confirms the brief.
 
-`enough` waits for every researcher, merges their notes and ends the run.
-Source: [`Architect.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Flow/Role/Architect.hs#L17).
+`enough` waits for every researcher and merges their notes, then waits for
+every review-lead and the child engineer. The end names the notes, the
+issue and the child's PR.
+Source: [`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 ```mermaid
 
@@ -218,7 +225,7 @@ hand; the full render is [at the end](#chief).
 |---|---|---|
 | `engineer`, `10x`, `architect` | the whole flow, inline in the chief's run | above |
 | `blocks` | one part of the engineer flow, alone | [Blocks](#blocks) |
-| `discussion` | a read-only talk with researchers, no code | the architect's loop, without the ticket |
+| `discussion` | a talk with researchers | the shared `discuss` block the architect's talk also uses, with no other action |
 | `other` | a request no flow fits: the chief does it itself (`direct`) | - |
 | `delegate` | an engineer or a 10x as a background child run | the chief takes the next request at once and waits for it at the end |
 

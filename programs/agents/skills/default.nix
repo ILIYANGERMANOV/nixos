@@ -47,7 +47,7 @@ let
     "10x-engineer" # /10x-engineer - run engineers across issues and repos, merge what the user approved, factory only
     "android" # Android and Kotlin Multiplatform builds on the factory's global toolchain, factory only
     "address-pr-feedback" # /address-pr-feedback - answer PR review threads, explicit invocation only
-    "architect" # /architect - read-only design partner on the state kernel, writes a design ticket /engineer plans from; the chief loads it
+    "architect" # /architect - design talk on abstraction levels on the state kernel: an issue, a doc or one child engineer; the chief loads it
     "category-theory-doc" # Category Theory model of a design, model-invoked when asked for one
     "chief" # /chief - one run per session that routes each request to a flow, a block, a discussion or a direct fix, explicit invocation only
     "engineer" # /engineer - deliver a feature end to end; preloaded by the engineer agent

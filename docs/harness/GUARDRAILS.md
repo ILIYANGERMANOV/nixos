@@ -41,7 +41,7 @@ A cap is a **meter** on one step: what that step's outcomes spend (each
 ([`Limit`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L54)).
 The kernel only counts a `one per group` limit; it refuses nothing there.
 
-The ten meters:
+The twelve meters:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
@@ -49,6 +49,8 @@ The ten meters:
 | Researchers | `research` (design) | architect, chief discussion | 10 | 30 | 60 | Extend |
 | Interview questions | `interview` | engineer, 10x | 15 | 30 | 50 | Extend |
 | Discussion questions | `discuss` | architect, chief discussion | 50 | 100 | 200 | Extend |
+| Reviewers | `review_code` | architect | 2 | 5 | 10 | Extend |
+| Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
 | Questions | `confirm.questions` | engineer, 10x | 10 | 10 | 10 | Extend |
 | Plan rounds | `adjust.done` | engineer, 10x | 5 | 5 | 5 | Stop |
 | Re-reviews | `pick.loop` | engineer | 1 | 3 | 5 | Refuse: only `pick.final` is left |

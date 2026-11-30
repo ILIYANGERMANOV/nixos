@@ -119,7 +119,7 @@ them:
 | One task to a ready PR, or an existing PR finished. **Start here.** | `/engineer <task>` |
 | Many requests in one session, a discussion, a direct fix | `/chief <prompt>` |
 | An epic: many PRs, built in parallel | `/10x-engineer` (factory only) |
-| A read-only design talk, maybe ending in a GitHub issue | `/architect` |
+| A design talk on abstraction levels, ending in an issue, a doc or a child engineer | `/architect` |
 | The app driven in a headless browser, the proof posted on the PR | `/qa <PR>` |
 | A branch or PR cleaned up or reviewed | `/refactor`, `/pragmatic-review` |
 
@@ -128,7 +128,7 @@ tells it to stop and to ask you to run `/chief resume` in a fresh session.
 
 ## What it guarantees
 
-The [vision](../../programs/agents/VISION.md#properties-draft)'s
+The [vision](../../programs/agents/VISION.md#design)'s
 properties. Replayable is above; the other five follow. They hold
 whatever the model. A weaker model lowers the quality of the judgment
 steps, never these.
