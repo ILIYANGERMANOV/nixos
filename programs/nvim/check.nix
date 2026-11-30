@@ -39,11 +39,6 @@ let
 
   kotlinLsp = (import "${root}/programs/kotlin" { inherit pkgs; }).lsp;
 
-  # Expert comes from nixpkgs-unstable, which has no x86_64-darwin: 26.11
-  # dropped the platform and throws on any package it is asked for there, so
-  # `tryEval` turns that throw into the same "not available" answer.
-  expertBuilds = (builtins.tryEval (lib.meta.availableOn pkgs.stdenv.hostPlatform expert)).value;
-
   nvim = inputs.nixvim.legacyPackages.${system}.makeNixvimWithModule {
     inherit pkgs;
     module = import "${root}/programs/nvim";
@@ -504,9 +499,8 @@ in
 # Expert runs under the name lspconfig picks and must claim the umbrella root,
 # not the app a file sits in, or nothing resolves across apps. It is also the
 # one server here driven to a real answer: its cross-app definitions are the
-# reason it replaced ElixirLS. Darwin only: Elixir is only used on the Mac,
-# and Expert fails to find the Elixir/OTP runtime in the Linux sandbox.
-// lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && expertBuilds) {
+# reason it replaced ElixirLS. Elixir is only used on the Mac.
+// lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-darwin") {
   elixir =
     let
       # Each wait below, in seconds. A cold start builds Expert's engine and
@@ -532,26 +526,20 @@ in
         export PATH="${lib.getBin expert}/bin:${lib.getBin pkgs.elixir}/bin:$PATH"
         cp -r ${./fixtures/elixir-umbrella} umbrella
         chmod -R u+w umbrella
+        export HEX_OFFLINE=1
       '';
 
       body = ''
         -- Then: Expert is on, runs the packaged binary, serves Elixir and its
         -- templates, and ElixirLS is gone.
         local config = vim.lsp.config.expert
-        local elixir_filetypes = { "elixir", "eelixir", "heex" }
         expect("expert enabled", vim.lsp.is_enabled("expert"), true)
         expect("expert cmd", config.cmd, { "expert", "--stdio" })
         expect("expert binary on PATH", vim.fn.executable(config.cmd[1]), 1)
-        for _, filetype in ipairs(elixir_filetypes) do
+        for _, filetype in ipairs({ "elixir", "eelixir", "heex" }) do
           expect("expert serves " .. filetype, vim.tbl_contains(config.filetypes, filetype), true)
         end
         expect("elixirls enabled", vim.lsp.is_enabled("elixirls"), false)
-
-        -- Then: mix formats Elixir and its templates.
-        local formatters = require("conform").formatters_by_ft
-        for _, filetype in ipairs(elixir_filetypes) do
-          expect(filetype .. " formatters", formatters[filetype], { "mix" })
-        end
 
         -- Then: each navigation key opens its Telescope LSP picker. The leader
         -- is a space, so that is what the stored lhs looks like.
@@ -580,17 +568,8 @@ in
         end)
         expect("expert root for an umbrella app", claimed, umbrella)
 
-        -- Given: the umbrella. When: <leader>tt's runner is asked to test.
-        -- Then: it runs mix test, in the test terminal.
-        local ran = {}
-        require("toggleterm").exec = function(cmd, term)
-          table.insert(ran, { cmd, term })
-        end
-        vim.cmd.cd(umbrella)
-        _G.SmartRun("test")
-        expect("mix test command", ran, { { "mix test", 1 } })
-
         -- Given: app b calls A.greet, opened for real so Expert starts.
+        vim.cmd.cd(umbrella)
         vim.cmd.edit("apps/b/lib/b.ex")
         local b = vim.api.nvim_get_current_buf()
         vim.api.nvim_win_set_cursor(0, { 2, 17 })

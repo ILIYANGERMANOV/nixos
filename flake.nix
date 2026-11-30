@@ -238,8 +238,8 @@
         // pkgs.lib.optionalAttrs (nvimChecks ? kotlin) { nvim-kotlin = nvimChecks.kotlin; }
         # That an Elixir file gets Expert running the binary adapters/elixir.nix
         # picks, rooted at the umbrella, that <leader>gd and references resolve
-        # across umbrella apps against the real server, the navigation keys,
-        # and that <leader>tt runs `mix test`. Only on a Mac where Expert builds.
+        # across umbrella apps against the real server, and the navigation
+        # keys. aarch64-darwin only.
         // pkgs.lib.optionalAttrs (nvimChecks ? elixir) { nvim-elixir = nvimChecks.elixir; }
         # The /qa runtime: the wallet helper against a synthetic dApp with a
         # generated key (EIP-6963 discovery, connect, signatures that verify,
