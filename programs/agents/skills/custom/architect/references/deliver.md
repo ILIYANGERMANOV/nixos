@@ -81,8 +81,10 @@ single PR can close. The skill's Deliver says how it is filed.
 
 ## Doc
 
-A doc is the same sections, as a markdown file. A decision record follows
-the repo's ADR shape instead, as `levels.md`'s Decisions says.
+A doc is the same sections, as a markdown file in the repo or the notes
+dir, where the user asks. A decision record follows the repo's ADR shape
+instead, as `levels.md`'s Decisions says. A section added to an existing
+file, such as a README, follows that file's shape.
 
 ## Engineer brief
 

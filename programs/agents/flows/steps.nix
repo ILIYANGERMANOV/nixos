@@ -105,10 +105,11 @@ let
         tools = [ "shell" ];
       };
       doc = architectStep {
-        task = "Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.";
+        task = "Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.";
         tools = [
           "read"
           "edit"
+          "shell"
         ];
       };
       brief = architectStep {

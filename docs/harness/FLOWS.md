@@ -146,7 +146,7 @@ Design > Architecture > Code. Each round the agent picks one:
 - ask the user design questions;
 - spawn a researcher on a fact gap, or a review-lead on code, in the
   background;
-- write or edit an issue, or a doc;
+- write or edit an issue, or a markdown doc in the repo or its notes;
 - brief one child engineer, which starts once the user confirms the brief.
 
 `enough` waits for every researcher and merges their notes, then waits for

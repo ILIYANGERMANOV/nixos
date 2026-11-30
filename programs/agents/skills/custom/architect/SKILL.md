@@ -187,8 +187,11 @@ pseudo-code.
   "<title>" --body-file -`; `gh issue comment` adds to it. The body is a
   quoted heredoc (`<<'EOF'`). Then `state record ticket.written <url>`, the
   same url after an edit.
-- **Doc:** a markdown file in the notes dir. A doc meant for the repo,
-  such as an ADR, is built by the child engineer instead. Then `state record doc.written <path>` and
+- **Doc:** a markdown file you write or edit yourself, where the user
+  asks: in the repo, such as a design doc, an ADR or a README section, or
+  in the notes dir. Commit only when the user asks. Code changes go through
+  the child engineer, never your own edits. Then
+  `state record doc.written <path>` and
   `state artifact <path> --kind notes --label <level>`.
 
 Write the issue so `/engineer <url>` plans from its Decisions without

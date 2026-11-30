@@ -25,7 +25,7 @@ RUN one option below
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
-Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
@@ -126,7 +126,7 @@ RUN state record doc.written <path>
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
-Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 
 == brief
 ASK Confirm the engineer's brief: confirmed, or adjusted?
@@ -194,7 +194,7 @@ RUN one option below
   Reviewers: 0 of 5 used, 5 left
   Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
-Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
@@ -295,7 +295,7 @@ RUN state record doc.written <path>
   Discussion questions: 0 of 100 used, 100 left
   Reviewers: 0 of 5 used, 5 left
   Engineers: 0 of 1 used, 1 left
-Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 
 == brief
 ASK Confirm the engineer's brief: confirmed, or adjusted?
@@ -363,7 +363,7 @@ RUN one option below
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
 Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
-Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --label <level>`. Then record `explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
@@ -464,7 +464,7 @@ RUN state record doc.written <path>
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
-Doc: write or edit a markdown doc in the notes directory, as the skill says. Then record `doc.written <path>`.
+Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 
 == brief
 ASK Confirm the engineer's brief: confirmed, or adjusted?
