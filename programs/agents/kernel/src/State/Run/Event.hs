@@ -565,7 +565,47 @@ labelsOf = \case
     Asked _ labels -> labels
     ArtifactLogged _ _ _ labels -> labels
     Noted _ _ labels -> labels
-    _ -> mempty
+    Started {} -> mempty
+    Targeted {} -> mempty
+    Extended {} -> mempty
+    Gapped {} -> mempty
+    Took {} -> mempty
+    Stopped {} -> mempty
+    RetaggedSecurity {} -> mempty
+    RuledOn {} -> mempty
+    Forwarded {} -> mempty
+    Answered {} -> mempty
+    QuestionParked {} -> mempty
+    Overridden {} -> mempty
+    Refused {} -> mempty
+    Spawning {} -> mempty
+    Spawned {} -> mempty
+    Resumed {} -> mempty
+    HandedBack {} -> mempty
+    TaskMoved {} -> mempty
+    Held {} -> mempty
+    ActedOn {} -> mempty
+    TaskAdded {} -> mempty
+    Restarted -> mempty
+    WorkerHandedBack {} -> mempty
+    AgentEnded {} -> mempty
+    Suspended {} -> mempty
+    Focused {} -> mempty
+    Voided {} -> mempty
+    WorktreeMoved {} -> mempty
+    HandedOver {} -> mempty
+    SessionStarted {} -> mempty
+    GapMoved {} -> mempty
+    SpanStarted {} -> mempty
+    SpanEnded {} -> mempty
+    EpicMoved {} -> mempty
+    TaskHead {} -> mempty
+    TaskBaseChanged {} -> mempty
+    Instructed {} -> mempty
+    UserNeeded {} -> mempty
+    UserNeededDone {} -> mempty
+    StopgapSet {} -> mempty
+    StopgapUnset {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

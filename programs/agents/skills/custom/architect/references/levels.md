@@ -34,8 +34,12 @@ ladder orders kinds of description, not every pair of them.
 | refine | ↓ | how? | from a higher level, one choice below that keeps every property above |
 | sideways | ↔ | how else? | the same level, another choice: compare on the same axes |
 
-Any jump is allowed, such as Idea straight to Code. A jump still keeps the
-answer at one level per tag.
+A move is relative to the previous answer's level, or, on a first answer,
+to the level the user asked from.
+
+Any jump is allowed, such as Idea straight to Code. A jump takes ↓ or ↑ by
+its direction and names both levels: `[Code] ↓ refine (Idea -> Code)`. It
+still keeps the answer at one level per tag.
 
 **Lift and refine are a Galois connection** (`lift ⊣ refine`), the standard
 of abstract interpretation (Cousot and Cousot 1977):
@@ -143,7 +147,8 @@ One line each, in this shape:
 
 - Mark each *(law)*, when it becomes a design equation, or *(guide)*, when
   it steers choices only.
-- Mark *(added by architect)* each one you add.
+- Mark *(added by architect)* each one you add. Confirm it with the user
+  through `discuss` before it drives a Design or enters Decisions.
 - No ranking and no cap: list every important one. Missing one hides a
   core of the design: once, "hooks call our lawful code" was left out.
 - The example takes the form that fits: a sentence, a command, a snippet.
