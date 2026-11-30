@@ -507,8 +507,8 @@ jobReply steps name input call job = case job of
         , Just why <- Route.parentlessInit steps command ->
             pure (Deny why)
     Routes gate ->
-        callerBinding call >>= \(slot, bound) -> case (bound, gate) of
-            (Just binding, _) -> case gate of
+        callerBinding call >>= \(slot, bound) -> case bound of
+            Just binding -> case gate of
                 RunsShell command -> case stateCalls steps call.cwd command of
                     [] -> pure Quiet
                     calls ->
@@ -521,7 +521,7 @@ jobReply steps name input call job = case job of
                 Edits _ -> pure Quiet
                 Writes _ -> pure Quiet
                 Spawns -> pure Quiet
-            (Nothing, _) -> do
+            Nothing -> do
                 began <-
                     maybe
                         (pure Nothing)

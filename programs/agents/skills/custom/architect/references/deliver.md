@@ -90,6 +90,6 @@ file, such as a README, follows that file's shape.
 
 The `## Plan` of what `state brief engineer` prints holds these sections,
 from Context and scope to Trade-offs & gaps. Its own
-`## Acceptance criteria` takes the criteria. Its `## The user's words` quotes the request that started
-the build, verbatim. An open question blocks the brief: settle it in the
+`## Acceptance criteria` takes the criteria. Its `## The user's words`
+quotes the request that started the build, verbatim. An open question blocks the brief: settle it in the
 talk first.

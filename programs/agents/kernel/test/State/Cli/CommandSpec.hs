@@ -142,6 +142,9 @@ spec = describe "State.Cli.Command" $ do
             Left said -> case usage "state" said of
                 Right _ -> Left "help"
                 Left text -> Left (Text.takeWhile (/= '\n') text)
+        -- The labels a note given this one --label parses to.
+        noteLabelled raw =
+            labelled (parse ["note", "--topic", "t", "--label", raw, "text"])
         -- The event @record@ appends, at HEAD 'sha' when it records one.
         recorded argv = case parse ("record" : argv) of
             Right (OnRun (Record (Plain event))) -> Right event
@@ -567,40 +570,25 @@ spec = describe "State.Cli.Command" $ do
                 ]
                 `shouldBe` replicate 4 (Right (runLabels ["code", "design"]))
 
-        it "takes a label of 1 to 63 letters, digits, - _ or ., case kept" $
-            map
-                (labelled . parse . (["note", "--topic", "t", "--label"] <>) . (: ["text"]))
-                ["a", "Design", "v2.1_draft-B", Text.replicate 63 "x"]
-                `shouldBe` map
-                    (\raw -> Right (runLabels [raw]))
-                    ["a", "Design", "v2.1_draft-B", Text.replicate 63 "x"]
+        it "takes a label of 1 to 63 letters, digits, - _ or ., case kept" $ do
+            let valid = ["a", "Design", "v2.1_draft-B", Text.replicate 63 "x"]
+            map noteLabelled valid `shouldBe` map (\raw -> Right (runLabels [raw])) valid
 
         it
             "refuses a label past 63 characters, with an edge not a letter or digit, or another character"
-            $ map
-                (labelled . parse . (["note", "--topic", "t", "--label"] <>) . (: ["text"]))
-                [ ""
-                , Text.replicate 64 "x"
-                , "-design"
-                , "design."
-                , "_x"
-                , "a b"
-                , "a/b"
-                , "x\233"
-                , "a=b"
-                ]
-                `shouldBe` map
-                    (Left . ("--label " <>))
-                    [ ""
-                    , Text.replicate 64 "x"
-                    , "-design"
-                    , "design."
-                    , "_x"
-                    , "a b"
-                    , "a/b"
-                    , "x\233"
-                    , "a=b"
-                    ]
+            $ do
+                let invalid =
+                        [ ""
+                        , Text.replicate 64 "x"
+                        , "-design"
+                        , "design."
+                        , "_x"
+                        , "a b"
+                        , "a/b"
+                        , "x\233"
+                        , "a=b"
+                        ]
+                map noteLabelled invalid `shouldBe` map (Left . ("--label " <>)) invalid
 
         it "takes a handover's next steps in order" $
             handedOver
