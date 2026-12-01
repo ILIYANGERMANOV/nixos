@@ -431,7 +431,7 @@ spec = describe "the hooks" $ do
                 `shouldBe` map
                     (Right . Just . Begins . TypedSkill EngineerSkill)
                     [ Goal <$> parseVerbatim "fix the build"
-                    , Just (Resume (Just (runId "0a1b2c3d")))
+                    , Just Resume
                     , Nothing
                     , Nothing
                     ]
@@ -447,15 +447,18 @@ spec = describe "the hooks" $ do
                 `shouldBe` replicate 3 (Right Nothing)
 
     describe "the words typed after a lead skill" $ do
-        it "ask to take a run over as resume and a run id, alone" $
-            map typedOf ["resume 0a1b2c3d", "  resume   0a1b2c3d\n"]
-                `shouldBe` replicate 2 (Just (Resume (Just (runId "0a1b2c3d"))))
-
-        it "ask to take a run over, naming none, at any other resume, never a goal" $
-            map
+        it
+            "ask to take a run over at any leading resume, with a run id or not, never a goal"
+            $ map
                 typedOf
-                ["resume", " resume\n", "resume the old work", "resume 0a1b2c3d now"]
-                `shouldBe` replicate 4 (Just (Resume Nothing))
+                [ "resume 0a1b2c3d"
+                , "  resume   0a1b2c3d\n"
+                , "resume"
+                , " resume\n"
+                , "resume the old work"
+                , "resume 0a1b2c3d now"
+                ]
+                `shouldBe` replicate 6 (Just Resume)
 
         it "are a goal when resume does not lead them" $
             map typedOf ["fix the resume page", "resumed work"]
@@ -472,7 +475,7 @@ spec = describe "the hooks" $ do
                         )
                 case typedOf typed of
                     Just (Goal goal) -> verbatimText goal === typed
-                    Just (Resume _) -> take 1 (Text.words typed) === ["resume"]
+                    Just Resume -> take 1 (Text.words typed) === ["resume"]
                     Nothing -> Text.all isSpace typed === True
 
     describe "what a tool's result binds" $ do

@@ -160,7 +160,7 @@ import State.Run.Fold (
     over,
     unvoided,
  )
-import State.Run.Id (digestOf, parseRunId)
+import State.Run.Id (digestOf)
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
@@ -601,16 +601,15 @@ spawnedBegin steps spawned = case leads spawned of
 a new run's goal, word for word. A take-over is never a goal: its run keeps
 the one it started with.
 -}
-data Typed = Resume (Maybe RunId) | Goal Verbatim
+data Typed = Resume | Goal Verbatim
     deriving stock (Eq, Show)
 
-{- | What these typed words ask; 'Nothing' for blank ones. Words led by
-@resume@ are a take-over, of a run only when a run id alone follows.
+{- | What these typed words ask; 'Nothing' for blank ones. Any words led by
+@resume@ are a take-over: the skill reads its run id, not the kernel.
 -}
 typedOf :: Text -> Maybe Typed
 typedOf args = case Text.words args of
-    ["resume", word] -> Just (Resume (parseRunId word))
-    "resume" : _ -> Just (Resume Nothing)
+    "resume" : _ -> Just Resume
     _ -> Goal <$> parseVerbatim args
 
 {- | The skills a lead's run begins under, as the skill catalog names them

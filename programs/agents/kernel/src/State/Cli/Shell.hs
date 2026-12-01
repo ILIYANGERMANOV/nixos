@@ -578,7 +578,7 @@ stashGoal call typed =
         Just slot ->
             telling BeginHook Nothing . ("" <$) $ case typed of
                 Just (Hook.Goal goal) -> writeWhole (goalFile slot) (verbatimText goal)
-                Just (Hook.Resume _) -> FileSystem.removeFile (goalFile slot)
+                Just Hook.Resume -> FileSystem.removeFile (goalFile slot)
                 Nothing -> FileSystem.removeFile (goalFile slot)
         Nothing -> pure ""
 
@@ -1708,10 +1708,7 @@ rereadable =
         ( \_ run ->
             ( []
             , Right
-                ( [ file
-                  | (_, file) <- Map.elems (newest (artifactsOf run.logged))
-                  , keepsContent file.kind
-                  ]
+                ( keptFiles run.logged
                 , unregistered run
                 )
             )
@@ -1723,6 +1720,14 @@ rereadable =
                     <*> traverse (\path -> (path,) <$> FileSystem.readContents path) transcripts
             Ran (Left _) -> pure (Reread [] [])
             NoRun -> pure (Reread [] [])
+
+-- | The newest file of each path these lines registered, of a kind that keeps its bytes.
+keptFiles :: (Foldable t) => t Envelope -> [FileArtifact]
+keptFiles logged =
+    [ file
+    | (_, file) <- Map.elems (newest (artifactsOf logged))
+    , keepsContent file.kind
+    ]
 
 {- | The transcripts the run's sessions name that no artifact of the run
 names yet: each is registered once, the first time it is read (S9).
@@ -3356,11 +3361,9 @@ restored loaded = do
   where
     notes = loaded.state.start.notes
     files =
-        [ file
-        | (_, file) <- Map.elems (newest (artifactsOf loaded.logged))
-        , keepsContent file.kind
-        , equalFilePath notes (takeDirectory (absPathText file.ref.path))
-        ]
+        filter
+            (equalFilePath notes . takeDirectory . absPathText . (.ref.path))
+            (keptFiles loaded.logged)
     restore file =
         Log.blob file.ref.sha256 >>= \case
             Nothing -> pure ""
