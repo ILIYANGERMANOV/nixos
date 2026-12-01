@@ -245,6 +245,7 @@ def parse_claude(payload: Json, tools: ToolNames, read: Reads) -> Event:
                 Path(cwd),
                 parse_agent(payload),
                 SkillName(skill),
+                typed_args(payload),
                 harness=HARNESS,
                 transcript=session_transcript,
             )
@@ -286,6 +287,16 @@ def parse_call(tool_use_id: Json) -> CallId | None:
             return CallId(call)
         case _:
             raise ValueError(f"tool_use_id {tool_use_id!r} is not a string")
+
+
+def typed_args(payload: JsonObject) -> str | None:
+    """The words the person typed after a `/<command>`. An MCP prompt's
+    arguments (`expansion_type` `mcp_prompt`) are no typed words: none."""
+    match payload:
+        case {"expansion_type": "slash_command", "command_args": str(args)}:
+            return args
+        case _:
+            return None
 
 
 def parse_agent(payload: JsonObject) -> Agent | None:

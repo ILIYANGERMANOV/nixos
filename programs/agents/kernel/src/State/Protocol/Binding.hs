@@ -10,15 +10,16 @@ is at, so each hook first reads the agent's binding to its run:
 <root>/<session>/span-<agent id>            the span of the agent: its run, and its span_started seq
 <root>/<session>/lead-<main|agent id>       the lead skill an agent began (@engineer@)
 <root>/<session>/led-<main|agent id>        the run an agent's own @state init@ bound it to
+<root>/<session>/goal-<main|agent id>       the goal typed with a lead skill, until its run logs it
 @
 
-The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the @run@
-line @state init@ prints, so init's output and the store share one codec. An
+The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the run
+id alone, the @run <id>@ line @state init@ prints, so init's output and the
+store share one codec: the run store places the run at its worktree. An
 agent binds itself by its @state init@; a worker, which never inits, is bound
 by its spawner's hook to the spawner's run.
 -}
 module State.Protocol.Binding (
-    Binding (..),
     renderBinding,
     parseBinding,
     bindingIn,
@@ -37,53 +38,35 @@ module State.Protocol.Binding (
     spanFile,
     leadFile,
     ledFile,
+    goalFile,
     sessionDir,
     slottedAgents,
-    Worktree (..),
+    Lookup (..),
     resolve,
-    staleNote,
-    rebound,
 ) where
 
+import Data.Char (isSpace)
 import Data.List (isPrefixOf)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Run.Event (SessionId (..))
 import State.Run.Id (AgentId (..), RunId, SpanId (..), parseRunId, runIdText)
-import System.FilePath (equalFilePath, isAbsolute, (</>))
+import System.FilePath (isAbsolute, (</>))
 import Text.Read (readMaybe)
 
--- | A run, its notes dir and the top of the worktree it is at, both absolute.
-data Binding = Binding {run :: RunId, notes :: FilePath, toplevel :: FilePath}
-    deriving stock (Eq, Show)
+-- | @run <id>@: a binding's file, and the line @state init@ prints.
+renderBinding :: RunId -> Text
+renderBinding run = "run " <> runIdText run
 
-{- | @run <id> <notes> <toplevel>@, space separated. The run id is init's hex
-and the notes dir holds no whitespace (init's parser refuses it); the toplevel
-comes last and is the rest of the line, as git may name a path with spaces.
--}
-renderBinding :: Binding -> Text
-renderBinding binding =
-    Text.unwords
-        [ "run"
-        , runIdText binding.run
-        , Text.pack binding.notes
-        , Text.pack binding.toplevel
-        ]
+-- | A line that is a whole binding, @run <id>@; any other line, one with more after the id too, is none.
+parseBinding :: Text -> Maybe RunId
+parseBinding line = case Text.stripPrefix "run " line of
+    Just raw | not (Text.any isSpace raw) -> parseRunId raw
+    _ -> Nothing
 
-parseBinding :: Text -> Maybe Binding
-parseBinding line = do
-    rest <- Text.stripPrefix "run " line
-    let (rawRun, afterRun) = Text.breakOn " " rest
-    run <- parseRunId rawRun
-    (notes, afterNotes) <- Text.breakOn " " <$> Text.stripPrefix " " afterRun
-    toplevel <- Text.stripPrefix " " afterNotes
-    if Text.null notes || Text.null toplevel || Text.elem '\n' toplevel
-        then Nothing
-        else Just (Binding run (Text.unpack notes) (Text.unpack toplevel))
-
--- | The binding among a text's lines: a successful @state init@'s output, or a binding's file.
-bindingIn :: Text -> Maybe Binding
+-- | The binding among a text's lines: a binding's file, or a successful @state init@'s output.
+bindingIn :: Text -> Maybe RunId
 bindingIn = listToMaybe . mapMaybe parseBinding . Text.lines
 
 {- | A subagent's span: the run its spawner logged it in, and its id there.
@@ -179,14 +162,29 @@ a child run from a worker in it. Never removed.
 ledFile :: Slot -> FilePath
 ledFile slot = slot.dir </> (ledPrefix <> slot.name)
 
+{- | The goal typed with a lead skill (@/engineer fix the build@), word for
+word, until the bind of the agent's @state init@ logs it to the run and
+removes it.
+-}
+goalFile :: Slot -> FilePath
+goalFile slot = slot.dir </> (goalPrefix <> slot.name)
+
 -- | The session's own agent's slot, and the prefixes of the files beside a slot.
-mainName, stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix :: FilePath
+mainName
+    , stashPrefix
+    , stopPrefix
+    , spanPrefix
+    , leadPrefix
+    , ledPrefix
+    , goalPrefix ::
+        FilePath
 mainName = "main"
 stashPrefix = "handback-"
 stopPrefix = "stop-"
 spanPrefix = "span-"
 leadPrefix = "lead-"
 ledPrefix = "led-"
+goalPrefix = "goal-"
 
 -- | The directory of a slot's session, whose names 'slottedAgents' reads.
 sessionDir :: Slot -> FilePath
@@ -201,45 +199,20 @@ slottedAgents names =
     , not
         ( any
             (`isPrefixOf` name)
-            [stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix]
+            [stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix, goalPrefix]
         )
     ]
 
--- | Whether a binding's worktree still stands: one is removed once its PR merged.
-data Worktree = Standing | Removed
+-- | Where a hook finds the caller's run: the run it is bound to, or the run at the worktree a directory is in.
+data Lookup = BoundRun RunId | RunAt FilePath
     deriving stock (Eq, Show)
 
-{- | The directory a hook runs the caller's run in: its binding's worktree
-while it stands, none once it is removed (its run is done); with no binding,
-the session's own agent's directory; an unbound subagent has none, as its
-directory is its spawner's and may hold another run.
+{- | Where a hook finds the caller's run: the one it is bound to; with no
+binding, the session's own agent's directory; an unbound subagent has none,
+as its directory is its spawner's and may hold another run.
 -}
-resolve :: Key -> Maybe (Binding, Worktree) -> FilePath -> Maybe FilePath
+resolve :: Key -> Maybe RunId -> FilePath -> Maybe Lookup
 resolve key bound cwd = case (bound, key) of
-    (Just (binding, Standing), _) -> Just binding.toplevel
-    (Just (_, Removed), _) -> Nothing
-    (Nothing, Main) -> Just cwd
+    (Just run, _) -> Just (BoundRun run)
+    (Nothing, Main) -> Just (RunAt cwd)
     (Nothing, AgentKey _) -> Nothing
-
--- | A binding whose worktree holds another run now: the hook records nothing and says so.
-staleNote :: Binding -> RunId -> Maybe Text
-staleNote binding here
-    | binding.run == here = Nothing
-    | otherwise =
-        Just
-            ( "state: this agent is bound to run "
-                <> runIdText binding.run
-                <> ", but "
-                <> Text.pack binding.toplevel
-                <> " holds run "
-                <> runIdText here
-                <> " now; the hook recorded nothing\n"
-            )
-
--- | A binding of the run to the worktree it moved from, bound to the one it moved to; none for another.
-rebound :: RunId -> FilePath -> FilePath -> Binding -> Maybe Binding
-rebound run from to binding
-    | binding.run == run
-    , equalFilePath binding.toplevel from =
-        Just binding {toplevel = to}
-    | otherwise = Nothing

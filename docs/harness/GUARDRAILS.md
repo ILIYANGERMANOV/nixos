@@ -192,7 +192,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-resume` | session start | records `session_started` (harness, transcript, source, model), and `Restarted` if agents were lost; prints `state show` and `state next` | `sessionOf`, `restartOf` | best effort |
 | `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather; prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
 | `state-handback` | before a hand-back | records the worker's hand-back | `handbackPlan` | best effort |
-| `state-bind` | after a shell or a spawn | binds the agent to its run after `state init`, and a spawned worker | `bindOf` | best effort |
+| `state-bind` | after a shell or a spawn | binds the agent to its run after `state init`, and a spawned worker; records `session_started` (trigger `init`) when another session bound the run last | `bindOf` | best effort |
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back | `agentsEnded` | best effort |
@@ -202,6 +202,8 @@ Seven state hooks, each `state-hook <name>`
 
 - a subagent's `state init` with no `--parent`;
 - a `state` call aimed at another run than the agent's own or its child's;
+- a `state` call of a session whose run another session's `state init` took
+  over since, with `fix: stop`;
 - a lead's edit, write, spawn, `git commit`, `git push`, `gh pr create` or
   `gh pr merge` before its `state init`.
 
@@ -229,10 +231,14 @@ The context guard speaks at the warn limit, at the stop limit, then every
 about 4 minutes yourself. Past the stop:
 
 - **A subagent** commits, pushes and hands back a short note, so a fresh
-  agent continues from the log.
-- **The top-level lead** commits, pushes, writes a short note to its notes
-  dir and asks the user to run `/chief resume` in a fresh session
-  ([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)).
+  agent continues from the log. An `engineer` first runs `state note` and
+  `state handover --reason context`.
+- **The top-level lead** commits and pushes. Leading a `state` run, it runs
+  `state note` and `state handover --reason context`, runs each `fix:` line
+  a refused handover prints, and asks the user to run `/<role> resume <run>`
+  in a fresh session
+  ([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)). Any
+  other session writes a short note to its notes dir instead.
 
 | Who | Warn | Stop |
 |---|---|---|

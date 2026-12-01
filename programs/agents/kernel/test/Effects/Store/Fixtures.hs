@@ -103,6 +103,7 @@ import State.Run.EventGen (
     genSpanEnding,
     genText,
     genUsage,
+    genVerbatim,
     ijson,
     line,
     run,
@@ -110,12 +111,14 @@ import State.Run.EventGen (
     stopgapKey,
     titled,
     uri,
+    verbatim,
  )
 import State.Run.Fold (Pending (..), RunState (..), Worker (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Id (SpanId (..))
 import State.Run.RunGen (g)
 import State.Run.Stopgap (StopgapAt (..))
+import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import System.FilePath ((</>))
 
 {- | The log of these events with questions and context put between them.
@@ -184,8 +187,8 @@ asking events = do
               , HandedOver
                     <$> ( Handover
                             <$> Gen.enumBounded
-                            <*> genText
-                            <*> Gen.nonEmpty (Range.linear 1 3) genText
+                            <*> genVerbatim
+                            <*> Gen.nonEmpty (Range.linear 1 3) genVerbatim
                         )
               , SpanStarted
                     <$> ( SpanStart (AgentRole "researcher") (Harness "claude-code")
@@ -288,7 +291,11 @@ contextRun =
                    )
                , (Nothing, SpanEnded (SpanId 3) (WithHandback ReadyWord "READY") unreported)
                , (Nothing, SpanEnded (SpanId 4) NoHandback unreported)
-               , (s1, SessionStarted (Session (Harness "claude-code") Nothing "startup" Nothing))
+               ,
+                   ( s1
+                   , SessionStarted
+                        (Session (Harness "claude-code") Nothing (ByHarness Startup) Nothing)
+                   )
                , (s1, Noted "traps" "cold cache" mempty)
                ,
                    ( Nothing
@@ -317,7 +324,12 @@ contextRun =
                    )
                ,
                    ( s1
-                   , HandedOver (Handover Context "half done" ("state next" :| ["state resume"]))
+                   , HandedOver
+                        ( Handover
+                            Context
+                            (verbatim "half done")
+                            (verbatim "state next" :| [verbatim "state resume"])
+                        )
                    )
                , (Nothing, Overridden (StateName "plan") "the research is in")
                , (Nothing, Event.Stopped (Stop Blocked "out of options"))

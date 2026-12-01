@@ -12,6 +12,7 @@ module Effects.Log (
     readUntil,
     locked,
     appending,
+    appendingAt,
     Appending (..),
     eventsOnly,
     blob,
@@ -19,6 +20,9 @@ module Effects.Log (
     Unread (..),
     children,
     inNotes,
+    activeAt,
+    lastAt,
+    placeOf,
     report,
     sql,
     runLogIO,
@@ -54,6 +58,7 @@ import Data.Payload.Upcast (Upcasts, shipped)
 import Data.Projection (Projections (..))
 import Data.Projection.Gaps qualified as Gaps
 import Data.Projection.Registry qualified as Registry
+import Data.Projection.Runs (StatusCase (ActiveCase), statusName)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -91,10 +96,18 @@ data Log :: Effect where
     -- | The run's log as the fold reads it, its rows up to this seq if one is given, without the write lock.
     ReadUntil :: RunId -> Maybe Natural -> Log m (Either Unread Logged)
     Locked :: RunId -> (Either Unread Logged -> (Appending, a)) -> Log m a
+    LockedAt ::
+        FilePath ->
+        RunId ->
+        ([(RunId, Either Unread Logged)] -> Either Unread Logged -> (Appending, a)) ->
+        Log m a
     -- | The blob stored under this key, if any: across runs, as content is stored once.
     ReadBlob :: Sha256 -> Log m (Maybe Blob)
     Children :: RunId -> Log m [RunId]
     InNotes :: FilePath -> Log m [RunId]
+    ActiveAt :: FilePath -> Log m [RunId]
+    LastAt :: FilePath -> Log m (Maybe RunId)
+    PlaceOf :: RunId -> Log m (Maybe FilePath)
     {- | A fixed report over every run, as TSV. Only the real store answers
     it, as SQLite computes it (#552 s9): the in-memory double has no SQL.
     -}
@@ -164,6 +177,18 @@ appending ::
     RunId -> (Either Unread Logged -> (Appending, a)) -> Eff es a
 appending run = send . Locked run
 
+{- | 'appending', @decide@ also given the log of each run 'activeAt' this
+worktree, read under the same lock: two decisions over one worktree never
+both find it free (ADR 0014).
+-}
+appendingAt ::
+    (Log :> es) =>
+    FilePath ->
+    RunId ->
+    ([(RunId, Either Unread Logged)] -> Either Unread Logged -> (Appending, a)) ->
+    Eff es a
+appendingAt worktree run = send . LockedAt worktree run
+
 {- | The blob stored under this key, if any. A stored blob whose content
 does not hash to its key throws: the store was edited, an outage.
 -}
@@ -177,6 +202,28 @@ children = send . Children
 -- | The runs started in this notes dir, oldest first.
 inNotes :: (Log :> es) => FilePath -> Eff es [RunId]
 inNotes = send . InNotes
+
+{- | The runs whose projection places them at this worktree's top, by
+their start and last move, still active, oldest first. The projection is
+the fold of the binary that last wrote the run: a run whose log no longer
+replays may be listed.
+-}
+activeAt :: (Log :> es) => FilePath -> Eff es [RunId]
+activeAt = send . ActiveAt
+
+{- | Of the runs placed at this worktree's top, active or not, the one
+placed there last: its start or its move here was appended last.
+-}
+lastAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
+lastAt = send . LastAt
+
+{- | The worktree the run's projection places it at: none for a run the
+store lacks or has no projection of.
+The projection is the fold of the binary that last wrote the run, so a run
+whose log this binary cannot read is still placed.
+-}
+placeOf :: (Log :> es) => RunId -> Eff es (Maybe FilePath)
+placeOf = send . PlaceOf
 
 -- | A fixed report's rows in this window, as TSV with a header.
 report :: (Log :> es) => Report -> Window -> Eff es Text
@@ -214,16 +261,32 @@ onStore upcasts path op store = case op of
     Rows run -> map dumpLine <$> Store.rows store (runIdText run)
     ReadUntil run k -> loggedUntil upcasts k <$> Store.rows store (runIdText run)
     Locked run decide -> Store.locked store (runIdText run) (decision upcasts decide)
+    LockedAt worktree run decide ->
+        Store.lockedAt
+            store
+            active
+            (Text.pack worktree)
+            (runIdText run)
+            runIdIn
+            ( \beside ->
+                decision
+                    upcasts
+                    (decide [(other, loggedOf upcasts logged) | (other, logged) <- beside])
+            )
     ReadBlob key ->
         Store.blob store (Field.encode Field.sha256 key)
             >>= either (throwIO . userError) pure . blobRead key
     Children run -> Store.children store (runIdText run) >>= runIds
     InNotes notes -> Store.inNotes store (Text.pack notes) >>= runIds
+    ActiveAt worktree -> Store.placedAt store active (Text.pack worktree) >>= runIds
+    LastAt worktree -> Store.lastAt store (Text.pack worktree) >>= traverse runIdIn
+    PlaceOf run -> fmap Text.unpack <$> Store.placeOf store (runIdText run)
     -- Read on a second, read-only connection once the open made the projections current.
     Report kind window ->
         Sql.readOnly path $ \ro -> tsv <$> reportOf kind ro (filterOf window)
     Sql text -> Sql.readOnly path $ \ro -> bimap refusal tsv <$> Sql.select ro text []
   where
+    active = statusName ActiveCase
     reportOf = \case
         RunsReport -> Report.runs Gaps.openStatuses
         StepsReport -> Report.steps
@@ -327,13 +390,13 @@ writeOf new@(head1 :| _) = case runRow head1 of
     Nothing -> Append (fmap eventRow new)
 
 runIds :: [Text] -> IO [RunId]
-runIds =
-    traverse
-        ( \raw ->
-            maybe
-                ( throwIO
-                    (userError ("the store holds a run id that does not parse: " <> Text.unpack raw))
-                )
-                pure
-                (parseRunId raw)
+runIds = traverse runIdIn
+
+runIdIn :: Text -> IO RunId
+runIdIn raw =
+    maybe
+        ( throwIO
+            (userError ("the store holds a run id that does not parse: " <> Text.unpack raw))
         )
+        pure
+        (parseRunId raw)

@@ -75,30 +75,37 @@ mode refuses a rewritten call), and no field outside Claude's hooks docs.
 The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
 
 - **Binding.** `$XDG_STATE_HOME/state/bindings/<session_id>/<agent_id>` (the
-  lead's `main`) holds the `run <id> <notes> <toplevel>` line `state init`
-  prints. `PostToolUse` on `Bash` binds the caller when the command ran
-  `state init`; on `Agent`, `tool_response.agentId` binds a spawned worker to
+  lead's `main`) holds the run id only: the `run <id>` line `state init`
+  prints. The run store places the run at its worktree, and no pointer file
+  exists. `PostToolUse` on `Bash` binds the caller
+  when the command ran `state init`, `state init --resume <run>` too, and
+  records `session_started` (trigger `init`) when another session bound the run last; on `Agent`, `tool_response.agentId` binds a spawned worker to
   its spawner's run and links it to the span its spawn's `tool_use_id`
   opened. It fires at launch for a background spawn, after the
   hand-back for a foreground one, so a hand-back seen first is stashed in
   `handback-<agent_id>.json` and recorded at the bind.
 - **Resolution.** A hook acts on the caller's bound run; only the lead falls
-  back to its `cwd`, which for a subagent is its spawner's. Once the bound
+  back to its `cwd`, the live run the store places at that worktree. A
+  subagent's `cwd` is its spawner's. Once the bound
   worktree is removed (its PR merged), the caller's hooks stay quiet. A reply
   about a run starts `run <id>: `, an error too; only an error before any
   run is known names none.
 - **Deny.** `PreToolUse` on `Bash`: a `state` call that reads a run (not
-  `init` or help) whose directory, the `cwd` or a `cd <dir>` before it, is in another git
-  worktree than the bound run's is denied with `fix: cd <toplevel> && state
-  ...`. Reading another run, `show`, `pending` or `brief` too, is that run's
-  agent's job. A command the simple reader cannot follow passes.
+  `init`, `init --resume` or help) whose directory, the `cwd` or a `cd <dir>` before it, is in another git
+  worktree than the one the store places the bound run at is denied with
+  `fix: cd <that worktree> && state ...`. Reading another run, `show`, `pending` or `brief` too, is that run's
+  agent's job. A command the simple reader cannot follow passes. Once
+  another session's `state init` bound the run (its latest `session_started`
+  with trigger `init`), the old session's `state` calls are denied with
+  `was taken over by session <s> at seq <n>` and `fix: stop`, no `cd`.
 - **Guard.** Part of `route`, which also runs `PreToolUse` on `Edit`,
   `Write` and `Agent`. A lead bound to no run (a role that leads a flow, or
   an agent that began a lead skill, marked by **Begin** in its slot's
   `lead-<agent_id>`) is denied `Edit`, `Write`, `Agent` and a `Bash`
   `git commit`, `git push`, `gh pr create` or `gh pr merge` (any command of a
-  compound, `git -C <dir>` too), with `fix: state init ...`; a spawned lead's
-  fix is its prompt's `state init` line. Reads, research, `state` and a
+  compound, `git -C <dir>` too), with `fix: state init ...`; in a worktree
+  whose live run binds no session, `fix: state init --resume <run>` first. A
+  spawned lead's fix is its prompt's `state init` line. Reads, research, `state` and a
   command the reader cannot follow pass; other agents are never guarded.
   `NotebookEdit` is not guarded: naming it would grant it to every editing
   role.
@@ -106,7 +113,9 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   `state init` line in its prompt, and a worker role its `state brief`.
   `UserPromptExpansion` of a typed lead skill (`/engineer`,
   `/10x-engineer`, `/architect` or `/chief`), and `PreToolUse` on `Skill`
-  naming one, tell it to begin with `state` and mark it a lead.
+  naming one, tell it to begin with `state` and mark it a lead. The typed
+  expansion's `command_args` are stashed as the run's goal, logged when its
+  `state init` binds; `resume <run>` never is.
 
 ### Secret files
 

@@ -13,6 +13,7 @@ import Data.Aeson (
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LBS
+import Data.Char (isSpace)
 import Data.Either (isLeft)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -20,13 +21,15 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Hedgehog (forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
 import State.Category.Graph (Node (..), Place (..))
 import State.Category.Step (stepName)
 import State.Protocol.Advice (Readiness (..))
 import State.Protocol.Binding (
     AgentId (..),
-    Binding (..),
     Key (..),
     SpanLink (..),
     slotOf,
@@ -46,12 +49,15 @@ import State.Run.Event (
     StopReason (..),
     Url (..),
     Usage (..),
+    parseVerbatim,
     stepTook,
     unreported,
+    verbatimText,
  )
 import State.Run.EventGen (line, logOf, run, runId, started)
 import State.Run.Id (SpanId (..))
 import State.Run.RunGen (childOf, commit, loadSteps, plainTask, runAt, tenXAt)
+import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Review (Outcome (..))
 import System.Environment (getEnv)
@@ -65,6 +71,7 @@ import Test.Hspec (
     shouldNotBe,
     shouldSatisfy,
  )
+import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "the hooks" $ do
@@ -133,7 +140,7 @@ spec = describe "the hooks" $ do
                 `shouldBe` Session
                     { harness = Harness "claude-code"
                     , transcript = absPath transcriptFile
-                    , trigger = "resume"
+                    , trigger = ByHarness Resumed
                     , model = Just "claude-opus-5-5"
                     }
 
@@ -144,10 +151,17 @@ spec = describe "the hooks" $ do
                         (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "engineer")))))
                     )
 
-        it "reads a typed prompt's expansion, by the skill it names" $
-            parseHookEvent (promptExpansion "10x-engineer")
-                `shouldBe` Right
-                    (PromptExpansion (called Nothing) "10x-engineer")
+        it
+            "reads a typed prompt's expansion, by the skill it names, with the words typed after it"
+            $ map
+                parseHookEvent
+                [ promptExpansion "10x-engineer" (String "fix  the build\nnow")
+                , promptExpansion "engineer" Null
+                ]
+                `shouldBe` [ Right
+                                (PromptExpansion (called Nothing) "10x-engineer" (Just "fix  the build\nnow"))
+                           , Right (PromptExpansion (called Nothing) "engineer" Nothing)
+                           ]
 
         it "reads an agent's stop, with the agents still running" $
             map parseHookEvent [agentStop fixer ["a1", "b2"], agentStop Null []]
@@ -403,22 +417,67 @@ spec = describe "the hooks" $ do
             [ wants
                 steps
                 BeginHook
-                (PromptExpansion (called Nothing) "engineer")
+                (PromptExpansion (called Nothing) "engineer" Nothing)
             , skillCall Skill "10x-engineer"
             ]
-                `shouldBe` [ Right (Just (Begins (TypedSkill EngineerSkill)))
+                `shouldBe` [ Right (Just (Begins (TypedSkill EngineerSkill Nothing)))
                            , Right (Just (Begins (CalledSkill TenXSkill)))
                            ]
+
+        it
+            "begins a typed skill with what its words ask: a goal, a take-over, or nothing"
+            $ map
+                (wants steps BeginHook . PromptExpansion (called Nothing) "engineer")
+                [Just "fix the build", Just "resume 0a1b2c3d", Just "  ", Nothing]
+                `shouldBe` map
+                    (Right . Just . Begins . TypedSkill EngineerSkill)
+                    [ Goal <$> parseVerbatim "fix the build"
+                    , Just Resume
+                    , Nothing
+                    , Nothing
+                    ]
 
         it "says nothing at another skill, or another tool naming a lead skill" $
             [ wants
                 steps
                 BeginHook
-                (PromptExpansion (called Nothing) "qa")
+                (PromptExpansion (called Nothing) "qa" (Just "check the page"))
             , skillCall Skill "refactor"
             , skillCall Shell "engineer"
             ]
                 `shouldBe` replicate 3 (Right Nothing)
+
+    describe "the words typed after a lead skill" $ do
+        it
+            "ask to take a run over at any leading resume, with a run id or not, never a goal"
+            $ map
+                typedOf
+                [ "resume 0a1b2c3d"
+                , "  resume   0a1b2c3d\n"
+                , "resume"
+                , " resume\n"
+                , "resume the old work"
+                , "resume 0a1b2c3d now"
+                ]
+                `shouldBe` replicate 6 (Just Resume)
+
+        it "are a goal when resume does not lead them" $
+            map typedOf ["fix the resume page", "resumed work"]
+                `shouldBe` map (fmap Goal . parseVerbatim) ["fix the resume page", "resumed work"]
+
+        it "are a goal word for word, a take-over, or nothing when blank" $
+            hedgehog $ do
+                typed <-
+                    forAll
+                        ( Gen.choice
+                            [ Gen.text (Range.linear 0 40) Gen.unicode
+                            , Gen.element ["", " \n\t", "resume 0a1b2c3d", "resume", "fix  it\nnow "]
+                            ]
+                        )
+                case typedOf typed of
+                    Just (Goal goal) -> verbatimText goal === typed
+                    Just Resume -> take 1 (Text.words typed) === ["resume"]
+                    Nothing -> Text.all isSpace typed === True
 
     describe "what a tool's result binds" $ do
         let ran command stdout =
@@ -444,12 +503,12 @@ spec = describe "the hooks" $ do
                         (object ["status" .= ("completed" :: Text), "agentId" .= ("c1" :: Text)])
                     )
         it "binds the caller to the run its state init printed" $
-            ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d /n /wt\n"
-                `shouldBe` Right (Just (Binds (BindSelf (Binding (runId "0a1b2c3d") "/n" "/wt"))))
+            ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d\n"
+                `shouldBe` Right (Just (Binds (BindSelf (runId "0a1b2c3d"))))
 
         it
             "binds nothing off a command that ran no init, or an init that printed no run"
-            $ [ran "cat log" "run 0a1b2c3d /n /wt\n", ran "state init --notes /n" ""]
+            $ [ran "cat log" "run 0a1b2c3d\n", ran "state init --notes /n" ""]
                 `shouldBe` [Right Nothing, Right Nothing]
 
         it "links every subagent spawned, binding only a flow's worker" $
@@ -467,7 +526,7 @@ spec = describe "the hooks" $ do
     describe "where a want goes" $ do
         let worker = AgentKey (AgentId "a2")
             slot = slotOf "/bindings" (SessionId "s") worker
-            binding = Binding (runId "0a1b2c3d") "/n" "/wt"
+            binding = runId "0a1b2c3d"
             handedBack = HandedBack "READY" reviewLead (AgentRole "review-lead") unreported
             spanHandback = SpanHandback "READY" unreported
             link = SpanLink (runId "0a1b2c3d") (SpanId 3)
@@ -681,7 +740,7 @@ spec = describe "the hooks" $ do
             "gives a spawned agent's and a typed skill's begin context alone, a called skill's beside the call"
             $ map
                 (\begin -> decoded (replyOf (Begins begin) "state: begins"))
-                [SpawnedLead, TypedSkill EngineerSkill, CalledSkill EngineerSkill]
+                [SpawnedLead, TypedSkill EngineerSkill Nothing, CalledSkill EngineerSkill]
                 `shouldBe` [ Right (object ["context" .= ("state: begins" :: Text)])
                            , Right (object ["context" .= ("state: begins" :: Text)])
                            , Right
@@ -787,7 +846,7 @@ event = \case
     "sessionStart" -> sessionStart "startup"
     "beforeTool" -> beforeTool "shell" Null (object [])
     "agentStart" -> agentStart "implementer"
-    "promptExpansion" -> promptExpansion "engineer"
+    "promptExpansion" -> promptExpansion "engineer" Null
     "agentStop" -> agentStop fixer ["a1"]
     _ -> encodeObject (afterToolFields "shell")
 
@@ -808,12 +867,13 @@ agentStart role =
             <> KeyMap.fromList [("event", "agentStart")]
         )
 
--- | The lead's typed @/<skill>@ expanding.
-promptExpansion :: Text -> LBS.ByteString
-promptExpansion skill =
+-- | The lead's typed @/<skill>@ expanding, with these words typed after it.
+promptExpansion :: Text -> Value -> LBS.ByteString
+promptExpansion skill args =
     encodeObject
         ( common Null
-            <> KeyMap.fromList [("event", "promptExpansion"), ("skill", String skill)]
+            <> KeyMap.fromList
+                [("event", "promptExpansion"), ("skill", String skill), ("args", args)]
         )
 
 common :: Value -> Object
@@ -849,7 +909,7 @@ eventOf = \case
     BeforeTool {} -> "beforeTool"
     AfterTool {} -> "afterTool"
     AgentStart _ -> "agentStart"
-    PromptExpansion _ _ -> "promptExpansion"
+    PromptExpansion {} -> "promptExpansion"
     AgentStop {} -> "agentStop"
 
 toolOf :: HookEvent -> Maybe Tool
@@ -858,7 +918,7 @@ toolOf = \case
     AfterTool _ tool _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing
-    PromptExpansion _ _ -> Nothing
+    PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
 
 sourceOf :: HookEvent -> Maybe StartSource
@@ -867,7 +927,7 @@ sourceOf = \case
     BeforeTool {} -> Nothing
     AfterTool {} -> Nothing
     AgentStart _ -> Nothing
-    PromptExpansion _ _ -> Nothing
+    PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
 
 -- | @vocabulary.json@: each list of names.

@@ -557,7 +557,7 @@ beginText steps run = \case
             []
                 | role `elem` beside -> ""
                 | otherwise -> briefOf steps role
-    TypedSkill _ -> skillBegins
+    TypedSkill _ _ -> skillBegins
     CalledSkill _ -> skillBegins
   where
     skillBegins =

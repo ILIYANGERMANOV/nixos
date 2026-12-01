@@ -13,7 +13,8 @@ Available options:
   --version                Show version information
 
 Available commands:
-  init                     Start a run: a child of --parent, a round on --pr
+  init                     Start a run: a child of --parent, a round on --pr; or
+                           take a run over with --resume
   record                   Record an event: 'state record --help' lists them
   handback                 Record a role's hand-back, read from stdin
   next                     Print the next action, its facts and the step's task

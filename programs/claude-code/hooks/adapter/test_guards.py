@@ -300,12 +300,14 @@ def shell_ran(
 
 def bound_engineer(flavor: str, tmp_path: Path) -> tuple[Path, Path]:
     """An engineer whose hooks fire in a foreign worktree, bound by its `state
-    init` to its own: the two worktrees, its own first."""
+    init` to its own: the two worktrees, its own first. The run is real, in
+    the test's run store, which alone places it at its worktree."""
     own, foreign = worktree(tmp_path / "own"), worktree(tmp_path / "foreign")
+    command = f"state init --notes {tmp_path}/notes/"
     ran_init = shell_ran(
         foreign,
-        f"cd {own} && state init --notes {tmp_path}/notes/ --task t2",
-        f"run 0a1b2c3d {tmp_path}/notes {own}\n",
+        f"cd {own} && {command}",
+        state_run(own, command),
         agent=WORKER,
         role="engineer",
     )
@@ -338,9 +340,29 @@ def snapshot_shaped(payload: JsonObject) -> JsonObject:
 
 
 def worktree(path: Path) -> Path:
-    """A fresh git worktree at `path`, as git names its top."""
+    """A fresh git worktree at `path`, with a commit, as git names its top."""
     _ = subprocess.run(["git", "init", "-q", str(path)], check=True)
+    commit = ["commit", "-q", "--allow-empty", "-m", "base"]
+    _ = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *commit],
+        cwd=path,
+        check=True,
+    )
     return path.resolve()
+
+
+def state_run(cwd: Path, command: str) -> str:
+    """What the real `state` printed for `command`, run in `cwd` against the
+    test's run store."""
+    done = subprocess.run(
+        [os.environ["STATE"], *command.split(" ")[1:]],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
 
 
 # ---- The transcript, in Claude's layout ---------------------------------------------

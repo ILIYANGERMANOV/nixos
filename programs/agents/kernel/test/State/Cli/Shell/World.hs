@@ -26,6 +26,7 @@ module State.Cli.Shell.World (
     untaskedChild,
     atWorktree,
     addWorktree,
+    removeWorktree,
     childWorktree,
     logged,
     loggedIn,
@@ -50,6 +51,7 @@ module State.Cli.Shell.World (
     notes,
     sessionStart,
     sessionStartIn,
+    asSession,
     transcriptFile,
     handedBack,
     spawned,
@@ -61,6 +63,8 @@ module State.Cli.Shell.World (
     spawnResultOf,
     spawnResultBy,
     initRan,
+    leadInitRan,
+    typedSkill,
     agentStop,
     leadStop,
     stopCall,
@@ -77,7 +81,8 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), encode, object, (.=))
+import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -382,6 +387,16 @@ addWorktree world top = modifyIORef' world $ \w ->
             , disk = disk {dirs = disk.dirs <> Set.fromList [top, top </> ".git"]}
             }
 
+-- | The worktree at this top removed, as @git worktree remove@ does once its PR merged: its directory gone.
+removeWorktree :: IORef World -> FilePath -> IO ()
+removeWorktree world top = modifyIORef' world $ \w ->
+    let disk = w.disk
+     in w
+            { others = filter (/= top) w.others
+            , disk =
+                disk {dirs = disk.dirs `Set.difference` Set.fromList [top, top </> ".git"]}
+            }
+
 -- | The log of the worktree's notes' run as written, decoded row by row; it must read.
 logged :: IORef World -> IO [Envelope]
 logged world = loggedIn world notes
@@ -539,6 +554,13 @@ hookEventIn cwd agent fields =
             )
         )
 
+-- | A hook event as another session of the harness, by its id, sends it.
+asSession :: Text -> LBS.ByteString -> LBS.ByteString
+asSession session event = case decode event of
+    Just (Object fields) -> encode (Object (KeyMap.insert "session" (String session) fields))
+    Just other -> error ("a test's hook event is no object: " <> show other)
+    Nothing -> error "a test's hook event is no JSON"
+
 sessionStart :: LBS.ByteString
 sessionStart = sessionStartIn "/work"
 
@@ -655,9 +677,16 @@ spawnResultFrom spawner role agent =
 
 -- | A subagent of this role and id ran @state init@, which printed this.
 initRan :: Text -> Text -> Text -> LBS.ByteString
-initRan role agent stdout =
+initRan role agent = initRanBy (object ["id" .= agent, "role" .= role])
+
+-- | The lead ran @state init@, which printed this.
+leadInitRan :: Text -> LBS.ByteString
+leadInitRan = initRanBy Null
+
+initRanBy :: Value -> Text -> LBS.ByteString
+initRanBy agent stdout =
     hookEvent
-        (object ["id" .= agent, "role" .= role])
+        agent
         [ "event" .= String "afterTool"
         , "tool" .= String "shell"
         , "call" .= Null
@@ -665,6 +694,13 @@ initRan role agent stdout =
         , "output" .= object ["stdout" .= stdout, "stderr" .= String ""]
         , "context" .= Null
         ]
+
+-- | The lead typing @/<skill>@, with these words after it when the harness gives them.
+typedSkill :: Text -> Maybe Text -> LBS.ByteString
+typedSkill skill args =
+    hookEvent
+        Null
+        ["event" .= String "promptExpansion", "skill" .= skill, "args" .= args]
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString

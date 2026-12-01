@@ -66,7 +66,7 @@ def test_a_lead_edit_goes_on_once_its_state_init_ran(tmp_path: Path) -> None:
         ran_shell(
             own,
             f"state init --notes {tmp_path}/notes/ --task t2",
-            f"run 0a1b2c3d {tmp_path}/notes {own}\n",
+            "started 0a1b2c3d\nrun 0a1b2c3d\n",
         )
     )
 

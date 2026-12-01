@@ -329,6 +329,15 @@ contract on = do
 
         found `shouldBe` [[top, other], [child], []]
 
+    it "finds the run placed in a worktree last, not the one started there last" $ do
+        let moved run n path = envelope run n (WorktreeMoved (absolutePath path) Nothing)
+        found <-
+            backend
+                [started top, started other, moved top 2 "/away", moved top 3 "/work"]
+                (traverse Log.lastAt ["/work", "/away", "/none"])
+
+        found `shouldBe` [Just top, Nothing, Nothing]
+
     it "throws on events for a run never started that do not start it" $ do
         failed <-
             backend [] (try @IOException (locked top (const ([followed top 1], ()))))

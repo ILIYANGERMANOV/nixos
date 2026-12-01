@@ -604,11 +604,29 @@ spec = describe "State.Cli.Command" $ do
                     , "b"
                     ]
                 )
-                `shouldBe` Right (Handover Context "half done" ("a" :| ["b"]))
+                `shouldBe` Right (Handover Context (verbatim "half done") (verbatim "a" :| [verbatim "b"]))
 
         it "refuses a handover with no next step" $
             handedOver (parse ["handover", "--reason", "context", "--summary", "half done"])
                 `shouldBe` Left "Missing: --next <step>"
+
+        it "refuses a handover whose summary or a next step is blank" $
+            map
+                (handedOver . parse)
+                [ ["handover", "--reason", "context", "--summary", " ", "--next", "a"]
+                ,
+                    [ "handover"
+                    , "--reason"
+                    , "context"
+                    , "--summary"
+                    , "s"
+                    , "--next"
+                    , "a"
+                    , "--next"
+                    , "\n"
+                    ]
+                ]
+                `shouldBe` [Left "--summary", Left "--next"]
 
         it "refuses a handover reason it does not know" $
             handedOver

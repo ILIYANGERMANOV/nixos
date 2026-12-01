@@ -31,7 +31,6 @@ data Worktree = Worktree
 
 runGitScripted :: (State Disk :> es) => Worktree -> Eff (Git : es) a -> Eff es a
 runGitScripted worktree = interpret $ \_ -> \case
-    GitDir -> gitDirHere worktree
     -- A main worktree's git dir is its top's @.git@.
     Toplevel -> fmap takeDirectory <$> gitDirHere worktree
     HeadSha -> pure worktree.head

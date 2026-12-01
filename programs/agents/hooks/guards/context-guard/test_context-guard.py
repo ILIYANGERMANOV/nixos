@@ -19,8 +19,23 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
     ("Context 300k", "the lead warns at 300k", (LEAD, ContextSize(300_600, 298_600))),
     ("over the 400k", "the lead stops at 400k", (LEAD, ContextSize(400_600, 398_600))),
     (
-        "`/chief resume` in a fresh session",
-        "the lead's stop tells the user to resume in a fresh session",
+        "`/<role> resume <run>` in a fresh session",
+        "the lead's stop tells the user to resume its run in a fresh session",
+        (LEAD, ContextSize(400_600, 398_600)),
+    ),
+    (
+        "`state handover --reason context",
+        "the lead's stop hands a `state` run over through the kernel",
+        (LEAD, ContextSize(400_600, 398_600)),
+    ),
+    (
+        "run each `fix:` line and rerun it",
+        "the lead's stop fills what a refused handover lacks",
+        (LEAD, ContextSize(400_600, 398_600)),
+    ),
+    (
+        "Else write a short note",
+        "the lead's stop still serves a session with no `state` run",
         (LEAD, ContextSize(400_600, 398_600)),
     ),
     (
@@ -47,6 +62,16 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
         "hand back",
         "an engineer's stop says hand back",
         (ENGINEER, ContextSize(350_600, 348_600)),
+    ),
+    (
+        "`state handover --reason context",
+        "an engineer's stop hands its run over before it hands back",
+        (ENGINEER, ContextSize(350_600, 348_600)),
+    ),
+    (
+        "hand back a short note",
+        "any other role's stop hands back a note",
+        (SUBAGENT, ContextSize(300_600, 298_600)),
     ),
     (
         "Context 220k",

@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name:          state
-version:       0.5.0
+version:       0.6.0
 synopsis:
   The kernel of the agent flows: typed steps, the run log and its advice
 
@@ -108,7 +108,9 @@ library
     State.Run.Gap
     State.Run.Id
     State.Run.IJson
+    State.Run.Place
     State.Run.Stopgap
+    State.Run.Trigger
     State.Show
     State.Step.Artifact
     State.Step.Build
@@ -238,6 +240,7 @@ test-suite state-test
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
+    State.Run.PlaceSpec
     State.Run.RunGen
     State.Run.StopgapSpec
     State.TableSpec

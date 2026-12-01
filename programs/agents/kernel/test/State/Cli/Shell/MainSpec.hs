@@ -3,6 +3,7 @@ the log it writes. The e2e specs prove the same over a real repo and binary.
 -}
 module State.Cli.Shell.MainSpec (spec) where
 
+import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.List (isSuffixOf)
@@ -73,7 +74,7 @@ spec = describe "state over the doubles" $ do
                     ran <- state world ["init", "--notes", "/notes"]
 
                     (ran.code, ran.out, ran.err)
-                        `shouldBe` (0, ["started 00010203", "run 00010203 /notes /work", "next: state next"], [])
+                        `shouldBe` (0, ["started 00010203", "run 00010203", "next: state next"], [])
                     loggedEvents world `shouldReturn` ["started"]
 
             it "resumes the run whichever way its notes dir is spelled" $ \world -> do
@@ -83,20 +84,11 @@ spec = describe "state over the doubles" $ do
                 dotted <- succeeded =<< state world ["init", "--notes", "/./notes"]
 
                 (again, dotted)
-                    `shouldBe` ( ["resumed " <> run, "run " <> run <> " /notes /work", "next: state next"]
-                               , ["resumed " <> run, "run " <> run <> " /notes /work", "next: state next"]
+                    `shouldBe` ( ["resumed " <> run, "run " <> run, "next: state next"]
+                               , ["resumed " <> run, "run " <> run, "next: state next"]
                                )
 
-            it
-                "starts afresh over a pointer that names no run id, as an older init's notes dir"
-                $ \world -> do
-                    putFile world "/work/.git/state-run" "/notes/\n"
-
-                    ran <- state world ["init", "--notes", "/notes"]
-
-                    (ran.code, take 1 ran.out) `shouldBe` (0, ["started 00010203"])
-
-            it "refuses another run over the worktree's unfinished one, keeping the pointer" $ \world -> do
+            it "refuses another run over the worktree's unfinished one" $ \world -> do
                 run <- startedRun world
 
                 refused <- state world ["init", "--notes", "/other"]
@@ -154,7 +146,7 @@ spec = describe "state over the doubles" $ do
                             events <- loggedEvents fresh
                             (ran.code, ran.out, ran.err, events)
                                 `shouldBe` ( 0
-                                           , ["started 00010203", "run 00010203 /notes /work", "next: state next"]
+                                           , ["started 00010203", "run 00010203", "next: state next"]
                                            , []
                                            , begun
                                            )
@@ -205,14 +197,7 @@ spec = describe "state over the doubles" $ do
                 ran <- state world ["init", "--notes", "/other"]
 
                 (ran.code, ran.out)
-                    `shouldBe` (0, ["started 04050607", "run 04050607 /other /work", "next: state next"])
-
-            it "starts a run over a pointer whose run is gone" $ \world -> do
-                putFile world "/work/.git/state-run" "deadbeef\n"
-
-                ran <- state world ["init", "--notes", "/notes"]
-
-                ran.code `shouldBe` 0
+                    `shouldBe` (0, ["started 04050607", "run 04050607", "next: state next"])
 
             it "starts a run once per notes dir, and refuses one there after it stopped" $ \world -> do
                 run <- startedRun world
@@ -222,14 +207,14 @@ spec = describe "state over the doubles" $ do
                 refused <- state world ["init", "--notes", "/notes"]
 
                 again
-                    `shouldBe` ["resumed " <> run, "run " <> run <> " /notes /work", "next: state next"]
+                    `shouldBe` ["resumed " <> run, "run " <> run, "next: state next"]
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state init: --notes /notes - its run "
+                                   [ "state init: --notes /notes, run "
                                         <> run
-                                        <> " stopped: replan the plan is wrong"
-                                   , "fix: state init --notes <a new dir>"
+                                        <> " - it stopped: replan the plan is wrong, so it works in no worktree"
+                                   , "fix: state init --notes <a new dir> starts a new run"
                                    ]
                                )
 
@@ -243,8 +228,12 @@ spec = describe "state over the doubles" $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state init: --notes " <> Text.pack notes <> " - its run " <> run <> " finished"
-                                   , "fix: state init --notes <a new dir>"
+                                   [ "state init: --notes "
+                                        <> Text.pack notes
+                                        <> ", run "
+                                        <> run
+                                        <> " - it finished, so it works in no worktree"
+                                   , "fix: state init --notes <a new dir> starts a new run"
                                    ]
                                )
 
@@ -261,7 +250,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` (w.clock, Just (headOf 3), Just (SessionId "s9"))
 
             it "is an outage, exit 1, when the disk fails" $ \world -> do
-                modifyIORef' world (\w -> w {gitDir = Right "/gone/.git"})
+                storeDown world
 
                 ran <- state world ["init", "--notes", "/notes"]
 
@@ -709,27 +698,27 @@ spec = describe "state over the doubles" $ do
         describe "move" $ do
             let sessionBindings = "/home/.local/state/state/bindings/s1"
             it
-                "moves the run to another worktree, rebinding its agents there, its notes kept"
+                "moves the run to another worktree, its notes kept, its agents' bindings left be as they name only the run"
                 $ \world -> do
                     run <- startedRun world
-                    putFile world (sessionBindings </> "main") ("run " <> run <> " /notes /work\n")
-                    putFile world (sessionBindings </> "a1") "run ffff0000 /elsewhere /work\n"
+                    putFile world (sessionBindings </> "main") ("run " <> run <> "\n")
+                    putFile world (sessionBindings </> "a1") "run ffff0000\n"
                     addWorktree world "/target"
 
                     moved <- succeeded =<< state world ["move", "/target"]
                     old <- state world ["show"]
                     atWorktree world "/target"
                     shown <- succeeded =<< state world ["show"]
-                    rebound <- traverse (fileBytes world . (sessionBindings </>)) ["main", "a1"]
+                    kept <- traverse (fileBytes world . (sessionBindings </>)) ["main", "a1"]
 
                     (moved, old.code, take 1 shown)
                         `shouldBe` ( ["moved " <> run <> " to /target", "next: state next"]
                                    , 2
                                    , ["run: " <> run <> " (engineer)"]
                                    )
-                    rebound
-                        `shouldBe` [ Just (encodeUtf8 ("run " <> run <> " /notes /target\n"))
-                                   , Just "run ffff0000 /elsewhere /work\n"
+                    kept
+                        `shouldBe` [ Just (encodeUtf8 ("run " <> run <> "\n"))
+                                   , Just "run ffff0000\n"
                                    ]
 
             it "logs worktree_moved with the new git top and origin's repo" $ \world -> do
@@ -744,10 +733,10 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` [WorktreeMoved (absolutePath "/target") (Just (Repo "o" "r"))]
 
             it
-                "refuses an init in the worktree a run moved from, naming the cd to where it went"
+                "refuses an init in the worktree a run moved from, naming the take-over"
                 $ \world -> do
                     run <- startedRun world
-                    putFile world (sessionBindings </> "main") ("run " <> run <> " /notes /work\n")
+                    putFile world (sessionBindings </> "main") ("run " <> run <> "\n")
                     addWorktree world "/target"
                     _ <- succeeded =<< state world ["move", "/target"]
 
@@ -761,13 +750,13 @@ spec = describe "state over the doubles" $ do
                                        [ "state init: --notes /notes - unfinished run "
                                             <> run
                                             <> " keeps them in /target"
-                                       , "fix: cd /target && state init --notes /notes"
+                                       , "fix: state init --resume " <> run
                                        ]
                                    )
                     take 1 resumed `shouldBe` ["resumed " <> run]
 
             it
-                "refuses an init in notes an unfinished run keeps in a worktree no binding names, and starts one over a finished run's"
+                "refuses an init in notes an unfinished run keeps in another worktree, and starts one over a finished run's"
                 $ \world -> do
                     run <- startedRun world
                     addWorktree world "/target"
@@ -784,8 +773,8 @@ spec = describe "state over the doubles" $ do
                                    ,
                                        [ "state init: --notes /notes - unfinished run "
                                             <> run
-                                            <> " keeps them in another worktree"
-                                       , "fix: state init --notes /notes, in run " <> run <> "'s worktree"
+                                            <> " keeps them in /work"
+                                       , "fix: state init --resume " <> run
                                        ]
                                    )
                     take 1 started `shouldSatisfy` all ("started " `Text.isPrefixOf`)
@@ -811,13 +800,38 @@ spec = describe "state over the doubles" $ do
                                    ,
                                        ( 2
                                        ,
-                                           [ "state move: /target - its worktree holds unfinished run "
+                                           [ "state move: /target - the worktree holds unfinished run "
                                                 <> other
                                                 <> " in /other"
                                            ]
                                        )
                                    ]
                     take 1 shown `shouldBe` ["run: " <> run <> " (engineer)"]
+
+        describe "init --resume" $ do
+            it
+                "keeps a file its notes dir holds over the run's snapshot, as it may be newer"
+                $ \world -> do
+                    run <- startedRun world
+                    putFile world "/notes/plan.md" "the plan\n"
+                    _ <- succeeded =<< state world ["artifact", "/notes/plan.md", "--kind", "notes"]
+                    putFile world "/notes/plan.md" "a newer plan\n"
+
+                    resumed <- succeeded =<< state world ["init", "--resume", run]
+
+                    filter ("restored " `Text.isPrefixOf`) resumed `shouldBe` []
+                    fileBytes world "/notes/plan.md" `shouldReturn` Just "a newer plan\n"
+
+            it "restores no file the run registered outside its notes dir" $ \world -> do
+                run <- startedRun world
+                putFile world "/work/plan.md" "the plan\n"
+                _ <- succeeded =<< state world ["artifact", "/work/plan.md", "--kind", "notes"]
+                removeFile world "/work/plan.md"
+
+                resumed <- succeeded =<< state world ["init", "--resume", run]
+
+                filter ("restored " `Text.isPrefixOf`) resumed `shouldBe` []
+                fileBytes world "/work/plan.md" `shouldReturn` Nothing
 
         describe "the review loop" $ do
             it "asks Stuck when rounds 1 and 2 pick the same row" $ \world -> do
@@ -1196,9 +1210,27 @@ spec = describe "state over the doubles" $ do
 
                     again
                         `shouldBe` [ "resumed " <> child
-                                   , "run " <> child <> " /child /child-work"
+                                   , "run " <> child
                                    , "next: state next"
                                    ]
+                    filter (== "spawned") <$> loggedEvents world `shouldReturn` ["spawned"]
+
+            it
+                "logs a child's spawn in its parent's log once a retried init resumes a child its parent never took"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    child <- childRun world parent "/child" "t1"
+                    -- As when the child's run started but the write to its parent's log failed.
+                    editLog world (filter (\row -> row.eventType /= ("spawned" :: Text)))
+
+                    again <-
+                        succeeded
+                            =<< state world ["init", "--notes", "/child", "--parent", parent, "--task", "t1"]
+                    _ <-
+                        succeeded
+                            =<< state world ["init", "--notes", "/child", "--parent", parent, "--task", "t1"]
+
+                    take 1 again `shouldBe` ["resumed " <> child]
                     filter (== "spawned") <$> loggedEvents world `shouldReturn` ["spawned"]
 
             it "starts a child on the flow its parent's fan-out runs" $ \world -> do
@@ -1505,26 +1537,25 @@ spec = describe "state over the doubles" $ do
                         [why, fix] ->
                             ("child " <> grand <> ": ") `Text.isPrefixOf` why
                                 && fix
-                                    == "fix: state answer "
+                                    == "fix: cd "
+                                        <> Text.pack grandWorktree
+                                        <> " && state answer "
                                         <> qid
                                         <> " 'it'\\''s postgres' --by "
                                         <> mid
-                                        <> ", in run "
-                                        <> grand
-                                        <> "'s worktree"
                         _ -> False
                     retried `shouldBe` ["answered " <> qid]
                     answersIn world `shouldReturn` [1, 1, 1]
 
             it
-                "names the cd into the asking child's worktree its binding names, for an answer it could not write down"
+                "names the cd into the worktree the store places the asking child at, for an answer it could not write down"
                 $ \world -> do
-                    (_, mid, grand) <- threeLevels world
+                    (_, mid, _) <- threeLevels world
                     qid <- climbed world
-                    putFile
-                        world
-                        "/home/.local/state/state/bindings/s1/e1"
-                        ("run " <> grand <> " " <> Text.pack grandNotes <> " /grand work\n")
+                    atWorktree world grandWorktree
+                    addWorktree world "/grand work"
+                    _ <- succeeded =<< state world ["move", "/grand work"]
+                    atWorktree world "/work"
                     editLogIn world grandNotes appendUnread
 
                     failed <- succeeded =<< state world ["answer", qid, "postgres"]
@@ -2070,7 +2101,7 @@ spec = describe "state over the doubles" $ do
             it "prints its version with --version, exit 0" $ \world -> do
                 ran <- state world ["--version"]
 
-                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.5.0"], [])
+                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.6.0"], [])
 
             it "prints a command's help on stdout, exit 0" $ \world -> do
                 ran <- state world ["record", "--help"]

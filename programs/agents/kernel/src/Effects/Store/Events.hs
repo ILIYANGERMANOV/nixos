@@ -9,6 +9,11 @@ module Effects.Store.Events (
     exists,
     rows,
     locked,
+    lockedAt,
+    placedAt,
+    placeOf,
+    lastAt,
+    placingTypes,
     blob,
     misnumbered,
     children,
@@ -22,11 +27,12 @@ import Data.Entity.Run (RunRow, runInsert)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (listToMaybe)
+import Data.Projection (enumIn)
 import Data.Text (Text)
 import Database.SQLite.Simple (
     Connection,
     Only (..),
-    Query,
+    Query (..),
     query,
     withImmediateTransaction,
  )
@@ -65,9 +71,40 @@ its key is its content's digest, so the content is the same. A write
 replaces the run's projection rows, in the same transaction.
 -}
 locked :: Store -> Text -> ([EventRow] -> (Maybe Batch, a)) -> IO a
-locked (Store conn projections) run decide = withImmediateTransaction conn $ do
+locked store run decide = lockedWith store (const (pure ())) run (const decide)
+
+{- | 'locked', @decide@ also given the rows of each run 'placedAt' this
+worktree with this status, its id read by @parse@, in the same transaction:
+two decisions over one worktree never both find it free (ADR 0014).
+-}
+lockedAt ::
+    Store ->
+    Text ->
+    Text ->
+    Text ->
+    (Text -> IO r) ->
+    ([(r, [EventRow])] -> [EventRow] -> (Maybe Batch, a)) ->
+    IO a
+lockedAt store status worktree run parse =
+    lockedWith
+        store
+        ( \conn ->
+            traverse (\other -> (,) <$> parse other <*> selectRows conn other)
+                =<< placedIn conn status worktree
+        )
+        run
+
+-- | A decision under the write lock, over what @beside@ reads and the run's rows.
+lockedWith ::
+    Store ->
+    (Connection -> IO b) ->
+    Text ->
+    (b -> [EventRow] -> (Maybe Batch, a)) ->
+    IO a
+lockedWith (Store conn projections) beside run decide = withImmediateTransaction conn $ do
+    others <- beside conn
     logged <- selectRows conn run
-    let (batch, result) = decide logged
+    let (batch, result) = decide others logged
     for_ batch $ \Batch {write, blobs} -> do
         for_ blobs (insert conn . blobInsert)
         writing (length logged) write
@@ -85,6 +122,54 @@ locked (Store conn projections) run decide = withImmediateTransaction conn $ do
     append count new = do
         for_ (misnumbered count new) (throwIO . userError)
         for_ new (insert conn . eventInsert)
+
+{- | The runs the projection places at this worktree with this status (a
+@run_states.status@ spelling), oldest first: a run is placed by its start
+and its last move.
+-}
+placedAt :: Store -> Text -> Text -> IO [Text]
+placedAt (Store conn _) = placedIn conn
+
+placedIn :: Connection -> Text -> Text -> IO [Text]
+placedIn conn status worktree =
+    map fromOnly
+        <$> query
+            conn
+            "SELECT s.run_id FROM run_states s JOIN runs r ON r.id = s.run_id \
+            \WHERE s.worktree = ? AND s.status = ? ORDER BY r.rowid"
+            (worktree, status)
+
+{- | The run placed last of those the projection places at this worktree,
+active or not: the one whose placing event ('placingTypes') was appended
+last, so a run moved here wins over one started here before the move.
+-}
+lastAt :: Store -> Text -> IO (Maybe Text)
+lastAt (Store conn _) worktree =
+    listToMaybe
+        <$> ids
+            conn
+            ( Query
+                ( "SELECT s.run_id FROM run_states s JOIN events e ON e.run_id = s.run_id \
+                  \WHERE s.worktree = ? AND e.type IN "
+                    <> enumIn placingTypes
+                    <> " GROUP BY s.run_id ORDER BY max(e.position) DESC LIMIT 1"
+                )
+            )
+            worktree
+
+{- | The event types that place a run at a worktree: its start, then each
+move. A run's latest is the one that placed it where it is now.
+-}
+placingTypes :: [Text]
+placingTypes = ["started", "worktree_moved"]
+
+{- | The worktree the projection places the run at; none for a run the
+store lacks or the projection holds no row of.
+-}
+placeOf :: Store -> Text -> IO (Maybe Text)
+placeOf (Store conn _) run =
+    listToMaybe
+        <$> ids conn "SELECT worktree FROM run_states WHERE run_id = ?" run
 
 -- | The blob stored under this key, if any.
 blob :: Store -> Text -> IO (Maybe BlobRow)

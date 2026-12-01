@@ -268,19 +268,22 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             loggedEvents world `shouldReturn` ["started", "note"]
 
     describe "handover" $ do
-        it "logs no artifact when no registered file changed" $ \world -> do
-            run <- startedRun world
-            putFile world "/work/notes.md" "n"
-            _ <- state world ["artifact", "notes.md", "--kind", "notes"]
-            ran <- handover world
-            ran.out
-                `shouldBe` ["handover " <> run <> ":3", "resume with: state resume " <> run]
-            loggedEvents world `shouldReturn` ["started", "artifact", "handover"]
+        it
+            "logs no artifact when no registered file changed, and names the init that takes the run over"
+            $ \world -> do
+                run <- goalRun world
+                putFile world "/work/notes.md" "n"
+                _ <- state world ["artifact", "notes.md", "--kind", "notes"]
+                ran <- handover world
+                ran.out
+                    `shouldBe` ["handover " <> run <> ":4", "resume with: state init --resume " <> run]
+                loggedEvents world
+                    `shouldReturn` ["started", "instructed", "artifact", "handover"]
 
         it
             "registers a changed file again, derived from the last, and skips a deleted one by name (R7)"
             $ \world -> do
-                run <- startedRun world
+                run <- goalRun world
                 putFile world "/work/notes.md" "v1"
                 putFile world "/work/b.md" "b"
                 _ <- state world ["artifact", "notes.md", "--kind", "notes"]
@@ -289,8 +292,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                 removeFile world "/work/b.md"
                 ran <- handover world
                 removeFile world "/work/notes.md"
-                edited <- state world ["artifact", "show", run <> ":4"]
-                original <- state world ["artifact", "show", run <> ":3"]
+                edited <- state world ["artifact", "show", run <> ":5"]
+                original <- state world ["artifact", "show", run <> ":4"]
                 derived <- artifactParents world
                 (ran.code, ran.out, edited.out, original.out, derived)
                     `shouldBe` ( 0
@@ -298,42 +301,42 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                                    [ "skipped /work/b.md: gone or unreadable, its last snapshot kept"
                                    , "artifact "
                                         <> run
-                                        <> ":4 notes sha256:"
+                                        <> ":5 notes sha256:"
                                         <> digest "v2"
                                         <> " 2 bytes, content stored"
-                                   , "handover " <> run <> ":5"
-                                   , "resume with: state resume " <> run
+                                   , "handover " <> run <> ":6"
+                                   , "resume with: state init --resume " <> run
                                    ]
                                , ["v2"]
                                , ["b"]
-                               , [Nothing, Nothing, Just 2]
+                               , [Nothing, Nothing, Just 3]
                                )
 
         it
             "registers the session's transcript by path and digest, with no bytes stored (S9)"
             $ \world -> do
-                run <- startedRun world
+                run <- goalRun world
                 _ <- succeeded =<< hook world "resume" sessionStart
                 putFile world transcriptFile "{}\n"
                 ran <- handover world
-                shown <- state world ["artifact", "show", run <> ":3"]
+                shown <- state world ["artifact", "show", run <> ":4"]
                 transcripts <- transcriptsLogged world
                 (ran.out, transcripts, shown.code)
                     `shouldBe` (
                                    [ "artifact "
                                         <> run
-                                        <> ":3 transcript sha256:"
+                                        <> ":4 transcript sha256:"
                                         <> digest "{}\n"
                                         <> " 3 bytes, path only"
-                                   , "handover " <> run <> ":4"
-                                   , "resume with: state resume " <> run
+                                   , "handover " <> run <> ":5"
+                                   , "resume with: state init --resume " <> run
                                    ]
                                , [(Text.pack transcriptFile, digest "{}\n")]
                                , 3
                                )
 
         it "registers a transcript once, the first handover it can be read at" $ \world -> do
-            _ <- startedRun world
+            _ <- goalRun world
             _ <- succeeded =<< hook world "resume" sessionStart
             unread <- handover world
             putFile world transcriptFile "a\n"
@@ -343,6 +346,93 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             _ <- succeeded =<< handover world
             transcripts <- transcriptsLogged world
             (unread.code, map snd transcripts) `shouldBe` (0, [digest "a\n"])
+
+        it "refuses a user's run with no goal, exit 2 with the fix, and logs nothing" $ \world -> do
+            _ <- startedRun world
+            before' <- loggedEvents world
+
+            ran <- handover world
+
+            after <- loggedEvents world
+            (ran.code, ran.err, after)
+                `shouldBe` ( 2
+                           ,
+                               [ "state handover: the packet lacks the run's goal - a fresh agent resumes from the packet alone"
+                               , "fix: state record instructed goal '<the user's request, word for word>'"
+                               ]
+                           , before'
+                           )
+
+        it "takes the handover once the goal it refused for is logged" $ \world -> do
+            run <- startedRun world
+            refused <- handover world
+            _ <-
+                succeeded =<< state world ["record", "instructed", "goal", "ship", "the", "fix"]
+
+            ran <- handover world
+
+            (refused.code, ran.code, drop 1 ran.out)
+                `shouldBe` (2, 0, ["resume with: state init --resume " <> run])
+
+        it
+            "takes a spawned run's handover with no goal: its spawner's brief is its goal"
+            $ \world -> do
+                chief <- delegating world
+                _ <- untaskedChild world chief
+
+                ran <- handover world
+
+                ran.code `shouldBe` 0
+
+        it
+            "refuses a run past its plan step whose plan is no registered file, naming the plan's path"
+            $ \world -> do
+                _ <- goalRun world
+                atPlan world
+                _ <- state world ["record", "plan.done", "/notes/plan.md"]
+
+                ran <- handover world
+
+                (ran.code, ran.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state handover: the packet lacks the plan file - a fresh agent resumes from the packet alone"
+                                   , "fix: state artifact /notes/plan.md --kind plan"
+                                   ]
+                               )
+
+        it "refuses both a missing goal and plan, a fix line each, the goal first" $ \world -> do
+            _ <- startedRun world
+            atPlan world
+            _ <- state world ["record", "plan.done", "/notes/plan.md"]
+
+            ran <- handover world
+
+            filter ("fix: " `Text.isPrefixOf`) ran.err
+                `shouldBe` [ "fix: state record instructed goal '<the user's request, word for word>'"
+                           , "fix: state artifact /notes/plan.md --kind plan"
+                           ]
+
+        it "takes the handover once the plan is registered" $ \world -> do
+            _ <- goalRun world
+            atPlan world
+            _ <- state world ["record", "plan.done", "/notes/plan.md"]
+            putFile world "/notes/plan.md" "the plan"
+            _ <- succeeded =<< state world ["artifact", "/notes/plan.md", "--kind", "plan"]
+
+            ran <- handover world
+
+            ran.code `shouldBe` 0
+
+        it "takes the handover of a run whose plan.done registered its plan" $ \world -> do
+            _ <- goalRun world
+            atPlan world
+            putFile world "/notes/plan.md" "the plan"
+            _ <- succeeded =<< state world ["record", "plan.done", "/notes/plan.md"]
+
+            ran <- handover world
+
+            ran.code `shouldBe` 0
 
     describe "resume" $
         it "counts the spans the run keeps, a voided one dropped" $ \world -> do
@@ -402,6 +492,10 @@ atPlan :: IORef World -> IO ()
 atPlan world =
     for_ [["fuel.set", "balanced"], ["gather.enough"], ["gather/notes.done"]] $ \argv ->
         succeeded =<< state world ("record" : argv)
+
+-- | @init@ with the user's goal, as a handover needs one; the run's id.
+goalRun :: IORef World -> IO Text
+goalRun world = startedIn world ["--goal", "ship the fix"]
 
 handover :: IORef World -> IO Ran
 handover world =

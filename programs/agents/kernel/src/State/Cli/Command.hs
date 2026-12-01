@@ -211,6 +211,10 @@ import Text.Read (readMaybe)
 
 data Command
     = Init InitArgs
+    | {- | The run takes over at this worktree, moving here if it is elsewhere,
+      its lost notes restored, and binds the caller.
+      -}
+      InitResume RunId
     | -- | The hand-back on stdin, from this role, of this child run when it names none.
       HandbackOf AgentRole (Maybe RunId)
     | Next
@@ -364,12 +368,12 @@ failureText sub failure =
 initFix :: Text
 initFix = "state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
 
-{- | The init that resumes the live run a worktree's pointer names in these
-notes, and binds the session that runs it: init is idempotent, and only its
-output binds (the @bind@ hook).
+{- | The init that takes the run over in the worktree it runs in, from any
+worktree, and binds the session that runs it: only init's output binds (the
+@bind@ hook).
 -}
-resumeInit :: FilePath -> Text
-resumeInit notes = "state init --notes " <> pathWord notes
+resumeInit :: RunId -> Text
+resumeInit run = "state init --resume " <> runIdText run
 
 -- | A path as a shell line reads it back: bare when it can be, else single-quoted.
 pathWord :: FilePath -> Text
@@ -507,7 +511,10 @@ commandInfo steps scope =
   where
     commands =
         mconcat
-            [ sub "init" "Start a run: a child of --parent, a round on --pr" initArgs
+            [ sub
+                "init"
+                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume"
+                (resumeArgs <|> initArgs)
             , Optparse.command
                 "record"
                 ( Optparse.info
@@ -675,8 +682,12 @@ commandInfo steps scope =
                 (Optparse.hsubparser (epicOpen <> epicReady <> epicMerged))
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
-                    (\r -> HandOver (Handover r summary (first' :| rest)))
-                        <$> named "handover reason" (parseByName handoverReasonText) reason
+                    HandOver
+                        <$> ( Handover
+                                <$> named "handover reason" (parseByName handoverReasonText) reason
+                                <*> said "--summary" summary
+                                <*> traverse (said "--next") (first' :| rest)
+                            )
                 )
                     <$> textOption "reason" (choices handoverReasonText) "why the agent hands over"
                     <*> textOption "summary" "<s>" "where the work stands"
@@ -840,6 +851,12 @@ commandInfo steps scope =
             "a repo is <owner>/<name>, as gh names it"
             (parseRepo raw)
     epicPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
+    -- A fresh agent reads the handover's words alone: none may be blank.
+    said flag =
+        parsedOr
+            flag
+            "a fresh agent resumes from it: one character at least that is no space"
+            . parseVerbatim
     nextStep hiding =
         Optparse.strOption
             ( Optparse.long "next"
@@ -967,6 +984,14 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                     <> choices urlKindText
                 )
             )
+
+resumeArgs :: Optparse.Parser (Either Failure Command)
+resumeArgs =
+    fmap InitResume . runId
+        <$> textOption
+            "resume"
+            "<run>"
+            "the run to take over in this worktree, from any other, with its notes restored"
 
 initArgs :: Optparse.Parser (Either Failure Command)
 initArgs =
@@ -1175,10 +1200,9 @@ asker roles raw
     | AgentRole raw `elem` roles = Right (Subagent (AgentRole raw))
     | otherwise = ChildRun <$> runId raw
 
-{- | A run's notes dir, one spelling of it: the pointer, the log's start, the
-same-dir check and init's @run@ line all hold this value. Unquoted, as the
-@run@ line and the brief's init line print it, and a later reader runs in
-another directory than init did.
+{- | A run's notes dir, one spelling of it: the log's start and the same-dir
+check both hold this value. Unquoted, as the brief's init line prints it, and
+a later reader runs in another directory than init did.
 -}
 notesDir :: Text -> Either Failure ShellPath
 notesDir raw =

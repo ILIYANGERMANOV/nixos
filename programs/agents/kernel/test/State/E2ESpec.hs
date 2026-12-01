@@ -14,7 +14,8 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Foldable (for_)
-import Data.List (isSuffixOf)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import Data.List (isSuffixOf, sort)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
@@ -27,7 +28,6 @@ import Effects.Store.Connection (Durability (Unsynced), withStore)
 import Effects.Store.Events qualified as Store
 import Effects.Store.Projected (projectionRows, projectionTables)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
-import State.Artifact (sha256Of, sha256Text)
 import State.Category.Fuel (Fuel (Low))
 import State.Golden (golden)
 import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
@@ -506,7 +506,7 @@ spec = describe "the state binary" $ do
         it
             "keeps a file's snapshot past its deletion: handover re-registers the edited one, skips the deleted one"
             $ \repo -> do
-                run <- Text.unpack <$> startedRun bin repo
+                run <- Text.unpack <$> goalRun bin repo
                 writeFile (repo.work </> "notes.md") "v1\n"
                 writeFile (repo.work </> "b.md") "b\n"
                 _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
@@ -520,8 +520,8 @@ spec = describe "the state binary" $ do
                             repo
                             ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                 removeFile (repo.work </> "notes.md")
-                newer <- succeeded =<< state bin repo ["artifact", "show", run <> ":4"]
-                original <- succeeded =<< state bin repo ["artifact", "show", run <> ":3"]
+                newer <- succeeded =<< state bin repo ["artifact", "show", run <> ":5"]
+                original <- succeeded =<< state bin repo ["artifact", "show", run <> ":4"]
                 ( any ("skipped " `Text.isPrefixOf`) handedOver
                     , any
                         (Text.isSuffixOf "b.md: gone or unreadable, its last snapshot kept")
@@ -534,7 +534,7 @@ spec = describe "the state binary" $ do
         it
             "resumes from a file's snapshot past its deletion: register, delete, hand over, resume, show"
             $ \repo -> do
-                run <- startedRun bin repo
+                run <- goalRun bin repo
                 let notes = repo.work </> "notes.md"
                 writeFile notes "v1\n"
                 _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
@@ -547,22 +547,20 @@ spec = describe "the state binary" $ do
                             ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                 resumed <- succeeded =<< state bin repo ["resume"]
                 shown <-
-                    succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":2"]
-                ( filter (Text.isPrefixOf "notes " . Text.strip) resumed
-                    , filter (Text.isInfixOf "load: state artifact show") resumed
+                    succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":3"]
+                ( filter (Text.isInfixOf "load: state artifact show") resumed
                     , filter (Text.isPrefixOf "  1. ") resumed
                     , shown
                     )
                     `shouldBe` (
-                                   [ "    notes "
+                                   [ "  notes "
                                         <> run
-                                        <> ":2 "
+                                        <> ":3 "
                                         <> Text.pack notes
-                                        <> " sha256:"
-                                        <> sha256Text (sha256Of "v1\n")
-                                        <> " 3 bytes stored"
+                                        <> " 3 bytes   load: state artifact show "
+                                        <> run
+                                        <> ":3"
                                    ]
-                               , ["      load: state artifact show " <> run <> ":2"]
                                , ["  1. go on"]
                                , ["v1"]
                                )
@@ -573,8 +571,64 @@ spec = describe "the state binary" $ do
             top <- Text.strip . Text.pack <$> gitOut target ["rev-parse", "--show-toplevel"]
             _ <- succeeded =<< state bin repo ["move", target.work]
             resumed <- succeeded =<< state bin target ["resume"]
-            filter (Text.isPrefixOf "worktree: ") resumed
-                `shouldBe` ["worktree: " <> top <> "   repo: none   fuel: balanced"]
+            filter (Text.isPrefixOf "  worktree: ") resumed
+                `shouldBe` ["  worktree: " <> top <> "   repo: none"]
+
+        it
+            "takes a run over in a new worktree once its own is deleted: binds, writes, names the new worktree, restores its notes"
+            $ \repo -> do
+                old <- worktree repo "old"
+                run <- goalRun bin old
+                let plan = repo.notes </> "plan.md"
+                writeFile plan "the plan\n"
+                _ <- succeeded =<< state bin old ["artifact", plan, "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            old
+                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                git repo ["worktree", "remove", "--force", old.work]
+                removeFile plan
+                new <- worktree repo "new"
+                top <- Text.strip . Text.pack <$> gitOut new ["rev-parse", "--show-toplevel"]
+                _ <- succeeded =<< hook hookBin new "begin" (typed new "engineer")
+
+                printed <- succeeded =<< state bin new ["init", "--resume", Text.unpack run]
+                let command = "state init --resume " <> Text.unpack run
+                _ <- succeeded =<< hook hookBin new "bind" (ranShell new Null command printed)
+                routed <- succeeded =<< hook hookBin new "route" (edited new Null)
+                gap <- state bin new ["record", "gap", "a gap"]
+                restored <- readFile plan
+
+                ( take 2 printed
+                    , filter (Text.isPrefixOf "  worktree: ") printed
+                    , routed
+                    , gap.code
+                    , restored
+                    )
+                    `shouldBe` (
+                                   [ "resumed " <> run
+                                   , "run " <> run
+                                   ]
+                               , ["  worktree: " <> top <> "   repo: none"]
+                               , []
+                               , 0
+                               , "the plan\n"
+                               )
+
+        it "takes one of two live runs over when both resume into one worktree at once" $ \repo -> do
+            a <- worktree repo "a"
+            b <- worktree repo "b"
+            runA <- startedIn bin a ["--notes", repo.root </> "notes-a"]
+            runB <- startedIn bin b ["--notes", repo.root </> "notes-b"]
+            target <- worktree repo "target"
+            codes <- newIORef []
+            let resume run = do
+                    ran <- state bin target ["init", "--resume", Text.unpack run]
+                    atomicModifyIORef' codes (\seen -> (ran.code : seen, ()))
+            bothAtOnce (resume runA) (resume runB)
+            sort <$> readIORef codes `shouldReturn` [0, 2]
 
         it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
@@ -622,8 +676,7 @@ spec = describe "the state binary" $ do
             advice <- succeeded =<< state bin repo ["next"]
             take 1 advice `shouldBe` ["RUN state record plan.done <path>"]
 
-        it "prints the run's id, notes dir and worktree top, one line a hook parses" $ \repo -> do
-            top <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "--show-toplevel"]
+        it "prints the run's id, then its id alone on the line a hook parses" $ \repo -> do
             started@[said, _, _] <-
                 succeeded =<< state bin repo ["init", "--notes", repo.notes <> "/"]
             let run = Text.drop (Text.length "started ") said
@@ -631,12 +684,12 @@ spec = describe "the state binary" $ do
             (started, resumed)
                 `shouldBe` (
                                [ "started " <> run
-                               , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
+                               , "run " <> run
                                , "next: state next"
                                ]
                            ,
                                [ "resumed " <> run
-                               , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
+                               , "run " <> run
                                , "next: state next"
                                ]
                            )
@@ -674,7 +727,7 @@ spec = describe "the state binary" $ do
                 succeeded =<< state bin repo ["stop", "replan", "the", "plan", "is", "wrong"]
             refused <- state bin repo ["init", "--notes", repo.notes]
             (refused.code, drop 1 refused.err)
-                `shouldBe` (2, ["fix: state init --notes <a new dir>"])
+                `shouldBe` (2, ["fix: state init --notes <a new dir> starts a new run"])
 
         it
             "fixes a refused event by the arrows this Fuel takes, never a skip it refuses"
@@ -788,7 +841,7 @@ spec = describe "the state binary" $ do
                                    ,
                                        [ "state move: "
                                             <> Text.pack target.work
-                                            <> " - its worktree holds unfinished run "
+                                            <> " - the worktree holds unfinished run "
                                             <> other
                                             <> " in "
                                             <> Text.pack (repo.root </> "other")
@@ -842,7 +895,7 @@ spec = describe "the state binary" $ do
             (types, stored, kept) `shouldBe` (["started", "gap", "voided"], True, bytes)
 
         it
-            "logs a gap per Gap: line of a hand-back, telling a malformed one the allowed words, then shows them and resumes the open ones, worst first"
+            "logs a gap per Gap: line of a hand-back, telling a malformed one the allowed words, then shows them and resumes the open blocker, counting the rest"
             $ \repo -> do
                 _ <-
                     drive
@@ -886,10 +939,9 @@ spec = describe "the state binary" $ do
                         (dropWhile (not . ("open gaps (3, 1 blocker):" `Text.isPrefixOf`)) resumed)
                     )
                     `shouldSatisfy` \case
-                        (True, True, True, blocker : slowdown : papercut : _) ->
+                        (True, True, True, blocker : rest : _) ->
                             " kernel blocker \"the fold drops a line\"" `Text.isSuffixOf` blocker
-                                && " other slowdown \"odd words\"" `Text.isSuffixOf` slowdown
-                                && " tool papercut \"slow grep\"" `Text.isSuffixOf` papercut
+                                && rest == "  ... 2 more, none a blocker: state show"
                         _ -> False
                 types <- loggedTypes bin repo
                 length (filter (== "gap") types) `shouldBe` 3
@@ -1103,7 +1155,9 @@ spec = describe "the state binary" $ do
         describe "reads and writes UTF-8 under LC_ALL=C" $ do
             it "records a gap's non-ASCII words and shows them unchanged" $ \repo -> do
                 _ <- drive bin repo []
-                _ <- succeeded =<< state bin (cLocale repo) ["record", "gap", "café ✓ 日本"]
+                _ <-
+                    succeeded
+                        =<< state bin (cLocale repo) ["record", "gap", "--severity", "blocker", "café ✓ 日本"]
                 shown <- succeeded =<< state bin (cLocale repo) ["show"]
                 resumed <- succeeded =<< state bin (cLocale repo) ["resume"]
                 ( any ("\"café ✓ 日本\"" `Text.isInfixOf`) shown
@@ -2855,13 +2909,20 @@ spec = describe "the state binary" $ do
                                 subtract 1 . length <$> (succeeded =<< state bin repo ["sql", Text.unpack sql])
                             )
                             loads
-                    (length loads, counts) `shouldBe` (3, [1, 2, 1])
+                    (length loads, counts) `shouldBe` (2, [1, 1])
 
                 it
                     "log the session of a run its state init made mid-session once, and its transcript at a handover"
                     $ \repo -> do
                         Text.writeFile (transcriptOf repo) "{}\n"
-                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        run <-
+                            initBound
+                                bin
+                                hookBin
+                                repo
+                                Null
+                                repo
+                                ["--notes", repo.notes, "--goal", "ship it"]
                         resumed <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
                         _ <-
                             succeeded
@@ -2896,7 +2957,14 @@ spec = describe "the state binary" $ do
                                 repo.notes
                                 repo.prJson
                                 (("STATE_SESSION", "s1") : filter ((/= "STATE_SESSION") . fst) repo.env)
-                    run <- initBound bin hookBin session Null session ["--notes", repo.notes]
+                    run <-
+                        initBound
+                            bin
+                            hookBin
+                            session
+                            Null
+                            session
+                            ["--notes", repo.notes, "--goal", "ship it"]
                     _ <- succeeded =<< state bin session ["record", "fuel.set", "balanced"]
                     _ <-
                         succeeded
@@ -3130,7 +3198,6 @@ spec = describe "the state binary" $ do
                     "deny a typed /engineer's edit in a worktree whose live run binds no session, naming the init that resumes it"
                     $ \repo -> do
                         run <- startedRun bin repo
-                        top <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "--show-toplevel"]
                         _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
 
                         said <- succeeded =<< hook hookBin repo "route" (edited repo Null)
@@ -3138,13 +3205,11 @@ spec = describe "the state binary" $ do
                         replyField "reason" said
                             `shouldSatisfy` maybe
                                 False
-                                ( ( "fix: cd "
-                                        <> top
-                                        <> " && state init --notes "
-                                        <> Text.pack repo.notes
-                                        <> " resumes run "
+                                ( ( "fix: state init --resume "
                                         <> run
-                                        <> " and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " takes run "
+                                        <> run
+                                        <> " over and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                                   )
                                     `Text.isSuffixOf`
                                 )
@@ -3174,6 +3239,58 @@ spec = describe "the state binary" $ do
                         replyField "decision" said `shouldBe` Just "deny"
                         replyField "reason" said
                             `shouldSatisfy` maybe False ("fix: state init --notes \"$PWD\" --flow 10x" `Text.isInfixOf`)
+
+                it "log the goal typed with /engineer as its run's goal, which the packet shows" $ \repo -> do
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "begin" (typedWith repo "engineer" (String "fix  the build"))
+                    _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+
+                    resumed <- succeeded =<< state bin repo ["resume"]
+
+                    filter (Text.isPrefixOf "goal: ") resumed `shouldBe` ["goal: fix  the build"]
+
+                it "log a spawned engineer's brief as its run's goal, which the packet shows" $ \repo -> do
+                    parent <- tenXAtFanOut bin repo
+                    _ <-
+                        succeeded =<< hook hookBin repo "spawn" (spawnedAs repo Null "engineer" "e1")
+                    _ <-
+                        succeeded =<< hook hookBin repo "bind" (spawnResult repo Null "engineer" "e1")
+                    w1 <- worktreeAt repo (repo.work </> ".claude" </> "worktrees" </> "w1") "w1"
+                    _ <-
+                        initBound
+                            bin
+                            hookBin
+                            repo
+                            (worker "e1" "engineer")
+                            w1
+                            ["--notes", repo.root </> "n1", "--parent", Text.unpack parent, "--task", "t1"]
+
+                    resumed <- succeeded =<< state bin w1 ["resume"]
+
+                    filter (Text.isPrefixOf "goal: ") resumed `shouldBe` ["goal: state brief"]
+
+                it "refuse a handover with no goal, then take it once the goal is logged" $ \repo -> do
+                    run <- startedRun bin repo
+                    let handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    before' <- logLines bin repo
+
+                    refused <- state bin repo handover
+                    after <- logLines bin repo
+                    _ <-
+                        succeeded =<< state bin repo ["record", "instructed", "goal", "fix the build"]
+                    taken <- succeeded =<< state bin repo handover
+
+                    ( refused.code
+                        , filter (Text.isPrefixOf "fix: ") refused.err
+                        , after
+                        , drop 1 taken
+                        )
+                        `shouldBe` ( 2
+                                   , ["fix: state record instructed goal '<the user's request, word for word>'"]
+                                   , before'
+                                   , ["resume with: state init --resume " <> run]
+                                   )
 
                 it "let a typed /engineer edit and commit once its state init bound it" $ \repo -> do
                     _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
@@ -3608,7 +3725,15 @@ ranIn repo agent command =
 
 -- | The lead typing @/<skill>@.
 typed :: Repo -> Text -> String
-typed repo skill = hookEvent repo Null ["event" .= String "promptExpansion", "skill" .= skill]
+typed repo skill = typedWith repo skill Null
+
+-- | The lead typing @/<skill> <args>@, the args as the harness gives them.
+typedWith :: Repo -> Text -> Value -> String
+typedWith repo skill args =
+    hookEvent
+        repo
+        Null
+        ["event" .= String "promptExpansion", "skill" .= skill, "args" .= args]
 
 -- | This agent (the lead: @Null@) about to edit a file.
 edited :: Repo -> Value -> String
@@ -3677,6 +3802,10 @@ succeeded ran
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: FilePath -> Repo -> IO Text
 startedRun bin repo = startedIn bin repo ["--notes", repo.notes]
+
+-- | 'startedRun' with the user's goal, as a handover needs one.
+goalRun :: FilePath -> Repo -> IO Text
+goalRun bin repo = startedIn bin repo ["--notes", repo.notes, "--goal", "ship the fix"]
 
 -- | @init@ with these arguments; the run's id.
 startedIn :: FilePath -> Repo -> [String] -> IO Text

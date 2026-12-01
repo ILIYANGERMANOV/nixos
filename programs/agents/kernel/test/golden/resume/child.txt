@@ -1,0 +1,12 @@
+resume run 04050607 (engineer), active at gather, fuel balanced
+take over: state init --resume 04050607   (takes run 04050607 over in this worktree, binds this session)
+goal: Work as the engineer.
+where:
+  worktree: /child-work   repo: none
+  pr: none yet
+  notes dir: /child
+
+context map (load on demand, or in a subagent):
+  sessions
+    s1 claude-code 2026-11-13T00:00:00.000Z to 2026-11-13T00:00:00.000Z transcript /home/u/.claude/projects/p/s1.jsonl
+  raw log: state dump 04050607

@@ -239,7 +239,7 @@ def test_a_shell_result_is_its_stdout_with_the_context_size() -> None:
     payload = after(
         "bash",
         {"command": "state init --task t1"},
-        "run 0a1b2c3d /n /w\n",
+        "run 0a1b2c3d\n",
         [call_tokens(298_000), call_tokens(300_500)],
     )
 
@@ -250,7 +250,7 @@ def test_a_shell_result_is_its_stdout_with_the_context_size() -> None:
             None,
             Tool.SHELL,
             {"command": "state init --task t1"},
-            {"stdout": "run 0a1b2c3d /n /w\n"},
+            {"stdout": "run 0a1b2c3d\n"},
             ContextSize(300_500, 298_000),
             harness=HARNESS,
             call=CALLED,
@@ -454,7 +454,9 @@ def test_any_other_part_of_a_later_message_tells_nothing(part: JsonObject) -> No
 
 def test_a_command_expands_a_skill() -> None:
     assert parse_opencode(envelope("command", command="engineer"), TOOLS) == (
-        PromptExpansion(SESSION, CWD, None, SkillName("engineer"), harness=HARNESS),
+        PromptExpansion(
+            SESSION, CWD, None, SkillName("engineer"), None, harness=HARNESS
+        ),
     )
 
 

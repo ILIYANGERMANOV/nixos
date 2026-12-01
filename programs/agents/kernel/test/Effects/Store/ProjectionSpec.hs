@@ -355,7 +355,13 @@ spec = describe "Effects.Store.Projection" $ do
                     execute_ conn "DELETE FROM handovers"
                     traverse_
                         written
-                        (handoverInserts (HandoverRow run 1 (Handover reason "s" ("a" :| ["b"]))))
+                        ( handoverInserts
+                            ( HandoverRow
+                                run
+                                1
+                                (Handover reason (verbatim "s") (verbatim "a" :| [verbatim "b"]))
+                            )
+                        )
                 traverse_ (written . stopgapInsert) stopgapRows
 
         it
@@ -929,7 +935,8 @@ refusals =
             Nothing
             Nothing
     fileArtifact = ArtifactRow run 1 (File (FileArtifact Artifact.Plan fileRef)) Nothing Nothing
-    handover1 reason = case handoverInserts (HandoverRow run 1 (Handover reason "s" ("a" :| []))) of
+    handover1 reason = case handoverInserts
+        (HandoverRow run 1 (Handover reason (verbatim "s") (verbatim "a" :| []))) of
         row : _ -> row
         [] -> error "a hand-over is a row"
     runStopgap =

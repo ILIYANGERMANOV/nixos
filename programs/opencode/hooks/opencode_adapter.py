@@ -288,9 +288,11 @@ def parse_opencode(payload: Json, tools: ToolNames) -> Asked:
                 )
             )
         case {"hook": "command", "command": str(command)}:
+            # The plugin passes only the command's name: its arguments are
+            # unknown here, so no goal is captured from them.
             return (
                 PromptExpansion(
-                    session, cwd, agent, SkillName(command), harness=HARNESS
+                    session, cwd, agent, SkillName(command), None, harness=HARNESS
                 ),
             )
         case {"hook": "idle", "running": list() as running}:

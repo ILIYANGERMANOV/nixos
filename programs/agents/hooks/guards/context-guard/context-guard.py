@@ -37,11 +37,33 @@ HAND_BACK = (
     "a short note (files, decisions, what remains, how to verify); a fresh agent "
     "continues."
 )
-# The top-level agent has no caller to hand back to: the user resumes it.
+# A `state` run's lead hands over through the kernel, which keeps what a fresh
+# agent needs and refuses a packet that lacks it, one fix line per item. It holds
+# no braces: the stop texts it joins are format strings.
+HANDOVER = (
+    '`state note --topic <t> "<text>"` for what matters, then `state handover '
+    '--reason context --summary "<s>" --next "<step>"`; refused, run each '
+    "`fix:` line and rerun it"
+)
+# The engineer role leads a child `state` run: its caller resumes it.
+ENGINEER_HAND_BACK = (
+    "Context {size}k, over the {stop}k budget: stop now. Commit, push, run "
+    + HANDOVER
+    + ", then hand back; a fresh agent continues."
+)
+# The top-level agent has no caller to hand back to: the user resumes it. The
+# hook knows no role or run, so the text covers a `state` lead and any other.
 RESUME = (
-    "Context {size}k, over the {stop}k budget: stop now. Commit, push, write a "
-    "short note (files, decisions, what remains, how to verify) to your notes "
-    "dir, and tell the user to run `/chief resume` in a fresh session."
+    (
+        "Context {size}k, over the {stop}k budget: stop now. Commit and push. "
+        "Leading a `state` run: "
+    )
+    + HANDOVER
+    + (
+        ", then tell the user to run `/<role> resume <run>` in a fresh session. "
+        "Else write a short note (files, decisions, what remains, how to verify) "
+        "to your notes dir and tell the user how to resume in a fresh session."
+    )
 )
 
 
@@ -55,7 +77,9 @@ class Limits(NamedTuple):
 
 # Orchestrators get more room for large tasks.
 LEAD = Limits(warn=300_000, stop=400_000, stop_text=RESUME)
-ROLE_LIMITS = {Role("engineer"): Limits(warn=260_000, stop=350_000)}
+ROLE_LIMITS = {
+    Role("engineer"): Limits(warn=260_000, stop=350_000, stop_text=ENGINEER_HAND_BACK)
+}
 OTHER = Limits(warn=220_000, stop=300_000)
 
 

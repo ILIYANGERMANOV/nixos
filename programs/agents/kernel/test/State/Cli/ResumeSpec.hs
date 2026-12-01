@@ -25,9 +25,11 @@ import State.Cli.Shell.World (
     askedQId,
     atWorktree,
     childRun,
+    childWorktree,
     drive,
     editLog,
     hook,
+    initRan,
     logRows,
     newWorld,
     prUrl,
@@ -35,6 +37,8 @@ import State.Cli.Shell.World (
     removeFile,
     runOf,
     sessionStart,
+    spawnResultOf,
+    spawnedAs,
     startedIn,
     startedRun,
     state,
@@ -60,25 +64,121 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "state resume over the doubles" . before newWorld $ do
     it
-        "prints the packet: goal, instructions in force, moved worktree, a need open and one done, stopgaps, newest snapshot per path, URL, notes, handover, questions, decisions, a child run, a session, spans"
+        "prints the packet: goal, instructions in force, handover, moved worktree, plan to read first, a need open and one done, questions, decisions, open workers, stopgaps, notes, other files, URL, a child run, a session, spans"
         $ \world -> do
             _ <- packedRun world
             ran <- state world ["resume"]
             pure (golden "resume/packet.txt" (decodeUtf8Lenient ran.stdout))
 
-    it "leaves out the goal and every empty section of a fresh run" $ \world -> do
-        _ <- startedRun world
+    it
+        "names the command that logs a fresh run's goal, and leaves out every empty section"
+        $ \world -> do
+            _ <- startedRun world
+            ran <- state world ["resume"]
+            pure (golden "resume/fresh.txt" (decodeUtf8Lenient ran.stdout))
+
+    it
+        "prints the handover's summary in full, then each step, override and open question since it, its next steps marked stale"
+        $ \world -> do
+            _ <-
+                drive
+                    world
+                    [ Record ["fuel.set", "balanced"]
+                    , Record ["instructed", "goal", "fix the build"]
+                    ]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        [ "handover"
+                        , "--reason"
+                        , "context"
+                        , "--summary"
+                        , "researched\nthe cache is cold"
+                        , "--next"
+                        , "plan the fix"
+                        ]
+            for_
+                [ ["record", "gather.research"]
+                , ["ask", "--kind", "Design", "which", "store?"]
+                , ["override", "plan", "the", "research", "is", "done"]
+                ]
+                (succeeded <=< state world)
+            picked <- askedQId world ["--kind", "Pick", "which", "lib?"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["rule", picked, "--answer", "zod", "--why", "already used", "--cost", "none"]
+            ran <- state world ["resume"]
+            pure (golden "resume/since.txt" (decodeUtf8Lenient ran.stdout))
+
+    it "prints the brief a spawned lead was spawned with as its run's goal" $ \world -> do
+        tenX <- tenXAtFanOutBy world [] [plainTask "t1" []]
+        _ <- succeeded =<< hook world "spawn" (spawnedAs "engineer" "e1")
+        _ <- succeeded =<< hook world "bind" (spawnResultOf "engineer" "e1")
+        atWorktree world childWorktree
+        started <-
+            succeeded
+                =<< state world ["init", "--notes", "/child", "--parent", tenX, "--task", "t1"]
+        _ <-
+            succeeded =<< hook world "bind" (initRan "engineer" "e1" (Text.unlines started))
         ran <- state world ["resume"]
-        pure (golden "resume/fresh.txt" (decodeUtf8Lenient ran.stdout))
+        pure (golden "resume/child.txt" (decodeUtf8Lenient ran.stdout))
+
+    describe "since the handover" $ do
+        it "prints nothing for a run with no handover, or none since it" $ \world -> do
+            _ <- startedIn world ["--goal", "fix the build"]
+            _ <- succeeded =<< state world ["ask", "--kind", "Design", "which", "store?"]
+            before' <- succeeded =<< state world ["resume"]
+            _ <- succeeded =<< state world handover
+            after <- succeeded =<< state world ["resume"]
+            (sinceLines before', sinceLines after) `shouldBe` ([], [])
+
+        it
+            "prints the newest 15 open questions asked since, after a count of the earlier ones"
+            $ \world -> do
+                run <- startedIn world ["--goal", "fix the build"]
+                _ <- succeeded =<< state world handover
+                for_ [1 :: Int .. 17] $ \i ->
+                    succeeded
+                        =<< state world ["ask", "--kind", "Design", "question", Text.pack (show i)]
+                out <- succeeded =<< state world ["resume"]
+                let since = sinceLines out
+                (take 3 since, length since, drop 16 since)
+                    `shouldBe` (
+                                   [ "since the handover (17, its next steps may be stale):"
+                                   , "  ... 2 earlier: state dump " <> run
+                                   , "  " <> run <> ":8 asked Design: question 3"
+                                   ]
+                               , 17
+                               , ["  " <> run <> ":36 asked Design: question 17"]
+                               )
+
+    it "keeps a file's labels on the snapshot a handover takes of it" $ \world -> do
+        run <- startedIn world ["--goal", "fix the build"]
+        putFile world "/notes/notes.md" "v1\n"
+        _ <-
+            succeeded
+                =<< state
+                    world
+                    ["artifact", "/notes/notes.md", "--kind", "notes", "--label", "design"]
+        putFile world "/notes/notes.md" "v2\n"
+        _ <- succeeded =<< state world handover
+        out <- succeeded =<< state world ["resume"]
+        filter (Text.isPrefixOf "labels: ") out
+            `shouldBe` ["labels: design 2 (last " <> run <> ":4)"]
 
     it "names the init that binds a fresh session to an active run" $ \world -> do
         _ <- startedRun world
         run <- runOf world
         out <- succeeded =<< state world ["resume"]
         filter (Text.isPrefixOf "take over: ") out
-            `shouldBe` [ "take over: cd /work && state init --notes /notes   (resumes run "
+            `shouldBe` [ "take over: state init --resume "
                             <> run
-                            <> ", binds this session)"
+                            <> "   (takes run "
+                            <> run
+                            <> " over in this worktree, binds this session)"
                        ]
 
     it "names no take-over for a stopped run" $ \world -> do
@@ -106,16 +206,8 @@ spec = describe "state resume over the doubles" . before newWorld $ do
         map (take 2 . Text.words) (filter (Text.isPrefixOf "  t") out)
             `shouldBe` [["t1", "running"], ["t2", "running"]]
 
-    it "counts neither a voided line nor its void among the header's events" $ \world -> do
-        _ <- startedRun world
-        fresh <- succeeded =<< state world ["resume"]
-        _ <- succeeded =<< state world ["note", "--topic", "traps", "cold", "cache"]
-        _ <- succeeded =<< state world ["void", "2", "wrong", "note"]
-        voided <- succeeded =<< state world ["resume"]
-        take 1 voided `shouldBe` take 1 fresh
-
     it
-        "lists the gaps open or with a fix proposed, worst first and oldest first within a severity, not the closed ones"
+        "lists the blockers open or with a fix proposed, oldest first, then counts the other open gaps, not the closed ones"
         $ \world -> do
             _ <- startedRun world
             run <- runOf world
@@ -144,8 +236,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 `shouldBe` [ "open gaps (4, 2 blocker):"
                            , "  " <> gapAt 2 <> " kernel blocker \"b proposed\""
                            , "  " <> gapAt 4 <> " kernel blocker \"b open\""
-                           , "  " <> gapAt 5 <> " kernel slowdown \"s open\""
-                           , "  " <> gapAt 0 <> " kernel papercut \"p open\""
+                           , "  ... 2 more, none a blocker: state show"
                            ]
 
     it "lists what the user must do by hand in a run the user did not start" $ \world -> do
@@ -161,7 +252,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
     it "prints the run's PR and the live state commands once it has a PR" $ \world -> do
         _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
         out <- succeeded =<< state world ["resume"]
-        out `shouldContain` ["pr: " <> prUrl <> "   notes dir: /notes"]
+        out `shouldContain` ["  pr: " <> prUrl, "  notes dir: /notes"]
         drop (length out - 2) out
             `shouldBe` [ ""
                        , "live state (not in the log): gh pr checks "
@@ -201,7 +292,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             putFile
                 world
                 "/home/.local/state/state/bindings/s9/main"
-                ("run " <> parent <> " /notes /work\n")
+                ("run " <> parent <> "\n")
             worktree <- succeeded =<< state world ["resume"]
             inSession world "s9"
             bound <- succeeded =<< state world ["resume"]
@@ -209,6 +300,20 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 `shouldBe` ( ["resume run " <> child <> " (engineer)"]
                            , ["resume run " <> parent <> " (10x)"]
                            )
+
+        it "reads the run placed in the worktree last, not the one started last" $ \world -> do
+            addWorktree world "/other"
+            atWorktree world "/other"
+            moved <- startedIn world ["--notes", "/moved"]
+            atWorktree world "/work"
+            _ <- startedRun world
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            _ <- succeeded =<< state world ["init", "--resume", moved]
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+
+            out <- succeeded =<< state world ["resume"]
+
+            runOfHeader out `shouldBe` ["resume run " <> moved <> " (engineer)"]
 
         it "refuses with no run named, bound or in the worktree" $ \world -> do
             ran <- state world ["resume"]
@@ -290,6 +395,11 @@ spec = describe "state resume over the doubles" . before newWorld $ do
   where
     runOfHeader = map (Text.takeWhile (/= ',')) . take 1
     noteLines = filter ("notes by topic" `Text.isPrefixOf`)
+    handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+    sinceLines =
+        takeWhile
+            (\line -> "  " `Text.isPrefixOf` line || "since" `Text.isPrefixOf` line)
+            . dropWhile (not . Text.isPrefixOf "since the handover")
 
 {- | One write a generated log is made of: 'Later' notes after the clock
 moved on, 'Voided' notes and voids the note at once.
@@ -318,7 +428,8 @@ loggedRun :: [Op] -> IO (IORef World, [EventRow])
 loggedRun ops = do
     world <- newWorld
     inSession world "s1"
-    _ <- startedRun world
+    -- A handover needs the run's goal.
+    _ <- startedIn world ["--goal", "ship the fix"]
     -- Each question is asked once: its text is its place among the writes.
     for_ (zip [1 :: Int ..] ops) $ \(i, op) ->
         void . succeeded =<< case op of

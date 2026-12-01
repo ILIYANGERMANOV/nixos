@@ -20,6 +20,7 @@ module State.Cli.Route (
     stateCalls,
     parentlessInit,
     route,
+    takenOver,
     cdThen,
     Lead (..),
     leadOf,
@@ -48,11 +49,10 @@ import State.Cli.Command (
     resumeInit,
     tenXInitFix,
  )
-import State.Protocol.Binding (Binding (..))
-import State.Protocol.Hook (Gate (..), LeadSkill (..))
+import State.Protocol.Hook (Claim (..), Gate (..), LeadSkill (..))
 import State.Protocol.Record (Recording (NeedDone))
 import State.Role (leads)
-import State.Run.Event (AgentRole, RunId, runIdText)
+import State.Run.Event (AgentRole, RunId, SessionId (..), runIdText)
 import State.Table (Steps)
 import System.FilePath ((</>))
 
@@ -86,6 +86,8 @@ stateCalls steps cwd command =
   where
     readsOne = \case
         Init _ -> False
+        -- It names its run, and takes it over wherever it runs.
+        InitResume _ -> False
         Help -> False
         Render _ _ -> False
         Next -> True
@@ -137,6 +139,7 @@ reachOf = \case
         NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
+    InitResume _ -> OwnRun
     HandbackOf _ _ -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun
@@ -204,10 +207,11 @@ stateCommands steps cwd command = maybe [] (walk cwd) (segments command)
 denied, by the worktree each call's directory is in ('Nothing': none). A
 call that may reach a child run goes on in a worktree whose run is the
 bound run's child. Tops are compared whole, never as a prefix: a worktree
-may sit inside another.
+may sit inside another. The bound run's worktree is the one the run store
+places it at.
 -}
-route :: Binding -> [(StateCall, Maybe Target)] -> Maybe Text
-route bound calls =
+route :: RunId -> FilePath -> [(StateCall, Maybe Target)] -> Maybe Text
+route bound at calls =
     listToMaybe
         [ denial call ((.top) <$> target)
         | (call, target) <- calls
@@ -215,9 +219,9 @@ route bound calls =
         ]
   where
     reaches reach target =
-        target.top == bound.toplevel || case reach of
+        target.top == at || case reach of
             OwnRun -> False
-            OwnOrChildRun -> target.parent == Just bound.run
+            OwnOrChildRun -> target.parent == Just bound
     denial call top =
         failureText
             call.sub
@@ -230,11 +234,42 @@ route bound calls =
                         top
                 , why =
                     "this agent is bound to run "
-                        <> runIdText bound.run
+                        <> runIdText bound
                         <> " at "
-                        <> Text.pack bound.toplevel
-                , fix = cdThen bound.toplevel call.written
+                        <> Text.pack at
+                , fix = cdThen at call.written
                 }
+
+{- | Why a session's first call is denied once another session's
+@state init@ bound its run since ('Hook.latestClaim'): the run is that
+session's now, as a take-over means the old agent stopped. It names no
+directory to follow the run to, so two sessions never lead one run.
+Nothing for the session whose bind is the run's latest, or a run no
+session bound.
+-}
+takenOver :: RunId -> SessionId -> Maybe Claim -> [StateCall] -> Maybe Text
+takenOver bound session latest calls = do
+    claim <- latest
+    call <- listToMaybe calls
+    guard (claim.session /= session)
+    let SessionId by = claim.session
+    pure
+        ( failureText
+            call.sub
+            Failure
+                { exit = BadInput
+                , what =
+                    "run "
+                        <> runIdText bound
+                        <> " was taken over by session "
+                        <> by
+                        <> " at seq "
+                        <> Text.pack (show claim.seq)
+                , why =
+                    "the session that took a run over leads it, and this one stopped leading it"
+                , fix = "stop: make no more calls for this run, and end your turn"
+                }
+        )
 
 -- | Whether an agent leads a run, and so where its @state init@ line is.
 data Lead
@@ -261,11 +296,11 @@ nothing. A command this reader leaves be goes on: the gate is a nudge, not a
 sandbox.
 
 A skill lead in a worktree whose live run binds no session, as a session
-taking a run over, is told the init that resumes that run and binds it
-first, in its worktree as Resume prints it, then its skill's init for a new
-run. A spawned lead's prompt names its init, which resumes its run too.
+taking a run over, is told the init that takes that run over and binds it
+first, then its skill's init for a new run. A spawned lead's prompt names
+its init, which resumes its run too.
 -}
-gate :: Lead -> Maybe Binding -> Gate -> Maybe Text
+gate :: Lead -> Maybe RunId -> Gate -> Maybe Text
 gate lead resumable call = case lead of
     NotLead -> Nothing
     SkillLead skill -> denial (resumeOr (skillInit skill)) <$> writeOf call
@@ -275,10 +310,10 @@ gate lead resumable call = case lead of
     resumeOr fresh = case resumable of
         Nothing -> fresh
         Just run ->
-            cdThen run.toplevel (resumeInit run.notes)
-                <> " resumes run "
-                <> runIdText run.run
-                <> " and binds this session; a new run: "
+            resumeInit run
+                <> " takes run "
+                <> runIdText run
+                <> " over and binds this session; a new run: "
                 <> fresh
     denial fix act =
         failureText

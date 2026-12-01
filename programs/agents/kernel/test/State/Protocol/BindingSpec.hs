@@ -4,87 +4,58 @@ import Data.Char (isSpace)
 import Data.Text qualified as Text
 import Hedgehog (Gen, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
-import Hedgehog.Range qualified as Range
 import State.Protocol.Binding
 import State.Run.Event (SessionId (..))
 import State.Run.EventGen (genRunId, runId)
-import State.Run.Id (runIdText)
+import State.Run.Id (RunId, runIdText)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "the agent-to-run binding" $ do
-    describe "its codec, init's run line" $ do
+    describe "the run id line, a binding's file and init's output" $ do
         it "binding_round_trips" . hedgehog $ do
             binding <- forAll genBinding
-            tripping binding renderBinding parseBinding
+            tripping binding renderBinding bindingIn
 
         it "binding_read_from_init_output" . hedgehog $ do
             binding <- forAll genBinding
             verb <- forAll (Gen.element ["started", "resumed"])
             bindingIn
-                (Text.unlines [verb <> " " <> runIdText binding.run, renderBinding binding])
+                ( Text.unlines
+                    [ verb <> " " <> runIdText binding
+                    , renderBinding binding
+                    , "next: state next"
+                    ]
+                )
                 === Just binding
 
-        it "keeps the spaces of a toplevel, which comes last" $
-            parseBinding "run 0a1b2c3d /tmp/notes /home/me/my repo"
-                `shouldBe` Just (Binding (runId "0a1b2c3d") "/tmp/notes" "/home/me/my repo")
-
-        it "reads no binding off a line that is no run line" $
+        it "reads no binding off a line that is no whole run id line" $
             map
-                parseBinding
+                bindingIn
                 [ "started 0a1b2c3d"
-                , "run 0a1b2c3d /tmp/notes"
-                , "run 0a1b2c3d  /top"
-                , "running 0a1b2c3d /n /t"
+                , "run 0a1b2c3d /tmp/notes /home/me/my repo"
+                , "run 0a1b2c3d "
+                , "running 0a1b2c3d"
+                , "run h"
                 , ""
                 ]
-                `shouldBe` replicate 5 Nothing
+                `shouldBe` replicate 6 Nothing
 
-    describe "resolving the directory a hook runs the run in" $ do
-        let binding = Binding (runId "0a1b2c3d") "/notes" "/child-work"
+    describe "where a hook finds the caller's run" $ do
+        let binding = runId "0a1b2c3d"
         it
-            "is the bound worktree while it stands, for the session's agent and a subagent alike"
-            $ [ resolve key (Just (binding, Standing)) "/work"
+            "is the bound run, for the session's agent and a subagent alike"
+            $ [ resolve key (Just binding) "/work"
               | key <- [Main, AgentKey (AgentId "a1")]
               ]
-                `shouldBe` [Just "/child-work", Just "/child-work"]
+                `shouldBe` replicate 2 (Just (BoundRun (runId "0a1b2c3d")))
 
-        it
-            "is none once the bound worktree is removed, never the session's own directory"
-            $ [ resolve key (Just (binding, Removed)) "/work"
-              | key <- [Main, AgentKey (AgentId "a1")]
-              ]
-                `shouldBe` [Nothing, Nothing]
-
-        it "is the session's own directory for its unbound agent" $
-            resolve Main Nothing "/work" `shouldBe` Just "/work"
+        it "is the run at the session's own directory for its unbound agent" $
+            resolve Main Nothing "/work" `shouldBe` Just (RunAt "/work")
 
         it "is none for an unbound subagent, whose directory is its spawner's" $
             resolve (AgentKey (AgentId "a1")) Nothing "/work" `shouldBe` Nothing
-
-    describe "a stale binding" $ do
-        let binding = Binding (runId "0a1b2c3d") "/notes" "/work"
-        it "is none while the worktree holds the bound run" $
-            staleNote binding (runId "0a1b2c3d") `shouldBe` Nothing
-
-        it "names both runs once the worktree holds another" $
-            staleNote binding (runId "ffff0000")
-                `shouldBe` Just
-                    "state: this agent is bound to run 0a1b2c3d, but /work holds run ffff0000 now; the hook recorded nothing\n"
-
-    describe "a run's move to another worktree" $ do
-        let binding = Binding (runId "0a1b2c3d") "/notes" "/work"
-        it
-            "rebinds a binding of the run at the old worktree to the new one, its notes kept"
-            $ rebound (runId "0a1b2c3d") "/work/" "/other" binding
-                `shouldBe` Just binding {toplevel = "/other"}
-
-        it "rebinds none of another run, or of the run at another worktree" $
-            [ rebound (runId "ffff0000") "/work" "/other" binding
-            , rebound (runId "0a1b2c3d") "/elsewhere" "/other" binding
-            ]
-                `shouldBe` [Nothing, Nothing]
 
     describe "the store" $ do
         it "lives under XDG_STATE_HOME, else HOME's .local/state, a relative one unset" $
@@ -132,12 +103,6 @@ spec = describe "the agent-to-run binding" $ do
               ]
                 `shouldBe` replicate 5 Nothing
 
-{- | A binding init prints: its run id init's (no whitespace), a notes dir
-init's parser takes (no whitespace), and any toplevel on one line.
--}
-genBinding :: Gen Binding
-genBinding =
-    Binding
-        <$> Gen.filter (not . Text.any isSpace . runIdText) genRunId
-        <*> Gen.string (Range.linear 1 30) (Gen.filter (not . isSpace) Gen.unicode)
-        <*> Gen.string (Range.linear 1 30) (Gen.filter (/= '\n') Gen.unicode)
+-- | A binding to a run init started: its id init's hex, so no whitespace.
+genBinding :: Gen RunId
+genBinding = Gen.filter (not . Text.any isSpace . runIdText) genRunId

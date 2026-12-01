@@ -237,8 +237,8 @@ What only the chief does:
   stands>` parks it at any state and opens a new one; `state focus rK`
   turns back to parked request `rK`.
 - **Resume.** `/chief resume` picks the newest chief run back up in a
-  fresh session. The context guard asks the user to run it when a
-  top-level lead runs out of context.
+  fresh session. A lead out of context hands its run over instead, and the
+  context guard asks the user for `/<role> resume <run>`.
 
 A request's states sit under its route's name (`engineer/plan`,
 `10x/merge`), so two requests never share a state. The routes are in

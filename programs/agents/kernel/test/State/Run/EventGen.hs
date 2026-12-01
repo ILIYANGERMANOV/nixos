@@ -21,6 +21,7 @@ module State.Run.EventGen (
     genBasis,
     genReply,
     genText,
+    genVerbatim,
     genRunLabel,
     genRunLabels,
     runLabels,
@@ -131,6 +132,7 @@ import State.Run.Gap (
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (EventRef (..), breaksLine, parseEventId)
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
+import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
     nonBlankText,
@@ -209,14 +211,14 @@ genEvent =
         , HandedOver
             <$> ( Handover
                     <$> Gen.enumBounded
-                    <*> genText
-                    <*> Gen.nonEmpty (Range.linear 1 3) genText
+                    <*> genVerbatim
+                    <*> Gen.nonEmpty (Range.linear 1 3) genVerbatim
                 )
         , SessionStarted
             <$> ( Session
                     <$> Gen.mapMaybe parseHarness genText
                     <*> Gen.maybe genAbsPath
-                    <*> genText
+                    <*> Gen.choice [pure ByInit, ByHarness <$> Gen.enumBounded]
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
@@ -250,7 +252,11 @@ genEvent =
 -- | An instruction of any kind, its words not blank.
 genInstruction :: Gen Instruction
 genInstruction =
-    Instruction <$> Gen.enumBounded <*> Gen.mapMaybe parseVerbatim genText
+    Instruction <$> Gen.enumBounded <*> genVerbatim
+
+-- | A user's words, not blank.
+genVerbatim :: Gen Verbatim
+genVerbatim = Gen.mapMaybe parseVerbatim genText
 
 -- | A stopgap set or unset, anywhere, with its reason.
 genStopgapEvent :: Gen Event
