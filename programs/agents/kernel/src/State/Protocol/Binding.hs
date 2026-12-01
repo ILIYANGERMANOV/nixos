@@ -20,7 +20,6 @@ agent binds itself by its @state init@; a worker, which never inits, is bound
 by its spawner's hook to the spawner's run.
 -}
 module State.Protocol.Binding (
-    Binding (..),
     renderBinding,
     parseBinding,
     bindingIn,
@@ -56,22 +55,18 @@ import State.Run.Id (AgentId (..), RunId, SpanId (..), parseRunId, runIdText)
 import System.FilePath (isAbsolute, (</>))
 import Text.Read (readMaybe)
 
--- | The run an agent is bound to.
-newtype Binding = Binding {run :: RunId}
-    deriving stock (Eq, Show)
-
 -- | @run <id>@: a binding's file, and the line @state init@ prints.
-renderBinding :: Binding -> Text
-renderBinding binding = "run " <> runIdText binding.run
+renderBinding :: RunId -> Text
+renderBinding run = "run " <> runIdText run
 
 -- | A line that is a whole binding, @run <id>@; any other line, one with more after the id too, is none.
-parseBinding :: Text -> Maybe Binding
+parseBinding :: Text -> Maybe RunId
 parseBinding line = case Text.stripPrefix "run " line of
-    Just raw | not (Text.any isSpace raw) -> Binding <$> parseRunId raw
+    Just raw | not (Text.any isSpace raw) -> parseRunId raw
     _ -> Nothing
 
 -- | The binding among a text's lines: a binding's file, or a successful @state init@'s output.
-bindingIn :: Text -> Maybe Binding
+bindingIn :: Text -> Maybe RunId
 bindingIn = listToMaybe . mapMaybe parseBinding . Text.lines
 
 {- | A subagent's span: the run its spawner logged it in, and its id there.
@@ -216,8 +211,8 @@ data Lookup = BoundRun RunId | RunAt FilePath
 binding, the session's own agent's directory; an unbound subagent has none,
 as its directory is its spawner's and may hold another run.
 -}
-resolve :: Key -> Maybe Binding -> FilePath -> Maybe Lookup
+resolve :: Key -> Maybe RunId -> FilePath -> Maybe Lookup
 resolve key bound cwd = case (bound, key) of
-    (Just binding, _) -> Just (BoundRun binding.run)
+    (Just run, _) -> Just (BoundRun run)
     (Nothing, Main) -> Just (RunAt cwd)
     (Nothing, AgentKey _) -> Nothing

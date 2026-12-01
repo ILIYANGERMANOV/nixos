@@ -119,7 +119,6 @@ import State.Category.Step (Sing, SomeOutcome (..), SomeStep (..), stepName)
 import State.Protocol.Advice (Readiness (..), pickInto)
 import State.Protocol.Binding (
     AgentId (..),
-    Binding (..),
     Key (..),
     Slot,
     SpanLink,
@@ -643,7 +642,7 @@ bindOf steps tool toolCall input output = case tool of
     Shell
         | Just command <- textAt "command" input
         , "state init" `Text.isInfixOf` command ->
-            BindSelf . (.run) <$> (bindingIn =<< textAt "stdout" =<< outputObject)
+            BindSelf <$> (bindingIn =<< textAt "stdout" =<< outputObject)
         | otherwise -> Nothing
     Delegate ->
         (\child -> BindSpawned (AgentId child) toolCall worker)
@@ -683,7 +682,7 @@ replays; every other want goes to the caller's run. A subagent with no slot
 (no store) has nowhere to wait: its run is none.
 -}
 delivery ::
-    Want -> Key -> Maybe Slot -> Maybe Binding -> Maybe SpanLink -> Delivery
+    Want -> Key -> Maybe Slot -> Maybe RunId -> Maybe SpanLink -> Delivery
 delivery want key slot bound linked = case want of
     HandedBack {} -> waits bound
     SpanHandback {} -> waits linked

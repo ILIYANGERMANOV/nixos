@@ -30,7 +30,6 @@ import State.Category.Step (stepName)
 import State.Protocol.Advice (Readiness (..))
 import State.Protocol.Binding (
     AgentId (..),
-    Binding (..),
     Key (..),
     SpanLink (..),
     slotOf,
@@ -526,7 +525,7 @@ spec = describe "the hooks" $ do
     describe "where a want goes" $ do
         let worker = AgentKey (AgentId "a2")
             slot = slotOf "/bindings" (SessionId "s") worker
-            binding = Binding (runId "0a1b2c3d")
+            binding = runId "0a1b2c3d"
             handedBack = HandedBack "READY" reviewLead (AgentRole "review-lead") unreported
             spanHandback = SpanHandback "READY" unreported
             link = SpanLink (runId "0a1b2c3d") (SpanId 3)

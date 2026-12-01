@@ -7,7 +7,7 @@ import Hedgehog.Gen qualified as Gen
 import State.Protocol.Binding
 import State.Run.Event (SessionId (..))
 import State.Run.EventGen (genRunId, runId)
-import State.Run.Id (runIdText)
+import State.Run.Id (RunId, runIdText)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -23,7 +23,7 @@ spec = describe "the agent-to-run binding" $ do
             verb <- forAll (Gen.element ["started", "resumed"])
             bindingIn
                 ( Text.unlines
-                    [ verb <> " " <> runIdText binding.run
+                    [ verb <> " " <> runIdText binding
                     , renderBinding binding
                     , "next: state next"
                     ]
@@ -43,7 +43,7 @@ spec = describe "the agent-to-run binding" $ do
                 `shouldBe` replicate 6 Nothing
 
     describe "where a hook finds the caller's run" $ do
-        let binding = Binding (runId "0a1b2c3d")
+        let binding = runId "0a1b2c3d"
         it
             "is the bound run, for the session's agent and a subagent alike"
             $ [ resolve key (Just binding) "/work"
@@ -104,5 +104,5 @@ spec = describe "the agent-to-run binding" $ do
                 `shouldBe` replicate 5 Nothing
 
 -- | A binding to a run init started: its id init's hex, so no whitespace.
-genBinding :: Gen Binding
-genBinding = Binding <$> Gen.filter (not . Text.any isSpace . runIdText) genRunId
+genBinding :: Gen RunId
+genBinding = Gen.filter (not . Text.any isSpace . runIdText) genRunId

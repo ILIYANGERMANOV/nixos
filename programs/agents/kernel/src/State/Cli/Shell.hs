@@ -173,7 +173,6 @@ import State.Protocol.Advice (
 import State.Protocol.Advice qualified as Advice
 import State.Protocol.Binding (
     AgentId (..),
-    Binding (..),
     Key (..),
     Lookup (..),
     Slot,
@@ -519,13 +518,13 @@ jobReply steps name input call job = case job of
             pure (Deny why)
     Routes gate ->
         callerBinding call >>= \(slot, bound) -> case bound of
-            Just binding -> case gate of
+            Just run -> case gate of
                 RunsShell command -> case stateCalls steps call.cwd command of
                     [] -> pure Quiet
                     calls ->
-                        standingRun binding.run >>= \case
+                        standingRun run >>= \case
                             Just at ->
-                                maybe Quiet Deny . route binding.run at
+                                maybe Quiet Deny . route run at
                                     <$> traverse (\c -> (c,) <$> targetAt c.dir) calls
                             -- A removed worktree's run is done: no call strays from it.
                             Nothing -> pure Quiet
@@ -549,12 +548,12 @@ jobReply steps name input call job = case job of
             replyOf job
                 <$> telling
                     name
-                    ((.run) <$> bound)
+                    bound
                     (wantAnswer steps name input call want slot bound)
     Binds bind ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
-                <$> telling name ((.run) <$> bound) (bindAnswer steps name call bind slot bound)
+                <$> telling name bound (bindAnswer steps name call bind slot bound)
     Ends end -> replyOf job <$> agentsEnded steps input call end
 
 -- | Marks the caller a lead of the skill it began; a disk error is told, the skill begins regardless.
@@ -594,13 +593,13 @@ hookError name e = "state hook " <> hookName name <> ": " <> tshow e
 -- | The caller's slot in the session's bindings, and the binding it holds.
 callerBinding ::
     (Environment :> es, RoFileSystem :> es) =>
-    Call -> Eff es (Maybe Slot, Maybe Binding)
+    Call -> Eff es (Maybe Slot, Maybe RunId)
 callerBinding call = do
     slot <- slotFor call.session (keyOf call.agent)
     (slot,) <$> slotBinding slot
 
 -- | The binding a slot holds, if any.
-slotBinding :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe Binding)
+slotBinding :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe RunId)
 slotBinding = maybe (pure Nothing) (readBinding . bindingFile)
 
 {- | The top of the worktree the store places the run at ('Log.placeOf'),
@@ -660,7 +659,7 @@ wantAnswer ::
     Call ->
     Want ->
     Maybe Slot ->
-    Maybe Binding ->
+    Maybe RunId ->
     Eff es Text
 wantAnswer steps name input call want slot bound = do
     linked <- slotSpan slot
@@ -685,7 +684,7 @@ wantAt ::
     HookName ->
     Call ->
     Want ->
-    Maybe Binding ->
+    Maybe RunId ->
     Maybe SpanLink ->
     Eff es Text
 wantAt steps name call want bound linked = case want of
@@ -734,7 +733,7 @@ callerSpan call = slotSpan =<< slotFor call.session (keyOf call.agent)
 -- | A bind: the caller to the run its init printed, or a worker it spawned to the caller's run.
 bindAnswer ::
     (Shell es) =>
-    Steps -> HookName -> Call -> Bind -> Maybe Slot -> Maybe Binding -> Eff es Text
+    Steps -> HookName -> Call -> Bind -> Maybe Slot -> Maybe RunId -> Eff es Text
 bindAnswer steps name call bind slot bound = case bind of
     BindSelf run -> telling name (Just run) $ do
         traverse_ (bindSelf run) slot
@@ -847,7 +846,7 @@ bindSelf run slot = do
     writeWhole (ledFile slot) (runIdText run <> "\n")
 
 -- | The caller's run: its binding's, else the run of the worktree a lead runs in, as the lead may be unbound.
-boundOrHere :: (Shell es) => Call -> Maybe Binding -> Eff es (Maybe RunId)
+boundOrHere :: (Shell es) => Call -> Maybe RunId -> Eff es (Maybe RunId)
 boundOrHere call bound = maybe (pure Nothing) lookedUp (resolve (keyOf call.agent) bound call.cwd)
 
 -- | The run a hook's lookup finds: the bound one, or the one the store places at the directory's worktree ('runAt').
@@ -970,7 +969,7 @@ ledRun :: (RoFileSystem :> es) => Slot -> Eff es (Maybe RunId)
 ledRun slot = do
     bound <- readBinding (bindingFile slot)
     led <- (>>= parseRunId . Text.strip) <$> FileSystem.readText (ledFile slot)
-    pure (Monad.mfilter (`elem` led) ((.run) <$> bound))
+    pure (Monad.mfilter (`elem` led) bound)
 
 -- | Whether the run's @state next@ hands it back now, read with no GitHub facts: what it delivers ('handsBack').
 handsBackNow :: Steps -> Stamp -> Loaded -> Bool
@@ -990,7 +989,7 @@ replayStash steps name slot = do
     linked <- slotSpan (Just slot)
     let told what file =
             aboutKnown
-                (((.run) <$> bound) <|> ((.run) <$> linked))
+                (bound <|> ((.run) <$> linked))
                 ( "state: the "
                     <> what
                     <> " stashed at "
@@ -1029,7 +1028,7 @@ replayFile file told act =
 it at; nothing when it has none, or its worktree was removed.
 -}
 atRun ::
-    (Shell es) => Steps -> HookName -> Call -> Want -> Maybe Binding -> Eff es Text
+    (Shell es) => Steps -> HookName -> Call -> Want -> Maybe RunId -> Eff es Text
 atRun steps name call want bound =
     boundOrHere call bound >>= \case
         Nothing -> pure ""
@@ -1047,11 +1046,11 @@ bindingsRoot :: (Environment :> es) => Eff es (Maybe FilePath)
 bindingsRoot = storeRoot <$> lookupEnv "XDG_STATE_HOME" <*> lookupEnv "HOME"
 
 -- | A binding file's binding; a file that holds none is no binding.
-readBinding :: (RoFileSystem :> es) => FilePath -> Eff es (Maybe Binding)
+readBinding :: (RoFileSystem :> es) => FilePath -> Eff es (Maybe RunId)
 readBinding path = (>>= bindingIn) <$> FileSystem.readText path
 
 writeBinding :: (WrFileSystem :> es) => FilePath -> RunId -> Eff es ()
-writeBinding path run = writeWhole path (renderBinding (Binding run) <> "\n")
+writeBinding path run = writeWhole path (renderBinding run <> "\n")
 
 -- | A file of the bindings' store, whole, as hooks of one session may run at once.
 writeWhole :: (WrFileSystem :> es) => FilePath -> Text -> Eff es ()
@@ -2063,7 +2062,7 @@ resumedRun =
         >>= (`slotFor` Main)
         >>= slotBinding
         >>= \case
-            Just binding -> pure (Right (Just binding.run))
+            Just run -> pure (Right (Just run))
             Nothing -> worktreeHere >>= traverse runAt
 
 -- | What a command appends, and what it prints from the state reached and the lines written.
@@ -3313,7 +3312,7 @@ takeOverRun run here =
 -- | What init prints of its run: the verb and the run, then the binding line a hook parses ('Hook.bindOf').
 runLines :: Text -> RunId -> Text
 runLines verb run =
-    Text.unlines [verb <> " " <> runIdText run, renderBinding (Binding run)]
+    Text.unlines [verb <> " " <> runIdText run, renderBinding run]
 
 {- | The run placed at this worktree, under the store's write lock over the
 live runs there ('relocate'): its move logged when it was elsewhere. Its
