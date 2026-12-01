@@ -40,7 +40,7 @@ Yardstick: one request becomes an epic of N merged PRs, with no lost work and no
 What we care about.
 *(law)*: it becomes an equation of the Design below.
 *(guide)*: it steers choices only.
-Unranked.
+Unranked, save the first: easy work through tools is the core principle, and the rest serve it.
 
 - **Easy work through tools** *(guide)*: agents do their work well when we hand them the right tools and processes.
   We cannot control an agent; we control that it uses the right flows.
@@ -76,24 +76,27 @@ Unranked.
   Example: a handover that lacks the run's goal or plan is refused. (`State/Cli/Resume.hs`)
 - **Necessary and sufficient context** *(guide)*: an agent gets all the high-value context that applies to its task, and nothing of zero value.
   Context is chosen by ROI: a built-in for a tool or a platform the task never touches costs tokens and gives nothing.
-  Loading is lazy but deterministic: the same task loads the same context.
-  We own the mechanism; it is agent- and vendor-agnostic, reliable, and reads the setups repos already have (Claude rules, Cursor rules, `AGENTS.md`).
-  Its exact design is open.
+  The goal: loading is lazy but deterministic, so the same task loads the same context.
+  The goal: we own the mechanism, agent- and vendor-agnostic and reliable, and it reads the setups repos already have (Claude rules, Cursor rules, `AGENTS.md`).
+  Its exact design is open; today the mechanism is Claude Code's native rules.
   Example: this page loads only when an agent reads a harness file (`.claude/rules/agents-vision.md`).
-- **Three resources** *(guide)*: a flow spends tokens and time to buy quality, and we measure all three.
-  Tokens: where the context went, cache reads and cache creation (OpenTelemetry GenAI's `cache_read` and `cache_creation`); a cache miss is expensive.
+- **Three resources** *(guide)*: a flow spends tokens and time to buy quality, and the goal is to measure all three.
+  Today we measure the time per step and the tokens per subagent span.
+  Tokens: the goal is to see where the context went, cache reads and cache creation (OpenTelemetry GenAI's `cache_read` and `cache_creation`); a cache miss is expensive.
+  Cache creation is not measured yet.
   Time: from the request to a PR ready for review, minus the time the run waits on the user.
-  Quality: the user's verdict, a score from 1 to 10 plus optional free text, asked for once a PR is ready for review and stored with its tokens and time.
+  Quality: the user's verdict, a score from 1 to 10 plus optional free text.
+  The goal: the harness asks for it once a PR is ready for review and stores it with its tokens and time.
   The verdicts feed the harness's future self-improvement.
   Review-finding counts are not quality: agents should find and fix findings, and the count depends on the work.
   A flow change aims for the same quality or better at a lower cost.
   A change whose effect is uncertain is an experiment: a dry run, the harness run unmerged, or merge, test and revert; it stays only when the user's verdicts show it better.
 - **Ask, never guess** *(guide)*: an open decision goes to the user, never to a guess.
-  A run has a mode: planning is always driven, an interview and a plan the user confirms.
-  At confirm, the user picks driven or autonomous for execution.
+  The goal: a run has a mode, and planning is always driven, an interview and a plan the user confirms.
+  At confirm, the user will pick driven or autonomous for execution.
   Autonomous, mainly for `/10x-engineer`: the orchestrator decides on the user's behalf, records each decision and known gap, and delivers the epic without stopping for refactors or questions.
   The user may check in, ask for the open questions and correct a decision; nobody has to watch.
-  Each decision is visible in the PR body and in `state`.
+  Each decision will be visible in the PR body and in `state`.
 - **House rules first** *(guide)*: in a foreign repo, its explicit rules win over ours on a conflict; on a contradiction the agent may ask.
   Where the repo is silent, unclear or unset, our engineering rules apply, and the harness suggests the missing setup.
   A consistent, well-thought existing pattern is followed; else ours.
@@ -112,7 +115,7 @@ Unranked.
   Example: a worker's Design question climbs to its lead. (`State/Run/Ask.hs`)
 - **Nothing waits silently** *(law)*: every wait is named, and a loop that repeats itself becomes a question.
   Example: `state next` prints `AWAIT ci <PR>`. (`State/Protocol/Advice.hs`)
-- **Judgment stays in prose** *(guide)*: taste and judgment are not automated away.
+- **Judgment stays in prose** *(guide)*: taste and judgment live in prose, where the model weighs each case.
   Example: how to plan well is the engineer skill's prose; `state override` is the escape hatch. (`skills/custom/engineer/SKILL.md`)
 
 ## Design
@@ -166,7 +169,7 @@ First we make the harness really good and robust: context, replay, handover and 
 - Audience, in order.
   Next: the harness moves to its own public repo, for free CI and an easy beta; a private repo only once there are real customers.
   Then: it proves its need, with ten engineers who depend on it.
-  Then: Kategory becomes a product for engineers and companies that ship fast: packaging, delivery and support for any repo.
+  Then: Kategory becomes a product for engineers and companies that ship fast: packaging, delivery, marketing and support for any repo.
   Then: a paid kernel, licensed through a licensing server.
 - Far future: the kernel and its Haskell flow code become a library, so a company builds its own roles and flows, such as its own engineer or a PR review pipeline.
   Code is written generically for that, and names no company.
@@ -194,7 +197,7 @@ Kategory is built for this repository and its author first, and usable by anyone
   Our own loop is a huge undertaking, loses what the wrapped harness gives, and leaves subscription plans, which work only through the vendor's harness; API pricing would kill the product.
   Only a strong reason with a financial case reopens this.
 - No compaction.
-  Vendor compaction is off, or its threshold pushed to the limit.
+  We turn vendor compaction off, or push its threshold to the limit; nothing configures it yet.
 - No step re-runs.
   Re-running a step with another model is a far-future maybe.
 - No transcripts.
