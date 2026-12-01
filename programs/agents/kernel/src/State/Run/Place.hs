@@ -56,7 +56,7 @@ relocate run alive at top live = case (alive, heldBy run live) of
     (Live, Just other) -> Refused (HeldBy other)
     (Live, Nothing) -> if at == top then Stays else Moves
 
-{- | The live run at a worktree other than this one, if any: a run may start,
+{- | A live run at a worktree other than this run, if any: a run may start,
 or come, only where none is.
 -}
 heldBy :: RunId -> [Held] -> Maybe Held

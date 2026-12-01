@@ -1031,15 +1031,12 @@ it at; nothing when it has none, or its worktree was removed.
 atRun ::
     (Shell es) => Steps -> HookName -> Call -> Want -> Maybe Binding -> Eff es Text
 atRun steps name call want bound =
-    maybe
-        (pure Nothing)
-        (traverse (\run -> fmap (run,) <$> standingRun run) <=< lookedUp)
-        (resolve (keyOf call.agent) bound call.cwd)
-        >>= \case
-            Just (Just (run, top)) ->
-                FileSystem.inDirectory top (hookAnswer steps name call want run)
-            Just Nothing -> pure ""
-            Nothing -> pure ""
+    boundOrHere call bound >>= \case
+        Nothing -> pure ""
+        Just run ->
+            standingRun run >>= \case
+                Just top -> FileSystem.inDirectory top (hookAnswer steps name call want run)
+                Nothing -> pure ""
 
 -- | A key's slot in the session's bindings; none without a session or a store root.
 slotFor :: (Environment :> es) => Maybe SessionId -> Key -> Eff es (Maybe Slot)
@@ -3114,11 +3111,7 @@ or replay holds no worktree, as a dead run must never block one.
 -}
 heldIn :: [(RunId, Either Log.Unread Log.Logged)] -> [Place.Held]
 heldIn logs =
-    [ Place.Held state.run state.start.notes
-    | (run, Right Log.Logged {events = first : rest}) <- logs
-    , Right (_, state) <- [replayed run (first :| rest)]
-    , Live <- [liveness state]
-    ]
+    [Place.Held state.run state.start.notes | (state, Live, _) <- placedStates logs]
 
 {- | The run here: the live run the store places at this worktree's top,
 else the run started last that it places there, which ended.
@@ -3244,9 +3237,7 @@ initRun here args = do
         ByUser _ -> Set.fromList [minBound .. maxBound]
         ByRole {} -> Set.empty
         ByCaller _ -> Set.empty
-    initLines verb run =
-        Text.unlines [verb <> " " <> runIdText run, renderBinding (Binding run)]
-            <> nextLine
+    initLines verb run = runLines verb run <> nextLine
     notesHeld worktree runs =
         case ( [state | (state, Live, at) <- runs, at == worktree]
              , [(state, at) | (state, Live, at) <- runs, at /= worktree]
@@ -3317,17 +3308,12 @@ takeOverRun run here =
         Right loaded -> do
             files <- restored loaded
             packet <- resumePacket (Just run) Nothing
-            pure
-                ( ( \text ->
-                        Text.unlines
-                            [ "resumed " <> runIdText run
-                            , renderBinding (Binding run)
-                            ]
-                            <> files
-                            <> text
-                  )
-                    <$> packet
-                )
+            pure ((\text -> runLines "resumed" run <> files <> text) <$> packet)
+
+-- | What init prints of its run: the verb and the run, then the binding line a hook parses ('Hook.bindOf').
+runLines :: Text -> RunId -> Text
+runLines verb run =
+    Text.unlines [verb <> " " <> runIdText run, renderBinding (Binding run)]
 
 {- | The run placed at this worktree, under the store's write lock over the
 live runs there ('relocate'): its move logged when it was elsewhere. Its
@@ -3429,7 +3415,7 @@ moveRun here target = do
                         ("moved " <> runIdText moving <> " to " <> pathText toTop <> "\n" <> nextLine)
                     )
   where
-    elsewhere (_, toTop)
+    elsewhere toTop
         | equalFilePath toTop here =
             Left
                 ( Failure
@@ -3467,22 +3453,18 @@ repo with no @origin@, or another host's, has none.
 originRepoHere :: (Git :> es) => Eff es (Maybe Repo)
 originRepoHere = either (const Nothing) originRepo <$> Git.originUrl
 
--- | The git dir and the top of the worktree a directory is in.
+-- | The top of the worktree a directory is in.
 worktreeAt ::
     (Git :> es, RoFileSystem :> es) =>
-    FilePath -> Eff es (Either Failure (FilePath, FilePath))
+    FilePath -> Eff es (Either Failure FilePath)
 worktreeAt dir =
-    toplevelAt dir >>= \case
-        Nothing -> pure (Left (noWorktree "git finds none there"))
-        Just top ->
-            fmap (,top) . Bifunctor.first noWorktree
-                <$> FileSystem.inDirectory top Git.gitDir
+    maybe (Left noWorktree) Right <$> toplevelAt dir
   where
-    noWorktree why =
+    noWorktree =
         Failure
             BadInput
             (Text.pack dir <> " is in no git worktree")
-            why
+            "git finds none there"
             "git worktree add <dir> <branch>, then state move <dir>"
 
 {- | The child's @spawned@, appended to its parent's log under the parent's
@@ -3512,9 +3494,7 @@ spawnedIn parent child task worktree =
   where
     source = Hook (digestOf [runIdText parent, runIdText child])
 
-{- | Whether a run goes on, or how it ended.
-| Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
--}
+-- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
 data Begin = Begin {principal :: Principal, flow :: FlowName, fuel :: Maybe Fuel}
 
 {- | Who starts the run, and its flow: a child runs its task's flow, at its

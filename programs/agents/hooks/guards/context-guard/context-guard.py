@@ -54,12 +54,16 @@ ENGINEER_HAND_BACK = (
 # The top-level agent has no caller to hand back to: the user resumes it. The
 # hook knows no role or run, so the text covers a `state` lead and any other.
 RESUME = (
-    "Context {size}k, over the {stop}k budget: stop now. Commit and push. "
-    + "Leading a `state` run: "
+    (
+        "Context {size}k, over the {stop}k budget: stop now. Commit and push. "
+        "Leading a `state` run: "
+    )
     + HANDOVER
-    + ", then tell the user to run `/<role> resume <run>` in a fresh session. "
-    + "Else write a short note (files, decisions, what remains, how to verify) "
-    + "to your notes dir and tell the user how to resume in a fresh session."
+    + (
+        ", then tell the user to run `/<role> resume <run>` in a fresh session. "
+        "Else write a short note (files, decisions, what remains, how to verify) "
+        "to your notes dir and tell the user how to resume in a fresh session."
+    )
 )
 
 

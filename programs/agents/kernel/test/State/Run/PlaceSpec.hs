@@ -22,8 +22,6 @@ spec = describe "State.Run.Place" $ do
             relocate r1 Live w1 w1 [Held r1 "/n1"] `shouldBe` Stays
         it "moves a live run to a worktree no live run holds" $
             relocate r1 Live w1 w2 [] `shouldBe` Moves
-        it "moves a run whose worktree is gone to a new one" $
-            relocate r1 Live w1 w2 [] `shouldBe` Moves
         it "refuses a worktree another live run holds, naming it" $
             relocate r1 Live w1 w2 [Held r2 "/n2"]
                 `shouldBe` Refused (HeldBy (Held r2 "/n2"))
