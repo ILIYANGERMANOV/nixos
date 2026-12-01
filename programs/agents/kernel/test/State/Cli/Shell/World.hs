@@ -26,6 +26,7 @@ module State.Cli.Shell.World (
     untaskedChild,
     atWorktree,
     addWorktree,
+    removeWorktree,
     childWorktree,
     logged,
     loggedIn,
@@ -380,6 +381,16 @@ addWorktree world top = modifyIORef' world $ \w ->
      in w
             { others = top : w.others
             , disk = disk {dirs = disk.dirs <> Set.fromList [top, top </> ".git"]}
+            }
+
+-- | The worktree at this top removed, as @git worktree remove@ does once its PR merged: its directory gone.
+removeWorktree :: IORef World -> FilePath -> IO ()
+removeWorktree world top = modifyIORef' world $ \w ->
+    let disk = w.disk
+     in w
+            { others = filter (/= top) w.others
+            , disk =
+                disk {dirs = disk.dirs `Set.difference` Set.fromList [top, top </> ".git"]}
             }
 
 -- | The log of the worktree's notes' run as written, decoded row by row; it must read.

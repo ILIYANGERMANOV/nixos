@@ -5,7 +5,7 @@ instructions (2, newest first):
   2 goal "Ship the resume packet"
 worktree: /work2   repo: o/r   fuel: balanced
 pr: none yet   notes dir: /notes
-take over: cd /work2 && state init --notes /notes   (resumes run 00010203, binds this session)
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
 next (handover 00010203:34):
   1. merge t1
   2. spawn t2

@@ -328,7 +328,12 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
-import State.Run.Place (Liveness (..), Relocation (Moves, Stays), liveness, relocate)
+import State.Run.Place (
+    Liveness (..),
+    Relocation (Moves, Stays),
+    liveness,
+    relocate,
+ )
 import State.Run.Place qualified as Place
 import State.Show (tshow)
 import State.Step.Artifact (
@@ -577,28 +582,15 @@ callerBinding call = do
 slotBinding :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe Binding)
 slotBinding = maybe (pure Nothing) (readBinding . bindingFile)
 
-{- | The run as the store places it ('placedRun'), while its worktree
+{- | The run as the store places it ('Log.placeOf'), while its worktree
 stands: git finds none there once it is removed, its run done.
 -}
 standingRun ::
     (Git :> es, Log :> es, RoFileSystem :> es) => RunId -> Eff es (Maybe RunLine)
 standingRun run =
-    placedRun run >>= \case
+    Log.placeOf run >>= \case
         Nothing -> pure Nothing
         Just line -> (line <$) <$> toplevelAt line.toplevel
-
-{- | The run's line, as init prints it: its notes and the worktree its log
-places it at, its start's or its last move's. None for a run the store
-lacks, or whose log does not read.
--}
-placedRun :: (Log :> es) => RunId -> Eff es (Maybe RunLine)
-placedRun run =
-    Log.readUntil run Nothing <&> \case
-        Right Log.Logged {events = first : rest}
-            | Just start <- Fold.runStart first.event ->
-                Just (RunLine run start.notes (absPathText (worktreeOf start (first :| rest))))
-        Right _ -> Nothing
-        Left _ -> Nothing
 
 {- | The top of the git worktree a directory is in; none for one in no
 worktree, or no directory. Only entering the directory may fail as gone: git
@@ -979,9 +971,13 @@ it at; nothing when it has none, or its worktree was removed.
 atRun ::
     (Shell es) => Steps -> HookName -> Call -> Want -> Maybe Binding -> Eff es Text
 atRun steps name call want bound =
-    maybe (pure Nothing) (traverse standingRun <=< lookedUp) (resolve (keyOf call.agent) bound call.cwd)
+    maybe
+        (pure Nothing)
+        (traverse standingRun <=< lookedUp)
+        (resolve (keyOf call.agent) bound call.cwd)
         >>= \case
-            Just (Just line) -> FileSystem.inDirectory line.toplevel (hookAnswer steps name call want line.run)
+            Just (Just line) ->
+                FileSystem.inDirectory line.toplevel (hookAnswer steps name call want line.run)
             Just Nothing -> pure ""
             Nothing -> pure ""
 
@@ -2935,8 +2931,8 @@ answeredDown :: (Shell es) => Down -> Eff es Text
 answeredDown down =
     try (onLog write down.child) >>= \case
         Right (Right (before, below)) -> maybe (pure "") answeredDown (downOf before below down.qid)
-        Right (Left failure) -> told (failure.what <> " - " <> failure.why) <$> placedRun down.child
-        Left (e :: IOException) -> told (tshow e) <$> placedRun down.child
+        Right (Left failure) -> told (failure.what <> " - " <> failure.why) <$> Log.placeOf down.child
+        Left (e :: IOException) -> told (tshow e) <$> Log.placeOf down.child
   where
     (event, byHand) = sentEvent down
     -- An answer keeps the ids it always had; a park's add its reason, so a later park or the answer is new.
@@ -3029,7 +3025,8 @@ loadedThen run act = \case
             Left failure -> (eventsOnly [], Ran (Left failure))
             Right (g, state) ->
                 Ran
-                    <$> act (Loaded g state {seen = state.seen <> logged.seen} (first :| rest) logged.rows)
+                    <$> act
+                        (Loaded g state {seen = state.seen <> logged.seen} (first :| rest) logged.rows)
 
 {- | The live runs among these logs, with their notes: one that does not read
 or replay holds no worktree, as a dead run must never block one.
@@ -3053,7 +3050,8 @@ liveAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 liveAt top = fmap (.run) . listToMaybe . heldIn <$> (logsOf =<< Log.activeAt top)
 
 -- | Each run's log, read without the lock.
-logsOf :: (Log :> es) => [RunId] -> Eff es [(RunId, Either Log.Unread Log.Logged)]
+logsOf ::
+    (Log :> es) => [RunId] -> Eff es [(RunId, Either Log.Unread Log.Logged)]
 logsOf = traverse (\run -> (run,) <$> Log.readUntil run Nothing)
 
 -- | A run command's outcome: no run to command, or the command's own.
@@ -3135,7 +3133,10 @@ initRun here args = do
                 result <- Log.appendingAt here fresh $ \others -> \case
                     Right Log.Logged {rows = 0} -> case Place.heldBy fresh (heldIn others) of
                         Nothing -> (eventsOnly (zipWith (stamped stamp Cli fresh) [1 ..] begun), Right fresh)
-                        Just held -> (eventsOnly [], Left (placeRefused fresh (Place.HeldBy held)))
+                        Just held ->
+                            ( eventsOnly []
+                            , Left (placeRefused ("--notes " <> Text.pack notes) (Place.HeldBy held))
+                            )
                     -- Eight random hex digits may meet a run of the same id.
                     _ ->
                         ( eventsOnly []
@@ -3165,7 +3166,8 @@ initRun here args = do
         ByUser _ -> Set.fromList [minBound .. maxBound]
         ByRole {} -> Set.empty
         ByCaller _ -> Set.empty
-    initLines verb line = Text.unlines [verb <> " " <> runIdText line.run, renderRunLine line] <> nextLine
+    initLines verb line =
+        Text.unlines [verb <> " " <> runIdText line.run, renderRunLine line] <> nextLine
     notesHeld worktree runs =
         case ( [state | (state, Live, at) <- runs, at == worktree]
              , [(state, at) | (state, Live, at) <- runs, at /= worktree]
@@ -3193,7 +3195,8 @@ initRun here args = do
             ([], [], []) -> Right Nothing
 
 -- | Each run's state, liveness and the worktree its log places it at; one that does not read or replay is none.
-placedStates :: [(RunId, Either Log.Unread Log.Logged)] -> [(RunState, Liveness, AbsPath)]
+placedStates ::
+    [(RunId, Either Log.Unread Log.Logged)] -> [(RunState, Liveness, AbsPath)]
 placedStates logs =
     [ (state, liveness state, worktreeOf state.start (first :| rest))
     | (run, Right Log.Logged {events = first : rest}) <- logs
@@ -3201,20 +3204,21 @@ placedStates logs =
     ]
 
 {- | Why a run may not work at this worktree, with the fix: the one builder
-of the refusals of init, init --resume and move.
+of the refusals of init, init --resume and move, told of what the call
+named: an init's notes dir, the run taken over, a move's target.
 -}
-placeRefused :: RunId -> Place.Refusal -> Failure
-placeRefused run = \case
+placeRefused :: Text -> Place.Refusal -> Failure
+placeRefused what = \case
     Place.RunEnded why ->
         Failure
             BadInput
-            ("run " <> runIdText run)
+            what
             ("it " <> why <> ", so it works in no worktree")
             "state init --notes <a new dir> starts a new run"
     Place.HeldBy held ->
         Failure
             BadInput
-            ("run " <> runIdText run)
+            what
             ( "the worktree holds unfinished run "
                 <> runIdText held.run
                 <> " in "
@@ -3229,7 +3233,7 @@ the caller ('Hook.bindOf'), then its resume packet.
 -}
 takeOverRun :: (Shell es) => RunId -> FilePath -> Eff es (Either Failure Text)
 takeOverRun run here =
-    either (pure . Left) (relocated run) (topPath here) >>= \case
+    either (pure . Left) (relocated ("run " <> runIdText run) run) (topPath here) >>= \case
         Left failure -> pure (Left failure)
         Right loaded -> do
             files <- restored loaded
@@ -3250,18 +3254,28 @@ takeOverRun run here =
 live runs there ('relocate'): its move logged when it was elsewhere. Its
 log as it was before the move.
 -}
-relocated :: (Shell es) => RunId -> AbsPath -> Eff es (Either Failure Loaded)
-relocated run top = do
+relocated ::
+    (Shell es) => Text -> RunId -> AbsPath -> Eff es (Either Failure Loaded)
+relocated what run top = do
     repo <- FileSystem.inDirectory (absPathText top) originRepoHere
     onLogAt
         top
         ( \held stamp loaded ->
-            case relocate run (liveness loaded.state) (worktreeOf loaded.state.start loaded.logged) top held of
+            case relocate
+                run
+                (liveness loaded.state)
+                (worktreeOf loaded.state.start loaded.logged)
+                top
+                held of
                 Stays -> ([], Right loaded)
                 Moves ->
                     (loaded <$)
-                        <$> record stamp loaded (repeat Cli) (Right (Plan [WorktreeMoved top repo] (\_ _ -> mempty)))
-                Place.Refused refusal -> ([], Left (placeRefused run refusal))
+                        <$> record
+                            stamp
+                            loaded
+                            (repeat Cli)
+                            (Right (Plan [WorktreeMoved top repo] (\_ _ -> mempty)))
+                Place.Refused refusal -> ([], Left (placeRefused what refusal))
         )
         run
         <&> \case
@@ -3305,7 +3319,9 @@ scopeRuns here args = case args.origin of
     FromUser _ ->
         liveAt here >>= \case
             Nothing -> pure False
-            Just run -> either (const False) inScope <$> onLog (\_ loaded -> ([], Right loaded.state)) run
+            Just run ->
+                either (const False) inScope
+                    <$> onLog (\_ loaded -> ([], Right loaded.state)) run
   where
     wanted = fromMaybe defaultFlow args.flow
     inScope state =
@@ -3328,9 +3344,11 @@ moveRun here target = do
         <*> (topPath =<< elsewhere =<< to) of
         Left failure -> pure (Left failure)
         Right (moving, toTop) ->
-            relocated moving toTop
+            relocated (Text.pack target) moving toTop
                 <&> fmap
-                    (const ("moved " <> runIdText moving <> " to " <> pathText toTop <> "\n" <> nextLine))
+                    ( const
+                        ("moved " <> runIdText moving <> " to " <> pathText toTop <> "\n" <> nextLine)
+                    )
   where
     elsewhere (_, toTop)
         | equalFilePath toTop here =
@@ -3415,8 +3433,9 @@ spawnedIn parent child task worktree =
   where
     source = Hook (digestOf [runIdText parent, runIdText child])
 
--- | Whether a run goes on, or how it ended.
--- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
+{- | Whether a run goes on, or how it ended.
+| Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
+-}
 data Begin = Begin {principal :: Principal, flow :: FlowName, fuel :: Maybe Fuel}
 
 {- | Who starts the run, and its flow: a child runs its task's flow, at its

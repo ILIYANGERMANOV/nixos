@@ -25,10 +25,11 @@ import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
 import Data.Foldable (for_, toList)
+import Data.Functor ((<&>))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Payload.Event (dumpLine)
 import Data.Payload.Upcast (Upcasts)
 import Data.Projection.Registry qualified as Registry
@@ -40,8 +41,18 @@ import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, put)
-import Effects.Log (Appending, Log (..), Logged (..), Unread, blobRead, decision, firstOf, loggedUntil)
+import Effects.Log (
+    Appending,
+    Log (..),
+    Logged (..),
+    Unread,
+    blobRead,
+    decision,
+    firstOf,
+    loggedUntil,
+ )
 import Effects.Store.Events (Batch (..), Write (..), misnumbered)
+import State.Protocol.Binding (RunLine (..))
 import State.Run.Event (RunId, runIdText)
 
 {- | Each run as the store keeps it, in the order they started, as the
@@ -54,8 +65,14 @@ disk or a lock held past the wait fails the real store's.
 -}
 data Access = Writable | ReadOnly
 
--- | A run's @runs@ row as its start wrote it, and its rows in seq order.
-data Kept = Kept {index :: RunRow, rows :: [EventRow]}
+{- | A run's @runs@ row as its start wrote it, its rows in seq order, and
+where its @run_states@ row places it, as the store's own last append
+projected it: a hand edit leaves it be, as it leaves the store's projections.
+-}
+data Kept = Kept {index :: RunRow, rows :: [EventRow], placed :: Maybe Placed}
+
+-- | A @run_states@ row's worktree and status.
+data Placed = Placed {worktree :: Text, status :: Text}
 
 -- | A writable store with no run.
 noRuns :: Runs
@@ -76,7 +93,7 @@ runLogInMemory upcasts = interpret $ \_ -> \case
         lockedIn upcasts run $ \store ->
             decide
                 [ (other, loggedUntil upcasts Nothing (rowsIn other store))
-                | other <- activeIn upcasts worktree store
+                | other <- activeIn worktree store
                 ]
     ReadBlob key ->
         get >>= \(Runs _ _ blobs) ->
@@ -86,8 +103,13 @@ runLogInMemory upcasts = interpret $ \_ -> \case
                 (blobRead key (Map.lookup (Field.encode Field.sha256 key) blobs))
     Children run -> indexed (\index -> index.parentRunId == Just (runIdText run)) <$> get
     InNotes notes -> indexed (\index -> index.notesDir == Text.pack notes) <$> get
-    ActiveAt worktree -> activeIn upcasts worktree <$> get
-    LastAt worktree -> lastMaybe . map fst . placedIn upcasts worktree <$> get
+    ActiveAt worktree -> activeIn worktree <$> get
+    LastAt worktree -> lastMaybe . map fst . placedIn worktree <$> get
+    PlaceOf run ->
+        get <&> \(Runs _ kept _) -> case lookup run kept of
+            Just Kept {index, placed = Just at} ->
+                Just (RunLine run (Text.unpack index.notesDir) (Text.unpack at.worktree))
+            _ -> Nothing
     -- SQLite computes these: their specs run the real store (#552), never this double.
     Report _ _ -> throwIO (userError "the in-memory store has no SQL: reports run on SQLite")
     Sql _ ->
@@ -102,27 +124,49 @@ lockedIn upcasts run decide =
         Runs ReadOnly _ _ -> throwIO (userError "the run store is read-only")
         store@(Runs Writable _ _) -> do
             let (write, result) = decision upcasts (decide store) (rowsIn run store)
-            for_ write $ \new -> either (throwIO . userError) put (written run new store)
+            for_ write $ \new ->
+                either
+                    (throwIO . userError)
+                    (put . projected upcasts run)
+                    (written run new store)
             pure result
 
-{- | The runs whose @run_states@ row, as the store projects it, places them
-at this worktree, with that row's status, in the order they started.
+{- | The runs whose @run_states@ row places them at this worktree, with that
+row's status, in the order they started.
 -}
-placedIn :: Upcasts -> FilePath -> Runs -> [(RunId, Text)]
-placedIn upcasts worktree store =
-    [ (run, status)
-    | (run, logged) <- rowsOf store
-    , Right Logged {events = first : rest} <- [loggedUntil upcasts Nothing logged]
-    , Insert {table = "run_states", values} <- Registry.rows (first :| rest)
-    , Just (SqlText at) <- [lookup "worktree" (toList values)]
-    , at == Text.pack worktree
-    , Just (SqlText status) <- [lookup "status" (toList values)]
+placedIn :: FilePath -> Runs -> [(RunId, Text)]
+placedIn worktree (Runs _ kept _) =
+    [ (run, at.status)
+    | (run, Kept {placed = Just at}) <- kept
+    , at.worktree == Text.pack worktree
     ]
 
+{- | The store with the run's @run_states@ row folded anew from its rows, as
+the store's append replaces it: none for rows that do not fold.
+-}
+projected :: Upcasts -> RunId -> Runs -> Runs
+projected upcasts run (Runs access kept blobs) =
+    Runs
+        access
+        [ (found, if found == run then k {placed = placement k.rows} else k)
+        | (found, k) <- kept
+        ]
+        blobs
+  where
+    placement rows =
+        listToMaybe
+            [ Placed at status
+            | Right Logged {events = first : rest} <- [loggedUntil upcasts Nothing rows]
+            , Insert {table = "run_states", values} <- Registry.rows (first :| rest)
+            , Just (SqlText at) <- [lookup "worktree" (toList values)]
+            , Just (SqlText status) <- [lookup "status" (toList values)]
+            ]
+
 -- | The runs 'placedIn' this worktree and active.
-activeIn :: Upcasts -> FilePath -> Runs -> [RunId]
-activeIn upcasts worktree store =
-    [run | (run, status) <- placedIn upcasts worktree store, status == statusName ActiveCase]
+activeIn :: FilePath -> Runs -> [RunId]
+activeIn worktree store =
+    [ run | (run, status) <- placedIn worktree store, status == statusName ActiveCase
+    ]
 
 lastMaybe :: [a] -> Maybe a
 lastMaybe = foldl (\_ x -> Just x) Nothing
@@ -136,7 +180,7 @@ editRows :: RunId -> ([EventRow] -> [EventRow]) -> Runs -> Runs
 editRows run edit (Runs _ kept blobs) =
     Runs
         Writable
-        [ (found, if found == run then k {rows = edit k.rows} else k)
+        [ (found, if found == run then Kept k.index (edit k.rows) k.placed else k)
         | (found, k) <- kept
         ]
         blobs
@@ -148,7 +192,7 @@ as its constraints do. A blob whose key is stored already is left as it is.
 written :: RunId -> Batch -> Runs -> Either String Runs
 written run Batch {write, blobs = new} (Runs _ kept blobs) = case (lookup run kept, write) of
     (Nothing, Start index rows) ->
-        (\logged -> Runs Writable (kept <> [(run, Kept index logged)]) stored)
+        (\logged -> Runs Writable (kept <> [(run, Kept index logged Nothing)]) stored)
             <$> appended [] rows
     (Just k, Append rows) ->
         (\logged -> editRows run (const logged) (Runs Writable kept stored))

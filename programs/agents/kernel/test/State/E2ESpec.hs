@@ -14,7 +14,8 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Foldable (for_)
-import Data.List (isSuffixOf)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import Data.List (isSuffixOf, sort)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
@@ -619,6 +620,19 @@ spec = describe "the state binary" $ do
                                , "the plan\n"
                                )
 
+        it "takes one of two live runs over when both resume into one worktree at once" $ \repo -> do
+            a <- worktree repo "a"
+            b <- worktree repo "b"
+            runA <- startedIn bin a ["--notes", repo.root </> "notes-a"]
+            runB <- startedIn bin b ["--notes", repo.root </> "notes-b"]
+            target <- worktree repo "target"
+            codes <- newIORef []
+            let resume run = do
+                    ran <- state bin target ["init", "--resume", Text.unpack run]
+                    atomicModifyIORef' codes (\seen -> (ran.code : seen, ()))
+            bothAtOnce (resume runA) (resume runB)
+            sort <$> readIORef codes `shouldReturn` [0, 2]
+
         it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
             $ \repo -> do
@@ -831,7 +845,7 @@ spec = describe "the state binary" $ do
                                    ,
                                        [ "state move: "
                                             <> Text.pack target.work
-                                            <> " - its worktree holds unfinished run "
+                                            <> " - the worktree holds unfinished run "
                                             <> other
                                             <> " in "
                                             <> Text.pack (repo.root </> "other")
@@ -3173,7 +3187,6 @@ spec = describe "the state binary" $ do
                     "deny a typed /engineer's edit in a worktree whose live run binds no session, naming the init that resumes it"
                     $ \repo -> do
                         run <- startedRun bin repo
-                        top <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "--show-toplevel"]
                         _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
 
                         said <- succeeded =<< hook hookBin repo "route" (edited repo Null)
@@ -3181,13 +3194,11 @@ spec = describe "the state binary" $ do
                         replyField "reason" said
                             `shouldSatisfy` maybe
                                 False
-                                ( ( "fix: cd "
-                                        <> top
-                                        <> " && state init --notes "
-                                        <> Text.pack repo.notes
-                                        <> " resumes run "
+                                ( ( "fix: state init --resume "
                                         <> run
-                                        <> " and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " takes run "
+                                        <> run
+                                        <> " over and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                                   )
                                     `Text.isSuffixOf`
                                 )

@@ -8,7 +8,6 @@ import Data.Aeson (Value (..), decodeStrictText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef')
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.FileSystem (Disk (..))
@@ -103,11 +102,12 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldSatisfy` maybe False ("seq 2, type no_such_event (schema_version 1)" `Text.isInfixOf`)
 
             it
-                "tells a disk failure before any run is found as context naming none, and still exits 0"
+                "tells a git that cannot start, before any run is found, as context naming none, and still exits 0"
                 $ \world -> do
                     _ <- drive world [Record ["fuel.set", "balanced"]]
+                    modifyIORef' world (\w -> w {gitOnPath = False})
 
-                    said <- hook world "resume" (sessionStartIn "/gone")
+                    said <- hook world "resume" sessionStart
 
                     said.code `shouldBe` 0
                     contextOf said
@@ -146,13 +146,14 @@ spec = describe "state-hook over the doubles" $ do
                 contextOf said
                     `shouldSatisfy` maybe False (("run " <> run <> ": state hook resume: ") `Text.isPrefixOf`)
 
-            it "is silent for a session bound to a worktree since removed" $ \world -> do
+            it "is silent for a session bound to a run whose worktree was removed since" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]
                 run <- runOf world
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> run <> " " <> Text.pack notes <> " /gone\n")
+                    ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                removeWorktree world "/work"
                 before' <- logged world
 
                 said <- hook world "resume" sessionStart
@@ -469,23 +470,18 @@ spec = describe "state-hook over the doubles" $ do
                 (said.code, said.out) `shouldBe` (0, [])
 
             it
-                "records nothing for a worker bound to a run its worktree no longer holds, and says so"
+                "records a worker's hand-back at no newer run its worktree holds, only at its own stopped run, which takes none"
                 $ \world -> do
                     _ <- drive world [Record ["fuel.set", "balanced"]]
-                    old <- runOf world
                     _ <- hook world "bind" (spawnResult "researcher")
                     _ <- succeeded =<< state world ["stop", "blocked", "moved", "on"]
                     _ <- succeeded =<< state world ["init", "--notes", "/notes2"]
                     _ <- hook world "spawn" (spawned "researcher")
-                    before' <- logged world
+                    before' <- (,) <$> logged world <*> loggedIn world "/notes2"
 
-                    said <- hook world "handback" (handedBack "researcher")
+                    _ <- hook world "handback" (handedBack "researcher")
 
-                    contextOf said
-                        `shouldSatisfy` maybe
-                            False
-                            (("bound to run " <> old <> ", but /work holds run ") `Text.isInfixOf`)
-                    (length <$> logged world) `shouldReturn` length before'
+                    ((,) <$> logged world <*> loggedIn world "/notes2") `shouldReturn` before'
 
             it "names the run when it removes a stashed hand-back that is no step's" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
@@ -556,14 +552,15 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just ("run " <> run <> ": state: implementer a1 works in this run\n")
 
             it
-                "binds no worker for a spawner bound to a worktree since removed, and stays silent"
+                "binds no worker for a spawner bound to a run whose worktree was removed since, and stays silent"
                 $ \world -> do
                     _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
                     run <- runOf world
                     putFile
                         world
                         (bindings <> "/main")
-                        ("run " <> run <> " " <> Text.pack notes <> " /gone\n")
+                        ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                    removeWorktree world "/work"
 
                     said <- hook world "bind" (spawnResult "implementer")
 
@@ -583,14 +580,15 @@ spec = describe "state-hook over the doubles" $ do
                         `shouldSatisfy` maybe False (("run " <> run <> ": state hook handback: ") `Text.isPrefixOf`)
 
             it
-                "records nothing and stays silent for a worker bound to a worktree since removed"
+                "records nothing and stays silent for a worker bound to a run whose worktree was removed since"
                 $ \world -> do
                     _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
                     run <- runOf world
                     putFile
                         world
                         (bindings <> "/a1")
-                        ("run " <> run <> " " <> Text.pack notes <> " /gone\n")
+                        ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                    removeWorktree world "/work"
                     before' <- logged world
 
                     said <- hook world "handback" (handedBack "implementer")
@@ -641,14 +639,15 @@ spec = describe "state-hook over the doubles" $ do
                             map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
 
             it "denies a bound session's state call at another run, naming its own" $ \world -> do
-                run <- startedRun world
+                atWorktree world "/other"
+                run <- startedIn world ["--notes", "/other-notes"]
+                atWorktree world "/work"
+                addWorktree world "/other"
+                _ <- startedRun world
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> run <> " " <> Text.pack notes <> " /other\n")
-                modifyIORef'
-                    world
-                    (\w -> w {disk = w.disk {dirs = Set.insert "/other" w.disk.dirs}})
+                    ("run " <> run <> " /other-notes /other\n")
 
                 said <- succeeded =<< hook world "route" (stateCall "state next")
 

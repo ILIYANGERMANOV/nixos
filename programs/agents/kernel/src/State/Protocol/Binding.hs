@@ -98,7 +98,8 @@ parseRunLine line = do
 -- | A binding's line, @run <id>@ and whatever follows it: only the id is read.
 parseBinding :: Text -> Maybe Binding
 parseBinding line =
-    Binding <$> (parseRunId . fst . Text.breakOn " " =<< Text.stripPrefix "run " line)
+    Binding
+        <$> (parseRunId . fst . Text.breakOn " " =<< Text.stripPrefix "run " line)
 
 -- | The binding among a text's lines: a binding's file.
 bindingIn :: Text -> Maybe Binding

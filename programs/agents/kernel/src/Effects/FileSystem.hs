@@ -46,7 +46,11 @@ import System.Directory (
 import System.Directory qualified as Directory
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (hClose, openBinaryTempFile, openTempFile)
-import System.IO.Error (isAlreadyExistsError, isDoesNotExistError, isPermissionError)
+import System.IO.Error (
+    isAlreadyExistsError,
+    isDoesNotExistError,
+    isPermissionError,
+ )
 import System.Posix.Files (createLink)
 
 data RoFileSystem :: Effect where

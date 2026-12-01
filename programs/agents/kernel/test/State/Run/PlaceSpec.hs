@@ -25,14 +25,16 @@ spec = describe "State.Run.Place" $ do
         it "moves a run whose worktree is gone to a new one" $
             relocate r1 Live w1 w2 [] `shouldBe` Moves
         it "refuses a worktree another live run holds, naming it" $
-            relocate r1 Live w1 w2 [Held r2 "/n2"] `shouldBe` Refused (HeldBy (Held r2 "/n2"))
+            relocate r1 Live w1 w2 [Held r2 "/n2"]
+                `shouldBe` Refused (HeldBy (Held r2 "/n2"))
         it "refuses a run that ended, saying why" $
             relocate r1 (Ended "finished") w1 w2 [] `shouldBe` Refused (RunEnded "finished")
     describe "heldBy" $
         it "names another live run, never the run itself" $
             (heldBy r1 [Held r1 "/n1"], heldBy r2 [Held r1 "/n1"])
                 `shouldBe` (Nothing, Just (Held r1 "/n1"))
-    it "keeps at most one live run per worktree over any starts, take-overs, moves and ends"
+    it
+        "keeps at most one live run per worktree over any starts, take-overs, moves and ends"
         . hedgehog
         $ do
             ops <- forAll (Gen.list (Range.linear 0 40) genOp)
@@ -59,7 +61,8 @@ genOp =
     index = Gen.int (Range.linear 0 (length worktrees - 1))
 
 -- | Each op as the shell decides it: a start by 'heldBy', a take-over or move by 'relocate'.
-applied :: Map RunId (Liveness, AbsPath) -> (Int, Op) -> Map RunId (Liveness, AbsPath)
+applied ::
+    Map RunId (Liveness, AbsPath) -> (Int, Op) -> Map RunId (Liveness, AbsPath)
 applied placed (n, op) = case op of
     Start w -> case heldBy (idOf n) (heldAt (worktrees !! w)) of
         Nothing -> Map.insert (idOf n) (Live, worktrees !! w) placed

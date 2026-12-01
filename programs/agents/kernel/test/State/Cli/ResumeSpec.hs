@@ -76,9 +76,11 @@ spec = describe "state resume over the doubles" . before newWorld $ do
         run <- runOf world
         out <- succeeded =<< state world ["resume"]
         filter (Text.isPrefixOf "take over: ") out
-            `shouldBe` [ "take over: cd /work && state init --notes /notes   (resumes run "
+            `shouldBe` [ "take over: state init --resume "
                             <> run
-                            <> ", binds this session)"
+                            <> "   (takes run "
+                            <> run
+                            <> " over in this worktree, binds this session)"
                        ]
 
     it "names no take-over for a stopped run" $ \world -> do

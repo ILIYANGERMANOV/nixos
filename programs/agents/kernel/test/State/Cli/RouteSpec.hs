@@ -5,7 +5,6 @@ import Hedgehog (Gen, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Cli.Route
-import State.Protocol.Binding (Binding (..))
 import State.Protocol.Hook (Gate (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..))
 import State.Run.EventGen (runId)
@@ -127,7 +126,7 @@ spec = describe "routing a shell command's state calls" $ do
                 === ["/" <> dir]
 
     describe "the verdict" $ do
-        let bound = Binding (runId "0a1b2c3d") "/notes" "/repo/.claude/worktrees/child"
+        let routed = route (runId "0a1b2c3d") "/repo/.claude/worktrees/child"
             next = at "/repo" "next" "state next"
             own = Just (Target "/repo/.claude/worktrees/child" Nothing)
             other = Just (Target "/repo" Nothing)
@@ -144,28 +143,26 @@ spec = describe "routing a shell command's state calls" $ do
                     "answer"
                     "state answer 0e0e0e0e:1 postgres"
         it "allows a call in the bound worktree" $
-            route bound [(next, own)] `shouldBe` Nothing
+            routed [(next, own)] `shouldBe` Nothing
 
         it "allows a record and an answer in the worktree of the bound run's child" $
-            route bound [(green, childOf "0a1b2c3d"), (answer, childOf "0a1b2c3d")]
+            routed [(green, childOf "0a1b2c3d"), (answer, childOf "0a1b2c3d")]
                 `shouldBe` Nothing
 
         it "denies a record in the worktree of another run's child, naming the fix" $
-            route bound [(green, childOf "0f0f0f0f")]
+            routed [(green, childOf "0f0f0f0f")]
                 `shouldBe` Just
                     ( "state record: the run at /repo/.claude/worktrees/grandchild is not this agent's - this agent is bound to run 0a1b2c3d at /repo/.claude/worktrees/child\n"
                         <> "fix: cd /repo/.claude/worktrees/child && state record await_ci.green\n"
                     )
 
         it "denies a record in a worktree whose run is no child" $
-            route
-                bound
+            routed
                 [(green, Just (Target "/repo/.claude/worktrees/grandchild" Nothing))]
                 `shouldSatisfy` maybe False ("state record:" `Text.isPrefixOf`)
 
         it "denies any other call in the worktree of the bound run's child" $
-            route
-                bound
+            routed
                 [
                     ( at "/repo/.claude/worktrees/grandchild" "next" "state next"
                     , childOf "0a1b2c3d"
@@ -175,22 +172,22 @@ spec = describe "routing a shell command's state calls" $ do
 
         it
             "denies a call in another worktree, even the one the bound worktree sits in, naming the fix"
-            $ route bound [(next, other)]
+            $ routed [(next, other)]
                 `shouldBe` Just
                     ( "state next: the run at /repo is not this agent's - this agent is bound to run 0a1b2c3d at /repo/.claude/worktrees/child\n"
                         <> "fix: cd /repo/.claude/worktrees/child && state next\n"
                     )
 
         it "denies a call in no worktree" $
-            route bound [(at "/tmp" "pending" "state pending", Nothing)]
+            routed [(at "/tmp" "pending" "state pending", Nothing)]
                 `shouldSatisfy` maybe False ("state pending: /tmp is in no git worktree" `Text.isPrefixOf`)
 
         it "denies by the first call at another run" $
-            route bound [(next, own), (at "/repo" "pending" "state pending", other)]
+            routed [(next, own), (at "/repo" "pending" "state pending", other)]
                 `shouldSatisfy` maybe False ("state pending:" `Text.isPrefixOf`)
 
         it "quotes a bound worktree a shell would split" $
-            route bound {toplevel = "/home/me/my repo"} [(next, other)]
+            route (runId "0a1b2c3d") "/home/me/my repo" [(next, other)]
                 `shouldSatisfy` maybe False ("fix: cd '/home/me/my repo' && state next\n" `Text.isSuffixOf`)
 
     gateSpec
@@ -209,30 +206,16 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
                     <> initFix
                 )
 
-    it "names the init that resumes the worktree's live run, then a new run's" $
-        gate
-            engineer
-            (Just (Binding (runId "0a1b2c3d") "/tmp/n" "/w"))
-            (Edits (Just "/w/a.hs"))
+    it "names the init that takes the worktree's live run over, then a new run's" $
+        gate engineer (Just (runId "0a1b2c3d")) (Edits (Just "/w/a.hs"))
             `shouldSatisfy` maybe
                 False
-                ( "fix: cd /w && state init --notes /tmp/n resumes run 0a1b2c3d and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                ( "fix: state init --resume 0a1b2c3d takes run 0a1b2c3d over and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                     `Text.isSuffixOf`
                 )
 
-    it "quotes a notes path the shell would split in the init that resumes it" $
-        gate
-            engineer
-            (Just (Binding (runId "0a1b2c3d") "/tmp/n's" "/w"))
-            (Edits (Just "/w/a.hs"))
-            `shouldSatisfy` maybe
-                False
-                ( "fix: cd /w && state init --notes '/tmp/n'\\''s' resumes run 0a1b2c3d"
-                    `Text.isInfixOf`
-                )
-
     it "points a spawned lead at its prompt's init even where a run lives" $
-        gate RoleLead (Just (Binding (runId "0a1b2c3d") "/tmp/n" "/w")) Spawns
+        gate RoleLead (Just (runId "0a1b2c3d")) Spawns
             `shouldSatisfy` maybe
                 False
                 ("fix: run the `state init` line in your prompt, as written\n" `Text.isSuffixOf`)

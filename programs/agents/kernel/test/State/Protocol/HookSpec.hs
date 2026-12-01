@@ -28,6 +28,7 @@ import State.Protocol.Binding (
     AgentId (..),
     Binding (..),
     Key (..),
+    RunLine (..),
     SpanLink (..),
     slotOf,
  )
@@ -445,7 +446,7 @@ spec = describe "the hooks" $ do
                     )
         it "binds the caller to the run its state init printed" $
             ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d /n /wt\n"
-                `shouldBe` Right (Just (Binds (BindSelf (Binding (runId "0a1b2c3d") "/n" "/wt"))))
+                `shouldBe` Right (Just (Binds (BindSelf (RunLine (runId "0a1b2c3d") "/n" "/wt"))))
 
         it
             "binds nothing off a command that ran no init, or an init that printed no run"
@@ -467,7 +468,7 @@ spec = describe "the hooks" $ do
     describe "where a want goes" $ do
         let worker = AgentKey (AgentId "a2")
             slot = slotOf "/bindings" (SessionId "s") worker
-            binding = Binding (runId "0a1b2c3d") "/n" "/wt"
+            binding = Binding (runId "0a1b2c3d")
             handedBack = HandedBack "READY" reviewLead (AgentRole "review-lead") unreported
             spanHandback = SpanHandback "READY" unreported
             link = SpanLink (runId "0a1b2c3d") (SpanId 3)

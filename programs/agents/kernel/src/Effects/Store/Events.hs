@@ -10,7 +10,8 @@ module Effects.Store.Events (
     rows,
     locked,
     lockedAt,
-    activeAt,
+    placedAt,
+    placeOf,
     lastAt,
     blob,
     misnumbered,
@@ -25,7 +26,6 @@ import Data.Entity.Run (RunRow, runInsert)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (listToMaybe)
-import Data.Projection.Runs (StatusCase (ActiveCase), statusName)
 import Data.Text (Text)
 import Database.SQLite.Simple (
     Connection,
@@ -71,23 +71,24 @@ replaces the run's projection rows, in the same transaction.
 locked :: Store -> Text -> ([EventRow] -> (Maybe Batch, a)) -> IO a
 locked store run decide = lockedWith store (const (pure ())) run (const decide)
 
-{- | 'locked', @decide@ also given the rows of each run 'activeAt' this
-worktree, its id read by @parse@, in the same transaction: two decisions over one worktree
-never both find it free (ADR 0014).
+{- | 'locked', @decide@ also given the rows of each run 'placedAt' this
+worktree with this status, its id read by @parse@, in the same transaction:
+two decisions over one worktree never both find it free (ADR 0014).
 -}
 lockedAt ::
     Store ->
     Text ->
     Text ->
+    Text ->
     (Text -> IO r) ->
     ([(r, [EventRow])] -> [EventRow] -> (Maybe Batch, a)) ->
     IO a
-lockedAt store worktree run parse =
+lockedAt store status worktree run parse =
     lockedWith
         store
         ( \conn ->
             traverse (\other -> (,) <$> parse other <*> selectRows conn other)
-                =<< activeIn conn worktree
+                =<< placedIn conn status worktree
         )
         run
 
@@ -120,20 +121,21 @@ lockedWith (Store conn projections) beside run decide = withImmediateTransaction
         for_ (misnumbered count new) (throwIO . userError)
         for_ new (insert conn . eventInsert)
 
-{- | The runs the projection places at this worktree and keeps active,
-oldest first: a run is placed by its start and its last move.
+{- | The runs the projection places at this worktree with this status (a
+@run_states.status@ spelling), oldest first: a run is placed by its start
+and its last move.
 -}
-activeAt :: Store -> Text -> IO [Text]
-activeAt (Store conn _) = activeIn conn
+placedAt :: Store -> Text -> Text -> IO [Text]
+placedAt (Store conn _) = placedIn conn
 
-activeIn :: Connection -> Text -> IO [Text]
-activeIn conn worktree =
+placedIn :: Connection -> Text -> Text -> IO [Text]
+placedIn conn status worktree =
     map fromOnly
         <$> query
             conn
             "SELECT s.run_id FROM run_states s JOIN runs r ON r.id = s.run_id \
             \WHERE s.worktree = ? AND s.status = ? ORDER BY r.rowid"
-            (worktree, statusName ActiveCase)
+            (worktree, status)
 
 -- | The run started last of those the projection places at this worktree, active or not.
 lastAt :: Store -> Text -> IO (Maybe Text)
@@ -144,6 +146,18 @@ lastAt (Store conn _) worktree =
             "SELECT s.run_id FROM run_states s JOIN runs r ON r.id = s.run_id \
             \WHERE s.worktree = ? ORDER BY r.rowid DESC LIMIT 1"
             worktree
+
+{- | The run's notes dir and the worktree the projection places it at; none
+for a run the store lacks or the projection holds no row of.
+-}
+placeOf :: Store -> Text -> IO (Maybe (Text, Text))
+placeOf (Store conn _) run =
+    listToMaybe
+        <$> query
+            conn
+            "SELECT r.notes_dir, s.worktree FROM runs r JOIN run_states s ON s.run_id = r.id \
+            \WHERE r.id = ?"
+            (Only run)
 
 -- | The blob stored under this key, if any.
 blob :: Store -> Text -> IO (Maybe BlobRow)

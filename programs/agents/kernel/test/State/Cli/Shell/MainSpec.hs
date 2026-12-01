@@ -88,7 +88,7 @@ spec = describe "state over the doubles" $ do
                                )
 
             it
-                "starts afresh over a pointer that names no run id, as an older init's notes dir"
+                "starts afresh over a leftover pointer of an older state, which it never reads"
                 $ \world -> do
                     putFile world "/work/.git/state-run" "/notes/\n"
 
@@ -96,7 +96,7 @@ spec = describe "state over the doubles" $ do
 
                     (ran.code, take 1 ran.out) `shouldBe` (0, ["started 00010203"])
 
-            it "refuses another run over the worktree's unfinished one, keeping the pointer" $ \world -> do
+            it "refuses another run over the worktree's unfinished one" $ \world -> do
                 run <- startedRun world
 
                 refused <- state world ["init", "--notes", "/other"]
@@ -207,7 +207,7 @@ spec = describe "state over the doubles" $ do
                 (ran.code, ran.out)
                     `shouldBe` (0, ["started 04050607", "run 04050607 /other /work", "next: state next"])
 
-            it "starts a run over a pointer whose run is gone" $ \world -> do
+            it "starts a run over a leftover pointer naming a run that is gone" $ \world -> do
                 putFile world "/work/.git/state-run" "deadbeef\n"
 
                 ran <- state world ["init", "--notes", "/notes"]
@@ -261,7 +261,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` (w.clock, Just (headOf 3), Just (SessionId "s9"))
 
             it "is an outage, exit 1, when the disk fails" $ \world -> do
-                modifyIORef' world (\w -> w {gitDir = Right "/gone/.git"})
+                storeDown world
 
                 ran <- state world ["init", "--notes", "/notes"]
 
@@ -709,7 +709,7 @@ spec = describe "state over the doubles" $ do
         describe "move" $ do
             let sessionBindings = "/home/.local/state/state/bindings/s1"
             it
-                "moves the run to another worktree, rebinding its agents there, its notes kept"
+                "moves the run to another worktree, its notes kept, its agents' bindings left be as they name only the run"
                 $ \world -> do
                     run <- startedRun world
                     putFile world (sessionBindings </> "main") ("run " <> run <> " /notes /work\n")
@@ -720,15 +720,15 @@ spec = describe "state over the doubles" $ do
                     old <- state world ["show"]
                     atWorktree world "/target"
                     shown <- succeeded =<< state world ["show"]
-                    rebound <- traverse (fileBytes world . (sessionBindings </>)) ["main", "a1"]
+                    kept <- traverse (fileBytes world . (sessionBindings </>)) ["main", "a1"]
 
                     (moved, old.code, take 1 shown)
                         `shouldBe` ( ["moved " <> run <> " to /target", "next: state next"]
                                    , 2
                                    , ["run: " <> run <> " (engineer)"]
                                    )
-                    rebound
-                        `shouldBe` [ Just (encodeUtf8 ("run " <> run <> " /notes /target\n"))
+                    kept
+                        `shouldBe` [ Just (encodeUtf8 ("run " <> run <> " /notes /work\n"))
                                    , Just "run ffff0000 /elsewhere /work\n"
                                    ]
 
@@ -744,7 +744,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` [WorktreeMoved (absolutePath "/target") (Just (Repo "o" "r"))]
 
             it
-                "refuses an init in the worktree a run moved from, naming the cd to where it went"
+                "refuses an init in the worktree a run moved from, naming the take-over"
                 $ \world -> do
                     run <- startedRun world
                     putFile world (sessionBindings </> "main") ("run " <> run <> " /notes /work\n")
@@ -761,13 +761,13 @@ spec = describe "state over the doubles" $ do
                                        [ "state init: --notes /notes - unfinished run "
                                             <> run
                                             <> " keeps them in /target"
-                                       , "fix: cd /target && state init --notes /notes"
+                                       , "fix: state init --resume " <> run
                                        ]
                                    )
                     take 1 resumed `shouldBe` ["resumed " <> run]
 
             it
-                "refuses an init in notes an unfinished run keeps in a worktree no binding names, and starts one over a finished run's"
+                "refuses an init in notes an unfinished run keeps in another worktree, and starts one over a finished run's"
                 $ \world -> do
                     run <- startedRun world
                     addWorktree world "/target"
@@ -784,8 +784,8 @@ spec = describe "state over the doubles" $ do
                                    ,
                                        [ "state init: --notes /notes - unfinished run "
                                             <> run
-                                            <> " keeps them in another worktree"
-                                       , "fix: state init --notes /notes, in run " <> run <> "'s worktree"
+                                            <> " keeps them in /work"
+                                       , "fix: state init --resume " <> run
                                        ]
                                    )
                     take 1 started `shouldSatisfy` all ("started " `Text.isPrefixOf`)
@@ -811,7 +811,7 @@ spec = describe "state over the doubles" $ do
                                    ,
                                        ( 2
                                        ,
-                                           [ "state move: /target - its worktree holds unfinished run "
+                                           [ "state move: /target - the worktree holds unfinished run "
                                                 <> other
                                                 <> " in /other"
                                            ]
@@ -1505,26 +1505,25 @@ spec = describe "state over the doubles" $ do
                         [why, fix] ->
                             ("child " <> grand <> ": ") `Text.isPrefixOf` why
                                 && fix
-                                    == "fix: state answer "
+                                    == "fix: cd "
+                                        <> Text.pack grandWorktree
+                                        <> " && state answer "
                                         <> qid
                                         <> " 'it'\\''s postgres' --by "
                                         <> mid
-                                        <> ", in run "
-                                        <> grand
-                                        <> "'s worktree"
                         _ -> False
                     retried `shouldBe` ["answered " <> qid]
                     answersIn world `shouldReturn` [1, 1, 1]
 
             it
-                "names the cd into the asking child's worktree its binding names, for an answer it could not write down"
+                "names the cd into the worktree the store places the asking child at, for an answer it could not write down"
                 $ \world -> do
-                    (_, mid, grand) <- threeLevels world
+                    (_, mid, _) <- threeLevels world
                     qid <- climbed world
-                    putFile
-                        world
-                        "/home/.local/state/state/bindings/s1/e1"
-                        ("run " <> grand <> " " <> Text.pack grandNotes <> " /grand work\n")
+                    atWorktree world grandWorktree
+                    addWorktree world "/grand work"
+                    _ <- succeeded =<< state world ["move", "/grand work"]
+                    atWorktree world "/work"
                     editLogIn world grandNotes appendUnread
 
                     failed <- succeeded =<< state world ["answer", qid, "postgres"]

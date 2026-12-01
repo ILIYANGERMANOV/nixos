@@ -81,11 +81,17 @@ tool call.
   folder, and no payload field names a subagent's spawner. So the hooks
   find a run through a binding, not the cwd:
   `$XDG_STATE_HOME/state/bindings/<session>/<agent id or main>` holds the
-  line `state init` prints. An agent binds itself by its own `state init`;
-  a worker, which never inits, is bound by its spawner's after-spawn hook.
-  A hand-back seen before that binding is stashed and recorded once it
-  exists. Only the main session falls back to its cwd. Every reply names
-  its run: `run <id>: ...`.
+  line `state init` prints. A binding is read for its run id alone: the
+  run store places the run at its worktree (its start's, then its last
+  `worktree_moved`), so no pointer file and no binding holds a worktree.
+  An agent binds itself by its own `state init`, or by
+  `state init --resume <run>`, which takes a run over in this worktree
+  from any other, even a deleted one. A worker, which never inits, is
+  bound by its spawner's after-spawn hook. A hand-back seen before that
+  binding is stashed and recorded once it exists. Only the main session
+  falls back to its cwd: the live run the store places at its worktree.
+  A run whose worktree was removed takes no record. Every reply names its
+  run: `run <id>: ...`.
 - **Idempotent records.** A hook record is keyed on a content hash of the
   run, agent and message, so a hook that fires twice appends once
   (ADR 0014).
@@ -144,3 +150,5 @@ tool call.
 - #402, #403, #411: bindings reach subagents at any depth.
 - #489, #502, #525: the asked hook goes; questions are plain text.
 - #563: the read-only denial in the architect and the chief's discussion goes.
+- #608: the run store alone places a run; the `state-run` pointer goes,
+  bindings are read for the run id, and fixes name `state init --resume <run>`.
