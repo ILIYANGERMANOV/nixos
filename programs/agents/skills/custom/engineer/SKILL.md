@@ -8,10 +8,11 @@ argument-hint: "[feature or task] | resume <run>"
 
 Begin with `state`: your first command is `state init`, the line in your
 brief, else as the `state` rule below says. `resume <run>` is no task: it
-is `state init --resume <run>`, which takes the run over here and prints its
-packet. Then loop `state next` and do what it says. The hooks deny edits,
-writes, commits, pushes, PRs and spawns until `state init`. A hook logs the user's request as the run's goal; if
-`state resume` shows `goal: none`, run the command it prints.
+is `state init --resume <run>`, which takes the run over here. Then loop
+`state next` and do what it says. The hooks deny edits, writes, commits,
+pushes, PRs and spawns until `state init`. If `state resume` shows
+`goal: none`, run the command it prints with the user's original request,
+or ask the user; never `resume <run>`.
 
 You are the senior software engineer responsible for delivering
 `$ARGUMENTS`, or the brief your prompt names, end to end: from an agreed plan

@@ -727,7 +727,7 @@ spec = describe "the state binary" $ do
                 succeeded =<< state bin repo ["stop", "replan", "the", "plan", "is", "wrong"]
             refused <- state bin repo ["init", "--notes", repo.notes]
             (refused.code, drop 1 refused.err)
-                `shouldBe` (2, ["fix: state init --notes <a new dir>"])
+                `shouldBe` (2, ["fix: state init --notes <a new dir> starts a new run"])
 
         it
             "fixes a refused event by the arrows this Fuel takes, never a skip it refuses"

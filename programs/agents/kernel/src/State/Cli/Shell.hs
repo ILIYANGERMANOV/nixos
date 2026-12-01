@@ -3175,9 +3175,10 @@ initRun here args = do
         Left failure -> pure (Left failure)
         Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld worktree inThese of
             Left failure -> pure (Left failure)
+            -- A retry after the parent's spawned failed records it now.
             Right (Just run) -> do
                 FileSystem.createDirectory notes
-                pure (Right (initLines "resumed" run))
+                fmap (initLines "resumed") <$> takenBy principal run
             Right Nothing -> do
                 FileSystem.createDirectory notes
                 stamp <- now
@@ -3218,17 +3219,17 @@ initRun here args = do
                                 "retry the same state init"
                             )
                         )
-                -- The run line only once the parent took the child: a refused child binds nothing.
-                accepted <- case (result, principal) of
-                    (Right run, ByRole parent _ _) -> case parent.link of
-                        InFan task -> fmap (const run) <$> spawnedIn parent.run run task here
-                        -- No fan-out to tell: the store's runs.parent links it.
-                        Direct -> pure (Right run)
-                    (Right run, ByUser _) -> pure (Right run)
-                    (Right run, ByCaller _) -> pure (Right run)
-                    (Left failure, _) -> pure (Left failure)
+                accepted <- either (pure . Left) (takenBy principal) result
                 pure (initLines "started" <$> accepted)
   where
+    -- The run line only once the parent took the child: a refused child binds nothing.
+    takenBy principal run = case principal of
+        ByRole parent _ _ -> case parent.link of
+            InFan task -> (run <$) <$> spawnedIn parent.run run task here
+            -- No fan-out to tell: the store's runs.parent links it.
+            Direct -> pure (Right run)
+        ByUser _ -> pure (Right run)
+        ByCaller _ -> pure (Right run)
     notes = shellPathText args.notes
     -- A subagent has no wakes, notifications or background of its own (#351 s4). Hooks
     -- run in it, but a child's hand-back is its own state's to record in the parent.
@@ -3255,11 +3256,9 @@ initRun here args = do
             -- One that ended leaves its notes to no other start here: a 10x's next round gives its engineer a fresh dir.
             ([], [], (state, why) : _) ->
                 Left
-                    ( Failure
-                        BadInput
-                        ("--notes " <> Text.pack notes)
-                        ("its run " <> runIdText state.run <> " " <> why)
-                        "state init --notes <a new dir>"
+                    ( placeRefused
+                        ("--notes " <> Text.pack notes <> ", run " <> runIdText state.run)
+                        (Place.RunEnded why)
                     )
             ([], [], []) -> Right Nothing
 

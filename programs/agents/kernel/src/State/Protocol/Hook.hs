@@ -597,16 +597,20 @@ spawnedBegin steps spawned = case leads spawned of
         | otherwise -> Nothing
 
 {- | What the words typed after a lead skill ask: to take a run over
-(@/engineer resume <run>@), or a new run's goal, word for word. A take-over
-is never a goal: its run keeps the one it started with.
+(@/engineer resume <run>@, or @/10x-engineer resume@ for its newest run), or
+a new run's goal, word for word. A take-over is never a goal: its run keeps
+the one it started with.
 -}
-data Typed = Resume RunId | Goal Verbatim
+data Typed = Resume (Maybe RunId) | Goal Verbatim
     deriving stock (Eq, Show)
 
--- | What these typed words ask; 'Nothing' for blank ones.
+{- | What these typed words ask; 'Nothing' for blank ones. Words led by
+@resume@ are a take-over, of a run only when a run id alone follows.
+-}
 typedOf :: Text -> Maybe Typed
 typedOf args = case Text.words args of
-    ["resume", word] | Just run <- parseRunId word -> Just (Resume run)
+    ["resume", word] -> Just (Resume (parseRunId word))
+    "resume" : _ -> Just (Resume Nothing)
     _ -> Goal <$> parseVerbatim args
 
 {- | The skills a lead's run begins under, as the skill catalog names them

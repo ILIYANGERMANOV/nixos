@@ -12,7 +12,8 @@ and do what it says. The hooks enforce it: until `state init`, your edits,
 writes, commits, pushes, PRs and spawns are denied. If no hook fired (no
 `state` context at the start), run `state init` and `state next` yourself.
 A hook logs the user's request as the run's goal; if `state resume` shows
-`goal: none`, run the command it prints.
+`goal: none`, run the command it prints with the user's original request,
+or ask the user; never `resume <run>`.
 
 **Hooks are best effort.** A hook prints a `recorded` line after a spawn;
 with none, run `state record <step>.spawned`. A worker's hand-back line

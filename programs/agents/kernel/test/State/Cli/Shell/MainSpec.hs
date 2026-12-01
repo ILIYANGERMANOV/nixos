@@ -3,6 +3,7 @@ the log it writes. The e2e specs prove the same over a real repo and binary.
 -}
 module State.Cli.Shell.MainSpec (spec) where
 
+import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.List (isSuffixOf)
@@ -210,10 +211,10 @@ spec = describe "state over the doubles" $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state init: --notes /notes - its run "
+                                   [ "state init: --notes /notes, run "
                                         <> run
-                                        <> " stopped: replan the plan is wrong"
-                                   , "fix: state init --notes <a new dir>"
+                                        <> " - it stopped: replan the plan is wrong, so it works in no worktree"
+                                   , "fix: state init --notes <a new dir> starts a new run"
                                    ]
                                )
 
@@ -227,8 +228,12 @@ spec = describe "state over the doubles" $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state init: --notes " <> Text.pack notes <> " - its run " <> run <> " finished"
-                                   , "fix: state init --notes <a new dir>"
+                                   [ "state init: --notes "
+                                        <> Text.pack notes
+                                        <> ", run "
+                                        <> run
+                                        <> " - it finished, so it works in no worktree"
+                                   , "fix: state init --notes <a new dir> starts a new run"
                                    ]
                                )
 
@@ -803,6 +808,31 @@ spec = describe "state over the doubles" $ do
                                    ]
                     take 1 shown `shouldBe` ["run: " <> run <> " (engineer)"]
 
+        describe "init --resume" $ do
+            it
+                "keeps a file its notes dir holds over the run's snapshot, as it may be newer"
+                $ \world -> do
+                    run <- startedRun world
+                    putFile world "/notes/plan.md" "the plan\n"
+                    _ <- succeeded =<< state world ["artifact", "/notes/plan.md", "--kind", "notes"]
+                    putFile world "/notes/plan.md" "a newer plan\n"
+
+                    resumed <- succeeded =<< state world ["init", "--resume", run]
+
+                    filter ("restored " `Text.isPrefixOf`) resumed `shouldBe` []
+                    fileBytes world "/notes/plan.md" `shouldReturn` Just "a newer plan\n"
+
+            it "restores no file the run registered outside its notes dir" $ \world -> do
+                run <- startedRun world
+                putFile world "/work/plan.md" "the plan\n"
+                _ <- succeeded =<< state world ["artifact", "/work/plan.md", "--kind", "notes"]
+                removeFile world "/work/plan.md"
+
+                resumed <- succeeded =<< state world ["init", "--resume", run]
+
+                filter ("restored " `Text.isPrefixOf`) resumed `shouldBe` []
+                fileBytes world "/work/plan.md" `shouldReturn` Nothing
+
         describe "the review loop" $ do
             it "asks Stuck when rounds 1 and 2 pick the same row" $ \world -> do
                 _ <-
@@ -1183,6 +1213,24 @@ spec = describe "state over the doubles" $ do
                                    , "run " <> child
                                    , "next: state next"
                                    ]
+                    filter (== "spawned") <$> loggedEvents world `shouldReturn` ["spawned"]
+
+            it
+                "logs a child's spawn in its parent's log once a retried init resumes a child its parent never took"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    child <- childRun world parent "/child" "t1"
+                    -- As when the child's run started but the write to its parent's log failed.
+                    editLog world (filter (\row -> row.eventType /= ("spawned" :: Text)))
+
+                    again <-
+                        succeeded
+                            =<< state world ["init", "--notes", "/child", "--parent", parent, "--task", "t1"]
+                    _ <-
+                        succeeded
+                            =<< state world ["init", "--notes", "/child", "--parent", parent, "--task", "t1"]
+
+                    take 1 again `shouldBe` ["resumed " <> child]
                     filter (== "spawned") <$> loggedEvents world `shouldReturn` ["spawned"]
 
             it "starts a child on the flow its parent's fan-out runs" $ \world -> do
