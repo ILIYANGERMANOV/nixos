@@ -81,8 +81,8 @@ tool call.
   folder, and no payload field names a subagent's spawner. So the hooks
   find a run through a binding, not the cwd:
   `$XDG_STATE_HOME/state/bindings/<session>/<agent id or main>` holds the
-  line `state init` prints. A binding is read for its run id alone: the
-  run store places the run at its worktree (its start's, then its last
+  run id only, the `run <id>` line `state init` prints. The run store
+  places the run at its worktree (its start's, then its last
   `worktree_moved`), so no pointer file and no binding holds a worktree.
   An agent binds itself by its own `state init`, or by
   `state init --resume <run>`, which takes a run over in this worktree
@@ -151,4 +151,4 @@ tool call.
 - #489, #502, #525: the asked hook goes; questions are plain text.
 - #563: the read-only denial in the architect and the chief's discussion goes.
 - #608: the run store alone places a run; the `state-run` pointer goes,
-  bindings are read for the run id, and fixes name `state init --resume <run>`.
+  a binding is the run id only, and fixes name `state init --resume <run>`.

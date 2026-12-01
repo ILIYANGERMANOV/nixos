@@ -75,10 +75,9 @@ mode refuses a rewritten call), and no field outside Claude's hooks docs.
 The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
 
 - **Binding.** `$XDG_STATE_HOME/state/bindings/<session_id>/<agent_id>` (the
-  lead's `main`) holds the `run <id> <notes> <toplevel>` line `state init`
-  prints. A hook reads it for the run id alone: the run store places the run
-  at its worktree, and no pointer file exists. The line keeps all three
-  fields for older pinned hooks. `PostToolUse` on `Bash` binds the caller
+  lead's `main`) holds the run id only: the `run <id>` line `state init`
+  prints. The run store places the run at its worktree, and no pointer file
+  exists. `PostToolUse` on `Bash` binds the caller
   when the command ran `state init`, `state init --resume <run>` too; on `Agent`, `tool_response.agentId` binds a spawned worker to
   its spawner's run and links it to the span its spawn's `tool_use_id`
   opened. It fires at launch for a background spawn, after the

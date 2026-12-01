@@ -1,5 +1,5 @@
 {- | Files and directories other than the log, which "Effects.Log" owns: the
-step table, the notes pointer, the notes dir, the hooks' bindings and the
+step table, the notes dir, the hooks' bindings and the
 directory a hook runs in.
 Split read from write, so that code which only reads cannot change the disk.
 -}

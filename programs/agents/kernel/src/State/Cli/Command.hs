@@ -1202,10 +1202,9 @@ asker roles raw
     | AgentRole raw `elem` roles = Right (Subagent (AgentRole raw))
     | otherwise = ChildRun <$> runId raw
 
-{- | A run's notes dir, one spelling of it: the pointer, the log's start, the
-same-dir check and init's @run@ line all hold this value. Unquoted, as the
-@run@ line and the brief's init line print it, and a later reader runs in
-another directory than init did.
+{- | A run's notes dir, one spelling of it: the log's start and the same-dir
+check both hold this value. Unquoted, as the brief's init line prints it, and
+a later reader runs in another directory than init did.
 -}
 notesDir :: Text -> Either Failure ShellPath
 notesDir raw =

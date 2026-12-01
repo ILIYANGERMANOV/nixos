@@ -609,7 +609,7 @@ spec = describe "the state binary" $ do
                     )
                     `shouldBe` (
                                    [ "resumed " <> run
-                                   , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
+                                   , "run " <> run
                                    ]
                                , ["  worktree: " <> top <> "   repo: none"]
                                , []
@@ -676,8 +676,7 @@ spec = describe "the state binary" $ do
             advice <- succeeded =<< state bin repo ["next"]
             take 1 advice `shouldBe` ["RUN state record plan.done <path>"]
 
-        it "prints the run's id, notes dir and worktree top, one line a hook parses" $ \repo -> do
-            top <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "--show-toplevel"]
+        it "prints the run's id, then its id alone on the line a hook parses" $ \repo -> do
             started@[said, _, _] <-
                 succeeded =<< state bin repo ["init", "--notes", repo.notes <> "/"]
             let run = Text.drop (Text.length "started ") said
@@ -685,12 +684,12 @@ spec = describe "the state binary" $ do
             (started, resumed)
                 `shouldBe` (
                                [ "started " <> run
-                               , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
+                               , "run " <> run
                                , "next: state next"
                                ]
                            ,
                                [ "resumed " <> run
-                               , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
+                               , "run " <> run
                                , "next: state next"
                                ]
                            )

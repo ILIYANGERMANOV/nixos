@@ -13,21 +13,15 @@ is at, so each hook first reads the agent's binding to its run:
 <root>/<session>/goal-<main|agent id>       the goal typed with a lead skill, until its run logs it
 @
 
-The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the @run@
-line @state init@ prints, so init's output and the store share one codec. An
+The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the run
+id alone, the @run <id>@ line @state init@ prints, so init's output and the
+store share one codec: the run store places the run at its worktree. An
 agent binds itself by its @state init@; a worker, which never inits, is bound
 by its spawner's hook to the spawner's run.
-
-A binding is read for its run id alone: the run store places the run at its
-worktree. Its file still holds the whole line, notes and worktree too, for
-the hooks of an older @state@ that read them, which run beside this one
-until their host restarts.
 -}
 module State.Protocol.Binding (
     Binding (..),
-    RunLine (..),
-    renderRunLine,
-    runLineIn,
+    renderBinding,
     parseBinding,
     bindingIn,
     AgentId (..),
@@ -52,6 +46,7 @@ module State.Protocol.Binding (
     resolve,
 ) where
 
+import Data.Char (isSpace)
 import Data.List (isPrefixOf)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
@@ -65,45 +60,17 @@ import Text.Read (readMaybe)
 newtype Binding = Binding {run :: RunId}
     deriving stock (Eq, Show)
 
--- | The line @state init@ prints: a run, its notes dir and the top of the worktree it is at, both absolute.
-data RunLine = RunLine {run :: RunId, notes :: FilePath, toplevel :: FilePath}
-    deriving stock (Eq, Show)
+-- | @run <id>@: a binding's file, and the line @state init@ prints.
+renderBinding :: Binding -> Text
+renderBinding binding = "run " <> runIdText binding.run
 
-{- | @run <id> <notes> <toplevel>@, space separated. The run id is init's hex
-and the notes dir holds no whitespace (init's parser refuses it); the toplevel
-comes last and is the rest of the line, as git may name a path with spaces.
--}
-renderRunLine :: RunLine -> Text
-renderRunLine line =
-    Text.unwords
-        [ "run"
-        , runIdText line.run
-        , Text.pack line.notes
-        , Text.pack line.toplevel
-        ]
-
--- | The run line among a text's lines, whole: a successful @state init@'s output.
-runLineIn :: Text -> Maybe RunLine
-runLineIn = listToMaybe . mapMaybe parseRunLine . Text.lines
-
-parseRunLine :: Text -> Maybe RunLine
-parseRunLine line = do
-    rest <- Text.stripPrefix "run " line
-    let (rawRun, afterRun) = Text.breakOn " " rest
-    run <- parseRunId rawRun
-    (notes, afterNotes) <- Text.breakOn " " <$> Text.stripPrefix " " afterRun
-    toplevel <- Text.stripPrefix " " afterNotes
-    if Text.null notes || Text.null toplevel || Text.elem '\n' toplevel
-        then Nothing
-        else Just (RunLine run (Text.unpack notes) (Text.unpack toplevel))
-
--- | A binding's line, @run <id>@ and whatever follows it: only the id is read.
+-- | A line that is a whole binding, @run <id>@; any other line, one with more after the id too, is none.
 parseBinding :: Text -> Maybe Binding
-parseBinding line =
-    Binding
-        <$> (parseRunId . fst . Text.breakOn " " =<< Text.stripPrefix "run " line)
+parseBinding line = case Text.stripPrefix "run " line of
+    Just raw | not (Text.any isSpace raw) -> Binding <$> parseRunId raw
+    _ -> Nothing
 
--- | The binding among a text's lines: a binding's file.
+-- | The binding among a text's lines: a binding's file, or a successful @state init@'s output.
 bindingIn :: Text -> Maybe Binding
 bindingIn = listToMaybe . mapMaybe parseBinding . Text.lines
 

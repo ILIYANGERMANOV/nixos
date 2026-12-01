@@ -147,17 +147,13 @@ lastAt (Store conn _) worktree =
             \WHERE s.worktree = ? ORDER BY r.rowid DESC LIMIT 1"
             worktree
 
-{- | The run's notes dir and the worktree the projection places it at; none
-for a run the store lacks or the projection holds no row of.
+{- | The worktree the projection places the run at; none for a run the
+store lacks or the projection holds no row of.
 -}
-placeOf :: Store -> Text -> IO (Maybe (Text, Text))
+placeOf :: Store -> Text -> IO (Maybe Text)
 placeOf (Store conn _) run =
     listToMaybe
-        <$> query
-            conn
-            "SELECT r.notes_dir, s.worktree FROM runs r JOIN run_states s ON s.run_id = r.id \
-            \WHERE r.id = ?"
-            (Only run)
+        <$> ids conn "SELECT worktree FROM run_states WHERE run_id = ?" run
 
 -- | The blob stored under this key, if any.
 blob :: Store -> Text -> IO (Maybe BlobRow)

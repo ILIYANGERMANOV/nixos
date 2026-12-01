@@ -292,7 +292,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             putFile
                 world
                 "/home/.local/state/state/bindings/s9/main"
-                ("run " <> parent <> " /notes /work\n")
+                ("run " <> parent <> "\n")
             worktree <- succeeded =<< state world ["resume"]
             inSession world "s9"
             bound <- succeeded =<< state world ["resume"]

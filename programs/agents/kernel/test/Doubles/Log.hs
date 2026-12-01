@@ -52,7 +52,6 @@ import Effects.Log (
     loggedUntil,
  )
 import Effects.Store.Events (Batch (..), Write (..), misnumbered)
-import State.Protocol.Binding (RunLine (..))
 import State.Run.Event (RunId, runIdText)
 
 {- | Each run as the store keeps it, in the order they started, as the
@@ -107,8 +106,7 @@ runLogInMemory upcasts = interpret $ \_ -> \case
     LastAt worktree -> lastMaybe . map fst . placedIn worktree <$> get
     PlaceOf run ->
         get <&> \(Runs _ kept _) -> case lookup run kept of
-            Just Kept {index, placed = Just at} ->
-                Just (RunLine run (Text.unpack index.notesDir) (Text.unpack at.worktree))
+            Just Kept {placed = Just at} -> Just (Text.unpack at.worktree)
             _ -> Nothing
     -- SQLite computes these: their specs run the real store (#552), never this double.
     Report _ _ -> throwIO (userError "the in-memory store has no SQL: reports run on SQLite")

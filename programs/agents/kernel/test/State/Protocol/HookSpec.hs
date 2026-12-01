@@ -32,7 +32,6 @@ import State.Protocol.Binding (
     AgentId (..),
     Binding (..),
     Key (..),
-    RunLine (..),
     SpanLink (..),
     slotOf,
  )
@@ -504,12 +503,12 @@ spec = describe "the hooks" $ do
                         (object ["status" .= ("completed" :: Text), "agentId" .= ("c1" :: Text)])
                     )
         it "binds the caller to the run its state init printed" $
-            ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d /n /wt\n"
-                `shouldBe` Right (Just (Binds (BindSelf (RunLine (runId "0a1b2c3d") "/n" "/wt"))))
+            ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d\n"
+                `shouldBe` Right (Just (Binds (BindSelf (runId "0a1b2c3d"))))
 
         it
             "binds nothing off a command that ran no init, or an init that printed no run"
-            $ [ran "cat log" "run 0a1b2c3d /n /wt\n", ran "state init --notes /n" ""]
+            $ [ran "cat log" "run 0a1b2c3d\n", ran "state init --notes /n" ""]
                 `shouldBe` [Right Nothing, Right Nothing]
 
         it "links every subagent spawned, binding only a flow's worker" $

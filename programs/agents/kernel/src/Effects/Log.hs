@@ -84,7 +84,7 @@ import Effects.Store.Sql qualified as Sql
 import Numeric.Natural (Natural)
 import State.Artifact (Blob, Sha256, digestText)
 import State.Cli.Query (Report (..), SqlRefusal (..), Window (..))
-import State.Protocol.Binding (RunLine (..), runStore)
+import State.Protocol.Binding (runStore)
 import State.Run.Event (Envelope, EventId (..), RunId, parseRunId, runIdText)
 
 data Log :: Effect where
@@ -107,7 +107,7 @@ data Log :: Effect where
     InNotes :: FilePath -> Log m [RunId]
     ActiveAt :: FilePath -> Log m [RunId]
     LastAt :: FilePath -> Log m (Maybe RunId)
-    PlaceOf :: RunId -> Log m (Maybe RunLine)
+    PlaceOf :: RunId -> Log m (Maybe FilePath)
     {- | A fixed report over every run, as TSV. Only the real store answers
     it, as SQLite computes it (#552 s9): the in-memory double has no SQL.
     -}
@@ -215,12 +215,12 @@ activeAt = send . ActiveAt
 lastAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 lastAt = send . LastAt
 
-{- | The run's notes dir and the worktree its projection places it at, as
-init prints them: none for a run the store lacks or has no projection of.
+{- | The worktree the run's projection places it at: none for a run the
+store lacks or has no projection of.
 The projection is the fold of the binary that last wrote the run, so a run
 whose log this binary cannot read is still placed.
 -}
-placeOf :: (Log :> es) => RunId -> Eff es (Maybe RunLine)
+placeOf :: (Log :> es) => RunId -> Eff es (Maybe FilePath)
 placeOf = send . PlaceOf
 
 -- | A fixed report's rows in this window, as TSV with a header.
@@ -278,10 +278,7 @@ onStore upcasts path op store = case op of
     InNotes notes -> Store.inNotes store (Text.pack notes) >>= runIds
     ActiveAt worktree -> Store.placedAt store active (Text.pack worktree) >>= runIds
     LastAt worktree -> Store.lastAt store (Text.pack worktree) >>= traverse runIdIn
-    PlaceOf run ->
-        fmap
-            (\(notes, worktree) -> RunLine run (Text.unpack notes) (Text.unpack worktree))
-            <$> Store.placeOf store (runIdText run)
+    PlaceOf run -> fmap Text.unpack <$> Store.placeOf store (runIdText run)
     -- Read on a second, read-only connection once the open made the projections current.
     Report kind window ->
         Sql.readOnly path $ \ro -> tsv <$> reportOf kind ro (filterOf window)

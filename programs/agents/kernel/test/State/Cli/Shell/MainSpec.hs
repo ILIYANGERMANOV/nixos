@@ -73,7 +73,7 @@ spec = describe "state over the doubles" $ do
                     ran <- state world ["init", "--notes", "/notes"]
 
                     (ran.code, ran.out, ran.err)
-                        `shouldBe` (0, ["started 00010203", "run 00010203 /notes /work", "next: state next"], [])
+                        `shouldBe` (0, ["started 00010203", "run 00010203", "next: state next"], [])
                     loggedEvents world `shouldReturn` ["started"]
 
             it "resumes the run whichever way its notes dir is spelled" $ \world -> do
@@ -83,18 +83,9 @@ spec = describe "state over the doubles" $ do
                 dotted <- succeeded =<< state world ["init", "--notes", "/./notes"]
 
                 (again, dotted)
-                    `shouldBe` ( ["resumed " <> run, "run " <> run <> " /notes /work", "next: state next"]
-                               , ["resumed " <> run, "run " <> run <> " /notes /work", "next: state next"]
+                    `shouldBe` ( ["resumed " <> run, "run " <> run, "next: state next"]
+                               , ["resumed " <> run, "run " <> run, "next: state next"]
                                )
-
-            it
-                "starts afresh over a leftover pointer of an older state, which it never reads"
-                $ \world -> do
-                    putFile world "/work/.git/state-run" "/notes/\n"
-
-                    ran <- state world ["init", "--notes", "/notes"]
-
-                    (ran.code, take 1 ran.out) `shouldBe` (0, ["started 00010203"])
 
             it "refuses another run over the worktree's unfinished one" $ \world -> do
                 run <- startedRun world
@@ -154,7 +145,7 @@ spec = describe "state over the doubles" $ do
                             events <- loggedEvents fresh
                             (ran.code, ran.out, ran.err, events)
                                 `shouldBe` ( 0
-                                           , ["started 00010203", "run 00010203 /notes /work", "next: state next"]
+                                           , ["started 00010203", "run 00010203", "next: state next"]
                                            , []
                                            , begun
                                            )
@@ -205,14 +196,7 @@ spec = describe "state over the doubles" $ do
                 ran <- state world ["init", "--notes", "/other"]
 
                 (ran.code, ran.out)
-                    `shouldBe` (0, ["started 04050607", "run 04050607 /other /work", "next: state next"])
-
-            it "starts a run over a leftover pointer naming a run that is gone" $ \world -> do
-                putFile world "/work/.git/state-run" "deadbeef\n"
-
-                ran <- state world ["init", "--notes", "/notes"]
-
-                ran.code `shouldBe` 0
+                    `shouldBe` (0, ["started 04050607", "run 04050607", "next: state next"])
 
             it "starts a run once per notes dir, and refuses one there after it stopped" $ \world -> do
                 run <- startedRun world
@@ -222,7 +206,7 @@ spec = describe "state over the doubles" $ do
                 refused <- state world ["init", "--notes", "/notes"]
 
                 again
-                    `shouldBe` ["resumed " <> run, "run " <> run <> " /notes /work", "next: state next"]
+                    `shouldBe` ["resumed " <> run, "run " <> run, "next: state next"]
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
@@ -712,8 +696,8 @@ spec = describe "state over the doubles" $ do
                 "moves the run to another worktree, its notes kept, its agents' bindings left be as they name only the run"
                 $ \world -> do
                     run <- startedRun world
-                    putFile world (sessionBindings </> "main") ("run " <> run <> " /notes /work\n")
-                    putFile world (sessionBindings </> "a1") "run ffff0000 /elsewhere /work\n"
+                    putFile world (sessionBindings </> "main") ("run " <> run <> "\n")
+                    putFile world (sessionBindings </> "a1") "run ffff0000\n"
                     addWorktree world "/target"
 
                     moved <- succeeded =<< state world ["move", "/target"]
@@ -728,8 +712,8 @@ spec = describe "state over the doubles" $ do
                                    , ["run: " <> run <> " (engineer)"]
                                    )
                     kept
-                        `shouldBe` [ Just (encodeUtf8 ("run " <> run <> " /notes /work\n"))
-                                   , Just "run ffff0000 /elsewhere /work\n"
+                        `shouldBe` [ Just (encodeUtf8 ("run " <> run <> "\n"))
+                                   , Just "run ffff0000\n"
                                    ]
 
             it "logs worktree_moved with the new git top and origin's repo" $ \world -> do
@@ -747,7 +731,7 @@ spec = describe "state over the doubles" $ do
                 "refuses an init in the worktree a run moved from, naming the take-over"
                 $ \world -> do
                     run <- startedRun world
-                    putFile world (sessionBindings </> "main") ("run " <> run <> " /notes /work\n")
+                    putFile world (sessionBindings </> "main") ("run " <> run <> "\n")
                     addWorktree world "/target"
                     _ <- succeeded =<< state world ["move", "/target"]
 
@@ -1196,7 +1180,7 @@ spec = describe "state over the doubles" $ do
 
                     again
                         `shouldBe` [ "resumed " <> child
-                                   , "run " <> child <> " /child /child-work"
+                                   , "run " <> child
                                    , "next: state next"
                                    ]
                     filter (== "spawned") <$> loggedEvents world `shouldReturn` ["spawned"]
@@ -2069,7 +2053,7 @@ spec = describe "state over the doubles" $ do
             it "prints its version with --version, exit 0" $ \world -> do
                 ran <- state world ["--version"]
 
-                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.5.0"], [])
+                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.6.0"], [])
 
             it "prints a command's help on stdout, exit 0" $ \world -> do
                 ran <- state world ["record", "--help"]

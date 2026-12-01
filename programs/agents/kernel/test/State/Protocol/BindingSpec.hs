@@ -4,7 +4,6 @@ import Data.Char (isSpace)
 import Data.Text qualified as Text
 import Hedgehog (Gen, forAll, tripping, (===))
 import Hedgehog.Gen qualified as Gen
-import Hedgehog.Range qualified as Range
 import State.Protocol.Binding
 import State.Run.Event (SessionId (..))
 import State.Run.EventGen (genRunId, runId)
@@ -14,47 +13,34 @@ import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "the agent-to-run binding" $ do
-    describe "init's run line" $ do
-        it "run_line_round_trips" . hedgehog $ do
-            line <- forAll genRunLine
-            tripping line renderRunLine runLineIn
+    describe "the run id line, a binding's file and init's output" $ do
+        it "binding_round_trips" . hedgehog $ do
+            binding <- forAll genBinding
+            tripping binding renderBinding bindingIn
 
-        it "run_line_read_from_init_output" . hedgehog $ do
-            line <- forAll genRunLine
+        it "binding_read_from_init_output" . hedgehog $ do
+            binding <- forAll genBinding
             verb <- forAll (Gen.element ["started", "resumed"])
-            runLineIn
-                (Text.unlines [verb <> " " <> runIdText line.run, renderRunLine line])
-                === Just line
+            bindingIn
+                ( Text.unlines
+                    [ verb <> " " <> runIdText binding.run
+                    , renderBinding binding
+                    , "next: state next"
+                    ]
+                )
+                === Just binding
 
-        it "keeps the spaces of a toplevel, which comes last" $
-            runLineIn "run 0a1b2c3d /tmp/notes /home/me/my repo"
-                `shouldBe` Just (RunLine (runId "0a1b2c3d") "/tmp/notes" "/home/me/my repo")
-
-        it "reads no run line off a line that is no whole run line" $
-            map
-                runLineIn
-                [ "started 0a1b2c3d"
-                , "run 0a1b2c3d /tmp/notes"
-                , "run 0a1b2c3d  /top"
-                , "running 0a1b2c3d /n /t"
-                , ""
-                ]
-                `shouldBe` replicate 5 Nothing
-
-    describe "a binding's file" $ do
-        it "binding_is_the_run_of_the_run_line_it_holds" . hedgehog $ do
-            line <- forAll genRunLine
-            bindingIn (renderRunLine line) === Just (Binding line.run)
-
-        it "reads the run id off an old three-field line, a toplevel with spaces too" $
-            bindingIn "run 0a1b2c3d /tmp/notes /home/me/my repo"
-                `shouldBe` Just (Binding (runId "0a1b2c3d"))
-
-        it "reads no binding off a line that is no run line" $
+        it "reads no binding off a line that is no whole run id line" $
             map
                 bindingIn
-                ["started 0a1b2c3d", "running 0a1b2c3d /n /t", "run h /n /t", ""]
-                `shouldBe` replicate 4 Nothing
+                [ "started 0a1b2c3d"
+                , "run 0a1b2c3d /tmp/notes /home/me/my repo"
+                , "run 0a1b2c3d "
+                , "running 0a1b2c3d"
+                , "run h"
+                , ""
+                ]
+                `shouldBe` replicate 6 Nothing
 
     describe "where a hook finds the caller's run" $ do
         let binding = Binding (runId "0a1b2c3d")
@@ -117,12 +103,6 @@ spec = describe "the agent-to-run binding" $ do
               ]
                 `shouldBe` replicate 5 Nothing
 
-{- | A run line init prints: its run id init's (no whitespace), a notes dir
-init's parser takes (no whitespace), and any toplevel on one line.
--}
-genRunLine :: Gen RunLine
-genRunLine =
-    RunLine
-        <$> Gen.filter (not . Text.any isSpace . runIdText) genRunId
-        <*> Gen.string (Range.linear 1 30) (Gen.filter (not . isSpace) Gen.unicode)
-        <*> Gen.string (Range.linear 1 30) (Gen.filter (/= '\n') Gen.unicode)
+-- | A binding to a run init started: its id init's hex, so no whitespace.
+genBinding :: Gen Binding
+genBinding = Binding <$> Gen.filter (not . Text.any isSpace . runIdText) genRunId

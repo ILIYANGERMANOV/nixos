@@ -333,8 +333,6 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                                 <> child
                                 <> "\nrun "
                                 <> child
-                                <> " /child "
-                                <> Text.pack childWorktree
                                 <> "\n"
                             )
                         )

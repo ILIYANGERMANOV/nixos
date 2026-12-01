@@ -55,11 +55,11 @@ ENGINEER_HAND_BACK = (
 # hook knows no role or run, so the text covers a `state` lead and any other.
 RESUME = (
     "Context {size}k, over the {stop}k budget: stop now. Commit and push. "
-    "Leading a `state` run: "
+    + "Leading a `state` run: "
     + HANDOVER
     + ", then tell the user to run `/<role> resume <run>` in a fresh session. "
-    "Else write a short note (files, decisions, what remains, how to verify) "
-    "to your notes dir and tell the user how to resume in a fresh session."
+    + "Else write a short note (files, decisions, what remains, how to verify) "
+    + "to your notes dir and tell the user how to resume in a fresh session."
 )
 
 

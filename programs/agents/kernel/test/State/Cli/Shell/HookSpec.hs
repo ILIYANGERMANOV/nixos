@@ -156,7 +156,7 @@ spec = describe "state-hook over the doubles" $ do
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                    ("run " <> run <> "\n")
                 removeWorktree world "/work"
                 before' <- logged world
 
@@ -591,7 +591,7 @@ spec = describe "state-hook over the doubles" $ do
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                    ("run " <> run <> "\n")
 
                 said <- hook world "bind" (spawnResult "implementer")
 
@@ -606,7 +606,7 @@ spec = describe "state-hook over the doubles" $ do
                     putFile
                         world
                         (bindings <> "/main")
-                        ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                        ("run " <> run <> "\n")
                     removeWorktree world "/work"
 
                     said <- hook world "bind" (spawnResult "implementer")
@@ -634,7 +634,7 @@ spec = describe "state-hook over the doubles" $ do
                     putFile
                         world
                         (bindings <> "/a1")
-                        ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                        ("run " <> run <> "\n")
                     removeWorktree world "/work"
                     before' <- logged world
 
@@ -653,7 +653,7 @@ spec = describe "state-hook over the doubles" $ do
                         putFile
                             world
                             (bindings <> "/main")
-                            ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                            ("run " <> run <> "\n")
 
                         said <- traverse (hook world "route") (editCall : map stateCall writing)
 
@@ -679,7 +679,7 @@ spec = describe "state-hook over the doubles" $ do
                             putFile
                                 world
                                 (bindings <> "/main")
-                                ("run " <> run <> " " <> Text.pack notes <> " /work\n")
+                                ("run " <> run <> "\n")
 
                             said <- traverse (hook world "route") (editCall : map stateCall writing)
 
@@ -694,7 +694,7 @@ spec = describe "state-hook over the doubles" $ do
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> run <> " /other-notes /other\n")
+                    ("run " <> run <> "\n")
 
                 said <- succeeded =<< hook world "route" (stateCall "state next")
 
@@ -713,7 +713,7 @@ spec = describe "state-hook over the doubles" $ do
                     putFile
                         world
                         (bindings <> "/main")
-                        ("run " <> parent <> " " <> Text.pack notes <> " /work\n")
+                        ("run " <> parent <> "\n")
                     inDir world "/work"
 
                     said <- hook world "route" (stateCall green)
@@ -735,7 +735,7 @@ spec = describe "state-hook over the doubles" $ do
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> parent <> " " <> Text.pack notes <> " /work\n")
+                    ("run " <> parent <> "\n")
                 inDir world "/work"
                 let there = "cd " <> Text.pack childWorktree <> " && "
 
@@ -760,7 +760,7 @@ spec = describe "state-hook over the doubles" $ do
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> other <> " /other-notes /other\n")
+                    ("run " <> other <> "\n")
 
                 let there = "cd " <> Text.pack childWorktree <> " && "
 
@@ -772,12 +772,13 @@ spec = describe "state-hook over the doubles" $ do
                 map (any (Text.isInfixOf ("bound to run " <> other)) . (.out)) said
                     `shouldBe` [True, True]
 
-            it "is silent for a session bound to a worktree since removed" $ \world -> do
+            it "is silent for a session bound to a run whose worktree was removed since" $ \world -> do
                 run <- startedRun world
                 putFile
                     world
                     (bindings <> "/main")
-                    ("run " <> run <> " " <> Text.pack notes <> " /gone\n")
+                    ("run " <> run <> "\n")
+                removeWorktree world "/work"
 
                 said <- succeeded =<< hook world "route" (stateCall "state next")
 
@@ -987,8 +988,6 @@ engineerAtWork world = do
                         <> child
                         <> "\nrun "
                         <> child
-                        <> " /child "
-                        <> Text.pack childWorktree
                         <> "\n"
                     )
                 )

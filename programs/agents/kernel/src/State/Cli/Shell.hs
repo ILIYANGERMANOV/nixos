@@ -176,7 +176,6 @@ import State.Protocol.Binding (
     Binding (..),
     Key (..),
     Lookup (..),
-    RunLine (..),
     Slot,
     SpanLink (..),
     bindingFile,
@@ -184,7 +183,7 @@ import State.Protocol.Binding (
     goalFile,
     leadFile,
     ledFile,
-    renderRunLine,
+    renderBinding,
     renderSpanLink,
     resolve,
     sessionDir,
@@ -526,7 +525,7 @@ jobReply steps name input call job = case job of
                     calls ->
                         standingRun binding.run >>= \case
                             Just at ->
-                                maybe Quiet Deny . route binding.run at.toplevel
+                                maybe Quiet Deny . route binding.run at
                                     <$> traverse (\c -> (c,) <$> targetAt c.dir) calls
                             -- A removed worktree's run is done: no call strays from it.
                             Nothing -> pure Quiet
@@ -604,15 +603,15 @@ callerBinding call = do
 slotBinding :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe Binding)
 slotBinding = maybe (pure Nothing) (readBinding . bindingFile)
 
-{- | The run as the store places it ('Log.placeOf'), while its worktree
-stands: git finds none there once it is removed, its run done.
+{- | The top of the worktree the store places the run at ('Log.placeOf'),
+while it stands: git finds none there once it is removed, its run done.
 -}
 standingRun ::
-    (Git :> es, Log :> es, RoFileSystem :> es) => RunId -> Eff es (Maybe RunLine)
+    (Git :> es, Log :> es, RoFileSystem :> es) => RunId -> Eff es (Maybe FilePath)
 standingRun run =
     Log.placeOf run >>= \case
         Nothing -> pure Nothing
-        Just line -> (line <$) <$> toplevelAt line.toplevel
+        Just top -> (top <$) <$> toplevelAt top
 
 {- | The top of the git worktree a directory is in; none for one in no
 worktree, or no directory. Only entering the directory may fail as gone: git
@@ -737,8 +736,8 @@ bindAnswer ::
     (Shell es) =>
     Steps -> HookName -> Call -> Bind -> Maybe Slot -> Maybe Binding -> Eff es Text
 bindAnswer steps name call bind slot bound = case bind of
-    BindSelf line -> telling name (Just line.run) $ do
-        traverse_ (bindSelf line) slot
+    BindSelf run -> telling name (Just run) $ do
+        traverse_ (bindSelf run) slot
         typed <-
             maybe
                 (pure Nothing)
@@ -746,23 +745,23 @@ bindAnswer steps name call bind slot bound = case bind of
                 slot
         briefed <- maybe (spawnBrief slot) (pure . Right . Just) typed
         let (told, goal) = either (\failure -> (failureText "bind" failure, Nothing)) ("",) briefed
-        sessionBound steps call goal line.run >>= \case
+        sessionBound steps call goal run >>= \case
             Right () -> told <$ traverse_ (FileSystem.removeFile . goalFile) slot
             Left failure -> pure (told <> failureText "bind" failure)
     BindSpawned child toolCall worker -> do
         spawner <- boundOrHere call bound
         -- A removed worktree's run is done: it takes no worker.
-        placed <- maybe (pure Nothing) standingRun spawner
+        placed <- maybe (pure Nothing) (\run -> (run <$) <$> standingRun run) spawner
         childSlot <- slotFor call.session (AgentKey child)
         case (placed, childSlot) of
-            (Just line, Just at) -> telling name (Just line.run) $ do
+            (Just run, Just at) -> telling name (Just run) $ do
                 -- Linked, then bound, before a stashed hand-back or stop replays, so it ends the span.
-                linked <- maybe (pure "") (linkSpan line.run at) toolCall
-                traverse_ (\_ -> writeBinding (bindingFile at) line) worker
+                linked <- maybe (pure "") (linkSpan run at) toolCall
+                traverse_ (\_ -> writeBinding (bindingFile at) run) worker
                 stashed <- replayStash steps name at
                 pure
                     ( aboutRun
-                        line.run
+                        run
                         ( foldMap
                             ( \role ->
                                 "state: "
@@ -842,10 +841,10 @@ sessionBound steps call typed run = Monad.void <$> onLog start run
         (Nothing, _) -> []
 
 -- | The agent bound to the run its own init printed, and marked its lead ('ledFile').
-bindSelf :: (WrFileSystem :> es) => RunLine -> Slot -> Eff es ()
-bindSelf line slot = do
-    writeBinding (bindingFile slot) line
-    writeWhole (ledFile slot) (runIdText line.run <> "\n")
+bindSelf :: (WrFileSystem :> es) => RunId -> Slot -> Eff es ()
+bindSelf run slot = do
+    writeBinding (bindingFile slot) run
+    writeWhole (ledFile slot) (runIdText run <> "\n")
 
 -- | The caller's run: its binding's, else the run of the worktree a lead runs in, as the lead may be unbound.
 boundOrHere :: (Shell es) => Call -> Maybe Binding -> Eff es (Maybe RunId)
@@ -1034,11 +1033,11 @@ atRun ::
 atRun steps name call want bound =
     maybe
         (pure Nothing)
-        (traverse standingRun <=< lookedUp)
+        (traverse (\run -> fmap (run,) <$> standingRun run) <=< lookedUp)
         (resolve (keyOf call.agent) bound call.cwd)
         >>= \case
-            Just (Just line) ->
-                FileSystem.inDirectory line.toplevel (hookAnswer steps name call want line.run)
+            Just (Just (run, top)) ->
+                FileSystem.inDirectory top (hookAnswer steps name call want run)
             Just Nothing -> pure ""
             Nothing -> pure ""
 
@@ -1054,11 +1053,8 @@ bindingsRoot = storeRoot <$> lookupEnv "XDG_STATE_HOME" <*> lookupEnv "HOME"
 readBinding :: (RoFileSystem :> es) => FilePath -> Eff es (Maybe Binding)
 readBinding path = (>>= bindingIn) <$> FileSystem.readText path
 
-{- | The whole run line, though only its id is read: a hook of an older
-@state@, running beside this one until its host restarts, reads the rest.
--}
-writeBinding :: (WrFileSystem :> es) => FilePath -> RunLine -> Eff es ()
-writeBinding path line = writeWhole path (renderRunLine line <> "\n")
+writeBinding :: (WrFileSystem :> es) => FilePath -> RunId -> Eff es ()
+writeBinding path run = writeWhole path (renderBinding (Binding run) <> "\n")
 
 -- | A file of the bindings' store, whole, as hooks of one session may run at once.
 writeWhole :: (WrFileSystem :> es) => FilePath -> Text -> Eff es ()
@@ -3042,7 +3038,7 @@ answeredDown down =
             <> "\nfix: "
             <> maybe
                 (byHand <> ", in run " <> runIdText down.child <> "'s worktree")
-                (\line -> cdThen line.toplevel byHand)
+                (`cdThen` byHand)
                 top
             <> "\n"
 
@@ -3171,14 +3167,11 @@ refuses to start one beside another ('Place.heldBy'), deciding under the
 store's write lock over the live runs it reads there, so two inits at once
 never both start.
 
-On success it prints two lines, the second the interface a hook parses:
+On success it prints two lines, the second the interface a hook parses,
+the run's binding ('renderBinding'):
 
 > started <id>            (or: resumed <id>)
-> run <id> <notes> <top>
-
-Space separated; @<notes>@ is the run's notes dir and @<top>@ the worktree's
-top, both absolute. The parser refuses whitespace in a notes dir; @<top>@
-comes last and is the rest of the line, as git may name a path with spaces.
+> run <id>
 -}
 initRun :: (Shell es) => FilePath -> InitArgs -> Eff es (Either Failure Text)
 initRun here args = do
@@ -3192,7 +3185,7 @@ initRun here args = do
             Left failure -> pure (Left failure)
             Right (Just run) -> do
                 FileSystem.createDirectory notes
-                pure (Right (initLines "resumed" (RunLine run notes here)))
+                pure (Right (initLines "resumed" run))
             Right Nothing -> do
                 FileSystem.createDirectory notes
                 stamp <- now
@@ -3242,7 +3235,7 @@ initRun here args = do
                     (Right run, ByUser _) -> pure (Right run)
                     (Right run, ByCaller _) -> pure (Right run)
                     (Left failure, _) -> pure (Left failure)
-                pure ((\run -> initLines "started" (RunLine run notes here)) <$> accepted)
+                pure (initLines "started" <$> accepted)
   where
     notes = shellPathText args.notes
     -- A subagent has no wakes, notifications or background of its own (#351 s4). Hooks
@@ -3251,8 +3244,9 @@ initRun here args = do
         ByUser _ -> Set.fromList [minBound .. maxBound]
         ByRole {} -> Set.empty
         ByCaller _ -> Set.empty
-    initLines verb line =
-        Text.unlines [verb <> " " <> runIdText line.run, renderRunLine line] <> nextLine
+    initLines verb run =
+        Text.unlines [verb <> " " <> runIdText run, renderBinding (Binding run)]
+            <> nextLine
     notesHeld worktree runs =
         case ( [state | (state, Live, at) <- runs, at == worktree]
              , [(state, at) | (state, Live, at) <- runs, at /= worktree]
@@ -3327,7 +3321,7 @@ takeOverRun run here =
                 ( ( \text ->
                         Text.unlines
                             [ "resumed " <> runIdText run
-                            , renderRunLine (RunLine run loaded.state.start.notes here)
+                            , renderBinding (Binding run)
                             ]
                             <> files
                             <> text
