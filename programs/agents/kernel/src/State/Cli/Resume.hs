@@ -4,8 +4,8 @@ reference with the command that loads it. A pure function of the run's log,
 so the same log prints the same bytes, and the log cut at @--until k@ prints
 the packet as it was after line @k@.
 
-Each section is one function of the 'Input', in the order Appendix E prints
-them: a section a later slice adds is one more entry in 'sections'.
+Each section is one function of the 'Input', in the order 'sections' lists:
+a new section is one more entry there.
 -}
 module State.Cli.Resume (
     Input (..),
@@ -17,7 +17,7 @@ module State.Cli.Resume (
 
 import Data.Aeson (Value (String))
 import Data.Foldable (toList)
-import Data.List (sortOn)
+import Data.List (find, nubBy, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -30,10 +30,10 @@ import Numeric.Natural (Natural)
 import State.Artifact (
     Artifact (..),
     FileArtifact (..),
+    FileKind,
     FileRef (..),
     Size (..),
     absPathText,
-    digestText,
     fileKindText,
     newest,
     snapshotted,
@@ -41,6 +41,7 @@ import State.Artifact (
     urlKindText,
  )
 import State.Artifact qualified as Artifact
+import State.Category.Flow (roleText)
 import State.Category.Fuel (fuelName)
 import State.Category.Step (SomeOutcome (..), stateNameText)
 import State.Cli.Command (pathWord, resumeInit)
@@ -52,8 +53,16 @@ import State.Cli.View (
     pendingLines,
     section,
  )
-import State.Run.Ask (Principal (..), Question (..), qidText, rulingLine)
+import State.Run.Ask (
+    Principal (..),
+    Question (..),
+    kindName,
+    oneLineText,
+    qidText,
+    rulingLine,
+ )
 import State.Run.Codec (
+    eventType,
     flowText,
     handoverReasonText,
     instructionKindText,
@@ -80,6 +89,8 @@ import State.Run.Event (
     Said (..),
     Session (..),
     SessionId (..),
+    SpanId (..),
+    SpanStart (..),
     Start (..),
     Stop (..),
     Task (..),
@@ -211,26 +222,32 @@ missingFix = \case
 packet :: Input -> Text
 packet input = Text.unlines (concatMap ($ input) sections)
 
--- | The packet's sections in Appendix E's order; an empty one prints nothing.
+{- | The packet's sections, what a fresh agent acts on first: who and where
+it is, what the user asked, what the last agent handed over and what
+happened since, then the decisions and what is still open, then the map of
+what to load on demand. An empty one prints nothing.
+-}
 sections :: [Input -> [Text]]
 sections =
     [ header
+    , takeOver
     , goal
     , instructions
+    , handover
+    , sinceHandover
     , place
-    , pr
-    , takeOver
-    , next
+    , readFirst
     , owed
     , epics
     , tasks
     , heldWakes
     , openQuestions
     , decisions
+    , openWorkers
     , openGaps
+    , stopgaps
     , notesByTopic
     , labels
-    , stopgaps
     , \input ->
         ""
             : "context map (load on demand, or in a subagent):"
@@ -238,10 +255,11 @@ sections =
     , liveState
     ]
 
--- | The context map's parts, in Appendix E's order: each lists every item, uncapped.
+-- | The context map's parts: each lists every item, uncapped.
 contextMap :: [Input -> [Text]]
 contextMap = [files, urls, childRuns, sessions, spans, rawLog]
 
+-- | The run, its role (the flow it leads), where it stands and its Fuel.
 header :: Input -> [Text]
 header input =
     [ "resume run "
@@ -252,19 +270,8 @@ header input =
         <> standingText (standingOf input.state)
         <> " at "
         <> stateNameText (askedAt input.state)
-        <> ": "
-        <> tshow (length (sessionsOf input))
-        <> " sessions, "
-        <> tshow (length (kept input))
-        <> " events, "
-        <> case lastHandover input of
-            Just (n, handover) ->
-                "last handover "
-                    <> here input n
-                    <> " ("
-                    <> handoverReasonText handover.reason
-                    <> ")"
-            Nothing -> "no handover yet"
+        <> ", fuel "
+        <> fuelName (fuelOf input.state)
     ]
 
 -- | Where a run stands, as the header names it.
@@ -274,8 +281,14 @@ standingText = \case
     RunStopped _ -> "stopped"
     RunFinished -> "finished"
 
+{- | The run's goal in the user's words, or its spawner's brief, in full: a
+spawned lead's bind logs that brief as its goal. With none, the command that
+logs it.
+-}
 goal :: Input -> [Text]
-goal input = ["goal: " <> verbatimText text | Just (_, text) <- [goalOf input.state]]
+goal input = case goalOf input.state of
+    Just (_, text) -> block "goal:" (verbatimText text)
+    Nothing -> ["goal: none - log it: " <> missingFix NoGoal]
 
 {- | The user's instructions in force, newest first, each in the user's own
 words, by the bare seq @--replaces@ takes. The goal the goal line shows is
@@ -299,25 +312,20 @@ instructions input =
         , Just n /= fmap fst (goalOf input.state)
         ]
 
+-- | Where the run works: its worktree and repo, its PR and its notes dir.
 place :: Input -> [Text]
 place input =
-    [ "worktree: "
-        <> Text.pack (absPathText worktree)
-        <> "   repo: "
-        <> maybe "none" repoText repo
-        <> "   fuel: "
-        <> fuelName (fuelOf input.state)
-    ]
+    section
+        "where:"
+        [ "worktree: "
+            <> Text.pack (absPathText worktree)
+            <> "   repo: "
+            <> maybe "none" repoText repo
+        , "pr: " <> maybe "none yet" urlText (recordedPr input.state)
+        , "notes dir: " <> Text.pack input.state.start.notes
+        ]
   where
     (worktree, repo) = placeOf input.state.start (kept input)
-
-pr :: Input -> [Text]
-pr input =
-    [ "pr: "
-        <> maybe "none yet" urlText (recordedPr input.state)
-        <> "   notes dir: "
-        <> Text.pack input.state.start.notes
-    ]
 
 {- | How a fresh session takes an active run over, from any worktree: only
 init binds a session. A run that ended takes no one over.
@@ -334,16 +342,73 @@ takeOver input = case standingOf input.state of
     RunStopped _ -> []
     RunFinished -> []
 
--- | The next steps the latest handover named.
-next :: Input -> [Text]
-next input = case lastHandover input of
+-- | The latest handover: why, its summary and its next steps, in full.
+handover :: Input -> [Text]
+handover input = case lastHandover input of
     Nothing -> []
-    Just (n, handover) ->
-        ("next (handover " <> here input n <> "):")
-            : zipWith
-                (\i step -> "  " <> tshow i <> ". " <> step)
-                [1 :: Int ..]
-                (toList handover.next)
+    Just (n, handedOver) ->
+        block
+            ( "handover "
+                <> here input n
+                <> " ("
+                <> handoverReasonText handedOver.reason
+                <> "):"
+            )
+            handedOver.summary
+            <> ( "next:"
+                    : zipWith
+                        (\i step -> "  " <> tshow i <> ". " <> step)
+                        [1 :: Int ..]
+                        (toList handedOver.next)
+               )
+
+{- | What moved the run after its latest handover, oldest first: each step
+taken, each override and each question asked since and still open, the newest
+'sinceCap' of them. Printed at all, it marks the handover's next steps stale.
+-}
+sinceHandover :: Input -> [Text]
+sinceHandover input = case lastHandover input of
+    Nothing -> []
+    Just (n, _) ->
+        section
+            ( "since the handover ("
+                <> tshow (length (moved n))
+                <> ", its next steps may be stale):"
+            )
+            (newestOnes ("state dump " <> runIdText input.state.run) (moved n))
+  where
+    moved n = concatMap movedBy [line | line <- kept input, line.seq > n]
+    movedBy line =
+        map
+            (\what -> here input line.seq <> " " <> what)
+            ( [eventType line.event | Took {} <- [line.event]]
+                <> [ "overridden to " <> stateNameText to <> ": " <> why
+                   | Overridden to why <- [line.event]
+                   ]
+                <> [ "asked "
+                        <> kindName asking.question.kind
+                        <> ": "
+                        <> oneLineText asking.question.text
+                   | Asked asking _ <- [line.event]
+                   , asking.question.qid `elem` [p.asking.question.qid | p <- input.state.pending]
+                   ]
+            )
+
+{- | The plan and the notes, newest snapshot of each path, oldest first: what
+a fresh agent reads before it acts, each with the command that loads it.
+-}
+readFirst :: Input -> [Text]
+readFirst input =
+    section
+        "read first:"
+        [ fileFacts input file <> foldMap ("   load: " <>) (fileLoad input file)
+        | file@(_, registered) <- newestFiles input
+        , primary registered.kind
+        ]
+
+-- | Whether a file is one a fresh agent reads first.
+primary :: FileKind -> Bool
+primary kind = kind `elem` [Artifact.Plan, Artifact.Notes]
 
 {- | What the user owes the run: each epic's final PR to merge, then what
 the user must do by hand, oldest first, then each forwarded question's
@@ -468,17 +533,22 @@ openQuestions input =
   where
     open = pendingLines input.state
 
--- | The run's rulings and the answers that came down, newest first, by the line that decided each.
+{- | Every ruling of the run and every answer that came down, in full,
+oldest first, so the decisions the later ones build on lead: each at the
+latest line that decided it.
+-}
 decisions :: Input -> [Text]
 decisions input =
     section
-        ("decisions (" <> tshow (length decided) <> ", newest first):")
-        (capped "state show" decided)
+        ("decisions (" <> tshow (length decided) <> ", oldest first):")
+        decided
   where
     decided =
-        mapMaybe
-            (`Map.lookup` lines')
-            (dedupe (reverse (concatMap decidedBy (kept input))))
+        reverse
+            ( mapMaybe
+                (`Map.lookup` lines')
+                (dedupe (reverse (concatMap decidedBy (kept input))))
+            )
     lines' =
         Map.fromList
             ( [(ruling.qid, rulingLine ruling) | ruling <- input.state.rulings]
@@ -490,9 +560,33 @@ decisions input =
     -- The same answer logged again is no news: the newest line names it.
     dedupe = foldr (\qid rest -> qid : filter (/= qid) rest) []
 
-{- | The gaps still open, a fix proposed counting as open: blockers first,
-then slowdowns, then papercuts, each oldest first. The header counts them
-all, and the blockers among them.
+{- | Each subagent the run spawned that has not ended: its span, role and
+the first line of its brief.
+-}
+openWorkers :: Input -> [Text]
+openWorkers input =
+    section
+        ("open workers (" <> tshow (length open) <> "):")
+        [ here input spanId.spanSeq
+            <> " "
+            <> roleText started.role
+            <> " - "
+            <> firstLine started.brief
+        | (spanId, started) <- open
+        ]
+  where
+    open =
+        [ (spanId, started)
+        | (spanId, started) <- spansOf (kept input)
+        , spanId `notElem` ended
+        ]
+    ended = [spanId | line <- kept input, SpanEnded spanId _ _ <- [line.event]]
+    firstLine =
+        fromMaybe "" . find (not . Text.null . Text.strip) . Text.lines
+
+{- | The gaps still open, a fix proposed counting as open: each blocker in
+full, oldest first and once per text, then a count of the rest. The header
+counts them all, and the blockers among them.
 -}
 openGaps :: Input -> [Text]
 openGaps input =
@@ -500,20 +594,21 @@ openGaps input =
         ( "open gaps ("
             <> tshow (length open)
             <> ", "
-            <> tshow (length [() | (_, gap) <- open, gap.severity == Blocker])
+            <> tshow (length blockers)
             <> " blocker):"
         )
-        ( capped
-            "state show"
-            [ here input n <> " " <> gapHeadline gap
-            | (n, gap) <- open
-            ]
+        ( [ here input n <> " " <> gapHeadline gap
+          | (n, gap) <- nubOn (gapHeadline . snd) blockers
+          ]
+            <> [ "... " <> tshow rest <> " more, none a blocker: state show"
+               | let rest = length open - length blockers
+               , rest > 0
+               ]
         )
   where
-    open =
-        sortOn
-            (\(n, gap) -> (gap.severity, n))
-            [(n, tracked.gap) | (n, tracked) <- input.state.gaps, isOpen tracked.status]
+    open = [(n, tracked.gap) | (n, tracked) <- input.state.gaps, isOpen tracked.status]
+    blockers = sortOn fst [(n, gap) | (n, gap) <- open, gap.severity == Blocker]
+    nubOn f = nubBy (\a b -> f a == f b)
 
 {- | Each stopgap in force, its line, scope, key, value and reason inline:
 what an agent recorded when no typed command fit, and when and why, so a
@@ -603,39 +698,51 @@ labels input = case Map.toList (labelled (kept input)) of
   where
     run = sqlText (runIdText input.state.run)
 
--- | The newest snapshot of each file the run registered, oldest first, with the count of older ones.
+{- | The newest snapshot of each other file the run registered, oldest first,
+under the one command that loads any of them. The plan and the notes are
+'readFirst''s, and a transcript is its session's line.
+-}
 files :: Input -> [Text]
 files input =
     subsection
-        "files"
-        (concatMap fileLines (sortOn fst (Map.elems (newest registered))))
+        "files (load: state artifact show <run:seq>, unless path only):"
+        [ fileFacts input file
+        | file@(_, registered) <- newestFiles input
+        , not (primary registered.kind)
+        , registered.kind /= Artifact.Transcript
+        ]
+
+-- | The newest snapshot of each path the run registered, oldest first.
+newestFiles :: Input -> [(Natural, FileArtifact)]
+newestFiles input = sortOn fst (Map.elems (newest (artifactsOf (kept input))))
+
+{- | A file's kind, line, path and size, whether only its path is kept, and how
+many older snapshots of its path the run holds.
+-}
+fileFacts :: Input -> (Natural, FileArtifact) -> Text
+fileFacts input (n, file) =
+    Text.unwords
+        ( [ fileKindText file.kind
+          , here input n
+          , Text.pack (absPathText file.ref.path)
+          , tshow file.ref.size.bytes
+          , "bytes"
+          ]
+            <> ["path only" | Nothing <- [fileLoad input (n, file)]]
+            <> [tshow older <> " older" | older > 0]
+        )
   where
-    registered = artifactsOf (kept input)
-    fileLines (n, file) =
-        Text.unwords
-            [ fileKindText file.kind
-            , here input n
-            , Text.pack (absPathText file.ref.path)
-            , digestText file.ref.sha256
-            , tshow file.ref.size.bytes
-            , "bytes"
-            , if stored file then "stored" else "path only"
-            ]
-            : ["  load: state artifact show " <> here input n | stored file]
-                <> [ "  older: "
-                        <> tshow older
-                        <> "  load: "
-                        <> sqlLoad
-                            ( "select id, sha256, size_bytes from artifacts where run_id = '"
-                                <> runIdText input.state.run
-                                <> "' and path = "
-                                <> sqlText (Text.pack (absPathText file.ref.path))
-                                <> " order by id"
-                            )
-                   | let older = length [() | (_, File f) <- registered, f.ref.path == file.ref.path] - 1
-                   , older > 0
-                   ]
-    stored file = snapshotted file.kind file.ref.size
+    older =
+        length
+            [() | (_, File f) <- artifactsOf (kept input), f.ref.path == file.ref.path]
+            - 1
+
+-- | The command that prints a file's snapshot, if the run kept its bytes.
+fileLoad :: Input -> (Natural, FileArtifact) -> Maybe Text
+fileLoad input (n, file)
+    | snapshotted file.kind file.ref.size =
+        Just ("state artifact show " <> here input n)
+    | otherwise = Nothing
 
 urls :: Input -> [Text]
 urls input =
@@ -748,6 +855,26 @@ sessionsOf input = grouped [(sid, line) | line <- kept input, Just sid <- [line.
         (sid, line) : rest ->
             (sid, line :| [other | (s, other) <- rest, s == sid])
                 : grouped [p | p@(s, _) <- rest, s /= sid]
+
+{- | The newest 'sinceCap' of these items, oldest first as given, after how
+many earlier ones there are and the command that lists them all.
+-}
+newestOnes :: Text -> [Text] -> [Text]
+newestOnes load items = case splitAt (length items - sinceCap) items of
+    ([], latest') -> latest'
+    (earlier, latest') -> ("... " <> tshow (length earlier) <> " earlier: " <> load) : latest'
+
+-- | The lines since a handover the packet prints.
+sinceCap :: Int
+sinceCap = 15
+
+{- | A titled text in full: on the title's line when it is one line, else
+each of its lines indented under the title.
+-}
+block :: Text -> Text -> [Text]
+block title text = case Text.lines text of
+    [one] -> [title <> " " <> one]
+    many -> title : map (\line -> if Text.null line then line else "  " <> line) many
 
 {- | At most 'cap' items, newest first as given, then how many more and the
 command that lists them all (Appendix E's inline caps).

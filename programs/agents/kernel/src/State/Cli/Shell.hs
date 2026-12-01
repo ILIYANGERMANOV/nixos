@@ -744,9 +744,11 @@ bindAnswer steps name call bind slot bound = case bind of
                 (pure Nothing)
                 (fmap (>>= parseVerbatim) . FileSystem.readText . goalFile)
                 slot
-        sessionBound steps call typed line.run >>= \case
-            Right () -> "" <$ traverse_ (FileSystem.removeFile . goalFile) slot
-            Left failure -> pure (failureText "bind" failure)
+        briefed <- maybe (spawnBrief slot) (pure . Right . Just) typed
+        let (told, goal) = either (\failure -> (failureText "bind" failure, Nothing)) ("",) briefed
+        sessionBound steps call goal line.run >>= \case
+            Right () -> told <$ traverse_ (FileSystem.removeFile . goalFile) slot
+            Left failure -> pure (told <> failureText "bind" failure)
     BindSpawned child toolCall worker -> do
         spawner <- boundOrHere call bound
         -- A removed worktree's run is done: it takes no worker.
@@ -788,13 +790,34 @@ linkSpan run at toolCall =
         Right Nothing -> pure ""
         Left failure -> pure (aboutRun run (failureText "bind" failure))
 
+{- | The brief a spawned lead was spawned with, when its slot links it to its
+span ('linkSpan'): its run's goal, as no typed goal reaches a subagent. None
+for an unlinked agent: a foreground spawn links its agent only once it ended.
+-}
+spawnBrief ::
+    (Shell es) => Maybe Slot -> Eff es (Either Failure (Maybe Verbatim))
+spawnBrief slot =
+    slotSpan slot >>= \case
+        Nothing -> pure (Right Nothing)
+        Just link ->
+            onLog (\_ loaded -> ([], Right (briefOf link.spanId loaded.logged))) link.run
+  where
+    briefOf spanId logged =
+        listToMaybe
+            [ given
+            | (started, spawn) <- spansOf logged
+            , started == spanId
+            , Just given <- [parseVerbatim spawn.brief]
+            ]
+
 {- | The caller's session started on the run its @state init@ bound it to,
 logged once, by the session's own facts ('initSession'). A new session lost
 every agent the run had at work, as a fresh start does ('restartOf'): a resume
 from a session whose start hook read another worktree's run still sends them
-again. The goal the caller typed with its lead skill ('stashGoal') is the
-run's instructed goal, as @init --goal@ logs it, unless the run has one: a
-goal given to init, or a resumed run's own, wins.
+again. The goal the caller typed with its lead skill ('stashGoal'), else the
+brief it was spawned with ('spawnBrief'), is the run's instructed goal, as
+@init --goal@ logs it, unless the run has one: a goal given to init, or a
+resumed run's own, wins.
 -}
 sessionBound ::
     (Shell es) =>
@@ -1733,12 +1756,9 @@ not yet readable is no skip: it waits for the next one.
 -}
 resnapshotOf :: Loaded -> Reread -> ([Event], [AbsPath])
 resnapshotOf run again =
-    ( [ ArtifactLogged
-            (File fresh.file)
-            (fst <$> Map.lookup fresh.file.ref.path latest)
-            Nothing
-            mempty
+    ( [ ArtifactLogged (File fresh.file) from Nothing (foldMap labelsAt from)
       | fresh <- snapshots
+      , let from = fst <$> Map.lookup fresh.file.ref.path latest
       ]
         <> [ ArtifactLogged
                 (File (register Transcript path bytes).file)
@@ -1752,6 +1772,11 @@ resnapshotOf run again =
     )
   where
     latest = newest (artifactsOf run.logged)
+    -- A snapshot keeps the labels of the one it derives from.
+    labelsAt n =
+        foldMap
+            (Event.labelsOf . (.event))
+            (filter ((== n) . (.seq)) (toList run.logged))
     (snapshots, skipped) =
         resnapshot
             [ (file, contents)

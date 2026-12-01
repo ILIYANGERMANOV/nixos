@@ -28,7 +28,6 @@ import Effects.Store.Connection (Durability (Unsynced), withStore)
 import Effects.Store.Events qualified as Store
 import Effects.Store.Projected (projectionRows, projectionTables)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
-import State.Artifact (sha256Of, sha256Text)
 import State.Category.Fuel (Fuel (Low))
 import State.Golden (golden)
 import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
@@ -549,21 +548,19 @@ spec = describe "the state binary" $ do
                 resumed <- succeeded =<< state bin repo ["resume"]
                 shown <-
                     succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":3"]
-                ( filter (Text.isPrefixOf "notes " . Text.strip) resumed
-                    , filter (Text.isInfixOf "load: state artifact show") resumed
+                ( filter (Text.isInfixOf "load: state artifact show") resumed
                     , filter (Text.isPrefixOf "  1. ") resumed
                     , shown
                     )
                     `shouldBe` (
-                                   [ "    notes "
+                                   [ "  notes "
                                         <> run
                                         <> ":3 "
                                         <> Text.pack notes
-                                        <> " sha256:"
-                                        <> sha256Text (sha256Of "v1\n")
-                                        <> " 3 bytes stored"
+                                        <> " 3 bytes   load: state artifact show "
+                                        <> run
+                                        <> ":3"
                                    ]
-                               , ["      load: state artifact show " <> run <> ":3"]
                                , ["  1. go on"]
                                , ["v1"]
                                )
@@ -574,8 +571,8 @@ spec = describe "the state binary" $ do
             top <- Text.strip . Text.pack <$> gitOut target ["rev-parse", "--show-toplevel"]
             _ <- succeeded =<< state bin repo ["move", target.work]
             resumed <- succeeded =<< state bin target ["resume"]
-            filter (Text.isPrefixOf "worktree: ") resumed
-                `shouldBe` ["worktree: " <> top <> "   repo: none   fuel: balanced"]
+            filter (Text.isPrefixOf "  worktree: ") resumed
+                `shouldBe` ["  worktree: " <> top <> "   repo: none"]
 
         it
             "takes a run over in a new worktree once its own is deleted: binds, writes, names the new worktree, restores its notes"
@@ -605,7 +602,7 @@ spec = describe "the state binary" $ do
                 restored <- readFile plan
 
                 ( take 2 printed
-                    , filter (Text.isPrefixOf "worktree: ") printed
+                    , filter (Text.isPrefixOf "  worktree: ") printed
                     , routed
                     , gap.code
                     , restored
@@ -614,7 +611,7 @@ spec = describe "the state binary" $ do
                                    [ "resumed " <> run
                                    , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
                                    ]
-                               , ["worktree: " <> top <> "   repo: none   fuel: balanced"]
+                               , ["  worktree: " <> top <> "   repo: none"]
                                , []
                                , 0
                                , "the plan\n"
@@ -899,7 +896,7 @@ spec = describe "the state binary" $ do
             (types, stored, kept) `shouldBe` (["started", "gap", "voided"], True, bytes)
 
         it
-            "logs a gap per Gap: line of a hand-back, telling a malformed one the allowed words, then shows them and resumes the open ones, worst first"
+            "logs a gap per Gap: line of a hand-back, telling a malformed one the allowed words, then shows them and resumes the open blocker, counting the rest"
             $ \repo -> do
                 _ <-
                     drive
@@ -943,10 +940,9 @@ spec = describe "the state binary" $ do
                         (dropWhile (not . ("open gaps (3, 1 blocker):" `Text.isPrefixOf`)) resumed)
                     )
                     `shouldSatisfy` \case
-                        (True, True, True, blocker : slowdown : papercut : _) ->
+                        (True, True, True, blocker : rest : _) ->
                             " kernel blocker \"the fold drops a line\"" `Text.isSuffixOf` blocker
-                                && " other slowdown \"odd words\"" `Text.isSuffixOf` slowdown
-                                && " tool papercut \"slow grep\"" `Text.isSuffixOf` papercut
+                                && rest == "  ... 2 more, none a blocker: state show"
                         _ -> False
                 types <- loggedTypes bin repo
                 length (filter (== "gap") types) `shouldBe` 3
@@ -1160,7 +1156,9 @@ spec = describe "the state binary" $ do
         describe "reads and writes UTF-8 under LC_ALL=C" $ do
             it "records a gap's non-ASCII words and shows them unchanged" $ \repo -> do
                 _ <- drive bin repo []
-                _ <- succeeded =<< state bin (cLocale repo) ["record", "gap", "café ✓ 日本"]
+                _ <-
+                    succeeded
+                        =<< state bin (cLocale repo) ["record", "gap", "--severity", "blocker", "café ✓ 日本"]
                 shown <- succeeded =<< state bin (cLocale repo) ["show"]
                 resumed <- succeeded =<< state bin (cLocale repo) ["resume"]
                 ( any ("\"café ✓ 日本\"" `Text.isInfixOf`) shown
@@ -2912,7 +2910,7 @@ spec = describe "the state binary" $ do
                                 subtract 1 . length <$> (succeeded =<< state bin repo ["sql", Text.unpack sql])
                             )
                             loads
-                    (length loads, counts) `shouldBe` (3, [1, 2, 1])
+                    (length loads, counts) `shouldBe` (2, [1, 1])
 
                 it
                     "log the session of a run its state init made mid-session once, and its transcript at a handover"
@@ -3252,6 +3250,26 @@ spec = describe "the state binary" $ do
                     resumed <- succeeded =<< state bin repo ["resume"]
 
                     filter (Text.isPrefixOf "goal: ") resumed `shouldBe` ["goal: fix  the build"]
+
+                it "log a spawned engineer's brief as its run's goal, which the packet shows" $ \repo -> do
+                    parent <- tenXAtFanOut bin repo
+                    _ <-
+                        succeeded =<< hook hookBin repo "spawn" (spawnedAs repo Null "engineer" "e1")
+                    _ <-
+                        succeeded =<< hook hookBin repo "bind" (spawnResult repo Null "engineer" "e1")
+                    w1 <- worktreeAt repo (repo.work </> ".claude" </> "worktrees" </> "w1") "w1"
+                    _ <-
+                        initBound
+                            bin
+                            hookBin
+                            repo
+                            (worker "e1" "engineer")
+                            w1
+                            ["--notes", repo.root </> "n1", "--parent", Text.unpack parent, "--task", "t1"]
+
+                    resumed <- succeeded =<< state bin w1 ["resume"]
+
+                    filter (Text.isPrefixOf "goal: ") resumed `shouldBe` ["goal: state brief"]
 
                 it "refuse a handover with no goal, then take it once the goal is logged" $ \repo -> do
                     run <- startedRun bin repo

@@ -1,0 +1,25 @@
+resume run 00010203 (engineer), active at plan, fuel balanced
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+goal: fix the build
+handover 00010203:4 (context):
+  researched
+  the cache is cold
+next:
+  1. plan the fix
+since the handover (3, its next steps may be stale):
+  00010203:5 gather.research
+  00010203:6 asked Design: which store?
+  00010203:8 overridden to plan: the research is done
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+owed to the user:
+  - answer 00010203:6
+open questions (1):
+  00010203:6 Design forwarded from this run: which store?
+decisions (1, oldest first):
+  Ruling 00010203:9 Pick: zod - already used - none
+
+context map (load on demand, or in a subagent):
+  raw log: state dump 00010203

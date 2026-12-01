@@ -1,14 +1,19 @@
-resume run 00010203 (10x), active at engineers: 1 sessions, 36 events, last handover 00010203:34 (context)
+resume run 00010203 (10x), active at engineers, fuel balanced
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
 goal: ship the packet today
 instructions (2, newest first):
   27 rule "never push \"main\"\nask first"
   2 goal "Ship the resume packet"
-worktree: /work2   repo: o/r   fuel: balanced
-pr: none yet   notes dir: /notes
-take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
-next (handover 00010203:34):
+handover 00010203:34 (context): half
+next:
   1. merge t1
   2. spawn t2
+where:
+  worktree: /work2   repo: o/r
+  pr: none yet
+  notes dir: /notes
+read first:
+  plan 00010203:16 /work/plan.md 3 bytes 1 older   load: state artifact show 00010203:16
 owed to the user:
   - merge epic limits (ready_for_review, https://github.com/o/r/pull/40)
   - do 00010203:28 "rotate the deploy key" blocks t2 at https://github.com/o/r/settings/keys
@@ -22,22 +27,21 @@ tasks (breakdown 00010203:6, in breakdown order):
 open questions (2):
   00010203:23 Scope forwarded from this run: ship t2 too?
   00010203:20 Design to triage from this run: which store?
-decisions (1, newest first):
+decisions (1, oldest first):
   Ruling 00010203:21 Pick: zod - already used - none
-notes by topic: live 1 (last 00010203:19), traps 1 (last 00010203:18)
-  load: state sql "select text from notes where run_id = '00010203' and topic = 'live'"
-  load: state sql "select text from notes where run_id = '00010203' and topic = 'traps'"
+open workers (2):
+  00010203:35 engineer - brief of engineer
+  00010203:36 Explore - brief of Explore
 stopgaps (2, never read by the kernel):
   00010203:31 run deploy.region "eu" - no typed row
   00010203:32 t2 cache.ttl 30 - no typed row
+notes by topic: live 1 (last 00010203:19), traps 1 (last 00010203:18)
+  load: state sql "select text from notes where run_id = '00010203' and topic = 'live'"
+  load: state sql "select text from notes where run_id = '00010203' and topic = 'traps'"
 
 context map (load on demand, or in a subagent):
-  files
-    task_list 00010203:5 /notes/tasks.json sha256:67d7de1c752e65ac6f4c8b7cc3ca37fe8a6f8a8abc7d467445f29ba1baf356b3 385 bytes stored
-      load: state artifact show 00010203:5
-    plan 00010203:16 /work/plan.md sha256:81db67b6a5702b9b68f0016f061c409bf3fb16d062fc854d1b424bb4e9c28c56 3 bytes stored
-      load: state artifact show 00010203:16
-      older: 1  load: state sql "select id, sha256, size_bytes from artifacts where run_id = '00010203' and path = '/work/plan.md' order by id"
+  files (load: state artifact show <run:seq>, unless path only):
+    task_list 00010203:5 /notes/tasks.json 385 bytes
   urls
     ticket 00010203:17 https://github.com/o/r/issues/7
   child runs
