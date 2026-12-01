@@ -188,8 +188,9 @@
           agents-vision =
             pkgs.runCommand "agents-vision" { nativeBuildInputs = [ pkgs.yq-go ]; }
               ''
-                rules=${self}/.claude/rules vision=${self}/programs/agents/VISION.md
-                [ "$(readlink "$rules/agents-vision.md")" = ../../programs/agents/VISION.md ] || { echo "ERROR: .claude/rules/agents-vision.md is not a symlink to ../../programs/agents/VISION.md" >&2; exit 1; }
+                rules=${self}/.claude/rules vision=../../programs/agents/VISION.md
+                [ "$(readlink "$rules/agents-vision.md")" = "$vision" ] || { echo "ERROR: .claude/rules/agents-vision.md is not a symlink to $vision" >&2; exit 1; }
+                vision=$rules/$vision
                 missing=$(comm -23 <(yq --front-matter=extract '.paths[]' "$rules/agents-logic-ladder.md" | sort) <(yq --front-matter=extract '.paths[]' "$vision" | sort))
                 [ -z "$missing" ] || { echo "ERROR: VISION.md's paths: lack the logic ladder's: $missing" >&2; exit 1; }
                 [ "$(wc -c < "$vision")" -lt 40000 ] || { echo "ERROR: VISION.md is over the 40,000-character rule cap" >&2; exit 1; }

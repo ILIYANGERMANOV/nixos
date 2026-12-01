@@ -51,7 +51,6 @@ Unranked.
   A new command that repeats an old one is a duplicate.
   Example: `state record` takes every step's outcome through one command. (`State/Cli/Command.hs`)
 - **Correct flows, nothing more** *(guide)*: the kernel guarantees deterministic execution and correct flows.
-  Security is the job of the OS sandbox and the owner's own setup.
   The kernel blocks only what it is certain must be blocked, so legitimate work always runs: a force push of a rebased branch, an `rm -rf` the task needs.
   Example: past agent-added hooks that restricted `git push` and merges hurt and protected nothing.
 - **Lean subagents** *(guide)*: each subagent does one small, focused task with a small context, which is fast and cheap and leaves less room for mistakes.
@@ -101,7 +100,6 @@ Unranked.
   Our PR format maps onto the repo's PR template.
   Success in a foreign repo: its reviewers like the PR, without it mimicking past PRs.
 - **Focused logs** *(guide)*: we store our own focused log of questions, answers and events.
-  Full transcripts stay with the wrapped harness: they are too long for an agent to analyze and may hold secrets or personal data.
   Example: `state report` reads the run's events. (`State/Cli/Query.hs`)
 - **A run is its log** *(law)*: what a run knows is a pure fold over its events, so the same log gives the same state.
   Replay rebuilds and inspects a run with maximum reproducibility and shows its bottlenecks.
@@ -141,10 +139,10 @@ They hold whatever model drives the flow: a cheaper model lowers only the qualit
 
 ## Architecture
 
-- The reliability pyramid ([`docs/harness/README.md`](../../docs/harness/README.md)): the logic ladder's four rungs, pure kernel, effect shell, hooks and prose.
+- The logic ladder (`.claude/rules/agents-logic-ladder.md`), drawn as the reliability pyramid ([`docs/harness/README.md`](../../docs/harness/README.md)): four rungs, pure kernel, effect shell, hooks and prose.
   Each rung up is more deterministic and more testable.
+  The kernel is the source of truth, hooks are thin adapters, prose only encourages.
 - Above the ladder sits each project's own CI (`just check`, tests, lint): the last gate, outside the harness.
-- The logic ladder (`.claude/rules/agents-logic-ladder.md`): the kernel is the source of truth, hooks are thin adapters, prose only encourages.
 - The hooks gate a lead's work until it runs `state init`, so every lead knows `state` and is pushed to use it (`State/Cli/Route.hs`).
 - The kernel's layers, data flow, tech stack and decisions: [`docs/harness/ARCHITECTURE.md`](../../docs/harness/ARCHITECTURE.md).
 
@@ -180,33 +178,29 @@ First we make the harness really good and robust: context, replay, handover and 
   The kernel and hooks are vendor-free; each agent tool is a thin backend (ADR 0011).
 - Today's backends: Claude Code (`../claude-code`) and OpenCode (`../opencode`).
   Others follow when they pay off.
-- We wrap existing harnesses and never build our own agent loop.
-  Our own loop is a huge undertaking, loses what the wrapped harness gives, and leaves subscription plans, which work only through the vendor's harness; API pricing would kill the product.
-  Only a strong reason with a financial case reopens this.
 - A vendor-specific feature is fine when it pays off.
   Example: trimming Claude Code's built-ins (`--system-prompt`, `--tools`) is a high-risk experiment worth trying with heavy probing.
 - Security for a product: a good Claude Code or OpenCode configuration first; our own security system only for gaps they leave that are unsupported or mission critical.
 
 ## Scope
 
-Kategory is a harness-wrapper that runs agent work as flows.
-It is built for this repository and its author first, and usable by anyone with Nix (`claude-kategory`, `opencode-kategory`).
+Kategory is built for this repository and its author first, and usable by anyone with Nix (`claude-kategory`, `opencode-kategory`).
 
 - Not a sandbox.
+  Security is the job of the OS sandbox and the owner's own setup.
   Hooks enforce the flow best effort, and `state override` is the escape hatch.
   The flows give the agent the flexibility it needs to do its job well, and no more.
-- Not our own agent loop.
-  It wraps harnesses (see [Providers](#providers)).
+- Not our own agent loop: we wrap existing harnesses (see [Providers](#providers)).
+  Our own loop is a huge undertaking, loses what the wrapped harness gives, and leaves subscription plans, which work only through the vendor's harness; API pricing would kill the product.
+  Only a strong reason with a financial case reopens this.
 - No compaction.
-  Vendor compaction is off, or its threshold pushed to the limit; the kernel handover is the only way a run outlives a context.
+  Vendor compaction is off, or its threshold pushed to the limit.
 - No step re-runs.
-  Replay rebuilds and inspects a run; re-running a step with another model is out of scope, a far-future maybe.
+  Re-running a step with another model is a far-future maybe.
 - No transcripts.
-  The wrapped harness keeps them; we keep focused logs.
+  They stay with the wrapped harness: they are too long for an agent to analyze and may hold secrets or personal data.
 - Not removing judgment.
-  Taste and judgment stay in prose.
 - No 100-command `state` and no duplicate commands.
-- No security blocks the kernel is not certain of.
 
 A change aligns when it makes a flow more deterministic, resumable or observable, moves a rule down the logic ladder, spends fewer tokens or less time at the same or better quality by the user's verdict, or keeps the user in control of every decision.
 A change should be resisted when it blocks legitimate work, compacts or drops context the run needs, stores transcripts, adds a command a general one already covers, loads zero-value context, builds our own agent loop, or guesses where it should ask.
