@@ -64,7 +64,7 @@ Fair to the other columns:
   fires it; only the kernel's rules always hold ([ARCHITECTURE](ARCHITECTURE.md#the-logic-ladder)).
 - **Built for this repo first.** It serves this repository and the
   author's headless server first; anyone with Nix can use it
-  ([Non-goals](../../programs/agents/VISION.md#non-goals-draft)).
+  ([Scope](../../programs/agents/VISION.md#scope)).
 - **No benchmarks yet.** No measured comparison is committed. The
   `self-improve` analyzer could produce one.
 
