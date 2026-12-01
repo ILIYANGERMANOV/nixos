@@ -9,6 +9,9 @@ module Effects.Store.Events (
     exists,
     rows,
     locked,
+    lockedAt,
+    activeAt,
+    lastAt,
     blob,
     misnumbered,
     children,
@@ -22,6 +25,7 @@ import Data.Entity.Run (RunRow, runInsert)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (listToMaybe)
+import Data.Projection.Runs (StatusCase (ActiveCase), statusName)
 import Data.Text (Text)
 import Database.SQLite.Simple (
     Connection,
@@ -65,9 +69,39 @@ its key is its content's digest, so the content is the same. A write
 replaces the run's projection rows, in the same transaction.
 -}
 locked :: Store -> Text -> ([EventRow] -> (Maybe Batch, a)) -> IO a
-locked (Store conn projections) run decide = withImmediateTransaction conn $ do
+locked store run decide = lockedWith store (const (pure ())) run (const decide)
+
+{- | 'locked', @decide@ also given the rows of each run 'activeAt' this
+worktree, its id read by @parse@, in the same transaction: two decisions over one worktree
+never both find it free (ADR 0014).
+-}
+lockedAt ::
+    Store ->
+    Text ->
+    Text ->
+    (Text -> IO r) ->
+    ([(r, [EventRow])] -> [EventRow] -> (Maybe Batch, a)) ->
+    IO a
+lockedAt store worktree run parse =
+    lockedWith
+        store
+        ( \conn ->
+            traverse (\other -> (,) <$> parse other <*> selectRows conn other)
+                =<< activeIn conn worktree
+        )
+        run
+
+-- | A decision under the write lock, over what @beside@ reads and the run's rows.
+lockedWith ::
+    Store ->
+    (Connection -> IO b) ->
+    Text ->
+    (b -> [EventRow] -> (Maybe Batch, a)) ->
+    IO a
+lockedWith (Store conn projections) beside run decide = withImmediateTransaction conn $ do
+    others <- beside conn
     logged <- selectRows conn run
-    let (batch, result) = decide logged
+    let (batch, result) = decide others logged
     for_ batch $ \Batch {write, blobs} -> do
         for_ blobs (insert conn . blobInsert)
         writing (length logged) write
@@ -85,6 +119,31 @@ locked (Store conn projections) run decide = withImmediateTransaction conn $ do
     append count new = do
         for_ (misnumbered count new) (throwIO . userError)
         for_ new (insert conn . eventInsert)
+
+{- | The runs the projection places at this worktree and keeps active,
+oldest first: a run is placed by its start and its last move.
+-}
+activeAt :: Store -> Text -> IO [Text]
+activeAt (Store conn _) = activeIn conn
+
+activeIn :: Connection -> Text -> IO [Text]
+activeIn conn worktree =
+    map fromOnly
+        <$> query
+            conn
+            "SELECT s.run_id FROM run_states s JOIN runs r ON r.id = s.run_id \
+            \WHERE s.worktree = ? AND s.status = ? ORDER BY r.rowid"
+            (worktree, statusName ActiveCase)
+
+-- | The run started last of those the projection places at this worktree, active or not.
+lastAt :: Store -> Text -> IO (Maybe Text)
+lastAt (Store conn _) worktree =
+    listToMaybe
+        <$> ids
+            conn
+            "SELECT s.run_id FROM run_states s JOIN runs r ON r.id = s.run_id \
+            \WHERE s.worktree = ? ORDER BY r.rowid DESC LIMIT 1"
+            worktree
 
 -- | The blob stored under this key, if any.
 blob :: Store -> Text -> IO (Maybe BlobRow)

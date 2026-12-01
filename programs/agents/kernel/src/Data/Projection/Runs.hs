@@ -11,6 +11,8 @@ module Data.Projection.Runs (
     LoopRoundRow (..),
     RoundProblemRow (..),
     RunStatus (..),
+    StatusCase (..),
+    statusName,
     ProblemKind (..),
     runStateInsert,
     stepVisitInsert,

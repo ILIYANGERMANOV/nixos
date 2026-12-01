@@ -577,6 +577,49 @@ spec = describe "the state binary" $ do
                 `shouldBe` ["worktree: " <> top <> "   repo: none   fuel: balanced"]
 
         it
+            "takes a run over in a new worktree once its own is deleted: binds, writes, names the new worktree, restores its notes"
+            $ \repo -> do
+                old <- worktree repo "old"
+                run <- startedRun bin old
+                let plan = repo.notes </> "plan.md"
+                writeFile plan "the plan\n"
+                _ <- succeeded =<< state bin old ["artifact", plan, "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            old
+                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                git repo ["worktree", "remove", "--force", old.work]
+                removeFile plan
+                new <- worktree repo "new"
+                top <- Text.strip . Text.pack <$> gitOut new ["rev-parse", "--show-toplevel"]
+                _ <- succeeded =<< hook hookBin new "begin" (typed new "engineer")
+
+                printed <- succeeded =<< state bin new ["init", "--resume", Text.unpack run]
+                let command = "state init --resume " <> Text.unpack run
+                _ <- succeeded =<< hook hookBin new "bind" (ranShell new Null command printed)
+                routed <- succeeded =<< hook hookBin new "route" (edited new Null)
+                gap <- state bin new ["record", "gap", "a gap"]
+                restored <- readFile plan
+
+                ( take 2 printed
+                    , filter (Text.isPrefixOf "worktree: ") printed
+                    , routed
+                    , gap.code
+                    , restored
+                    )
+                    `shouldBe` (
+                                   [ "resumed " <> run
+                                   , "run " <> run <> " " <> Text.pack repo.notes <> " " <> top
+                                   ]
+                               , ["worktree: " <> top <> "   repo: none   fuel: balanced"]
+                               , []
+                               , 0
+                               , "the plan\n"
+                               )
+
+        it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
             $ \repo -> do
                 _ <- drive bin repo (Record ["fuel.set", "balanced"] : gathered)

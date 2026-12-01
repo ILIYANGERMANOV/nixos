@@ -16,10 +16,17 @@ The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the @run@
 line @state init@ prints, so init's output and the store share one codec. An
 agent binds itself by its @state init@; a worker, which never inits, is bound
 by its spawner's hook to the spawner's run.
+
+A binding is read for its run id alone: the run store places the run at its
+worktree. Its file still holds the whole line, notes and worktree too, for
+the hooks of an older @state@ that read them, which run beside this one
+until their host restarts.
 -}
 module State.Protocol.Binding (
     Binding (..),
-    renderBinding,
+    RunLine (..),
+    renderRunLine,
+    runLineIn,
     parseBinding,
     bindingIn,
     AgentId (..),
@@ -39,10 +46,8 @@ module State.Protocol.Binding (
     ledFile,
     sessionDir,
     slottedAgents,
-    Worktree (..),
+    Lookup (..),
     resolve,
-    staleNote,
-    rebound,
 ) where
 
 import Data.List (isPrefixOf)
@@ -51,28 +56,36 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Run.Event (SessionId (..))
 import State.Run.Id (AgentId (..), RunId, SpanId (..), parseRunId, runIdText)
-import System.FilePath (equalFilePath, isAbsolute, (</>))
+import System.FilePath (isAbsolute, (</>))
 import Text.Read (readMaybe)
 
--- | A run, its notes dir and the top of the worktree it is at, both absolute.
-data Binding = Binding {run :: RunId, notes :: FilePath, toplevel :: FilePath}
+-- | The run an agent is bound to.
+newtype Binding = Binding {run :: RunId}
+    deriving stock (Eq, Show)
+
+-- | The line @state init@ prints: a run, its notes dir and the top of the worktree it is at, both absolute.
+data RunLine = RunLine {run :: RunId, notes :: FilePath, toplevel :: FilePath}
     deriving stock (Eq, Show)
 
 {- | @run <id> <notes> <toplevel>@, space separated. The run id is init's hex
 and the notes dir holds no whitespace (init's parser refuses it); the toplevel
 comes last and is the rest of the line, as git may name a path with spaces.
 -}
-renderBinding :: Binding -> Text
-renderBinding binding =
+renderRunLine :: RunLine -> Text
+renderRunLine line =
     Text.unwords
         [ "run"
-        , runIdText binding.run
-        , Text.pack binding.notes
-        , Text.pack binding.toplevel
+        , runIdText line.run
+        , Text.pack line.notes
+        , Text.pack line.toplevel
         ]
 
-parseBinding :: Text -> Maybe Binding
-parseBinding line = do
+-- | The run line among a text's lines, whole: a successful @state init@'s output.
+runLineIn :: Text -> Maybe RunLine
+runLineIn = listToMaybe . mapMaybe parseRunLine . Text.lines
+
+parseRunLine :: Text -> Maybe RunLine
+parseRunLine line = do
     rest <- Text.stripPrefix "run " line
     let (rawRun, afterRun) = Text.breakOn " " rest
     run <- parseRunId rawRun
@@ -80,9 +93,14 @@ parseBinding line = do
     toplevel <- Text.stripPrefix " " afterNotes
     if Text.null notes || Text.null toplevel || Text.elem '\n' toplevel
         then Nothing
-        else Just (Binding run (Text.unpack notes) (Text.unpack toplevel))
+        else Just (RunLine run (Text.unpack notes) (Text.unpack toplevel))
 
--- | The binding among a text's lines: a successful @state init@'s output, or a binding's file.
+-- | A binding's line, @run <id>@ and whatever follows it: only the id is read.
+parseBinding :: Text -> Maybe Binding
+parseBinding line =
+    Binding <$> (parseRunId . fst . Text.breakOn " " =<< Text.stripPrefix "run " line)
+
+-- | The binding among a text's lines: a binding's file.
 bindingIn :: Text -> Maybe Binding
 bindingIn = listToMaybe . mapMaybe parseBinding . Text.lines
 
@@ -205,41 +223,16 @@ slottedAgents names =
         )
     ]
 
--- | Whether a binding's worktree still stands: one is removed once its PR merged.
-data Worktree = Standing | Removed
+-- | Where a hook finds the caller's run: the run it is bound to, or the run at the worktree a directory is in.
+data Lookup = BoundRun RunId | RunAt FilePath
     deriving stock (Eq, Show)
 
-{- | The directory a hook runs the caller's run in: its binding's worktree
-while it stands, none once it is removed (its run is done); with no binding,
-the session's own agent's directory; an unbound subagent has none, as its
-directory is its spawner's and may hold another run.
+{- | Where a hook finds the caller's run: the one it is bound to; with no
+binding, the session's own agent's directory; an unbound subagent has none,
+as its directory is its spawner's and may hold another run.
 -}
-resolve :: Key -> Maybe (Binding, Worktree) -> FilePath -> Maybe FilePath
+resolve :: Key -> Maybe Binding -> FilePath -> Maybe Lookup
 resolve key bound cwd = case (bound, key) of
-    (Just (binding, Standing), _) -> Just binding.toplevel
-    (Just (_, Removed), _) -> Nothing
-    (Nothing, Main) -> Just cwd
+    (Just binding, _) -> Just (BoundRun binding.run)
+    (Nothing, Main) -> Just (RunAt cwd)
     (Nothing, AgentKey _) -> Nothing
-
--- | A binding whose worktree holds another run now: the hook records nothing and says so.
-staleNote :: Binding -> RunId -> Maybe Text
-staleNote binding here
-    | binding.run == here = Nothing
-    | otherwise =
-        Just
-            ( "state: this agent is bound to run "
-                <> runIdText binding.run
-                <> ", but "
-                <> Text.pack binding.toplevel
-                <> " holds run "
-                <> runIdText here
-                <> " now; the hook recorded nothing\n"
-            )
-
--- | A binding of the run to the worktree it moved from, bound to the one it moved to; none for another.
-rebound :: RunId -> FilePath -> FilePath -> Binding -> Maybe Binding
-rebound run from to binding
-    | binding.run == run
-    , equalFilePath binding.toplevel from =
-        Just binding {toplevel = to}
-    | otherwise = Nothing

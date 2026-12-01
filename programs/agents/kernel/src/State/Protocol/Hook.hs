@@ -119,9 +119,10 @@ import State.Protocol.Binding (
     AgentId (..),
     Binding (..),
     Key (..),
+    RunLine,
     Slot,
     SpanLink,
-    bindingIn,
+    runLineIn,
  )
 import State.Role (drawnOutcomes, leads)
 import State.Run.Codec (usageOf)
@@ -438,7 +439,7 @@ data Spawn = Spawn
 
 data Bind
     = -- | The caller to the run its @state init@ printed.
-      BindSelf Binding
+      BindSelf RunLine
     | {- | A subagent the caller spawned, by its agent id: linked to the span
       its spawn call started, and, a flow role's worker, by its role, bound to
       the caller's run.
@@ -619,7 +620,7 @@ bindOf steps tool toolCall input output = case tool of
     Shell
         | Just command <- textAt "command" input
         , "state init" `Text.isInfixOf` command ->
-            BindSelf <$> (bindingIn =<< textAt "stdout" =<< outputObject)
+            BindSelf <$> (runLineIn =<< textAt "stdout" =<< outputObject)
         | otherwise -> Nothing
     Delegate ->
         (\child -> BindSpawned (AgentId child) toolCall worker)

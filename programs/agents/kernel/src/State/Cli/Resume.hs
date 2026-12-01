@@ -40,7 +40,6 @@ import State.Artifact (
 import State.Category.Fuel (fuelName)
 import State.Category.Step (stateNameText)
 import State.Cli.Command (resumeInit)
-import State.Cli.Route (cdThen)
 import State.Cli.View (
     answerLine,
     epicRow,
@@ -247,23 +246,20 @@ pr input =
         <> Text.pack input.state.start.notes
     ]
 
-{- | How a fresh session takes an active run over: only init binds a
-session, and init in the run's own notes resumes it. A run that ended takes
-no one over.
+{- | How a fresh session takes an active run over, from any worktree: only
+init binds a session. A run that ended takes no one over.
 -}
 takeOver :: Input -> [Text]
 takeOver input = case standingOf input.state of
     RunActive ->
         [ "take over: "
-            <> cdThen (absPathText worktree) (resumeInit input.state.start.notes)
-            <> "   (resumes run "
+            <> resumeInit input.state.run
+            <> "   (takes run "
             <> runIdText input.state.run
-            <> ", binds this session)"
+            <> " over in this worktree, binds this session)"
         ]
     RunStopped _ -> []
     RunFinished -> []
-  where
-    (worktree, _) = placeOf input.state.start (kept input)
 
 -- | The next steps the latest handover named.
 next :: Input -> [Text]

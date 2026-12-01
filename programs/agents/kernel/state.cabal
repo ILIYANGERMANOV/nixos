@@ -108,6 +108,7 @@ library
     State.Run.Gap
     State.Run.Id
     State.Run.IJson
+    State.Run.Place
     State.Run.Stopgap
     State.Show
     State.Step.Artifact
@@ -238,6 +239,7 @@ test-suite state-test
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
+    State.Run.PlaceSpec
     State.Run.RunGen
     State.Run.StopgapSpec
     State.TableSpec

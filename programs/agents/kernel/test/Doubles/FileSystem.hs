@@ -92,6 +92,12 @@ runWrFileSystemInMemory = interpret $ \_ -> \case
     WriteText path text -> written path text
     -- One call is one step here: no reader runs between, so whole is all it can be.
     WriteTextAtomic path text -> written path text
+    WriteNew path bytes -> do
+        file <- absolute path
+        existingDirectory file
+        gets @Disk (Map.member file . (.files)) >>= \case
+            True -> pure False
+            False -> True <$ modify @Disk (\d -> d {files = Map.insert file bytes d.files})
     RemoveFile path ->
         absolute path >>= \file -> modify @Disk (\d -> d {files = Map.delete file d.files})
     CreateDirectory path ->

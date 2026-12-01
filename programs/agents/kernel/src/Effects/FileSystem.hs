@@ -14,12 +14,13 @@ module Effects.FileSystem (
     inDirectory,
     writeText,
     writeTextAtomic,
+    writeNew,
     removeFile,
     createDirectory,
     runFileSystemIO,
 ) where
 
-import Control.Exception (bracketOnError, catchJust)
+import Control.Exception (bracket, bracketOnError, catchJust)
 import Control.Monad (guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -44,8 +45,9 @@ import System.Directory (
  )
 import System.Directory qualified as Directory
 import System.FilePath (takeDirectory, takeFileName)
-import System.IO (hClose, openTempFile)
-import System.IO.Error (isDoesNotExistError, isPermissionError)
+import System.IO (hClose, openBinaryTempFile, openTempFile)
+import System.IO.Error (isAlreadyExistsError, isDoesNotExistError, isPermissionError)
+import System.Posix.Files (createLink)
 
 data RoFileSystem :: Effect where
     ReadBytes :: FilePath -> RoFileSystem m ByteString
@@ -58,6 +60,7 @@ data RoFileSystem :: Effect where
 data WrFileSystem :: Effect where
     WriteText :: FilePath -> Text -> WrFileSystem m ()
     WriteTextAtomic :: FilePath -> Text -> WrFileSystem m ()
+    WriteNew :: FilePath -> ByteString -> WrFileSystem m Bool
     RemoveFile :: FilePath -> WrFileSystem m ()
     CreateDirectory :: FilePath -> WrFileSystem m ()
 
@@ -101,6 +104,14 @@ reader running at the same time sees the old text or the new, never part.
 -}
 writeTextAtomic :: (WrFileSystem :> es) => FilePath -> Text -> Eff es ()
 writeTextAtomic path = send . WriteTextAtomic path
+
+{- | A new file holding these bytes, whole, or 'False' with nothing written
+when the path holds a file already: never overwritten, even by a writer at
+the same time, as the file appears by a hard link, which refuses an
+existing path.
+-}
+writeNew :: (WrFileSystem :> es) => FilePath -> ByteString -> Eff es Bool
+writeNew path = send . WriteNew path
 
 -- | Remove a file; one already absent is no failure.
 removeFile :: (WrFileSystem :> es) => FilePath -> Eff es ()
@@ -146,6 +157,19 @@ runWrFileSystemIO = interpret $ \_ -> \case
                 (openTempFile (takeDirectory path) (takeFileName path <> ".tmp"))
                 (\(temp, handle) -> hClose handle >> Directory.removeFile temp)
                 ( \(temp, handle) -> Text.hPutStr handle text >> hClose handle >> renameFile temp path
+                )
+    WriteNew path bytes ->
+        liftIO $
+            bracket
+                (openBinaryTempFile (takeDirectory path) (takeFileName path <> ".tmp"))
+                (\(temp, handle) -> hClose handle >> orIfAbsent () (Directory.removeFile temp))
+                ( \(temp, handle) -> do
+                    BS.hPut handle bytes
+                    hClose handle
+                    catchJust
+                        (guard . isAlreadyExistsError)
+                        (True <$ createLink temp path)
+                        (const (pure False))
                 )
     RemoveFile path -> liftIO (orIfAbsent () (Directory.removeFile path))
     CreateDirectory path -> liftIO (createDirectoryIfMissing True path)

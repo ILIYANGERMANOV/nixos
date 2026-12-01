@@ -25,19 +25,22 @@ import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
 import Data.Foldable (for_, toList)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Payload.Event (dumpLine)
 import Data.Payload.Upcast (Upcasts)
+import Data.Projection.Registry qualified as Registry
+import Data.Projection.Runs (StatusCase (ActiveCase), statusName)
+import Data.Table (Insert (..), Value (SqlText))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effectful (Eff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Exception (throwIO)
 import Effectful.State.Static.Local (State, get, put)
-import Effects.Log (Log (..), blobRead, decision, firstOf, loggedUntil)
+import Effects.Log (Appending, Log (..), Logged (..), Unread, blobRead, decision, firstOf, loggedUntil)
 import Effects.Store.Events (Batch (..), Write (..), misnumbered)
 import State.Run.Event (RunId, runIdText)
 
@@ -68,14 +71,13 @@ runLogInMemory upcasts = interpret $ \_ -> \case
     FirstEvent run -> firstOf upcasts . rowsIn run <$> get
     Rows run -> map dumpLine . rowsIn run <$> get
     ReadUntil run k -> loggedUntil upcasts k . rowsIn run <$> get
-    Locked run decide ->
-        get >>= \case
-            -- The lock is a write lock, as the real store's BEGIN IMMEDIATE is.
-            Runs ReadOnly _ _ -> throwIO (userError "the run store is read-only")
-            store@(Runs Writable _ _) -> do
-                let (write, result) = decision upcasts decide (rowsIn run store)
-                for_ write $ \new -> either (throwIO . userError) put (written run new store)
-                pure result
+    Locked run decide -> lockedIn upcasts run (const decide)
+    LockedAt worktree run decide ->
+        lockedIn upcasts run $ \store ->
+            decide
+                [ (other, loggedUntil upcasts Nothing (rowsIn other store))
+                | other <- activeIn upcasts worktree store
+                ]
     ReadBlob key ->
         get >>= \(Runs _ _ blobs) ->
             either
@@ -84,10 +86,46 @@ runLogInMemory upcasts = interpret $ \_ -> \case
                 (blobRead key (Map.lookup (Field.encode Field.sha256 key) blobs))
     Children run -> indexed (\index -> index.parentRunId == Just (runIdText run)) <$> get
     InNotes notes -> indexed (\index -> index.notesDir == Text.pack notes) <$> get
+    ActiveAt worktree -> activeIn upcasts worktree <$> get
+    LastAt worktree -> lastMaybe . map fst . placedIn upcasts worktree <$> get
     -- SQLite computes these: their specs run the real store (#552), never this double.
     Report _ _ -> throwIO (userError "the in-memory store has no SQL: reports run on SQLite")
     Sql _ ->
         throwIO (userError "the in-memory store has no SQL: state sql runs on SQLite")
+
+-- | One decision under the lock, which is a write lock, as the real store's BEGIN IMMEDIATE is.
+lockedIn ::
+    (State Runs :> es) =>
+    Upcasts -> RunId -> (Runs -> Either Unread Logged -> (Appending, a)) -> Eff es a
+lockedIn upcasts run decide =
+    get >>= \case
+        Runs ReadOnly _ _ -> throwIO (userError "the run store is read-only")
+        store@(Runs Writable _ _) -> do
+            let (write, result) = decision upcasts (decide store) (rowsIn run store)
+            for_ write $ \new -> either (throwIO . userError) put (written run new store)
+            pure result
+
+{- | The runs whose @run_states@ row, as the store projects it, places them
+at this worktree, with that row's status, in the order they started.
+-}
+placedIn :: Upcasts -> FilePath -> Runs -> [(RunId, Text)]
+placedIn upcasts worktree store =
+    [ (run, status)
+    | (run, logged) <- rowsOf store
+    , Right Logged {events = first : rest} <- [loggedUntil upcasts Nothing logged]
+    , Insert {table = "run_states", values} <- Registry.rows (first :| rest)
+    , Just (SqlText at) <- [lookup "worktree" (toList values)]
+    , at == Text.pack worktree
+    , Just (SqlText status) <- [lookup "status" (toList values)]
+    ]
+
+-- | The runs 'placedIn' this worktree and active.
+activeIn :: Upcasts -> FilePath -> Runs -> [RunId]
+activeIn upcasts worktree store =
+    [run | (run, status) <- placedIn upcasts worktree store, status == statusName ActiveCase]
+
+lastMaybe :: [a] -> Maybe a
+lastMaybe = foldl (\_ x -> Just x) Nothing
 
 -- | The rows of every run.
 rowsOf :: Runs -> [(RunId, [EventRow])]
