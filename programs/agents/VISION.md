@@ -81,9 +81,8 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Its exact design is open; today the mechanism is Claude Code's native rules.
   Example: this page loads only when an agent reads a harness file (`.claude/rules/agents-vision.md`).
 - **Three resources** *(guide)*: a flow spends tokens and time to buy quality, and the goal is to measure all three.
-  Today we measure the time per step and the tokens per subagent span.
-  Tokens: the goal is to see where the context went, cache reads and cache creation (OpenTelemetry GenAI's `cache_read` and `cache_creation`); a cache miss is expensive.
-  Cache creation is not measured yet.
+  Today we measure the time per step and the tokens per subagent span, cache reads and cache creation among them (OpenTelemetry GenAI's `cache_read` and `cache_creation`); a cache miss is expensive.
+  Tokens: the goal is to see where the context went in each step.
   Time: from the request to a PR ready for review, minus the time the run waits on the user.
   Quality: the user's verdict, a score from 1 to 10 plus optional free text.
   The goal: the harness asks for it once a PR is ready for review and stores it with its tokens and time.
