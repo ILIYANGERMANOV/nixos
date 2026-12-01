@@ -26,10 +26,12 @@ import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
 import Data.Foldable (for_, toList)
 import Data.Functor ((<&>))
+import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Ord (Down (..))
 import Data.Payload.Event (dumpLine)
 import Data.Payload.Upcast (Upcasts)
 import Data.Projection.Registry qualified as Registry
@@ -51,7 +53,7 @@ import Effects.Log (
     firstOf,
     loggedUntil,
  )
-import Effects.Store.Events (Batch (..), Write (..), misnumbered)
+import Effects.Store.Events (Batch (..), Write (..), misnumbered, placingTypes)
 import State.Run.Event (RunId, runIdText)
 
 {- | Each run as the store keeps it, in the order they started, as the
@@ -70,8 +72,11 @@ projected it: a hand edit leaves it be, as it leaves the store's projections.
 -}
 data Kept = Kept {index :: RunRow, rows :: [EventRow], placed :: Maybe Placed}
 
--- | A @run_states@ row's worktree and status.
-data Placed = Placed {worktree :: Text, status :: Text}
+{- | A @run_states@ row's worktree and status, and how many events the
+store held once the batch with the run's placing event was appended: the
+order of that event's @events.position@.
+-}
+data Placed = Placed {worktree :: Text, status :: Text, since :: Int}
 
 -- | A writable store with no run.
 noRuns :: Runs
@@ -103,7 +108,9 @@ runLogInMemory upcasts = interpret $ \_ -> \case
     Children run -> indexed (\index -> index.parentRunId == Just (runIdText run)) <$> get
     InNotes notes -> indexed (\index -> index.notesDir == Text.pack notes) <$> get
     ActiveAt worktree -> activeIn worktree <$> get
-    LastAt worktree -> lastMaybe . map fst . placedIn worktree <$> get
+    LastAt worktree ->
+        fmap fst . listToMaybe . sortOn (Down . (.since) . snd) . placedIn worktree
+            <$> get
     PlaceOf run ->
         get <&> \(Runs _ kept _) -> case lookup run kept of
             Just Kept {placed = Just at} -> Just (Text.unpack at.worktree)
@@ -125,36 +132,44 @@ lockedIn upcasts run decide =
             for_ write $ \new ->
                 either
                     (throwIO . userError)
-                    (put . projected upcasts run)
+                    (put . projected upcasts run new.write)
                     (written run new store)
             pure result
 
 {- | The runs whose @run_states@ row places them at this worktree, with that
-row's status, in the order they started.
+row, in the order they started.
 -}
-placedIn :: FilePath -> Runs -> [(RunId, Text)]
+placedIn :: FilePath -> Runs -> [(RunId, Placed)]
 placedIn worktree (Runs _ kept _) =
-    [ (run, at.status)
+    [ (run, at)
     | (run, Kept {placed = Just at}) <- kept
     , at.worktree == Text.pack worktree
     ]
 
 {- | The store with the run's @run_states@ row folded anew from its rows, as
-the store's append replaces it: none for rows that do not fold.
+the store's append replaces it after this write: none for rows that do not
+fold. A write with a placing event ('placingTypes') places the run anew.
 -}
-projected :: Upcasts -> RunId -> Runs -> Runs
-projected upcasts run (Runs access kept blobs) =
+projected :: Upcasts -> RunId -> Write -> Runs -> Runs
+projected upcasts run write (Runs access kept blobs) =
     Runs
         access
-        [ (found, if found == run then k {placed = placement k.rows} else k)
+        [ (found, if found == run then k {placed = placement k} else k)
         | (found, k) <- kept
         ]
         blobs
   where
-    placement rows =
+    since k
+        | any ((`elem` placingTypes) . (.eventType)) (writtenRows write) =
+            sum [length other.rows | (_, other) <- kept]
+        | otherwise = maybe 0 (.since) k.placed
+    writtenRows = \case
+        Append rows -> toList rows
+        Start _ rows -> toList rows
+    placement k =
         listToMaybe
-            [ Placed at status
-            | Right Logged {events = first : rest} <- [loggedUntil upcasts Nothing rows]
+            [ Placed at status (since k)
+            | Right Logged {events = first : rest} <- [loggedUntil upcasts Nothing k.rows]
             , Insert {table = "run_states", values} <- Registry.rows (first :| rest)
             , Just (SqlText at) <- [lookup "worktree" (toList values)]
             , Just (SqlText status) <- [lookup "status" (toList values)]
@@ -163,11 +178,8 @@ projected upcasts run (Runs access kept blobs) =
 -- | The runs 'placedIn' this worktree and active.
 activeIn :: FilePath -> Runs -> [RunId]
 activeIn worktree store =
-    [ run | (run, status) <- placedIn worktree store, status == statusName ActiveCase
+    [ run | (run, at) <- placedIn worktree store, at.status == statusName ActiveCase
     ]
-
-lastMaybe :: [a] -> Maybe a
-lastMaybe = foldl (\_ x -> Just x) Nothing
 
 -- | The rows of every run.
 rowsOf :: Runs -> [(RunId, [EventRow])]

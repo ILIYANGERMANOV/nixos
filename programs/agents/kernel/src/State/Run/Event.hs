@@ -150,6 +150,7 @@ import State.Run.Id (
     taskNoText,
  )
 import State.Run.Stopgap (StopgapAt)
+import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
     Base (..),
     Branch (..),
@@ -396,10 +397,8 @@ data Session = Session
     {- ^ The session's transcript file. Optional, unlike #552's Appendix B:
     a harness that writes none (OpenCode) leaves the key out.
     -}
-    , trigger :: Text
-    {- ^ The hook's own word for why the session started, its @source@:
-    @startup@, @resume@, @compact@. Not @source@: an envelope's is who wrote it.
-    -}
+    , trigger :: Trigger
+    -- ^ Why the session started on this run. Not @source@: an envelope's is who wrote it.
     , model :: Maybe Text
     -- ^ The model the harness asked for, when the hook names it.
     }

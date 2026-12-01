@@ -170,7 +170,7 @@ plan URL) has no plan file to register.
 -}
 missingOf :: (Foldable t) => RunState -> t Envelope -> [Missing]
 missingOf state logged =
-    [NoGoal | Nothing <- [goalOf state], ByUser _ <- [state.start.principal]]
+    userStarted state.start.principal [NoGoal | Nothing <- [goalOf state]]
         <> [NoPlan path | not planFiled, Just path <- [planned]]
   where
     lines' = fst (unvoided (toList logged))
@@ -403,12 +403,40 @@ readFirst input =
         "read first:"
         [ fileFacts input file <> foldMap ("   load: " <>) (fileLoad input file)
         | file@(_, registered) <- newestFiles input
-        , primary registered.kind
+        , ReadFirst <- [packetSection registered.kind]
         ]
 
--- | Whether a file is one a fresh agent reads first.
-primary :: FileKind -> Bool
-primary kind = kind `elem` [Artifact.Plan, Artifact.Notes]
+-- | Where the packet lists a file of a kind.
+data PacketSection
+    = -- | 'readFirst': what a fresh agent reads before anything else.
+      ReadFirst
+    | -- | 'files', under the one command that loads any of them.
+      OtherFiles
+    | -- | Its session's line, not a file's.
+      SessionLine
+
+packetSection :: FileKind -> PacketSection
+packetSection = \case
+    Artifact.Plan -> ReadFirst
+    Artifact.Notes -> ReadFirst
+    Artifact.Transcript -> SessionLine
+    Artifact.Requirements -> OtherFiles
+    Artifact.TaskList -> OtherFiles
+    Artifact.Intent -> OtherFiles
+    Artifact.Brief -> OtherFiles
+    Artifact.Report -> OtherFiles
+    Artifact.Research -> OtherFiles
+    Artifact.Review -> OtherFiles
+    Artifact.PrBody -> OtherFiles
+    Artifact.Download -> OtherFiles
+    Artifact.OtherFile -> OtherFiles
+
+-- | The items only a run the user started owes or lacks: none in any other run.
+userStarted :: Principal -> [a] -> [a]
+userStarted = \case
+    ByUser _ -> id
+    ByRole {} -> const []
+    ByCaller _ -> const []
 
 {- | What the user owes the run: each epic's final PR to merge, then what
 the user must do by hand, oldest first, then each forwarded question's
@@ -420,6 +448,7 @@ owed input =
     section
         "owed to the user:"
         ( userStarted
+            principal
             [ "- merge epic "
                 <> epicNameText name
                 <> " ("
@@ -431,6 +460,7 @@ owed input =
             ]
             <> map (uncurry needLine) (Map.toList input.state.needs)
             <> userStarted
+                principal
                 ( capped
                     "state pending"
                     [ "- answer " <> qidText p.asking.question.qid
@@ -440,10 +470,7 @@ owed input =
                 )
         )
   where
-    userStarted items = case input.state.start.principal of
-        ByUser _ -> items
-        ByRole {} -> []
-        ByCaller _ -> []
+    principal = input.state.start.principal
     needLine n need =
         Text.unwords
             ( ["- do", here input n, jsonText (String (nonBlankText need.text))]
@@ -708,8 +735,7 @@ files input =
         "files (load: state artifact show <run:seq>, unless path only):"
         [ fileFacts input file
         | file@(_, registered) <- newestFiles input
-        , not (primary registered.kind)
-        , registered.kind /= Artifact.Transcript
+        , OtherFiles <- [packetSection registered.kind]
         ]
 
 -- | The newest snapshot of each path the run registered, oldest first.

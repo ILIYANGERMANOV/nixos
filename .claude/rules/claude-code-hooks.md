@@ -78,7 +78,8 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   lead's `main`) holds the run id only: the `run <id>` line `state init`
   prints. The run store places the run at its worktree, and no pointer file
   exists. `PostToolUse` on `Bash` binds the caller
-  when the command ran `state init`, `state init --resume <run>` too; on `Agent`, `tool_response.agentId` binds a spawned worker to
+  when the command ran `state init`, `state init --resume <run>` too, and
+  records `session_started` (trigger `init`) when another session bound the run last; on `Agent`, `tool_response.agentId` binds a spawned worker to
   its spawner's run and links it to the span its spawn's `tool_use_id`
   opened. It fires at launch for a background spawn, after the
   hand-back for a foreground one, so a hand-back seen first is stashed in
@@ -93,7 +94,10 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   `init`, `init --resume` or help) whose directory, the `cwd` or a `cd <dir>` before it, is in another git
   worktree than the one the store places the bound run at is denied with
   `fix: cd <that worktree> && state ...`. Reading another run, `show`, `pending` or `brief` too, is that run's
-  agent's job. A command the simple reader cannot follow passes.
+  agent's job. A command the simple reader cannot follow passes. Once
+  another session's `state init` bound the run (its latest `session_started`
+  with trigger `init`), the old session's `state` calls are denied with
+  `was taken over by session <s> at seq <n>` and `fix: stop`, no `cd`.
 - **Guard.** Part of `route`, which also runs `PreToolUse` on `Edit`,
   `Write` and `Agent`. A lead bound to no run (a role that leads a flow, or
   an agent that began a lead skill, marked by **Begin** in its slot's

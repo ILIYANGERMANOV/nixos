@@ -57,6 +57,7 @@ import State.Run.Event (
 import State.Run.EventGen (line, logOf, run, runId, started)
 import State.Run.Id (SpanId (..))
 import State.Run.RunGen (childOf, commit, loadSteps, plainTask, runAt, tenXAt)
+import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Review (Outcome (..))
 import System.Environment (getEnv)
@@ -139,7 +140,7 @@ spec = describe "the hooks" $ do
                 `shouldBe` Session
                     { harness = Harness "claude-code"
                     , transcript = absPath transcriptFile
-                    , trigger = "resume"
+                    , trigger = ByHarness Resumed
                     , model = Just "claude-opus-5-5"
                     }
 

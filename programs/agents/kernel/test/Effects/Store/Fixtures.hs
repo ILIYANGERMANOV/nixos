@@ -118,6 +118,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Id (SpanId (..))
 import State.Run.RunGen (g)
 import State.Run.Stopgap (StopgapAt (..))
+import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import System.FilePath ((</>))
 
 {- | The log of these events with questions and context put between them.
@@ -290,7 +291,11 @@ contextRun =
                    )
                , (Nothing, SpanEnded (SpanId 3) (WithHandback ReadyWord "READY") unreported)
                , (Nothing, SpanEnded (SpanId 4) NoHandback unreported)
-               , (s1, SessionStarted (Session (Harness "claude-code") Nothing "startup" Nothing))
+               ,
+                   ( s1
+                   , SessionStarted
+                        (Session (Harness "claude-code") Nothing (ByHarness Startup) Nothing)
+                   )
                , (s1, Noted "traps" "cold cache" mempty)
                ,
                    ( Nothing

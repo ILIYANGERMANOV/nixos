@@ -30,6 +30,7 @@ import State.Run.Event (
     tookIn,
     verbatimText,
  )
+import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
     Spec,
@@ -70,7 +71,12 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` ( 0
                                ,
                                    [ SessionStarted
-                                        (Session (Harness "claude-code") (absPath transcriptFile) "startup" Nothing)
+                                        ( Session
+                                            (Harness "claude-code")
+                                            (absPath transcriptFile)
+                                            (ByHarness Startup)
+                                            Nothing
+                                        )
                                    ]
                                )
                 contextOf said `shouldSatisfy` maybe False ("session_started" `Text.isInfixOf`)

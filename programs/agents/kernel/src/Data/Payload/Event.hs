@@ -165,6 +165,7 @@ import State.Run.Gap (
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (eventIdText, eventRefText, parseEventId, parseEventRef)
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
+import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
     named,
     parseRepo,
@@ -390,7 +391,7 @@ eventData = \case
     SessionStarted session ->
         "harness" .= (\(Harness name) -> name) session.harness
             <> foldMap (("transcript_path" .=) . absPathText) session.transcript
-            <> "source" .= session.trigger
+            <> "source" .= triggerText session.trigger
             <> foldMap ("request_model" .=) session.model
     -- The gap is its line's seq in this run, as a void names its line.
     GapMoved n move ->
@@ -499,7 +500,7 @@ eventOf kind obj = case kind of
             <$> ( Session
                     <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> (obj .:? "transcript_path" >>= traverse pathOf)
-                    <*> obj .: "source"
+                    <*> (obj .: "source" >>= named "source" parseTrigger)
                     <*> obj .:? "request_model"
                 )
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)

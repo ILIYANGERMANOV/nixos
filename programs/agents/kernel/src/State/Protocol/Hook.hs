@@ -166,6 +166,7 @@ import State.Run.Fold (
     unvoided,
  )
 import State.Run.Id (digestOf)
+import State.Run.Trigger (StartSource (..), Trigger (..), startSourceName)
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
@@ -275,10 +276,6 @@ data Tool
     | Other
     deriving stock (Eq, Show, Enum, Bounded)
 
--- | Why a session started: @vocabulary.json@'s sources, in its order.
-data StartSource = Startup | Resumed | Compact
-    deriving stock (Eq, Show, Enum, Bounded)
-
 -- | What a session start tells beside its caller: why it started, and the model it asked for.
 data Opened = Opened {source :: StartSource, model :: Maybe Text}
     deriving stock (Eq, Show)
@@ -289,7 +286,7 @@ sessionOf call opened =
     Session
         { harness = call.harness
         , transcript = call.transcript
-        , trigger = startSourceName opened.source
+        , trigger = ByHarness opened.source
         , model = opened.model
         }
 
@@ -306,7 +303,7 @@ initSession call logged = case call.session of
                 Session
                     { harness = call.harness
                     , transcript = call.transcript
-                    , trigger = initTrigger
+                    , trigger = ByInit
                     , model = Nothing
                     }
     _ -> Nothing
@@ -326,14 +323,14 @@ latestClaim logged =
             [ Claim session envelope.seq
             | envelope <- Foldable.toList logged
             , SessionStarted started <- [envelope.event]
-            , started.trigger == initTrigger
+            , isBind started.trigger
             , Just session <- [envelope.session]
             ]
         )
-
--- | The trigger of the session start a bind logs, beside the hook's own sources.
-initTrigger :: Text
-initTrigger = "init"
+  where
+    isBind = \case
+        ByInit -> True
+        ByHarness _ -> False
 
 -- | The event on stdin; an unknown event, tool or source is an error, as in @agent_hook.py@.
 parseHookEvent :: LBS.ByteString -> Either Text HookEvent
@@ -417,12 +414,6 @@ toolName = \case
     Skill -> "skill"
     StopAgent -> "stopAgent"
     Other -> "other"
-
-startSourceName :: StartSource -> Text
-startSourceName = \case
-    Startup -> "startup"
-    Resumed -> "resume"
-    Compact -> "compact"
 
 {- | What a hook does: ask the caller's run, bind an agent to its run, route
 a call to the agent's run, or tell how work begins.

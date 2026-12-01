@@ -110,6 +110,7 @@ library
     State.Run.IJson
     State.Run.Place
     State.Run.Stopgap
+    State.Run.Trigger
     State.Show
     State.Step.Artifact
     State.Step.Build

@@ -238,7 +238,9 @@ from the same state.
   run the run store places at the session's worktree. No pointer file holds
   it: the store places each run at its start's worktree, then its last
   `worktree_moved`. `state init --resume <run>` records the same when it
-  binds a new session to the run, from any worktree.
+  binds a new session to the run, from any worktree. Its bind logs
+  `session_started` (trigger `init`), so the take-over is in the log. The
+  old session's next `state` call is denied: it stops.
 - **The user's request.** A typed `/<role> <request>` is logged as the
   run's goal when the session binds; `/<role> resume <run>` never is. A
   lead spawned in the background gets its brief as its goal.

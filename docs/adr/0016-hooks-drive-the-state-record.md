@@ -45,7 +45,7 @@ tool call.
   | resume | session start | prints `state show` and `state next`; records `Restarted` when a fresh session lost the agents a run had at work |
   | spawn | before a delegate | at a choice, records the spawn (a researcher's `spawned`); adds `state next` and a warning when a role off the advice is spawned; never rewrites the prompt |
   | handback | before a hand-back | records it and adds what it recorded, or the refusal and `fix:` |
-  | bind | after a shell that ran `state init`; after a spawn | binds the agent to the run init printed; binds a worker to its spawner's run |
+  | bind | after a shell that ran `state init`; after a spawn | binds the agent to the run init printed, and records `session_started` (trigger `init`) when another session bound it last; binds a worker to its spawner's run |
   | route | before a shell, an edit, a write or a delegate | the one denying hook (below) |
   | begin | a subagent starts; a typed lead skill; a Skill call of one | tells a spawned lead its run starts at its prompt's `state init` line, a worker its `state brief`, a lead skill (`engineer`, `10x-engineer`, `architect`, `chief`) to begin with `state`, and marks it a lead |
   | stop | an agent stops; after a stop call | records that a child run's agent ended with no hand-back |
@@ -55,6 +55,8 @@ tool call.
   - a `state` call aimed at another run than the agent's, `fix: cd
     <its worktree> && state ...`; a child's run is read by that child;
   - a subagent's `state init` with no parent run;
+  - a `state` call of a session whose run another session's `state init`
+    took over since, `fix: stop`: one session leads a run;
   - a lead's write before its `state init`: an edit, a write, a spawn,
     `git commit`, `git push`, `gh pr create` and `gh pr merge` (#378).
 

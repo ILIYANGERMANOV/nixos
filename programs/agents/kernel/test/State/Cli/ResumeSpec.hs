@@ -301,6 +301,20 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                            , ["resume run " <> parent <> " (10x)"]
                            )
 
+        it "reads the run placed in the worktree last, not the one started last" $ \world -> do
+            addWorktree world "/other"
+            atWorktree world "/other"
+            moved <- startedIn world ["--notes", "/moved"]
+            atWorktree world "/work"
+            _ <- startedRun world
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            _ <- succeeded =<< state world ["init", "--resume", moved]
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+
+            out <- succeeded =<< state world ["resume"]
+
+            runOfHeader out `shouldBe` ["resume run " <> moved <> " (engineer)"]
+
         it "refuses with no run named, bound or in the worktree" $ \world -> do
             ran <- state world ["resume"]
             (ran.code, ran.err)

@@ -13,6 +13,7 @@ module Effects.Store.Events (
     placedAt,
     placeOf,
     lastAt,
+    placingTypes,
     blob,
     misnumbered,
     children,
@@ -26,11 +27,12 @@ import Data.Entity.Run (RunRow, runInsert)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (listToMaybe)
+import Data.Projection (enumIn)
 import Data.Text (Text)
 import Database.SQLite.Simple (
     Connection,
     Only (..),
-    Query,
+    Query (..),
     query,
     withImmediateTransaction,
  )
@@ -137,15 +139,29 @@ placedIn conn status worktree =
             \WHERE s.worktree = ? AND s.status = ? ORDER BY r.rowid"
             (worktree, status)
 
--- | The run started last of those the projection places at this worktree, active or not.
+{- | The run placed last of those the projection places at this worktree,
+active or not: the one whose placing event ('placingTypes') was appended
+last, so a run moved here wins over one started here before the move.
+-}
 lastAt :: Store -> Text -> IO (Maybe Text)
 lastAt (Store conn _) worktree =
     listToMaybe
         <$> ids
             conn
-            "SELECT s.run_id FROM run_states s JOIN runs r ON r.id = s.run_id \
-            \WHERE s.worktree = ? ORDER BY r.rowid DESC LIMIT 1"
+            ( Query
+                ( "SELECT s.run_id FROM run_states s JOIN events e ON e.run_id = s.run_id \
+                  \WHERE s.worktree = ? AND e.type IN "
+                    <> enumIn placingTypes
+                    <> " GROUP BY s.run_id ORDER BY max(e.position) DESC LIMIT 1"
+                )
+            )
             worktree
+
+{- | The event types that place a run at a worktree: its start, then each
+move. A run's latest is the one that placed it where it is now.
+-}
+placingTypes :: [Text]
+placingTypes = ["started", "worktree_moved"]
 
 {- | The worktree the projection places the run at; none for a run the
 store lacks or the projection holds no row of.

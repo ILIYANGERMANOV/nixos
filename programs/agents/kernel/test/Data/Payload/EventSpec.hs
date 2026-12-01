@@ -187,6 +187,8 @@ import State.Run.IJson (repeatedKeys)
 import State.Run.Id (EventRef (..))
 import State.Run.RunGen (pickOf, plainTask, securityScope)
 import State.Run.Stopgap (StopgapAt (..))
+import State.Run.Trigger (StartSource (Startup), Trigger (..))
+import State.Run.Trigger qualified as Trigger
 import State.Step.Artifact (areaName, judgementName, planName, shellPath)
 import State.Step.Artifact qualified as Artifact (Task (..))
 import State.Step.Build (Outcome (..))
@@ -506,11 +508,26 @@ spec = describe "Data.Payload.Event" $ do
         decodeLine
             ( encodeLine
                 reviewRows
-                    { event = SessionStarted (Session (Harness "opencode") Nothing "resume" Nothing)
+                    { event =
+                        SessionStarted
+                            (Session (Harness "opencode") Nothing (ByHarness Trigger.Resumed) Nothing)
                     }
                 `replacing` ("\"harness\":\"opencode\"", "\"harness\":\"\"")
             )
             `shouldSatisfy` malformed
+
+    it "refuses a handover whose summary or a next step is blank" $
+        let handedOver =
+                encodeLine
+                    reviewRows
+                        { event =
+                            HandedOver
+                                (Handover Context (verbatim "built") (verbatim "ship" :| []))
+                        }
+         in map
+                (decodeLine . replacing handedOver)
+                [("\"summary\":\"built\"", "\"summary\":\" \""), ("[\"ship\"]", "[\" \"]")]
+                `shouldSatisfy` all malformed
 
     it "refuses picks naming a row twice" $
         decodeLine
@@ -917,10 +934,12 @@ eventGoldens =
         ( Session
             (Harness "claude-code")
             (Just (absolutePath "/home/u/t.jsonl"))
-            "startup"
+            (ByHarness Startup)
             (Just "opus")
         )
-        :| [SessionStarted (Session (Harness "opencode") Nothing "resume" Nothing)]
+        :| [ SessionStarted
+                (Session (Harness "opencode") Nothing (ByHarness Trigger.Resumed) Nothing)
+           ]
     , SpanStarted
         ( SpanStart
             implementer

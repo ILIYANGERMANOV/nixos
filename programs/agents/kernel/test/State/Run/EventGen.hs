@@ -132,6 +132,7 @@ import State.Run.Gap (
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (EventRef (..), breaksLine, parseEventId)
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
+import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
     nonBlankText,
@@ -217,7 +218,7 @@ genEvent =
             <$> ( Session
                     <$> Gen.mapMaybe parseHarness genText
                     <*> Gen.maybe genAbsPath
-                    <*> genText
+                    <*> Gen.choice [pure ByInit, ByHarness <$> Gen.enumBounded]
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
