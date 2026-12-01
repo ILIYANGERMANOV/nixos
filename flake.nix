@@ -180,6 +180,25 @@
             touch "$out"
           '';
 
+          # That the harness vision loads wherever the logic ladder does: its
+          # rule is a symlink to VISION.md, VISION.md's `paths:` hold every
+          # path of the ladder's rule, and it fits the 40,000-character rule
+          # cap (bytes, a stricter bound). Whether a rule loads at all no build
+          # can prove: that took a recorded probe (#609).
+          agents-vision = pkgs.runCommand "agents-vision" { nativeBuildInputs = [ pkgs.yq-go ]; } ''
+            rules=${self}/.claude/rules vision=../../programs/agents/VISION.md
+            [ "$(readlink "$rules/agents-vision.md")" = "$vision" ] || { echo "ERROR: .claude/rules/agents-vision.md is not a symlink to $vision" >&2; exit 1; }
+            vision=$rules/$vision
+            # Plain assignments, not `<(...)`: there a failing yq is swallowed.
+            ladder=$(yq --front-matter=extract '.paths[]' "$rules/agents-logic-ladder.md" | sort)
+            ours=$(yq --front-matter=extract '.paths[]' "$vision" | sort)
+            [ -n "$ladder" ] || { echo "ERROR: the logic ladder's rule has no paths:" >&2; exit 1; }
+            missing=$(comm -23 <(echo "$ladder") <(echo "$ours"))
+            [ -z "$missing" ] || { echo "ERROR: VISION.md's paths: lack the logic ladder's: $missing" >&2; exit 1; }
+            [ "$(wc -c < "$vision")" -lt 40000 ] || { echo "ERROR: VISION.md is over the 40,000-character rule cap" >&2; exit 1; }
+            touch "$out"
+          '';
+
           # Static analysis of .github/: pinned actions, token permissions,
           # credential persistence. Offline, against `.github/zizmor.yml`.
           zizmor = import ./programs/zizmor/check.nix {
