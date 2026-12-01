@@ -393,9 +393,30 @@ def test_a_recorded_typed_skill_is_its_command_name(payload: JsonObject) -> None
         Path(cast("str", payload["cwd"])),
         None,
         SkillName(cast("str", payload["command_name"])),
+        cast("str", payload["command_args"]),
         harness=HARNESS,
         transcript=parse_transcript(payload["transcript_path"]),
     )
+
+
+def test_a_typed_command_passes_its_words_verbatim() -> None:
+    typed = TYPED_SKILL | {"command_args": "fix  the build\nnow"}
+
+    match parse_claude(typed, TOOLS, NO_TRANSCRIPT):
+        case PromptExpansion(args=args):
+            assert args == "fix  the build\nnow"
+        case other:
+            pytest.fail(f"not a prompt expansion: {other}")
+
+
+def test_an_mcp_prompt_passes_no_words() -> None:
+    prompt = TYPED_SKILL | {"expansion_type": "mcp_prompt", "command_args": "x"}
+
+    match parse_claude(prompt, TOOLS, NO_TRANSCRIPT):
+        case PromptExpansion(args=args):
+            assert args is None
+        case other:
+            pytest.fail(f"not a prompt expansion: {other}")
 
 
 @pytest.mark.parametrize("payload", RECORDED_STOPS)

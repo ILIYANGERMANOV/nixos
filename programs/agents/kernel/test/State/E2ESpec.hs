@@ -507,7 +507,7 @@ spec = describe "the state binary" $ do
         it
             "keeps a file's snapshot past its deletion: handover re-registers the edited one, skips the deleted one"
             $ \repo -> do
-                run <- Text.unpack <$> startedRun bin repo
+                run <- Text.unpack <$> goalRun bin repo
                 writeFile (repo.work </> "notes.md") "v1\n"
                 writeFile (repo.work </> "b.md") "b\n"
                 _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
@@ -521,8 +521,8 @@ spec = describe "the state binary" $ do
                             repo
                             ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                 removeFile (repo.work </> "notes.md")
-                newer <- succeeded =<< state bin repo ["artifact", "show", run <> ":4"]
-                original <- succeeded =<< state bin repo ["artifact", "show", run <> ":3"]
+                newer <- succeeded =<< state bin repo ["artifact", "show", run <> ":5"]
+                original <- succeeded =<< state bin repo ["artifact", "show", run <> ":4"]
                 ( any ("skipped " `Text.isPrefixOf`) handedOver
                     , any
                         (Text.isSuffixOf "b.md: gone or unreadable, its last snapshot kept")
@@ -535,7 +535,7 @@ spec = describe "the state binary" $ do
         it
             "resumes from a file's snapshot past its deletion: register, delete, hand over, resume, show"
             $ \repo -> do
-                run <- startedRun bin repo
+                run <- goalRun bin repo
                 let notes = repo.work </> "notes.md"
                 writeFile notes "v1\n"
                 _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
@@ -548,7 +548,7 @@ spec = describe "the state binary" $ do
                             ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                 resumed <- succeeded =<< state bin repo ["resume"]
                 shown <-
-                    succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":2"]
+                    succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":3"]
                 ( filter (Text.isPrefixOf "notes " . Text.strip) resumed
                     , filter (Text.isInfixOf "load: state artifact show") resumed
                     , filter (Text.isPrefixOf "  1. ") resumed
@@ -557,13 +557,13 @@ spec = describe "the state binary" $ do
                     `shouldBe` (
                                    [ "    notes "
                                         <> run
-                                        <> ":2 "
+                                        <> ":3 "
                                         <> Text.pack notes
                                         <> " sha256:"
                                         <> sha256Text (sha256Of "v1\n")
                                         <> " 3 bytes stored"
                                    ]
-                               , ["      load: state artifact show " <> run <> ":2"]
+                               , ["      load: state artifact show " <> run <> ":3"]
                                , ["  1. go on"]
                                , ["v1"]
                                )
@@ -581,7 +581,7 @@ spec = describe "the state binary" $ do
             "takes a run over in a new worktree once its own is deleted: binds, writes, names the new worktree, restores its notes"
             $ \repo -> do
                 old <- worktree repo "old"
-                run <- startedRun bin old
+                run <- goalRun bin old
                 let plan = repo.notes </> "plan.md"
                 writeFile plan "the plan\n"
                 _ <- succeeded =<< state bin old ["artifact", plan, "--kind", "notes"]
@@ -2918,7 +2918,14 @@ spec = describe "the state binary" $ do
                     "log the session of a run its state init made mid-session once, and its transcript at a handover"
                     $ \repo -> do
                         Text.writeFile (transcriptOf repo) "{}\n"
-                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        run <-
+                            initBound
+                                bin
+                                hookBin
+                                repo
+                                Null
+                                repo
+                                ["--notes", repo.notes, "--goal", "ship it"]
                         resumed <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
                         _ <-
                             succeeded
@@ -2953,7 +2960,14 @@ spec = describe "the state binary" $ do
                                 repo.notes
                                 repo.prJson
                                 (("STATE_SESSION", "s1") : filter ((/= "STATE_SESSION") . fst) repo.env)
-                    run <- initBound bin hookBin session Null session ["--notes", repo.notes]
+                    run <-
+                        initBound
+                            bin
+                            hookBin
+                            session
+                            Null
+                            session
+                            ["--notes", repo.notes, "--goal", "ship it"]
                     _ <- succeeded =<< state bin session ["record", "fuel.set", "balanced"]
                     _ <-
                         succeeded
@@ -3228,6 +3242,38 @@ spec = describe "the state binary" $ do
                         replyField "decision" said `shouldBe` Just "deny"
                         replyField "reason" said
                             `shouldSatisfy` maybe False ("fix: state init --notes \"$PWD\" --flow 10x" `Text.isInfixOf`)
+
+                it "log the goal typed with /engineer as its run's goal, which the packet shows" $ \repo -> do
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "begin" (typedWith repo "engineer" (String "fix  the build"))
+                    _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+
+                    resumed <- succeeded =<< state bin repo ["resume"]
+
+                    filter (Text.isPrefixOf "goal: ") resumed `shouldBe` ["goal: fix  the build"]
+
+                it "refuse a handover with no goal, then take it once the goal is logged" $ \repo -> do
+                    run <- startedRun bin repo
+                    let handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    before' <- logLines bin repo
+
+                    refused <- state bin repo handover
+                    after <- logLines bin repo
+                    _ <-
+                        succeeded =<< state bin repo ["record", "instructed", "goal", "fix the build"]
+                    taken <- succeeded =<< state bin repo handover
+
+                    ( refused.code
+                        , filter (Text.isPrefixOf "fix: ") refused.err
+                        , after
+                        , drop 1 taken
+                        )
+                        `shouldBe` ( 2
+                                   , ["fix: state record instructed goal '<the user's request, word for word>'"]
+                                   , before'
+                                   , ["resume with: state init --resume " <> run]
+                                   )
 
                 it "let a typed /engineer edit and commit once its state init bound it" $ \repo -> do
                     _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
@@ -3662,7 +3708,15 @@ ranIn repo agent command =
 
 -- | The lead typing @/<skill>@.
 typed :: Repo -> Text -> String
-typed repo skill = hookEvent repo Null ["event" .= String "promptExpansion", "skill" .= skill]
+typed repo skill = typedWith repo skill Null
+
+-- | The lead typing @/<skill> <args>@, the args as the harness gives them.
+typedWith :: Repo -> Text -> Value -> String
+typedWith repo skill args =
+    hookEvent
+        repo
+        Null
+        ["event" .= String "promptExpansion", "skill" .= skill, "args" .= args]
 
 -- | This agent (the lead: @Null@) about to edit a file.
 edited :: Repo -> Value -> String
@@ -3731,6 +3785,10 @@ succeeded ran
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: FilePath -> Repo -> IO Text
 startedRun bin repo = startedIn bin repo ["--notes", repo.notes]
+
+-- | 'startedRun' with the user's goal, as a handover needs one.
+goalRun :: FilePath -> Repo -> IO Text
+goalRun bin repo = startedIn bin repo ["--notes", repo.notes, "--goal", "ship the fix"]
 
 -- | @init@ with these arguments; the run's id.
 startedIn :: FilePath -> Repo -> [String] -> IO Text

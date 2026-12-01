@@ -10,6 +10,9 @@ them: a section a later slice adds is one more entry in 'sections'.
 module State.Cli.Resume (
     Input (..),
     packet,
+    Missing (..),
+    missingOf,
+    missingFix,
 ) where
 
 import Data.Aeson (Value (String))
@@ -37,9 +40,10 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
+import State.Artifact qualified as Artifact
 import State.Category.Fuel (fuelName)
-import State.Category.Step (stateNameText)
-import State.Cli.Command (resumeInit)
+import State.Category.Step (SomeOutcome (..), stateNameText)
+import State.Cli.Command (pathWord, resumeInit)
 import State.Cli.View (
     answerLine,
     epicRow,
@@ -121,6 +125,8 @@ import State.Run.Id (TaskRef (..), numberedText)
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
 import State.Show (jsonText, timeText, tshow)
 import State.Step.Artifact (baseText, epicNameText, nonBlankText)
+import State.Step.Catalog (AnyOutcome (..), Layer (..))
+import State.Step.Plan (Outcome (..))
 
 {- | A run's log as the packet reads it. The shell cuts the log at
 @--until@ before it replays it, so this one log feeds every section.
@@ -133,6 +139,73 @@ data Input = Input
     , notesDirs :: Map RunId FilePath
     -- ^ Each child run's notes dir, from its own first line.
     }
+
+{- | What a handover's packet lacks for a fresh agent to go on, each filled
+by the command 'missingFix' names.
+-}
+data Missing
+    = {- | The run's goal: it logged no instructed goal, and the user started
+      it, so no spawner's brief stands for one.
+      -}
+      NoGoal
+    | -- | The plan the run's @plan.done@ named at this path, which it registered as no file.
+      NoPlan FilePath
+    deriving stock (Eq, Show)
+
+{- | What the run's packet lacks, goal first. A plan is due once the run took
+its plan step's outcome ('PlanDone'), which names the plan's path: a run
+before it has none yet, and one whose plan came another way (a chief's
+plan URL) has no plan file to register.
+-}
+missingOf :: (Foldable t) => RunState -> t Envelope -> [Missing]
+missingOf state logged =
+    [NoGoal | Nothing <- [goalOf state], ByUser _ <- [state.start.principal]]
+        <> [NoPlan path | not planFiled, Just path <- [planned]]
+  where
+    lines' = fst (unvoided (toList logged))
+    planned =
+        listToMaybe
+            ( reverse
+                [path | line <- lines', Took _ o <- [line.event], Just path <- [planPath o]]
+            )
+    planFiled =
+        not
+            ( null
+                [ ()
+                | (_, File file) <- artifactsOf lines'
+                , Artifact.Plan <- [file.kind]
+                ]
+            )
+
+-- | The plan's path a step outcome names: only the plan step's does.
+planPath :: AnyOutcome -> Maybe FilePath
+planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
+    PlanLayer -> case o of
+        PlanDone path -> Just path
+        SimplifyPlanDone -> Nothing
+        StandardsPlanDone -> Nothing
+        AlignPlanDone -> Nothing
+        PresentDone -> Nothing
+        ConfirmConfirmed -> Nothing
+        ConfirmAdjusted -> Nothing
+        ConfirmQuestions -> Nothing
+        AdjustDone _ -> Nothing
+    GatherLayer -> Nothing
+    BuildLayer -> Nothing
+    ReviewLayer -> Nothing
+    ShipLayer -> Nothing
+    TicketLayer -> Nothing
+    RequestLayer -> Nothing
+    FanLayer -> Nothing
+    PickLayer -> Nothing
+    FuelLayer -> Nothing
+
+-- | The command that fills what the packet lacks.
+missingFix :: Missing -> Text
+missingFix = \case
+    NoGoal -> "state record instructed goal '<the user's request, word for word>'"
+    NoPlan path ->
+        "state artifact " <> pathWord path <> " --kind " <> fileKindText Artifact.Plan
 
 -- | The packet's lines, as @state resume@ prints them.
 packet :: Input -> Text

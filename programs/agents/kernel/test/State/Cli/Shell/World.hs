@@ -62,6 +62,8 @@ module State.Cli.Shell.World (
     spawnResultOf,
     spawnResultBy,
     initRan,
+    leadInitRan,
+    typedSkill,
     agentStop,
     leadStop,
     stopCall,
@@ -666,9 +668,16 @@ spawnResultFrom spawner role agent =
 
 -- | A subagent of this role and id ran @state init@, which printed this.
 initRan :: Text -> Text -> Text -> LBS.ByteString
-initRan role agent stdout =
+initRan role agent = initRanBy (object ["id" .= agent, "role" .= role])
+
+-- | The lead ran @state init@, which printed this.
+leadInitRan :: Text -> LBS.ByteString
+leadInitRan = initRanBy Null
+
+initRanBy :: Value -> Text -> LBS.ByteString
+initRanBy agent stdout =
     hookEvent
-        (object ["id" .= agent, "role" .= role])
+        agent
         [ "event" .= String "afterTool"
         , "tool" .= String "shell"
         , "call" .= Null
@@ -676,6 +685,13 @@ initRan role agent stdout =
         , "output" .= object ["stdout" .= stdout, "stderr" .= String ""]
         , "context" .= Null
         ]
+
+-- | The lead typing @/<skill>@, with these words after it when the harness gives them.
+typedSkill :: Text -> Maybe Text -> LBS.ByteString
+typedSkill skill args =
+    hookEvent
+        Null
+        ["event" .= String "promptExpansion", "skill" .= skill, "args" .= args]
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString

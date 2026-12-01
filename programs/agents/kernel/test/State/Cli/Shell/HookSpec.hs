@@ -7,6 +7,7 @@ module State.Cli.Shell.HookSpec (spec) where
 import Data.Aeson (Value (..), decodeStrictText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (for_)
+import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -21,10 +22,13 @@ import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
     Branch (..),
     Envelope (..),
-    Event (SessionStarted),
+    Event (Instructed, SessionStarted),
     Harness (..),
+    Instruction (..),
+    InstructionKind (GoalInstruction),
     Session (..),
     tookIn,
+    verbatimText,
  )
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
@@ -444,6 +448,49 @@ spec = describe "state-hook over the doubles" $ do
                             )
                     (length once, length twice) `shouldBe` (length before' + 2, length once)
                     contextOf again `shouldSatisfy` maybe False (not . Text.isInfixOf "recorded")
+
+            it
+                "logs the goal typed with a lead skill as the run's instructed goal at its init's bind, once, then removes it"
+                $ \world -> do
+                    _ <-
+                        succeeded
+                            =<< hook world "begin" (typedSkill "engineer" (Just "fix  the build\nnow"))
+                    stashed <- fileBytes world goalStash
+                    started <- state world ["init", "--notes", "/notes"]
+
+                    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+                    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+
+                    goals <- goalsLogged world
+                    left <- fileBytes world goalStash
+                    (stashed, goals, left)
+                        `shouldBe` (Just "fix  the build\nnow", ["fix  the build\nnow"], Nothing)
+
+            it "keeps the goal init was given, and removes the typed one" $ \world -> do
+                _ <-
+                    succeeded =<< hook world "begin" (typedSkill "engineer" (Just "typed goal"))
+                started <- state world ["init", "--notes", "/notes", "--goal", "init's goal"]
+
+                _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+
+                goals <- goalsLogged world
+                left <- fileBytes world goalStash
+                (goals, left) `shouldBe` (["init's goal"], Nothing)
+
+            it "stashes no goal for a take-over, and drops one typed before it" $ \world -> do
+                run <- startedRun world
+                _ <-
+                    succeeded =<< hook world "begin" (typedSkill "engineer" (Just "an older goal"))
+
+                _ <-
+                    succeeded
+                        =<< hook world "begin" (typedSkill "engineer" (Just ("resume " <> run)))
+                resumed <- state world ["init", "--resume", run]
+                _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines resumed.out))
+
+                goals <- goalsLogged world
+                left <- fileBytes world goalStash
+                (goals, left) `shouldBe` ([], Nothing)
 
             it "records a worker's hand-back made after its spawner's hook bound it" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
@@ -899,6 +946,19 @@ inDir world dir = modifyIORef' world (\w -> w {disk = w.disk {cwd = dir}})
 -- | Session @s1@'s bindings, under the world's @HOME@.
 bindings :: FilePath
 bindings = "/home/.local/state/state/bindings/s1"
+
+-- | Where the lead's typed goal waits for its run.
+goalStash :: FilePath
+goalStash = bindings <> "/goal-main"
+
+-- | The instructed goals the world's run logged, oldest first.
+goalsLogged :: IORef World -> IO [Text]
+goalsLogged world =
+    logged world <&> \envelopes ->
+        [ verbatimText text
+        | envelope <- envelopes
+        , Instructed (Instruction GoalInstruction text) _ <- [envelope.event]
+        ]
 
 -- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
 researching :: [Act]

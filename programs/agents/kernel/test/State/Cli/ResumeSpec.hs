@@ -320,7 +320,8 @@ loggedRun :: [Op] -> IO (IORef World, [EventRow])
 loggedRun ops = do
     world <- newWorld
     inSession world "s1"
-    _ <- startedRun world
+    -- A handover needs the run's goal.
+    _ <- startedIn world ["--goal", "ship the fix"]
     -- Each question is asked once: its text is its place among the writes.
     for_ (zip [1 :: Int ..] ops) $ \(i, op) ->
         void . succeeded =<< case op of

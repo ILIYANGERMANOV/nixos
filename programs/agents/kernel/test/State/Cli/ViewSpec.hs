@@ -134,9 +134,9 @@ spec = describe "the texts that need no run" $ do
         it
             "tells a lead skill it begins with state init, then state next, typed or called alike"
             $ do
-                beginText steps Nothing (TypedSkill EngineerSkill)
+                beginText steps Nothing (TypedSkill EngineerSkill Nothing)
                     `shouldBe` beginText steps Nothing (CalledSkill TenXSkill)
-                beginText steps Nothing (TypedSkill EngineerSkill) `shouldSatisfy` \text -> all (`Text.isInfixOf` text) ["`state init ...`", "`state next`"]
+                beginText steps Nothing (TypedSkill EngineerSkill Nothing) `shouldSatisfy` \text -> all (`Text.isInfixOf` text) ["`state init ...`", "`state next`"]
   where
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)

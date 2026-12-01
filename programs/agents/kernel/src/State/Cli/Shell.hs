@@ -130,6 +130,7 @@ import State.Cli.Command (
  )
 import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
+import State.Cli.Resume (Missing (..), missingFix, missingOf)
 import State.Cli.Resume qualified as Resume
 import State.Cli.Route (
     Lead (..),
@@ -180,6 +181,7 @@ import State.Protocol.Binding (
     SpanLink (..),
     bindingFile,
     bindingIn,
+    goalFile,
     leadFile,
     ledFile,
     renderRunLine,
@@ -303,16 +305,19 @@ import State.Run.Event (
     Task (..),
     TaskId,
     TaskNo,
+    Verbatim,
     Waiting (Ci),
     artifactsOf,
     parseRunId,
     parseSessionId,
+    parseVerbatim,
     placeOf,
     roleText,
     runIdText,
     spansOf,
     stepTook,
     taskNoText,
+    verbatimText,
  )
 import State.Run.Event qualified as Event
 import State.Run.Fan qualified as Fan
@@ -322,6 +327,7 @@ import State.Run.Fold (
     RunState (..),
     Waits (..),
     askedAt,
+    goalOf,
     replay,
  )
 import State.Run.Fold qualified as Fold
@@ -502,7 +508,8 @@ jobReply ::
 jobReply steps name input call job = case job of
     Begins begin -> do
         (marked, run) <- case begin of
-            Hook.TypedSkill skill -> (,Nothing) <$> markLead call skill
+            Hook.TypedSkill skill typed ->
+                (,Nothing) <$> ((<>) <$> markLead call skill <*> stashGoal call typed)
             Hook.CalledSkill skill -> (,Nothing) <$> markLead call skill
             Hook.SpawnedLead -> pure ("", Nothing)
             Hook.SpawnedWorker _ -> ("",) <$> workedRun
@@ -560,6 +567,21 @@ markLead call skill =
                 BeginHook
                 Nothing
                 ("" <$ writeWhole (leadFile slot) (leadSkillName skill <> "\n"))
+        Nothing -> pure ""
+
+{- | Keeps the goal typed with a lead skill in the caller's slot, for the
+bind of its @state init@ to log ('sessionBound'). A take-over, or no words,
+removes an older one, so a stale goal never reaches a run. A disk error is
+told.
+-}
+stashGoal :: (Shell es) => Call -> Maybe Hook.Typed -> Eff es Text
+stashGoal call typed =
+    slotFor call.session (keyOf call.agent) >>= \case
+        Just slot ->
+            telling BeginHook Nothing . ("" <$) $ case typed of
+                Just (Hook.Goal goal) -> writeWhole (goalFile slot) (verbatimText goal)
+                Just (Hook.Resume _) -> FileSystem.removeFile (goalFile slot)
+                Nothing -> FileSystem.removeFile (goalFile slot)
         Nothing -> pure ""
 
 -- | What an act says; a disk or git error is its text too, naming the run when one is known.
@@ -717,7 +739,14 @@ bindAnswer ::
 bindAnswer steps name call bind slot bound = case bind of
     BindSelf line -> telling name (Just line.run) $ do
         traverse_ (bindSelf line) slot
-        sessionBound steps call line.run
+        typed <-
+            maybe
+                (pure Nothing)
+                (fmap (>>= parseVerbatim) . FileSystem.readText . goalFile)
+                slot
+        sessionBound steps call typed line.run >>= \case
+            Right () -> "" <$ traverse_ (FileSystem.removeFile . goalFile) slot
+            Left failure -> pure (failureText "bind" failure)
     BindSpawned child toolCall worker -> do
         spawner <- boundOrHere call bound
         -- A removed worktree's run is done: it takes no worker.
@@ -763,22 +792,31 @@ linkSpan run at toolCall =
 logged once, by the session's own facts ('initSession'). A new session lost
 every agent the run had at work, as a fresh start does ('restartOf'): a resume
 from a session whose start hook read another worktree's run still sends them
-again. Its failure is told.
+again. The goal the caller typed with its lead skill ('stashGoal') is the
+run's instructed goal, as @init --goal@ logs it, unless the run has one: a
+goal given to init, or a resumed run's own, wins.
 -}
-sessionBound :: (Shell es) => Steps -> Call -> RunId -> Eff es Text
-sessionBound steps call run = either (failureText "bind") (const "") <$> onLog start run
+sessionBound ::
+    (Shell es) =>
+    Steps -> Call -> Maybe Verbatim -> RunId -> Eff es (Either Failure ())
+sessionBound steps call typed run = Monad.void <$> onLog start run
   where
     start stamp loaded =
-        record
-            (Stamp stamp.ts stamp.head call.session)
-            loaded
-            [Cli, Cli]
-            (Right (Plan (started loaded) (\_ _ -> mempty)))
+        let events = started loaded <> goal loaded
+         in record
+                (Stamp stamp.ts stamp.head call.session)
+                loaded
+                (Cli <$ events)
+                (Right (Plan events (\_ _ -> mempty)))
     started loaded = case initSession call loaded.logged of
         Just session ->
             SessionStarted session
                 : maybeToList (restartOf steps Startup loaded.state)
         Nothing -> []
+    goal loaded = case (typed, goalOf loaded.state) of
+        (Just text, Nothing) -> [Instructed (Instruction GoalInstruction text) Nothing]
+        (Just _, Just _) -> []
+        (Nothing, _) -> []
 
 -- | The agent bound to the run its own init printed, and marked its lead ('ledFile').
 bindSelf :: (WrFileSystem :> es) => RunLine -> Slot -> Eff es ()
@@ -1769,7 +1807,8 @@ resnapshotting stamp again run events
 {- | @state handover@: the worktree's run handed over to a fresh agent. Each
 registered file whose bytes changed is registered again first, in the same
 append; one gone or unreadable is skipped and named, and never refuses the
-handover (R7).
+handover (R7). A packet that lacks what a fresh agent needs ('missingOf') is
+refused first, one fix line per item.
 -}
 handOver :: (Shell es) => Handover -> Eff es (Either Failure Text)
 handOver handover = do
@@ -1782,16 +1821,37 @@ handOver handover = do
                             <> foldMap
                                 (\w -> "handover " <> numberedText run.state.run w.envelope.seq <> "\n")
                                 [w | w <- written, HandedOver _ <- [w.envelope.event]]
-                            <> "resume with: state resume "
-                            <> runIdText run.state.run
+                            <> "resume with: "
+                            <> resumeInit run.state.run
                             <> "\n"
-                 in ending
-                        again
-                        []
-                        stamp
-                        run
-                        (Right (Plan [HandedOver handover] (\_ written -> printed (said written))))
+                 in case missingOf run.state run.logged of
+                        [] ->
+                            ending
+                                again
+                                []
+                                stamp
+                                run
+                                (Right (Plan [HandedOver handover] (\_ written -> printed (said written))))
+                        -- No Refused event: the check guards no edge of the run's flow,
+                        -- so the log has nothing to warn of; the agent fills and reruns.
+                        missing : more -> (eventsOnly [], Left (incomplete (missing :| more)))
             )
+
+-- | A handover refused for what its packet lacks: exit 2, a fix line per item.
+incomplete :: NonEmpty Missing -> Failure
+incomplete missing =
+    Failure
+        { exit = BadInput
+        , what =
+            "the packet lacks "
+                <> Text.intercalate " and " (toList (missingName <$> missing))
+        , why = "a fresh agent resumes from the packet alone"
+        , fix = Text.intercalate "\nfix: " (toList (missingFix <$> missing))
+        }
+  where
+    missingName = \case
+        NoGoal -> "the run's goal"
+        NoPlan _ -> "the plan file"
 
 {- | @state artifact show <run:seq>@: the stored bytes of a file artifact,
 once the store checked they hash to its key, or a URL artifact's URL. A file

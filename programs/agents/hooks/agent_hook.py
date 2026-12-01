@@ -209,12 +209,15 @@ class AgentStart:
 
 @dataclass(frozen=True, slots=True)
 class PromptExpansion:
-    """A skill the person typed as `/<skill>` expands into the prompt."""
+    """A skill the person typed as `/<skill>` expands into the prompt. `args`
+    are the words typed after it, verbatim; None when the harness gives none,
+    or they are not the person's own (an MCP prompt's)."""
 
     session: SessionId
     cwd: Path
     agent: Agent | None
     skill: SkillName
+    args: str | None
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
 
@@ -558,12 +561,14 @@ def parse_event(text: str) -> Event:
             "harness": str(harness),
             "transcript_path": transcript,
             "skill": str(skill),
+            "args": str() | None as args,
         }:
             return PromptExpansion(
                 SessionId(session),
                 Path(cwd),
                 parse_agent(agent),
                 SkillName(skill),
+                args,
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
             )
@@ -687,8 +692,8 @@ def emit_event(event: Event) -> str:
     match event:
         case AgentStart():
             return json.dumps(common)
-        case PromptExpansion(skill=skill):
-            return json.dumps(common | {"skill": skill})
+        case PromptExpansion(skill=skill, args=args):
+            return json.dumps(common | {"skill": skill, "args": args})
         case AgentStop(running=running, usage=usage):
             return json.dumps(
                 common | {"running": list(running), "usage": emit_usage(usage)}

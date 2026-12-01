@@ -177,6 +177,7 @@ import State.Run.Event (
     roleText,
     runIdText,
     taskNoText,
+    verbatimText,
  )
 import State.Run.Fan qualified as Fan
 import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
@@ -682,8 +683,12 @@ commandInfo steps scope =
                 (Optparse.hsubparser (epicOpen <> epicReady <> epicMerged))
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
-                    (\r -> HandOver (Handover r summary (first' :| rest)))
-                        <$> named "handover reason" (parseByName handoverReasonText) reason
+                    HandOver
+                        <$> ( Handover
+                                <$> named "handover reason" (parseByName handoverReasonText) reason
+                                <*> said "--summary" summary
+                                <*> traverse (said "--next") (first' :| rest)
+                            )
                 )
                     <$> textOption "reason" (choices handoverReasonText) "why the agent hands over"
                     <*> textOption "summary" "<s>" "where the work stands"
@@ -847,6 +852,13 @@ commandInfo steps scope =
             "a repo is <owner>/<name>, as gh names it"
             (parseRepo raw)
     epicPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
+    -- A fresh agent reads the handover's words alone: none may be blank.
+    said flag =
+        fmap verbatimText
+            . parsedOr
+                flag
+                "a fresh agent resumes from it: one character at least that is no space"
+            . parseVerbatim
     nextStep hiding =
         Optparse.strOption
             ( Optparse.long "next"

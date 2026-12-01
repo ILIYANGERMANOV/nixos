@@ -10,6 +10,7 @@ is at, so each hook first reads the agent's binding to its run:
 <root>/<session>/span-<agent id>            the span of the agent: its run, and its span_started seq
 <root>/<session>/lead-<main|agent id>       the lead skill an agent began (@engineer@)
 <root>/<session>/led-<main|agent id>        the run an agent's own @state init@ bound it to
+<root>/<session>/goal-<main|agent id>       the goal typed with a lead skill, until its run logs it
 @
 
 The root is @$XDG_STATE_HOME/state/bindings@. A binding's text is the @run@
@@ -44,6 +45,7 @@ module State.Protocol.Binding (
     spanFile,
     leadFile,
     ledFile,
+    goalFile,
     sessionDir,
     slottedAgents,
     Lookup (..),
@@ -198,14 +200,29 @@ a child run from a worker in it. Never removed.
 ledFile :: Slot -> FilePath
 ledFile slot = slot.dir </> (ledPrefix <> slot.name)
 
+{- | The goal typed with a lead skill (@/engineer fix the build@), word for
+word, until the bind of the agent's @state init@ logs it to the run and
+removes it.
+-}
+goalFile :: Slot -> FilePath
+goalFile slot = slot.dir </> (goalPrefix <> slot.name)
+
 -- | The session's own agent's slot, and the prefixes of the files beside a slot.
-mainName, stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix :: FilePath
+mainName
+    , stashPrefix
+    , stopPrefix
+    , spanPrefix
+    , leadPrefix
+    , ledPrefix
+    , goalPrefix ::
+        FilePath
 mainName = "main"
 stashPrefix = "handback-"
 stopPrefix = "stop-"
 spanPrefix = "span-"
 leadPrefix = "lead-"
 ledPrefix = "led-"
+goalPrefix = "goal-"
 
 -- | The directory of a slot's session, whose names 'slottedAgents' reads.
 sessionDir :: Slot -> FilePath
@@ -220,7 +237,7 @@ slottedAgents names =
     , not
         ( any
             (`isPrefixOf` name)
-            [stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix]
+            [stashPrefix, stopPrefix, spanPrefix, leadPrefix, ledPrefix, goalPrefix]
         )
     ]
 

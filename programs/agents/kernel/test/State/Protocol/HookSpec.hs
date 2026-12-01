@@ -13,6 +13,7 @@ import Data.Aeson (
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LBS
+import Data.Char (isSpace)
 import Data.Either (isLeft)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -20,6 +21,9 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Hedgehog (forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
 import State.Category.Graph (Node (..), Place (..))
 import State.Category.Step (stepName)
@@ -47,8 +51,11 @@ import State.Run.Event (
     StopReason (..),
     Url (..),
     Usage (..),
+    parseVerbatim,
+    runIdText,
     stepTook,
     unreported,
+    verbatimText,
  )
 import State.Run.EventGen (line, logOf, run, runId, started)
 import State.Run.Id (SpanId (..))
@@ -66,6 +73,7 @@ import Test.Hspec (
     shouldNotBe,
     shouldSatisfy,
  )
+import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "the hooks" $ do
@@ -145,10 +153,17 @@ spec = describe "the hooks" $ do
                         (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "engineer")))))
                     )
 
-        it "reads a typed prompt's expansion, by the skill it names" $
-            parseHookEvent (promptExpansion "10x-engineer")
-                `shouldBe` Right
-                    (PromptExpansion (called Nothing) "10x-engineer")
+        it
+            "reads a typed prompt's expansion, by the skill it names, with the words typed after it"
+            $ map
+                parseHookEvent
+                [ promptExpansion "10x-engineer" (String "fix  the build\nnow")
+                , promptExpansion "engineer" Null
+                ]
+                `shouldBe` [ Right
+                                (PromptExpansion (called Nothing) "10x-engineer" (Just "fix  the build\nnow"))
+                           , Right (PromptExpansion (called Nothing) "engineer" Nothing)
+                           ]
 
         it "reads an agent's stop, with the agents still running" $
             map parseHookEvent [agentStop fixer ["a1", "b2"], agentStop Null []]
@@ -404,22 +419,66 @@ spec = describe "the hooks" $ do
             [ wants
                 steps
                 BeginHook
-                (PromptExpansion (called Nothing) "engineer")
+                (PromptExpansion (called Nothing) "engineer" Nothing)
             , skillCall Skill "10x-engineer"
             ]
-                `shouldBe` [ Right (Just (Begins (TypedSkill EngineerSkill)))
+                `shouldBe` [ Right (Just (Begins (TypedSkill EngineerSkill Nothing)))
                            , Right (Just (Begins (CalledSkill TenXSkill)))
                            ]
+
+        it
+            "begins a typed skill with what its words ask: a goal, a take-over, or nothing"
+            $ map
+                (wants steps BeginHook . PromptExpansion (called Nothing) "engineer")
+                [Just "fix the build", Just "resume 0a1b2c3d", Just "  ", Nothing]
+                `shouldBe` map
+                    (Right . Just . Begins . TypedSkill EngineerSkill)
+                    [ Goal <$> parseVerbatim "fix the build"
+                    , Just (Resume (runId "0a1b2c3d"))
+                    , Nothing
+                    , Nothing
+                    ]
 
         it "says nothing at another skill, or another tool naming a lead skill" $
             [ wants
                 steps
                 BeginHook
-                (PromptExpansion (called Nothing) "qa")
+                (PromptExpansion (called Nothing) "qa" (Just "check the page"))
             , skillCall Skill "refactor"
             , skillCall Shell "engineer"
             ]
                 `shouldBe` replicate 3 (Right Nothing)
+
+    describe "the words typed after a lead skill" $ do
+        it "ask to take a run over only as resume and a run id, alone" $
+            map
+                typedOf
+                [ "resume 0a1b2c3d"
+                , "  resume   0a1b2c3d\n"
+                , "resume"
+                , "resume the old work"
+                , "resume 0a1b2c3d now"
+                ]
+                `shouldBe` [ Just (Resume (runId "0a1b2c3d"))
+                           , Just (Resume (runId "0a1b2c3d"))
+                           , Goal <$> parseVerbatim "resume"
+                           , Goal <$> parseVerbatim "resume the old work"
+                           , Goal <$> parseVerbatim "resume 0a1b2c3d now"
+                           ]
+
+        it "are a goal word for word, a take-over, or nothing when blank" $
+            hedgehog $ do
+                typed <-
+                    forAll
+                        ( Gen.choice
+                            [ Gen.text (Range.linear 0 40) Gen.unicode
+                            , Gen.element ["", " \n\t", "resume 0a1b2c3d", "fix  it\nnow "]
+                            ]
+                        )
+                case typedOf typed of
+                    Just (Goal goal) -> verbatimText goal === typed
+                    Just (Resume taken) -> Text.words typed === ["resume", runIdText taken]
+                    Nothing -> Text.all isSpace typed === True
 
     describe "what a tool's result binds" $ do
         let ran command stdout =
@@ -682,7 +741,7 @@ spec = describe "the hooks" $ do
             "gives a spawned agent's and a typed skill's begin context alone, a called skill's beside the call"
             $ map
                 (\begin -> decoded (replyOf (Begins begin) "state: begins"))
-                [SpawnedLead, TypedSkill EngineerSkill, CalledSkill EngineerSkill]
+                [SpawnedLead, TypedSkill EngineerSkill Nothing, CalledSkill EngineerSkill]
                 `shouldBe` [ Right (object ["context" .= ("state: begins" :: Text)])
                            , Right (object ["context" .= ("state: begins" :: Text)])
                            , Right
@@ -788,7 +847,7 @@ event = \case
     "sessionStart" -> sessionStart "startup"
     "beforeTool" -> beforeTool "shell" Null (object [])
     "agentStart" -> agentStart "implementer"
-    "promptExpansion" -> promptExpansion "engineer"
+    "promptExpansion" -> promptExpansion "engineer" Null
     "agentStop" -> agentStop fixer ["a1"]
     _ -> encodeObject (afterToolFields "shell")
 
@@ -809,12 +868,13 @@ agentStart role =
             <> KeyMap.fromList [("event", "agentStart")]
         )
 
--- | The lead's typed @/<skill>@ expanding.
-promptExpansion :: Text -> LBS.ByteString
-promptExpansion skill =
+-- | The lead's typed @/<skill>@ expanding, with these words typed after it.
+promptExpansion :: Text -> Value -> LBS.ByteString
+promptExpansion skill args =
     encodeObject
         ( common Null
-            <> KeyMap.fromList [("event", "promptExpansion"), ("skill", String skill)]
+            <> KeyMap.fromList
+                [("event", "promptExpansion"), ("skill", String skill), ("args", args)]
         )
 
 common :: Value -> Object
@@ -850,7 +910,7 @@ eventOf = \case
     BeforeTool {} -> "beforeTool"
     AfterTool {} -> "afterTool"
     AgentStart _ -> "agentStart"
-    PromptExpansion _ _ -> "promptExpansion"
+    PromptExpansion {} -> "promptExpansion"
     AgentStop {} -> "agentStop"
 
 toolOf :: HookEvent -> Maybe Tool
@@ -859,7 +919,7 @@ toolOf = \case
     AfterTool _ tool _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing
-    PromptExpansion _ _ -> Nothing
+    PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
 
 sourceOf :: HookEvent -> Maybe StartSource
@@ -868,7 +928,7 @@ sourceOf = \case
     BeforeTool {} -> Nothing
     AfterTool {} -> Nothing
     AgentStart _ -> Nothing
-    PromptExpansion _ _ -> Nothing
+    PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
 
 -- | @vocabulary.json@: each list of names.

@@ -51,6 +51,8 @@ module State.Protocol.Hook (
     Begin (..),
     End (..),
     LeadSkill (..),
+    Typed (..),
+    typedOf,
     leadSkill,
     leadSkillName,
     Gate (..),
@@ -140,8 +142,10 @@ import State.Run.Event (
     SpanId (..),
     SpanStart (..),
     Usage (..),
+    Verbatim,
     parseHarness,
     parseSessionId,
+    parseVerbatim,
     roleText,
     runIdText,
     tookEvent,
@@ -158,7 +162,7 @@ import State.Run.Fold (
     over,
     unvoided,
  )
-import State.Run.Id (digestOf)
+import State.Run.Id (digestOf, parseRunId)
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
@@ -211,8 +215,11 @@ data HookEvent
       AfterTool Call Tool (Maybe ToolCallId) Object Value
     | -- | A subagent starts, before its first turn.
       AgentStart Call
-    | -- | A typed @/name@ expanded to its skill or command, by that name.
-      PromptExpansion Call Text
+    | {- | A typed @/name@ expanded to its skill or command, by that name, and
+      the words typed after it, verbatim: none when the harness gives none, or
+      they are not the person's own.
+      -}
+      PromptExpansion Call Text (Maybe Text)
     | {- | The caller stops, and the agents still running in its session: its
       own id is among them when it is a subagent, so it is never read for it.
       The tokens its own requests used last.
@@ -238,7 +245,7 @@ callOf = \case
     BeforeTool call _ _ _ _ -> call
     AfterTool call _ _ _ _ -> call
     AgentStart call -> call
-    PromptExpansion call _ -> call
+    PromptExpansion call _ _ -> call
     AgentStop call _ _ -> call
 
 {- | The harness's id of one tool call (OpenTelemetry's
@@ -334,7 +341,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                 _ <- o .: "context" :: Parser Value
                 AfterTool call <$> tool o <*> toolCall o <*> o .: "input" <*> o .: "output"
             "agentStart" -> pure (AgentStart call)
-            "promptExpansion" -> PromptExpansion call <$> o .: "skill"
+            "promptExpansion" -> PromptExpansion call <$> o .: "skill" <*> o .: "args"
             "agentStop" ->
                 AgentStop call . map AgentId
                     <$> o .: "running"
@@ -453,8 +460,8 @@ data Begin
       SpawnedLead
     | -- | A spawned step runner.
       SpawnedWorker AgentRole
-    | -- | A lead skill typed as @/name@: context beside the prompt.
-      TypedSkill LeadSkill
+    | -- | A lead skill typed as @/name@, and what its words ask: context beside the prompt.
+      TypedSkill LeadSkill (Maybe Typed)
     | -- | A lead skill the agent called: context beside the call.
       CalledSkill LeadSkill
     deriving stock (Eq, Show)
@@ -484,7 +491,7 @@ wants steps hook event = case hook of
         BeforeTool {} -> undeclared
         AfterTool {} -> undeclared
         AgentStart _ -> undeclared
-        PromptExpansion _ _ -> undeclared
+        PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
     -- Every spawn in a run starts a span; only the lead's is a step of its flow.
     SpawnHook -> case event of
@@ -503,7 +510,7 @@ wants steps hook event = case hook of
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
         AgentStart _ -> undeclared
-        PromptExpansion _ _ -> undeclared
+        PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
     -- Every subagent's hand-back ends its span; a step runner's is also its run's ('trackedRole').
     HandbackHook -> case event of
@@ -515,14 +522,14 @@ wants steps hook event = case hook of
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
         AgentStart _ -> undeclared
-        PromptExpansion _ _ -> undeclared
+        PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
     BindHook -> case event of
         AfterTool _ tool toolCall input output -> Right (Binds <$> bindOf steps tool toolCall input output)
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
-        PromptExpansion _ _ -> undeclared
+        PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
     RouteHook -> case event of
         BeforeTool call tool _ input _ ->
@@ -541,11 +548,15 @@ wants steps hook event = case hook of
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
         AgentStart _ -> undeclared
-        PromptExpansion _ _ -> undeclared
+        PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
     BeginHook -> case event of
         AgentStart call -> Right (Begins <$> (spawnedBegin steps =<< (.role) =<< call.agent))
-        PromptExpansion _ skill -> Right (Begins . TypedSkill <$> leadSkill skill)
+        PromptExpansion _ skill args ->
+            Right
+                ( (\typedLead -> Begins (TypedSkill typedLead (typedOf =<< args)))
+                    <$> leadSkill skill
+                )
         BeforeTool _ tool _ input _ ->
             Right
                 ( Begins . CalledSkill
@@ -565,7 +576,7 @@ wants steps hook event = case hook of
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
-        PromptExpansion _ _ -> undeclared
+        PromptExpansion {} -> undeclared
   where
     lead call want = if isLead steps call.agent then Just (Asks want) else Nothing
     undeclared = Left ("state-hook " <> hookName hook <> " does not run at " <> eventName)
@@ -574,7 +585,7 @@ wants steps hook event = case hook of
         BeforeTool {} -> "beforeTool"
         AfterTool {} -> "afterTool"
         AgentStart _ -> "agentStart"
-        PromptExpansion _ _ -> "promptExpansion"
+        PromptExpansion {} -> "promptExpansion"
         AgentStop {} -> "agentStop"
 
 {- | How a spawned agent begins: a role that leads a flow runs its own
@@ -586,6 +597,19 @@ spawnedBegin steps spawned = case leads spawned of
     Nothing
         | spawned `elem` agentRoles steps -> Just (SpawnedWorker spawned)
         | otherwise -> Nothing
+
+{- | What the words typed after a lead skill ask: to take a run over
+(@/engineer resume <run>@), or a new run's goal, word for word. A take-over
+is never a goal: its run keeps the one it started with.
+-}
+data Typed = Resume RunId | Goal Verbatim
+    deriving stock (Eq, Show)
+
+-- | What these typed words ask; 'Nothing' for blank ones.
+typedOf :: Text -> Maybe Typed
+typedOf args = case Text.words args of
+    ["resume", word] | Just run <- parseRunId word -> Just (Resume run)
+    _ -> Goal <$> parseVerbatim args
 
 {- | The skills a lead's run begins under, as the skill catalog names them
 (@programs/agents/skills/custom@): the engineer's, the 10x's, the architect's
@@ -967,7 +991,7 @@ toldOf job said = case job of
     Routes _ -> Allow said
     Begins SpawnedLead -> Note said
     Begins (SpawnedWorker _) -> Note said
-    Begins (TypedSkill _) -> Note said
+    Begins (TypedSkill _ _) -> Note said
     Begins (CalledSkill _) -> Allow said
     -- Any context at an agent's stop keeps it going: a failure there is told nowhere.
     Ends (Stops {}) -> Quiet

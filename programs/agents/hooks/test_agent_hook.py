@@ -79,7 +79,9 @@ RAN = AfterTool(
     SESSION, CWD, WORKER, Tool.SHELL, {"command": "ls"}, "a\nb\n", harness=CLAUDE
 )
 STARTED = AgentStart(SESSION, CWD, WORKER, harness=CLAUDE)
-TYPED = PromptExpansion(SESSION, CWD, None, SkillName("engineer"), harness=CLAUDE)
+TYPED = PromptExpansion(
+    SESSION, CWD, None, SkillName("engineer"), "fix the build", harness=CLAUDE
+)
 STOPPED = AgentStop(
     SESSION, CWD, WORKER, (AgentId("a1"), AgentId("a2")), harness=CLAUDE
 )
@@ -164,6 +166,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         paths,
         agents,
         st.text().map(SkillName),
+        st.none() | st.text(),
         harness=harnesses,
         transcript=st.none() | transcripts,
     ),
@@ -426,7 +429,12 @@ def test_a_subagent_start_reads_as_the_wire_names_it() -> None:
 
 
 def test_a_typed_skill_reads_as_the_wire_names_it() -> None:
-    wire = COMMON | {"event": "promptExpansion", "agent": None, "skill": "engineer"}
+    wire = COMMON | {
+        "event": "promptExpansion",
+        "agent": None,
+        "skill": "engineer",
+        "args": "fix the build",
+    }
 
     assert parse_event(json.dumps(wire)) == TYPED
 

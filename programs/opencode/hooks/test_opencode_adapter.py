@@ -454,7 +454,9 @@ def test_any_other_part_of_a_later_message_tells_nothing(part: JsonObject) -> No
 
 def test_a_command_expands_a_skill() -> None:
     assert parse_opencode(envelope("command", command="engineer"), TOOLS) == (
-        PromptExpansion(SESSION, CWD, None, SkillName("engineer"), harness=HARNESS),
+        PromptExpansion(
+            SESSION, CWD, None, SkillName("engineer"), None, harness=HARNESS
+        ),
     )
 
 
