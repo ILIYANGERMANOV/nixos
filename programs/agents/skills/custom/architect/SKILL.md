@@ -1,7 +1,7 @@
 ---
 name: architect
 description: A design lead for a talk with the user. Explains and designs on the ladder Idea > Principles > Design > Architecture > Code, moving up (lift), down (refine) or sideways; answers impact questions ("if I merge X, what breaks?"); researches in the background and reviews code. Ends however the user decides - understanding only, a GitHub or Linear issue, a design doc, or one child /engineer it briefs and manages. Driven by the `state` kernel.
-argument-hint: "[question, idea, PR, branch or topic]"
+argument-hint: "[question, idea, PR, branch or topic] | resume <run>"
 ---
 
 # Architect
@@ -12,7 +12,10 @@ the slug a short name for the topic, each character but `[A-Za-z0-9._-]` a
 `-`. With no repo, the notes dir is `/tmp/architect-<slug>/`. Then get
 current, as the Current code rule says; with no repo, skip it. Then loop `state next`,
 do what its first line says, record the outcome, and `state next` again,
-until `DONE`.
+until `DONE`. `resume <run>` is no topic: your first command is
+`state init --resume <run>`, which takes the run over here and prints its
+packet; then loop `state next`. A hook logs the user's request as the run's
+goal; if `state resume` shows `goal: none`, run the command it prints.
 
 You lead a talk with the user about `$ARGUMENTS`, or the conversation so
 far. If it is empty, ask in one plain line what to look at before
@@ -290,6 +293,10 @@ whether to go on: yes is `state record extend <why>`, no is
   researcher, in a `/tmp` worktree, its outputs under `/tmp`.
 - **Your notes.** Your research and the merged hand-backs go in
   `<notes>/notes.md`: the run ends naming it.
+- **Context budget.** At it, run `state note --topic <t> "<text>"` for what
+  matters, then `state handover --reason context --summary "<s>" --next
+  "<step>"`; refused, run each `fix:` line and rerun it. Then tell the user
+  `/architect resume <run>`.
 - **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
   permission wall, slow CI) when you hit it: `state record gap --kind <k>
   --severity <s> "<text>"`, plus `--area` and `--evidence` when known.

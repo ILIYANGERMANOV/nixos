@@ -124,7 +124,8 @@ them:
 | A branch or PR cleaned up or reviewed | `/refactor`, `/pragmatic-review` |
 
 When a top-level lead's context runs past its budget, the context guard
-tells it to stop and to ask you to run `/chief resume` in a fresh session.
+tells it to hand its run over and to ask you to run `/<role> resume <run>`
+in a fresh session, such as `/engineer resume 3f2a9c1e`.
 
 ## What it guarantees
 

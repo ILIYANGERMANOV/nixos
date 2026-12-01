@@ -229,10 +229,14 @@ The context guard speaks at the warn limit, at the stop limit, then every
 about 4 minutes yourself. Past the stop:
 
 - **A subagent** commits, pushes and hands back a short note, so a fresh
-  agent continues from the log.
-- **The top-level lead** commits, pushes, writes a short note to its notes
-  dir and asks the user to run `/chief resume` in a fresh session
-  ([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)).
+  agent continues from the log. An `engineer` first runs `state note` and
+  `state handover --reason context`.
+- **The top-level lead** commits and pushes. Leading a `state` run, it runs
+  `state note` and `state handover --reason context`, runs each `fix:` line
+  a refused handover prints, and asks the user to run `/<role> resume <run>`
+  in a fresh session
+  ([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)). Any
+  other session writes a short note to its notes dir instead.
 
 | Who | Warn | Stop |
 |---|---|---|

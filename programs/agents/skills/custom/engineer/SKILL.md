@@ -1,16 +1,17 @@
 ---
 name: engineer
 description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Orchestrates the grilling, refactor, pragmatic-review and pr-description skills and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
-argument-hint: "[feature or task]"
+argument-hint: "[feature or task] | resume <run>"
 ---
 
 # Engineer
 
 Begin with `state`: your first command is `state init`, the line in your
-brief, else as the `state` rule below says. Then loop `state next` and do what
-it says. The hooks enforce it: until `state init`, your edits, writes,
-commits, pushes, PRs and spawns are denied. If no hook fired (no `state`
-context at the start), run `state init` and `state next` yourself.
+brief, else as the `state` rule below says. `resume <run>` is no task: it
+is `state init --resume <run>`, which takes the run over here and prints its
+packet. Then loop `state next` and do what it says. The hooks deny edits,
+writes, commits, pushes, PRs and spawns until `state init`. A hook logs the user's request as the run's goal; if
+`state resume` shows `goal: none`, run the command it prints.
 
 You are the senior software engineer responsible for delivering
 `$ARGUMENTS`, or the brief your prompt names, end to end: from an agreed plan
@@ -83,13 +84,12 @@ who owns each decision.
   its path and never inlines it; the PR body is the reader's copy.
 - **Register a file once.** `state artifact <path> --kind <kind>` logs a file
   the run relies on: the notes file is `--kind notes`, a researcher's file
-  `--kind research`, a report its own kind. The bytes it stores are a
-  snapshot (up to 1 MiB, never a transcript). At a handover and at the run's
-  end the kernel snapshots each registered file that changed. Run `state
-  artifact` again only to snapshot sooner. A `plan.done` path registers
-  itself. At the context budget, run `state note --topic <t> "<text>"` for
+  `--kind research`, a report its own kind. It stores a snapshot (up to 1
+  MiB, never a transcript), taken again at a handover and the run's end if
+  the file changed. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`, and the kernel re-snapshots the registered files.
+  "<step>"`; refused, run each `fix:` line and rerun it. Then hand back, or
+  with no parent tell the user `/engineer resume <run>`.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
@@ -195,8 +195,7 @@ says. An answer that opens a new fact gap gets research too.
 
 Gather is a choice, one pick at a time, in any order: `gather.research`, then
 spawn a researcher in the background as its option says; `gather.interview`,
-then ask and record `interview.asked`; or `gather.enough`. The hooks record
-each spawn and hand-back. `gather.enough` waits at `gather/researchers` until
+then ask and record `interview.asked`; or `gather.enough`. `gather.enough` waits at `gather/researchers` until
 every open researcher handed back, then `gather/notes` merges their hand-backs
 into your notes (`notes.done`).
 Your Fuel row caps researchers and interview questions apart; at either cap
@@ -210,8 +209,8 @@ failure modes, what is out of scope. Each question goes through Ask. Fold in
 research results as they land. Skip grilling's last confirmation: `confirm`
 is the only one.
 
-A brief or design issue with `## Decisions` has settled them: never re-ask
-them. Interview only its open questions and the gaps research opens.
+Never re-ask a brief's or design issue's `## Decisions`: interview only its
+open questions and the gaps research opens.
 
 ### Propose: plan, refine, present, confirm
 
@@ -288,8 +287,8 @@ and CI runs.
 - Before `gh pr ready`: every review comment on the PR has a reply or a
   triage; no question is pending (`state pending`); when the diff touches a
   workflow, every `secrets.*` it references, `GITHUB_TOKEN` aside, is in
-  `gh secret list`, in `gh secret list --env <env>` for a job with an
-  `environment:`, or in `gh secret list --org <owner>` for an org repository.
+  `gh secret list` (`--env <env>` for a job with an `environment:`,
+  `--org <owner>` for an org repository).
   A missing secret is a `Security` question.
 - On green and simplified, `gh pr ready <n>`, then, in a run with no parent,
   notify, pasting the body's `## What & Why` and optional next

@@ -159,17 +159,18 @@ To look inside a run, or keep what a fresh agent needs:
 | `state tasks` | prints each request's card, then each child run, with resume advice for a stopped one |
 | `state render mermaid --flow <f>` | prints the flow's graph (the flow, not one run's walk through it) |
 | `state init --goal "<goal>"` | logs `started` with the git top as `worktree` and `origin`'s GitHub `owner/name` as `repo`, then the goal word for word as an `instructed` goal |
+| `state init --resume <run>` | takes the run over in this worktree, from any other, even a removed one: logs `worktree_moved` when it moves, restores the registered files its notes dir lost, binds the session and prints the resume packet |
 | `state move <dir>` | logs `worktree_moved`: the run now lives in that worktree |
 | `state artifact <path\|url> --kind <k> [--span <seq>]` | logs `artifact`, made by that span when `--span` names one. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
 | `state artifact show <run:seq>` | prints an artifact's stored bytes or its URL; exit 3 when its bytes were not stored, 4 when the line is no artifact |
 | `state note --topic <t> "<text>"` | logs `note`, context for a fresh agent |
-| `state handover --reason context\|user\|crash --summary "<s>" --next "<step>"...` | logs `handover`, after a fresh snapshot of each changed file; names each file it could not read |
+| `state handover --reason context\|user\|crash --summary "<s>" --next "<step>"...` | logs `handover`, after a fresh snapshot of each changed file; names each file it could not read, then prints `resume with: state init --resume <run>`. A run the user started with no goal, or a written plan not registered, is refused with one `fix:` line per missing item, and nothing is logged |
 | `state epic open <name> --repo <owner/name> --branch <b>`, `state epic ready <name> --pr <url>`, `state epic merged <name>` | logs `epic_opened`, `epic_ready`, `epic_merged`: an epic opens, its final PR opens, it merges. `ready` again names a replacement final PR; `merged` again succeeds, as the goal holds. Every other move is refused |
 | `state record task head <id> <sha>`, `state record task <id> base <base> --reason <r> [--deps <task>,...\|none]`, `state record task <id> delivered <pr>` | logs `task_head`, `task_base_changed` and `task`: the task's branch is at that commit, the task builds on a new base (any task of the breakdown, and on these deps when given; a cycle is refused `task_cycle`), its work is done and its PR is left open for the user |
 | `state record instructed <goal\|scope\|rule\|permission> '<words>' [--replaces <seq>]` | logs `instructed`: the user's instruction word for word; `--replaces` retires an earlier one. `goal` only when the user changes the goal. `state record --help` glosses each kind and says which row holds which fact |
 | `state record user_needed '<text>' [--blocks t3,t4] [--url <u>]`, `state record user_needed <run:seq> --done [--note <n>]` | logs `user_needed` the moment the user must do something by hand, and `user_needed_done` in the need's own run once it is done. It tells no one: still ask or hand back |
 | `state record stopgap <key> <json>\|--unset [--task <id>] --reason <r>` | logs `stopgap_set` or `stopgap_unset`: a keyed value read back later, `--unset` when it ends. Last resort: only when no typed command fits; prose context is a `note`. Never a secret. The value is I-JSON (RFC 7493), at most 1024 bytes; the kernel never reads it |
-| `state resume [<run>] [--until <seq>]` | prints the packet a fresh agent resumes from: the take-over command, the goal (a spawned lead's is its brief), the user's instructions, the last handover's summary and next steps, what moved since it, where the run works, the plan and notes to read first, owed work (with what the user must do by hand), epics, tasks with their base, PR and head (a replaced breakdown's too, as they stood), questions, every decision oldest first, open workers, blocker gaps, stopgaps, notes, then a context map of every other file, URL, child run and session with the command that loads it. With no run named, the run `STATE_SESSION` is bound to, else the worktree's. The harness's adapter sets `STATE_SESSION` for each shell. `--until <seq>` prints it as it was after that line. A line it cannot read refuses it |
+| `state resume [<run>] [--until <seq>]` | prints the packet a fresh agent resumes from: the take-over command, the goal (a spawned lead's is its brief), the user's instructions, the last handover's summary and next steps, what moved since it, where the run works, the plan and notes to read first, owed work (with what the user must do by hand), epics, tasks with their base, PR and head (a replaced breakdown's too, as they stood), questions, every decision oldest first, open workers, blocker gaps, stopgaps, notes, then a context map of every other file, URL, child run and session with the command that loads it. With no run named, the run `STATE_SESSION` is bound to, else the live run the run store places at this worktree. The harness's adapter sets `STATE_SESSION` for each shell. `--until <seq>` prints it as it was after that line. A line it cannot read refuses it |
 
 To read every run at once, and never to decide (`state next`, `show`,
 `tasks` and `resume` read the fold):
@@ -217,7 +218,7 @@ sequenceDiagram
   participant New as New agent
   participant State as state (kernel)
   Old-xOld: crash, or context past its budget
-  Note over Old: context guard: commit, push, hand back a short note
+  Note over Old: context guard: commit, push, state note, state handover
   New->>Hook: session starts
   Hook->>State: record restarted, if agents were at work
   Hook-->>New: state show and state next, as context
@@ -233,13 +234,20 @@ from the same state.
   `state next`. A fresh or resumed session has lost the agents the lead had
   at work, so the hook records `Restarted` and the advice sends them again;
   a compacted session lost none and records nothing
-  ([`restartOf`][restartof]). The hook finds the run by the session's
-  worktree, so `state init --notes <run dir>` records the same when it binds
-  a new session to the run.
+  ([`restartOf`][restartof]). With no binding yet, the hook takes the live
+  run the run store places at the session's worktree. No pointer file holds
+  it: the store places each run at its start's worktree, then its last
+  `worktree_moved`. `state init --resume <run>` records the same when it
+  binds a new session to the run, from any worktree.
+- **The user's request.** A typed `/<role> <request>` is logged as the
+  run's goal when the session binds; `/<role> resume <run>` never is. A
+  lead spawned in the background gets its brief as its goal.
 - **A context past its budget.** The context guard stops the agent
-  ([what it says](GUARDRAILS.md#guards)). A subagent's caller spawns a
-  fresh one; for a top-level lead, the user runs `/chief resume` in a
-  fresh session. Either way the run's log is untouched.
+  ([what it says](GUARDRAILS.md#guards)). A `state` lead runs `state note`
+  and `state handover`, which refuses while a run the user started has no
+  goal, or a written plan is not registered. A subagent's caller then spawns a fresh one; for a top-level
+  lead, the user runs `/<role> resume <run>` in a fresh session, whose
+  first command is `state init --resume <run>`.
 - **A child run.** A 10x or chief wakes a child that waits with `RESUME
   <child>`; the parent's log records `Resumed`.
 
