@@ -6,9 +6,10 @@ remembering to (#360's hooks contract): the neutral hook event in
 resume    sessionStart          records session_started, and restarted for a fresh or resumed session; context: show and next
 spawn     beforeTool delegate   records span_started; to the lead, context: next, and a warning off the advice
 handback  beforeTool handback   records span_ended and a worker's hand-back; context: what it recorded
-bind      afterTool shell       binds the agent to the run its @state init@ started or resumed; records session_started once
+bind      afterTool shell       binds the agent to the run its @state init@ started or resumed; records session_started when another session bound it last
           afterTool delegate    links a subagent to its span, binds a worker to its spawner's run; records a hand-back or stop it made first
 route     beforeTool shell      denies a @state@ command aimed at another run than the agent's
+                                denies one of a session whose run another session took over since
           beforeTool edit,      denies an unbound lead's write: an edit, a commit, a push, a PR
           write, delegate       opened or merged, a spawn
 begin     agentStart            context: how a spawned lead begins, or a worker's brief
@@ -44,6 +45,8 @@ module State.Protocol.Hook (
     Opened (..),
     sessionOf,
     initSession,
+    Claim (..),
+    latestClaim,
     parseHookEvent,
     Job (..),
     Want (..),
@@ -99,12 +102,14 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Foldable qualified as Foldable
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty, toList)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, absPath)
 import State.Category.Flow (ScopePath)
 import State.Category.Graph (
@@ -289,25 +294,46 @@ sessionOf call opened =
         }
 
 {- | The session a bind by @state init@ starts on its run: the caller's, by
-its own facts, unless the caller names no session or the run logs its start
-already. A run made mid-session, which no session start found, so has one.
+its own facts, unless the caller names no session or the run's latest bind
+is the caller's already ('latestClaim'). A bind after another session's
+takes the run over from it, so it is logged again.
 -}
 initSession :: (Foldable t) => Call -> t Envelope -> Maybe Session
 initSession call logged = case call.session of
     Just session
-        | not (any (startOf session) logged) ->
+        | ((.session) <$> latestClaim logged) /= Just session ->
             Just
                 Session
                     { harness = call.harness
                     , transcript = call.transcript
-                    , trigger = "init"
+                    , trigger = initTrigger
                     , model = Nothing
                     }
     _ -> Nothing
-  where
-    startOf session envelope = case envelope.event of
-        SessionStarted _ -> envelope.session == Just session
-        _ -> False
+
+{- | A bind of a session to the run ('initSession'): the session, and the
+seq that logged it. A session that only started in the run's worktree,
+unbound, claims nothing.
+-}
+data Claim = Claim {session :: SessionId, seq :: Natural}
+    deriving stock (Eq, Show)
+
+-- | The run's latest bind: the session that leads the run now, if any did bind.
+latestClaim :: (Foldable t) => t Envelope -> Maybe Claim
+latestClaim logged =
+    listToMaybe
+        ( reverse
+            [ Claim session envelope.seq
+            | envelope <- Foldable.toList logged
+            , SessionStarted started <- [envelope.event]
+            , started.trigger == initTrigger
+            , Just session <- [envelope.session]
+            ]
+        )
+
+-- | The trigger of the session start a bind logs, beside the hook's own sources.
+initTrigger :: Text
+initTrigger = "init"
 
 -- | The event on stdin; an unknown event, tool or source is an error, as in @agent_hook.py@.
 parseHookEvent :: LBS.ByteString -> Either Text HookEvent

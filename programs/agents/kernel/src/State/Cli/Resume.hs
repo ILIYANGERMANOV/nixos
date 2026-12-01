@@ -354,10 +354,10 @@ handover input = case lastHandover input of
                 <> handoverReasonText handedOver.reason
                 <> "):"
             )
-            handedOver.summary
+            (verbatimText handedOver.summary)
             <> ( "next:"
                     : zipWith
-                        (\i step -> "  " <> tshow i <> ". " <> step)
+                        (\i step -> "  " <> tshow i <> ". " <> verbatimText step)
                         [1 :: Int ..]
                         (toList handedOver.next)
                )

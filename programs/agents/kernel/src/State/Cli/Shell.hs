@@ -230,6 +230,7 @@ import State.Protocol.Hook (
     hookSources,
     initSession,
     keyOf,
+    latestClaim,
     leadSkill,
     leadSkillName,
     loggedAlready,
@@ -495,6 +496,20 @@ hook argv = case parseHook argv of
   where
     usage line = Console.err (line <> "\n") $> ExitFailure 2
 
+{- | Why the caller's calls are denied, its bound run taken over by another
+session ('Route.takenOver'). A caller with no session, or a log that does
+not read, is not told so: the route goes on as before.
+-}
+takenOverOf ::
+    (Log :> es) => Call -> RunId -> [StateCall] -> Eff es (Maybe Text)
+takenOverOf call run calls = case call.session of
+    Nothing -> pure Nothing
+    Just session ->
+        Log.readUntil run Nothing <&> \case
+            Right logged ->
+                Route.takenOver run session (latestClaim logged.events) calls
+            Left _ -> Nothing
+
 {- | A hook's reply to its job: how work begins needs no run, a lead skill
 marking its agent a lead; a route denies a @state@ call at another run than
 the caller's and an unbound lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
@@ -524,8 +539,11 @@ jobReply steps name input call job = case job of
                     calls ->
                         standingRun run >>= \case
                             Just at ->
-                                maybe Quiet Deny . route run at
-                                    <$> traverse (\c -> (c,) <$> targetAt c.dir) calls
+                                takenOverOf call run calls >>= \case
+                                    Just why -> pure (Deny why)
+                                    Nothing ->
+                                        maybe Quiet Deny . route run at
+                                            <$> traverse (\c -> (c,) <$> targetAt c.dir) calls
                             -- A removed worktree's run is done: no call strays from it.
                             Nothing -> pure Quiet
                 Edits _ -> pure Quiet

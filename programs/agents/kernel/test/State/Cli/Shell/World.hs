@@ -51,6 +51,7 @@ module State.Cli.Shell.World (
     notes,
     sessionStart,
     sessionStartIn,
+    asSession,
     transcriptFile,
     handedBack,
     spawned,
@@ -80,7 +81,8 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), encode, object, (.=))
+import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -551,6 +553,13 @@ hookEventIn cwd agent fields =
                 <> fields
             )
         )
+
+-- | A hook event as another session of the harness, by its id, sends it.
+asSession :: Text -> LBS.ByteString -> LBS.ByteString
+asSession session event = case decode event of
+    Just (Object fields) -> encode (Object (KeyMap.insert "session" (String session) fields))
+    Just other -> error ("a test's hook event is no object: " <> show other)
+    Nothing -> error "a test's hook event is no JSON"
 
 sessionStart :: LBS.ByteString
 sessionStart = sessionStartIn "/work"

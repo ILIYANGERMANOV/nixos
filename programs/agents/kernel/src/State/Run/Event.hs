@@ -379,8 +379,8 @@ data Start = Start
 -- | A hand-over to a fresh agent: why, where the work stands, and what to do next.
 data Handover = Handover
     { reason :: HandoverReason
-    , summary :: Text
-    , next :: NonEmpty Text
+    , summary :: Verbatim
+    , next :: NonEmpty Verbatim
     }
     deriving stock (Eq, Show)
 

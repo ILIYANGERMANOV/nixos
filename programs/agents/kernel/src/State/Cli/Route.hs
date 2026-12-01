@@ -20,6 +20,7 @@ module State.Cli.Route (
     stateCalls,
     parentlessInit,
     route,
+    takenOver,
     cdThen,
     Lead (..),
     leadOf,
@@ -48,10 +49,10 @@ import State.Cli.Command (
     resumeInit,
     tenXInitFix,
  )
-import State.Protocol.Hook (Gate (..), LeadSkill (..))
+import State.Protocol.Hook (Claim (..), Gate (..), LeadSkill (..))
 import State.Protocol.Record (Recording (NeedDone))
 import State.Role (leads)
-import State.Run.Event (AgentRole, RunId, runIdText)
+import State.Run.Event (AgentRole, RunId, SessionId (..), runIdText)
 import State.Table (Steps)
 import System.FilePath ((</>))
 
@@ -238,6 +239,37 @@ route bound at calls =
                         <> Text.pack at
                 , fix = cdThen at call.written
                 }
+
+{- | Why a session's first call is denied once another session's
+@state init@ bound its run since ('Hook.latestClaim'): the run is that
+session's now, as a take-over means the old agent stopped. It names no
+directory to follow the run to, so two sessions never lead one run.
+Nothing for the session whose bind is the run's latest, or a run no
+session bound.
+-}
+takenOver :: RunId -> SessionId -> Maybe Claim -> [StateCall] -> Maybe Text
+takenOver bound session latest calls = do
+    claim <- latest
+    call <- listToMaybe calls
+    guard (claim.session /= session)
+    let SessionId by = claim.session
+    pure
+        ( failureText
+            call.sub
+            Failure
+                { exit = BadInput
+                , what =
+                    "run "
+                        <> runIdText bound
+                        <> " was taken over by session "
+                        <> by
+                        <> " at seq "
+                        <> Text.pack (show claim.seq)
+                , why =
+                    "the session that took a run over leads it, and this one stopped leading it"
+                , fix = "stop: make no more calls for this run, and end your turn"
+                }
+        )
 
 -- | Whether an agent leads a run, and so where its @state init@ line is.
 data Lead

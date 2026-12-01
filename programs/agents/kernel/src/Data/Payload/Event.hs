@@ -385,8 +385,8 @@ eventData = \case
     Noted topic text labels -> "topic" .= topic <> "text" .= text <> labelsData labels
     HandedOver handover ->
         "reason" .= handoverReasonText handover.reason
-            <> "summary" .= handover.summary
-            <> "next_steps" .= handover.next
+            <> "summary" .= verbatimText handover.summary
+            <> "next_steps" .= fmap verbatimText handover.next
     SessionStarted session ->
         "harness" .= (\(Harness name) -> name) session.harness
             <> foldMap (("transcript_path" .=) . absPathText) session.transcript
@@ -491,8 +491,8 @@ eventOf kind obj = case kind of
         HandedOver
             <$> ( Handover
                     <$> (obj .: "reason" >>= named "handover reason" (parseByName handoverReasonText))
-                    <*> obj .: "summary"
-                    <*> obj .: "next_steps"
+                    <*> (obj .: "summary" >>= named "verbatim words" parseVerbatim)
+                    <*> (obj .: "next_steps" >>= traverse (named "verbatim words" parseVerbatim))
                 )
     "session_started" ->
         SessionStarted

@@ -604,7 +604,7 @@ spec = describe "State.Cli.Command" $ do
                     , "b"
                     ]
                 )
-                `shouldBe` Right (Handover Context "half done" ("a" :| ["b"]))
+                `shouldBe` Right (Handover Context (verbatim "half done") (verbatim "a" :| [verbatim "b"]))
 
         it "refuses a handover with no next step" $
             handedOver (parse ["handover", "--reason", "context", "--summary", "half done"])

@@ -21,6 +21,7 @@ module State.Run.EventGen (
     genBasis,
     genReply,
     genText,
+    genVerbatim,
     genRunLabel,
     genRunLabels,
     runLabels,
@@ -209,8 +210,8 @@ genEvent =
         , HandedOver
             <$> ( Handover
                     <$> Gen.enumBounded
-                    <*> genText
-                    <*> Gen.nonEmpty (Range.linear 1 3) genText
+                    <*> genVerbatim
+                    <*> Gen.nonEmpty (Range.linear 1 3) genVerbatim
                 )
         , SessionStarted
             <$> ( Session
@@ -250,7 +251,11 @@ genEvent =
 -- | An instruction of any kind, its words not blank.
 genInstruction :: Gen Instruction
 genInstruction =
-    Instruction <$> Gen.enumBounded <*> Gen.mapMaybe parseVerbatim genText
+    Instruction <$> Gen.enumBounded <*> genVerbatim
+
+-- | A user's words, not blank.
+genVerbatim :: Gen Verbatim
+genVerbatim = Gen.mapMaybe parseVerbatim genText
 
 -- | A stopgap set or unset, anywhere, with its reason.
 genStopgapEvent :: Gen Event

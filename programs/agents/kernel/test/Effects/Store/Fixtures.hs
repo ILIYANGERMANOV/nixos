@@ -103,6 +103,7 @@ import State.Run.EventGen (
     genSpanEnding,
     genText,
     genUsage,
+    genVerbatim,
     ijson,
     line,
     run,
@@ -110,6 +111,7 @@ import State.Run.EventGen (
     stopgapKey,
     titled,
     uri,
+    verbatim,
  )
 import State.Run.Fold (Pending (..), RunState (..), Worker (..))
 import State.Run.Fold qualified as Fold
@@ -184,8 +186,8 @@ asking events = do
               , HandedOver
                     <$> ( Handover
                             <$> Gen.enumBounded
-                            <*> genText
-                            <*> Gen.nonEmpty (Range.linear 1 3) genText
+                            <*> genVerbatim
+                            <*> Gen.nonEmpty (Range.linear 1 3) genVerbatim
                         )
               , SpanStarted
                     <$> ( SpanStart (AgentRole "researcher") (Harness "claude-code")
@@ -317,7 +319,12 @@ contextRun =
                    )
                ,
                    ( s1
-                   , HandedOver (Handover Context "half done" ("state next" :| ["state resume"]))
+                   , HandedOver
+                        ( Handover
+                            Context
+                            (verbatim "half done")
+                            (verbatim "state next" :| [verbatim "state resume"])
+                        )
                    )
                , (Nothing, Overridden (StateName "plan") "the research is in")
                , (Nothing, Event.Stopped (Stop Blocked "out of options"))

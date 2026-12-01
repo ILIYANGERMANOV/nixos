@@ -907,7 +907,11 @@ eventGoldens =
     , Noted "decisions" "the cap stays at 1 MiB" mempty
         :| [Noted "decisions" "the cap stays at 1 MiB" (runLabels ["design"])]
     , HandedOver
-        (Handover Context "slice A built" ("build slice B" :| ["open the PR"]))
+        ( Handover
+            Context
+            (verbatim "slice A built")
+            (verbatim "build slice B" :| [verbatim "open the PR"])
+        )
         :| []
     , SessionStarted
         ( Session

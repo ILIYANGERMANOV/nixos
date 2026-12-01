@@ -177,7 +177,6 @@ import State.Run.Event (
     roleText,
     runIdText,
     taskNoText,
-    verbatimText,
  )
 import State.Run.Fan qualified as Fan
 import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
@@ -854,10 +853,9 @@ commandInfo steps scope =
     epicPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
     -- A fresh agent reads the handover's words alone: none may be blank.
     said flag =
-        fmap verbatimText
-            . parsedOr
-                flag
-                "a fresh agent resumes from it: one character at least that is no space"
+        parsedOr
+            flag
+            "a fresh agent resumes from it: one character at least that is no space"
             . parseVerbatim
     nextStep hiding =
         Optparse.strOption

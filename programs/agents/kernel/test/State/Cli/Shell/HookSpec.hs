@@ -784,6 +784,39 @@ spec = describe "state-hook over the doubles" $ do
 
                 said `shouldBe` []
 
+            it
+                "denies a session's state call once another session took its run over, naming no place to follow it"
+                $ \world -> do
+                    run <- takenOverBy world "s2"
+
+                    said <- succeeded =<< hook world "route" (stateCall "state next")
+
+                    said
+                        `shouldSatisfy` any
+                            (Text.isInfixOf ("run " <> run <> " was taken over by session s2 at seq "))
+                    said
+                        `shouldSatisfy` any (Text.isInfixOf "fix: stop: make no more calls for this run")
+                    said `shouldSatisfy` (not . any (Text.isInfixOf "cd "))
+
+            it "lets the session that took a run over call state on it" $ \world -> do
+                _ <- takenOverBy world "s2"
+
+                said <-
+                    succeeded =<< hook world "route" (asSession "s2" (stateCall "state next"))
+
+                said `shouldBe` []
+
+            it
+                "lets a bound session call state while another session only started in its worktree"
+                $ \world -> do
+                    started <- state world ["init", "--notes", "/notes"]
+                    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+                    _ <- succeeded =<< hook world "resume" (asSession "s2" sessionStart)
+
+                    said <- succeeded =<< hook world "route" (stateCall "state next")
+
+                    said `shouldBe` []
+
         describe "stop" $ do
             it
                 "records a child run's agent ended with no hand-back once, at its stop and its spawner's stop call, saying nothing"
@@ -992,3 +1025,17 @@ engineerAtWork world = do
                     )
                 )
     pure child
+
+{- | A run session @s1@'s init bound, then taken over by this session's
+@state init --resume@ and its bind; the run's id.
+-}
+takenOverBy :: IORef World -> Text -> IO Text
+takenOverBy world session = do
+    started <- state world ["init", "--notes", "/notes"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+    run <- runOf world
+    resumed <- state world ["init", "--resume", run]
+    _ <-
+        succeeded
+            =<< hook world "bind" (asSession session (leadInitRan (Text.unlines resumed.out)))
+    pure run

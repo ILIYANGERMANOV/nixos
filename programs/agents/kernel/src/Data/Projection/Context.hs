@@ -68,6 +68,7 @@ import State.Run.Event (
     TaskRef (..),
     labelsOf,
     runLabelText,
+    verbatimText,
  )
 import State.Run.Fold (RunState (..))
 import State.Run.IJson (ijsonValue)
@@ -191,7 +192,7 @@ handoverInserts row =
         ( ("run_id", runIdValue row.runId)
             :| [ ("id", integer row.id)
                , ("reason", SqlText (handoverReasonText row.handover.reason))
-               , ("summary", SqlText row.handover.summary)
+               , ("summary", SqlText (verbatimText row.handover.summary))
                ]
         )
         : [ insertInto
@@ -199,7 +200,7 @@ handoverInserts row =
                 ( ("run_id", runIdValue row.runId)
                     :| [ ("handover_id", integer row.id)
                        , ("ordinal", integer ordinal)
-                       , ("next_step", SqlText step)
+                       , ("next_step", SqlText (verbatimText step))
                        ]
                 )
           | (ordinal, step) <- zip [1 ..] (toList row.handover.next)
