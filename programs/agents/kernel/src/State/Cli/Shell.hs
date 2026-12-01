@@ -3136,7 +3136,7 @@ heldIn logs =
     [Place.Held state.run state.start.notes | (state, Live, _) <- placedStates logs]
 
 {- | The run here: the live run the store places at this worktree's top,
-else the run started last that it places there, which ended.
+else the run it placed there last, which ended.
 -}
 runAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 runAt top = liveAt top >>= maybe (Log.lastAt top) (pure . Just)

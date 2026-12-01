@@ -211,7 +211,9 @@ replays may be listed.
 activeAt :: (Log :> es) => FilePath -> Eff es [RunId]
 activeAt = send . ActiveAt
 
--- | The run started last of those placed at this worktree's top, active or not.
+{- | Of the runs placed at this worktree's top, active or not, the one
+placed there last: its start or its move here was appended last.
+-}
 lastAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 lastAt = send . LastAt
 
