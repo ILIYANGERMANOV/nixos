@@ -15,7 +15,7 @@ module State.Run.RunGen (
     plainTask,
     roundTask,
     breakdownJson,
-    taskFileJson,
+    taskJson,
     taskAddArgs,
     breakdownArgs,
     childOf,
@@ -268,8 +268,8 @@ taskAddArgs task =
         RoundOn url -> "round_on:" <> urlText url
 
 -- | A task as the log spells it.
-taskFileJson :: Task -> Text
-taskFileJson = encoded . taskEncoding
+taskJson :: Task -> Text
+taskJson = encoded . taskEncoding
 
 encoded :: Encoding -> Text
 encoded = decodeUtf8 . LBS.toStrict . encodingToLazyByteString

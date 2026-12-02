@@ -1817,6 +1817,55 @@ chiefRequests = describe "the chief's requests" $ do
 {- | A task's events while another request has focus: they reach the
 waiting request's fan-out that holds the task, the focus staying put.
 -}
+waitingFanOuts :: Spec
+waitingFanOuts = describe "a waiting request's fan-out" $ do
+    it "ties a child to its task while another request has focus" $
+        (\state -> (state.focus, nameAt state, childTasks state))
+            <$> chief (waiting <> [Spawned (childOf "c1" "t1")])
+            `shouldBe` Right (TaskNo 2, Just "fuel", [Just t1])
+
+    it
+        "records the child's resume and the task's merge while another request has focus"
+        $ mergedIn
+            <$> chief
+                ( waiting
+                    <> [ Spawned (childOf "c1" "t1")
+                       , HandedBack (runId "c1") Nothing (AsksUp (QId (runId "c1") 1))
+                       , Resumed (runId "c1") Nothing
+                       , TaskMoved (refTo "t1") (Merged pr)
+                       ]
+                )
+            `shouldBe` Right [True]
+
+    it "refuses a task no fan-out holds" $
+        chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
+            `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
+
+    it "refuses a task id another request's breakdown holds" $
+        replay
+            scopedFans
+            ( logOf
+                ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
+                    <> [ Suspended (TaskNo 1) (oneLine "a at work")
+                       , Overridden (StateName "b/breakdown") "to b"
+                       ]
+                    <> within "b" [stepTook broken]
+                )
+            )
+            `shouldBe` Left (FanRefused (Task.Taken t1 1))
+  where
+    t1 = TaskId "t1"
+    pr = Url "https://github.com/o/r/pull/1"
+    broken = BreakdownDone engineers (listedOf (plainTask "t1" [] :| []))
+    waiting =
+        [ fuelSet Balanced
+        , Took mempty (pickOf "route" "10x")
+        , Overridden (StateName "10x/breakdown") "the plan is agreed"
+        ]
+            <> within "10x" [stepTook broken]
+            <> [Suspended (TaskNo 1) (oneLine "engineers at work")]
+    childTasks state = [(.id) <$> Task.childTask fan (runId "c1") | fan <- Map.elems state.fans]
+    mergedIn state = [Task.merged fan t1 | fan <- Map.elems state.fans]
 
 {- | #527: a task id is used once per run. Breakdowns follow one another
 by re-plans, each adding its tasks at the breakdown step.
@@ -1867,56 +1916,6 @@ taskIds = describe "a run's task ids" $ do
           )
         | (k, size) <- zip [0 :: Int ..] sizes
         ]
-
-waitingFanOuts :: Spec
-waitingFanOuts = describe "a waiting request's fan-out" $ do
-    it "ties a child to its task while another request has focus" $
-        (\state -> (state.focus, nameAt state, childTasks state))
-            <$> chief (waiting <> [Spawned (childOf "c1" "t1")])
-            `shouldBe` Right (TaskNo 2, Just "fuel", [Just t1])
-
-    it
-        "records the child's resume and the task's merge while another request has focus"
-        $ mergedIn
-            <$> chief
-                ( waiting
-                    <> [ Spawned (childOf "c1" "t1")
-                       , HandedBack (runId "c1") Nothing (AsksUp (QId (runId "c1") 1))
-                       , Resumed (runId "c1") Nothing
-                       , TaskMoved (refTo "t1") (Merged pr)
-                       ]
-                )
-            `shouldBe` Right [True]
-
-    it "refuses a task no fan-out holds" $
-        chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
-            `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
-
-    it "refuses a task id another request's breakdown holds" $
-        replay
-            scopedFans
-            ( logOf
-                ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
-                    <> [ Suspended (TaskNo 1) (oneLine "a at work")
-                       , Overridden (StateName "b/breakdown") "to b"
-                       ]
-                    <> within "b" [stepTook broken]
-                )
-            )
-            `shouldBe` Left (FanRefused (Task.Taken t1 1))
-  where
-    t1 = TaskId "t1"
-    pr = Url "https://github.com/o/r/pull/1"
-    broken = BreakdownDone engineers (listedOf (plainTask "t1" [] :| []))
-    waiting =
-        [ fuelSet Balanced
-        , Took mempty (pickOf "route" "10x")
-        , Overridden (StateName "10x/breakdown") "the plan is agreed"
-        ]
-            <> within "10x" [stepTook broken]
-            <> [Suspended (TaskNo 1) (oneLine "engineers at work")]
-    childTasks state = [(.id) <$> Task.childTask fan (runId "c1") | fan <- Map.elems state.fans]
-    mergedIn state = [Task.merged fan t1 | fan <- Map.elems state.fans]
 
 {- | A written plan's way to confirm: its refine passes in order, which Low
 alone may skip, and a plan settled without the user skips at every Fuel,

@@ -168,6 +168,7 @@ import State.Run.Event (
     Handover (..),
     Note (..),
     RefusalCode (..),
+    Repo,
     RunId,
     RunLabel,
     SpanId (..),
@@ -868,11 +869,6 @@ commandInfo steps scope =
             ("epic " <> raw)
             "an epic's name is ASCII letters, digits and ._-"
             (parseEpicName raw)
-    repoOf raw =
-        parsedOr
-            ("--repo " <> raw)
-            "a repo is <owner>/<name>, as gh names it"
-            (parseRepo raw)
     epicPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
     taskAdd =
         sub
@@ -891,9 +887,9 @@ commandInfo steps scope =
               )
                 <$> textArgument "<id>"
                 <*> sentence "<title>"
-                <*> textOption "base" baseMeta "what the task's branch starts from"
-                <*> textOption "branch" "<branch>" "the task's branch"
-                <*> textOption "fuel" (choices fuelName) "the Fuel its child run takes"
+                <*> baseOption
+                <*> branchOption
+                <*> fuelOption
                 <*> taskOptions
     taskChange =
         sub "change" "Change a task at any step: each option given replaces its field" $
@@ -909,15 +905,21 @@ commandInfo steps scope =
             )
                 <$> textArgument "<id>"
                 <*> optional (textOption "title" "<title>" "the task's title, one line")
-                <*> optional (textOption "base" baseMeta "what the task's branch starts from")
-                <*> optional (textOption "branch" "<branch>" "the task's branch")
-                <*> optional (textOption "fuel" (choices fuelName) "the Fuel its child run takes")
+                <*> optional baseOption
+                <*> optional branchOption
+                <*> optional fuelOption
                 <*> taskOptions
     taskDrop =
         sub "drop" "Drop a task no agent works on and no live task builds on" $
             (\raw -> Right (OnRun (Record (OnTask (TaskId raw) TaskDropped))))
                 <$> textArgument "<id>"
-    baseMeta = "on_default|on_epic:<name>|on_task:<id>"
+    baseOption =
+        textOption
+            "base"
+            "on_default|on_epic:<name>|on_task:<id>"
+            "what the task's branch starts from"
+    branchOption = textOption "branch" "<branch>" "the task's branch"
+    fuelOption = textOption "fuel" (choices fuelName) "the Fuel its child run takes"
     titleOf raw =
         parsedOr ("title " <> raw) "a title is one line, not blank" (parseNonBlank raw)
     baseOf raw = parsedOr ("--base " <> raw) ("a base is " <> baseTextForms) (parseBase raw)
@@ -1157,11 +1159,6 @@ taskOptions =
                     ("--shape " <> raw)
                     ("a shape is own_pr or round_on:<" <> prUrlRule <> ">")
                 )
-    repoOf raw =
-        parsedOr
-            ("--repo " <> raw)
-            "a repo is <owner>/<name>, as gh names it"
-            (parseRepo raw)
     worktreeOf raw =
         parsedOr
             ("--worktree " <> raw)
@@ -1175,6 +1172,13 @@ setting ::
     Maybe Text ->
     Either Failure (Task -> Task)
 setting parse set = maybe (Right id) (fmap set . parse)
+
+repoOf :: Text -> Either Failure Repo
+repoOf raw =
+    parsedOr
+        ("--repo " <> raw)
+        "a repo is <owner>/<name>, as gh names it"
+        (parseRepo raw)
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =

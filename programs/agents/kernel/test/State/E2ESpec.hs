@@ -2437,7 +2437,7 @@ spec = describe "the state binary" $ do
                 "task_id_taken: a task added under a dropped task's id, then under a fresh one"
                 $ \repo -> do
                     _ <- tenXAtFanOut bin repo
-                    for_ [["task", "drop", "t2"]] (succeeded <=< state bin repo)
+                    _ <- succeeded =<< state bin repo ["task", "drop", "t2"]
                     fix <- fixOf bin repo (taskAdd (plainTask "t2" []))
                     followed bin fix repo ["show"]
                     followed bin fix repo (taskAdd (plainTask "t3" []))

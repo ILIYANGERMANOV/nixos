@@ -84,13 +84,11 @@ module State.Step.Artifact (
     picksOf,
     breakdownOf,
     breakdownTasksOf,
-    decodeBreakdown,
     taskOf,
     baseOf,
     shapeOf,
     targetOf,
     planOf,
-    decodeTask,
     distinct,
     keyed,
     named,
@@ -104,7 +102,6 @@ import Control.Monad (foldM)
 import Data.Aeson (
     Object,
     Value (Object, String),
-    eitherDecodeStrictText,
     parseJSON,
     withObject,
     (.:),
@@ -118,8 +115,7 @@ import Data.Aeson.Encoding (
     pair,
     pairs,
  )
-import Data.Aeson.Types (Parser, Series, parseEither)
-import Data.Bifunctor (first)
+import Data.Aeson.Types (Parser, Series)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
@@ -640,17 +636,6 @@ picksOf obj =
         (,) . Requirement
             <$> verdict .: "requirement"
             <*> (verdict .: "outcome" >>= named "outcome" (parseByName judgementName))
-
--- | A breakdown's JSON array of tasks, as a legacy @breakdown.done@ lists them ('TasksListed').
-decodeBreakdown :: Text -> Either Text Tasks
-decodeBreakdown = decodeWith breakdownOf
-
--- | One task's JSON, as the log spells it.
-decodeTask :: Text -> Either Text Task
-decodeTask = decodeWith taskOf
-
-decodeWith :: (Value -> Parser a) -> Text -> Either Text a
-decodeWith parser raw = first Text.pack (eitherDecodeStrictText raw >>= parseEither parser)
 
 -- | A breakdown as a legacy @breakdown.done@ lists it.
 breakdownOf :: Value -> Parser Tasks

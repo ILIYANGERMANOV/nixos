@@ -714,25 +714,23 @@ templates =
             [ [ outcome
                     ( BreakdownDone
                         fan
-                        ( TasksListed
-                            ( tasksOf
-                                ( Task
-                                    (TaskId "t1")
-                                    (titled "t1")
-                                    []
-                                    OnDefault
-                                    (Branch "")
-                                    Balanced
-                                    False
-                                    False
-                                    Set.empty
-                                    OwnPr
-                                    ChildConfirms
-                                    Nothing
-                                    Nothing
-                                    EngineerFlow
-                                    :| []
-                                )
+                        ( listedOf
+                            ( Task
+                                (TaskId "t1")
+                                (titled "t1")
+                                []
+                                OnDefault
+                                (Branch "")
+                                Balanced
+                                False
+                                False
+                                Set.empty
+                                OwnPr
+                                ChildConfirms
+                                Nothing
+                                Nothing
+                                EngineerFlow
+                                :| []
                             )
                         )
                     )
