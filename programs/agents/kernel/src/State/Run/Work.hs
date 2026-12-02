@@ -119,8 +119,8 @@ data Kind i a s = Kind
     , after :: a -> [i]
     -- ^ The nodes it waits on: it is ready once each 'enables'.
     , buildsOn :: a -> [i]
-    {- ^ The nodes it builds on without waiting on them, as a task on another's
-    branch: known and in no cycle, as 'after''s are.
+    {- ^ The nodes it builds on without waiting on them, as on a base it
+    starts from: known and in no cycle, as 'after''s are.
     -}
     , withAfter :: [i] -> a -> a
     -- ^ The node waiting on these instead.
