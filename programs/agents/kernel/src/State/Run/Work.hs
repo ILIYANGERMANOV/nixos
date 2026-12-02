@@ -26,14 +26,13 @@ module State.Run.Work (
     Settling (..),
 
     -- * The graph
-    Work (..),
+    Work (breakdown, dropped, children, atWork, notes, replaced),
     Breakdown (..),
     Replaced (..),
     ChildRun (..),
     Heard (..),
     Stamp (..),
     Revision (..),
-    Mark (..),
     Refusal (..),
     empty,
     asWork,
