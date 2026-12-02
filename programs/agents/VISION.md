@@ -84,6 +84,8 @@ Unranked, save the first: easy work through tools is the core principle, and the
   The goal: we own the mechanism, agent- and vendor-agnostic and reliable, and it reads the setups repos already have (Claude rules, Cursor rules, `AGENTS.md`).
   Its exact design is open; today the mechanism is Claude Code's native rules.
   Example: this page loads only when an agent reads a harness file (`.claude/rules/agents-vision.md`).
+- **Clear output first** *(guide)*: `state` prints the most informative, easiest-to-understand text, clear even to smaller, cheaper agents; within that, the context stays small.
+  Example: an advice's first line is the action, and each indented line is one fact in words, never a bare code. (`State/Protocol/Advice.hs`)
 - **Three resources** *(guide)*: a flow spends tokens and time to buy quality, and the goal is to measure all three.
   Today we measure the time per step and the tokens per subagent span, cache reads and cache creation among them (OpenTelemetry GenAI's `cache_read` and `cache_creation`); a cache miss is expensive.
   Tokens: the goal is to see where the context went in each step.
