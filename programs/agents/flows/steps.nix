@@ -43,7 +43,7 @@ let
   fanSteps = {
     breakdown = {
       runner = "inline";
-      task = "Break the confirmed plan into tasks.";
+      task = "Break the confirmed plan into tasks: add each with `state task add`.";
       tools = [
         "read"
         "edit"

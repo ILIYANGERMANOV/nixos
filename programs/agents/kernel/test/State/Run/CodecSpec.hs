@@ -144,7 +144,7 @@ spec = describe "State.Run.Codec" $ do
                        , Left "Error in $: unknown fuel \"huge\""
                        ]
 
-    describe "a comma list or none, as --deps, --blocks and Touches: give it" $ do
+    describe "a comma list or none, as --after, --blocks and Touches: give it" $ do
         let names = parseNamesOrNone (\name -> if name == "bad" then Left name else Right name)
         it "reads_back_each_name_once_however_spaced" . hedgehog $ do
             listed <- forAll (Gen.list (Range.linear 1 6) (Gen.element ["t1", "t2", "t3"]))
