@@ -229,6 +229,7 @@ test-suite state-test
     State.Protocol.BindingSpec
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
+    State.Protocol.Printed
     State.RoleSpec
     State.Run.AskSpec
     State.Run.CardSpec
@@ -241,6 +242,7 @@ test-suite state-test
     State.Run.GapSpec
     State.Run.IJsonSpec
     State.Run.PlaceSpec
+    State.Run.ReplaySpec
     State.Run.RunGen
     State.Run.StopgapSpec
     State.TableSpec

@@ -14,16 +14,8 @@ import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses)
 import State.Category.Step (stateNameText)
 import State.Golden (golden)
-import State.Protocol.Advice (
-    Advice (action, facts, prompt),
-    Facts (..),
-    advise,
-    deliver,
-    deliverMore,
-    deliverPrompt,
-    explained,
-    skippable,
- )
+import State.Protocol.Advice (Facts (..), advise)
+import State.Protocol.Printed (printed)
 import State.Run.Event (
     Event (..),
     FlowName (..),
@@ -107,17 +99,3 @@ everyState steps flowGraph run =
         ]
   where
     noFacts = Facts Nothing Nothing []
-
-{- | The advice as @state next@ prints it, less what only a live run adds: the
-events it records, its refusals and its unsynced PR notes.
--}
-printed :: RunState -> Advice -> Text
-printed run advice =
-    Text.unlines
-        ( deliver run.start advice.action
-            : deliverMore run.start advice
-                <> [ "  " <> line
-                   | line <- explained run.start advice <> advice.facts <> skippable run
-                   ]
-                <> [deliverPrompt run.start advice | not (Text.null advice.prompt)]
-        )
