@@ -82,7 +82,14 @@ import State.Category.Flow (
     qualifyText,
     unqualify,
  )
-import State.Category.Fuel (Fuel, choices, fuelName, parseByName, parseFuel)
+import State.Category.Fuel (
+    Fuel,
+    atFuel,
+    choices,
+    fuelName,
+    parseByName,
+    parseFuel,
+ )
 import State.Category.Graph (
     Cap (..),
     Edge,
@@ -2054,7 +2061,8 @@ retryOf state task = case ( Task.lookupTask fan task
             Left
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
-                        <> " children tried it, its one retry is spent"
+                        <> " children tried it, "
+                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
                     ( "state ask --kind Stuck --from "
@@ -2070,6 +2078,11 @@ retryOf state task = case ( Task.lookupTask fan task
   where
     fan = Fold.taskFan state task
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
+    retriesSpent :: Natural -> Text
+    retriesSpent = \case
+        0 -> "it gets no retry"
+        1 -> "its one retry is spent"
+        n -> "its " <> tshow n <> " retries are spent"
 
 {- | A question its asker has not open already, and the run has no answer
 to: the same one again would wait twice on one answer, or again on one

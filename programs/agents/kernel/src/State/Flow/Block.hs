@@ -51,6 +51,7 @@ import State.Flow.Combinator (
     skippable,
     skippableBlock,
     upTo,
+    upToByFuel,
  )
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Step.Build (BuildStep (..), Sing (..))
@@ -83,7 +84,7 @@ gather =
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
     -- The questions the user is asked in an interview, by Fuel.
-    questionLimit = UpTo <$> PerFuel 15 60 200
+    questionLimit = upToByFuel 15 60 200
 
 -- | The gathering's loop and pick state.
 gatherName :: Name
@@ -122,9 +123,9 @@ discuss name actions =
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
     -- The researchers a design spawns, by Fuel: the architect's and the chief's discussion.
-    designResearcherLimit = UpTo <$> PerFuel 10 60 200
+    designResearcherLimit = upToByFuel 10 60 200
     -- The design questions the user is asked in a discussion, by Fuel.
-    designQuestionLimit = UpTo <$> PerFuel 50 200 500
+    designQuestionLimit = upToByFuel 50 200 500
 
 type DiscussS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type DiscussS ss bs =
@@ -188,8 +189,8 @@ settle =
         :> Case
             (#confirmed :-> Exit :& #adjusted :-> Capped roundLimit Stop (Step Adjust) :& End)
   where
-    questionLimit = UpTo <$> PerFuel 10 20 50
-    roundLimit = UpTo <$> PerFuel 5 10 30
+    questionLimit = upToByFuel 10 20 50
+    roundLimit = upToByFuel 5 10 30
 
 type SettleS =
     LoopS (DoS Present :>> CappedS (DoS Confirm))
@@ -237,7 +238,7 @@ fixReReview :: Flow FixReReviewS 'Findings 'Nothing 'Diff
 fixReReview =
     Loop
         "fix"
-        (Capped (UpTo <$> PerFuel 1 6 20) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
+        (Capped (upToByFuel 1 6 20) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
 
 type FixReReviewS = LoopS (CappedS (DoS PickRows) :>> DoS Fix :>> DoS ReReview)
 

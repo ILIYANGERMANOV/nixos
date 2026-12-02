@@ -12,11 +12,10 @@ import State.Category.Flow (
     Group (..),
     Shape (..),
  )
-import State.Category.Fuel (PerFuel (..))
-import State.Category.Meter (AtCap (..), Limit (..))
+import State.Category.Meter (AtCap (..))
 import State.Category.Ty (TyOf (..))
 import State.Flow.Block (AgreeS, agree)
-import State.Flow.Combinator (ParallelS, parallel)
+import State.Flow.Combinator (ParallelS, parallel, upToByFuel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Step.Fan (
@@ -37,7 +36,7 @@ tenX =
                 ( agree
                     :> Do (Breakdown engineers)
                     :> parallel (Group engineers (AgentRole (flowText EngineerFlow))) engineer
-                    :> Capped (UpTo <$> PerFuel 9 15 50) Stop (Step (Merge engineers))
+                    :> Capped (upToByFuel 9 15 50) Stop (Step (Merge engineers))
                 )
         )
 

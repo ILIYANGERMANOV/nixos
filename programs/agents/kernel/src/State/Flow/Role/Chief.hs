@@ -27,8 +27,7 @@ import State.Category.Flow (
     Name (..),
     Shape (..),
  )
-import State.Category.Fuel (PerFuel (..))
-import State.Category.Meter (AtCap (..), Limit (..))
+import State.Category.Meter (AtCap (..))
 import State.Category.Ty (TyOf (..))
 import State.Flow.Block (
     AgreeS,
@@ -52,7 +51,7 @@ import State.Flow.Block (
     review,
     ship,
  )
-import State.Flow.Combinator (BranchS, ChoiceS, branch, choice)
+import State.Flow.Combinator (BranchS, ChoiceS, branch, choice, upToByFuel)
 import State.Flow.Role.Architect (ArchitectS, architect)
 import State.Flow.Role.Engineer (EngineerS, engineer)
 import State.Flow.Role.TenX (TenXS, tenX)
@@ -74,7 +73,7 @@ chief =
             "requests"
             ( Do Fuel
                 :> choice "route" requests
-                :> Capped (UpTo <$> PerFuel 50 200 1000) Extend (Step Next)
+                :> Capped (upToByFuel 50 200 1000) Extend (Step Next)
             )
             :> Await delegates
             :> Into
