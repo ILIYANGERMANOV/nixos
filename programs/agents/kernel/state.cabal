@@ -246,6 +246,7 @@ test-suite state-test
     State.Run.RunGen
     State.Run.StopgapSpec
     State.Run.Work.TaskSpec
+    State.Run.WorkSpec
     State.TableSpec
 
   build-depends:
