@@ -1,28 +1,51 @@
 module State.Run.WorkSpec (spec) where
 
-import Data.Either (isLeft)
+import Control.Monad (foldM)
+import Data.Bifunctor (first)
+import Data.Either (fromRight, isLeft)
 import Data.Foldable (toList)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing)
-import Hedgehog (Gen, cover, forAll, (===))
+import Data.Text qualified as Text
+import Hedgehog (Gen, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import State.Category.Effect (Waiting (..))
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (always)
-import State.Run.Event (ChildTask (..))
+import State.Run.Ask (QId (..))
+import State.Run.Event (
+    Child (..),
+    ChildTask (..),
+    RunId,
+    Said (..),
+    Stop (..),
+    StopReason (..),
+ )
+import State.Run.EventGen (oneLine, runId)
+import State.Run.Id (TaskId (..), TaskRef (..))
 import State.Run.Work
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "State.Run.Work" $ do
-    it "replay: the edits a graph took rebuild it, each taken again" . hedgehog $ do
-        edits <- forAll genEdits
-        let (graph, taken) = folded edits
-        cover 10 "an edit refused" (length taken < length edits)
-        folded taken === (graph, taken)
+    it
+        "replay: edits fold to the nodes and refusals a model of nodes, edges and tombstones gives"
+        . hedgehog
+        $ do
+            edits <- forAll genEdits
+            let folded =
+                    map
+                        (first (first refused))
+                        (trail (flip (edit items)) (nodesOf items) planned edits)
+            cover 10 "an edit refused" (any (isLeft . fst) folded)
+            cover
+                5
+                "a node dropped"
+                (or [True | (Drop _, (Right (), _)) <- zip edits folded])
+            folded === trail modelEdit (.live) (Model [] []) edits
 
     it "replay: records joined in any order give one status" . hedgehog $ do
         records <- forAll genRecords
@@ -38,44 +61,47 @@ spec = describe "State.Run.Work" $ do
         recorded once [again] === once
 
     it
-        "ready: a live node is ready exactly when unstarted and each node it waits on enables"
+        "ready: a live node is ready exactly when it may start and each node it waits on enables"
         . hedgehog
         $ do
-            graph <- forAll genGraph
-            let unstarted node = isNothing (statusOf graph node.id)
+            (graph, scenes) <- forAll (genScenes =<< genEdits)
+            staged <- evalEither (stage scenes graph)
+            let sceneOf = (Map.fromList scenes Map.!)
                 expected =
                     [ node.id
                     | node <- nodesOf items graph
-                    , unstarted node
-                    , all (enabled items graph) node.deps
+                    , startable (sceneOf node.id)
+                    , all (\other -> (sceneOf other).status == Just Merged) node.deps
                     ]
             cover
-                10
+                5
                 "a node waits"
                 ( any
-                    (\node -> unstarted node && node.id `notElem` expected)
+                    (\node -> startable (sceneOf node.id) && node.id `notElem` expected)
                     (nodesOf items graph)
                 )
             cover 10 "a node is ready" (not (null expected))
-            map (.id) (ready items [] graph) === expected
+            map (.id) (ready items [] staged) === expected
 
     it "join: the await ends exactly when every live node is settled" . hedgehog $ do
-        graph <- forAll genGraph
-        let everySettled = all (\node -> isJust (statusOf graph node.id)) (nodesOf items graph)
+        (graph, scenes) <- forAll (genScenes =<< genEdits)
+        staged <- evalEither (stage scenes graph)
+        let everySettled = all (settledIn . snd) scenes
         cover 10 "settled" everySettled
         cover 10 "open" (not everySettled)
-        (settled items graph, isLeft (leave items graph))
+        cover 5 "a node done while its worker runs" (any (doneRunning . snd) scenes)
+        (settled items staged, isLeft (leave items staged))
             === (everySettled, not everySettled)
 
     it "acyclic: no edit sequence stores a cycle" . hedgehog $ do
-        graph <- fst . folded <$> forAll genEdits
+        graph <- built <$> forAll genEdits
         acyclic (nodesOf items graph) === True
 
     it "acyclic: an edit is refused as a cycle exactly when it would close one"
         . hedgehog
         $ do
             graph <-
-                forAll (Gen.filter (not . null . nodesOf items) (fst . folded <$> genEdits))
+                forAll (Gen.filter (not . null . nodesOf items) (built <$> genEdits))
             let live = nodesOf items graph
             (node, deps) <-
                 forAll
@@ -86,14 +112,14 @@ spec = describe "State.Run.Work" $ do
             cover 10 "taken" (either (const False) (const True) verdict)
             isCycle verdict === not (acyclic naive)
 
-    it "antichain: with no edges, every live unstarted node is ready at once"
+    it "antichain: with no edges, every live node that may start is ready at once"
         . hedgehog
         $ do
-            graph <-
-                forAll (recorded . fst . folded . map edgeless <$> genEdits <*> genRecords)
-            cover 10 "some node unstarted" (not (null (ready items [] graph)))
-            map (.id) (ready items [] graph)
-                === [node.id | node <- nodesOf items graph, isNothing (statusOf graph node.id)]
+            (graph, scenes) <- forAll (genScenes . map edgeless =<< genEdits)
+            staged <- evalEither (stage scenes graph)
+            let expected = [node | (node, scene) <- scenes, startable scene]
+            cover 10 "some node may start" (not (null expected))
+            map (.id) (ready items [] staged) === expected
 
     describe "a dropped node" $ do
         let dropped1 = applied [Add 1 (Item 1 []), Add 2 (Item 2 []), Drop 1]
@@ -143,8 +169,8 @@ spec = describe "State.Run.Work" $ do
 data Item = Item {id :: Int, deps :: [Int]}
     deriving stock (Eq, Show)
 
--- | Done settles; Merged settles and enables, as a slice's statuses would.
-data Status = Done | Merged
+-- | A status of each 'Settling' case; only Merged enables, as a slice's merge does.
+data Status = Done | Merged | Shelved | Reworking | Pending
     deriving stock (Eq, Show, Enum, Bounded)
 
 type Items = Work Int Item Status ()
@@ -159,16 +185,37 @@ items =
         , after = (.deps)
         , buildsOn = const []
         , withAfter = \deps item -> item {deps}
-        , childNode = const Untasked
+        , childNode = fmap (\ref -> itemOf ref.task) . (.task)
         , settles = \case
             Done -> OnceIdle
             Merged -> OnceIdle
+            Shelved -> Aside
+            Reworking -> Open
+            Pending -> Awaited
         , enables = \case
             Done -> False
             Merged -> True
+            Shelved -> False
+            Reworking -> False
+            Pending -> False
         , seed = []
         , retries = always 1
         }
+
+-- | The child run sent to the item: its task names the item by its id.
+childOf :: Int -> Child
+childOf node =
+    Child
+        { run = runOf node
+        , task = Tasked (TaskRef (TaskId (Text.pack (show node))) 1)
+        , worktree = "w"
+        }
+
+runOf :: Int -> RunId
+runOf node = runId ("c" <> Text.pack (show node))
+
+itemOf :: TaskId -> Int
+itemOf (TaskId raw) = read (Text.unpack raw)
 
 ids :: [Int]
 ids = [1 .. 6]
@@ -193,19 +240,84 @@ genEdits = do
             ( Gen.frequency
                 [ (2, Add 1 <$> (Item <$> genId <*> Gen.subsequence ids))
                 , (2, Change <$> (Item <$> genId <*> Gen.subsequence ids))
-                , (1, Drop <$> genId)
+                , (2, Drop <$> genId)
                 , (2, Depend <$> genId <*> Gen.subsequence ids)
                 ]
             )
     pure (plan <> more)
 
--- | The graph the edits make, and the edits it took: a refused one is not logged.
-folded :: [Edit Int Item] -> (Items, [Edit Int Item])
-folded = foldl step (planned, [])
+-- | The graph the edits make: a refused one changes nothing.
+built :: [Edit Int Item] -> Items
+built =
+    foldl
+        (\graph change -> fromRight graph (edit items change graph))
+        planned
+
+{- | Each edit's verdict and the live nodes after it, the edits folded by
+this step from this start.
+-}
+trail ::
+    (s -> Edit Int Item -> Either e s) ->
+    (s -> [Item]) ->
+    s ->
+    [Edit Int Item] ->
+    [(Either e (), [Item])]
+trail step view = go
   where
-    step (graph, taken) change = case edit items change graph of
-        Right next -> (next, taken <> [change])
-        Left _ -> (graph, taken)
+    go _ [] = []
+    go now (change : rest) = case step now change of
+        Right next -> (Right (), view next) : go next rest
+        Left refusal -> (Left refusal, view now) : go now rest
+
+-- | A refusal as the model can tell it: a cycle's ring is Tarjan's pick, so only that it is one.
+data Refused = Refused (Refusal Int) | Cyclic
+    deriving stock (Eq, Show)
+
+refused :: Refusal Int -> Refused
+refused = \case
+    Cycle _ -> Cyclic
+    other -> Refused other
+
+-- | The plan as plain lists, apart from 'Work': its live nodes in order and its tombstones.
+data Model = Model {live :: [Item], tombs :: [Int]}
+
+{- | The edit's rules on the model, with no worker ever at work: a node is
+added under a fresh id after the nodes it names, changed only while live and
+into no cycle, and dropped once no live node names it.
+-}
+modelEdit :: Model -> Edit Int Item -> Either Refused Model
+modelEdit model = \case
+    Add _ item
+        | item.id `elem` liveIds -> Left (Refused (Exists item.id))
+        | item.id `elem` model.tombs -> Left (Refused (Dropped item.id))
+        | otherwise -> model {live = model.live <> [item]} <$ named item.deps
+    Change item -> changed item
+    Depend node deps -> changed (Item node deps)
+    Drop node
+        | node `elem` model.tombs -> Right model
+        | node `notElem` liveIds -> Left (Refused (Unknown node))
+        | otherwise -> case [other.id | other <- model.live, node `elem` other.deps] of
+            needing : more -> Left (Refused (Needed node (needing :| more)))
+            [] ->
+                Right
+                    Model
+                        { live = filter ((/= node) . (.id)) model.live
+                        , tombs = node : model.tombs
+                        }
+  where
+    liveIds = map (.id) model.live
+    named deps = case filter (`notElem` liveIds) deps of
+        unknown : _ -> Left (Refused (Unknown unknown))
+        [] -> Right ()
+    changed item
+        | item.id `elem` model.tombs = Left (Refused (Dropped item.id))
+        | item.id `notElem` liveIds = Left (Refused (Unknown item.id))
+        | otherwise = do
+            named item.deps
+            let next = [if other.id == item.id then item else other | other <- model.live]
+            case acyclic next of
+                True -> Right model {live = next}
+                False -> Left Cyclic
 
 -- | Records of any node and revision, each stamped by a distinct seq, as each event is.
 genRecords :: Gen [(Int, (Int, Revision, Status))]
@@ -235,9 +347,93 @@ sharesKey records =
             [((node, revision), 1 :: Int) | (_, (node, revision, _)) <- records]
         )
 
--- | A graph from edits, its nodes' statuses recorded.
-genGraph :: Gen Items
-genGraph = recorded . fst . folded <$> genEdits <*> genRecords
+-- | What one live node went through: at most one worker, then a status or none.
+data Scene = Scene {worker :: Worker, status :: Maybe Status}
+    deriving stock (Eq, Show)
+
+-- | The node's one worker: never sent, sent and silent, or handed back.
+data Worker = Unsent | Running | Back Said
+    deriving stock (Eq, Show)
+
+-- | The graph the edits make, and a scene for each of its live nodes.
+genScenes :: [Edit Int Item] -> Gen (Items, [(Int, Scene)])
+genScenes edits =
+    (graph,) <$> traverse (\node -> (node.id,) <$> genScene) (nodesOf items graph)
+  where
+    graph = built edits
+
+genScene :: Gen Scene
+genScene =
+    Scene
+        <$> Gen.frequency
+            [ (4, pure Unsent)
+            , (1, pure Running)
+            ,
+                ( 3
+                , Back
+                    <$> Gen.element
+                        [ Finished (oneLine "done")
+                        , Ended (Stop Blocked "no access")
+                        , AsksUp (QId (runId "c0") 1)
+                        , Awaits Ci (oneLine "PR #1")
+                        ]
+                )
+            ]
+        <*> Gen.frequency [(2, pure Nothing), (3, Just <$> Gen.enumBounded)]
+
+-- | The graph with each scene played on it: the worker sent and heard, then the status recorded.
+stage :: [(Int, Scene)] -> Items -> Either (Refusal Int) Items
+stage scenes graph = foldM play graph (zip [1 ..] scenes)
+  where
+    play now (n, (node, scene)) =
+        maybe id (record (Stamp n) node (Revision 0)) scene.status <$> case scene.worker of
+            Unsent -> Right now
+            Running -> spawned items (Stamp n) [] (childOf node) now
+            Back said ->
+                spawned items (Stamp n) [] (childOf node) now
+                    >>= handedBack items (runOf node) said
+
+{- | The join's rule, read off the scene: when the node no longer holds the
+await, by the 'Settling' table of ADR 0024.
+-}
+settledIn :: Scene -> Bool
+settledIn scene = case scene.status of
+    Just Shelved -> True
+    Just Done -> not (runs scene.worker)
+    Just Merged -> not (runs scene.worker)
+    Just Reworking -> False
+    Just Pending -> False
+    Nothing -> case scene.worker of
+        Back (Finished _) -> True
+        Back (Ended _) -> False
+        Back (AsksUp _) -> False
+        Back (Awaits _ _) -> False
+        Running -> False
+        Unsent -> False
+
+-- | The node may take a worker now: not settled, no worker on it, no stop to triage, not awaiting past its finished worker.
+startable :: Scene -> Bool
+startable scene =
+    not (settledIn scene) && case scene.worker of
+        Unsent -> True
+        Running -> False
+        Back (Finished _) -> scene.status /= Just Pending
+        Back (Ended _) -> False
+        Back (AsksUp _) -> False
+        Back (Awaits _ _) -> False
+
+-- | The worker still runs: sent and silent, or asking up or awaiting.
+runs :: Worker -> Bool
+runs = \case
+    Unsent -> False
+    Running -> True
+    Back (Finished _) -> False
+    Back (Ended _) -> False
+    Back (AsksUp _) -> True
+    Back (Awaits _ _) -> True
+
+doneRunning :: Scene -> Bool
+doneRunning scene = scene.status `elem` [Just Done, Just Merged] && runs scene.worker
 
 -- | The edit with every edge taken out, so its graph is an antichain.
 edgeless :: Edit Int Item -> Edit Int Item
