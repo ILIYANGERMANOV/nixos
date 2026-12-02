@@ -5,6 +5,9 @@ module State.Run.Id (
     RunId,
     TaskId (..),
     TaskRef (..),
+    SliceId,
+    sliceIdText,
+    newSliceId,
     AgentId (..),
     SpanId (..),
     TaskNo (..),
@@ -28,6 +31,7 @@ module State.Run.Id (
 
 import Data.Bits (xor)
 import Data.ByteString qualified as BS
+import Data.Char (isSpace)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -49,6 +53,26 @@ A new breakdown may reuse an id.
 -}
 data TaskRef = TaskRef {task :: TaskId, breakdown :: Natural}
     deriving stock (Eq, Ord, Show)
+
+{- | A slice of an engineer's plan, by the id the lead gives it. Built only
+by 'newSliceId'.
+-}
+newtype SliceId = SliceId Text
+    deriving stock (Eq, Ord, Show)
+
+sliceIdText :: SliceId -> Text
+sliceIdText (SliceId slice) = slice
+
+{- | A slice's id, or why it is none: one word with no comma, as @--after@
+lists ids comma-separated, and not @none@ (@--after none@).
+-}
+newSliceId :: Text -> Either Text SliceId
+newSliceId raw
+    | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
+        Left "a slice id is one word with no comma"
+    | raw == "none" =
+        Left "the word none stands for no slice in --after: name the slice otherwise"
+    | otherwise = Right (SliceId raw)
 
 -- | A subagent's id, as its agent gives it: Claude Code's are hex.
 newtype AgentId = AgentId {agentIdText :: Text}

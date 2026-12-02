@@ -181,6 +181,7 @@ kind =
         , withAfter = \deps task -> task {deps}
         , childNode = childTaskId
         , settles = settling
+        , finishedAs = OnceIdle
         , enables = isMerged
         , seed = []
         , retries = always 1

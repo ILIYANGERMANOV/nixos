@@ -51,7 +51,7 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -163,7 +163,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Child (..),
-    Event (TaskDropped),
+    Event (SliceAdded, SliceDropped, TaskDropped),
     FlowName (..),
     Handover (..),
     Note (..),
@@ -171,6 +171,8 @@ import State.Run.Event (
     Repo,
     RunId,
     RunLabel,
+    Slice (Slice),
+    SliceMove (..),
     SpanId (..),
     StateName (..),
     Stop (..),
@@ -195,8 +197,10 @@ import State.Run.Id (
     EventRef,
     eventIdText,
     eventRefText,
+    newSliceId,
     parseEventId,
     parseEventRef,
+    sliceIdText,
  )
 import State.Run.Work qualified as Work
 import State.Run.Work.Task qualified as Task
@@ -217,8 +221,10 @@ import State.Step.Artifact (
     parseNonBlank,
     parsePrUrl,
     parseRepo,
+    parseSha,
     planName,
     prUrlRule,
+    shaRule,
     shellPath,
     shellPathRule,
     topicText,
@@ -704,6 +710,24 @@ commandInfo steps scope =
                 "task"
                 "Add a task to the breakdown, change one, or drop one"
                 (Optparse.hsubparser (taskAdd <> taskChange <> taskDrop))
+            , sub
+                "slice"
+                "Add, change or drop a slice; record its worker or its merge"
+                ( Optparse.hsubparser
+                    ( sliceAdd
+                        <> sliceChange
+                        <> sliceDrop
+                        <> sliceMerged
+                        <> sliceMove
+                            "spawned"
+                            "An implementer was sent to the slice, at its live version: when the spawn hook missed it"
+                            WorkerSent
+                        <> sliceMove
+                            "stopped"
+                            "The slice's implementer was stopped: when the stop hook missed it"
+                            (const WorkerStopped)
+                    )
+                )
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
                     HandOver
@@ -913,6 +937,54 @@ commandInfo steps scope =
         sub "drop" "Drop a task no agent works on and no live task builds on" $
             (\raw -> Right (OnRun (Record (OnTask (TaskId raw) TaskDropped))))
                 <$> textArgument "<id>"
+    sliceAdd =
+        freeText "add" "Add a slice at any step: it joins the plan, last" $
+            ( \raw after brief ->
+                OnRun . Record . Plain . SliceAdded
+                    <$> (Slice <$> sliceOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
+            )
+                <$> textArgument "<id>"
+                <*> optional sliceAfter
+                <*> sentence "<brief>"
+    sliceChange =
+        freeText
+            "change"
+            "Change a slice at any step: once a worker was sent, its brief's next version"
+            $ ( \raw after given ->
+                    ( \slice waits brief -> OnRun (Record (ChangesSlice slice (rebriefed waits brief)))
+                    )
+                        <$> sliceOf raw
+                        <*> traverse sliceDeps after
+                        <*> traverse (briefOf . Text.unwords) given
+              )
+                <$> textArgument "<id>"
+                <*> optional sliceAfter
+                <*> optional (some (textArgument "<brief>"))
+    -- The slice with each part given in place of its own.
+    rebriefed waits brief (Slice one deps old) =
+        Slice one (fromMaybe deps waits) (fromMaybe old brief)
+    sliceDrop =
+        sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
+            fmap (OnRun . Record . Plain . SliceDropped) . sliceOf <$> textArgument "<id>"
+    sliceMerged =
+        sub "merged" "The slice's branch merged into the PR branch, at this commit" $
+            ( \raw sha ->
+                (\slice merge -> OnRun (Record (MovesSlice slice (const (SliceMerged merge)))))
+                    <$> sliceOf raw
+                    <*> parsedOr ("sha " <> sha) shaRule (parseSha sha)
+            )
+                <$> textArgument "<id>"
+                <*> textArgument "<sha>"
+    sliceMove name about move =
+        sub name about $
+            fmap (\slice -> OnRun (Record (MovesSlice slice move))) . sliceOf
+                <$> textArgument "<id>"
+    sliceOf raw = first (usage raw) (newSliceId raw)
+    sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
+    sliceDeps raw =
+        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
+    briefOf raw =
+        parsedOr ("brief " <> raw) "a brief is one line, not blank" (parseNonBlank raw)
     baseOption =
         textOption
             "base"
@@ -1805,6 +1877,7 @@ explain g fuel at = \case
                     <> ": a merged task moves no more"
                 )
                 "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
+    SliceRefused refusal -> sliceRefused refusal
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -1922,6 +1995,108 @@ explain g fuel at = \case
     rule qid = "state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
     triage qid = rule qid <> " | state forward " <> qid
     versionText (Work.Revision n) = "v" <> tshow n
+    slice = ("slice " <>) . sliceIdText
+    slices = Text.unwords . map sliceIdText . toList
+    sliceRefused = \case
+        Work.Unknown one ->
+            refused
+                "unknown_slice"
+                (slice one <> " is not in the plan")
+                ("state show, then " <> sliceAddUsage)
+        Work.Exists one ->
+            refused
+                (slice one)
+                "the plan has a slice of that id already"
+                ("state show, then " <> sliceChangeUsage <> " to change it")
+        Work.Dropped one ->
+            refused
+                (slice one)
+                "it was dropped, and a dropped slice's id is never used again"
+                "state show, then name the slice by a new id"
+        Work.Cycle ring ->
+            refused
+                "slice_cycle"
+                ("slices " <> slices ring <> " would wait on each other in a cycle")
+                ( "state show, then "
+                    <> sliceChangeUsage
+                    <> " that waits on no slice of the cycle"
+                )
+        Work.Needed one needing ->
+            refused
+                ("dropping " <> slice one)
+                ("slices " <> slices needing <> " wait on it")
+                ( "state show, then "
+                    <> sliceChangeUsage
+                    <> " for each of them, so none waits on it"
+                )
+        Work.Full cap ->
+            refused
+                "a new slice"
+                ("the plan holds its cap of " <> tshow cap <> " live slices at the run's Fuel")
+                "state slice drop <id> for a slice the plan no longer needs, or fold the work into one: state slice change <id> \"<brief>\""
+        Work.Unstopped one ->
+            refused
+                ("dropping " <> slice one)
+                "its implementer runs: its stop is recorded first"
+                ( "stop the implementer, then state slice stopped "
+                    <> sliceIdText one
+                    <> ", then state slice drop "
+                    <> sliceIdText one
+                )
+        Work.NotLive one v ->
+            refused
+                ("version " <> versionText v <> " of " <> slice one)
+                "it is not the slice's live version: its brief changed since"
+                "state show, then brief the implementer at the live version"
+        Work.VersionDone one v ->
+            refused
+                ("a worker for " <> slice one)
+                ("version " <> versionText v <> " is done: a change makes a new one")
+                ( "state slice merged "
+                    <> sliceIdText one
+                    <> " <sha> once merged | state slice change "
+                    <> sliceIdText one
+                    <> " \"<brief>\" for more work"
+                )
+        Work.OutOfRetries one v ->
+            refused
+                ("a retry of " <> slice one)
+                ("version " <> versionText v <> " spent its retries at the run's Fuel")
+                (replan one)
+        Work.OutOfSuccessors one v ->
+            refused
+                ("a successor for " <> slice one)
+                ("version " <> versionText v <> " spent its successors at the run's Fuel")
+                (replan one)
+        Work.NeverSent one v ->
+            refused
+                ("the hand-back of " <> slice one)
+                ("no worker of version " <> versionText v <> " was sent")
+                ("state slice spawned " <> sliceIdText one <> ", if its spawn went unrecorded")
+        Work.Unsettled open ->
+            refused
+                "the slices' end"
+                ("slices not merged: " <> slices open)
+                "state next"
+        -- A slice's worker is a span of the lead's session, never a child run: none of these is met.
+        Work.StillRunning one _ -> spanOnly (slice one)
+        Work.SpawnedTwice child -> spanOnly ("child " <> runIdText child)
+        Work.UnknownChild child -> spanOnly ("child " <> runIdText child)
+        Work.ChildOver child -> spanOnly ("child " <> runIdText child)
+        Work.AtWork one -> spanOnly (slice one)
+        Work.StopUntriaged child -> spanOnly ("child " <> runIdText child)
+        Work.AwaitsUser child -> spanOnly ("child " <> runIdText child)
+        Work.Busy busy -> spanOnly ("slices " <> slices busy)
+    replan one =
+        "state slice change "
+            <> sliceIdText one
+            <> " \"<brief>\" to re-plan it, or state slice drop "
+            <> sliceIdText one
+    spanOnly what =
+        refused
+            what
+            "a slice's worker is a span of the lead's session, no child run"
+            "state show"
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -1985,6 +2160,28 @@ refusalCode =
                 Task.TaskMerged {} -> "task_merged"
                 Task.NoTaskAdded -> "no_task_added"
                 Task.Taken {} -> "task_id_taken"
+            SliceRefused inner -> case inner of
+                Work.Unknown {} -> "unknown_slice"
+                Work.Exists {} -> "slice_exists"
+                Work.Cycle {} -> "slice_cycle"
+                Work.Dropped {} -> "slice_dropped"
+                Work.Needed {} -> "slice_needed"
+                Work.Full {} -> "plan_full"
+                Work.Unstopped {} -> "unstopped"
+                Work.NotLive {} -> "not_live"
+                Work.VersionDone {} -> "version_done"
+                Work.OutOfRetries {} -> "out_of_retries"
+                Work.OutOfSuccessors {} -> "out_of_successors"
+                Work.NeverSent {} -> "never_sent"
+                Work.Unsettled {} -> "unsettled"
+                Work.StillRunning {} -> "still_running"
+                Work.SpawnedTwice {} -> "spawned_twice"
+                Work.UnknownChild {} -> "unknown_child"
+                Work.ChildOver {} -> "child_over"
+                Work.AtWork {} -> "at_work"
+                Work.StopUntriaged {} -> "stop_untriaged"
+                Work.AwaitsUser {} -> "awaits_user"
+                Work.Busy {} -> "busy"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
@@ -2017,6 +2214,14 @@ taskAddUsage = "state task add <id> <title> --base <base> --branch <branch> --fu
 -- | @state task change@ as a fix names it, to build on other tasks.
 taskChangeUsage :: Text
 taskChangeUsage = "state task change <id> --base <base> --after <id>,...|none"
+
+-- | @state slice add@ as a fix names it.
+sliceAddUsage :: Text
+sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
+
+-- | @state slice change@ as a fix names it, to wait on other slices.
+sliceChangeUsage :: Text
+sliceChangeUsage = "state slice change <id> --after <id>,...|none"
 
 -- | Where the run is, by its state's name.
 atText :: Node -> Text

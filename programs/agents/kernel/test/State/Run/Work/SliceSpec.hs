@@ -1,0 +1,247 @@
+module State.Run.Work.SliceSpec (spec) where
+
+import Control.Monad (foldM, void)
+import Data.Either (fromRight)
+import Data.Function ((&))
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import State.Category.Fuel (Fuel (..))
+import State.Run.Event (
+    Envelope (..),
+    Event (SliceAdded, SliceMoved, Started),
+    Sha (..),
+    Slice (..),
+    SliceId,
+    SliceMove (..),
+    Source (..),
+ )
+import State.Run.EventGen (fuelSet, genSha, line, logOf, sliceId, start, titled)
+import State.Run.Fold (RunState (..), replay)
+import State.Run.Id (Digest (..))
+import State.Run.RunGen (g)
+import State.Run.Work (
+    Attempt (..),
+    Ending (..),
+    Life (..),
+    Refusal (..),
+    Revision (..),
+    Stamp (..),
+ )
+import State.Run.Work qualified as Work
+import State.Run.Work.Slice (SliceWork)
+import State.Run.Work.Slice qualified as Slice
+import Test.Hspec (Spec, describe, it, shouldBe)
+import Test.Hspec.Hedgehog (hedgehog)
+
+spec :: Spec
+spec = describe "State.Run.Work.Slice" $ do
+    describe "the plan" $ do
+        it "takes slices in the order added, each waiting on the ones it names" $
+            map (\slice -> (slice.id, slice.deps)) . Work.nodesOf Slice.kind
+                <$> planned [add "s1" [], add "s2" ["s1"]]
+                `shouldBe` Right [(s "s1", []), (s "s2", [s "s1"])]
+        it "refuses an id it has, one dropped, and a slice waiting on one it lacks" $
+            map
+                planned
+                [ [add "s1" [], add "s1" []]
+                , [add "s1" [], Slice.dropped (s "s1"), add "s1" []]
+                , [add "s2" ["s1"]]
+                ]
+                `shouldBe` [Left (Exists (s "s1")), Left (Dropped (s "s1")), Left (Unknown (s "s1"))]
+        it "refuses a change that would make slices wait on each other" $
+            ringOf (planned [add "s1" [], add "s2" ["s1"], change "s1" ["s2"]])
+                `shouldBe` Left [s "s1", s "s2"]
+        it "refuses to drop a slice a live slice waits on" $
+            planned [add "s1" [], add "s2" ["s1"], Slice.dropped (s "s1")]
+                `shouldBe` Left (Needed (s "s1") (s "s2" :| []))
+        it "refuses a slice past its cap of live slices at each Fuel" $
+            map
+                ( \(fuel, cap) ->
+                    planned
+                        [ Slice.added fuel 1 (sliceOf (Text.pack (show n)) [])
+                        | n <- [1 .. cap + 1 :: Int]
+                        ]
+                )
+                [(Low, 8), (Balanced, 20), (Max, 100)]
+                `shouldBe` map (Left . Full) [8, 20, 100]
+
+    describe "a slice's brief" $ do
+        it "changes in place before a worker was sent, and makes its next version after" $
+            map
+                (fmap (`Slice.liveVersion` s "s1") . planned)
+                [ [add "s1" [], rebrief "s1" "two"]
+                , [add "s1" [], send "s1", rebrief "s1" "two"]
+                ]
+                `shouldBe` [Right 1, Right 2]
+        it "reopens a merged slice once changed past its worker" $
+            (\work -> Work.settledAt Slice.kind work (s "s1"))
+                <$> planned [add "s1" [], send "s1", merge "s1", rebrief "s1" "more"]
+                `shouldBe` Right False
+
+    describe "a slice's worker" $ do
+        it "is one attempt however often its spawn is recorded" $
+            (`Work.attemptsOf` s "s1") <$> planned [add "s1" [], send "s1", send "s1"]
+                `shouldBe` Right [Attempt (Revision 1) Runs]
+        it "holds a spawn, a stop and a merge recorded again, and nothing before" $
+            map
+                ( fmap
+                    ( \work ->
+                        [ Slice.holds (s "s1") move work
+                        | move <- [WorkerSent 1, WorkerStopped, SliceMerged sha]
+                        ]
+                    )
+                    . planned
+                )
+                [[add "s1" []], [add "s1" [], send "s1", merge "s1"]]
+                `shouldBe` [Right [False, True, False], Right [True, False, True]]
+        it "is refused past the Fuel's retries, a stop counting as one" $
+            map
+                ( \fuel ->
+                    void $ planned [add "s1" [], sendAt fuel, stop, sendAt fuel, stop, sendAt fuel]
+                )
+                [Low, Balanced]
+                `shouldBe` [Left (OutOfRetries (s "s1") (Revision 1)), Right ()]
+        it "keeps a running slice until its stop is recorded, then drops it" $
+            map
+                (fmap (Work.nodesOf Slice.kind) . planned . ([add "s1" [], send "s1"] <>))
+                [[Slice.dropped (s "s1")], [stop, Slice.dropped (s "s1")]]
+                `shouldBe` [Left (Unstopped (s "s1")), Right []]
+
+    describe "the slices' join" $ do
+        it
+            "waits on a done slice until the lead merges it, sending it no worker meanwhile"
+            $ ( \work ->
+                    ( Work.settled Slice.kind work
+                    , map (.id) (Work.ready Slice.kind [] work)
+                    , Work.unrecorded Slice.kind work (s "s1")
+                    )
+              )
+                <$> planned [add "s1" [], add "s2" ["s1"], send "s1", done "s1"]
+                `shouldBe` Right (False, [], True)
+        it "frees a slice's dependents once it merged, and settles once all merged" $
+            map
+                ( fmap
+                    ( \work -> (map (.id) (Work.ready Slice.kind [] work), Work.settled Slice.kind work)
+                    )
+                    . planned
+                    . ([add "s1" [], add "s2" ["s1"], send "s1", done "s1", merge "s1"] <>)
+                )
+                [[], [send "s2", done "s2", merge "s2"]]
+                `shouldBe` [Right ([s "s2"], False), Right ([], True)]
+
+    it "takes a spawn the hook and the lead both record as one worker" $
+        (`Work.attemptsOf` s "s1") . (.slices)
+            <$> replay
+                g
+                ( logOf (Started start :| [fuelSet Low, SliceAdded (sliceOf "s1" []), spawn])
+                    <> pure ((line 4 spawn) {source = Hook (Digest "00000000deadbeef")})
+                )
+            `shouldBe` Right [Attempt (Revision 1) Runs]
+
+    it "acyclic: no sequence of slice edits stores a cycle" . hedgehog $ do
+        edits <- forAll ((<>) <$> genPlan <*> Gen.list (Range.linear 1 12) genEdit)
+        let work = foldl (\now step -> fromRight now (edited step now)) Work.empty edits
+            live = Work.nodesOf Slice.kind work
+        cover 10 "a slice waits on another" (not (all (null . (.deps)) live))
+        kahn live === True
+
+    it "replay: merges joined in any order, or one again, give one status"
+        . hedgehog
+        $ do
+            merges <-
+                forAll (Gen.list (Range.linear 1 8) ((,) <$> Gen.element ids <*> genSha))
+            shuffled <- forAll (Gen.shuffle (zip [1 ..] merges))
+            again <- forAll (Gen.element (zip [1 ..] merges))
+            let joined = foldl (\now (n, merge') -> merged n merge' now) base
+                base = fromRight' (planned [add i [] | i <- ids])
+                once = joined (zip [1 ..] merges)
+            cover 10 "a slice merged twice" (length merges > length ids)
+            ( Work.statuses (joined shuffled)
+                , Work.statuses (joined (zip [1 ..] merges <> [again]))
+                )
+                === (Work.statuses once, Work.statuses once)
+  where
+    s = sliceId
+    planned = foldM (&) Work.empty
+    add slice deps = Slice.added Low 1 (sliceOf slice deps)
+    change slice deps = Slice.changed (sliceOf slice deps)
+    rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief))
+    send slice work =
+        Slice.moved
+            Low
+            (Stamp 9)
+            (s slice)
+            (WorkerSent (Slice.liveVersion work (s slice)))
+            work
+    sendAt fuel work =
+        Slice.moved
+            fuel
+            (Stamp 9)
+            (s "s1")
+            (WorkerSent (Slice.liveVersion work (s "s1")))
+            work
+    stop = Slice.moved Low (Stamp 9) (s "s1") WorkerStopped
+    merge slice = Slice.moved Low (Stamp 9) (s slice) (SliceMerged sha)
+    done slice work =
+        Work.ended Slice.kind (s slice) (Work.versionOf work (s slice)) Completed work
+    merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha')
+    ringOf = either (Left . sortedRing) Right
+    sortedRing = \case
+        Cycle ring -> NonEmpty.toList (NonEmpty.sort ring)
+        other -> error (show other)
+    spawn = SliceMoved (s "s1") (WorkerSent 1)
+
+ids :: [Text]
+ids = ["s1", "s2", "s3"]
+
+sha :: Sha
+sha = Sha (Text.replicate 4 "0123456789")
+
+sliceOf :: Text -> [Text] -> Slice
+sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
+
+fromRight' :: (Show e) => Either e a -> a
+fromRight' = either (error . show) id
+
+-- | An edit the lead makes to a slice of the plan.
+data Edit = Add Slice | Change Slice | Drop SliceId
+    deriving stock (Show)
+
+-- | Each slice added, waiting on some of those before it.
+genPlan :: Gen [Edit]
+genPlan =
+    traverse
+        (\(n, slice) -> Add . sliceOf slice <$> Gen.subsequence (take n ids))
+        (zip [0 ..] ids)
+
+-- | One edit of a few slices, which the plan takes or refuses.
+genEdit :: Gen Edit
+genEdit = do
+    slice <- Gen.element ids
+    deps <- Gen.subsequence ids
+    Gen.element
+        [Add (sliceOf slice deps), Change (sliceOf slice deps), Drop (sliceId slice)]
+
+edited :: Edit -> SliceWork -> Either (Refusal SliceId) SliceWork
+edited = \case
+    Add slice -> Slice.added Low 1 slice
+    Change slice -> Slice.changed slice
+    Drop slice -> Slice.dropped slice
+
+{- | No slice waits on itself: Kahn's order, taking a slice once every slice
+it waits on is taken, takes them all.
+-}
+kahn :: [Slice] -> Bool
+kahn = go []
+  where
+    go taken left = case [slice | slice <- left, all (`elem` taken) slice.deps] of
+        [] -> null left
+        free ->
+            go
+                (taken <> map (.id) free)
+                [slice | slice <- left, slice.id `notElem` map (.id) free]

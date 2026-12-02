@@ -202,6 +202,7 @@ import State.Run.Event (
     RunId,
     Said (Ended),
     Shape (..),
+    SliceId,
     SpanEnding,
     SpanId (..),
     Start (..),
@@ -228,6 +229,8 @@ import State.Run.Gap qualified as Gap
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
+import State.Run.Work.Slice (SliceWork)
+import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
@@ -304,6 +307,8 @@ data RunState = RunState
     -}
     , fans :: Map ScopedFan TaskWork
     -- ^ Each fan-out's tasks and child runs, by its name in its scopes: none before its breakdown.
+    , slices :: SliceWork
+    -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
     , latest :: Maybe Url
@@ -472,6 +477,7 @@ data Refusal
     | -- | A ruling whose basis names a line this run never logged.
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
+    | SliceRefused (Work.Refusal SliceId)
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -618,6 +624,7 @@ begin g envelope = case runStart envelope.event of
                 , workers = []
                 , agentEnded = Nothing
                 , fans = Map.empty
+                , slices = Work.empty
                 , ticket = Nothing
                 , latest = Nothing
                 , onTarget = Nothing
@@ -679,6 +686,10 @@ runStart = \case
     UserNeededDone _ _ -> Nothing
     StopgapSet {} -> Nothing
     StopgapUnset _ _ -> Nothing
+    SliceAdded _ -> Nothing
+    SliceChanged _ -> Nothing
+    SliceDropped _ -> Nothing
+    SliceMoved _ _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -873,10 +884,18 @@ applyEvent g state n = \case
         unlessStopped
             (Right state {stopgaps = Map.insert at (Stopgap n value reason) state.stopgaps})
     StopgapUnset at _ -> unlessStopped (Right state {stopgaps = Map.delete at state.stopgaps})
+    -- A slice's event is taken at any step: the lead plans and edits slices as it goes.
+    SliceAdded slice -> going (inSlices (Slice.added (fuelOf state) n slice))
+    SliceChanged slice -> going (inSlices (Slice.changed slice))
+    SliceDropped slice -> going (inSlices (Slice.dropped slice))
+    SliceMoved slice move -> going (inSlices (Slice.moved (fuelOf state) (Stamp n) slice move))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
     working after = after {agentEnded = Nothing}
+    inSlices change =
+        (\slices -> state {slices})
+            <$> Bifunctor.first SliceRefused (change state.slices)
     {- A round reopens its fan-out where the request in focus stands at its
     merge only: a waiting request's cursor stays where it stood, so its
     merge, on the turn back, is refused until the round's task settles (a

@@ -297,6 +297,7 @@ import State.Run.Event (
     Session (..),
     SessionId (..),
     Sha,
+    SliceMove (..),
     Source (..),
     SpanEnding (NoHandback),
     SpanId (..),
@@ -331,7 +332,13 @@ import State.Run.Fold (
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
-import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Id (
+    EventRef (..),
+    digestOf,
+    eventRefText,
+    numberedText,
+    sliceIdText,
+ )
 import State.Run.Place (
     Liveness (..),
     Relocation (Moves, Stays),
@@ -340,6 +347,7 @@ import State.Run.Place (
  )
 import State.Run.Place qualified as Place
 import State.Run.Work qualified as Work
+import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
@@ -1456,6 +1464,8 @@ execute steps = \case
             OnTasks _ _ -> Nothing
             NeedDone _ _ -> Nothing
             MovesTask _ _ -> Nothing
+            ChangesSlice _ _ -> Nothing
+            MovesSlice _ _ -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
         ShowRun -> Nothing
@@ -2160,10 +2170,19 @@ recordedAs recording written = case recording of
     OnTasks _ _ -> recorded written
     NeedDone _ _ -> recorded written
     MovesTask _ _ -> recorded written
+    ChangesSlice _ _ -> recorded written
+    MovesSlice _ _ -> recorded written
 
 -- | What every write that prints no advice of its own says to run next.
 nextLine :: Text
 nextLine = "next: state next\n"
+
+-- | A slice's move as @state slice@ spells it, its version after a spawn.
+sliceMoveText :: SliceMove -> Text
+sliceMoveText = \case
+    WorkerSent version -> "spawned v" <> tshow version
+    WorkerStopped -> "stopped"
+    SliceMerged sha -> "merged " <> Codec.shaText sha
 
 {- | The file a recording reads, read beforehand, which it registers as an
 artifact of its kind, and 'nextAsk', the qid of a question the plan asks.
@@ -2193,6 +2212,23 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                                 <> taskIdText task
                                 <> " "
                                 <> Codec.taskStateArgs moved
+                                <> " already: nothing written\n"
+                                <> nextLine
+                            )
+                    )
+                )
+    -- A worker's spawn or stop, or a merge, recorded by the hook and the lead both: logged once.
+    Record (MovesSlice slice move)
+        | Slice.holds slice (move (Slice.liveVersion state.slices slice)) state.slices ->
+            Right
+                ( Plan
+                    []
+                    ( \_ _ ->
+                        printed
+                            ( "slice "
+                                <> sliceIdText slice
+                                <> " "
+                                <> sliceMoveText (move (Slice.liveVersion state.slices slice))
                                 <> " already: nothing written\n"
                                 <> nextLine
                             )
@@ -2418,6 +2454,8 @@ fileRead recording file = case recording of
     OnTasks _ _ -> ([], "")
     NeedDone _ _ -> ([], "")
     MovesTask _ _ -> ([], "")
+    ChangesSlice _ _ -> ([], "")
+    MovesSlice _ _ -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2515,6 +2553,12 @@ namedEvent g state worktreeHead n = \case
     NeedDone ref note -> Right (UserNeededDone ref.seq note)
     MovesTask task moved ->
         onTask task (`TaskMoved` moved)
+    ChangesSlice slice edit ->
+        SliceChanged . edit
+            <$> refusedAs
+                (Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices))
+    MovesSlice slice move ->
+        Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
   where
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state

@@ -153,6 +153,10 @@ data Kind w i a s = Kind
     , childNode :: Child -> ChildTask i
     -- ^ The node a child run took, as its @spawned@ names it.
     , settles :: s -> Settling
+    , finishedAs :: Settling
+    {- ^ How a node settles once its worker finished, while no status is
+    recorded: settled, or waiting on the lead's record.
+    -}
     , enables :: s -> Bool
     -- ^ The statuses that free the nodes waiting on it.
     , seed :: [a]
@@ -925,17 +929,26 @@ childrenOf kind work node =
     , kind.childNode childRun.child == Tasked node
     ]
 
-{- | The node is settled, by its status's 'Settling': with no status, once
-its latest child finished. A stopped child leaves it open: another child
-may take it, or the lead sets it aside.
+{- | The node is settled, by its 'Settling': with no status, open until its
+worker finished. A stopped child leaves it open: another child may take it,
+or the lead sets it aside.
 -}
 settledAt :: (Ord i) => Kind w i a s -> Work i a s n -> i -> Bool
-settledAt kind work node = case kind.settles <$> statusOf work node of
+settledAt kind work node = case settlingAt kind work node of
     Just Aside -> True
     Just OnceIdle -> not (any live (childrenOf kind work node))
     Just Open -> False
     Just Awaited -> False
-    Nothing -> finished kind work node
+    Nothing -> False
+
+{- | How the node settles: by its status, else by the kind's 'finishedAs'
+once its worker finished, else not yet.
+-}
+settlingAt :: (Ord i) => Kind w i a s -> Work i a s n -> i -> Maybe Settling
+settlingAt kind work node = case (statusOf work node, finished kind work node) of
+    (Just status, _) -> Just (kind.settles status)
+    (Nothing, True) -> Just kind.finishedAs
+    (Nothing, False) -> Nothing
 
 -- | The await may end: every live node is settled.
 settled :: (Ord i) => Kind w i a s -> Work i a s n -> Bool
@@ -985,7 +998,7 @@ ready kind asking work =
     , all (enabled kind work) (kind.after node)
     ]
   where
-    awaited this = case kind.settles <$> statusOf work this of
+    awaited this = case settlingAt kind work this of
         Just Awaited -> True
         Just Aside -> False
         Just OnceIdle -> False

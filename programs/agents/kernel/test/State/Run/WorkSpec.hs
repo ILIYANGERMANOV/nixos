@@ -328,6 +328,7 @@ itemsAs runsAs =
             Shelved -> Aside
             Reworking -> Open
             Pending -> Awaited
+        , finishedAs = OnceIdle
         , enables = \case
             Done -> False
             Merged -> True

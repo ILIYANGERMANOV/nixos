@@ -1615,6 +1615,39 @@ spec = describe "the state binary" $ do
                 stopped
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
 
+        describe "an engineer's slices" $ do
+            it
+                "plans slices at any step, logs a spawn recorded twice once, and refuses a cycle with a fix"
+                $ \repo -> do
+                    _ <- startedRun bin repo
+                    for_
+                        [ ["slice", "add", "s1", "Build", "the", "parser"]
+                        , ["slice", "add", "s2", "--after", "s1", "Wire", "it", "in"]
+                        , ["slice", "spawned", "s1"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    again <- succeeded =<< state bin repo ["slice", "spawned", "s1"]
+                    fix <- fixOf bin repo ["slice", "change", "s1", "--after", "s2"]
+                    followed bin fix repo ["show"]
+                    _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
+                    types <- loggedTypes bin repo
+                    (again, fix, filter ("slice_" `Text.isPrefixOf`) types)
+                        `shouldBe` ( ["slice s1 spawned v1 already: nothing written", "next: state next"]
+                                   , "state show, then state slice change <id> --after <id>,...|none that waits on no slice of the cycle"
+                                   , ["slice_added", "slice_added", "slice_spawned", "slice_merged"]
+                                   )
+
+            it "refuses to drop a running slice until its stop is recorded" $ \repo -> do
+                _ <- startedRun bin repo
+                for_
+                    [["slice", "add", "s1", "Build", "it"], ["slice", "spawned", "s1"]]
+                    (succeeded <=< state bin repo)
+                fix <- fixOf bin repo ["slice", "drop", "s1"]
+                fix
+                    `shouldBe` "stop the implementer, then state slice stopped s1, then state slice drop s1"
+                followed bin fix repo ["slice", "stopped", "s1"]
+                followed bin fix repo ["slice", "drop", "s1"]
+
         describe "the 10x" $ do
             it
                 "rules one child's question, forwards the other's Security question, and resumes both"

@@ -1,0 +1,139 @@
+{- | The engineer's slice as a kind of work ("State.Run.Work"): the slices
+the lead plans, an implementer sent to each as a span of the lead's session,
+and the merge of each slice's branch into the PR branch.
+
+A slice moves Planned, Running, Done, Merged. Only the merge is recorded as
+a status, at the slice's live brief version; the rest is read off its
+workers: Running while one runs, Done once one completed the live version.
+A slice waits on the slices it names merged, as GitHub Actions' @needs@
+waits for success, and is settled once merged or dropped: a Done slice
+waits on the lead's merge, and takes no worker meanwhile.
+
+The lead adds, changes and drops slices at any step. A change once a
+worker was sent makes the brief's next version, so a merge of the older one
+no longer settles the slice.
+-}
+module State.Run.Work.Slice (
+    SliceWork,
+    Merged (..),
+    kind,
+    added,
+    changed,
+    dropped,
+    moved,
+    holds,
+    liveVersion,
+) where
+
+import Numeric.Natural (Natural)
+import State.Category.Flow (AgentRole (..))
+import State.Category.Fuel (Fuel, PerFuel (..))
+import State.Run.Event (
+    ChildTask (..),
+    Sha,
+    Slice (..),
+    SliceId,
+    SliceMove (..),
+ )
+import State.Run.Work (
+    AsSpan (..),
+    Attempt (..),
+    Edit (..),
+    Kind (..),
+    Life (..),
+    Refusal,
+    Revision (..),
+    Settling (..),
+    Stamp,
+    Work,
+ )
+import State.Run.Work qualified as Work
+
+type SliceWork = Work SliceId Slice Merged ()
+
+-- | The slice's branch merged into the PR branch, which was at this commit then.
+newtype Merged = Merged Sha
+    deriving stock (Eq, Show)
+
+{- | An implementer per slice, as a span. Its caps by Fuel (Low, Balanced,
+Max): live slices per plan 8, 20, 100; retries of a version 1, 2, 5;
+successors of a version 3, 6, 20.
+-}
+kind :: Kind AsSpan SliceId Slice Merged
+kind =
+    Kind
+        { noun = "slice"
+        , worker = AgentRole "implementer"
+        , runsAs =
+            AsSpan
+                { successors = PerFuel {low = 3, balanced = 6, max = 20}
+                , perPlan = PerFuel {low = 8, balanced = 20, max = 100}
+                }
+        , key = (.id)
+        , after = (.deps)
+        , buildsOn = const []
+        , withAfter = \deps slice -> slice {deps}
+        , -- A span is no child run: no child takes a slice.
+          childNode = const Untasked
+        , settles = \(Merged _) -> OnceIdle
+        , finishedAs = Awaited
+        , enables = \(Merged _) -> True
+        , seed = []
+        , retries = PerFuel {low = 1, balanced = 2, max = 5}
+        }
+
+{- | A slice added at seq @n@ joins the plan, last: refused under an id the
+plan has or had, naming a slice it lacks, or past the plan's cap at this Fuel.
+-}
+added ::
+    Fuel -> Natural -> Slice -> SliceWork -> Either (Refusal SliceId) SliceWork
+added = Work.grow kind
+
+{- | The slice of its id is this one from here on, at any step: refused for a
+slice the plan lacks, a dependency it lacks, or a cycle.
+-}
+changed :: Slice -> SliceWork -> Either (Refusal SliceId) SliceWork
+changed = Work.edit kind . Change
+
+{- | The slice leaves the plan, its id never used again: refused while its
+worker runs unstopped, or a live slice waits on it.
+-}
+dropped :: SliceId -> SliceWork -> Either (Refusal SliceId) SliceWork
+dropped = Work.edit kind . Drop
+
+{- | A worker sent to the slice or stopped ('Work.sent', 'Work.halt'), or the
+slice merged at its live version, this write's stamp deciding over an
+earlier merge of it.
+-}
+moved ::
+    Fuel ->
+    Stamp ->
+    SliceId ->
+    SliceMove ->
+    SliceWork ->
+    Either (Refusal SliceId) SliceWork
+moved fuel stamp slice move work = case move of
+    WorkerSent version -> Work.sent kind fuel slice (Revision version) work
+    WorkerStopped -> Work.halt kind slice work
+    SliceMerged sha ->
+        Work.record stamp slice (Work.versionOf work slice) (Merged sha) work
+            <$ Work.known kind slice work
+
+{- | The move holds already on a live slice, so recording it again logs
+nothing: its worker runs at that version, none runs to stop, or the slice
+merged at this commit. A slice the plan lacks holds nothing: the record is
+refused.
+-}
+holds :: SliceId -> SliceMove -> SliceWork -> Bool
+holds slice move work = case (Work.known kind slice work, move) of
+    (Left _, _) -> False
+    (Right _, WorkerSent version) -> Attempt (Revision version) Runs `elem` attempts
+    (Right _, WorkerStopped) -> all ((/= Runs) . (.life)) attempts
+    (Right _, SliceMerged sha) -> Work.statusOf work slice == Just (Merged sha)
+  where
+    attempts = Work.attemptsOf work slice
+
+-- | The slice's brief version a worker sent now is briefed at.
+liveVersion :: SliceWork -> SliceId -> Natural
+liveVersion work slice = case Work.versionOf work slice of
+    Revision version -> version

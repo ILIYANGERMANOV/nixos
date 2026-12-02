@@ -1,0 +1,19 @@
+Usage: state slice COMMAND
+
+  Add, change or drop a slice; record its worker or its merge
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  add                      Add a slice at any step: it joins the plan, last
+  change                   Change a slice at any step: once a worker was sent,
+                           its brief's next version
+  drop                     Drop a slice no implementer runs on and no live slice
+                           waits on
+  merged                   The slice's branch merged into the PR branch, at this
+                           commit
+  spawned                  An implementer was sent to the slice, at its live
+                           version: when the spawn hook missed it
+  stopped                  The slice's implementer was stopped: when the stop
+                           hook missed it

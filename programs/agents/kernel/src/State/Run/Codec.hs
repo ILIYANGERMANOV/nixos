@@ -47,6 +47,7 @@ import State.Run.Event (
     Event (..),
     HandoverReason (..),
     InstructionKind (..),
+    SliceMove (..),
     Stop (..),
     StopReason (..),
     TaskState (..),
@@ -123,6 +124,13 @@ eventType = \case
     UserNeededDone _ _ -> "user_needed_done"
     StopgapSet {} -> "stopgap_set"
     StopgapUnset _ _ -> "stopgap_unset"
+    SliceAdded _ -> "slice_added"
+    SliceChanged _ -> "slice_changed"
+    SliceDropped _ -> "slice_dropped"
+    SliceMoved _ move -> case move of
+        WorkerSent _ -> "slice_spawned"
+        WorkerStopped -> "slice_stopped"
+        SliceMerged _ -> "slice_merged"
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text

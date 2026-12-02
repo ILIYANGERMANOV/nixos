@@ -32,6 +32,9 @@ module State.Run.EventGen (
     genTaskAt,
     genTaskId,
     genTaskRef,
+    genSliceId,
+    genSlice,
+    sliceId,
     genDepsEdit,
     genSeq,
     titled,
@@ -131,7 +134,7 @@ import State.Run.Gap (
     parseGapText,
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
-import State.Run.Id (EventRef (..), breaksLine, parseEventId)
+import State.Run.Id (EventRef (..), breaksLine, newSliceId, parseEventId)
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
@@ -250,6 +253,16 @@ genEvent =
                 )
         , UserNeededDone <$> genSeq <*> Gen.maybe genNonBlank
         , genStopgapEvent
+        , SliceAdded <$> genSlice
+        , SliceChanged <$> genSlice
+        , SliceDropped <$> genSliceId
+        , SliceMoved
+            <$> genSliceId
+            <*> Gen.choice
+                [ WorkerSent <$> genIJsonNatural
+                , pure WorkerStopped
+                , SliceMerged <$> genSha
+                ]
         ]
 
 -- | An instruction of any kind, its words not blank.
@@ -467,6 +480,18 @@ genTaskNo = TaskNo <$> Gen.integral (Range.linear 1 50)
 
 genTaskId :: Gen TaskId
 genTaskId = TaskId <$> Gen.element ["t1", "t2", "t3", "t4", "t5"]
+
+genSliceId :: Gen SliceId
+genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
+
+-- | A slice waiting on none to a few others, its brief one line.
+genSlice :: Gen Slice
+genSlice =
+    Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
+
+-- | The slice of this id, which a test spells right.
+sliceId :: Text -> SliceId
+sliceId = either (error . show) id . newSliceId
 
 genTaskRef :: Gen TaskRef
 genTaskRef = TaskRef <$> genTaskId <*> genSeq

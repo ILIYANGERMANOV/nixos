@@ -72,6 +72,9 @@ import State.Run.Event (
     Requirement (..),
     RunId,
     Sha,
+    Slice,
+    SliceId,
+    SliceMove,
     Target (..),
     Task,
     TaskId (..),
@@ -151,6 +154,14 @@ data Recording
       nothing ('State.Run.Fold.holdsAlready').
       -}
       MovesTask TaskId TaskState
+    | {- | The slice of this id, as the run holds it, edited: the shell logs it
+      whole.
+      -}
+      ChangesSlice SliceId (Slice -> Slice)
+    | {- | The slice's move, given the slice's live version. One that holds
+      already logs nothing ('State.Run.Work.Slice.holds').
+      -}
+      MovesSlice SliceId (Natural -> SliceMove)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.

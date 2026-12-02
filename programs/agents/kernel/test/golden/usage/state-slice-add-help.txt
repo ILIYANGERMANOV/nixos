@@ -1,0 +1,7 @@
+Usage: state slice add <id> [--after <id>,...|none] <brief>
+
+  Add a slice at any step: it joins the plan, last
+
+Available options:
+  --after <id>,...|none    the slices it waits on to merge
+  -h,--help                Show this help text
