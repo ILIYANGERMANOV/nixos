@@ -1723,6 +1723,42 @@ explain g fuel at = \case
                         <> taskChangeUsage
                         <> " for each of them, so none builds on it"
                     )
+            -- A span kind's refusals: a task runs as a child run, so none is met here yet.
+            Work.Full cap ->
+                refused
+                    "a new task"
+                    ("the plan holds its cap of " <> tshow cap <> " tasks")
+                    "state show"
+            Work.Unstopped task ->
+                refused
+                    ("task " <> Codec.taskIdText task)
+                    "its worker runs: its stop is recorded first"
+                    "state next"
+            Work.NotLive task revision ->
+                refused
+                    ("version " <> versionText revision <> " of task " <> Codec.taskIdText task)
+                    "it is not the task's live version"
+                    "state show"
+            Work.VersionDone task revision ->
+                refused
+                    ("a worker for task " <> Codec.taskIdText task)
+                    ("version " <> versionText revision <> " is done")
+                    "state next"
+            Work.OutOfRetries task revision ->
+                refused
+                    ("a retry of task " <> Codec.taskIdText task)
+                    ("version " <> versionText revision <> " spent its retries")
+                    "state next"
+            Work.OutOfSuccessors task revision ->
+                refused
+                    ("a successor for task " <> Codec.taskIdText task)
+                    ("version " <> versionText revision <> " spent its successors")
+                    "state next"
+            Work.NeverSent task revision ->
+                refused
+                    ("the hand-back of task " <> Codec.taskIdText task)
+                    ("no worker of version " <> versionText revision <> " was sent")
+                    "state next"
         Task.Unmerged tasks ->
             refused
                 "the round's end"
@@ -1885,6 +1921,7 @@ explain g fuel at = \case
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
     rule qid = "state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
     triage qid = rule qid <> " | state forward " <> qid
+    versionText (Work.Revision n) = "v" <> tshow n
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -1935,6 +1972,13 @@ refusalCode =
                     Work.Cycle {} -> "task_cycle"
                     Work.Dropped {} -> "task_dropped"
                     Work.Needed {} -> "task_needed"
+                    Work.Full {} -> "plan_full"
+                    Work.Unstopped {} -> "unstopped"
+                    Work.NotLive {} -> "not_live"
+                    Work.VersionDone {} -> "version_done"
+                    Work.OutOfRetries {} -> "out_of_retries"
+                    Work.OutOfSuccessors {} -> "out_of_successors"
+                    Work.NeverSent {} -> "never_sent"
                 Task.Unmerged {} -> "unmerged"
                 Task.NotARound {} -> "not_a_round"
                 Task.NotItsRound {} -> "not_its_round"
