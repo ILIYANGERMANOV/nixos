@@ -69,6 +69,10 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Guarantees rest only on the hooks that fire reliably: PreToolUse, SessionStart and Stop.
   Every other hook is best effort, so prose names the fallback.
   Example: the `state-spawn` hook records each spawn. (`kernel/hooks.nix`, ADR 0016)
+- **A missed hook never blocks** *(law)*: a hook blocks or gates work only when it provably fires; a best-effort hook that misfires or never fires must not block an agent or strand a run.
+  Where a hook is best effort, the instructions say so and name the fallback: the lead records what the hook did not.
+  The hook's record and the lead's are the same event, so recording twice equals recording once.
+  Example: with no `recorded` line after a spawn, the lead runs `state record <step>.spawned`. (`.claude/rules/agents-logic-ladder.md`)
 - **Handover by design** *(guide)*: a long run moves to a fresh agent through a kernel handover, the only way it outlives a context window.
   Agents record important facts while they work, by design and by process.
   Asked to hand over, an agent fills the last gaps, and the kernel refuses an incomplete handover.

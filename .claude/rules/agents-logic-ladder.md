@@ -30,7 +30,9 @@ Pick the rung by asking, in order:
 - Does only the client see the moment (a tool call before it runs, a spawn,
   a hand-back)? A hook. **Hooks are best effort**: fix every hook bug found,
   but no skill assumes a hook fired. Prose names the fallback, `state record
-  <step>.spawned` or `state handback <role>`.
+  <step>.spawned` or `state handback <role>`. A hook blocks only when it
+  provably fires (PreToolUse, SessionStart, Stop); a missed best-effort hook
+  never blocks an agent or strands a run.
 - Is it judgment, taste or a fallback sentence, or would a program limit the
   agent or force a chain of commands (ADR 0013)? Prose.
 
