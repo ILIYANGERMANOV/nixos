@@ -103,7 +103,6 @@ library
     State.Run.Codec
     State.Run.Epic
     State.Run.Event
-    State.Run.Fan
     State.Run.Fold
     State.Run.Gap
     State.Run.Id
@@ -111,6 +110,8 @@ library
     State.Run.Place
     State.Run.Stopgap
     State.Run.Trigger
+    State.Run.Work
+    State.Run.Work.Task
     State.Show
     State.Step.Artifact
     State.Step.Build
@@ -237,7 +238,6 @@ test-suite state-test
     State.Run.EpicSpec
     State.Run.EventGen
     State.Run.EventSpec
-    State.Run.FanSpec
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
@@ -245,6 +245,7 @@ test-suite state-test
     State.Run.ReplaySpec
     State.Run.RunGen
     State.Run.StopgapSpec
+    State.Run.Work.TaskSpec
     State.TableSpec
 
   build-depends:

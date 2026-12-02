@@ -100,7 +100,6 @@ import State.Run.EventGen (
     uri,
     verbatim,
  )
-import State.Run.Fan qualified as Fan
 import State.Run.Fold (Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..))
@@ -114,6 +113,8 @@ import State.Run.RunGen (
     sha,
  )
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (Shape (..), Url (..), shellPathText)
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (outcome, outcomeDecoders, outcomeEvent)
@@ -942,7 +943,7 @@ spec = describe "State.Cli.Command" $ do
                     g
                     Balanced
                     (At (Place [] (scopePath "a/b") (StateName "breakdown")))
-                    (FanRefused (Fan.Busy (TaskId "t1" :| [])))
+                    (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
               ).fix
                 `shouldSatisfy` Text.isPrefixOf
                     "state override a/b/engineers <why>, then edit the breakdown in place: "

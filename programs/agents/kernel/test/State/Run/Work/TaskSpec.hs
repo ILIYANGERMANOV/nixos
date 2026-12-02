@@ -1,5 +1,6 @@
-module State.Run.FanSpec (spec) where
+module State.Run.Work.TaskSpec (spec) where
 
+import Data.Bifunctor qualified as Bifunctor
 import Data.Either (fromRight, isLeft, isRight)
 import Data.Foldable (for_, toList)
 import Data.Graph (graphFromEdges, topSort)
@@ -28,21 +29,43 @@ import State.Run.EventGen (
     runId,
     tasksOf,
  )
-import State.Run.Fan hiding (merged, tasksOf)
-import State.Run.Fan qualified as Fan (tasksOf)
 import State.Run.RunGen (plainTask)
+import State.Run.Work (
+    ChildRun (..),
+    Mark (..),
+    Refusal (..),
+    Stamp (..),
+    Work (..),
+    asWork,
+    askedBy,
+    askerOf,
+    latest,
+    restarted,
+    running,
+    triaged,
+ )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task hiding (
+    Refusal,
+    merged,
+    moved,
+    resumed,
+    spawned,
+    spawning,
+ )
+import State.Run.Work.Task qualified as Task
 import State.Step.Artifact qualified as Artifact (Task (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
-spec = describe "State.Run.Fan" $ do
+spec = describe "State.Run.Work.Task" $ do
     it "spawnable_respects_deps_and_agents" . hedgehog $ do
-        fan <- forAll genFan
+        fan <- forAll genWork
         let picks = spawnable [] fan
             busy =
                 [ task
-                | task <- Fan.tasksOf fan
+                | task <- listedTasks fan
                 , Set.member task.id fan.atWork
                     || Tasked task.id `elem` map (childTaskId . (.child)) (running fan)
                 ]
@@ -55,7 +78,7 @@ spec = describe "State.Run.Fan" $ do
             assert (not (awaitsCi fan task.id))
 
     it "spawning_or_starting_every_spawnable_task_leaves_none_to_spawn" . hedgehog $ do
-        fan <- forAll genFan
+        fan <- forAll genWork
         let picks = zip [0 :: Int ..] (spawnable [] fan)
             spawnedAll =
                 foldl'
@@ -88,7 +111,7 @@ spec = describe "State.Run.Fan" $ do
             <$> foldl'
                 (\fan task -> fan >>= spawning [] task.id)
                 (Right five)
-                (Fan.tasksOf five)
+                (listedTasks five)
             `shouldBe` Right 5
 
     it "settles a task whose child finished" $
@@ -128,7 +151,8 @@ spec = describe "State.Run.Fan" $ do
                         , handedBack (runId "c1") (Ended (Stop Blocked "no access"))
                         ]
             map (.id) . spawnable [] <$> fan `shouldBe` Right []
-            (fan >>= spawning [] t1) `shouldBe` Left (StopUntriaged (runId "c1"))
+            (fan >>= spawning [] t1)
+                `shouldBe` Left (WorkRefused (StopUntriaged (runId "c1")))
             map (.id) . spawnable [] . triaged (runId "c1") <$> fan `shouldBe` Right [t1]
             (`tries` t1)
                 <$> (fan >>= spawning [] t1 . triaged (runId "c1") >>= spawned [] (childFor "c2" t1))
@@ -143,9 +167,10 @@ spec = describe "State.Run.Fan" $ do
                         ]
             asking = [runId "c1"]
         map (.id) . spawnable asking <$> fan `shouldBe` Right []
-        (fan >>= spawning asking t1) `shouldBe` Left (AwaitsUser (runId "c1"))
+        (fan >>= spawning asking t1)
+            `shouldBe` Left (WorkRefused (AwaitsUser (runId "c1")))
         (fan >>= spawned asking (childFor "c2" t1))
-            `shouldBe` Left (AwaitsUser (runId "c1"))
+            `shouldBe` Left (WorkRefused (AwaitsUser (runId "c1")))
 
     it "refuses a child's init on a task whose last stop is not triaged" $
         applied
@@ -153,10 +178,11 @@ spec = describe "State.Run.Fan" $ do
             , handedBack (runId "c1") (Ended (Stop Blocked "no access"))
             , spawned [] (childFor "c2" t1)
             ]
-            `shouldBe` Left (StopUntriaged (runId "c1"))
+            `shouldBe` Left (WorkRefused (StopUntriaged (runId "c1")))
 
     it "refuses a second spawn of a task an agent works on" $
-        applied [spawning [] t1, spawning [] t1] `shouldBe` Left (AtWork t1)
+        applied [spawning [] t1, spawning [] t1]
+            `shouldBe` Left (WorkRefused (AtWork t1))
 
     it "refuses to resume a child twice before it hands back" $
         applied
@@ -165,13 +191,13 @@ spec = describe "State.Run.Fan" $ do
             , resumed (runId "c1")
             , resumed (runId "c1")
             ]
-            `shouldBe` Left (AtWork t1)
+            `shouldBe` Left (WorkRefused (AtWork t1))
 
     it "closes only once every task is merged or parked" $
         map
             (\state -> applied [moved t1 state] >>= closed)
             [InReview (Url "pr"), Merged (Url "pr")]
-            `shouldBe` [Left (Unmerged (t1 :| [])), Right ()]
+            `shouldBe` [Left (Task.Unmerged (t1 :| [])), Right ()]
 
     it "keeps a child running while it asks up or awaits CI" $
         length . running
@@ -251,15 +277,15 @@ spec = describe "State.Run.Fan" $ do
             ]
             >>= leave
         )
-            `shouldBe` Left (Unsettled (t1 :| []))
+            `shouldBe` Left (WorkRefused (Unsettled (t1 :| [])))
 
     it "does not settle a task whose PR is in CI" $
         (applied [moved t1 (InCi (Url "pr"))] >>= leave)
-            `shouldBe` Left (Unsettled (t1 :| []))
+            `shouldBe` Left (WorkRefused (Unsettled (t1 :| [])))
 
     it "refuses a second child for a task whose child runs" $
         applied [spawned [] (childFor "c1" t1), spawned [] (childFor "c2" t1)]
-            `shouldBe` Left (StillRunning t1 (runId "c1"))
+            `shouldBe` Left (WorkRefused (StillRunning t1 (runId "c1")))
 
     it "refuses a hand-back from a child that finished" $
         applied
@@ -267,15 +293,15 @@ spec = describe "State.Run.Fan" $ do
             , handedBack (runId "c1") (Finished (oneLine "PR"))
             , handedBack (runId "c1") (Finished (oneLine "PR"))
             ]
-            `shouldBe` Left (ChildOver (runId "c1"))
+            `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
 
     it "refuses a hand-back from a child never spawned" $
         applied [handedBack (runId "c9") (Finished (oneLine "PR"))]
-            `shouldBe` Left (UnknownChild (runId "c9"))
+            `shouldBe` Left (WorkRefused (UnknownChild (runId "c9")))
 
     it "refuses a task the breakdown lacks" $
         applied [held (TaskId "t9") (Url "u")]
-            `shouldBe` Left (UnknownTask (TaskId "t9"))
+            `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
 
     it "spawns a task only once its dependency merged, not while it is in review" $ do
         let reviewed =
@@ -290,7 +316,7 @@ spec = describe "State.Run.Fan" $ do
     it "refuses_any_later_move_of_a_merged_task" . hedgehog $ do
         later <- forAll genTaskState
         (applied [moved t1 (Merged (Url "pr"))] >>= moved t1 later)
-            === Left (TaskMerged t1 (Url "pr"))
+            === Left (Task.TaskMerged t1 (Url "pr"))
 
     it "holds a merged task's same merge already, and no other move" $
         map
@@ -344,23 +370,23 @@ spec = describe "State.Run.Fan" $ do
 
         it "keeps the fan-out open until it settles" $
             (moved t1 (Merged (Url "pr")) oneTask >>= added 1 (plainTask "fix" []) >>= leave)
-                `shouldBe` Left (Unsettled (TaskId "fix" :| []))
+                `shouldBe` Left (WorkRefused (Unsettled (TaskId "fix" :| [])))
 
         it "is refused under an id the fan-out has" $
-            added 1 (plainTask "t1" []) oneTask `shouldBe` Left (TaskExists t1)
+            added 1 (plainTask "t1" []) oneTask `shouldBe` Left (WorkRefused (Exists t1))
 
         it "is refused depending on a task the fan-out lacks" $
             added 1 (plainTask "fix" ["t9"]) oneTask
-                `shouldBe` Left (UnknownTask (TaskId "t9"))
+                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
 
         it "is refused based on a task the fan-out lacks" $
             added 1 (plainTask "fix" []) {Artifact.base = OnTask (TaskId "t9")} oneTask
-                `shouldBe` Left (UnknownTask (TaskId "t9"))
+                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
 
         it "joins the breakdown's seq, or with none starts one at its own" $
             map
                 (fmap (fmap (.seq) . (.breakdown)) . added 7 (plainTask "fix" []))
-                [oneTask, emptyFan]
+                [oneTask, Work.empty]
                 `shouldBe` [Right (Just 1), Right (Just 7)]
 
     describe "a delivered task" $ do
@@ -378,19 +404,19 @@ spec = describe "State.Run.Fan" $ do
 
     describe "a base change" $ do
         it "replaces the task's base, and only its" $
-            map (.base) . Fan.tasksOf <$> rebased t2 (OnTask t1) DepsKept twoTasks
+            map (.base) . listedTasks <$> rebased t2 (OnTask t1) DepsKept twoTasks
                 `shouldBe` Right [OnDefault, OnTask t1]
         it "is refused on a task the breakdown lacks" $
             rebased (TaskId "t9") OnDefault DepsKept twoTasks
-                `shouldBe` Left (UnknownTask (TaskId "t9"))
+                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
         it "may name a later task of the breakdown" $
-            map (.base) . Fan.tasksOf <$> rebased t1 (OnTask t2) DepsKept independent
+            map (.base) . listedTasks <$> rebased t1 (OnTask t2) DepsKept independent
                 `shouldBe` Right [OnTask t2, OnDefault]
         it "keeps the task's dependencies when it names none" $
-            map (.deps) . Fan.tasksOf <$> rebased t2 OnDefault DepsKept twoTasks
+            map (.deps) . listedTasks <$> rebased t2 OnDefault DepsKept twoTasks
                 `shouldBe` Right [[], [t1]]
         it "sets the task's dependencies, a later task among them" $
-            map (.deps) . Fan.tasksOf
+            map (.deps) . listedTasks
                 <$> rebased t1 OnDefault (DepsSet (Set.fromList [t2])) independent
                 `shouldBe` Right [[t2], []]
         it "drops every dependency on none, so the task is spawnable at once" $
@@ -399,12 +425,13 @@ spec = describe "State.Run.Fan" $ do
                 `shouldBe` Right [t1, t2]
         it "is refused naming a dependency the breakdown lacks, before any cycle" $
             rebased t1 (OnTask t1) (DepsSet (Set.fromList [TaskId "t9"])) twoTasks
-                `shouldBe` Left (UnknownTask (TaskId "t9"))
+                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
         it "is refused basing the task on itself, a cycle" $
-            rebased t1 (OnTask t1) DepsKept twoTasks `shouldBe` Left (TaskCycle (t1 :| []))
+            rebased t1 (OnTask t1) DepsKept twoTasks
+                `shouldBe` Left (WorkRefused (Cycle (t1 :| [])))
         it "is refused making the task depend on itself, a cycle" $
             rebased t1 OnDefault (DepsSet (Set.fromList [t1])) twoTasks
-                `shouldBe` Left (TaskCycle (t1 :| []))
+                `shouldBe` Left (WorkRefused (Cycle (t1 :| [])))
         it "is refused closing a cycle through another task, naming both" $
             -- t2 depends on t1: t1 on t2's branch would build on itself.
             cycleOf (rebased t1 (OnTask t2) DepsKept twoTasks)
@@ -417,8 +444,8 @@ spec = describe "State.Run.Fan" $ do
                     Right next -> (next, refused)
                     Left refusal -> (now, refusal : refused)
             cover 5 "a cycle refused" (any isCycle refusals)
-            cover 5 "a task building on a later one" (anyLater (Fan.tasksOf after))
-            assert (isRight (orderedBy (Fan.tasksOf after)))
+            cover 5 "a task building on a later one" (anyLater (listedTasks after))
+            assert (isRight (orderedBy (listedTasks after)))
         {- Differential: Data.Graph's topological order, checked by the
         breakdown's own earlier-only rule, is an oracle independent of the
         strongly connected components rebased reads. -}
@@ -437,7 +464,7 @@ spec = describe "State.Run.Fan" $ do
                         [ if found.id == task
                             then found {Artifact.base = base, Artifact.deps = depsOr found.deps deps}
                             else found
-                        | found <- Fan.tasksOf fan
+                        | found <- listedTasks fan
                         ]
                     verdict = rebased task base deps fan
                 cover 10 "refused as a cycle" (either isCycle (const False) verdict)
@@ -445,7 +472,7 @@ spec = describe "State.Run.Fan" $ do
                 either isCycle (const False) verdict === isLeft (orderedBy naive)
 
     it "keeps the head a task's branch was last seen at" $
-        Map.lookup t1 . (.heads)
+        Map.lookup t1 . (.notes.heads)
             <$> (headed t1 (Sha "a") oneTask >>= headed t1 (Sha "b"))
             `shouldBe` Right (Just (Sha "b"))
 
@@ -475,20 +502,20 @@ spec = describe "State.Run.Fan" $ do
                 `shouldBe` Right True
 
         it "counts the rounds asked of each task" $
-            Map.lookup t1 . (.rounds) <$> (round1 >>= moved t1 (Round (Url "pr")))
-                `shouldBe` Right (Just 2)
+            (`rounds` t1) <$> (round1 >>= moved t1 (Round (Url "pr")))
+                `shouldBe` Right 2
 
         it "is refused while a child runs the task" $
             applied [spawned [] (childFor "c1" t1), moved t1 (Round (Url "pr"))]
-                `shouldBe` Left (StillRunning t1 (runId "c1"))
+                `shouldBe` Left (WorkRefused (StillRunning t1 (runId "c1")))
 
         it "is refused while an agent is at work on the task" $
             applied [spawning [] t1, moved t1 (Round (Url "pr"))]
-                `shouldBe` Left (AtWork t1)
+                `shouldBe` Left (WorkRefused (AtWork t1))
 
     describe "a restart" $ do
         it "leaves no agent at work, so each running child waits on the 10x" . hedgehog $ do
-            fan <- forAll genFan
+            fan <- forAll genWork
             let after = restarted fan
             (Set.toList after.atWork, map (.child.run) (waiting after))
                 === ([], map (.child.run) (running fan))
@@ -500,16 +527,16 @@ spec = describe "State.Run.Fan" $ do
     it "keeps_every_merge_head_try_and_held_wake_through_any_in_place_edit"
         . hedgehog
         $ do
-            fan <- forAll genFan
+            fan <- forAll genWork
             edits <- forAll (Gen.list (Range.linear 0 10) genEdit)
             let after = foldl' (\now edit -> fromRight now (edited edit now)) fan edits
-                ids = map (.id) (Fan.tasksOf fan)
-                mergedOf now = Map.filterWithKey (\task _ -> merged now task) now.moves
+                ids = map (.id) (listedTasks fan)
+                mergedOf now = Map.filterWithKey (\task _ -> merged now task) (Work.statuses now)
             cover 10 "an edit taken" (after /= fan)
-            cover 10 "a merge head" (not (Map.null fan.heads))
-            cover 10 "a held wake" (not (null fan.held))
-            (mergedOf after, after.heads, map (tries after) ids, after.held)
-                === (mergedOf fan, fan.heads, map (tries fan) ids, fan.held)
+            cover 10 "a merge head" (not (Map.null fan.notes.heads))
+            cover 10 "a held wake" (not (null fan.notes.held))
+            (mergedOf after, after.notes.heads, map (tries after) ids, after.notes.held)
+                === (mergedOf fan, fan.notes.heads, map (tries fan) ids, fan.notes.held)
 
     describe "a new breakdown" $ do
         it "starts a fresh fan-out, the old breakdown kept as it ended" $ do
@@ -521,24 +548,24 @@ spec = describe "State.Run.Fan" $ do
                         >>= headed t1 (Sha "a")
                 next = old >>= broken 2 (tasksOf (plainTask "t1" [] :| []))
             ( map (.id) . spawnable [] <$> next
-                , map asFan . (.replaced) <$> next
+                , map asWork . (.replaced) <$> next
                 )
                 `shouldBe` (Right [t1], (\ended -> [ended {atWork = Set.empty}]) <$> old)
 
         it "keeps_each_replaced_breakdown_as_it_ended_oldest_first" . hedgehog $ do
-            old <- forAll genFan
+            old <- forAll genWork
             tasks <- forAll genTasks
             let twice = broken 100 tasks old >>= \mid -> (mid,) <$> broken 101 tasks mid
             cover 10 "replaced twice" (isRight twice)
             for_ twice $ \(mid, after) ->
-                map asFan after.replaced === [old, mid {replaced = []}]
+                map asWork after.replaced === [old, mid {replaced = []}]
 
         it "is refused while an agent is at work" $
             ( spawning [] t1 independent
                 >>= spawned [] (childFor "c2" t2)
                 >>= broken 1 (tasksOf (plainTask "t3" [] :| []))
             )
-                `shouldBe` Left (Busy (t1 :| [t2]))
+                `shouldBe` Left (WorkRefused (Busy (t1 :| [t2])))
 
     describe "breakdown" $ do
         it "refuses a task named twice" $
@@ -587,12 +614,12 @@ childFor :: Text.Text -> TaskId -> Child
 childFor child taskId = Child (runId child) (Tasked (TaskRef taskId 1)) "worktree"
 
 -- | A breakdown's fan-out, logged at seq 1: a first breakdown has no agent at work to refuse it.
-fresh :: Tasks -> Fan
-fresh tasks = either (error . show) id (broken 1 tasks emptyFan)
+fresh :: Tasks -> TaskWork
+fresh tasks = either (error . show) id (broken 1 tasks Work.empty)
 
 -- | The task's PR merged.
-merged :: Fan -> TaskId -> Bool
-merged fan task = case Map.lookup task fan.moves of
+merged :: TaskWork -> TaskId -> Bool
+merged fan task = case Work.statusOf fan task of
     Just (Merged _) -> True
     Just (Parked _ _) -> False
     Just (InReview _) -> False
@@ -603,8 +630,8 @@ merged fan task = case Map.lookup task fan.moves of
     Nothing -> False
 
 -- | The task's PR is in CI after its latest child finished: CI is awaited, nothing built again.
-awaitsCi :: Fan -> TaskId -> Bool
-awaitsCi fan task = case ( Map.lookup task fan.moves
+awaitsCi :: TaskWork -> TaskId -> Bool
+awaitsCi fan task = case ( Work.statusOf fan task
                          , latest =<< listToMaybe (reverse (childrenOf fan task))
                          ) of
     (Just (InCi _), Just (Finished _)) -> True
@@ -659,22 +686,22 @@ genRebaseIn ids =
         <*> Gen.choice [pure OnDefault, OnTask <$> Gen.element ids]
         <*> Gen.choice [pure DepsKept, DepsSet . Set.fromList <$> Gen.subsequence ids]
 
-idsOf :: Fan -> [TaskId]
-idsOf = map (.id) . Fan.tasksOf
+idsOf :: TaskWork -> [TaskId]
+idsOf = map (.id) . listedTasks
 
-edited :: Edit -> Fan -> Either Refusal Fan
+edited :: Edit -> TaskWork -> Either Task.Refusal TaskWork
 edited = \case
     Add task -> added 1 task
     Rebase task base deps -> rebased task base deps
     Drop task -> moved task (Parked "dropped" Nothing)
 
 -- | The tasks of the cycle a base change was refused for, in any order.
-cycleOf :: Either Refusal Fan -> Maybe (Set.Set TaskId)
+cycleOf :: Either Task.Refusal TaskWork -> Maybe (Set.Set TaskId)
 cycleOf = \case
-    Left (TaskCycle ring) -> Just (Set.fromList (toList ring))
+    Left (WorkRefused (Cycle ring)) -> Just (Set.fromList (toList ring))
     _ -> Nothing
 
-isCycle :: Refusal -> Bool
+isCycle :: Task.Refusal -> Bool
 isCycle = isJust . cycleOf . Left
 
 {- | The tasks in 'topSort''s order, each after what it builds on, as the
@@ -704,8 +731,8 @@ depsOr kept = \case
     DepsSet deps -> Set.toList deps
 
 -- | A breakdown, then spawns, hand-backs, moves, merge heads and held wakes, each kept only where the fan accepts it.
-genFan :: Gen Fan
-genFan = do
+genWork :: Gen TaskWork
+genWork = do
     tasks <- genTasks
     changes <- Gen.list (Range.linear 0 25) genChange
     pure
@@ -737,3 +764,53 @@ genFan = do
     pickChild i fan = case fan.children of
         [] -> runId "none"
         children -> (children !! (i `mod` length children)).child.run
+
+{- | The 10x's moves and spawns, each stamped after every status the
+fan-out holds, as the next event's seq is.
+-}
+moved :: TaskId -> TaskState -> TaskWork -> Either Task.Refusal TaskWork
+moved task state work = Task.moved (nextStamp work) task state work
+
+spawning :: [RunId] -> TaskId -> TaskWork -> Either Task.Refusal TaskWork
+spawning asking task work = Task.spawning (nextStamp work) asking task work
+
+spawned :: [RunId] -> Child -> TaskWork -> Either Task.Refusal TaskWork
+spawned asking child work = Task.spawned (nextStamp work) asking child work
+
+resumed :: RunId -> TaskWork -> Either Task.Refusal TaskWork
+resumed run work = Task.resumed (nextStamp work) run work
+
+nextStamp :: TaskWork -> Stamp
+nextStamp work =
+    Stamp
+        ( 1
+            + maximum
+                ( 0
+                    : [n | revisions <- Map.elems work.marks, Mark (Stamp n) _ <- Map.elems revisions]
+                )
+        )
+
+-- | The graph's views, of the 10x's kind.
+spawnable :: [RunId] -> TaskWork -> [Task]
+spawnable = Work.ready kind
+
+settled :: TaskWork -> TaskId -> Bool
+settled = Work.settledAt kind
+
+leave :: TaskWork -> Either Task.Refusal ()
+leave = Bifunctor.first WorkRefused . Work.leave kind
+
+listedTasks :: TaskWork -> [Task]
+listedTasks = Work.nodesOf kind
+
+tries :: TaskWork -> TaskId -> Int
+tries = Work.tries kind
+
+untriaged :: TaskWork -> [(Child, Stop)]
+untriaged = Work.untriaged kind
+
+waiting :: TaskWork -> [ChildRun]
+waiting = Work.waiting kind
+
+childrenOf :: TaskWork -> TaskId -> [ChildRun]
+childrenOf = Work.childrenOf kind

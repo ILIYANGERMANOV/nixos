@@ -181,8 +181,6 @@ import State.Run.Event (
     taskNoText,
  )
 import State.Run.Event qualified as Event
-import State.Run.Fan (ChildRun (..), Fan (..))
-import State.Run.Fan qualified as Fan
 import State.Run.Fold (
     Answer (..),
     Budget (..),
@@ -221,6 +219,10 @@ import State.Run.Fold (
     usedUp,
     waitsAt,
  )
+import State.Run.Work (ChildRun (..), Work (..))
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (TaskWork)
+import State.Run.Work.Task qualified as Task
 import State.Show (firstLine, tshow)
 import State.Step.Build (Outcome (..), Sing (Draft))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
@@ -846,7 +848,7 @@ atFan at ended state =
     first = fmap snd . listToMaybe
     here = fanIn state.fans at
     fan = at.fan
-    waiting = Fan.waiting here
+    waiting = Work.waiting Task.kind here
     question =
         listToMaybe
             [ Triage p.asking.question (triaging state p.asking)
@@ -862,16 +864,16 @@ atFan at ended state =
             <$> NonEmpty.nonEmpty
                 [ oneLineText ref
                 | c <- waiting
-                , Just (Awaits awaited ref) <- [Fan.latest c]
+                , Just (Awaits awaited ref) <- [Work.latest c]
                 , awaited == on
                 ]
     awaitChildren = AwaitChildren <$> NonEmpty.nonEmpty (Set.toList here.atWork)
     -- A task's PR in CI, a fixer's push after its child finished: the 10x records it green or parks it.
     awaitCi =
         AwaitOn Ci . Text.unwords . map urlText . NonEmpty.toList
-            <$> NonEmpty.nonEmpty (Fan.ciAwaited here)
-    awaitMerge = AwaitMerge <$> NonEmpty.nonEmpty (withPrs here (Fan.mergesAwaited here))
-    leave = Run $ case Fan.unsettled here of
+            <$> NonEmpty.nonEmpty (Task.ciAwaited here)
+    awaitMerge = AwaitMerge <$> NonEmpty.nonEmpty (withPrs here (Task.mergesAwaited here))
+    leave = Run $ case Work.unsettled Task.kind here of
         task : _ ->
             one
                 ("state record task " <> taskIdText task <> " parked <why>")
@@ -922,14 +924,14 @@ atOnce at ended state =
                         )
                     )
               )
-            | c <- Fan.running here
+            | c <- Work.running here
             , c.child.run `elem` ended
-            , Just task <- [Fan.childTask here c.child.run]
+            , Just task <- [Task.childTask here c.child.run]
             ]
         , triage =
             [ (task, TriageStop child.run (retryable task) stop)
-            | (child, stop) <- Fan.untriaged here
-            , Tasked task <- [Fan.childTaskId child]
+            | (child, stop) <- Work.untriaged Task.kind here
+            , Tasked task <- [Task.childTaskId child]
             ]
         , record = recordsFinished here
         , resume =
@@ -939,19 +941,19 @@ atOnce at ended state =
                     ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
               )
             | (qid, kind, answer) <- given state
-            , Just c <- [Fan.askedBy here qid]
+            , Just c <- [Work.askedBy here qid]
             , c `elem` waiting
-            , Tasked task <- [Fan.childTaskId c.child]
+            , Tasked task <- [Task.childTaskId c.child]
             ]
                 <> lost
         , spawn =
             [ (task.id, Spawn (taskRole task) (Just task.id))
-            | task <- Fan.spawnable (askingChildren state) here
+            | task <- Work.ready Task.kind (askingChildren state) here
             ]
         }
   where
     here = fanIn state.fans at
-    waiting = Fan.waiting here
+    waiting = Work.waiting Task.kind here
     -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
     lost =
         [ ( task.id
@@ -962,12 +964,13 @@ atOnce at ended state =
                 "with its spawn prompt"
           )
         | c <- waiting
-        , Just task <- [Fan.childTask here c.child.run]
-        , not (Fan.settled here task.id)
-        , Nothing <- [Fan.latest c]
+        , Just task <- [Task.childTask here c.child.run]
+        , not (Work.settledAt Task.kind here task.id)
+        , Nothing <- [Work.latest c]
         ]
     taskRole task = (Role.role task.flow).name
-    retryable task = if Fan.retryLeft here task then Just task else Nothing
+    retryable task =
+        if Work.retryLeft Task.kind (fuelOf state) here task then Just task else Nothing
 
 -- | A child run whose agent is gone, resumed by a fresh agent of its role: why it is gone, and what the agent starts from.
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
@@ -977,8 +980,8 @@ resumeFresh child gone role from = Resume child (gone <> ": a fresh " <> roleTex
 then record the merge. With every task parked nothing merged, so the run
 stops honestly instead.
 -}
-atMerge :: NonEmpty Option -> Fan -> Action
-atMerge records fan = case (Fan.allParked fan, recordFinished fan, NonEmpty.nonEmpty (Fan.unmerged fan)) of
+atMerge :: NonEmpty Option -> TaskWork -> Action
+atMerge records fan = case (Task.allParked fan, recordFinished fan, NonEmpty.nonEmpty (Task.unmerged fan)) of
     (True, _, _) ->
         Run
             (one "state stop blocked \"all tasks parked\"" "nothing merged: the run stops")
@@ -987,21 +990,21 @@ atMerge records fan = case (Fan.allParked fan, recordFinished fan, NonEmpty.nonE
     (False, Nothing, Nothing) -> Run records
 
 -- | Each task with its PR, which a run above can wait on: it cannot read the task ids.
-withPrs :: (Functor f) => Fan -> f TaskId -> f (TaskId, Maybe Url)
-withPrs fan = fmap (\task -> (task, Fan.pullRequest fan task))
+withPrs :: (Functor f) => TaskWork -> f TaskId -> f (TaskId, Maybe Url)
+withPrs fan = fmap (\task -> (task, Task.pullRequest fan task))
 
 {- | The record of a finished task's PR, for a READY whose line 1 named none
 ('State.Protocol.Handback' records the rest).
 -}
-recordFinished :: Fan -> Maybe Action
+recordFinished :: TaskWork -> Maybe Action
 recordFinished = fmap snd . listToMaybe . recordsFinished
 
 -- | 'recordFinished' for each such task, in the breakdown's order.
-recordsFinished :: Fan -> [(TaskId, Action)]
+recordsFinished :: TaskWork -> [(TaskId, Action)]
 recordsFinished fan =
     [ (task.id, Run (one (recordTask task) "its child finished: record its PR"))
-    | task <- Fan.tasksOf fan
-    , Fan.unrecorded fan task.id
+    | task <- Work.nodesOf Task.kind fan
+    , Work.unrecorded Task.kind fan task.id
     ]
 
 recordTask :: Task -> Text
@@ -1021,7 +1024,7 @@ endOf facts state = case state.start.flow of
         ArchitectEnd
             (state.start.notes </> "notes.md")
             state.ticket
-            (foldMap Fan.finishedPrs state.fans)
+            (foldMap Task.finishedPrs state.fans)
     EngineerFlow -> output
     TenXFlow -> output
     ChiefFlow -> output
@@ -1103,7 +1106,7 @@ factLines g facts state =
            ]
         <> [ taskLine fan (map (.asking.question.qid) state.pending) task
            | fan <- Map.elems state.fans
-           , task <- Fan.tasksOf fan
+           , task <- Work.nodesOf Task.kind fan
            ]
         -- A chief's parked requests, which next.done would leave suspended unsaid.
         <> [ taskNoText task
@@ -1136,7 +1139,7 @@ factLines g facts state =
 {- | A task of the 10x's breakdown: its latest child and what it said, its PR,
 its tries. A child's question shows while it is open, these its ids.
 -}
-taskLine :: Fan -> [QId] -> Task -> Text
+taskLine :: TaskWork -> [QId] -> Task -> Text
 taskLine fan open task =
     "task "
         <> taskIdText task.id
@@ -1144,28 +1147,30 @@ taskLine fan open task =
         <> Text.intercalate
             ", "
             ( childText
-                <> foldMap (pure . movedText) (Map.lookup task.id fan.moves)
+                <> foldMap (pure . movedText) (Work.statusOf fan task.id)
                 <> atWork
-                <> ["tries " <> tshow (Fan.tries fan task.id)]
+                <> ["tries " <> tshow (Work.tries Task.kind fan task.id)]
                 <> held
             )
   where
-    latestChild = listToMaybe (reverse (Fan.childrenOf fan task.id))
+    latestChild = listToMaybe (reverse (Work.childrenOf Task.kind fan task.id))
     childText = case latestChild of
         Nothing -> ["not started"]
         Just c ->
             [ "child "
                 <> runIdText c.child.run
                 <> " "
-                <> maybe "running" saidText (Fan.latest c)
+                <> maybe "running" saidText (Work.latest c)
             ]
     -- A child that never handed back says "running" already.
     atWork =
         [ "agent at work"
         | Set.member task.id fan.atWork
-        , maybe True (isJust . Fan.latest) latestChild
+        , maybe True (isJust . Work.latest) latestChild
         ]
-    held = ["held " <> urlText url | (heldTask, url) <- fan.held, heldTask == task.id]
+    held =
+        [ "held " <> urlText url | (heldTask, url) <- fan.notes.held, heldTask == task.id
+        ]
     saidText = \case
         Finished summary -> "finished: " <> oneLineText summary
         AsksUp qid

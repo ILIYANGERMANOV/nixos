@@ -78,9 +78,11 @@ import State.Run.Event (
     TokenWord (..),
     Url,
  )
-import State.Run.Fan (ChildRun (..), Fan (..), Heard (..))
-import State.Run.Fan qualified as Fan
 import State.Run.Fold (RunState (..), ScopedFan (..))
+import State.Run.Work (ChildRun (..), Heard (..), Work (..))
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (Notes (..), TaskWork)
+import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (EpicName, epicNameText, nonBlankText)
 
 projection :: Projection
@@ -113,13 +115,13 @@ rows trace =
     taskRows =
         [ taskRow run seq' fan task
         | (seq', (_, fan)) <- Map.toList listed
-        , task <- Fan.tasksOf fan
+        , task <- Work.nodesOf Task.kind fan
         ]
 
 {- | Each breakdown any state of the trace holds, by its seq: the fan-out it
 fills, and that fan-out in the last state holding it.
 -}
-breakdownsIn :: NonEmpty (Envelope, RunState) -> Map Natural (Name, Fan)
+breakdownsIn :: NonEmpty (Envelope, RunState) -> Map Natural (Name, TaskWork)
 breakdownsIn trace =
     Map.fromList
         [ (listed.seq, (scoped.fan, fan))
@@ -213,18 +215,18 @@ taskStatusName = \case
 
 {- | A task with no PR state recorded runs while an agent works on it or a
 child of it runs, else is planned. A parked task's child may be resumed
-('Fan.resumed' does not check the task), which leaves an agent at work on
+('Work.resumed' does not check the task), which leaves an agent at work on
 a parked task: the row says none, as @tasks_at_work_never_planned_or_parked@
 requires, since parking settled the task.
 -}
-taskRow :: RunId -> Natural -> Fan -> Task -> TaskRow
+taskRow :: RunId -> Natural -> TaskWork -> Task -> TaskRow
 taskRow run seq' fan task =
     TaskRow
         { runId = run
         , breakdown = seq'
         , task
         , progress
-        , head = Map.lookup task.id fan.heads
+        , head = Map.lookup task.id fan.notes.heads
         , atWork = case progress of
             Moved (Parked _ _) -> False
             Moved (InCi _) -> working
@@ -238,11 +240,11 @@ taskRow run seq' fan task =
         }
   where
     working = Set.member task.id fan.atWork
-    progress = case Map.lookup task.id fan.moves of
+    progress = case Work.statusOf fan task.id of
         Just state -> Moved state
         Nothing
             | working
-                || any ((== Tasked task.id) . Fan.childTaskId . (.child)) (Fan.running fan) ->
+                || any ((== Tasked task.id) . Task.childTaskId . (.child)) (Work.running fan) ->
                 Running
             | otherwise -> Planned
 
@@ -324,7 +326,7 @@ holdStatusName = \case
     HoldActed -> "acted"
 
 taskHoldRows ::
-    Map Natural (Name, Fan) -> NonEmpty (Envelope, RunState) -> [TaskHoldRow]
+    Map Natural (Name, TaskWork) -> NonEmpty (Envelope, RunState) -> [TaskHoldRow]
 taskHoldRows listed trace =
     [ TaskHoldRow
         e.run
@@ -337,7 +339,9 @@ taskHoldRows listed trace =
     ]
   where
     stillHeld ref url =
-        any (elem (ref.task, url) . (.held) . snd) (Map.lookup ref.breakdown listed)
+        any
+            (elem (ref.task, url) . (.notes.held) . snd)
+            (Map.lookup ref.breakdown listed)
 
 breakdownInsert :: BreakdownRow -> Insert
 breakdownInsert row =
@@ -373,7 +377,7 @@ taskInsert row =
                , ("base_epic_name", nullable (SqlText . epicNameText) baseEpic)
                , ("base_task_id", nullable (SqlText . taskIdText) baseTask)
                , ("head_branch", SqlText (branchText row.task.branch))
-               , ("pr_url", nullable (SqlText . urlText) (Fan.statePr =<< moved))
+               , ("pr_url", nullable (SqlText . urlText) (Task.statePr =<< moved))
                , ("head_sha", nullable (SqlText . shaText) row.head)
                , ("status", SqlText (taskStatusName (taskStatus row.progress)))
                , ("parked_reason", nullable SqlText parked)

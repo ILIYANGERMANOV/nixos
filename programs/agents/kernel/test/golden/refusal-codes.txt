@@ -37,6 +37,8 @@ not_its_round
 task_exists
 task_merged
 task_cycle
+task_dropped
+task_needed
 not_at_fan
 not_voidable
 void_breaks

@@ -155,7 +155,6 @@ import State.Run.Event (
     tookIn,
     unreported,
  )
-import State.Run.Fan (Fan (..))
 import State.Run.Fold (
     Open (..),
     RunState (..),
@@ -167,6 +166,7 @@ import State.Run.Fold (
  )
 import State.Run.Id (digestOf)
 import State.Run.Trigger (StartSource (..), Trigger (..), startSourceName)
+import State.Run.Work (Work (..))
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))

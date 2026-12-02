@@ -26,11 +26,12 @@ import State.Run.Event (
     TaskNo (..),
  )
 import State.Run.EventGen (absolutePath, epicNamed, oneLine, runId)
-import State.Run.Fan qualified as Fan
 import State.Run.Fold (Refusal (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..))
 import State.Run.RunGen (g)
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (EpicName, Url (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
@@ -55,15 +56,17 @@ spec = describe "refusalCode" $ do
         map
             refusalCode
             [ FoldRefused (NotAllowed (Ask.NoBasis qid))
-            , FoldRefused (FanRefused (Fan.AtWork task))
+            , FoldRefused (FanRefused (Task.WorkRefused (Work.AtWork task)))
             ]
             `shouldBe` [RefusalCode "no_basis", RefusalCode "at_work"]
 
     it "names a void that breaks the log void_breaks, whatever it breaks" $
-        refusalCode (FoldRefused (VoidBreaks 3 (FanRefused (Fan.UnknownTask task))))
+        refusalCode
+            (FoldRefused (VoidBreaks 3 (FanRefused (Task.WorkRefused (Work.Unknown task)))))
             `shouldBe` RefusalCode "void_breaks"
 
-{- | One refusal per constructor, in declaration order. A constructor added
+{- | One refusal per constructor, in declaration order, but a fan-out's in
+the order the golden first listed them, each new one after them. A constructor added
 without a sample here goes unchecked for a distinct code: the no-@_@ case of
 'refusalCode' proves only that it has one.
 -}
@@ -102,22 +105,24 @@ samples =
         , NotAllowed (Ask.NoBasis qid)
         , NotAbove TheUser
         , UnknownBasis qid (Hashed (Digest "00000000deadbeef"))
-        , FanRefused (Fan.UnknownTask task)
-        , FanRefused (Fan.StillRunning task run)
-        , FanRefused (Fan.SpawnedTwice run)
-        , FanRefused (Fan.UnknownChild run)
-        , FanRefused (Fan.ChildOver run)
-        , FanRefused (Fan.Unsettled (task :| []))
-        , FanRefused (Fan.AtWork task)
-        , FanRefused (Fan.StopUntriaged run)
-        , FanRefused (Fan.AwaitsUser run)
-        , FanRefused (Fan.Busy (task :| []))
-        , FanRefused (Fan.Unmerged (task :| []))
-        , FanRefused (Fan.NotARound task)
-        , FanRefused (Fan.NotItsRound task (Url "https://github.com/o/r/pull/7"))
-        , FanRefused (Fan.TaskExists task)
-        , FanRefused (Fan.TaskMerged task (Url "https://github.com/o/r/pull/7"))
-        , FanRefused (Fan.TaskCycle (task :| []))
+        , FanRefused (Task.WorkRefused (Work.Unknown task))
+        , FanRefused (Task.WorkRefused (Work.StillRunning task run))
+        , FanRefused (Task.WorkRefused (Work.SpawnedTwice run))
+        , FanRefused (Task.WorkRefused (Work.UnknownChild run))
+        , FanRefused (Task.WorkRefused (Work.ChildOver run))
+        , FanRefused (Task.WorkRefused (Work.Unsettled (task :| [])))
+        , FanRefused (Task.WorkRefused (Work.AtWork task))
+        , FanRefused (Task.WorkRefused (Work.StopUntriaged run))
+        , FanRefused (Task.WorkRefused (Work.AwaitsUser run))
+        , FanRefused (Task.WorkRefused (Work.Busy (task :| [])))
+        , FanRefused (Task.Unmerged (task :| []))
+        , FanRefused (Task.NotARound task)
+        , FanRefused (Task.NotItsRound task (Url "https://github.com/o/r/pull/7"))
+        , FanRefused (Task.WorkRefused (Work.Exists task))
+        , FanRefused (Task.TaskMerged task (Url "https://github.com/o/r/pull/7"))
+        , FanRefused (Task.WorkRefused (Work.Cycle (task :| [])))
+        , FanRefused (Task.WorkRefused (Work.Dropped task))
+        , FanRefused (Task.WorkRefused (Work.Needed task (task :| [])))
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
