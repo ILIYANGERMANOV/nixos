@@ -83,6 +83,7 @@ module State.Run.Work (
 ) where
 
 import Control.Monad (foldM)
+import Data.Either (isRight)
 import Data.Foldable (toList)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (find)
@@ -408,9 +409,9 @@ revisionOf work node = maybe (Revision 0) fst (Map.lookup node work.marks >>= Ma
 enabled :: (Ord i) => Kind i a s -> Work i a s n -> i -> Bool
 enabled kind work node = maybe False kind.enables (statusOf work node)
 
-{- | The lead sends a worker to the node: refused while one works on it, or
-as 'free' refuses. @asking@ is the children whose question is still open.
-A node set aside and sent one runs again.
+{- | The lead sends a worker to the node: refused as 'vacant' refuses.
+@asking@ is the children whose question is still open. A node set aside and
+sent one runs again.
 -}
 spawning ::
     (Ord i) =>
@@ -422,10 +423,15 @@ spawning ::
     Either (Refusal i) (Work i a s n)
 spawning kind stamp asking node work = do
     _ <- known kind node work
-    case Set.member node work.atWork of
-        True -> Left (AtWork node)
-        False -> free kind asking node work
+    vacant kind asking node work
     Right (takenUp kind stamp node work)
+
+-- | The node may take a new worker: none works on it, and it is 'free'.
+vacant ::
+    (Ord i) => Kind i a s -> [RunId] -> i -> Work i a s n -> Either (Refusal i) ()
+vacant kind asking node work = case Set.member node work.atWork of
+    True -> Left (AtWork node)
+    False -> free kind asking node work
 
 {- | The child's @init@: its node has a worker at work, sent by the lead or
 not, and runs again if it was set aside. A child of no node takes none: it
@@ -687,9 +693,8 @@ unsettled kind work =
     ]
 
 {- | The nodes to send a worker to now, in the plan's order: unsettled, not
-'Awaited' past its finished child, no child running and no worker at work,
-its last stop triaged, no question of its children open (@asking@), and
-every node it waits on 'enabled'. No cap: how many run at once is the
+'Awaited' past its finished child, 'vacant', and every node it waits on
+'enabled'. No cap: how many run at once is the
 lead's call, made by the edges it draws.
 -}
 ready :: (Ord i) => Kind i a s -> [RunId] -> Work i a s n -> [a]
@@ -699,9 +704,7 @@ ready kind asking work =
     , let this = kind.key node
     , not (settledAt kind work this)
     , not (awaited this && finished kind work this)
-    , this `notElem` map kind.key (busy kind work)
-    , Tasked this `notElem` map (kind.childNode . fst) (untriaged kind work)
-    , all ((`notElem` asking) . (.child.run)) (childrenOf kind work this)
+    , isRight (vacant kind asking this work)
     , all (enabled kind work) (kind.after node)
     ]
   where
