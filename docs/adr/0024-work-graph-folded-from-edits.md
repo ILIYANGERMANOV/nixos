@@ -53,8 +53,10 @@ records ──join──► status σ
   or `Depend`, and `edit` returns the new graph or a `Refusal`. A cycle
   (`Data.Graph` SCCs), an unknown node, a duplicate id or a dropped id is
   refused. Each refusal prints `fix:` with the command to run.
-  Today's events keep their wire form (ADR 0023); `Change` and `Drop` have
-  no event of their own yet.
+  Today's events keep their wire form (ADR 0023), so no edit has an
+  event of its own yet. In the task kind, `Add` rides `task_added`, and
+  `Change` rides `task_base_changed` and a `task` move to a round.
+  `Depend` and `Drop` have no event.
 - **Tombstones.** A dropped node's id stays in `dropped`, so it is never
   reused. A node is not dropped while a worker is at work on it or a live
   node builds on it.
