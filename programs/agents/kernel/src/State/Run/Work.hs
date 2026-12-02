@@ -1,0 +1,737 @@
+{- | A work graph as the fold sees it: the nodes a plan lists, the "after"
+edges between them, the status each node's records join to, and the
+workers sent to each. A plan is a finite poset: a chain is the case of
+@:>@, an antichain the case of @parallel@, and this the general one.
+
+* The graph is a fold of its edits ('edit'): add, change, drop and depend.
+  A cycle, an unknown node, a duplicate or a dropped node's id is refused,
+  so the graph stays acyclic and an id is never reused: a dropped node
+  leaves a tombstone.
+* A node's status is a join ('record'): a last-writer-wins register per
+  (node, revision), the writer's 'Stamp' deciding, so recording the same
+  thing twice equals once and replay gives one status whatever the order.
+* 'ready' is the nodes to send a worker to now: unstarted, idle, every
+  node it waits on in the kind's enabling set (GitHub Actions' @needs@).
+* 'settled' is the await's join: every live node in the kind's settled
+  set.
+
+What varies by kind (the 10x's task, "State.Run.Work.Task") is a 'Kind'
+value. Workers are child runs here, the only way a kind runs today: a
+child's @spawned@ names its node.
+-}
+module State.Run.Work (
+    -- * Kinds
+    Kind (..),
+    RunsAs (..),
+    Settling (..),
+
+    -- * The graph
+    Work (breakdown, dropped, children, atWork, notes, replaced),
+    Breakdown (..),
+    Replaced (..),
+    ChildRun (..),
+    Heard (..),
+    Stamp (..),
+    Revision (..),
+    Refusal (..),
+    empty,
+    asWork,
+
+    -- * Edits
+    Edit (..),
+    edit,
+    replace,
+
+    -- * Status
+    record,
+    statusOf,
+    statuses,
+    revisionOf,
+    enabled,
+
+    -- * Workers
+    spawning,
+    spawned,
+    resumed,
+    triaged,
+    handedBack,
+    restarted,
+    release,
+    idle,
+
+    -- * Views
+    nodesOf,
+    lookupNode,
+    known,
+    childrenOf,
+    lookupChild,
+    running,
+    waiting,
+    untriaged,
+    latest,
+    askedBy,
+    askerOf,
+    settledAt,
+    settled,
+    unsettled,
+    leave,
+    unrecorded,
+    ready,
+    busy,
+    tries,
+    retryLeft,
+) where
+
+import Control.Monad (foldM)
+import Data.Either (isRight)
+import Data.Foldable (toList)
+import Data.Graph (SCC (..), stronglyConnComp)
+import Data.List (find)
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust, isNothing, listToMaybe)
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Numeric.Natural (Natural)
+import State.Category.Flow (AgentRole)
+import State.Category.Fuel (Fuel, PerFuel, atFuel)
+import State.Run.Ask (QId)
+import State.Run.Event (
+    Child (..),
+    ChildTask (..),
+    RunId,
+    Said (..),
+    Stop,
+ )
+
+{- | What one kind of work is: its nodes' shape, its statuses' meaning and
+its caps. @i@ is a node's id, @a@ a node, @s@ a status.
+-}
+data Kind i a s = Kind
+    { noun :: Text
+    -- ^ What one node is called: @task@.
+    , worker :: AgentRole
+    -- ^ The role sent to a node.
+    , runsAs :: RunsAs
+    , key :: a -> i
+    , after :: a -> [i]
+    -- ^ The nodes it waits on: it is ready once each 'enables'.
+    , buildsOn :: a -> [i]
+    {- ^ The nodes it builds on without waiting on them, as on a base it
+    starts from: known and in no cycle, as 'after''s are.
+    -}
+    , withAfter :: [i] -> a -> a
+    -- ^ The node waiting on these instead.
+    , childNode :: Child -> ChildTask i
+    -- ^ The node a child run took, as its @spawned@ names it.
+    , settles :: s -> Settling
+    , enables :: s -> Bool
+    -- ^ The statuses that free the nodes waiting on it.
+    , seed :: [a]
+    -- ^ The nodes every plan of the kind starts with.
+    , retries :: PerFuel Natural
+    -- ^ The workers sent to a node after its first one stopped.
+    }
+
+-- | How a worker of the kind runs: a span of the lead's session, or a child run.
+data RunsAs = AsSpan | AsChildRun
+    deriving stock (Eq, Show)
+
+-- | When a status ends the await, by what its workers do.
+data Settling
+    = {- | Settled whatever its workers do: set aside. A new worker clears it,
+      so the await waits on that worker again.
+      -}
+      Aside
+    | -- | Settled once no worker of it runs.
+      OnceIdle
+    | -- | Open: its lead still has work on it.
+      Open
+    | {- | Open on something outside: once its latest worker finished, none is
+      sent while it holds.
+      -}
+      Awaited
+    deriving stock (Eq, Show)
+
+data Work i a s n = Work
+    { breakdown :: Maybe (Breakdown a)
+    -- ^ None before the first node.
+    , dropped :: Set i
+    -- ^ The tombstones: the nodes dropped, whose ids are never used again.
+    , marks :: Map i (Map Revision (Mark s))
+    -- ^ Each node's status at each of its revisions.
+    , children :: [ChildRun]
+    -- ^ Oldest first.
+    , atWork :: Set i
+    -- ^ The nodes with a worker at work: sent or resumed, and not handed back since.
+    , notes :: n
+    -- ^ The kind's own facts of the plan.
+    , replaced :: [Replaced i a s n]
+    -- ^ The plans a later one replaced, oldest first.
+    }
+    deriving stock (Eq, Show)
+
+{- | A plan a later one replaced, as it ended: its nodes' facts, read only.
+Nothing works on it, so it holds no worker at work, and no history of its
+own. A node of it is never sent a worker again: a node of the same id in
+the new plan is another node. Its fields are 'Work''s, so it names none:
+'asWork' reads it.
+-}
+data Replaced i a s n
+    = Replaced
+        (Breakdown a)
+        (Set i)
+        (Map i (Map Revision (Mark s)))
+        [ChildRun]
+        n
+    deriving stock (Eq, Show)
+
+-- | A replaced plan as a work graph with no worker at work, so the graph's views read it.
+asWork :: (Monoid n) => Replaced i a s n -> Work i a s n
+asWork (Replaced listed dropped marks children notes) =
+    empty {breakdown = Just listed, dropped, marks, children, notes}
+
+{- | The plan's nodes, dropped ones too, in the order they were added, and the
+seq of the event that started it: each node's events name it beside the node.
+-}
+data Breakdown a = Breakdown {seq :: Natural, nodes :: NonEmpty a}
+    deriving stock (Eq, Show)
+
+-- | A child run and its hand-backs, oldest first.
+data ChildRun = ChildRun {child :: Child, said :: [Heard]}
+    deriving stock (Eq, Show)
+
+{- | A hand-back as the graph keeps it: a stop, once the lead put it as a
+question of its own (@state ask --from@), is triaged.
+-}
+data Heard = Heard Said | TriagedStop Stop
+    deriving stock (Eq, Show)
+
+-- | The seq of the event that wrote a status: the later write wins.
+newtype Stamp = Stamp Natural
+    deriving stock (Eq, Ord, Show)
+
+-- | A node's version: a status is recorded for one.
+newtype Revision = Revision Natural
+    deriving stock (Eq, Ord, Show)
+
+-- | A status written, or 'Nothing' for one cleared, by the write's stamp.
+data Mark s = Mark {stamp :: Stamp, value :: Maybe s}
+    deriving stock (Eq, Show)
+
+data Refusal i
+    = -- | The plan has no such node.
+      Unknown i
+    | -- | The node's child is still running: a second one is not spawned.
+      StillRunning i RunId
+    | SpawnedTwice RunId
+    | UnknownChild RunId
+    | -- | The child finished or stopped: it hands back nothing more.
+      ChildOver RunId
+    | -- | The plan is not done while these nodes are not settled.
+      Unsettled (NonEmpty i)
+    | -- | A worker works on the node already: one worker per node.
+      AtWork i
+    | -- | The child stopped and its stop is not triaged yet: no retry before it.
+      StopUntriaged RunId
+    | -- | The child's question is open with the user: no retry before its answer.
+      AwaitsUser RunId
+    | -- | A new plan while these nodes have a worker at work: it would orphan them.
+      Busy (NonEmpty i)
+    | -- | A node added under an id the plan has already.
+      Exists i
+    | -- | The edit would make these nodes build on each other in a cycle: each builds on itself.
+      Cycle (NonEmpty i)
+    | -- | The node was dropped: its id is never used again.
+      Dropped i
+    | -- | The node was not dropped: these live nodes build on it.
+      Needed i (NonEmpty i)
+    deriving stock (Eq, Show)
+
+empty :: (Monoid n) => Work i a s n
+empty =
+    Work
+        { breakdown = Nothing
+        , dropped = Set.empty
+        , marks = Map.empty
+        , children = []
+        , atWork = Set.empty
+        , notes = mempty
+        , replaced = []
+        }
+
+{- | An edit of the plan. A node's id is its 'key': a change names it by the
+node it becomes.
+-}
+data Edit i a
+    = -- | A node joins, last. With no plan yet, it starts one at this seq.
+      Add Natural a
+    | Change a
+    | Drop i
+    | -- | The node waits on these nodes from here on, and on no other.
+      Depend i [i]
+    deriving stock (Eq, Show)
+
+{- | The plan edited, or the edit refused: every node it builds on is a live
+node, none comes to build on itself, a node added takes an id never used,
+and a node dropped has no worker and no live node building on it. Dropping
+a dropped node holds already.
+-}
+edit ::
+    (Ord i) =>
+    Kind i a s -> Edit i a -> Work i a s n -> Either (Refusal i) (Work i a s n)
+edit kind change work = case change of
+    Add n node -> case ( lookupNode kind work (kind.key node)
+                       , Set.member (kind.key node) work.dropped
+                       , unknownIn node
+                       ) of
+        (Just _, _, _) -> Left (Exists (kind.key node))
+        (Nothing, True, _) -> Left (Dropped (kind.key node))
+        (Nothing, False, unknown : _) -> Left (Unknown unknown)
+        (Nothing, False, []) -> Right work {breakdown = Just (appended n node)}
+    Change node -> known kind (kind.key node) work >> changed node
+    Depend node deps -> known kind node work >>= changed . kind.withAfter deps
+    Drop node -> case (lookupNode kind work node, Set.member node work.dropped) of
+        (Nothing, True) -> Right work
+        (Nothing, False) -> Left (Unknown node)
+        (Just _, _) -> do
+            idle kind node work
+            case NonEmpty.nonEmpty
+                [kind.key other | other <- nodesOf kind work, node `elem` refs kind other] of
+                Just needing -> Left (Needed node needing)
+                Nothing -> Right work {dropped = Set.insert node work.dropped}
+  where
+    unknownIn node = filter (isNothing . lookupNode kind work) (refs kind node)
+    appended n node = case work.breakdown of
+        Just listed -> listed {nodes = listed.nodes <> pure node}
+        Nothing -> Breakdown n (pure node)
+    changed node =
+        let edited = withNode node
+         in case (unknownIn node, cycleIn kind (nodesOf kind edited)) of
+                (unknown : _, _) -> Left (Unknown unknown)
+                ([], Just ring) -> Left (Cycle ring)
+                ([], Nothing) -> Right edited
+    withNode node =
+        work
+            { breakdown =
+                (\listed -> listed {nodes = swap node <$> listed.nodes}) <$> work.breakdown
+            }
+    swap node found
+        | kind.key found == kind.key node = node
+        | otherwise = found
+
+-- | The nodes a node builds on: those it waits on, then the others.
+refs :: Kind i a s -> a -> [i]
+refs kind node = kind.after node <> kind.buildsOn node
+
+{- | The nodes of a cycle, if any: each builds on itself through the others
+(a strongly connected component, Tarjan's).
+-}
+cycleIn :: (Ord i) => Kind i a s -> [a] -> Maybe (NonEmpty i)
+cycleIn kind nodes =
+    listToMaybe
+        [ ring
+        | NECyclicSCC ring <-
+            stronglyConnComp
+                [(kind.key node, kind.key node, refs kind node) | node <- nodes]
+        ]
+
+{- | A new plan, logged at this seq, replaces the current one: refused while
+a worker is at work on it. The plan is the fold of its nodes' additions,
+so the same refusals hold. The old plan joins the replaced ones with every
+fact of its nodes.
+-}
+replace ::
+    (Ord i, Monoid n) =>
+    Kind i a s ->
+    Natural ->
+    NonEmpty a ->
+    Work i a s n ->
+    Either (Refusal i) (Work i a s n)
+replace kind n nodes work = case NonEmpty.nonEmpty (map kind.key (busy kind work)) of
+    Just working -> Left (Busy working)
+    Nothing ->
+        ( \fresh ->
+            fresh {replaced = work.replaced <> foldMap (pure . replacedBy) work.breakdown}
+        )
+            <$> foldM (flip (edit kind)) empty (Add n <$> nodes)
+  where
+    replacedBy listed = Replaced listed work.dropped work.marks work.children work.notes
+
+{- | The status recorded for the node at this revision, joined to what the
+node holds there: the later stamp wins, and an equal one keeps what is
+held, as one event writes one status.
+-}
+record :: (Ord i) => Stamp -> i -> Revision -> s -> Work i a s n -> Work i a s n
+record stamp node revision status = written node revision (Mark stamp (Just status))
+
+-- | The node's status at this revision cleared, joined as 'record' joins.
+reset :: (Ord i) => Stamp -> i -> Revision -> Work i a s n -> Work i a s n
+reset stamp node revision = written node revision (Mark stamp Nothing)
+
+written :: (Ord i) => i -> Revision -> Mark s -> Work i a s n -> Work i a s n
+written node revision mark work =
+    work
+        { marks =
+            Map.insertWith
+                (Map.unionWith lastWriter)
+                node
+                (Map.singleton revision mark)
+                work.marks
+        }
+  where
+    lastWriter new old
+        | new.stamp > old.stamp = new
+        | otherwise = old
+
+-- | The node's status at its latest revision: none before one is recorded, or once it is cleared.
+statusOf :: (Ord i) => Work i a s n -> i -> Maybe s
+statusOf work node = Map.lookup node work.marks >>= latestOf
+
+-- | Each live node's status, as 'statusOf' reads it: a node with none is absent.
+statuses :: (Ord i) => Work i a s n -> Map i s
+statuses work =
+    Map.mapMaybe latestOf work.marks
+        `Map.withoutKeys` work.dropped
+
+-- | The status at the latest revision.
+latestOf :: Map Revision (Mark s) -> Maybe s
+latestOf revisions = Map.lookupMax revisions >>= (.value) . snd
+
+-- | The node's latest revision a status was recorded at: 0 before any.
+revisionOf :: (Ord i) => Work i a s n -> i -> Revision
+revisionOf work node = maybe (Revision 0) fst (Map.lookup node work.marks >>= Map.lookupMax)
+
+-- | The node's status frees the nodes waiting on it.
+enabled :: (Ord i) => Kind i a s -> Work i a s n -> i -> Bool
+enabled kind work node = maybe False kind.enables (statusOf work node)
+
+{- | The lead sends a worker to the node: refused as 'vacant' refuses.
+@asking@ is the children whose question is still open. A node set aside and
+sent one runs again.
+-}
+spawning ::
+    (Ord i) =>
+    Kind i a s ->
+    Stamp ->
+    [RunId] ->
+    i ->
+    Work i a s n ->
+    Either (Refusal i) (Work i a s n)
+spawning kind stamp asking node work = do
+    _ <- known kind node work
+    vacant kind asking node work
+    Right (takenUp kind stamp node work)
+
+-- | The node may take a new worker: none works on it, and it is 'free'.
+vacant ::
+    (Ord i) => Kind i a s -> [RunId] -> i -> Work i a s n -> Either (Refusal i) ()
+vacant kind asking node work = case Set.member node work.atWork of
+    True -> Left (AtWork node)
+    False -> free kind asking node work
+
+{- | The child's @init@: its node has a worker at work, sent by the lead or
+not, and runs again if it was set aside. A child of no node takes none: it
+runs until it finishes or stops.
+-}
+spawned ::
+    (Ord i) =>
+    Kind i a s ->
+    Stamp ->
+    [RunId] ->
+    Child ->
+    Work i a s n ->
+    Either (Refusal i) (Work i a s n)
+spawned kind stamp asking child work = case kind.childNode child of
+    Tasked node -> do
+        _ <- known kind node work
+        new
+        free kind asking node work
+        Right (joining (takenUp kind stamp node work))
+    Untasked -> joining work <$ new
+  where
+    new = case lookupChild work child.run of
+        Just _ -> Left (SpawnedTwice child.run)
+        Nothing -> Right ()
+    joining before = before {children = before.children <> [ChildRun child []]}
+
+{- | A new child may take the node: no child of it runs on, its last child's
+stop is triaged, and no question of its children is open (@asking@).
+-}
+free ::
+    (Ord i) => Kind i a s -> [RunId] -> i -> Work i a s n -> Either (Refusal i) ()
+free kind asking node work = case ( runningOn kind node work
+                                  , find ((== Tasked node) . kind.childNode . fst) (untriaged kind work)
+                                  , askingUp
+                                  ) of
+    (Just other, _, _) -> Left (StillRunning node other.child.run)
+    (Nothing, Just (stopped, _), _) -> Left (StopUntriaged stopped.run)
+    (Nothing, Nothing, Just run) -> Left (AwaitsUser run)
+    (Nothing, Nothing, Nothing) -> Right ()
+  where
+    askingUp = find (`elem` asking) (map (.child.run) (childrenOf kind work node))
+
+-- | A worker takes the node up: it is at work on it, and the node runs again if it was set aside.
+takenUp :: (Ord i) => Kind i a s -> Stamp -> i -> Work i a s n -> Work i a s n
+takenUp kind stamp node work = (unparked kind stamp node work) {atWork = Set.insert node work.atWork}
+
+{- | A node set aside that a worker takes again is set aside no more: with
+no status, it runs while its worker or child does. Setting it aside
+settled its last child's stop, so that stop stays triaged and blocks no new
+child. Any other status stays.
+-}
+unparked :: (Ord i) => Kind i a s -> Stamp -> i -> Work i a s n -> Work i a s n
+unparked kind stamp node work = case kind.settles <$> statusOf work node of
+    Just Aside -> stopSettled (reset stamp node (revisionOf work node) work)
+    Just OnceIdle -> work
+    Just Open -> work
+    Just Awaited -> work
+    Nothing -> work
+  where
+    stopSettled after = case reverse (childrenOf kind work node) of
+        lastChild : _ -> triaged lastChild.child.run after
+        [] -> after
+
+{- | The lead resumes a child that waits on it: refused while a worker works
+on its node. A node set aside and resumed runs again, as one sent a new child does.
+-}
+resumed ::
+    (Ord i) =>
+    Kind i a s ->
+    Stamp ->
+    RunId ->
+    Work i a s n ->
+    Either (Refusal i) (Work i a s n)
+resumed kind stamp run work = case lookupChild work run of
+    Nothing -> Left (UnknownChild run)
+    Just found
+        | not (live found) -> Left (ChildOver run)
+        | otherwise -> case kind.childNode found.child of
+            Tasked node
+                | Set.member node work.atWork -> Left (AtWork node)
+                | otherwise -> Right (takenUp kind stamp node work)
+            Untasked -> Right work
+
+-- | A question the lead asked from this child: after the child stopped, it triages the stop.
+triaged :: RunId -> Work i a s n -> Work i a s n
+triaged run work = work {children = map mark work.children}
+  where
+    mark childRun = case reverse childRun.said of
+        Heard (Ended stop) : before
+            | childRun.child.run == run ->
+                childRun {said = reverse (TriagedStop stop : before)}
+        _ -> childRun
+
+-- | A child's hand-back: its node has no worker at work until the lead sends one.
+handedBack ::
+    (Ord i) =>
+    Kind i a s -> RunId -> Said -> Work i a s n -> Either (Refusal i) (Work i a s n)
+handedBack kind run said work = case lookupChild work run of
+    Nothing -> Left (UnknownChild run)
+    Just found
+        | live found ->
+            Right
+                work
+                    { children = map add work.children
+                    , atWork = foldr Set.delete work.atWork (kind.childNode found.child)
+                    }
+        | otherwise -> Left (ChildOver run)
+  where
+    add childRun
+        | childRun.child.run == run = childRun {said = childRun.said <> [Heard said]}
+        | otherwise = childRun
+
+-- | Every worker at work died with the lead's session: their children wait on the lead.
+restarted :: Work i a s n -> Work i a s n
+restarted work = work {atWork = Set.empty}
+
+-- | The node has no worker at work: setting it aside settles even a lost child.
+release :: (Ord i) => i -> Work i a s n -> Work i a s n
+release node work = work {atWork = Set.delete node work.atWork}
+
+-- | No child of the node runs and no worker is at work on it.
+idle :: (Ord i) => Kind i a s -> i -> Work i a s n -> Either (Refusal i) ()
+idle kind node work = case (runningOn kind node work, Set.member node work.atWork) of
+    (Just child, _) -> Left (StillRunning node child.child.run)
+    (Nothing, True) -> Left (AtWork node)
+    (Nothing, False) -> Right ()
+
+-- | The plan's live nodes, in its order: none before it.
+nodesOf :: (Ord i) => Kind i a s -> Work i a s n -> [a]
+nodesOf kind work =
+    [ node
+    | listed <- toList work.breakdown
+    , node <- toList listed.nodes
+    , Set.notMember (kind.key node) work.dropped
+    ]
+
+-- | The plan's live node of this id.
+lookupNode :: (Ord i) => Kind i a s -> Work i a s n -> i -> Maybe a
+lookupNode kind work node = find ((== node) . kind.key) (nodesOf kind work)
+
+-- | The live node of this id, or why there is none.
+known :: (Ord i) => Kind i a s -> i -> Work i a s n -> Either (Refusal i) a
+known kind node work = case (lookupNode kind work node, Set.member node work.dropped) of
+    (Just found, _) -> Right found
+    (Nothing, True) -> Left (Dropped node)
+    (Nothing, False) -> Left (Unknown node)
+
+-- | The children not yet finished or stopped, oldest first.
+running :: Work i a s n -> [ChildRun]
+running work = filter live work.children
+
+-- | The node's running child, if one runs.
+runningOn :: (Eq i) => Kind i a s -> i -> Work i a s n -> Maybe ChildRun
+runningOn kind node work = find ((== Tasked node) . kind.childNode . (.child)) (running work)
+
+-- | The running children no worker is at work for: each waits on the lead.
+waiting :: (Ord i) => Kind i a s -> Work i a s n -> [ChildRun]
+waiting kind work =
+    [ childRun
+    | childRun <- running work
+    , Tasked node <- [kind.childNode childRun.child]
+    , Set.notMember node work.atWork
+    ]
+
+-- | The stopped children whose stop the lead has yet to triage, oldest first: each its node's latest child.
+untriaged :: (Ord i) => Kind i a s -> Work i a s n -> [(Child, Stop)]
+untriaged kind work =
+    [ (childRun.child, stop)
+    | node <- nodesOf kind work
+    , not (settledAt kind work (kind.key node))
+    , childRun : _ <- [reverse (childrenOf kind work (kind.key node))]
+    , Heard (Ended stop) : _ <- [reverse childRun.said]
+    ]
+
+-- | A child is over once it finished or stopped; asking up or awaiting, it runs on.
+live :: ChildRun -> Bool
+live childRun = case latest childRun of
+    Nothing -> True
+    Just said -> case said of
+        Finished _ -> False
+        AsksUp _ -> True
+        Awaits _ _ -> True
+        Ended _ -> False
+
+-- | What the child said last, triaged or not; 'Nothing' while it has not handed back.
+latest :: ChildRun -> Maybe Said
+latest childRun = case reverse childRun.said of
+    Heard said : _ -> Just said
+    TriagedStop stop : _ -> Just (Ended stop)
+    [] -> Nothing
+
+{- | The child whose latest hand-back asks this question up: the one its
+answer goes down to, and the one resumed with it.
+-}
+askedBy :: Work i a s n -> QId -> Maybe ChildRun
+askedBy work qid = find ((== Just (AsksUp qid)) . latest) work.children
+
+{- | The live child that asked this question up in any hand-back: the one
+its answer goes down to, even after it asked another. Only 'askedBy' resumes
+it, so a child is never resumed with an answer it asked before its latest.
+-}
+askerOf :: Work i a s n -> QId -> Maybe ChildRun
+askerOf work qid =
+    find
+        (\childRun -> live childRun && Heard (AsksUp qid) `elem` childRun.said)
+        work.children
+
+-- | The child of this run id.
+lookupChild :: Work i a s n -> RunId -> Maybe ChildRun
+lookupChild work run = find ((== run) . (.child.run)) work.children
+
+-- | The node's children, oldest first.
+childrenOf :: (Eq i) => Kind i a s -> Work i a s n -> i -> [ChildRun]
+childrenOf kind work node =
+    [ childRun
+    | childRun <- work.children
+    , kind.childNode childRun.child == Tasked node
+    ]
+
+{- | The node is settled, by its status's 'Settling': with no status, once
+its latest child finished. A stopped child leaves it open: another child
+may take it, or the lead sets it aside.
+-}
+settledAt :: (Ord i) => Kind i a s -> Work i a s n -> i -> Bool
+settledAt kind work node = case kind.settles <$> statusOf work node of
+    Just Aside -> True
+    Just OnceIdle -> not (any live (childrenOf kind work node))
+    Just Open -> False
+    Just Awaited -> False
+    Nothing -> finished kind work node
+
+-- | The await may end: every live node is settled.
+settled :: (Ord i) => Kind i a s -> Work i a s n -> Bool
+settled kind = null . unsettled kind
+
+-- | The plan may be left: every live node is settled ('settled').
+leave :: (Ord i) => Kind i a s -> Work i a s n -> Either (Refusal i) ()
+leave kind work = maybe (Right ()) (Left . Unsettled) (NonEmpty.nonEmpty (unsettled kind work))
+
+-- | The node's latest child finished.
+finished :: (Eq i) => Kind i a s -> Work i a s n -> i -> Bool
+finished kind work node = case latest =<< listToMaybe (reverse (childrenOf kind work node)) of
+    Just (Finished _) -> True
+    Just (AsksUp _) -> False
+    Just (Awaits _ _) -> False
+    Just (Ended _) -> False
+    Nothing -> False
+
+-- | The node's latest child finished and no status of it is recorded: the lead records one.
+unrecorded :: (Ord i) => Kind i a s -> Work i a s n -> i -> Bool
+unrecorded kind work node = finished kind work node && isNothing (statusOf work node)
+
+-- | The live nodes not settled, in the plan's order.
+unsettled :: (Ord i) => Kind i a s -> Work i a s n -> [i]
+unsettled kind work =
+    [ kind.key node
+    | node <- nodesOf kind work
+    , not (settledAt kind work (kind.key node))
+    ]
+
+{- | The nodes to send a worker to now, in the plan's order: unsettled, not
+'Awaited' past its finished child, 'vacant', and every node it waits on
+'enabled'. No cap: how many run at once is the
+lead's call, made by the edges it draws.
+-}
+ready :: (Ord i) => Kind i a s -> [RunId] -> Work i a s n -> [a]
+ready kind asking work =
+    [ node
+    | node <- nodesOf kind work
+    , let this = kind.key node
+    , not (settledAt kind work this)
+    , not (awaited this && finished kind work this)
+    , isRight (vacant kind asking this work)
+    , all (enabled kind work) (kind.after node)
+    ]
+  where
+    awaited this = case kind.settles <$> statusOf work this of
+        Just Awaited -> True
+        Just Aside -> False
+        Just OnceIdle -> False
+        Just Open -> False
+        Nothing -> False
+
+-- | The live nodes with a worker at work or a child running, in the plan's order.
+busy :: (Ord i) => Kind i a s -> Work i a s n -> [a]
+busy kind work =
+    [ node
+    | node <- nodesOf kind work
+    , Set.member (kind.key node) work.atWork
+        || isJust (runningOn kind (kind.key node) work)
+    ]
+
+-- | The children spawned for the node so far.
+tries :: (Eq i) => Kind i a s -> Work i a s n -> i -> Int
+tries kind work node = length (childrenOf kind work node)
+
+{- | The node may take another child after a stop: its first child's stop
+gets the kind's retries at this Fuel; past them the lead asks, re-plans or
+sets it aside.
+-}
+retryLeft :: (Eq i) => Kind i a s -> Fuel -> Work i a s n -> i -> Bool
+retryLeft kind fuel work node =
+    toInteger (tries kind work node) <= toInteger (atFuel fuel kind.retries)

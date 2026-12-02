@@ -26,7 +26,6 @@ import State.Run.Event (
  )
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (logOf, oneLine, runId, start)
-import State.Run.Fan (Fan (..), lookupTask)
 import State.Run.Fold (
     Refusal,
     RunState (..),
@@ -43,6 +42,8 @@ import State.Run.RunGen (
     refTo,
     scopedIn,
  )
+import State.Run.Work (Work (..))
+import State.Run.Work.Task (Notes (..), lookupTask)
 import State.Step.Fan (engineers)
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
@@ -74,7 +75,7 @@ spec = describe "a 10x run inline under a Scope" $ do
 
     it "holds a wake recorded bare in the scoped fan-out, until it is acted on" $
         map
-            (fmap ((.held) . currentFan) . walked)
+            (fmap ((.notes.held) . currentFan) . walked)
             [handedBack <> [held], handedBack <> [held, bare ["acted", "t1", wake]]]
             `shouldBe` [Right [(t1, Url wake)], Right []]
 

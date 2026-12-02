@@ -319,7 +319,6 @@ import State.Run.Event (
     verbatimText,
  )
 import State.Run.Event qualified as Event
-import State.Run.Fan qualified as Fan
 import State.Run.Fold (
     Append (..),
     Pending (asking, waits),
@@ -340,6 +339,8 @@ import State.Run.Place (
     relocate,
  )
 import State.Run.Place qualified as Place
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
@@ -2130,7 +2131,7 @@ epicMoved after epic move =
   where
     onIt = case [ taskIdText task.id
                 | fan <- Map.elems after.fans
-                , task <- Fan.tasksOf fan
+                , task <- Work.nodesOf Task.kind fan
                 , task.base == OnEpic epic
                 ] of
         [] -> "none"
@@ -3005,7 +3006,7 @@ downOf :: RunState -> RunState -> QId -> Maybe Down
 downOf before after qid = do
     asker <-
         listToMaybe
-            [(.child.run) found | fan <- fans, Just found <- [Fan.askerOf fan qid]]
+            [(.child.run) found | fan <- fans, Just found <- [Work.askerOf fan qid]]
             <|> listToMaybe
                 [ run
                 | open <- maybeToList (Fold.pendingAt before qid)
@@ -3591,7 +3592,7 @@ childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolde
         Failure
             BadInput
             ("--task " <> taskIdText taskId)
-            (explainIn g state (Fold.FanRefused (Fan.UnknownTask taskId))).why
+            (explainIn g state (Fold.FanRefused (Task.WorkRefused (Work.Unknown taskId)))).why
             initLineFix
 
 -- | The task's flow; a @--flow@ named must be that one.
@@ -3751,7 +3752,7 @@ counts as running; the run's own failure is its command's to tell.
 endedChildren :: (Shell es) => Eff es [RunId]
 endedChildren =
     onRun
-        (\_ run -> ([], Right (map (.child) (foldMap Fan.running run.state.fans))))
+        (\_ run -> ([], Right (map (.child) (foldMap Work.running run.state.fans))))
         >>= \case
             NoRun -> pure []
             Ran (Left _) -> pure []

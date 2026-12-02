@@ -115,7 +115,6 @@ import State.Run.EventGen (
     unlabelled,
     verbatim,
  )
-import State.Run.Fan qualified as Fan
 import State.Run.Fold hiding (Answer (..), Stage (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Tracked (..))
@@ -149,6 +148,9 @@ import State.Run.RunGen (
     ticketWritten,
     within,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (TaskWork)
+import State.Run.Work.Task qualified as Task
 import State.Step.Catalog (
     AnyOutcome (..),
     Layer (PickLayer),
@@ -236,7 +238,7 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right (Just (StateName "merge"))
         it "refuses a task the breakdown lacks" $
             tenXRun (toEngineers <> [Held (refTo "t9") (Url "u")])
-                `shouldBe` Left (FanRefused (Fan.UnknownTask (TaskId "t9")))
+                `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
         it "takes a stop at the merge once every task is parked" $ do
             let allParked = Stop Blocked "all tasks parked"
             (.stopped)
@@ -247,9 +249,9 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right (Just allParked)
         it "refuses a new breakdown while a child is at work" $
             tenXRun (toEngineers <> [Spawned child] <> rePlan)
-                `shouldBe` Left (FanRefused (Fan.Busy (TaskId "t1" :| [])))
+                `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
         it "starts a fresh fan-out at a new breakdown once every child handed back" $
-            fmap (.id) . Fan.tasksOf . currentFan
+            fmap (.id) . Work.nodesOf Task.kind . currentFan
                 <$> tenXRun
                     ( toEngineers
                         <> [Spawned child, HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))]
@@ -259,7 +261,7 @@ spec = describe "State.Run.Fold" $ do
         it "adds a task mid-run, one the merge then awaits" $ do
             let fix = plainTask "fix" []
                 withFix = toEngineers <> [TaskAdded 1 fix]
-            fmap (.id) . Fan.tasksOf . currentFan <$> tenXRun withFix
+            fmap (.id) . Work.nodesOf Task.kind . currentFan <$> tenXRun withFix
                 `shouldBe` Right [TaskId "t1", TaskId "fix"]
             tenXRun
                 ( withFix
@@ -268,12 +270,12 @@ spec = describe "State.Run.Fold" $ do
                        , stepTook (MergeDone engineers (Url "pr"))
                        ]
                 )
-                `shouldBe` Left (FanRefused (Fan.Unmerged (TaskId "fix" :| [])))
+                `shouldBe` Left (FanRefused (Task.Unmerged (TaskId "fix" :| [])))
         it "refuses an added task under an id the fan-out has" $
             tenXRun (toEngineers <> [TaskAdded 1 (plainTask "t1" [])])
-                `shouldBe` Left (FanRefused (Fan.TaskExists (TaskId "t1")))
+                `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Exists (TaskId "t1"))))
         it "frees every agent at a restart, so its child waits on the run" $
-            fmap (.child.run) . Fan.waiting . currentFan
+            fmap (.child.run) . Work.waiting Task.kind . currentFan
                 <$> tenXRun (toEngineers <> [Spawned child, Restarted])
                 `shouldBe` Right [runId "c1"]
         it
@@ -345,7 +347,7 @@ spec = describe "State.Run.Fold" $ do
         it
             "reopens the fan-out at its merge for a parked task's child resumed or sent an agent, unparked"
             $ map
-                (fmap (\state -> (atName state, (currentFan state).moves)) . tenXRun)
+                (fmap (\state -> (atName state, Work.statuses (currentFan state))) . tenXRun)
                 [ toEngineers
                     <> [ Spawned child
                        , HandedBack (runId "c1") Nothing (Awaits Ci (oneLine "PR #1"))
@@ -393,8 +395,8 @@ spec = describe "State.Run.Fold" $ do
         it
             "keeps the old breakdown's tasks as finished history at a new breakdown, spawning none of them"
             $ ( \state ->
-                    ( map (facts . Fan.asFan) (foldMap (.replaced) (Map.elems state.fans))
-                    , map (.id) (Fan.spawnable [] (currentFan state))
+                    ( map (facts . Work.asWork) (foldMap (.replaced) (Map.elems state.fans))
+                    , map (.id) (Work.ready Task.kind [] (currentFan state))
                     )
               )
                 <$> tenXRun
@@ -508,7 +510,7 @@ spec = describe "State.Run.Fold" $ do
             atName <$> twoFansRun bothDone `shouldBe` Right (Just (StateName "merge"))
         it "refuses the first fan-out's merge while its task is unmerged" $
             twoFansRun (bothDone <> [stepTook (MergeDone engineers (Url "pr"))])
-                `shouldBe` Left (FanRefused (Fan.Unmerged (t1 :| [])))
+                `shouldBe` Left (FanRefused (Task.Unmerged (t1 :| [])))
         it "credits a task's move at a merge to that merge's fan-out" $
             (.at)
                 <$> twoFansRun
@@ -520,7 +522,7 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right Graph.Exit
         it
             "takes a task's held wake off every fan-out's state, in the fan-out holding the task"
-            $ fmap (.held) . Map.elems . (.fans)
+            $ fmap (.notes.held) . Map.elems . (.fans)
                 <$> twoFansRun
                     ( bothDone
                         <> [ TaskMoved (refTo "t1") (Merged (Url "pr"))
@@ -598,7 +600,7 @@ spec = describe "State.Run.Fold" $ do
                 , stepTook (PlanDone "plan.md")
                 ]
         it "starts the second copy with none of the first's tasks" $
-            (\state -> (atName state, map (.id) (Fan.tasksOf (currentFan state))))
+            (\state -> (atName state, map (.id) (Work.nodesOf Task.kind (currentFan state))))
                 <$> copiesRun settled
                 `shouldBe` Right (Just (StateName "b/breakdown"), [])
 
@@ -1836,10 +1838,10 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
 
     it "refuses a task no fan-out holds" $
         chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
-            `shouldBe` Left (FanRefused (Fan.UnknownTask (TaskId "t9")))
+            `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
 
     it "gives a task two requests' fan-outs hold to the latest breakdown's" $
-        fmap (.held) . Map.elems . (.fans)
+        fmap (.notes.held) . Map.elems . (.fans)
             <$> replay
                 scopedFans
                 ( logOf
@@ -1863,8 +1865,8 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
         ]
             <> within "10x" [stepTook broken]
             <> [Suspended (TaskNo 1) (oneLine "engineers at work")]
-    childTasks state = [(.id) <$> Fan.childTask fan (runId "c1") | fan <- Map.elems state.fans]
-    mergedIn state = [Fan.merged fan t1 | fan <- Map.elems state.fans]
+    childTasks state = [(.id) <$> Task.childTask fan (runId "c1") | fan <- Map.elems state.fans]
+    mergedIn state = [Task.merged fan t1 | fan <- Map.elems state.fans]
 
 {- | A written plan's way to confirm: its refine passes in order, which Low
 alone may skip, and a plan settled without the user skips at every Fuel,
@@ -2011,12 +2013,12 @@ tenXRounds = describe "the 10x's rounds" $ do
 
     it "refuses to keep an ordinary task's PR" $
         tenXRun (toEngineers (plainTask "t1" []) <> [TaskMoved (refTo "t1") (Kept pr)])
-            `shouldBe` Left (FanRefused (Fan.NotARound t1))
+            `shouldBe` Left (FanRefused (Task.NotARound t1))
 
     it "refuses to keep a PR other than the round's own" $
         tenXRun
             (toEngineers onPr <> [TaskMoved (refTo "t1") (Kept (Url "https://pr/2"))])
-            `shouldBe` Left (FanRefused (Fan.NotItsRound t1 pr))
+            `shouldBe` Left (FanRefused (Task.NotItsRound t1 pr))
 
     it "goes back to the fan-out for a task added at the merge, and spawns it" $ do
         let added = settled (plainTask "t1" []) (Merged pr) <> [TaskAdded 1 (plainTask "fix" [])]
@@ -2032,7 +2034,7 @@ tenXRounds = describe "the 10x's rounds" $ do
                    , TaskMoved (refTo "t1") (Parked "out of scope" Nothing)
                    ]
             )
-            `shouldBe` Left (FanRefused (Fan.TaskMerged t1 pr))
+            `shouldBe` Left (FanRefused (Task.TaskMerged t1 pr))
   where
     pr = Url "https://pr/1"
     t1 = TaskId "t1"
@@ -2579,31 +2581,31 @@ everKept ::
 everKept state =
     ( [ (listed.seq, task, url)
       | (listed, fan) <- each
-      , (task, Merged url) <- Map.toList fan.moves
+      , (task, Merged url) <- Map.toList (Work.statuses fan)
       ]
-    , [(listed.seq, task) | (listed, fan) <- each, task <- Map.keys fan.heads]
+    , [(listed.seq, task) | (listed, fan) <- each, task <- Map.keys fan.notes.heads]
     , Map.fromList
-        [ ((listed.seq, task.id), Fan.tries fan task.id)
+        [ ((listed.seq, task.id), Work.tries Task.kind fan task.id)
         | (listed, fan) <- each
-        , task <- Fan.tasksOf fan
+        , task <- Work.nodesOf Task.kind fan
         ]
-    , [(listed.seq, task, url) | (listed, fan) <- each, (task, url) <- fan.held]
+    , [(listed.seq, task, url) | (listed, fan) <- each, (task, url) <- fan.notes.held]
     )
   where
     each =
         [ (listed, fan)
         | current <- Map.elems state.fans
-        , fan <- map Fan.asFan current.replaced <> [current]
+        , fan <- map Work.asWork current.replaced <> [current]
         , Just listed <- [fan.breakdown]
         ]
 
 -- | A fan-out's tasks, their moves, its held wakes and its children, as a caller sees them.
 facts ::
-    Fan.Fan -> ([TaskId], Map.Map TaskId TaskState, [(TaskId, Url)], [RunId])
+    TaskWork -> ([TaskId], Map.Map TaskId TaskState, [(TaskId, Url)], [RunId])
 facts fan =
-    ( map (.id) (Fan.tasksOf fan)
-    , fan.moves
-    , fan.held
+    ( map (.id) (Work.nodesOf Task.kind fan)
+    , Work.statuses fan
+    , fan.notes.held
     , map (.child.run) fan.children
     )
 

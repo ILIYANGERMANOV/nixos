@@ -97,7 +97,6 @@ import State.Run.Event (
     runLabelText,
     taskNoText,
  )
-import State.Run.Fan (Breakdown (..), Fan (..), asFan, tasksOf, tries)
 import State.Run.Fold (
     Answer (..),
     Holder (..),
@@ -121,6 +120,10 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Id (eventRefText, numberedText)
+import State.Run.Work (Breakdown (..), Work (..), asWork)
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (TaskWork)
+import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     EpicName,
@@ -148,9 +151,9 @@ showRun steps g state kept =
             <> concat
                 [ section
                     ("breakdown " <> tshow listed.seq <> ", replaced:")
-                    (map (taskLine old []) (tasksOf old))
+                    (map (taskLine old []) (Work.nodesOf Task.kind old))
                 | fan <- Map.elems state.fans
-                , old <- map asFan fan.replaced
+                , old <- map asWork fan.replaced
                 , Just listed <- [old.breakdown]
                 ]
             <> [ "stopped: " <> reasonText stop.reason <> " " <> stop.why
@@ -420,7 +423,7 @@ briefHere steps g at agent =
 starts its run under this one, on the task's flow: in the task's worktree and
 notes dir when the breakdown names them.
 -}
-taskBrief :: RunState -> Fan -> Task -> Text
+taskBrief :: RunState -> TaskWork -> Task -> Text
 taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
   where
     taskInit =
@@ -434,8 +437,8 @@ taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
                 ( maybe
                     "<dir>"
                     ( engineerNotes
-                        (Map.findWithDefault 0 found.id fan.rounds)
-                        (tries fan found.id)
+                        (Task.rounds fan found.id)
+                        (Work.tries Task.kind fan found.id)
                         found.branch
                     )
                     found.repo

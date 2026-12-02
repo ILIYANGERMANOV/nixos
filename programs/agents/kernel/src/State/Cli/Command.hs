@@ -178,7 +178,6 @@ import State.Run.Event (
     runIdText,
     taskNoText,
  )
-import State.Run.Fan qualified as Fan
 import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
@@ -190,6 +189,8 @@ import State.Run.Id (
     parseEventId,
     parseEventRef,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     Branch (..),
@@ -1425,81 +1426,114 @@ explain g fuel at = \case
                 <> " --basis <an event id it prints>|obvious:<why>"
             )
     FanRefused refusal -> case refusal of
-        Fan.UnknownTask task ->
-            refused
-                "unknown_task"
-                ( "task "
-                    <> Codec.taskIdText task
-                    <> " is not in the breakdown"
-                )
-                "state show"
-        Fan.StillRunning task child ->
-            refused
-                ("a child for task " <> Codec.taskIdText task)
-                ("child " <> runIdText child <> " still runs it")
-                "state next"
-        Fan.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" "state next"
-        Fan.UnknownChild child ->
-            refused
-                ("the hand-back of " <> runIdText child)
-                "no such child was spawned"
-                "state show"
-        Fan.ChildOver child ->
-            refused
-                ("the hand-back of " <> runIdText child)
-                "the child finished or stopped already"
-                "state next"
-        Fan.Unsettled tasks ->
-            refused
-                "the fan-out's end"
-                ("tasks not settled: " <> Text.unwords (map Codec.taskIdText (toList tasks)))
-                "state next"
-        Fan.AtWork task ->
-            refused
-                ("an agent for task " <> Codec.taskIdText task)
-                "one works on it already, until its child hands back"
-                ( "state next, until it hands back | its child died: state stop failed <why> in the child's worktree, then state retry "
-                    <> Codec.taskIdText task
-                    <> " --why <w>"
-                )
-        Fan.StopUntriaged child ->
-            refused
-                ("a retry of child " <> runIdText child)
-                "its stop is not triaged yet"
-                ("state ask --kind <kind> --from " <> runIdText child <> " <question>")
-        Fan.AwaitsUser child ->
-            refused
-                ("a retry of child " <> runIdText child)
-                "its question is open: the retry waits for the answer"
-                "state next"
-        Fan.Busy tasks ->
-            refused
-                "a new breakdown"
-                ( "an agent is at work on tasks: "
-                    <> Text.unwords (map Codec.taskIdText (toList tasks))
-                )
-                ( case Fold.fanAt at of
-                    Just scoped ->
-                        "state override "
-                            <> fanState scoped
-                            <> " <why>, then edit the breakdown in place: state record task add <task.json> | state record task <id> parked <why> | state record task "
-                            <> baseChangeUsage
-                    -- Never met: a breakdown is recorded at its fan-out's breakdown state.
-                    Nothing -> "state next"
-                )
-        Fan.Unmerged tasks ->
+        Task.WorkRefused inner -> case inner of
+            Work.Unknown task ->
+                refused
+                    "unknown_task"
+                    ( "task "
+                        <> Codec.taskIdText task
+                        <> " is not in the breakdown"
+                    )
+                    "state show"
+            Work.StillRunning task child ->
+                refused
+                    ("a child for task " <> Codec.taskIdText task)
+                    ("child " <> runIdText child <> " still runs it")
+                    "state next"
+            Work.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" "state next"
+            Work.UnknownChild child ->
+                refused
+                    ("the hand-back of " <> runIdText child)
+                    "no such child was spawned"
+                    "state show"
+            Work.ChildOver child ->
+                refused
+                    ("the hand-back of " <> runIdText child)
+                    "the child finished or stopped already"
+                    "state next"
+            Work.Unsettled tasks ->
+                refused
+                    "the fan-out's end"
+                    ("tasks not settled: " <> Text.unwords (map Codec.taskIdText (toList tasks)))
+                    "state next"
+            Work.AtWork task ->
+                refused
+                    ("an agent for task " <> Codec.taskIdText task)
+                    "one works on it already, until its child hands back"
+                    ( "state next, until it hands back | its child died: state stop failed <why> in the child's worktree, then state retry "
+                        <> Codec.taskIdText task
+                        <> " --why <w>"
+                    )
+            Work.StopUntriaged child ->
+                refused
+                    ("a retry of child " <> runIdText child)
+                    "its stop is not triaged yet"
+                    ("state ask --kind <kind> --from " <> runIdText child <> " <question>")
+            Work.AwaitsUser child ->
+                refused
+                    ("a retry of child " <> runIdText child)
+                    "its question is open: the retry waits for the answer"
+                    "state next"
+            Work.Busy tasks ->
+                refused
+                    "a new breakdown"
+                    ( "an agent is at work on tasks: "
+                        <> Text.unwords (map Codec.taskIdText (toList tasks))
+                    )
+                    ( case Fold.fanAt at of
+                        Just scoped ->
+                            "state override "
+                                <> fanState scoped
+                                <> " <why>, then edit the breakdown in place: state record task add <task.json> | state record task <id> parked <why> | state record task "
+                                <> baseChangeUsage
+                        -- Never met: a breakdown is recorded at its fan-out's breakdown state.
+                        Nothing -> "state next"
+                    )
+            Work.Exists task ->
+                refused
+                    ("task " <> Codec.taskIdText task)
+                    "the fan-out has a task of that id already"
+                    "state show"
+            Work.Cycle ring ->
+                refused
+                    "task_cycle"
+                    ( "tasks "
+                        <> Text.unwords (map Codec.taskIdText (toList ring))
+                        <> " would build on each other in a cycle, by their bases and dependencies"
+                    )
+                    ( "state show, then state record task "
+                        <> baseChangeUsage
+                        <> " that builds on no task of the cycle"
+                    )
+            Work.Dropped task ->
+                refused
+                    ("task " <> Codec.taskIdText task)
+                    "it was dropped, and a dropped task's id is never used again"
+                    "state show, then name the task by a new id"
+            Work.Needed task needing ->
+                refused
+                    ("dropping task " <> Codec.taskIdText task)
+                    ( "tasks "
+                        <> Text.unwords (map Codec.taskIdText (toList needing))
+                        <> " build on it"
+                    )
+                    ( "state show, then state record task "
+                        <> baseChangeUsage
+                        <> " for each of them, so none builds on it"
+                    )
+        Task.Unmerged tasks ->
             refused
                 "the round's end"
                 ( "tasks neither merged, kept, delivered nor parked: "
                     <> Text.unwords (map Codec.taskIdText (toList tasks))
                 )
                 "state next"
-        Fan.NotARound task ->
+        Task.NotARound task ->
             refused
                 ("task " <> Codec.taskIdText task <> " kept")
                 "only a round on an existing PR is kept: merge or park it"
                 "state show"
-        Fan.NotItsRound task url ->
+        Task.NotItsRound task url ->
             refused
                 ("task " <> Codec.taskIdText task <> " kept")
                 ("its round is on " <> Codec.urlText url <> ": only that PR is kept")
@@ -1508,12 +1542,7 @@ explain g fuel at = \case
                     <> " "
                     <> Codec.taskStateArgs (Kept url)
                 )
-        Fan.TaskExists task ->
-            refused
-                ("task " <> Codec.taskIdText task)
-                "the fan-out has a task of that id already"
-                "state show"
-        Fan.TaskMerged task url ->
+        Task.TaskMerged task url ->
             refused
                 "task_merged"
                 ( "task "
@@ -1523,17 +1552,6 @@ explain g fuel at = \case
                     <> ": a merged task moves no more"
                 )
                 "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
-        Fan.TaskCycle ring ->
-            refused
-                "task_cycle"
-                ( "tasks "
-                    <> Text.unwords (map Codec.taskIdText (toList ring))
-                    <> " would build on each other in a cycle, by their bases and dependencies"
-                )
-                ( "state show, then state record task "
-                    <> baseChangeUsage
-                    <> " that builds on no task of the cycle"
-                )
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -1685,22 +1703,25 @@ refusalCode =
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of
-                Fan.UnknownTask {} -> "unknown_task"
-                Fan.StillRunning {} -> "still_running"
-                Fan.SpawnedTwice {} -> "spawned_twice"
-                Fan.UnknownChild {} -> "unknown_child"
-                Fan.ChildOver {} -> "child_over"
-                Fan.Unsettled {} -> "unsettled"
-                Fan.AtWork {} -> "at_work"
-                Fan.StopUntriaged {} -> "stop_untriaged"
-                Fan.AwaitsUser {} -> "awaits_user"
-                Fan.Busy {} -> "busy"
-                Fan.Unmerged {} -> "unmerged"
-                Fan.NotARound {} -> "not_a_round"
-                Fan.NotItsRound {} -> "not_its_round"
-                Fan.TaskExists {} -> "task_exists"
-                Fan.TaskMerged {} -> "task_merged"
-                Fan.TaskCycle {} -> "task_cycle"
+                Task.WorkRefused work -> case work of
+                    Work.Unknown {} -> "unknown_task"
+                    Work.StillRunning {} -> "still_running"
+                    Work.SpawnedTwice {} -> "spawned_twice"
+                    Work.UnknownChild {} -> "unknown_child"
+                    Work.ChildOver {} -> "child_over"
+                    Work.Unsettled {} -> "unsettled"
+                    Work.AtWork {} -> "at_work"
+                    Work.StopUntriaged {} -> "stop_untriaged"
+                    Work.AwaitsUser {} -> "awaits_user"
+                    Work.Busy {} -> "busy"
+                    Work.Exists {} -> "task_exists"
+                    Work.Cycle {} -> "task_cycle"
+                    Work.Dropped {} -> "task_dropped"
+                    Work.Needed {} -> "task_needed"
+                Task.Unmerged {} -> "unmerged"
+                Task.NotARound {} -> "not_a_round"
+                Task.NotItsRound {} -> "not_its_round"
+                Task.TaskMerged {} -> "task_merged"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
@@ -1808,21 +1829,25 @@ closest name events = case (sameStep, events) of
         (step, _) -> [e | e@(event, _) <- events, (step <> ".") `Text.isPrefixOf` event]
 
 {- | The task's latest child, whose stop awaits triage, while a retry is
-left ('Fan.retryLeft'): what @state retry@ triages and retries.
+left ('Work.retryLeft'): what @state retry@ triages and retries.
 -}
 retryOf :: RunState -> TaskId -> Either Failure (Task, Child, Stop)
-retryOf state task = case ( Fan.lookupTask fan task
+retryOf state task = case ( Task.lookupTask fan task
                           , lookup
                                 (Tasked task)
-                                [(Fan.childTaskId child, stopped) | stopped@(child, _) <- Fan.untriaged fan]
+                                [ (Task.childTaskId child, stopped)
+                                | stopped@(child, _) <- Work.untriaged Task.kind fan
+                                ]
                           ) of
     (Nothing, _) -> Left (refused "the breakdown has no such task" "state show")
     (Just _, Nothing) -> Left (refused "no stopped child of it awaits triage" "state next")
     (Just _, Just (child, _))
-        | not (Fan.retryLeft fan task) ->
+        | not (Work.retryLeft Task.kind (Fold.fuelOf state) fan task) ->
             Left
                 ( refused
-                    (tshow (Fan.tries fan task) <> " children tried it, its one retry is spent")
+                    ( tshow (Work.tries Task.kind fan task)
+                        <> " children tried it, its one retry is spent"
+                    )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
                     ( "state ask --kind Stuck --from "
                         <> runIdText child.run

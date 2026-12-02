@@ -103,7 +103,6 @@ import State.Run.Event (
     tookIn,
  )
 import State.Run.Event qualified as Event
-import State.Run.Fan (Fan, childRef, lookupTask, saidPr)
 import State.Run.Fold (
     RunState (..),
     ScopedFan (..),
@@ -114,6 +113,7 @@ import State.Run.Fold (
     returnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
+import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
 import State.Step.Artifact (parseNamesOrNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Build qualified as Build
@@ -420,7 +420,7 @@ unaskedByChild =
 which it must name. A question it asked joins this run's pending; its stop
 leaves the task to another child or a park, and is this run's to triage.
 -}
-fromChild :: RunState -> Fan -> Handback -> Either Refusal Typed
+fromChild :: RunState -> TaskWork -> Handback -> Either Refusal Typed
 fromChild state fan handback = case handback.run of
     Nothing -> Left (Why "a child's hand-back names its run: add Run: <run id> as line 2")
     Just child -> case handback.token of

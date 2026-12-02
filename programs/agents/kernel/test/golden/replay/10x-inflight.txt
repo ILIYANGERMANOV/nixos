@@ -1,0 +1,68 @@
+== state show
+run: r7f2 (10x)
+step: engineers
+fuel: balanced
+Rounds: 0 of 15 used, 15 left
+task t1: child c1 finished: PR #1 ready, PR merged https://github.com/o/r/pull/1, tries 1
+task t2: child c2 finished: PR #2 ready, PR ci https://github.com/o/r/pull/2, tries 1, held https://github.com/o/r/pull/2#discussion_r2
+task t3: child c3 finished: PR #3 ready, PR review https://github.com/o/r/pull/3, tries 1
+task t4: child c4b running, PR round https://github.com/o/r/pull/4, tries 2
+task t5: child c5 finished: blocked on access, PR parked: needs prod access, tries 1
+task t6: not started, tries 0
+task fix: child c7 running, tries 1
+hooks:
+  gather/research.spawned: the spawn hook, as the lead spawns a researcher
+  gather/research.handed_back: the handback hook, at its hand-back
+  best effort: with no recorded line after a spawn, run state record <step>.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback <role>; otherwise never
+
+== state next
+RESUME c7 lost at a restart: a fresh engineer with its spawn prompt
+  at engineers: children at work - each runs on its own; do what each unindented line says, then state next
+  fuel: balanced
+  Rounds: 0 of 15 used, 15 left
+  task t1: child c1 finished: PR #1 ready, PR merged https://github.com/o/r/pull/1, tries 1
+  task t2: child c2 finished: PR #2 ready, PR ci https://github.com/o/r/pull/2, tries 1, held https://github.com/o/r/pull/2#discussion_r2
+  task t3: child c3 finished: PR #3 ready, PR review https://github.com/o/r/pull/3, tries 1
+  task t4: child c4b running, PR round https://github.com/o/r/pull/4, tries 2
+  task t5: child c5 finished: blocked on access, PR parked: needs prod access, tries 1
+  task t6: not started, tries 0
+  task fix: child c7 running, tries 1
+
+== state resume
+resume run r7f2 (10x), active at engineers, fuel balanced
+take over: state init --resume r7f2   (takes run r7f2 over in this worktree, binds this session)
+goal: none - log it: state record instructed goal '<the user's request, word for word>'
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes/10x
+tasks (breakdown r7f2:4, in breakdown order):
+  id   status     at_work  base        pr                             head     child run
+  t1   merged     no       on_default  https://github.com/o/r/pull/1  1111111  c1
+  t2   in_ci      no       on_default  https://github.com/o/r/pull/2  -        c2
+  t3   in_review  no       on_default  https://github.com/o/r/pull/3  3333333  c3
+  t4   round      yes      on_default  https://github.com/o/r/pull/4  -        c4b
+  t5   parked     no       on_default  -                              -        c5         reason: needs prod access
+  t6   planned    no       on_default  -                              -        -          after t2
+  fix  running    no       on_default  -                              -        c7
+held wakes (1):
+  t2 https://github.com/o/r/pull/2#discussion_r2
+
+context map (load on demand, or in a subagent):
+  child runs
+    c1 t1 finished ready notes dir -
+      load: state resume c1
+    c3 t3 finished ready notes dir -
+      load: state resume c3
+    c4 t4 finished ready notes dir -
+      load: state resume c4
+    c5 t5 finished ready notes dir -
+      load: state resume c5
+    c2 t2 finished ready notes dir -
+      load: state resume c2
+    c4b t4 active - notes dir -
+      load: state resume c4b
+    c7 fix active - notes dir -
+      load: state resume c7
+  raw log: state dump r7f2
+

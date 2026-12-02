@@ -221,11 +221,13 @@ import State.Run.Event (
     unreported,
  )
 import State.Run.Event qualified as Event
-import State.Run.Fan (Breakdown (..), Fan (..), emptyFan)
-import State.Run.Fan qualified as Fan
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
+import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (TaskWork)
+import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Fan (FanStep, Outcome (..), fanNamed, fanOf, mergeName)
@@ -291,7 +293,7 @@ data RunState = RunState
     {- ^ The PR @ready@ recorded last: the url of a run that skipped its draft
     by override, as a retry does, when GitHub is not read.
     -}
-    , fans :: Map ScopedFan Fan
+    , fans :: Map ScopedFan TaskWork
     -- ^ Each fan-out's tasks and child runs, by its name in its scopes: none before its breakdown.
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
@@ -370,7 +372,7 @@ data Open = Open {child :: ChildId, role :: AgentRole}
 {- | The run's open children, agents first, each oldest first: what a group's
 'State.Category.Flow.Await' waits on, those of its role. An agent's entry
 opens at its spawn and closes when it ends ('SpanEnded'). A child
-run's is its task book's: running ('Fan.running'), on a task not settled,
+run's is its task book's: running ('Work.running'), on a task not settled,
 as parking a task settles even a lost child. Derived, not stored: the task
 book holds each child's hand-backs, its last one says whether it runs on.
 -}
@@ -383,13 +385,13 @@ ledger g state =
            , (place, Awaiting group) <- Map.toList g.groupStates
            , place.scope == scoped.scope
            , place.name == namedState scoped.fan
-           , childRun <- Fan.running fan
+           , childRun <- Work.running fan
            , unsettled fan childRun.child.task
            ]
   where
     -- An untasked child is open while it runs.
     unsettled fan = \case
-        Tasked ref -> not (Fan.settled fan ref.task)
+        Tasked ref -> not (Work.settledAt Task.kind fan ref.task)
         Untasked -> True
 
 -- | A forwarded question, the answer that came down for it, and the state the question was asked at.
@@ -460,7 +462,7 @@ data Refusal
       NotAbove Above
     | -- | A ruling whose basis names a line this run never logged.
       UnknownBasis QId EventId
-    | FanRefused Fan.Refusal
+    | FanRefused Task.Refusal
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -730,7 +732,7 @@ pick g state n scope some = do
 fromChild :: Asker -> RunState -> RunState
 fromChild from after = case from of
     -- A run id is its child's alone: whichever fan-out holds it, only it is marked.
-    ChildRun child -> after {fans = Map.map (Fan.triaged child) after.fans}
+    ChildRun child -> after {fans = Map.map (Work.triaged child) after.fans}
     Itself -> after
     Subagent role -> after {untriaged = triagedBy role after.untriaged}
 
@@ -761,46 +763,51 @@ applyEvent g state n = \case
     Spawning ref ->
         going
             ( heldTask ref.task >>= \holder ->
-                inFanAt holder.fan (Fan.spawning (askingChildren state) ref.task) state
+                inFanAt
+                    holder.fan
+                    (Task.spawning (Stamp n) (askingChildren state) ref.task)
+                    state
                     >>= reopened g n holder.fan
             )
     Spawned child -> going $ case child.task of
         Tasked ref ->
             heldTask ref.task >>= \holder ->
                 standing holder.fan (atAwait g)
-                    >> inFanAt holder.fan (Fan.spawned (askingChildren state) child) state
+                    >> inFanAt holder.fan (Task.spawned (Stamp n) (askingChildren state) child) state
         Untasked -> forked g n state child
     -- A resumed child runs again: at the fan-out's merge, it reopens the fan-out for its hand-back.
     Resumed child _ -> going $ case childHolder state child of
-        Just holder -> inFanAt holder.fan (Fan.resumed child) state >>= reopened g n holder.fan
-        Nothing -> inFanOf (fanAt state.at) (Fan.resumed child)
+        Just holder ->
+            inFanAt holder.fan (Task.resumed (Stamp n) child) state
+                >>= reopened g n holder.fan
+        Nothing -> inFanOf (fanAt state.at) (Task.resumed (Stamp n) child)
     -- An untasked child hands back wherever the run is, as an agent child does.
     HandedBack child _ said -> going $ case (untaskedFan state child, childHolder state child) of
-        (Just fan, _) -> inFanAt fan (Fan.handedBack child said) state
+        (Just fan, _) -> inFanAt fan (Task.handedBack child said) state
         (Nothing, Just holder) ->
             standing holder.fan (\at -> atFan g at HandsBack)
-                >> inFanAt holder.fan (Fan.handedBack child said) state
+                >> inFanAt holder.fan (Task.handedBack child said) state
         (Nothing, Nothing) ->
             atFan g state.at HandsBack
-                >> inFanOf (fanAt state.at) (Fan.handedBack child said)
+                >> inFanOf (fanAt state.at) (Task.handedBack child said)
     TaskMoved TaskRef {task} moved ->
         going $
             heldTask task >>= \holder -> do
                 let before = fanIn state.fans holder.fan
-                after <- inFanAt holder.fan (Fan.moved task moved) state
+                after <- inFanAt holder.fan (Task.moved (Stamp n) task moved) state
                 afterMove holder.fan before task moved after
-    Held ref url -> going (inTaskFan ref.task (Fan.held ref.task url))
-    ActedOn ref url -> going (inTaskFan ref.task (Fan.actedOn ref.task url))
+    Held ref url -> going (inTaskFan ref.task (Task.held ref.task url))
+    ActedOn ref url -> going (inTaskFan ref.task (Task.actedOn ref.task url))
     -- A new task joins the fan-out the run is at, else the latest breakdown's ('addingTo').
     TaskAdded _ task ->
         going
             ( epicsOf [task.base] state
                 >> case addingTo state of
-                    Just fan -> inFanAt fan (Fan.added n task) state >>= reopened g n fan
+                    Just fan -> inFanAt fan (Task.added n task) state >>= reopened g n fan
                     Nothing -> Left NotAtFan
             )
     -- The lead's session started afresh: every agent it had at work is gone.
-    Restarted -> going (Right state {fans = Map.map Fan.restarted state.fans, workers = []})
+    Restarted -> going (Right state {fans = Map.map Work.restarted state.fans, workers = []})
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
     AgentEnded agent -> going (Right state {agentEnded = Just agent})
     Suspended task summary -> going (handle FocusHandler g state (Suspends n task summary))
@@ -823,10 +830,10 @@ applyEvent g state n = \case
             ( (\epics -> state {epics})
                 <$> Bifunctor.first EpicRefused (Epic.moved epic move state.epics)
             )
-    TaskHead ref sha -> going (inTaskFan ref.task (Fan.headed ref.task sha))
+    TaskHead ref sha -> going (inTaskFan ref.task (Task.headed ref.task sha))
     TaskBaseChanged ref base _ deps ->
         going
-            (epicsOf [base] state >> inTaskFan ref.task (Fan.rebased ref.task base deps))
+            (epicsOf [base] state >> inTaskFan ref.task (Task.rebased ref.task base deps))
     Instructed instruction replaces -> going $ case replaces of
         Nothing -> Right state {instructions = Map.insert n instruction state.instructions}
         Just old -> case Map.lookup old state.instructions of
@@ -1020,13 +1027,13 @@ forked :: OpenGraph -> Natural -> RunState -> Child -> Either Refusal RunState
 forked g n state child = case forkingAt g state of
     Just (edge, fan) ->
         movedOn g n edge
-            <$> inFanAt fan (Fan.spawned (askingChildren state) child) state
+            <$> inFanAt fan (Task.spawned (Stamp n) (askingChildren state) child) state
     Nothing -> Left (NoEdge state.at (fanEvent Spawns (askedAt state)))
 
 -- | The run with this fan-out changed, or the fan-out's refusal.
 inFanAt ::
     ScopedFan ->
-    (Fan -> Either Fan.Refusal Fan) ->
+    (TaskWork -> Either Task.Refusal TaskWork) ->
     RunState ->
     Either Refusal RunState
 inFanAt fan change state =
@@ -1070,22 +1077,25 @@ data Holder a = Holder {fan :: ScopedFan, held :: a}
 breakdown is the latest ('latestHolder').
 -}
 taskHolder :: RunState -> TaskId -> Maybe (Holder Task)
-taskHolder state task = latestHolder (`Fan.lookupTask` task) state
+taskHolder state task = latestHolder (`Task.lookupTask` task) state
 
 -- | The fan-out holding the task ('taskHolder'), refused as a task no breakdown has when none does.
 holderOf :: RunState -> TaskId -> Either Refusal (Holder Task)
 holderOf state task =
-    maybe (Left (FanRefused (Fan.UnknownTask task))) Right (taskHolder state task)
+    maybe
+        (Left (FanRefused (Task.WorkRefused (Work.Unknown task))))
+        Right
+        (taskHolder state task)
 
 -- | The fan-out holding the task ('taskHolder'), and an empty one when none does.
-taskFan :: RunState -> TaskId -> Fan
-taskFan state task = maybe emptyFan (fanIn state.fans . (.fan)) (taskHolder state task)
+taskFan :: RunState -> TaskId -> TaskWork
+taskFan state task = maybe Work.empty (fanIn state.fans . (.fan)) (taskHolder state task)
 
 {- | The fan-out holding this tasked child. A run id is its child's alone, so
 no two hold it.
 -}
 childHolder :: RunState -> RunId -> Maybe (Holder Task)
-childHolder state run = latestHolder (`Fan.childTask` run) state
+childHolder state run = latestHolder (`Task.childTask` run) state
 
 {- | The task of this id as its next event names it, beside the breakdown
 of the fan-out that holds it: refused as that event would be.
@@ -1093,16 +1103,16 @@ of the fan-out that holds it: refused as that event would be.
 taskRefIn :: RunState -> TaskId -> Either Refusal TaskRef
 taskRefIn state task = do
     holder <- holderOf state task
-    Bifunctor.first FanRefused (Fan.taskRef (fanIn state.fans holder.fan) task)
+    Bifunctor.first FanRefused (Task.taskRef (fanIn state.fans holder.fan) task)
 
--- | The task holds this move already, in the fan-out that holds it ('Fan.holds').
+-- | The task holds this move already, in the fan-out that holds it ('Task.holds').
 holdsAlready :: RunState -> TaskId -> TaskState -> Bool
-holdsAlready state task moved = Fan.holds task moved (taskFan state task)
+holdsAlready state task moved = Task.holds task moved (taskFan state task)
 
 -- | The task the child of this run id took, as its @spawned@ names it: none for an untasked or unknown child.
 childRefIn :: RunState -> RunId -> Maybe TaskRef
 childRefIn state run =
-    childHolder state run >>= \holder -> Fan.childRef (fanIn state.fans holder.fan) run
+    childHolder state run >>= \holder -> Task.childRef (fanIn state.fans holder.fan) run
 
 {- | The breakdown a task added at seq @n@ joins: the one of the fan-out it
 joins ('addingTo'), else the one it starts, at @n@.
@@ -1121,7 +1131,7 @@ run's requests stand, the one whose breakdown is the latest, by its seq: a
 task id two breakdowns list is the newer one's. No two breakdowns share a
 seq, the seq of the line that logged each.
 -}
-latestHolder :: (Fan -> Maybe a) -> RunState -> Maybe (Holder a)
+latestHolder :: (TaskWork -> Maybe a) -> RunState -> Maybe (Holder a)
 latestHolder holds state =
     snd . maximumBy (comparing fst)
         <$> NonEmpty.nonEmpty
@@ -1255,7 +1265,7 @@ inScope g state event = case (event, state.at) of
 rounds it ends, and it may move a fan-out or name the run's PR or ticket.
 -}
 data Effect = Effect
-    { fanned :: Map ScopedFan Fan -> Either Fan.Refusal (Map ScopedFan Fan)
+    { fanned :: Map ScopedFan TaskWork -> Either Task.Refusal (Map ScopedFan TaskWork)
     , problems :: Set Problem
     , draft :: Maybe DraftPr
     , pr :: Maybe Url
@@ -1393,14 +1403,14 @@ fanOutcome ::
     Natural ->
     ScopePath ->
     Outcome (s :: FanStep) l ->
-    Map ScopedFan Fan ->
-    Either Fan.Refusal (Map ScopedFan Fan)
+    Map ScopedFan TaskWork ->
+    Either Task.Refusal (Map ScopedFan TaskWork)
 fanOutcome n scope outcome fans = case outcome of
     BreakdownDone fan tasks ->
         (\fresh -> Map.insert (here fan) fresh fans)
-            <$> Fan.broken n tasks (fanIn fans (here fan))
-    MergeDone fan _ -> fans <$ Fan.closed (fanIn fans (here fan))
-    MergeNextRound fan -> fans <$ Fan.closed (fanIn fans (here fan))
+            <$> Task.broken n tasks (fanIn fans (here fan))
+    MergeDone fan _ -> fans <$ Task.closed (fanIn fans (here fan))
+    MergeNextRound fan -> fans <$ Task.closed (fanIn fans (here fan))
   where
     here = ScopedFan scope
 
@@ -1504,12 +1514,12 @@ fanAt = \case
     Exit -> Nothing
 
 -- | A fan-out's tasks and children: empty before its breakdown.
-fanIn :: Map ScopedFan Fan -> ScopedFan -> Fan
-fanIn fans fan = Map.findWithDefault emptyFan fan fans
+fanIn :: Map ScopedFan TaskWork -> ScopedFan -> TaskWork
+fanIn fans fan = Map.findWithDefault Work.empty fan fans
 
 -- | The fan-out the run is at, and an empty one at any other state.
-currentFan :: RunState -> Fan
-currentFan state = maybe emptyFan (fanIn state.fans) (fanAt state.at)
+currentFan :: RunState -> TaskWork
+currentFan state = maybe Work.empty (fanIn state.fans) (fanAt state.at)
 
 {- | A child of a 'State.Flow.Combinator.parallel' is spawned while the run waits
 for its group, at its 'State.Category.Flow.Await': the 10x spawns an
@@ -1630,14 +1640,15 @@ awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
         genericLength (filter ((== group.runner) . (.role)) (ledger g state))
             + sum
-                [ genericLength (filter (`notElem` running fan) (Fan.unsettled fan))
+                [ genericLength (filter (`notElem` running fan) (Work.unsettled Task.kind fan))
                 | Just name <- [fanNamed place.name]
                 , let fan = fanIn state.fans (ScopedFan place.scope name)
                 ]
     Just (Forking _) -> 0
     Nothing -> 0
   where
-    running fan = [ref.task | childRun <- Fan.running fan, Tasked ref <- [childRun.child.task]]
+    running fan =
+        [ref.task | childRun <- Work.running fan, Tasked ref <- [childRun.child.task]]
 
 {- | The capped forks whose budget holds the run: a forked child's
 hand-back is recorded at one, in its scope, wherever the run is in the
@@ -1748,7 +1759,13 @@ triaging state asking = case asking.from of
     ChildRun child
         | Ask.authority rung asking.question.kind == AnswersIf OneRetry
         , Just holder <- childHolder state child
-        , not (Fan.retryLeft (fanIn state.fans holder.fan) holder.held.id) ->
+        , not
+            ( Work.retryLeft
+                Task.kind
+                (fuelOf state)
+                (fanIn state.fans holder.fan)
+                holder.held.id
+            ) ->
             ForwardsOnly
     ChildRun _ -> RulesOrForwards
     Subagent _ -> RulesOrForwards
@@ -1859,10 +1876,10 @@ parkedFor state qid =
 {- | A parked task's children wait on no answer: the questions they asked
 leave the pending ones, as no child of it will read an answer.
 -}
-unaskedBy :: Fan -> TaskId -> RunState -> RunState
+unaskedBy :: TaskWork -> TaskId -> RunState -> RunState
 unaskedBy fan task state = state {pending = filter (not . byChild . (.asking.from)) state.pending}
   where
-    children = map (.child.run) (Fan.childrenOf fan task)
+    children = map (.child.run) (Work.childrenOf Task.kind fan task)
     byChild = \case
         ChildRun run -> run `elem` children
         Itself -> False
