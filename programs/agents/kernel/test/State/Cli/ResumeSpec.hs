@@ -502,7 +502,7 @@ packedRun world = do
                 ["handback", "engineer"]
     for_
         [ ["epic", "open", "limits", "--repo", "o/r", "--branch", "epic/limits"]
-        , ["record", "task", "t2", "base", "on_epic:limits", "--reason", "restacked"]
+        , ["task", "change", "t2", "--base", "on_epic:limits"]
         , ["record", "task", "head", "t1", Text.replicate 4 "0123456789"]
         , ["epic", "ready", "limits", "--pr", "https://github.com/o/r/pull/40"]
         ]

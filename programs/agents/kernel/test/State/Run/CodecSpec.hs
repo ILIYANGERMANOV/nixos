@@ -196,13 +196,10 @@ spec = describe "State.Run.Codec" $ do
                            , Left "Error in $: unknown epic name \"a b\""
                            ]
 
-        it "refuses the ids add and head, which state record task takes as words" $
-            map (decodeTask . taskFileJson . (`plainTask` [])) ["add", "head"]
-                `shouldBe` [ Left
-                                "Error in $: task id \"add\" is taken by state record task add: name the task otherwise"
-                           , Left
-                                "Error in $: task id \"head\" is taken by state record task head: name the task otherwise"
-                           ]
+        it "refuses the id head, which state record task takes as a word" $
+            decodeTask (taskFileJson (plainTask "head" []))
+                `shouldBe` Left
+                    "Error in $: task id \"head\" is taken by state record task head: name the task otherwise"
 
         it "refuses a breakdown whose task is based on a later task, or on itself" $
             map

@@ -307,7 +307,11 @@ newTaskId raw
     | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
         Left "a task id is one word with no comma"
     | raw `elem` ["head", "none"] =
-        Left ("the word " <> raw <> " stands for no task id in a command: name the task otherwise")
+        Left
+            ( "the word "
+                <> raw
+                <> " stands for no task id in a command: name the task otherwise"
+            )
     | otherwise = Right (TaskId raw)
 
 {- | A list a flag or a trailer gives: names comma-separated, as POSIX

@@ -120,6 +120,8 @@ samples =
         , FanRefused (Task.NotItsRound task (Url "https://github.com/o/r/pull/7"))
         , FanRefused (Task.WorkRefused (Work.Exists task))
         , FanRefused (Task.TaskMerged task (Url "https://github.com/o/r/pull/7"))
+        , FanRefused Task.NoTaskAdded
+        , FanRefused (Task.Taken task 3)
         , FanRefused (Task.WorkRefused (Work.Cycle (task :| [])))
         , FanRefused (Task.WorkRefused (Work.Dropped task))
         , FanRefused (Task.WorkRefused (Work.Needed task (task :| [])))

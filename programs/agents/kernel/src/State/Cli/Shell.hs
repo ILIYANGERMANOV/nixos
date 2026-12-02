@@ -1444,7 +1444,6 @@ execute steps = \case
   where
     fileOf = \case
         Record recording -> case recording of
-            FromFile _ path _ -> Just path
             NamesFile _ path _ -> Just path
             AddsTask _ -> Nothing
             ChangesTask _ _ -> Nothing
@@ -2152,7 +2151,6 @@ recordedAs recording written = case recording of
             ("task " <> taskIdText task <> " head " <> Codec.shaText sha <> "\n" <> nextLine)
     Plain _ -> recorded written
     AtHead _ -> recorded written
-    FromFile {} -> recorded written
     NamesFile {} -> recorded written
     Filing _ -> recorded written
     OnTask _ _ -> recorded written
@@ -2204,16 +2202,15 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
         case unstoredEvidence of
             ref : _ -> Left (Refusing (UnknownEvent ref))
             [] -> Right ()
-        (registered, unread, text) <- fileRead recording file
-        -- The event's seq: the next, after the file's registration.
-        let QId _ first = next
+        let (registered, unread) = fileRead recording file
+            -- The event's seq: the next, after the file's registration.
+            QId _ first = next
         event <-
             unlogged
                 ( recordedEvent
                     g
                     state
                     worktreeHead
-                    text
                     (first + genericLength registered)
                     recording
                 )
@@ -2393,54 +2390,34 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             )
 
 {- | What a recording takes from the file it names, read before the lock:
-the artifact it registers, the line naming a file it may not read, and the
-text its event is parsed from. A file the event is parsed from must be read,
-or the refusal is logged; one the event only names is registered when it can
-be, and refuses nothing.
+the artifact it registers and the line naming a file it may not read. The
+file is registered when it can be, and refuses nothing.
 -}
-fileRead ::
-    Recording ->
-    Maybe (AbsPath, Contents) ->
-    Either Unplanned ([Event], Text, Maybe Text)
+fileRead :: Recording -> Maybe (AbsPath, Contents) -> ([Event], Text)
 fileRead recording file = case recording of
-    FromFile kind _ _ -> parsedFrom kind
     NamesFile kind _ _ -> case file of
         Just (path, Unreadable) ->
-            Right
-                ( []
-                , "file_unreadable "
-                    <> pathText path
-                    <> ": gone or unreadable, no artifact logged\n"
-                , Nothing
-                )
-        Just (path, Readable bytes) -> Right (registering kind (Just (path, bytes)), "", Nothing)
-        Nothing -> Right ([], "", Nothing)
-    Plain _ -> Right ([], "", Nothing)
-    AtHead _ -> Right ([], "", Nothing)
-    Filing _ -> Right ([], "", Nothing)
-    OnTask _ _ -> Right ([], "", Nothing)
-    AddsTask _ -> Right ([], "", Nothing)
-    ChangesTask _ _ -> Right ([], "", Nothing)
-    OnChild _ _ -> Right ([], "", Nothing)
-    HeadOf _ _ -> Right ([], "", Nothing)
-    OnTasks _ _ -> Right ([], "", Nothing)
-    NeedDone _ _ -> Right ([], "", Nothing)
-    MovesTask _ _ -> Right ([], "", Nothing)
-  where
-    parsedFrom kind = do
-        found <- traverse readable file
-        text <- traverse utf8 found
-        Right (registering kind found, "", text)
-    utf8 (path, bytes) =
-        Bifunctor.first
-            ( const
-                (Told (Failure BadInput (pathText path) "it is not UTF-8 text" "fix the file"))
+            ( []
+            , "file_unreadable "
+                <> pathText path
+                <> ": gone or unreadable, no artifact logged\n"
             )
-            (decodeUtf8' bytes)
-    registering kind found =
-        [ ArtifactLogged (File (register kind path bytes).file) Nothing Nothing mempty
-        | (path, bytes) <- toList found
-        ]
+        Just (path, Readable bytes) ->
+            ( [ArtifactLogged (File (register kind path bytes).file) Nothing Nothing mempty]
+            , ""
+            )
+        Nothing -> ([], "")
+    Plain _ -> ([], "")
+    AtHead _ -> ([], "")
+    Filing _ -> ([], "")
+    OnTask _ _ -> ([], "")
+    AddsTask _ -> ([], "")
+    ChangesTask _ _ -> ([], "")
+    OnChild _ _ -> ([], "")
+    HeadOf _ _ -> ([], "")
+    OnTasks _ _ -> ([], "")
+    NeedDone _ _ -> ([], "")
+    MovesTask _ _ -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2486,14 +2463,13 @@ recordedEvent ::
     OpenGraph ->
     RunState ->
     Maybe Sha ->
-    Maybe Text ->
     Natural ->
     Recording ->
     Either Failure Event
-recordedEvent g state worktreeHead file n recording =
-    Fold.inScope g state <$> namedEvent g state worktreeHead file n recording
+recordedEvent g state worktreeHead n recording =
+    Fold.inScope g state <$> namedEvent g state worktreeHead n recording
 
-{- | The event a recording names, from HEAD or the file it read beforehand;
+{- | The event a recording names, from HEAD;
 a gap met at the step the run is at, by the role its flow runs; and from
 the run, the breakdown of the task it names: a task unknown to the run is
 refused as its event would be.
@@ -2502,11 +2478,10 @@ namedEvent ::
     OpenGraph ->
     RunState ->
     Maybe Sha ->
-    Maybe Text ->
     Natural ->
     Recording ->
     Either Failure Event
-namedEvent g state worktreeHead file n = \case
+namedEvent g state worktreeHead n = \case
     Plain event -> Right event
     Filing gap ->
         Right
@@ -2527,7 +2502,6 @@ namedEvent g state worktreeHead file n = \case
                     "the event records HEAD and the worktree has none"
                     "git commit"
                 )
-    FromFile _ path parse -> parsed path parse
     NamesFile _ _ event -> Right event
     OnTask task event -> onTask task event
     OnChild child event -> Right (event (Fold.childRefIn state child))
@@ -2546,11 +2520,6 @@ namedEvent g state worktreeHead file n = \case
     taskRef = refusedAs . Fold.taskRefIn state
     refusedAs :: Either Fold.Refusal a -> Either Failure a
     refusedAs = Bifunctor.first (explainIn g state)
-    parsed :: FilePath -> (Text -> Either Text a) -> Either Failure a
-    parsed path parse = case parse <$> file of
-        Just (Right event) -> Right event
-        Just (Left why) -> Left (Failure BadInput (Text.pack path) why "fix the file")
-        Nothing -> Left (Failure BadInput (Text.pack path) "no such file" "write it first")
 
 {- | A worker's hand-back as the run records it. One with no kind on its
 question, or a worker's BLOCKED or FAILED, is the run's to triage.

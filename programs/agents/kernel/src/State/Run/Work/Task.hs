@@ -119,7 +119,10 @@ data Notes = Notes
 
 instance Semigroup Notes where
     one <> other =
-        Notes (one.held <> other.held) (one.heads <> other.heads) (one.draft <> other.draft)
+        Notes
+            (one.held <> other.held)
+            (one.heads <> other.heads)
+            (one.draft <> other.draft)
 
 instance Monoid Notes where
     mempty = Notes [] Map.empty Closed

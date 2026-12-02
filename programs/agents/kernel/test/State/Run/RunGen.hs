@@ -17,6 +17,7 @@ module State.Run.RunGen (
     breakdownJson,
     taskFileJson,
     taskAddArgs,
+    breakdownArgs,
     childOf,
     refTo,
     sha,
@@ -60,7 +61,7 @@ import State.Category.Flow (
     scopePath,
     unqualify,
  )
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), fuelName)
 import State.Category.Graph (
     Edge (..),
     LoopAt (..),
@@ -85,19 +86,20 @@ import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (Above (..), Kind (Confirm), QId (..), Question (..))
+import State.Run.Codec (flowText)
 import State.Run.Event
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     fuelSet,
     genOutcomeNamed,
     line,
+    listedOf,
     logOf,
     oneLine,
     run,
     runId,
     start,
     started,
-    listedOf,
     titled,
  )
 import State.Run.Fold (
@@ -107,7 +109,6 @@ import State.Run.Fold (
     append,
     replay,
  )
-import State.Category.Fuel (fuelName)
 import State.Step.Artifact (
     baseText,
     branchText,
@@ -120,7 +121,6 @@ import State.Step.Artifact (
     topicText,
     urlText,
  )
-import State.Run.Codec (flowText)
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (outcome)
 import State.Step.Catalog qualified as Catalog
@@ -230,6 +230,16 @@ roundTask name pr = (plainTask name []) {shape = RoundOn (Url pr)}
 -- | The breakdown file the 10x writes for these tasks, in this order.
 breakdownJson :: [Task] -> Text
 breakdownJson = encoded . list taskEncoding
+
+{- | The calls that record an agreed breakdown of these tasks, in this
+order: the override past the plan's agreement, a @state task add@ per task,
+then @breakdown.done@.
+-}
+breakdownArgs :: [Task] -> [[Text]]
+breakdownArgs tasks =
+    ["override", "breakdown", "the", "plan", "is", "agreed"]
+        : map taskAddArgs tasks
+            <> [["record", "breakdown.done"]]
 
 {- | @state task add@'s arguments for this task, every option given, so the
 task it records is this one whole.

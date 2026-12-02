@@ -232,7 +232,14 @@ import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
-import State.Step.Fan (FanStep, Outcome (..), breakdownName, fanNamed, fanOf, mergeName)
+import State.Step.Fan (
+    FanStep,
+    Outcome (..),
+    breakdownName,
+    fanNamed,
+    fanOf,
+    mergeName,
+ )
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Fuel, Skip))
 import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)

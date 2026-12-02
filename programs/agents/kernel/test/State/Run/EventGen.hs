@@ -717,20 +717,20 @@ templates =
                         ( TasksListed
                             ( tasksOf
                                 ( Task
-                                (TaskId "t1")
-                                (titled "t1")
-                                []
-                                OnDefault
-                                (Branch "")
-                                Balanced
-                                False
-                                False
-                                Set.empty
-                                OwnPr
-                                ChildConfirms
-                                Nothing
-                                Nothing
-                                EngineerFlow
+                                    (TaskId "t1")
+                                    (titled "t1")
+                                    []
+                                    OnDefault
+                                    (Branch "")
+                                    Balanced
+                                    False
+                                    False
+                                    Set.empty
+                                    OwnPr
+                                    ChildConfirms
+                                    Nothing
+                                    Nothing
+                                    EngineerFlow
                                     :| []
                                 )
                             )

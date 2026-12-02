@@ -891,8 +891,7 @@ commandInfo steps scope =
     taskChange =
         sub "change" "Change a task at any step: each option given replaces its field" $
             ( \raw title base branch fuel edits ->
-                (\edit -> OnRun (Record (ChangesTask (TaskId raw) edit)))
-                    . foldr (.) id
+                OnRun . Record . ChangesTask (TaskId raw) . foldr (.) id
                     <$> sequence
                         [ setting titleOf (\t task -> task {title = t}) title
                         , setting baseOf (\b task -> task {base = b}) base
@@ -912,7 +911,8 @@ commandInfo steps scope =
             (\raw -> Right (OnRun (Record (OnTask (TaskId raw) TaskDropped))))
                 <$> textArgument "<id>"
     baseMeta = "on_default|on_epic:<name>|on_task:<id>"
-    titleOf raw = parsedOr ("title " <> raw) "a title is one line, not blank" (parseNonBlank raw)
+    titleOf raw =
+        parsedOr ("title " <> raw) "a title is one line, not blank" (parseNonBlank raw)
     baseOf raw = parsedOr ("--base " <> raw) ("a base is " <> baseTextForms) (parseBase raw)
     fuelOf = named "fuel" parseFuel
     -- A fresh agent reads the handover's words alone: none may be blank.
@@ -1083,11 +1083,16 @@ taskOptions =
         <$> sequenceA
             [ setting afterOf (\deps task -> task {deps})
                 <$> optional
-                    (textOption "after" "<id>,...|none" "the tasks it waits on to merge (default none)")
+                    ( textOption
+                        "after"
+                        "<id>,...|none"
+                        "the tasks it waits on to merge (default none)"
+                    )
             , setting (yesNo "--qa") (\qa task -> task {qa})
                 <$> optional (textOption "qa" "yes|no" "its child runs QA (default no)")
             , setting (yesNo "--heavy") (\heavy task -> task {heavy})
-                <$> optional (textOption "heavy" "yes|no" "advisory: the work is heavy (default no)")
+                <$> optional
+                    (textOption "heavy" "yes|no" "advisory: the work is heavy (default no)")
             , setting securityOf (\security task -> task {security})
                 <$> optional
                     ( textOption
@@ -1115,7 +1120,11 @@ taskOptions =
                 <$> optional (textOption "worktree" "<path>" "the worktree its child run starts in")
             , setting flowNamed (\flow task -> task {Artifact.flow})
                 <$> optional
-                    (textOption "flow" (choices Codec.flowText) "the flow its child run follows (default engineer)")
+                    ( textOption
+                        "flow"
+                        (choices Codec.flowText)
+                        "the flow its child run follows (default engineer)"
+                    )
             ]
   where
     afterOf raw = first (usage ("--after " <> raw)) (toList <$> depsOf raw)
@@ -1127,17 +1136,37 @@ taskOptions =
         parsedOr
             ("--security " <> raw)
             ("the topics are " <> choices topicText <> ", comma-separated, or none")
-            (either (const Nothing) Just (parseNamesOrNone (\t -> maybe (Left t) Right (parseByName topicText t)) raw))
+            ( either
+                (const Nothing)
+                Just
+                (parseNamesOrNone (\t -> maybe (Left t) Right (parseByName topicText t)) raw)
+            )
     shapeOf raw = case Text.breakOn ":" raw of
         ("own_pr", "") -> Right OwnPr
         ("round_on", url) | Just pr <- parsePrUrl (Text.drop 1 url) -> Right (RoundOn pr)
-        _ -> Left (usage ("--shape " <> raw) ("a shape is own_pr or round_on:<" <> prUrlRule <> ">"))
-    repoOf raw = parsedOr ("--repo " <> raw) "a repo is <owner>/<name>, as gh names it" (parseRepo raw)
+        _ ->
+            Left
+                ( usage
+                    ("--shape " <> raw)
+                    ("a shape is own_pr or round_on:<" <> prUrlRule <> ">")
+                )
+    repoOf raw =
+        parsedOr
+            ("--repo " <> raw)
+            "a repo is <owner>/<name>, as gh names it"
+            (parseRepo raw)
     worktreeOf raw =
-        parsedOr ("--worktree " <> raw) ("a worktree is " <> Text.pack shellPathRule) (shellPath (Text.unpack raw))
+        parsedOr
+            ("--worktree " <> raw)
+            ("a worktree is " <> Text.pack shellPathRule)
+            (shellPath (Text.unpack raw))
 
 -- | An option's edit: given, its parse sets the field; absent, the task is as it was.
-setting :: (Text -> Either Failure a) -> (a -> Task -> Task) -> Maybe Text -> Either Failure (Task -> Task)
+setting ::
+    (Text -> Either Failure a) ->
+    (a -> Task -> Task) ->
+    Maybe Text ->
+    Either Failure (Task -> Task)
 setting parse set = maybe (Right id) (fmap set . parse)
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
@@ -1638,7 +1667,7 @@ explain g fuel at = \case
                         Just scoped ->
                             "state override "
                                 <> fanState scoped
-                                <> " <why>, then edit the plan in place: "
+                                <> " <why>, then edit the breakdown in place: "
                                 <> taskAddUsage
                                 <> " | "
                                 <> taskChangeUsage

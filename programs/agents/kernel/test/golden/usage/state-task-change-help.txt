@@ -1,0 +1,35 @@
+Usage: state task change <id> [--title <title>]
+                         [--base on_default|on_epic:<name>|on_task:<id>]
+                         [--branch <branch>] [--fuel low|balanced|max]
+                         [--after <id>,...|none] [--qa yes|no] [--heavy yes|no]
+                         [--security <ci|auth|database|secrets>,...|none]
+                         [--shape own_pr|round_on:<url>]
+                         [--plan child_confirms|parent_decided]
+                         [--repo <owner/name>] [--worktree <path>]
+                         [--flow engineer|10x|architect|chief]
+
+  Change a task at any step: each option given replaces its field
+
+Available options:
+  --title <title>          the task's title, one line
+  --base on_default|on_epic:<name>|on_task:<id>
+                           what the task's branch starts from
+  --branch <branch>        the task's branch
+  --fuel low|balanced|max  the Fuel its child run takes
+  --after <id>,...|none    the tasks it waits on to merge (default none)
+  --qa yes|no              its child runs QA (default no)
+  --heavy yes|no           advisory: the work is heavy (default no)
+  --security <ci|auth|database|secrets>,...|none
+                           the security-sensitive work its brief flags (default
+                           none)
+  --shape own_pr|round_on:<url>
+                           its own PR, or a round on an open one (default
+                           own_pr)
+  --plan child_confirms|parent_decided
+                           who settles its plan: its child, or you already
+                           (default child_confirms)
+  --repo <owner/name>      the GitHub repo its work lands in
+  --worktree <path>        the worktree its child run starts in
+  --flow engineer|10x|architect|chief
+                           the flow its child run follows (default engineer)
+  -h,--help                Show this help text

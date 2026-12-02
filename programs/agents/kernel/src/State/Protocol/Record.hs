@@ -117,16 +117,14 @@ import State.Step.Ship (Outcome (..), Sing (..))
 import State.Step.Ticket (Outcome (..), Sing (..))
 
 {- | An event to record. Most carry the commit the worktree is at, which only
-the shell can read; an event parsed from a file is read by the shell too,
-which registers the file as an artifact of this kind. A plan's
-event only names its file: the shell registers it if it can read it, and a
-file it cannot read refuses nothing. An event naming a task or a child names
+the shell can read. A plan's event names its file: the shell registers it
+as an artifact of this kind if it can read it, and a file it cannot read
+refuses nothing. An event naming a task or a child names
 the task's breakdown too, which the shell reads off the run.
 -}
 data Recording
     = Plain Event
     | AtHead (Sha -> Event)
-    | FromFile FileKind FilePath (Text -> Either Text Event)
     | NamesFile FileKind FilePath Event
     | {- | A gap, its area left to the step the run is at when not given, its
       reporter the run's role; its evidence lines are looked up first.
