@@ -64,7 +64,16 @@ import State.Step.Catalog (outcome)
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
 import State.Step.Review (Outcome (..))
-import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
+import Test.Hspec (
+    Spec,
+    before_,
+    describe,
+    it,
+    pendingWith,
+    runIO,
+    shouldBe,
+    shouldSatisfy,
+ )
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
@@ -145,6 +154,23 @@ typing = describe "typeHandback" $ do
                     [stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))]
                     Nothing
                 )
+
+    -- Red today: any implementer READY ends implement. Slices make it pass.
+    before_ (pendingWith "gap 194: implement awaits its slices once they exist")
+        . it
+            "ends implement on no implementer's READY while another's slice is still at work (gap 194)"
+        $ (\result -> implementDone `elem` result.events)
+            <$> typeHandback
+                steps
+                g
+                twoImplementing
+                (Just sha)
+                next
+                (AgentRole "implementer")
+                Nothing
+                "READY built"
+                (parsed "READY built")
+            `shouldBe` Right False
 
     it "reads a fixer's hand-back with no Touches line as touching none" $
         typed atFix "fixer" "READY fixed"
@@ -429,6 +455,24 @@ typing = describe "typeHandback" $ do
     atGather = runAt (fuelSet Balanced : take 2 happyPath)
     findings = "| Concern | Finding | Change | Source | Confidence |"
     atImplement = runAt (fuelSet Balanced : take 13 happyPath)
+    -- At implement, two implementers at work, one per slice of the plan.
+    twoImplementing =
+        runAt
+            ( fuelSet Balanced
+                : take 13 happyPath
+                    <> [ Event.SpanStarted
+                            ( Event.SpanStart
+                                (AgentRole "implementer")
+                                (Event.Harness "claude-code")
+                                brief
+                                Nothing
+                                Nothing
+                            )
+                       | brief <- ["slice S1", "slice S2"]
+                       ]
+            )
+    implementDone =
+        stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))
     atReview = runAt (fuelSet Balanced : take 16 happyPath)
     atFix = runAt fixEvents
     -- At the fix, a fixer at work: its span open.
