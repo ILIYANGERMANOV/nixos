@@ -38,9 +38,11 @@ spec = describe "State.Cli.Render" $ do
         "renders the Fuel rows from the Fuel table: the meters by state, a choice's in the order it declares them, then Low's skips in the flow's order"
         $ fuel (termSkips engineer) g
             `shouldBe` Text.unlines
-                [ "| Researchers | 1 for all, 8 calls, notes past the hand-back limit | up to 5, 15 calls, notes | one per group, 30 calls, notes, top 5 facts re-checked |"
-                , "| Interview questions | up to 15 | up to 30 | up to 50 |"
-                , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 3 | up to 5 |"
+                [ "| Researchers | 1 for all, 8 calls, notes past the hand-back limit | up to 10, 15 calls, notes | one per group, 30 calls, notes, top 5 facts re-checked |"
+                , "| Interview questions | up to 15 | up to 60 | up to 200 |"
+                , "| Questions | up to 10 | up to 20 | up to 50 |"
+                , "| Plan rounds | up to 5 | up to 10 | up to 30 |"
+                , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 20 |"
                 , "| Skippable when trivial | `refine`, `refactor` | none | none |"
                 , "| Refactor | unless trivial, quick: items 1-3, no `tests.md` | above about 100 changed lines | always |"
                 , "| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |"

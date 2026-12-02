@@ -74,7 +74,7 @@ chief =
             "requests"
             ( Do Fuel
                 :> choice "route" requests
-                :> Capped (UpTo <$> PerFuel 50 100 200) Extend (Step Next)
+                :> Capped (UpTo <$> PerFuel 50 200 1000) Extend (Step Next)
             )
             :> Await delegates
             :> Into

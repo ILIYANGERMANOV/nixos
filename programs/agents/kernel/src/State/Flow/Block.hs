@@ -83,7 +83,7 @@ gather =
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
     -- The questions the user is asked in an interview, by Fuel.
-    questionLimit = UpTo <$> PerFuel 15 30 50
+    questionLimit = UpTo <$> PerFuel 15 60 200
 
 -- | The gathering's loop and pick state.
 gatherName :: Name
@@ -122,9 +122,9 @@ discuss name actions =
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
     -- The researchers a design spawns, by Fuel: the architect's and the chief's discussion.
-    designResearcherLimit = UpTo <$> PerFuel 10 30 60
+    designResearcherLimit = UpTo <$> PerFuel 10 60 200
     -- The design questions the user is asked in a discussion, by Fuel.
-    designQuestionLimit = UpTo <$> PerFuel 50 100 200
+    designQuestionLimit = UpTo <$> PerFuel 50 200 500
 
 type DiscussS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type DiscussS ss bs =
@@ -168,7 +168,7 @@ type MergedS = ScopeS (AwaitS :>> DoS Notes)
 
 -- | The researchers a gathering spawns, by Fuel: one at Low, one per open fact group at Max.
 gatherResearcherLimit :: PerFuel Limit
-gatherResearcherLimit = PerFuel (UpTo 1) (UpTo 5) PerGroup
+gatherResearcherLimit = PerFuel (UpTo 1) (UpTo 10) PerGroup
 
 -- | Write the plan, refine it, then settle it with the user.
 propose :: Flow ProposeS 'Ctx ('Just 'Plan) 'Ctx
@@ -177,14 +177,19 @@ propose = Do PlanS :> refine :> settle
 type ProposeS = DoS PlanS :>> SkippableS 'Plan RefineS :>> SettleS
 
 {- | Present the plan and confirm it, at every level. Questions about it
-present it again, with the answers: ten per plan round, then the user is
-asked whether to go on. A confirmed plan exits; an adjusted one takes the
-user's correction and goes back round, five times at most, then a stop.
+present it again, with the answers: 10, 20 or 50 per plan round by Fuel,
+then the user is asked whether to go on. A confirmed plan exits; an adjusted
+one takes the user's correction and goes back round, 5, 10 or 30 times by
+Fuel, then a stop.
 -}
 settle :: Flow SettleS 'Plan ('Just 'Plan) 'Ctx
 settle =
-    Loop "questions" (Do Present :> upTo 10 Extend (Step Confirm))
-        :> Case (#confirmed :-> Exit :& #adjusted :-> upTo 5 Stop (Step Adjust) :& End)
+    Loop "questions" (Do Present :> Capped questionLimit Extend (Step Confirm))
+        :> Case
+            (#confirmed :-> Exit :& #adjusted :-> Capped roundLimit Stop (Step Adjust) :& End)
+  where
+    questionLimit = UpTo <$> PerFuel 10 20 50
+    roundLimit = UpTo <$> PerFuel 5 10 30
 
 type SettleS =
     LoopS (DoS Present :>> CappedS (DoS Confirm))
@@ -232,7 +237,7 @@ fixReReview :: Flow FixReReviewS 'Findings 'Nothing 'Diff
 fixReReview =
     Loop
         "fix"
-        (Capped (UpTo <$> PerFuel 1 3 5) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
+        (Capped (UpTo <$> PerFuel 1 6 20) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
 
 type FixReReviewS = LoopS (CappedS (DoS PickRows) :>> DoS Fix :>> DoS ReReview)
 

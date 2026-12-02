@@ -231,7 +231,7 @@ hand; the full render is [at the end](#chief).
 
 What only the chief does:
 
-- **A loop of requests.** Up to 50, 100 or 200 by Fuel; then it asks
+- **A loop of requests.** Up to 50, 200 or 1000 by Fuel; then it asks
   whether to go on ([GUARDRAILS](GUARDRAILS.md#fuel-and-caps)).
 - **Focus.** One request is in focus. `state focus --summary <where it
   stands>` parks it at any state and opens a new one; `state focus rK`

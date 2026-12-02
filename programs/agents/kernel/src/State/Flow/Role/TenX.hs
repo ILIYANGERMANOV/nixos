@@ -12,10 +12,11 @@ import State.Category.Flow (
     Group (..),
     Shape (..),
  )
-import State.Category.Meter (AtCap (..))
+import State.Category.Fuel (PerFuel (..))
+import State.Category.Meter (AtCap (..), Limit (..))
 import State.Category.Ty (TyOf (..))
 import State.Flow.Block (AgreeS, agree)
-import State.Flow.Combinator (ParallelS, parallel, upTo)
+import State.Flow.Combinator (ParallelS, parallel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Step.Fan (
@@ -25,7 +26,7 @@ import State.Step.Fan (
  )
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 
--- | Each @next_round@ spends a round, so a stuck loop ends: 10 rounds are generous for one PR.
+-- | Each @next_round@ spends a round, so a stuck loop ends: Max's cap only guards a runaway loop.
 tenX :: Flow (HandleS PickE TenXS) 'Ctx 'Nothing 'PR
 tenX =
     Handle
@@ -36,7 +37,7 @@ tenX =
                 ( agree
                     :> Do (Breakdown engineers)
                     :> parallel (Group engineers (AgentRole (flowText EngineerFlow))) engineer
-                    :> upTo 9 Stop (Step (Merge engineers))
+                    :> Capped (UpTo <$> PerFuel 9 15 50) Stop (Step (Merge engineers))
                 )
         )
 

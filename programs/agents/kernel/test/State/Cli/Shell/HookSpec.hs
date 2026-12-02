@@ -300,14 +300,14 @@ spec = describe "state-hook over the doubles" $ do
                         `shouldBe` ( Just
                                         ( Text.unlines
                                             [ "run " <> run <> ": recorded event 4 gather/research.spawned -> gather"
-                                            , "  researchers: 4 of 5 left"
+                                            , "  researchers: 9 of 10 left"
                                             , "  next: spawn more, the hook records gather.research before each; or end your turn until they hand back"
                                             ]
                                         )
                                    , Just
                                         ( Text.unlines
                                             [ "run " <> run <> ": recorded event 7 gather/research.spawned -> gather"
-                                            , "  researchers: 3 of 5 left"
+                                            , "  researchers: 8 of 10 left"
                                             , "  next: spawn more, the hook records gather.research before each; or end your turn until they hand back"
                                             , "state: recorded 6 gather.research -> gather/research"
                                             ]
@@ -361,7 +361,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( Text.unlines
                             [ "run " <> run <> ": recorded event 9 gather/research.handed_back -> gather"
-                            , "  researchers: 1 running, 3 of 5 left"
+                            , "  researchers: 1 running, 8 of 10 left"
                             , "  next: end your turn until it hands back"
                             , "state: recorded 10 span_ended -> gather"
                             ]
@@ -379,7 +379,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( Text.unlines
                             [ "run " <> run <> ": recorded event 6 gather/research.handed_back -> gather"
-                            , "  researchers: none running, 4 of 5 left"
+                            , "  researchers: none running, 9 of 10 left"
                             , "  next: state next"
                             , "state: recorded 7 span_ended -> gather"
                             ]

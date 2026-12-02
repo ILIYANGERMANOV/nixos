@@ -54,11 +54,11 @@ spec = Hspec.describe "State.Flow.Block" $ do
             <$> graph engineer
             `shouldBe` Right
                 ( Map.fromList
-                    [ ("Researchers", (PerFuel (UpTo 1) (UpTo 5) PerGroup, Extend))
-                    , ("Interview questions", (UpTo <$> PerFuel 15 30 50, Extend))
-                    , ("Plan rounds", (always (UpTo 5), Stop))
-                    , ("Questions", (always (UpTo 10), Extend))
-                    , ("Re-reviews", (UpTo <$> PerFuel 1 3 5, Refuse))
+                    [ ("Researchers", (PerFuel (UpTo 1) (UpTo 10) PerGroup, Extend))
+                    , ("Interview questions", (UpTo <$> PerFuel 15 60 200, Extend))
+                    , ("Plan rounds", (UpTo <$> PerFuel 5 10 30, Stop))
+                    , ("Questions", (UpTo <$> PerFuel 10 20 50, Extend))
+                    , ("Re-reviews", (UpTo <$> PerFuel 1 6 20, Refuse))
                     , ("CI fixes", (always (UpTo 5), Stop))
                     ]
                 )

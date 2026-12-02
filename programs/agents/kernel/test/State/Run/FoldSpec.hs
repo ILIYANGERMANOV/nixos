@@ -1295,34 +1295,34 @@ gatherBudgets = describe "the gather's choice" $ do
         replay g (logged Balanced (spawns 5 <> asks 1 20))
             `shouldSatisfy` isRight
 
-    it "refuses the question past Balanced's 30" $
-        replay g (logged Balanced (asks 1 31))
-            `shouldSatisfy` outOf "Interview questions" 30
+    it "refuses the question past Balanced's 60" $
+        replay g (logged Balanced (asks 1 61))
+            `shouldSatisfy` outOf "Interview questions" 60
 
     it "takes a Stuck question past the questions, as asking whether to go on" $
         replay
             g
             ( logged
                 Balanced
-                (interviewed ([askAt i Fact | i <- [1 .. 30]] <> [askAt 31 Ask.Stuck]))
+                (interviewed ([askAt i Fact | i <- [1 .. 60]] <> [askAt 61 Ask.Stuck]))
             )
             `shouldSatisfy` isRight
 
     it
         "refuses the interview's pick once its questions are used up, as the advice offers it no more"
-        $ replay g (logged Balanced (asks 1 30 <> interviewed []))
-            `shouldSatisfy` outOf "Interview questions" 30
+        $ replay g (logged Balanced (asks 1 60 <> interviewed []))
+            `shouldSatisfy` outOf "Interview questions" 60
 
     it "counts no question asked off the gather" $
         replay
             g
             ( logged
                 Balanced
-                (enoughIn "gather" <> [askAt i Fact | i <- [1 .. 31]])
+                (enoughIn "gather" <> [askAt i Fact | i <- [1 .. 61]])
             )
             `shouldSatisfy` isRight
 
-    for_ [(Low, 1), (Balanced, 5)] $ \(fuel, allowed) ->
+    for_ [(Low, 1), (Balanced, 10)] $ \(fuel, allowed) ->
         it
             ( "spawns "
                 <> show allowed
@@ -1464,26 +1464,26 @@ gatherBudgets = describe "the gather's choice" $ do
             `shouldBe` Right (Just (StateName "gather/researchers"))
 
     it
-        "grants another 5 researchers and 30 questions after extend, keeping the open ones"
+        "grants another 10 researchers and 60 questions after extend, keeping the open ones"
         $ do
-            let extended = spent <> [Extended "the user goes on"] <> asks 31 30 <> spawns 5
+            let extended = spent <> [Extended "the user goes on"] <> asks 61 60 <> spawns 10
             replay
                 g
-                (logged Balanced (extended <> interviewed [askAt 61 Fact]))
-                `shouldSatisfy` outOf "Interview questions" 30
+                (logged Balanced (extended <> interviewed [askAt 121 Fact]))
+                `shouldSatisfy` outOf "Interview questions" 60
             replay g (logged Balanced (extended <> spawns 1))
-                `shouldSatisfy` outOf "Researchers" 5
+                `shouldSatisfy` outOf "Researchers" 10
             atName
                 <$> replay
                     g
-                    (logged Balanced (extended <> replicate 9 handedBack <> [pickEnough]))
+                    (logged Balanced (extended <> replicate 19 handedBack <> [pickEnough]))
                 `shouldBe` Right (Just (StateName "gather/researchers"))
             atName
                 <$> replay
                     g
                     ( logged
                         Balanced
-                        (extended <> replicate 10 handedBack <> enoughIn "gather")
+                        (extended <> replicate 20 handedBack <> enoughIn "gather")
                     )
                 `shouldBe` Right (Just (StateName "plan"))
 
@@ -1492,14 +1492,14 @@ gatherBudgets = describe "the gather's choice" $ do
         $ do
             let adjusted =
                     spent
-                        <> replicate 5 handedBack
+                        <> replicate 10 handedBack
                         <> enoughIn "gather"
                         <> [stepTook (PlanDone "p")]
                         <> map (Took mempty) refined
                         <> [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
             replay
                 g
-                (logged Balanced (adjusted <> asks 31 30 <> spawns 5))
+                (logged Balanced (adjusted <> asks 61 60 <> spawns 10))
                 `shouldSatisfy` isRight
 
     it
@@ -1555,7 +1555,7 @@ gatherBudgets = describe "the gather's choice" $ do
     pickEnough = Took mempty (pickOf "gather" "enough")
     notesDone = tookIn (scopePath "gather") NotesDone
     -- Balanced's researchers and questions, all used.
-    spent = spawns 5 <> asks 1 30
+    spent = spawns 10 <> asks 1 60
     asks from n = interviewed [askAt i Fact | i <- [from .. from + n - 1]]
     askAt n kind =
         Asked
@@ -1893,20 +1893,23 @@ proposeWalk = describe "the propose block" $ do
             ]
             `shouldBe` [Right (Just (StateName "present")), Right (Just (StateName "confirm"))]
 
-    it "refuses a 6th adjusted plan's correction: five plan rounds, then a stop" $
-        ( atName <$> afterFiveAdjusts []
-        , outOf "Plan rounds" 5 (afterFiveAdjusts adjustedOnce)
-        )
+    it
+        "refuses an 11th adjusted plan's correction at Balanced: ten plan rounds, then a stop"
+        $ ( atName <$> afterTenAdjusts []
+          , outOf "Plan rounds" 10 (afterTenAdjusts adjustedOnce)
+          )
             `shouldBe` (Right (Just (StateName "confirm")), True)
 
-    it "refuses an 11th question until extended, which leaves Plan rounds alone" $ do
-        let questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
-            extended = questioned 10 <> [Extended "the user goes on"] <> questioned 10
-        ( outOf "Questions" 10 (afterFiveAdjusts (questioned 11))
-            , atName <$> afterFiveAdjusts extended
-            , outOf "Plan rounds" 5 (afterFiveAdjusts (extended <> adjustedOnce))
-            )
-            `shouldBe` (True, Right (Just (StateName "confirm")), True)
+    it
+        "refuses a 21st question at Balanced until extended, which leaves Plan rounds alone"
+        $ do
+            let questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
+                extended = questioned 20 <> [Extended "the user goes on"] <> questioned 20
+            ( outOf "Questions" 20 (afterTenAdjusts (questioned 21))
+                , atName <$> afterTenAdjusts extended
+                , outOf "Plan rounds" 10 (afterTenAdjusts (extended <> adjustedOnce))
+                )
+                `shouldBe` (True, Right (Just (StateName "confirm")), True)
 
     it "skips the refine block, straight to present, at Low only" $
         [ atName <$> planned (ByUser OwnPr) fuel [skipOf "refine"]
@@ -1925,13 +1928,13 @@ proposeWalk = describe "the propose block" $ do
   where
     toConfirm = take 11 happyPath
     -- The engineer's run at its 6th confirm, five plans adjusted, then these events.
-    afterFiveAdjusts events =
+    afterTenAdjusts events =
         replay
             g
             ( logOf
                 ( started
                     :| fuelSet Balanced
-                    : concat (replicate 5 (toConfirm <> adjustedOnce)) <> toConfirm <> events
+                    : concat (replicate 10 (toConfirm <> adjustedOnce)) <> toConfirm <> events
                 )
             )
     adjustedOnce = [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
@@ -1997,10 +2000,10 @@ tenXRounds = describe "the 10x's rounds" $ do
                 )
 
     it "starts both gather budgets afresh in the next round" $ do
-        let spentAgain = round1 <> spent 31
+        let spentAgain = round1 <> spent 61
         tenXRun spentAgain `shouldSatisfy` isRight
-        tenXRun (spentAgain <> interviewed [askAt 61])
-            `shouldSatisfy` outOf "Interview questions" 30
+        tenXRun (spentAgain <> interviewed [askAt 121])
+            `shouldSatisfy` outOf "Interview questions" 60
 
     it "respawns the same task in the next round" $
         atName <$> tenXRun (round1 <> agreed <> [Spawned (childOf "c2" "t1")])
@@ -2075,11 +2078,11 @@ tenXRounds = describe "the 10x's rounds" $ do
                , TaskMoved (refTo "t1") (Kept pr)
                , stepTook (MergeNextRound engineers)
                ]
-    -- Balanced's 5 researchers, one handed back before the round ends, and 30 questions.
+    -- Balanced's 10 researchers, all but one handed back before the round ends, and 60 questions.
     spent from =
-        concat (replicate 5 (spawnedIn "gather"))
-            <> replicate 4 (stepTook ResearchHandedBack)
-            <> interviewed (map askAt [from .. from + 29])
+        concat (replicate 10 (spawnedIn "gather"))
+            <> replicate 9 (stepTook ResearchHandedBack)
+            <> interviewed (map askAt [from .. from + 59])
     askAt n =
         Asked
             ( Asking
