@@ -45,7 +45,6 @@ module State.Run.Work (
 
     -- * Status
     record,
-    reset,
     statusOf,
     statuses,
     revisionOf,
@@ -66,6 +65,7 @@ module State.Run.Work (
     lookupNode,
     known,
     childrenOf,
+    lookupChild,
     running,
     waiting,
     untriaged,
@@ -426,7 +426,7 @@ spawning kind stamp asking node work = do
     case Set.member node work.atWork of
         True -> Left (AtWork node)
         False -> free kind asking node work
-    Right (unparked kind stamp node work) {atWork = Set.insert node work.atWork}
+    Right (takenUp kind stamp node work)
 
 {- | The child's @init@: its node has a worker at work, sent by the lead or
 not, and runs again if it was set aside. A child of no node takes none: it
@@ -445,11 +445,10 @@ spawned kind stamp asking child work = case kind.childNode child of
         _ <- known kind node work
         new
         free kind asking node work
-        Right
-            (joining (unparked kind stamp node work)) {atWork = Set.insert node work.atWork}
+        Right (joining (takenUp kind stamp node work))
     Untasked -> joining work <$ new
   where
-    new = case find ((== child.run) . (.child.run)) work.children of
+    new = case lookupChild work child.run of
         Just _ -> Left (SpawnedTwice child.run)
         Nothing -> Right ()
     joining before = before {children = before.children <> [ChildRun child []]}
@@ -469,6 +468,10 @@ free kind asking node work = case ( runningOn kind node work
     (Nothing, Nothing, Nothing) -> Right ()
   where
     askingUp = find (`elem` asking) (map (.child.run) (childrenOf kind work node))
+
+-- | A worker takes the node up: it is at work on it, and the node runs again if it was set aside.
+takenUp :: (Ord i) => Kind i a s -> Stamp -> i -> Work i a s n -> Work i a s n
+takenUp kind stamp node work = (unparked kind stamp node work) {atWork = Set.insert node work.atWork}
 
 {- | A node set aside that a worker takes again is set aside no more: with
 no status, it runs while its worker or child does. Setting it aside
@@ -497,15 +500,14 @@ resumed ::
     RunId ->
     Work i a s n ->
     Either (Refusal i) (Work i a s n)
-resumed kind stamp run work = case find ((== run) . (.child.run)) work.children of
+resumed kind stamp run work = case lookupChild work run of
     Nothing -> Left (UnknownChild run)
     Just found
         | not (live found) -> Left (ChildOver run)
         | otherwise -> case kind.childNode found.child of
             Tasked node
                 | Set.member node work.atWork -> Left (AtWork node)
-                | otherwise ->
-                    Right (unparked kind stamp node work) {atWork = Set.insert node work.atWork}
+                | otherwise -> Right (takenUp kind stamp node work)
             Untasked -> Right work
 
 -- | A question the lead asked from this child: after the child stopped, it triages the stop.
@@ -522,7 +524,7 @@ triaged run work = work {children = map mark work.children}
 handedBack ::
     (Ord i) =>
     Kind i a s -> RunId -> Said -> Work i a s n -> Either (Refusal i) (Work i a s n)
-handedBack kind run said work = case find ((== run) . (.child.run)) work.children of
+handedBack kind run said work = case lookupChild work run of
     Nothing -> Left (UnknownChild run)
     Just found
         | live found ->
@@ -631,6 +633,10 @@ askerOf work qid =
     find
         (\childRun -> live childRun && Heard (AsksUp qid) `elem` childRun.said)
         work.children
+
+-- | The child of this run id.
+lookupChild :: Work i a s n -> RunId -> Maybe ChildRun
+lookupChild work run = find ((== run) . (.child.run)) work.children
 
 -- | The node's children, oldest first.
 childrenOf :: (Eq i) => Kind i a s -> Work i a s n -> i -> [ChildRun]

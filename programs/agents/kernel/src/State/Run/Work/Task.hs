@@ -53,7 +53,6 @@ module State.Run.Work.Task (
 
 import Data.Bifunctor (first)
 import Data.Foldable (toList)
-import Data.List (find)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -242,46 +241,29 @@ moved stamp task state work = case Work.statusOf work task of
     Just (Delivered _) -> moving
     Nothing -> moving
   where
-    moving = do
-        found <- known task work
-        case (state, found.shape) of
-            (Kept _, OwnPr) -> Left (NotARound task)
-            (Kept kept, RoundOn roundPr)
-                | kept == roundPr -> Right ()
-                | otherwise -> Left (NotItsRound task roundPr)
-            (Round _, _) -> first WorkRefused (Work.idle kind task work)
-            (Parked _ _, _) -> Right ()
-            (InCi _, _) -> Right ()
-            (InReview _, _) -> Right ()
-            (Merged _, _) -> Right ()
-            (Delivered _, _) -> Right ()
-        rounded found (Work.record stamp task revision state (working work))
+    moving =
+        known task work >>= \found -> case state of
+            Round url -> do
+                first WorkRefused (Work.idle kind task work)
+                first
+                    WorkRefused
+                    ( Work.edit
+                        kind
+                        (Change found {shape = RoundOn url})
+                        (recordedAt (current + 1) work)
+                    )
+            Kept kept -> case found.shape of
+                OwnPr -> Left (NotARound task)
+                RoundOn roundPr
+                    | kept == roundPr -> Right (recordedAt current work)
+                    | otherwise -> Left (NotItsRound task roundPr)
+            Parked _ _ -> Right (recordedAt current (Work.release task work))
+            InCi _ -> Right (recordedAt current work)
+            InReview _ -> Right (recordedAt current work)
+            Merged _ -> Right (recordedAt current work)
+            Delivered _ -> Right (recordedAt current work)
     Revision current = Work.revisionOf work task
-    working = case state of
-        Parked _ _ -> Work.release task
-        InCi _ -> id
-        InReview _ -> id
-        Merged _ -> id
-        Kept _ -> id
-        Round _ -> id
-        Delivered _ -> id
-    revision = case state of
-        Round _ -> Revision (current + 1)
-        Parked _ _ -> Revision current
-        InCi _ -> Revision current
-        InReview _ -> Revision current
-        Merged _ -> Revision current
-        Kept _ -> Revision current
-        Delivered _ -> Revision current
-    rounded found after = case state of
-        Round url ->
-            first WorkRefused (Work.edit kind (Change found {shape = RoundOn url}) after)
-        Parked _ _ -> Right after
-        InCi _ -> Right after
-        InReview _ -> Right after
-        Merged _ -> Right after
-        Kept _ -> Right after
-        Delivered _ -> Right after
+    recordedAt revision = Work.record stamp task (Revision revision) state
 
 {- | The task merged already, by this very move: the same merge again holds,
 so a record logs nothing and voiding the merge undoes it.
@@ -359,7 +341,7 @@ lookupTask = Work.lookupNode kind
 -- | The task the child of this run id took, as its @spawned@ names it: none for an untasked or unknown child.
 childRef :: TaskWork -> RunId -> Maybe TaskRef
 childRef work run =
-    find ((== run) . (.child.run)) work.children >>= \found -> case found.child.task of
+    Work.lookupChild work run >>= \found -> case found.child.task of
         Tasked ref -> Just ref
         Untasked -> Nothing
 

@@ -28,14 +28,14 @@ spec = describe "State.Run.Work" $ do
         records <- forAll genRecords
         shuffled <- forAll (Gen.shuffle records)
         cover 10 "two records of one node and revision" (sharesKey records)
-        statuses (recorded records planned) === statuses (recorded shuffled planned)
+        statuses (recorded planned records) === statuses (recorded planned shuffled)
 
     it "idempotent: a record joined twice equals it joined once" . hedgehog $ do
         records <- forAll (Gen.filter (not . null) genRecords)
         again <- forAll (Gen.element records)
-        let once = recorded records planned
+        let once = recorded planned records
         cover 10 "some record overwritten" (sharesKey records)
-        recorded [again] once === once
+        recorded once [again] === once
 
     it
         "ready: a live node is ready exactly when unstarted and each node it waits on enables"
@@ -90,7 +90,7 @@ spec = describe "State.Run.Work" $ do
         . hedgehog
         $ do
             graph <-
-                forAll (recordedOn . fst . folded . map edgeless <$> genEdits <*> genRecords)
+                forAll (recorded . fst . folded . map edgeless <$> genEdits <*> genRecords)
             cover 10 "some node unstarted" (not (null (ready items [] graph)))
             map (.id) (ready items [] graph)
                 === [node.id | node <- nodesOf items graph, isNothing (statusOf graph node.id)]
@@ -219,13 +219,12 @@ genRecords =
                 <*> Gen.enumBounded
             )
 
-recorded :: [(Int, (Int, Revision, Status))] -> Items -> Items
-recorded records graph =
+recorded :: Items -> [(Int, (Int, Revision, Status))] -> Items
+recorded =
     foldl
-        ( \now (n, (node, revision, status)) -> record (Stamp (fromIntegral n)) node revision status now
+        ( \now (n, (node, revision, status)) ->
+            record (Stamp (fromIntegral n)) node revision status now
         )
-        graph
-        records
 
 sharesKey :: [(Int, (Int, Revision, Status))] -> Bool
 sharesKey records =
@@ -238,10 +237,7 @@ sharesKey records =
 
 -- | A graph from edits, its nodes' statuses recorded.
 genGraph :: Gen Items
-genGraph = recordedOn . fst . folded <$> genEdits <*> genRecords
-
-recordedOn :: Items -> [(Int, (Int, Revision, Status))] -> Items
-recordedOn graph records = recorded records graph
+genGraph = recorded . fst . folded <$> genEdits <*> genRecords
 
 -- | The edit with every edge taken out, so its graph is an antichain.
 edgeless :: Edit Int Item -> Edit Int Item
