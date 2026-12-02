@@ -89,8 +89,8 @@ A higher Fuel never allows less than a lower one
 - The kernel is the one source: each cap and skip is a `PerFuel` value in
   the flow term
   ([`Fuel.hs`](../../programs/agents/kernel/src/State/Category/Fuel.hs)).
-- `state render fuel --flow <flow>` prints the rows that vary by Fuel. Caps
-  equal at every Fuel (plan rounds, CI fixes, 10x rounds) are not in it.
+- `state render fuel --flow <flow>` prints the rows that vary by Fuel. A cap
+  equal at every Fuel, such as CI fixes, is not in it.
 - The agents read the table in
   [`fuel.md`](../../programs/agents/instructions/topics/fuel.md). A Nix
   check fails when a rendered row is not a whole line of it

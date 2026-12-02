@@ -1,9 +1,12 @@
 module State.Flow.Role.TenXSpec (spec) where
 
 import Data.Either (isRight)
+import Data.Map.Strict qualified as Map
 import State.Category.Flow (Flow (..), Group (..), Name, branchesWith, scoped)
 import State.Category.FlowGen (skipsKept)
-import State.Category.Graph (graph)
+import State.Category.Fuel (PerFuel (..))
+import State.Category.Graph (Cap (..), OpenGraph (..), graph)
+import State.Category.Meter (AtCap (..), Limit (..), someMeterName)
 import State.Category.Step (StateName (..))
 import State.Flow.Role.TenX (tenX)
 import State.Role (FlowName (EngineerFlow), RoleDef (..), SomeFlow (..), role)
@@ -14,6 +17,15 @@ spec :: Spec
 spec = describe "State.Flow.Role.TenX" $ do
     it "builds: no state has two edges on one event, no loop id is used twice" $
         graph tenX `shouldSatisfy` isRight
+
+    -- Max's cap only guards a runaway loop; a spend past it stops the run.
+    it "caps the merge's next rounds at 9, 15 or 50 by Fuel, then stops" $
+        lookup "Rounds"
+            . map (\cap -> (someMeterName cap.meter, (cap.limit, cap.atCap)))
+            . Map.elems
+            . (.caps)
+            <$> graph tenX
+            `shouldBe` Right (Just (UpTo <$> PerFuel 9 15 50, Stop))
 
     {- The steps #351's Keep law names run inside each engineer, whose own spec
     holds them: here no level may skip the await of the engineers, nor

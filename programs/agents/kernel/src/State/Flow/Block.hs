@@ -177,10 +177,10 @@ propose = Do PlanS :> refine :> settle
 type ProposeS = DoS PlanS :>> SkippableS 'Plan RefineS :>> SettleS
 
 {- | Present the plan and confirm it, at every level. Questions about it
-present it again, with the answers: 10, 20 or 50 per plan round by Fuel,
+present it again, with the answers, up to a cap per plan round by Fuel;
 then the user is asked whether to go on. A confirmed plan exits; an adjusted
-one takes the user's correction and goes back round, 5, 10 or 30 times by
-Fuel, then a stop.
+one takes the user's correction and goes back round, up to a cap by Fuel,
+then a stop.
 -}
 settle :: Flow SettleS 'Plan ('Just 'Plan) 'Ctx
 settle =
