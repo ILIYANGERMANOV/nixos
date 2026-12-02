@@ -15,7 +15,9 @@ module State.Run.RunGen (
     plainTask,
     roundTask,
     breakdownJson,
-    taskFileJson,
+    taskJson,
+    taskAddArgs,
+    breakdownArgs,
     childOf,
     refTo,
     sha,
@@ -59,7 +61,7 @@ import State.Category.Flow (
     scopePath,
     unqualify,
  )
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), fuelName)
 import State.Category.Graph (
     Edge (..),
     LoopAt (..),
@@ -84,19 +86,20 @@ import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (Above (..), Kind (Confirm), QId (..), Question (..))
+import State.Run.Codec (flowText)
 import State.Run.Event
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     fuelSet,
     genOutcomeNamed,
     line,
+    listedOf,
     logOf,
     oneLine,
     run,
     runId,
     start,
     started,
-    tasksOf,
     titled,
  )
 import State.Run.Fold (
@@ -106,7 +109,18 @@ import State.Run.Fold (
     append,
     replay,
  )
-import State.Step.Artifact (taskEncoding)
+import State.Step.Artifact (
+    baseText,
+    branchText,
+    nonBlankText,
+    planName,
+    repoText,
+    shellPathText,
+    taskEncoding,
+    taskIdText,
+    topicText,
+    urlText,
+ )
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (outcome)
 import State.Step.Catalog qualified as Catalog
@@ -186,7 +200,7 @@ tenXAt tasks events =
     toFanOut =
         [ fuelSet Balanced
         , Overridden (StateName "breakdown") "the plan is agreed"
-        , stepTook (BreakdownDone engineers (tasksOf tasks))
+        , stepTook (BreakdownDone engineers (listedOf tasks))
         ]
 
 -- | A task on its own branch off main, Balanced, light, after these tasks.
@@ -217,9 +231,45 @@ roundTask name pr = (plainTask name []) {shape = RoundOn (Url pr)}
 breakdownJson :: [Task] -> Text
 breakdownJson = encoded . list taskEncoding
 
--- | The file the 10x writes for @task add@: a task as the log spells it.
-taskFileJson :: Task -> Text
-taskFileJson = encoded . taskEncoding
+{- | The calls that record an agreed breakdown of these tasks, in this
+order: the override past the plan's agreement, a @state task add@ per task,
+then @breakdown.done@.
+-}
+breakdownArgs :: [Task] -> [[Text]]
+breakdownArgs tasks =
+    ["override", "breakdown", "the", "plan", "is", "agreed"]
+        : map taskAddArgs tasks
+            <> [["record", "breakdown.done"]]
+
+{- | @state task add@'s arguments for this task, every option given, so the
+task it records is this one whole.
+-}
+taskAddArgs :: Task -> [Text]
+taskAddArgs task =
+    ["task", "add", taskIdText task.id, nonBlankText task.title]
+        <> ["--base", baseText task.base, "--branch", branchText task.branch]
+        <> ["--fuel", fuelName task.fuel]
+        <> ["--after", names (map taskIdText task.deps)]
+        <> ["--qa", yesNo task.qa, "--heavy", yesNo task.heavy]
+        <> ["--security", names (map topicText (Set.toList task.security))]
+        <> ["--shape", shapeArg task.shape, "--plan", planName task.plan]
+        <> foldMap (\repo -> ["--repo", repoText repo]) task.repo
+        <> foldMap (\path -> ["--worktree", Text.pack (shellPathText path)]) task.worktree
+        <> ["--flow", flowText task.flow]
+  where
+    names = \case
+        [] -> "none"
+        listed -> Text.intercalate "," listed
+    yesNo = \case
+        True -> "yes"
+        False -> "no"
+    shapeArg = \case
+        OwnPr -> "own_pr"
+        RoundOn url -> "round_on:" <> urlText url
+
+-- | A task as the log spells it.
+taskJson :: Task -> Text
+taskJson = encoded . taskEncoding
 
 encoded :: Encoding -> Text
 encoded = decodeUtf8 . LBS.toStrict . encodingToLazyByteString

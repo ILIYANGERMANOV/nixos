@@ -19,11 +19,10 @@ import State.Category.Flow (
     Group (..),
     Shape (..),
  )
-import State.Category.Fuel (PerFuel (..))
-import State.Category.Meter (AtCap (..), Limit (..))
+import State.Category.Meter (AtCap (..))
 import State.Category.Ty (TyOf (..))
 import State.Flow.Block (DiscussS, delegates, discuss)
-import State.Flow.Combinator (upTo)
+import State.Flow.Combinator (upTo, upToByFuel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Ticket (Sing (..), TicketStep (..))
@@ -55,7 +54,7 @@ architect =
             :> Await delegates
   where
     -- The review-leads a talk spawns, by Fuel.
-    reviewerLimit = UpTo <$> PerFuel 2 10 30
+    reviewerLimit = upToByFuel 2 10 30
     -- Run by @flows/steps.nix@'s runner of @review_code@, which "State.Table" checks.
     reviewers :: Group 'Ctx
     reviewers = Group "reviewers" (AgentRole "review-lead")

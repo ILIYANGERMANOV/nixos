@@ -30,6 +30,7 @@ module State.Run.Fold (
     childFan,
     Holder (..),
     taskHolder,
+    taskIn,
     taskFan,
     taskRefIn,
     holdsAlready,
@@ -180,6 +181,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Base,
+    BreakdownTasks (..),
     Check,
     Child (..),
     ChildTask (..),
@@ -230,7 +232,14 @@ import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
-import State.Step.Fan (FanStep, Outcome (..), fanNamed, fanOf, mergeName)
+import State.Step.Fan (
+    FanStep,
+    Outcome (..),
+    breakdownName,
+    fanNamed,
+    fanOf,
+    mergeName,
+ )
 import State.Step.Fuel (FuelStep, Outcome (..), Sing (Fuel, Skip))
 import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
@@ -646,6 +655,8 @@ runStart = \case
     Held _ _ -> Nothing
     ActedOn _ _ -> Nothing
     TaskAdded _ _ -> Nothing
+    TaskChanged _ _ -> Nothing
+    TaskDropped _ -> Nothing
     Restarted -> Nothing
     WorkerHandedBack _ _ -> Nothing
     AgentEnded _ -> Nothing
@@ -798,14 +809,21 @@ applyEvent g state n = \case
                 afterMove holder.fan before task moved after
     Held ref url -> going (inTaskFan ref.task (Task.held ref.task url))
     ActedOn ref url -> going (inTaskFan ref.task (Task.actedOn ref.task url))
-    -- A new task joins the fan-out the run is at, else the latest breakdown's ('addingTo').
+    {- A new task, under an id no breakdown of the run names ('Task.unnamed'),
+    joins the fan-out the run is at, else the latest breakdown's ('addingTo'). -}
     TaskAdded _ task ->
         going
             ( epicsOf [task.base] state
+                >> Bifunctor.first FanRefused (Task.unnamed (Map.elems state.fans) task.id)
                 >> case addingTo state of
-                    Just fan -> inFanAt fan (Task.added n task) state >>= reopened g n fan
+                    Just fan ->
+                        inFanAt fan (Task.added (addingAt state fan) n task) state
+                            >>= reopened g n fan
                     Nothing -> Left NotAtFan
             )
+    TaskChanged _ task ->
+        going (epicsOf [task.base] state >> inTaskFan task.id (Task.changed task))
+    TaskDropped ref -> going (inTaskFan ref.task (Task.dropped ref.task))
     -- The lead's session started afresh: every agent it had at work is gone.
     Restarted -> going (Right state {fans = Map.map Work.restarted state.fans, workers = []})
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
@@ -1105,6 +1123,10 @@ taskRefIn state task = do
     holder <- holderOf state task
     Bifunctor.first FanRefused (Task.taskRef (fanIn state.fans holder.fan) task)
 
+-- | The task of this id beside its identity, refused as 'taskRefIn' refuses.
+taskIn :: RunState -> TaskId -> Either Refusal (TaskRef, Task)
+taskIn state task = (,) <$> taskRefIn state task <*> ((.held) <$> holderOf state task)
+
 -- | The task holds this move already, in the fan-out that holds it ('Task.holds').
 holdsAlready :: RunState -> TaskId -> TaskState -> Bool
 holdsAlready state task moved = Task.holds task moved (taskFan state task)
@@ -1115,10 +1137,23 @@ childRefIn state run =
     childHolder state run >>= \holder -> Task.childRef (fanIn state.fans holder.fan) run
 
 {- | The breakdown a task added at seq @n@ joins: the one of the fan-out it
-joins ('addingTo'), else the one it starts, at @n@.
+joins ('addingTo'), else the one it starts, at @n@ ('Task.addedTo').
 -}
 addedTo :: RunState -> Natural -> Natural
-addedTo state n = maybe n (.seq) (addingTo state >>= (.breakdown) . fanIn state.fans)
+addedTo state n = case addingTo state of
+    Just fan -> Task.addedTo (addingAt state fan) n (fanIn state.fans fan)
+    Nothing -> n
+
+-- | Whether the run stands at the fan-out's breakdown step, where its tasks draft a plan.
+addingAt :: RunState -> ScopedFan -> Task.Adding
+addingAt state scoped = case state.at of
+    At place
+        | place.scope == scoped.scope
+        , place.name == breakdownName scoped.fan ->
+            Task.AtBreakdown
+    At _ -> Task.PastBreakdown
+    Out -> Task.PastBreakdown
+    Exit -> Task.PastBreakdown
 
 {- | The fan-out a task added now joins: the one the run is at, else the
 one of the latest breakdown, wherever the run's step is.
@@ -1396,8 +1431,9 @@ built = \case
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
 
-{- | A breakdown, logged at seq @n@, sets its fan-out's tasks; its end is
-checked as it is written ('leaves').
+{- | A breakdown, logged at seq @n@, closes its fan-out's drafted plan; a
+legacy one listing its tasks sets them, each under an id no breakdown of
+the run names. Its end is checked as it is written ('leaves').
 -}
 fanOutcome ::
     Natural ->
@@ -1406,9 +1442,12 @@ fanOutcome ::
     Map ScopedFan TaskWork ->
     Either Task.Refusal (Map ScopedFan TaskWork)
 fanOutcome n scope outcome fans = case outcome of
-    BreakdownDone fan tasks ->
-        (\fresh -> Map.insert (here fan) fresh fans)
-            <$> Task.broken n tasks (fanIn fans (here fan))
+    BreakdownDone fan made ->
+        (\closed -> Map.insert (here fan) closed fans) <$> case made of
+            TasksAdded -> Task.agreed (fanIn fans (here fan))
+            TasksListed tasks ->
+                traverse_ (Task.unnamed (Map.elems fans) . (.id)) (Event.taskList tasks)
+                    >> Task.broken n tasks (fanIn fans (here fan))
     MergeDone fan _ -> fans <$ Task.closed (fanIn fans (here fan))
     MergeNextRound fan -> fans <$ Task.closed (fanIn fans (here fan))
   where
@@ -1417,7 +1456,9 @@ fanOutcome n scope outcome fans = case outcome of
 -- | The bases a breakdown's tasks name.
 basesOf :: Outcome (s :: FanStep) l -> [Base]
 basesOf = \case
-    BreakdownDone _ tasks -> map (.base) (Event.taskList tasks)
+    BreakdownDone _ made -> case made of
+        TasksAdded -> []
+        TasksListed tasks -> map (.base) (Event.taskList tasks)
     MergeDone _ _ -> []
     MergeNextRound _ -> []
 

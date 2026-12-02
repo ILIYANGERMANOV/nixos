@@ -104,13 +104,13 @@ import State.Run.EventGen (
     hookLine,
     line,
     lineOf,
+    listedOf,
     logOf,
     oneLine,
     outcomeNames,
     run,
     runId,
     started,
-    tasksOf,
     titled,
     unlabelled,
     verbatim,
@@ -196,12 +196,12 @@ spec = describe "State.Run.Fold" $ do
             tenXRun = replay tenXGraph . tenXLog
             toEngineers =
                 [ Overridden (StateName "breakdown") "the plan is agreed"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 ]
             child = childOf "c1" "t1"
             rePlan =
                 [ Overridden (StateName "breakdown") "re-plan"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t2" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t2" [] :| [])))
                 ]
         it "refuses a child's spawn off the fan-out's await, at its merge" $
             tenXRun
@@ -273,7 +273,7 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Left (FanRefused (Task.Unmerged (TaskId "fix" :| [])))
         it "refuses an added task under an id the fan-out has" $
             tenXRun (toEngineers <> [TaskAdded 1 (plainTask "t1" [])])
-                `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Exists (TaskId "t1"))))
+                `shouldBe` Left (FanRefused (Task.Taken (TaskId "t1") 2))
         it "frees every agent at a restart, so its child waits on the run" $
             fmap (.child.run) . Work.waiting Task.kind . currentFan
                 <$> tenXRun (toEngineers <> [Spawned child, Restarted])
@@ -501,7 +501,7 @@ spec = describe "State.Run.Fold" $ do
         let twoFansRun events = replay twoFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
             t1 = TaskId "t1"
             firstDone =
-                [ stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                [ stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
                 ]
@@ -592,7 +592,7 @@ spec = describe "State.Run.Fold" $ do
                 replay scopedFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
             inA = tookIn (scopePath "a")
             settled =
-                [ inA (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                [ inA (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
                 , TaskMoved (refTo "t1") (Merged (Url "pr"))
@@ -831,6 +831,7 @@ spec = describe "State.Run.Fold" $ do
     architectRun
     chiefRequests
     waitingFanOuts
+    taskIds
 
     it "append_is_idempotent_by_id" . hedgehog $ do
         events <- forAll genAccepted
@@ -1840,24 +1841,22 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
         chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
             `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
 
-    it "gives a task two requests' fan-outs hold to the latest breakdown's" $
-        fmap (.notes.held) . Map.elems . (.fans)
-            <$> replay
-                scopedFans
-                ( logOf
-                    ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
-                        <> [ Suspended (TaskNo 1) (oneLine "a at work")
-                           , Overridden (StateName "b/breakdown") "to b"
-                           ]
-                        <> within "b" [stepTook broken]
-                        <> [Held (refTo "t1") pr]
-                    )
+    it "refuses a task id another request's breakdown holds" $
+        replay
+            scopedFans
+            ( logOf
+                ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
+                    <> [ Suspended (TaskNo 1) (oneLine "a at work")
+                       , Overridden (StateName "b/breakdown") "to b"
+                       ]
+                    <> within "b" [stepTook broken]
                 )
-            `shouldBe` Right [[], [(t1, pr)]]
+            )
+            `shouldBe` Left (FanRefused (Task.Taken t1 1))
   where
     t1 = TaskId "t1"
     pr = Url "https://github.com/o/r/pull/1"
-    broken = BreakdownDone engineers (tasksOf (plainTask "t1" [] :| []))
+    broken = BreakdownDone engineers (listedOf (plainTask "t1" [] :| []))
     waiting =
         [ fuelSet Balanced
         , Took mempty (pickOf "route" "10x")
@@ -1867,6 +1866,56 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
             <> [Suspended (TaskNo 1) (oneLine "engineers at work")]
     childTasks state = [(.id) <$> Task.childTask fan (runId "c1") | fan <- Map.elems state.fans]
     mergedIn state = [Task.merged fan t1 | fan <- Map.elems state.fans]
+
+{- | #527: a task id is used once per run. Breakdowns follow one another
+by re-plans, each adding its tasks at the breakdown step.
+-}
+taskIds :: Spec
+taskIds = describe "a run's task ids" $ do
+    it "never_refuses_adds_under_ids_no_breakdown_named" . hedgehog $ do
+        plans <- forAll genPlans
+        evalEither
+            ( replay
+                tenXGraph
+                (logOf (tenXStart :| fuelSet Balanced : foldMap snd (planned plans)))
+            )
+            *> success
+
+    it "refuses_an_add_under_an_id_an_earlier_breakdown_names" . hedgehog $ do
+        plans <- forAll genPlans
+        let breakdowns = planned plans
+        (held, again) <-
+            forAll
+                (Gen.element [(n, task) | (n, events) <- breakdowns, TaskAdded _ task <- events])
+        replay
+            tenXGraph
+            ( logOf
+                ( tenXStart
+                    :| fuelSet Balanced
+                    : foldMap snd breakdowns
+                        <> [Overridden (StateName "breakdown") "re-plan", TaskAdded 0 again]
+                )
+            )
+            === Left (FanRefused (Task.Taken again.id held))
+  where
+    tenXStart = Started (startOf TenXFlow (ByUser OwnPr))
+    -- One to four breakdowns of one to four tasks each, every id fresh.
+    genPlans :: Gen [Int]
+    genPlans = Gen.list (Range.linear 1 4) (Gen.int (Range.linear 1 4))
+    {- Each breakdown's events beside its seq, that of its first add: the
+    start is seq 0 and the Fuel seq 1, then per breakdown its override, its
+    adds and its close. -}
+    planned :: [Int] -> [(Natural, [Event])]
+    planned sizes =
+        [ ( fromIntegral (2 + sum (map (+ 2) (take k sizes)) + 1)
+          , Overridden (StateName "breakdown") "re-plan"
+                : [ TaskAdded 0 (plainTask ("b" <> Text.show k <> "t" <> Text.show i) [])
+                  | i <- [1 .. size]
+                  ]
+                    <> [stepTook (BreakdownDone engineers TasksAdded)]
+          )
+        | (k, size) <- zip [0 :: Int ..] sizes
+        ]
 
 {- | A written plan's way to confirm: its refine passes in order, which Low
 alone may skip, and a plan settled without the user skips at every Fuel,
@@ -2007,9 +2056,14 @@ tenXRounds = describe "the 10x's rounds" $ do
         tenXRun (spentAgain <> interviewed [askAt 121])
             `shouldSatisfy` outOf "Interview questions" 60
 
-    it "respawns the same task in the next round" $
-        atName <$> tenXRun (round1 <> agreed <> [Spawned (childOf "c2" "t1")])
+    it "spawns the next round's task, added under a fresh id" $
+        atName
+            <$> tenXRun (round1 <> agreedOn "t1r2" <> [Spawned (childOf "c2" "t1r2")])
             `shouldBe` Right (Just (StateName "engineers"))
+
+    it "refuses the next round's task under the id of the round before's" $
+        tenXRun (round1 <> agreedOn "t1")
+            `shouldBe` Left (FanRefused (Task.Taken t1 103))
 
     it "refuses to keep an ordinary task's PR" $
         tenXRun (toEngineers (plainTask "t1" []) <> [TaskMoved (refTo "t1") (Kept pr)])
@@ -2051,18 +2105,24 @@ tenXRounds = describe "the 10x's rounds" $ do
         replay
             tenXGraph
             (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| fuelSet Balanced : events))
-    agreed = spawnedIn "gather" <> [stepTook ResearchHandedBack] <> planned
-    planned =
+    -- A next round agreed on this task, added at its breakdown.
+    agreedOn task =
+        spawnedIn "gather"
+            <> [stepTook ResearchHandedBack]
+            <> confirmed
+            <> [ TaskAdded 0 (roundTask task "https://pr/1")
+               , stepTook (BreakdownDone engineers TasksAdded)
+               ]
+    planned = confirmed <> [stepTook (BreakdownDone engineers (listedOf (onPr :| [])))]
+    confirmed =
         enoughIn "gather"
             <> [stepTook (PlanDone "p")]
             <> map (Took mempty) refined
-            <> [ stepTook ConfirmConfirmed
-               , stepTook (BreakdownDone engineers (tasksOf (onPr :| [])))
-               ]
+            <> [stepTook ConfirmConfirmed]
     onPr = roundTask "t1" "https://pr/1"
     toEngineers task =
         [ Overridden (StateName "breakdown") "the plan is agreed"
-        , stepTook (BreakdownDone engineers (tasksOf (task :| [])))
+        , stepTook (BreakdownDone engineers (listedOf (task :| [])))
         ]
     settled task moved =
         toEngineers task
@@ -2556,7 +2616,7 @@ genReplanning =
                 ( [HandedBack (runId c) Nothing (Finished (oneLine "PR")) | c <- children]
                     <> [ Overridden (StateName "breakdown") "re-plan"
                        , stepTook
-                            (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [plainTask "t2" []])))
+                            (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [plainTask "t2" []])))
                        ]
                 )
             )

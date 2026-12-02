@@ -228,35 +228,32 @@ base fix included (Failures).
 
 ### Breakdown
 
-Write `tasks.json` in the notes directory, a JSON array in the plan's order of
-`{"id", "title", "deps": [ids], "base", "branch", "fuel", "qa", "heavy",
-"security": [topics], "shape", "plan", "repo", "worktree", "flow"}`, the
-object the log holds for a task. `title` is one line naming the task,
-`fuel` one of `low`, `balanced`, `max`, `qa` and `heavy` booleans,
-`security` a list of distinct topics from `ci`, `auth`, `database`,
-`secrets`, `repo` the task's `<owner>/<repo>`, `worktree` the absolute path
-of its worktree (`~` expanded). `flow` is optional and names the role that
-leads the task's run: `engineer` when omitted, else `10x`, `architect` or
-`chief`. `shape` is `{"kind": "own_pr"}`, or for a round task
-`{"kind": "round_on", "pr_url": "<url>"}`, the PR it works on: its child
-skips `ready`, and its READY settles it `kept`. `plan` is
-`"child_confirms"`, or `"parent_decided"` for a task whose plan is already
-settled: its child skips the refine passes and present, and confirms without
-asking you. `base` is what the task's branch starts from, one of:
+Add each task, in the plan's order, with
+`state task add <id> <title> --base <base> --branch <branch> --fuel <fuel>`;
+`state task add --help` lists the other flags and their defaults. The
+title is one line naming the task. Pass `--repo <owner>/<repo>` and
+`--worktree <absolute path>` (`~` expanded). `--after <id>,...` names the
+tasks it waits on to merge. `--flow` names the role that leads its run:
+`engineer` by default, else `10x`, `architect` or `chief`.
+`--shape round_on:<url>` makes a round task on that PR: its child skips
+`ready`, and its READY settles it `kept`. `--plan parent_decided` marks a
+task whose plan is already settled: its child skips the refine passes and
+present, and confirms without asking you. `<base>` is what the task's
+branch starts from, one of:
 
-- `{"kind": "on_default"}`: the repo's default branch.
-- `{"kind": "on_epic", "epic": "<name>"}`: the epic's branch, opened
-  first (Epics).
-- `{"kind": "on_task", "task": "<id>"}`: the branch of an earlier task.
+- `on_default`: the repo's default branch.
+- `on_epic:<name>`: the epic's branch, opened first (Epics).
+- `on_task:<id>`: the branch of an earlier task.
   The kernel spawns a task only once its deps merge. So `on_task` fits a
   stacked task with no dep, spawned once its base task's branch is pushed.
   A task with a dep takes the base its dep merges into.
 
-A bare branch name is refused, and so are the ids `add` and `head`. Then
-`state record breakdown.done --tasks tasks.json`: the `--tasks` file
-registers itself. A task outside it, a base fix or an epic's final PR, joins
-mid-run: one such object in a file, then `state record task add <file>`.
-The final PR's task has base `{"kind": "on_default"}` and branch `epic/<name>`.
+A bare branch name as `--base` is refused, and so are the task ids `head`
+and `none`. An id the run ever used, dropped included, is refused too: pick
+a fresh one. Then `state record breakdown.done` closes the breakdown over the
+tasks added. A task outside it, a base fix or an epic's final PR, joins
+mid-run with `state task add`. The final PR's task has base `on_default`
+and branch `epic/<name>`.
 
 ### Engineers
 
@@ -318,16 +315,23 @@ dropped or reshaped across tasks, is the user's: `state ask --kind Confirm
 breakdown in place, at whatever step the run is. Running children, PRs and
 held wakes carry on:
 
-- Add: `state record task add <task.json>`.
-- Drop: `state record task <id> parked <why>`.
-- Restack or change deps: `state record task <id> base <base> --reason <r>
-  [--deps <t>,...|none]`, `<base>` as `on_default`, `on_epic:<name>` or
-  `on_task:<task>`. The base may name any task. `--deps` replaces the
-  deps; `none` clears them. A cycle is refused `task_cycle`.
+- Add: `state task add`, as in Breakdown.
+- Drop: `state task drop <id>`. It is refused while the task's child runs,
+  an open question or wait included, or while a live task depends on it or
+  takes it as its `on_task` base. To end the child, wait for its final
+  hand-back, or stop its agent and run `state stop failed <why>` in its
+  worktree. To keep the task but
+  settle it with a reason, `state record task <id> parked <why>`.
+- Reshape, restack or change deps: `state task change <id>` with the add
+  flags to replace, as `--base <base> --after <t>,...|none`. The rest stay.
+  The base may name any task. `--after none` clears the deps. A cycle is
+  refused `task_cycle`.
 
-A new `breakdown.done` is only for a real next round (Next round), once no
-agent works on a task. Its old tasks stay, as they stood, in `state show`
-and `state resume`, listed as replaced; an id listed again is a new task.
+A real next round (Next round) starts a fresh plan at its first `state task
+add` at the breakdown step, refused while an agent works on a task. Its
+`breakdown.done` closes that plan. The old tasks stay, as they stood, in
+`state show` and `state resume`, listed as replaced. The next round's tasks
+take fresh ids: an id the run ever used, dropped included, is refused.
 
 **Round on a PR.** More work on one task's PR in review or kept:
 `state record task <id> round <url>`, then rewrite `briefs/<id>.md` from
@@ -413,8 +417,8 @@ kept, delivered, parked and why, every ruling, follow-ups.
 - Children of a later wave branch from the epic.
 - After the last child, open the final PR to `main` with `pr-description`. It
   lists every `Closes #n`, since issues auto-close only on the default branch.
-  Add its task (Breakdown) with base `{"kind": "on_default"}` and branch
-  `epic/<name>`, and give it a worktree, so a fixer can rebase it. Join the merged children's
+  Add its task (Breakdown) with `--base on_default --branch epic/<name>`
+  and a `--worktree`, so a fixer can rebase it. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
   CI, the queue and the merge loop like any PR: the user reviews it and
   approves. Its queue entry summarises per child: PR link, what, rulings.
@@ -458,7 +462,7 @@ new run in the same worktree, which counts as a try.
 **Base.** A check red on the head of the repo's default branch, unless the PR
 is the base fix itself: an engineer opens `base-fix-<repo>-<n>`, an
 independent PR to that branch, `Heavy` as the red check builds, ahead of the
-queue, with no confirmation. Its base is `{"kind": "on_default"}`. Add it with `state record task add` after
+queue, with no confirmation. Add it with `state task add ... --base on_default` after
 `breakdown.done`, as a breakdown starts a fresh fan-out without it; `state
 next` spawns it at once, at `merge` too, which goes back to `engineers`. No
 check runs there means CI does not run on push, so the base is unknown: treat

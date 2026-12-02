@@ -8,9 +8,13 @@ work from the 10x's spawn or resume until its child hands back or the task
 is parked, so the 10x sends one agent per task, once. A child's stop is the
 10x's to triage before another child takes the task. Which tasks to spawn
 next is the graph's ready set: every task free of an agent, once its
-dependencies merged. A new breakdown starts a fresh fan-out, refused while
-an agent is at work on the old one: the old one's tasks stay, read only, as
-finished history ('Work.Replaced').
+dependencies merged.
+
+The 10x drafts the plan at its breakdown step, a task at a time, and
+@breakdown.done@ closes it. The first task added there past a closed plan
+starts a fresh fan-out, refused while an agent is at work on the old one:
+the old one's tasks stay, read only, as finished history ('Work.Replaced').
+A task added past the breakdown step joins the plan as it is.
 
 A task's status is a last-writer-wins register per (task, round): a round
 starts the task's next revision. Merged is absorbing: a later move is
@@ -20,9 +24,16 @@ module State.Run.Work.Task (
     TaskWork,
     Notes (..),
     Refusal (..),
+    Draft (..),
+    Adding (..),
     kind,
     broken,
     added,
+    addedTo,
+    agreed,
+    unnamed,
+    changed,
+    dropped,
     rebased,
     headed,
     spawning,
@@ -53,10 +64,11 @@ module State.Run.Work.Task (
 
 import Data.Bifunctor (first)
 import Data.Foldable (toList)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
@@ -89,7 +101,7 @@ import State.Run.Work (
     RunsAs (..),
     Settling (..),
     Stamp,
-    Work (..),
+    Work (breakdown, children, notes),
  )
 import State.Run.Work qualified as Work
 
@@ -101,14 +113,38 @@ data Notes = Notes
     -- ^ The CI wakes held, oldest first.
     , heads :: Map TaskId Sha
     -- ^ The commit each task's branch was last seen at: a task never seen is absent.
+    , draft :: Draft
     }
     deriving stock (Eq, Show)
 
 instance Semigroup Notes where
-    one <> other = Notes (one.held <> other.held) (one.heads <> other.heads)
+    one <> other =
+        Notes
+            (one.held <> other.held)
+            (one.heads <> other.heads)
+            (one.draft <> other.draft)
 
 instance Monoid Notes where
-    mempty = Notes [] Map.empty
+    mempty = Notes [] Map.empty Closed
+
+{- | Whether the plan is open to the breakdown step's tasks: drafted there
+until @breakdown.done@ closes it. A closed plan is in force, or none is
+yet: the breakdown step's next task starts a fresh one.
+-}
+data Draft = Drafting | Closed
+    deriving stock (Eq, Show)
+
+-- | A draft on either side keeps the plan open.
+instance Semigroup Draft where
+    Drafting <> _ = Drafting
+    Closed <> other = other
+
+-- | Where the run stands at the fan-out a task is added to.
+data Adding = AtBreakdown | PastBreakdown
+    deriving stock (Eq, Show)
+
+-- | What a task added joins: a plan it starts, or the plan as it is.
+data Joins = StartsPlan | JoinsPlan
 
 data Refusal
     = -- | A refusal any kind of work makes.
@@ -121,6 +157,12 @@ data Refusal
       NotItsRound TaskId Url
     | -- | The task merged already, by this PR: it moves no more.
       TaskMerged TaskId Url
+    | -- | A @breakdown.done@ with no task added at its step: the plan would be empty.
+      NoTaskAdded
+    | {- | A task added under an id the breakdown logged at this seq names
+      already, in this fan-out or another, replaced or dropped too.
+      -}
+      Taken TaskId Natural
     deriving stock (Eq, Show)
 
 {- | An engineer per task, as a child run. A task waits on its dependencies
@@ -174,17 +216,64 @@ isMerged = \case
     InReview _ -> False
     Delivered _ -> False
 
--- | A breakdown, logged at this seq, starts a fresh fan-out ('Work.replace').
+{- | A legacy breakdown listing its tasks, logged at this seq: a fresh
+fan-out of those tasks added in order, closed ('Work.replace').
+-}
 broken :: Natural -> Tasks -> TaskWork -> Either Refusal TaskWork
 broken n tasks = first WorkRefused . Work.replace kind n (tasksInOrder tasks)
 
-{- | A task joins after the breakdown, last: its dependencies and its base's
-task are tasks the fan-out has, and none names the new one, so no cycle
-forms. It is spawnable as any task is. With no breakdown yet, it starts one
-at its own seq, @n@.
+{- | A task added at seq @n@ joins the plan, last: its dependencies and its
+base's task are tasks the plan has, and none names the new one, so no
+cycle forms. It is spawnable as any task is. At the breakdown step past a
+closed plan, or with none, it starts a fresh plan at @n@, drafted until
+'agreed' ('Work.replace').
 -}
-added :: Natural -> Task -> TaskWork -> Either Refusal TaskWork
-added n task = first WorkRefused . Work.edit kind (Add n task)
+added :: Adding -> Natural -> Task -> TaskWork -> Either Refusal TaskWork
+added adding n task work = first WorkRefused $ case joins adding work of
+    StartsPlan -> drafted <$> Work.replace kind n (task :| []) work
+    JoinsPlan -> Work.edit kind (Add n task) work
+  where
+    drafted fresh = fresh {notes = fresh.notes {draft = Drafting}}
+
+-- | The seq of the breakdown a task added at seq @n@ joins, as 'added' adds it.
+addedTo :: Adding -> Natural -> TaskWork -> Natural
+addedTo adding n work = case joins adding work of
+    StartsPlan -> n
+    JoinsPlan -> maybe n (.seq) work.breakdown
+
+joins :: Adding -> TaskWork -> Joins
+joins adding work = case (adding, work.notes.draft) of
+    (AtBreakdown, Closed) -> StartsPlan
+    (AtBreakdown, Drafting) -> JoinsPlan
+    (PastBreakdown, _) -> JoinsPlan
+
+-- | @breakdown.done@ closes the drafted plan: refused with no live task drafted.
+agreed :: TaskWork -> Either Refusal TaskWork
+agreed work = case (work.notes.draft, Work.nodesOf kind work) of
+    (Drafting, _ : _) -> Right work {notes = work.notes {draft = Closed}}
+    (Drafting, []) -> Left NoTaskAdded
+    (Closed, _) -> Left NoTaskAdded
+
+{- | The id is new to the run: no plan of any of these fan-outs names it,
+neither a plan a later one replaced nor a dropped task. So a task event,
+found by its id alone, finds one task (#527).
+-}
+unnamed :: [TaskWork] -> TaskId -> Either Refusal ()
+unnamed fans task = case mapMaybe (\fan -> Work.namedBy kind fan task) fans of
+    listed : _ -> Left (Taken task listed)
+    [] -> Right ()
+
+{- | The task of its id is this one from here on, at any step: refused for a
+task the plan lacks, a dependency or base it lacks, or a cycle.
+-}
+changed :: Task -> TaskWork -> Either Refusal TaskWork
+changed task = first WorkRefused . Work.edit kind (Change task)
+
+{- | The task leaves the plan, its id never used again: refused while an
+agent works on it or a live task builds on it.
+-}
+dropped :: TaskId -> TaskWork -> Either Refusal TaskWork
+dropped task = first WorkRefused . Work.edit kind (Drop task)
 
 {- | The task builds on another base from here on, and on other
 dependencies when the edit sets them. Its base and dependencies may name

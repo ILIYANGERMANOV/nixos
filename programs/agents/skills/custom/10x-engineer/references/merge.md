@@ -79,7 +79,7 @@ yourself:
 1. Confirm `state` is `MERGED`. `state record task <id> merged <url>`, notify;
    a PR from a child's `AWAIT merge`: resume that child, as above. A task
    based on the merged one now builds on that one's base:
-   `state record task <id> base <base> --reason <why>`, `<base>` as
+   `state task change <id> --base <base>`, `<base>` as
    `on_default`, `on_epic:<name>` or `on_task:<task>`, `<task>` any task; a
    cycle is refused `task_cycle`. Its open PR still targets the merged branch: retarget it,
    `gh pr edit <n> --base <branch>`, `<branch>` the new base's branch.

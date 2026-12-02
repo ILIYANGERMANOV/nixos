@@ -365,35 +365,42 @@ spec = describe "State.Run.Work.Task" $ do
     describe "an added task" $ do
         it "is spawnable at once, its dependencies merged" $
             map (.id) . spawnable []
-                <$> (moved 2 t1 (Merged (Url "pr")) oneTask >>= added 1 (plainTask "fix" ["t1"]))
+                <$> ( moved 2 t1 (Merged (Url "pr")) oneTask
+                        >>= added PastBreakdown 1 (plainTask "fix" ["t1"])
+                    )
                 `shouldBe` Right [TaskId "fix"]
 
         it "waits for its dependency's merge as any task" $
             map (.id) . spawnable []
-                <$> (spawning 2 [] t1 oneTask >>= added 1 (plainTask "fix" ["t1"]))
+                <$> (spawning 2 [] t1 oneTask >>= added PastBreakdown 1 (plainTask "fix" ["t1"]))
                 `shouldBe` Right []
 
         it "keeps the fan-out open until it settles" $
             ( moved 2 t1 (Merged (Url "pr")) oneTask
-                >>= added 1 (plainTask "fix" [])
+                >>= added PastBreakdown 1 (plainTask "fix" [])
                 >>= leave
             )
                 `shouldBe` Left (WorkRefused (Unsettled (TaskId "fix" :| [])))
 
         it "is refused under an id the fan-out has" $
-            added 1 (plainTask "t1" []) oneTask `shouldBe` Left (WorkRefused (Exists t1))
+            added PastBreakdown 1 (plainTask "t1" []) oneTask
+                `shouldBe` Left (WorkRefused (Exists t1))
 
         it "is refused depending on a task the fan-out lacks" $
-            added 1 (plainTask "fix" ["t9"]) oneTask
+            added PastBreakdown 1 (plainTask "fix" ["t9"]) oneTask
                 `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
 
         it "is refused based on a task the fan-out lacks" $
-            added 1 (plainTask "fix" []) {Artifact.base = OnTask (TaskId "t9")} oneTask
+            added
+                PastBreakdown
+                1
+                (plainTask "fix" []) {Artifact.base = OnTask (TaskId "t9")}
+                oneTask
                 `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
 
         it "joins the breakdown's seq, or with none starts one at its own" $
             map
-                (fmap (fmap (.seq) . (.breakdown)) . added 7 (plainTask "fix" []))
+                (fmap (fmap (.seq) . (.breakdown)) . added PastBreakdown 7 (plainTask "fix" []))
                 [oneTask, Work.empty]
                 `shouldBe` [Right (Just 1), Right (Just 7)]
 
@@ -704,7 +711,7 @@ idsOf = map (.id) . listedTasks
 -- | The edit, logged at this seq.
 edited :: Natural -> Edit -> TaskWork -> Either Task.Refusal TaskWork
 edited n = \case
-    Add task -> added 1 task
+    Add task -> added PastBreakdown 1 task
     Rebase task base deps -> rebased task base deps
     Drop task -> moved n task (Parked "dropped" Nothing)
 
@@ -772,7 +779,8 @@ genWork = do
             , (\i _ fan -> Right (triaged (pickChild i fan) fan))
                 <$> Gen.int (Range.linear 0 10)
             , (\i n fan -> resumed n (pickChild i fan) fan) <$> Gen.int (Range.linear 0 10)
-            , (\task _ -> added 1 task) <$> (Gen.int (Range.linear 1 7) >>= genTaskAt)
+            , (\task _ -> added PastBreakdown 1 task)
+                <$> (Gen.int (Range.linear 1 7) >>= genTaskAt)
             , pure (\_ fan -> Right (restarted fan))
             , (\taskId sha _ -> headed taskId sha) <$> genTaskId <*> genSha
             , (\taskId url _ -> held taskId (Url url)) <$> genTaskId <*> genText

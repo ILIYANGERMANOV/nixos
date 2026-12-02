@@ -17,8 +17,7 @@ import State.Run.Event (
     Harness (..),
     SpanStart (..),
  )
-import State.Run.RunGen (breakdownJson, plainTask)
-import System.FilePath ((</>))
+import State.Run.RunGen (plainTask, taskAddArgs)
 import Test.Hspec (Spec, before, describe, it, shouldBe)
 
 spec :: Spec
@@ -195,13 +194,13 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
             "takes a child of the task and the task's merge while another request has focus"
         $ \world -> do
             chief <- startedIn world ["--flow", "chief"]
-            putFile world (notes </> "tasks.json") (breakdownJson [plainTask "t1" []])
             mapM_
                 (succeeded <=< state world)
                 ( [ ["record", "fuel.set", "balanced"]
                   , ["record", "route.10x"]
                   , ["override", "10x/breakdown", "the", "plan", "is", "agreed"]
-                  , ["record", "breakdown.done", "--tasks", Text.pack (notes </> "tasks.json")]
+                  , taskAddArgs (plainTask "t1" [])
+                  , ["record", "breakdown.done"]
                   , ["focus", "--summary", "engineers at work"]
                   ] ::
                     [[Text]]

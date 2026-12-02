@@ -44,6 +44,7 @@ module State.Run.EventGen (
     genSaid,
     genTaskState,
     tasksOf,
+    listedOf,
     oneLine,
     gapText,
     runId,
@@ -195,6 +196,7 @@ genEvent =
         , Held <$> genTaskRef <*> (Url <$> genText)
         , ActedOn <$> genTaskRef <*> (Url <$> genText)
         , TaskAdded <$> genSeq <*> (Gen.int (Range.linear 1 6) >>= genTaskAt)
+        , TaskChanged <$> genSeq <*> (Gen.int (Range.linear 1 6) >>= genTaskAt)
         , pure Restarted
         , WorkerHandedBack . AgentRole <$> genText <*> genOneLine
         , AgentEnded . AgentId <$> genText
@@ -233,6 +235,7 @@ genEvent =
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
+        , TaskDropped <$> genTaskRef
         , TaskBaseChanged
             <$> genTaskRef
             <*> (Gen.int (Range.linear 1 6) >>= genBaseAt)
@@ -589,6 +592,10 @@ genTarget =
 tasksOf :: NonEmpty Task -> Tasks
 tasksOf = either (error . show) id . breakdown
 
+-- | A legacy @breakdown.done@'s tasks, listed in the event itself ('tasksOf').
+listedOf :: NonEmpty Task -> BreakdownTasks
+listedOf = TasksListed . tasksOf
+
 genAsker :: Gen Asker
 genAsker =
     Gen.choice
@@ -707,7 +714,7 @@ templates =
             [ [ outcome
                     ( BreakdownDone
                         fan
-                        ( tasksOf
+                        ( listedOf
                             ( Task
                                 (TaskId "t1")
                                 (titled "t1")
@@ -727,6 +734,7 @@ templates =
                             )
                         )
                     )
+              , outcome (BreakdownDone fan TasksAdded)
               , outcome (MergeDone fan (Url ""))
               , outcome (MergeNextRound fan)
               ]
@@ -800,7 +808,7 @@ likeIn = \case
         NextDone -> pure NextDone
         NextRequest -> pure NextRequest
     FanLayer -> \case
-        BreakdownDone fan _ -> BreakdownDone fan <$> genTasks
+        BreakdownDone fan _ -> BreakdownDone fan <$> Gen.choice [pure TasksAdded, TasksListed <$> genTasks]
         MergeDone fan _ -> MergeDone fan . Url <$> genText
         MergeNextRound fan -> pure (MergeNextRound fan)
     PickLayer -> \case

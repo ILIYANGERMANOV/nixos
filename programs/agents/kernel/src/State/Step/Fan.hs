@@ -18,7 +18,6 @@ module State.Step.Fan (
     fanNamed,
 ) where
 
-import Data.Aeson ((.:))
 import Data.List (find)
 import Data.Text (Text)
 import State.Category.Effect qualified as Effect
@@ -26,7 +25,14 @@ import State.Category.Flow (Name, nameText, namedState)
 import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
-import State.Step.Artifact (Tasks, Url, breakdownOf, tasksData, urlData, urlOf)
+import State.Step.Artifact (
+    BreakdownTasks,
+    Url,
+    breakdownTasksData,
+    breakdownTasksOf,
+    urlData,
+    urlOf,
+ )
 
 type data FanStep = Breakdown | Merge
 
@@ -44,7 +50,8 @@ instance StepSet FanStep where
         Merge :: Name -> Sing Merge
 
     data Outcome s l where
-        BreakdownDone :: Name -> Tasks -> Outcome Breakdown 'Continued
+        -- \| The plan is agreed: its tasks are the ones added at this step, or listed in a legacy event.
+        BreakdownDone :: Name -> BreakdownTasks -> Outcome Breakdown 'Continued
         -- \| The one PR the merge left: the run ends.
         MergeDone :: Name -> Url -> Outcome Merge 'Exited
         -- \| The round ends with its PRs merged, parked or kept: the next one starts at gathering.
@@ -71,7 +78,7 @@ instance StepSet FanStep where
         o@(MergeNextRound fan) -> packed (Merge fan) o
 
     encodeOutcome = \case
-        BreakdownDone _ tasks -> tasksData tasks
+        BreakdownDone _ tasks -> breakdownTasksData tasks
         MergeDone _ url -> urlData url
         MergeNextRound _ -> mempty
 
@@ -79,7 +86,7 @@ instance StepSet FanStep where
         concat
             [ [ Decoder
                     (Breakdown fan)
-                    (\obj -> BreakdownDone fan <$> (obj .: "tasks" >>= breakdownOf))
+                    (fmap (BreakdownDone fan) . breakdownTasksOf)
               , Decoder (Merge fan) (fmap (MergeDone fan) . urlOf)
               , Decoder (Merge fan) (const (pure (MergeNextRound fan)))
               ]

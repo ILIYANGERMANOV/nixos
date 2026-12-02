@@ -1053,6 +1053,12 @@ spec = describe "State.Cli.Command" $ do
             golden "usage/state-nope.txt" (usageError "state" (parseCommand steps ["nope"]))
         it "of state rule" $
             golden "usage/state-rule-help.txt" (helpOf ["rule", "--help"])
+        it "of state task" $
+            golden "usage/state-task-help.txt" (helpOf ["task", "--help"])
+        it "of state task add" $
+            golden "usage/state-task-add-help.txt" (helpOf ["task", "add", "--help"])
+        it "of state task change" $
+            golden "usage/state-task-change-help.txt" (helpOf ["task", "change", "--help"])
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where

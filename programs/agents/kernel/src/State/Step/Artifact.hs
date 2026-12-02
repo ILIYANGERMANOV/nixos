@@ -18,6 +18,7 @@ module State.Step.Artifact (
     Check (..),
     TaskId (..),
     parseTaskId,
+    newTaskId,
     parseNamesOrNone,
     Task (..),
     Base (..),
@@ -43,6 +44,7 @@ module State.Step.Artifact (
     ShellPath,
     Topic (..),
     Tasks,
+    BreakdownTasks (..),
     BreakdownError (..),
     breakdown,
     taskList,
@@ -69,6 +71,7 @@ module State.Step.Artifact (
     commitData,
     picksData,
     tasksData,
+    breakdownTasksData,
     taskEncoding,
     baseData,
     shapeData,
@@ -80,13 +83,12 @@ module State.Step.Artifact (
     commitOf,
     picksOf,
     breakdownOf,
-    decodeBreakdown,
+    breakdownTasksOf,
     taskOf,
     baseOf,
     shapeOf,
     targetOf,
     planOf,
-    decodeTask,
     distinct,
     keyed,
     named,
@@ -100,7 +102,6 @@ import Control.Monad (foldM)
 import Data.Aeson (
     Object,
     Value (Object, String),
-    eitherDecodeStrictText,
     parseJSON,
     withObject,
     (.:),
@@ -114,8 +115,7 @@ import Data.Aeson.Encoding (
     pair,
     pairs,
  )
-import Data.Aeson.Types (Parser, Series, parseEither)
-import Data.Bifunctor (first)
+import Data.Aeson.Types (Parser, Series)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
@@ -293,6 +293,23 @@ parseTaskId raw
     | Text.all isSpace raw = Nothing
     | otherwise = Just (TaskId raw)
 
+{- | The id of a task @state task add@ adds, or why it is none: not blank,
+no comma or space, as @--after@ lists ids comma-separated, and neither
+@head@ (@state record task head@ takes its place) nor @none@ (@--after none@).
+The log reads any id but @head@ ('taskOf'), so every id this gives reads back.
+-}
+newTaskId :: Text -> Either Text TaskId
+newTaskId raw
+    | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
+        Left "a task id is one word with no comma"
+    | raw `elem` ["head", "none"] =
+        Left
+            ( "the word "
+                <> raw
+                <> " stands for no task id in a command: name the task otherwise"
+            )
+    | otherwise = Right (TaskId raw)
+
 {- | A list a flag or a trailer gives: names comma-separated, as POSIX
 guideline 8 has it, or @none@ for no name. Each name is stripped, then
 parsed; a repeat counts once. So a name @none@ is never alone in a list.
@@ -418,6 +435,13 @@ tasks only, so the dependencies are acyclic by construction. Built by
 newtype Tasks = Tasks (NonEmpty Task)
     deriving stock (Eq, Show)
 
+{- | What a @breakdown.done@ closes the plan over: the tasks @state task add@
+recorded at the breakdown step, or, in a log from before that command, the
+tasks the event lists itself, which fold as those tasks added in order.
+-}
+data BreakdownTasks = TasksAdded | TasksListed Tasks
+    deriving stock (Eq, Show)
+
 data BreakdownError
     = TaskTwice TaskId
     | -- | The task names a dependency that is not an earlier task.
@@ -524,6 +548,12 @@ picksData picks =
 tasksData :: Tasks -> Series
 tasksData tasks = pair "tasks" (list taskEncoding (taskList tasks))
 
+-- | No key for the tasks added, the legacy @tasks@ list for the tasks listed.
+breakdownTasksData :: BreakdownTasks -> Series
+breakdownTasksData = \case
+    TasksAdded -> mempty
+    TasksListed tasks -> tasksData tasks
+
 taskEncoding :: Task -> Encoding
 taskEncoding task =
     pairs $
@@ -607,18 +637,7 @@ picksOf obj =
             <$> verdict .: "requirement"
             <*> (verdict .: "outcome" >>= named "outcome" (parseByName judgementName))
 
--- | A breakdown file: the JSON array of tasks @breakdown.done@ logs, each spelt as the log spells it.
-decodeBreakdown :: Text -> Either Text Tasks
-decodeBreakdown = decodeWith breakdownOf
-
--- | A task file for @task add@: one task, as the log spells it.
-decodeTask :: Text -> Either Text Task
-decodeTask = decodeWith taskOf
-
-decodeWith :: (Value -> Parser a) -> Text -> Either Text a
-decodeWith parser raw = first Text.pack (eitherDecodeStrictText raw >>= parseEither parser)
-
--- | A breakdown as the log holds it.
+-- | A breakdown as a legacy @breakdown.done@ lists it.
 breakdownOf :: Value -> Parser Tasks
 breakdownOf value = do
     tasks <- parseJSON value >>= traverse taskOf
@@ -641,13 +660,19 @@ breakdownOf value = do
                 <> base
                 <> ", which is not an earlier task"
 
+{- | A breakdown's tasks: none listed for the tasks added, else the legacy
+list ('BreakdownTasks').
+-}
+breakdownTasksOf :: Object -> Parser BreakdownTasks
+breakdownTasksOf obj = maybe TasksAdded TasksListed <$> (obj .:? "tasks" >>= traverse breakdownOf)
+
 -- | A task as the log holds it.
 taskOf :: Value -> Parser Task
 taskOf = withObject "task" taskFieldsOf
 
 {- | By name, as a field a later breakdown adds is one more line; an optional
-one is omitted when absent. The ids @add@ and @head@ are refused:
-@state record task add|head@ take that word's place.
+one is omitted when absent. The id @head@ is refused: @state record task
+head@ takes that word's place.
 -}
 taskFieldsOf :: Object -> Parser Task
 taskFieldsOf obj = do
@@ -689,7 +714,7 @@ taskFieldsOf obj = do
             }
   where
     taskIdOf raw
-        | raw `elem` ["add", "head"] =
+        | raw == "head" =
             fail
                 ( "task id "
                     <> show raw

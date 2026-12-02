@@ -243,22 +243,23 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                                )
 
         it
-            "refuses a breakdown whose --tasks file is missing, and logs only the refusal"
+            "refuses a breakdown with no task added, and logs only the refusal"
             $ \world -> do
                 _ <- startedIn world ["--flow", "10x"]
                 _ <-
                     succeeded
                         =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
                 before' <- loggedEvents world
-                ran <- state world ["record", "breakdown.done", "--tasks", "/work/gone.json"]
-                (ran.code, take 1 ran.err)
+                ran <- state world ["record", "breakdown.done"]
+                (ran.code, ran.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: file_unreadable /work/gone.json - it does not exist, or may not be read"
+                                   [ "state record: breakdown.done - no task was added at this breakdown step: the plan would have none"
+                                   , "fix: state task add <id> <title> --base <base> --branch <branch> --fuel <fuel>, once per task, then state record breakdown.done"
                                    ]
                                )
                 loggedEvents world `shouldReturn` (before' <> ["refused"])
-                refusedCodes world `shouldReturn` [RefusalCode "file_unreadable"]
+                refusedCodes world `shouldReturn` [RefusalCode "no_task_added"]
 
     describe "note" $
         it "logs the note and prints its row and the next command" $ \world -> do

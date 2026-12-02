@@ -34,11 +34,11 @@ import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
 import State.Run.Event qualified as Event
 import State.Run.EventGen (epicNamed)
 import State.Run.RunGen (
-    breakdownJson,
+    breakdownArgs,
     plainTask,
     refinedTranscript,
     roundTask,
-    taskFileJson,
+    taskAddArgs,
  )
 import System.Directory (
     createDirectory,
@@ -1677,13 +1677,8 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     -- The only task: parked, it would settle the fan-out.
-                    let tasks = repo.root </> "tasks.json"
-                    Text.writeFile tasks (breakdownJson [plainTask "t1" []])
                     for_
-                        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-                        , ["record", "breakdown.done", "--tasks", tasks]
-                        , ["record", "spawning", "t1"]
-                        ]
+                        (brokenDownTo [plainTask "t1" []] <> [["record", "spawning", "t1"]])
                         (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     c1 <- childRun bin w1 parent "n1" "t1"
@@ -1768,14 +1763,70 @@ spec = describe "the state binary" $ do
                 take 1 resume
                     `shouldBe` ["RESUME " <> c1 <> " with the answer to " <> qid <> ": confirmed"]
 
-            it "refuses a malformed task file with the breakdown's error" $ \repo -> do
+            it "refuses a task added with no base, naming the option" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                malformed <- taskAdded bin repo "{\"id\": \"fix\"}"
-                (malformed.code, malformed.err) `shouldSatisfy` \(code, err) -> code == 2 && mentions "key \"title\" not found" err
+                baseless <-
+                    state
+                        bin
+                        repo
+                        ["task", "add", "fix", "Fix", "--branch", "fix", "--fuel", "balanced"]
+                (baseless.code, baseless.err) `shouldSatisfy` \(code, err) -> code == 2 && mentions "--base" err
+
+            it
+                "breaks down by a task add each, then changes and drops a task, and show prints the plan"
+                $ \repo -> do
+                    run <- tenXAtFanOut bin repo
+                    for_
+                        [
+                            [ "task"
+                            , "change"
+                            , "t2"
+                            , "--title"
+                            , "Task two"
+                            , "--after"
+                            , "none"
+                            , "--qa"
+                            , "yes"
+                            ]
+                        , taskAdd (plainTask "t3" ["t2"])
+                        , ["task", "drop", "t1"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    shown <- succeeded =<< state bin repo ["show"]
+                    resumed <- succeeded =<< state bin repo ["resume"]
+                    brief <- succeeded =<< state bin repo ["brief", "engineer", "--task", "t2"]
+                    events <-
+                        eventsOf
+                            ["task_added", "task_changed", "task_dropped", "breakdown.done"]
+                            repo
+                            run
+                    ( filter ("task t" `Text.isInfixOf`) shown
+                        , [ Text.words line
+                          | line <- resumed
+                          , any (`Text.isPrefixOf` Text.strip line) ["t1 ", "t2 ", "t3 "]
+                          ]
+                        , take 2 brief
+                        , map fst events
+                        )
+                        `shouldBe` ( ["task t2: not started, tries 0", "task t3: not started, tries 0"]
+                                   ,
+                                       [ ["t2", "planned", "no", "on_default", "-", "-", "-"]
+                                       , ["t3", "planned", "no", "on_default", "-", "-", "-", "after", "t2"]
+                                       ]
+                                   , ["Task: t2", "Title: Task two"]
+                                   ,
+                                       [ "task_added"
+                                       , "task_added"
+                                       , "breakdown.done"
+                                       , "task_changed"
+                                       , "task_added"
+                                       , "task_dropped"
+                                       ]
+                                   )
 
             it "adds a task mid-run and spawns it" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                _ <- succeeded =<< taskAdded bin repo (taskFileJson (plainTask "fix" []))
+                _ <- succeeded =<< state bin repo (taskAdd (plainTask "fix" []))
                 _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
                 spawn <- succeeded =<< state bin repo ["next"]
                 take 1 spawn `shouldBe` ["SPAWN engineer --task fix background: yes"]
@@ -1900,14 +1951,8 @@ spec = describe "the state binary" $ do
 
             it "retries a stopped child's task under a fresh notes dir, once" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-                let tasks = repo.root </> "tasks.json"
-                Text.writeFile
-                    tasks
-                    (breakdownJson [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                 for_
-                    [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-                    , ["record", "breakdown.done", "--tasks", tasks]
-                    ]
+                    (brokenDownTo [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                     (succeeded <=< state bin repo)
                 first <- succeeded =<< state bin repo ["brief", "engineer", "--task", "t1"]
                 w1 <- worktree repo "w1"
@@ -2019,7 +2064,7 @@ spec = describe "the state binary" $ do
                 "prints a line per task it can act on: the resume first, then a free task's spawn"
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
-                    _ <- succeeded =<< taskAdded bin repo (taskFileJson (plainTask "fix" []))
+                    _ <- succeeded =<< state bin repo (taskAdd (plainTask "fix" []))
                     w1 <- worktree repo "w1"
                     c1 <- childRun bin w1 parent "n1" "t1"
                     qid <- askedQid bin w1 "Confirm" ["the", "plan", "holds?"]
@@ -2046,8 +2091,6 @@ spec = describe "the state binary" $ do
 
             it "runs from init to done, its child through the engineer flow" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-                let tasks = repo.root </> "tasks.json"
-                Text.writeFile tasks (breakdownJson [(plainTask "t1" []) {fuel = Low}])
                 plan <- writtenPlan repo
                 for_
                     [ ["gather.enough"]
@@ -2059,9 +2102,11 @@ spec = describe "the state binary" $ do
                     , ["align_plan.done"]
                     , ["present.done"]
                     , ["confirm.confirmed"]
-                    , ["breakdown.done", "--tasks", tasks]
                     ]
                     (succeeded <=< state bin repo . ("record" :))
+                for_
+                    [taskAdd ((plainTask "t1" []) {fuel = Low}), ["record", "breakdown.done"]]
+                    (succeeded <=< state bin repo)
                 spawn <- succeeded =<< state bin repo ["next"]
                 take 1 spawn `shouldBe` ["SPAWN engineer --task t1 background: yes"]
                 w1 <- worktree repo "w1"
@@ -2082,7 +2127,7 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     writeFile repo.prJson (pullRequest True "OPEN")
-                    let tasks = repo.root </> "tasks.json"
+                    let
                         -- Balanced's ten researchers, each picked, spawned and handed back.
                         tenResearched =
                             concat
@@ -2104,10 +2149,12 @@ spec = describe "the state binary" $ do
                             , ["align_plan.done"]
                             , ["present.done"]
                             , ["confirm.confirmed"]
-                            , ["breakdown.done", "--tasks", tasks]
                             ]
-                    Text.writeFile tasks (breakdownJson [roundTask "t1" prUrl])
+                        -- A round's task, under a fresh id each round.
+                        brokenDownAs task =
+                            [taskAdd (roundTask task prUrl), ["record", "breakdown.done"]]
                     for_ (tenResearched <> agreed) (succeeded <=< state bin repo . ("record" :))
+                    for_ (brokenDownAs "t1") (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     _ <- childRun bin w1 parent "n1" "t1"
                     for_
@@ -2126,22 +2173,17 @@ spec = describe "the state binary" $ do
                     spent <- state bin repo ["record", "gather.research"]
                     spent.code `shouldBe` 2
                     for_ agreed (succeeded <=< state bin repo . ("record" :))
+                    for_ (brokenDownAs "t1r2") (succeeded <=< state bin repo)
                     respawn <- succeeded =<< state bin repo ["next"]
-                    take 1 respawn `shouldBe` ["SPAWN engineer --task t1 background: yes"]
+                    take 1 respawn `shouldBe` ["SPAWN engineer --task t1r2 background: yes"]
 
             it
                 "runs another round on a task in review: spawns it under a fresh notes dir, refused while its child runs, kept on READY"
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     writeFile repo.prJson (pullRequest True "OPEN")
-                    let tasks = repo.root </> "tasks.json"
-                    Text.writeFile
-                        tasks
-                        (breakdownJson [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                     for_
-                        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-                        , ["record", "breakdown.done", "--tasks", tasks]
-                        ]
+                        (brokenDownTo [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                         (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     _ <- childRun bin w1 parent "n1" "t1"
@@ -2204,7 +2246,7 @@ spec = describe "the state binary" $ do
                     let epicPr = "https://github.com/o/r/pull/40"
                     for_
                         [ ["record", "task", "head", "t1", Text.unpack head']
-                        , ["record", "task", "t2", "base", "on_task:t1", "--reason", "restacked"]
+                        , ["task", "change", "t2", "--base", "on_task:t1"]
                         , ["record", "task", "t1", "delivered", prUrlString]
                         , ["epic", "ready", "limits", "--pr", epicPr]
                         ]
@@ -2217,7 +2259,7 @@ spec = describe "the state binary" $ do
                                    , "  - merge epic limits (ready_for_review, " <> Text.pack epicPr <> ")"
                                    , "epics:"
                                    , "  limits o/r epic/limits ready_for_review " <> Text.pack epicPr
-                                   , "tasks (breakdown " <> parent <> ":6, in breakdown order):"
+                                   , "tasks (breakdown " <> parent <> ":5, in breakdown order):"
                                    , "  id  status     at_work  base            pr                             head     child run"
                                    , "  t1  delivered  no       on_epic:limits  "
                                         <> prUrl
@@ -2248,14 +2290,17 @@ spec = describe "the state binary" $ do
                 for_
                     [["record", "spawning", "t1"], ["override", "breakdown", "re-plan"]]
                     (succeeded <=< state bin repo)
-                fix <-
-                    fixOf
-                        bin
-                        repo
-                        ["record", "breakdown.done", "--tasks", repo.root </> "tasks.json"]
+                fix <- fixOf bin repo (taskAdd (plainTask "t3" []))
                 fix
-                    `shouldBe` "state override engineers <why>, then edit the breakdown in place: state record task add <task.json> | state record task <id> parked <why> | state record task <id> base <base> --reason <r> [--deps <task>,...|none]"
+                    `shouldBe` "state override engineers <why>, then edit the breakdown in place: state task add <id> <title> --base <base> --branch <branch> --fuel <fuel> | state task change <id> --base <base> --after <id>,...|none | state task drop <id> | state record task <id> parked <why>"
                 followed bin fix repo ["override", "engineers", "back", "to", "the", "fan-out"]
+                followed bin fix repo (taskAdd (plainTask "t3" []))
+                followed
+                    bin
+                    fix
+                    repo
+                    ["task", "change", "t3", "--base", "on_task:t1", "--after", "t1"]
+                followed bin fix repo ["task", "drop", "t3"]
                 followed bin fix repo ["record", "task", "t2", "parked", "dropped"]
 
             it
@@ -2347,11 +2392,7 @@ spec = describe "the state binary" $ do
                     _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
                     w1 <- worktree repo "w1"
                     c1 <- childRun bin w1 parent "n1" "t1"
-                    fix <-
-                        fixOf
-                            bin
-                            repo
-                            ["record", "breakdown.done", "--tasks", repo.root </> "tasks.json"]
+                    fix <- fixOf bin repo ["record", "breakdown.done"]
                     fix `shouldBe` "state show"
                     followed bin fix repo ["show"]
                     unknown <- fixOf bin repo ["record", "engineers.done"]
@@ -2377,34 +2418,29 @@ spec = describe "the state binary" $ do
 
             it "task_cycle: the tasks shown, then a base change on none of the cycle" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                fix <-
-                    fixOf
-                        bin
-                        repo
-                        ["record", "task", "t1", "base", "on_task:t2", "--reason", "restack"]
+                fix <- fixOf bin repo ["task", "change", "t1", "--base", "on_task:t2"]
                 fix
-                    `shouldBe` "state show, then state record task <id> base <base> --reason <r> [--deps <task>,...|none] that builds on no task of the cycle"
+                    `shouldBe` "state show, then state task change <id> --base <base> --after <id>,...|none that builds on no task of the cycle"
                 followed bin fix repo ["show"]
                 followed
                     bin
                     fix
                     repo
-                    [ "record"
-                    , "task"
-                    , "t2"
-                    , "base"
-                    , "on_default"
-                    , "--reason"
-                    , "r"
-                    , "--deps"
-                    , "none"
-                    ]
+                    ["task", "change", "t2", "--base", "on_default", "--after", "none"]
 
             it "unknown_task: a base on a task the breakdown lacks" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                fix <-
-                    fixOf bin repo ["record", "task", "t9", "base", "on_default", "--reason", "r"]
+                fix <- fixOf bin repo ["task", "change", "t9", "--base", "on_default"]
                 followed bin fix repo ["show"]
+
+            it
+                "task_id_taken: a task added under a dropped task's id, then under a fresh one"
+                $ \repo -> do
+                    _ <- tenXAtFanOut bin repo
+                    _ <- succeeded =<< state bin repo ["task", "drop", "t2"]
+                    fix <- fixOf bin repo (taskAdd (plainTask "t2" []))
+                    followed bin fix repo ["show"]
+                    followed bin fix repo (taskAdd (plainTask "t3" []))
 
         {- The reviewer's probes p2, p3 and p10: a 10x re-plans with its
         children at work, and starts a next round. -}
@@ -2414,8 +2450,6 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
                     let pr n = "https://github.com/o/r/pull/" <> show (n :: Int)
-                        next = repo.root </> "next.json"
-                    Text.writeFile next (breakdownJson [plainTask "t3" []])
                     for_
                         [["record", "task", "t1", "merged", pr 1], ["record", "spawning", "t2"]]
                         (succeeded <=< state bin repo)
@@ -2429,7 +2463,8 @@ spec = describe "the state binary" $ do
                         [ ["record", "task", "t2", "merged", pr 2]
                         , ["record", "held", "t2", pr 3]
                         , ["override", "breakdown", "a", "next", "round"]
-                        , ["record", "breakdown.done", "--tasks", next]
+                        , taskAdd (plainTask "t3" [])
+                        , ["record", "breakdown.done"]
                         ]
                         (succeeded <=< state bin repo)
                     spawns <- succeeded =<< state bin repo ["next"]
@@ -2448,7 +2483,7 @@ spec = describe "the state binary" $ do
                         `shouldBe` ( ["SPAWN engineer --task t3 background: yes"]
                                    ,
                                        [ "task t3: not started, tries 0"
-                                       , "breakdown 5, replaced:"
+                                       , "breakdown 4, replaced:"
                                        , "  task t1: not started, PR merged " <> Text.pack (pr 1) <> ", tries 0"
                                        , "  task t2: child "
                                             <> c2
@@ -2525,7 +2560,8 @@ spec = describe "the state binary" $ do
                     _ <- succeeded =<< stateIn bin repo failed ["handback", "engineer"]
                     for_
                         [ ["override", "breakdown", "re-plan"]
-                        , ["record", "breakdown.done", "--tasks", repo.root </> "tasks.json"]
+                        , taskAdd (plainTask "t3" [])
+                        , ["record", "breakdown.done"]
                         ]
                         (succeeded <=< state bin repo)
                     workers <- eventsOf ["worker_handed_back"] repo parent
@@ -2536,26 +2572,16 @@ spec = describe "the state binary" $ do
                 "restacks a task onto a later one once its deps change, a cycle refused with no write"
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
-                    let onT2 = ["record", "task", "t1", "base", "on_task:t2", "--reason", "restack"]
+                    let onT2 = ["task", "change", "t1", "--base", "on_task:t2"]
                     -- t2 depends on t1: t1 on t2's branch would build on itself.
                     _ <- fixOf bin repo onT2
-                    refusedOnce <- eventsOf ["task_base_changed"] repo parent
+                    refusedOnce <- eventsOf ["task_changed"] repo parent
                     for_
-                        [
-                            [ "record"
-                            , "task"
-                            , "t2"
-                            , "base"
-                            , "on_default"
-                            , "--reason"
-                            , "t1 waits"
-                            , "--deps"
-                            , "none"
-                            ]
-                        , onT2 <> ["--deps", "t2,t2"]
+                        [ ["task", "change", "t2", "--base", "on_default", "--after", "none"]
+                        , onT2 <> ["--after", "t2,t2"]
                         ]
                         (succeeded <=< state bin repo)
-                    changed <- eventsOf ["task_base_changed"] repo parent
+                    changed <- eventsOf ["task_changed"] repo parent
                     spawns <- succeeded =<< state bin repo ["next"]
                     resumed <- succeeded =<< state bin repo ["resume"]
                     ( length refusedOnce
@@ -3841,12 +3867,8 @@ lawRuns =
 tenXAtFanOut :: FilePath -> Repo -> IO Text
 tenXAtFanOut bin repo = do
     run <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-    let tasks = repo.root </> "tasks.json"
-    Text.writeFile tasks (breakdownJson [plainTask "t1" [], plainTask "t2" ["t1"]])
     for_
-        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-        , ["record", "breakdown.done", "--tasks", tasks]
-        ]
+        (brokenDownTo [plainTask "t1" [], plainTask "t2" ["t1"]])
         (succeeded <=< state bin repo)
     pure run
 
@@ -3919,14 +3941,12 @@ treeOfRuns bin repo = do
 -- | A 10x run's breakdown of these tasks, agreed and recorded; the @next@ after it.
 brokenDown :: FilePath -> Repo -> [Task] -> IO [Text]
 brokenDown bin repo tasks = do
-    let file = repo.notes </> "tasks.json"
-    Text.writeFile file (breakdownJson tasks)
-    for_
-        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-        , ["record", "breakdown.done", "--tasks", file]
-        ]
-        (succeeded <=< state bin repo)
+    for_ (brokenDownTo tasks) (succeeded <=< state bin repo)
     succeeded =<< state bin repo ["next"]
+
+-- | The calls that record an agreed breakdown of these tasks ('breakdownArgs').
+brokenDownTo :: [Task] -> [[String]]
+brokenDownTo = map (map Text.unpack) . breakdownArgs
 
 -- | The child run the parent's brief for this role and task starts in the child's notes, by the brief's init line; its id.
 briefedRun :: FilePath -> Repo -> String -> String -> Repo -> IO Text
@@ -3971,12 +3991,9 @@ writtenPlan repo = plan <$ writeFile plan "the plan"
   where
     plan = repo.notes </> "plan.md"
 
--- | @state record task add@ on a task file holding these contents.
-taskAdded :: FilePath -> Repo -> Text -> IO Ran
-taskAdded bin repo contents = do
-    let file = repo.root </> "task.json"
-    Text.writeFile file contents
-    state bin repo ["record", "task", "add", file]
+-- | @state task add@ of this task, every option given ('taskAddArgs').
+taskAdd :: Task -> [String]
+taskAdd = map Text.unpack . taskAddArgs
 
 -- | A worktree of its own on a new branch, as a child runs in; the repo as seen from it.
 worktree :: Repo -> String -> IO Repo

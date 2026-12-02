@@ -371,6 +371,8 @@ eventData = \case
     Held ref url -> taskRefData ref <> urlData url
     ActedOn ref url -> taskRefData ref <> urlData url
     TaskAdded n task -> "breakdown" .= n <> pair "task" (taskEncoding task)
+    TaskChanged n task -> "breakdown" .= n <> pair "task" (taskEncoding task)
+    TaskDropped ref -> taskRefData ref
     Restarted -> mempty
     WorkerHandedBack (AgentRole role) line -> "role" .= role <> "line" .= oneLineText line
     AgentEnded agent -> "agent" .= agent.agentIdText
@@ -474,6 +476,8 @@ eventOf kind obj = case kind of
     "held" -> Held <$> taskRefOf obj <*> urlOf obj
     "acted" -> ActedOn <$> taskRefOf obj <*> urlOf obj
     "task_added" -> TaskAdded <$> breakdownSeqOf obj <*> (obj .: "task" >>= Artifact.taskOf)
+    "task_changed" -> TaskChanged <$> breakdownSeqOf obj <*> (obj .: "task" >>= Artifact.taskOf)
+    "task_dropped" -> TaskDropped <$> taskRefOf obj
     "restarted" -> pure Restarted
     "worker_handed_back" -> WorkerHandedBack . AgentRole <$> obj .: "role" <*> oneLineAt "line" obj
     "agent_ended" -> AgentEnded . AgentId <$> obj .: "agent"

@@ -62,6 +62,7 @@ module State.Run.Work (
     -- * Views
     nodesOf,
     lookupNode,
+    namedBy,
     known,
     childrenOf,
     lookupChild,
@@ -571,6 +572,18 @@ nodesOf kind work =
 -- | The plan's live node of this id.
 lookupNode :: (Ord i) => Kind i a s -> Work i a s n -> i -> Maybe a
 lookupNode kind work node = find ((== node) . kind.key) (nodesOf kind work)
+
+{- | The seq of the plan that names this id, dropped nodes too: the current
+plan first, then the ones it replaced, oldest first. None when no plan of
+the work ever named it.
+-}
+namedBy :: (Eq i) => Kind i a s -> Work i a s n -> i -> Maybe Natural
+namedBy kind work node =
+    listToMaybe
+        [ listed.seq
+        | listed <- toList work.breakdown <> [old | Replaced old _ _ _ _ <- work.replaced]
+        , any ((== node) . kind.key) listed.nodes
+        ]
 
 -- | The live node of this id, or why there is none.
 known :: (Ord i) => Kind i a s -> i -> Work i a s n -> Either (Refusal i) a

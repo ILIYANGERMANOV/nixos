@@ -35,12 +35,12 @@ import State.Run.Fold (
     replay,
  )
 import State.Run.RunGen (
-    breakdownJson,
     childOf,
     loadSteps,
     plainTask,
     refTo,
     scopedIn,
+    taskAddArgs,
  )
 import State.Run.Work (Work (..))
 import State.Run.Work.Task (Notes (..), lookupTask)
@@ -92,9 +92,8 @@ spec = describe "a 10x run inline under a Scope" $ do
     t1 = TaskId "t1"
     toFanOut =
         [ logged (Overridden (StateName "10x/breakdown") "the plan is agreed")
-        , bareFile
-            ["breakdown.done", "--tasks", "tasks.json"]
-            (breakdownJson [plainTask "t1" []])
+        , recorded (taskAddArgs (plainTask "t1" []))
+        , bare ["breakdown.done"]
         ]
     lost = toFanOut <> [logged (Spawned (childOf "c1" "t1")), logged Restarted]
     handedBack =
@@ -137,18 +136,15 @@ walk steps = go []
 logged :: Event -> Step
 logged event _ _ = event
 
--- | @state record <words>@, a bare name recorded where the run is, as the shell records it.
+-- | @state record <words>@, a bare name recorded where the run is.
 bare :: [Text] -> Step
-bare words' = recorded words' Nothing
+bare words' = recorded ("record" : words')
 
--- | 'bare' for an event read from a file that holds this text.
-bareFile :: [Text] -> Text -> Step
-bareFile words' = recorded words' . Just
-
-{- | The seq passed is the one a @task add@ takes as its breakdown when the
-run has none: no recording here adds a task.
+{- | A @state@ command's event, recorded where the run is, as the shell
+records it. The seq passed, 0, is the breakdown a @task add@ starting a
+plan names in its event: the fold keys the plan on the log's own seq.
 -}
-recorded :: [Text] -> Maybe Text -> Step
-recorded words' file steps state = case parseCommand steps ("record" : words') of
-    Right (_, Right (OnRun (Record recording))) | Right event <- recordedEvent inline state Nothing file 0 recording -> event
-    _ -> error ("not a recording of this test: " <> show words')
+recorded :: [Text] -> Step
+recorded argv steps state = case parseCommand steps argv of
+    Right (_, Right (OnRun (Record recording))) | Right event <- recordedEvent inline state Nothing 0 recording -> event
+    _ -> error ("not a recording of this test: " <> show argv)

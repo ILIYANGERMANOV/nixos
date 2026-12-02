@@ -1,0 +1,14 @@
+Usage: state task COMMAND
+
+  Add a task to the breakdown, change one, or drop one
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  add                      Add a task: at the breakdown step it drafts the plan,
+                           past it the task joins the plan
+  change                   Change a task at any step: each option given replaces
+                           its field
+  drop                     Drop a task no agent works on and no live task builds
+                           on

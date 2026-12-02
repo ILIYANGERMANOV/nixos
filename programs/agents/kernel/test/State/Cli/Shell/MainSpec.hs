@@ -3,6 +3,7 @@ the log it writes. The e2e specs prove the same over a real repo and binary.
 -}
 module State.Cli.Shell.MainSpec (spec) where
 
+import Control.Monad ((<=<))
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', readIORef)
@@ -42,11 +43,12 @@ import State.Run.Event (
 import State.Run.EventGen (absolutePath, epicNamed)
 import State.Run.Id (numberedText)
 import State.Run.RunGen (
-    breakdownJson,
+    breakdownArgs,
     loadSteps,
     plainTask,
     refinedTranscript,
     roundTask,
+    taskAddArgs,
  )
 import State.Step.Artifact (shellPath)
 import System.FilePath ((</>))
@@ -1769,7 +1771,8 @@ spec = describe "state over the doubles" $ do
 
                     envelopes <- logged world
 
-                    let breakdownAt = [e.seq | e <- envelopes, eventType e.event == "breakdown.done"]
+                    -- A breakdown is named by its first task's add.
+                    let breakdownAt = [e.seq | e <- envelopes, eventType e.event == "task_added"]
                         refs =
                             [("spawning" :: Text, ref) | Spawning ref <- map (.event) envelopes]
                                 <> [("spawned", ref) | Spawned (Child _ (Tasked ref) _) <- map (.event) envelopes]
@@ -1809,7 +1812,10 @@ spec = describe "state over the doubles" $ do
                                         "state epic open limits --repo <owner/name> --branch <branch>"
                                    ,
                                        ( 0
-                                       , [row <> "open", "next: state record breakdown.done --tasks <file.json>"]
+                                       ,
+                                           [ row <> "open"
+                                           , "next: state task add <id> <title> --base on_epic:limits --branch <branch> --fuel <fuel>, once per task built on it"
+                                           ]
                                        , []
                                        )
                                    , refusedWith "epic_exists" "the run opened epic limits already" "state resume"
@@ -1845,28 +1851,21 @@ spec = describe "state over the doubles" $ do
                 "refuses a breakdown on an epic the run never opened, then takes it once opened"
                 $ \world -> do
                     _ <- startedIn world ["--flow", "10x"]
-                    putFile
-                        world
-                        (notes </> "tasks.json")
-                        (breakdownJson [(plainTask "t1" []) {base = OnEpic (epicNamed "limits")}])
+                    let added = taskAddArgs ((plainTask "t1" []) {base = OnEpic (epicNamed "limits")})
                     _ <-
                         succeeded
                             =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
-                    let breakdown =
-                            state
-                                world
-                                ["record", "breakdown.done", "--tasks", Text.pack (notes </> "tasks.json")]
 
-                    refused <- breakdown
+                    refused <- state world added
                     _ <-
                         succeeded
                             =<< state
                                 world
                                 ["epic", "open", "limits", "--repo", "o/r", "--branch", "epic/limits"]
-                    taken <- breakdown
+                    taken <- traverse (state world) [added, ["record", "breakdown.done"]]
 
-                    (refused.code, take 1 refused.err, taken.code)
-                        `shouldBe` (2, ["state record: unknown_epic - the run never opened epic limits"], 0)
+                    (refused.code, take 1 refused.err, map (.code) taken)
+                        `shouldBe` (2, ["state task: unknown_epic - the run never opened epic limits"], [0, 0])
 
             it "records a task's head as its row, and refuses a short sha" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -1889,7 +1888,7 @@ spec = describe "state over the doubles" $ do
                 "changes a task's base for its brief, and refuses a base closing a cycle or on no epic"
                 $ \world -> do
                     _ <- tenXAtFanOut world
-                    let rebase task base = state world ["record", "task", task, "base", base, "--reason", "restack"]
+                    let rebase task base = state world ["task", "change", task, "--base", base]
 
                     changed <- succeeded =<< rebase "t2" "on_task:t1"
                     brief <- succeeded =<< state world ["brief", "engineer", "--task", "t2"]
@@ -1897,27 +1896,20 @@ spec = describe "state over the doubles" $ do
                         traverse
                             (fmap (\ran -> (ran.code, take 1 ran.err)) . uncurry rebase)
                             [("t1", "on_task:t2"), ("t1", "on_epic:nope"), ("t9", "on_default")]
-                    unreasoned <- state world ["record", "task", "t1", "base", "on_default"]
 
-                    take 1 changed `shouldSatisfy` all ("task_base_changed" `Text.isInfixOf`)
+                    take 1 changed `shouldSatisfy` all ("task_changed" `Text.isInfixOf`)
                     drop 1 changed `shouldBe` ["next: state next"]
                     brief `shouldContain` ["Base: on_task:t1"]
                     refusals
                         `shouldBe` [
                                        ( 2
                                        ,
-                                           [ "state record: task_cycle - tasks t1 t2 would build on each other in a cycle, by their bases and dependencies"
+                                           [ "state task: task_cycle - tasks t1 t2 would build on each other in a cycle, by their bases and dependencies"
                                            ]
                                        )
-                                   , (2, ["state record: unknown_epic - the run never opened epic nope"])
-                                   , (2, ["state record: unknown_task - task t9 is not in the breakdown"])
+                                   , (2, ["state task: unknown_epic - the run never opened epic nope"])
+                                   , (2, ["state task: unknown_task - task t9 is not in the breakdown"])
                                    ]
-                    (unreasoned.code, take 1 unreasoned.err)
-                        `shouldBe` ( 2
-                                   ,
-                                       [ "state record: record task - a base change says why, as --reason <r>: one line"
-                                       ]
-                                   )
 
             it "records a task delivered, its PR left open, as its status" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -2003,12 +1995,12 @@ spec = describe "state over the doubles" $ do
                                    ]
 
             it "briefs a round task with the PR it stays on" $ \world -> do
-                _ <- tenXAtFanOutOf world [roundTask "t1" "https://pr/1"]
+                _ <- tenXAtFanOutOf world [roundTask "t1" prUrl]
 
                 brief <- succeeded =<< state world ["brief", "engineer", "--task", "t1"]
 
                 filter ("Round on PR: " `Text.isPrefixOf`) brief
-                    `shouldBe` ["Round on PR: https://pr/1"]
+                    `shouldBe` ["Round on PR: " <> prUrl]
 
             it "refuses to brief an engineer for a task the breakdown lacks" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -2140,15 +2132,7 @@ threeLevels world = do
     atWorktree world midWorktree
     mid <-
         startedIn world ["--notes", Text.pack midNotes, "--parent", top, "--task", "t1"]
-    putFile world (midNotes </> "tasks.json") (breakdownJson [plainTask "t1" []])
-    _ <-
-        succeeded
-            =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
-    _ <-
-        succeeded
-            =<< state
-                world
-                ["record", "breakdown.done", "--tasks", Text.pack (midNotes </> "tasks.json")]
+    mapM_ (succeeded <=< state world) (breakdownArgs [plainTask "t1" []])
     atWorktree world grandWorktree
     grand <-
         startedIn

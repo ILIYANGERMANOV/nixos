@@ -188,15 +188,15 @@ EOF
 If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == breakdown
-RUN state record breakdown.done --tasks <file.json>
+RUN state record breakdown.done
   at breakdown: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record breakdown.done --tasks <file.json> - on to spawn_engineers
+    state record breakdown.done - on to spawn_engineers
   fuel: balanced
   Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Break the confirmed plan into tasks.
+Break the confirmed plan into tasks: add each with `state task add`.
 
 == engineers
 SPAWN engineer --task t1 background: no

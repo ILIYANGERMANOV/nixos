@@ -82,7 +82,14 @@ import State.Category.Flow (
     qualifyText,
     unqualify,
  )
-import State.Category.Fuel (Fuel, choices, parseByName)
+import State.Category.Fuel (
+    Fuel,
+    atFuel,
+    choices,
+    fuelName,
+    parseByName,
+    parseFuel,
+ )
 import State.Category.Graph (
     Cap (..),
     Edge,
@@ -116,8 +123,8 @@ import State.Protocol.Record (
     Option (..),
     Recordable (..),
     Recording (..),
-    baseChangeUsage,
     capRecords,
+    depsOf,
     extend,
     extendOption,
     recordCommand,
@@ -156,16 +163,18 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Child (..),
+    Event (TaskDropped),
     FlowName (..),
     Handover (..),
     Note (..),
     RefusalCode (..),
+    Repo,
     RunId,
     RunLabel,
     SpanId (..),
     StateName (..),
     Stop (..),
-    Task,
+    Task (..),
     TaskId (..),
     TaskNo,
     TaskState (Kept),
@@ -193,18 +202,28 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
+    Base,
     Branch (..),
     EpicName,
+    NonBlank,
+    PlanCall (..),
     Shape (..),
     ShellPath,
+    baseTextForms,
     epicNameText,
+    parseBase,
     parseEpicName,
+    parseNamesOrNone,
+    parseNonBlank,
     parsePrUrl,
     parseRepo,
+    planName,
     prUrlRule,
     shellPath,
     shellPathRule,
+    topicText,
  )
+import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
 import State.Table (Steps, agentRoles)
 import System.FilePath (dropTrailingPathSeparator, normalise)
@@ -681,6 +700,10 @@ commandInfo steps scope =
                 "epic"
                 "Open an epic, mark it ready for review, or merged"
                 (Optparse.hsubparser (epicOpen <> epicReady <> epicMerged))
+            , sub
+                "task"
+                "Add a task to the breakdown, change one, or drop one"
+                (Optparse.hsubparser (taskAdd <> taskChange <> taskDrop))
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
                     HandOver
@@ -846,12 +869,61 @@ commandInfo steps scope =
             ("epic " <> raw)
             "an epic's name is ASCII letters, digits and ._-"
             (parseEpicName raw)
-    repoOf raw =
-        parsedOr
-            ("--repo " <> raw)
-            "a repo is <owner>/<name>, as gh names it"
-            (parseRepo raw)
     epicPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
+    taskAdd =
+        sub
+            "add"
+            "Add a task: at the breakdown step it drafts the plan, past it the task joins the plan"
+            $ ( \raw title base branch fuel edits -> do
+                    taskId <- first (usage raw) (Artifact.newTaskId raw)
+                    task <-
+                        newTask taskId
+                            <$> titleOf title
+                            <*> baseOf base
+                            <*> pure (Branch branch)
+                            <*> fuelOf fuel
+                    edit <- edits
+                    Right (OnRun (Record (AddsTask (edit task))))
+              )
+                <$> textArgument "<id>"
+                <*> sentence "<title>"
+                <*> baseOption
+                <*> branchOption
+                <*> fuelOption
+                <*> taskOptions TakesDefault
+    taskChange =
+        sub "change" "Change a task at any step: each option given replaces its field" $
+            ( \raw title base branch fuel edits ->
+                OnRun . Record . ChangesTask (TaskId raw) . foldr (.) id
+                    <$> sequence
+                        [ setting titleOf (\t task -> task {title = t}) title
+                        , setting baseOf (\b task -> task {base = b}) base
+                        , setting (Right . Branch) (\b task -> task {branch = b}) branch
+                        , setting fuelOf (\f task -> task {Artifact.fuel = f}) fuel
+                        , edits
+                        ]
+            )
+                <$> textArgument "<id>"
+                <*> optional (textOption "title" "<title>" "the task's title, one line")
+                <*> optional baseOption
+                <*> optional branchOption
+                <*> optional fuelOption
+                <*> taskOptions KeepsField
+    taskDrop =
+        sub "drop" "Drop a task no agent works on and no live task builds on" $
+            (\raw -> Right (OnRun (Record (OnTask (TaskId raw) TaskDropped))))
+                <$> textArgument "<id>"
+    baseOption =
+        textOption
+            "base"
+            "on_default|on_epic:<name>|on_task:<id>"
+            "what the task's branch starts from"
+    branchOption = textOption "branch" "<branch>" "the task's branch"
+    fuelOption = textOption "fuel" (choices fuelName) "the Fuel its child run takes"
+    titleOf raw =
+        parsedOr ("title " <> raw) "a title is one line, not blank" (parseNonBlank raw)
+    baseOf raw = parsedOr ("--base " <> raw) ("a base is " <> baseTextForms) (parseBase raw)
+    fuelOf = named "fuel" parseFuel
     -- A fresh agent reads the handover's words alone: none may be blank.
     said flag =
         parsedOr
@@ -985,6 +1057,136 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                     <> choices urlKindText
                 )
             )
+
+{- | A task @state task add@ adds, its options not given at their defaults:
+no dependency, no QA, light, no security work, its own PR, a plan its child
+confirms, in the run's repo and a worktree of its child's choosing, an
+engineer's flow.
+-}
+newTask :: TaskId -> NonBlank -> Base -> Branch -> Fuel -> Task
+newTask taskId title base branch fuel =
+    Task
+        { id = taskId
+        , title
+        , deps = []
+        , base
+        , branch
+        , fuel
+        , qa = False
+        , heavy = False
+        , security = Set.empty
+        , shape = OwnPr
+        , plan = ChildConfirms
+        , repo = Nothing
+        , worktree = Nothing
+        , flow = defaultFlow
+        }
+
+{- | The options @state task add@ and @state task change@ share: each given
+sets its field, the rest are left as they are. A repo or worktree once set
+is not unset: a task's next breakdown names it afresh.
+-}
+taskOptions :: Absent -> Optparse.Parser (Either Failure (Task -> Task))
+taskOptions absent =
+    fmap (foldr (.) id) . sequence
+        <$> sequenceA
+            [ setting afterOf (\deps task -> task {deps})
+                <$> optional
+                    ( textOption
+                        "after"
+                        "<id>,...|none"
+                        (defaulted "none" "the tasks it waits on to merge")
+                    )
+            , setting (yesNo "--qa") (\qa task -> task {qa})
+                <$> optional (textOption "qa" "yes|no" (defaulted "no" "its child runs QA"))
+            , setting (yesNo "--heavy") (\heavy task -> task {heavy})
+                <$> optional
+                    (textOption "heavy" "yes|no" (defaulted "no" "advisory: the work is heavy"))
+            , setting securityOf (\security task -> task {security})
+                <$> optional
+                    ( textOption
+                        "security"
+                        ("<" <> choices topicText <> ">,...|none")
+                        (defaulted "none" "the security-sensitive work its brief flags")
+                    )
+            , setting shapeOf (\shape task -> task {shape})
+                <$> optional
+                    ( textOption
+                        "shape"
+                        "own_pr|round_on:<url>"
+                        (defaulted "own_pr" "its own PR, or a round on an open one")
+                    )
+            , setting (named "plan" (parseByName planName)) (\plan task -> task {plan})
+                <$> optional
+                    ( textOption
+                        "plan"
+                        (choices planName)
+                        (defaulted "child_confirms" "who settles its plan: its child, or you already")
+                    )
+            , setting repoOf (\repo task -> task {repo = Just repo})
+                <$> optional (textOption "repo" "<owner/name>" "the GitHub repo its work lands in")
+            , setting worktreeOf (\worktree task -> task {Artifact.worktree = Just worktree})
+                <$> optional (textOption "worktree" "<path>" "the worktree its child run starts in")
+            , setting flowNamed (\flow task -> task {Artifact.flow})
+                <$> optional
+                    ( textOption
+                        "flow"
+                        (choices Codec.flowText)
+                        (defaulted "engineer" "the flow its child run follows")
+                    )
+            ]
+  where
+    defaulted value about = case absent of
+        TakesDefault -> about <> " (default " <> value <> ")"
+        KeepsField -> about
+    afterOf raw = first (usage ("--after " <> raw)) (toList <$> depsOf raw)
+    yesNo flag = \case
+        "yes" -> Right True
+        "no" -> Right False
+        raw -> Left (usage (flag <> " " <> raw) "it is yes or no")
+    securityOf raw =
+        parsedOr
+            ("--security " <> raw)
+            ("the topics are " <> choices topicText <> ", comma-separated, or none")
+            ( either
+                (const Nothing)
+                Just
+                (parseNamesOrNone (\t -> maybe (Left t) Right (parseByName topicText t)) raw)
+            )
+    shapeOf raw = case Text.breakOn ":" raw of
+        ("own_pr", "") -> Right OwnPr
+        ("round_on", url) | Just pr <- parsePrUrl (Text.drop 1 url) -> Right (RoundOn pr)
+        _ ->
+            Left
+                ( usage
+                    ("--shape " <> raw)
+                    ("a shape is own_pr or round_on:<" <> prUrlRule <> ">")
+                )
+    worktreeOf raw =
+        parsedOr
+            ("--worktree " <> raw)
+            ("a worktree is " <> Text.pack shellPathRule)
+            (shellPath (Text.unpack raw))
+
+{- | What an option left out does: @add@ gives the field 'newTask''s
+default, @change@ keeps the field as it is, so its help names no default.
+-}
+data Absent = TakesDefault | KeepsField
+
+-- | An option's edit: given, its parse sets the field; absent, the task is as it was.
+setting ::
+    (Text -> Either Failure a) ->
+    (a -> Task -> Task) ->
+    Maybe Text ->
+    Either Failure (Task -> Task)
+setting parse set = maybe (Right id) (fmap set . parse)
+
+repoOf :: Text -> Either Failure Repo
+repoOf raw =
+    parsedOr
+        ("--repo " <> raw)
+        "a repo is <owner>/<name>, as gh names it"
+        (parseRepo raw)
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =
@@ -1484,8 +1686,11 @@ explain g fuel at = \case
                         Just scoped ->
                             "state override "
                                 <> fanState scoped
-                                <> " <why>, then edit the breakdown in place: state record task add <task.json> | state record task <id> parked <why> | state record task "
-                                <> baseChangeUsage
+                                <> " <why>, then edit the breakdown in place: "
+                                <> taskAddUsage
+                                <> " | "
+                                <> taskChangeUsage
+                                <> " | state task drop <id> | state record task <id> parked <why>"
                         -- Never met: a breakdown is recorded at its fan-out's breakdown state.
                         Nothing -> "state next"
                     )
@@ -1501,10 +1706,7 @@ explain g fuel at = \case
                         <> Text.unwords (map Codec.taskIdText (toList ring))
                         <> " would build on each other in a cycle, by their bases and dependencies"
                     )
-                    ( "state show, then state record task "
-                        <> baseChangeUsage
-                        <> " that builds on no task of the cycle"
-                    )
+                    ("state show, then " <> taskChangeUsage <> " that builds on no task of the cycle")
             Work.Dropped task ->
                 refused
                     ("task " <> Codec.taskIdText task)
@@ -1517,8 +1719,8 @@ explain g fuel at = \case
                         <> Text.unwords (map Codec.taskIdText (toList needing))
                         <> " build on it"
                     )
-                    ( "state show, then state record task "
-                        <> baseChangeUsage
+                    ( "state show, then "
+                        <> taskChangeUsage
                         <> " for each of them, so none builds on it"
                     )
         Task.Unmerged tasks ->
@@ -1542,6 +1744,21 @@ explain g fuel at = \case
                     <> " "
                     <> Codec.taskStateArgs (Kept url)
                 )
+        Task.NoTaskAdded ->
+            refused
+                "breakdown.done"
+                "no task was added at this breakdown step: the plan would have none"
+                (taskAddUsage <> ", once per task, then state record breakdown.done")
+        Task.Taken task listed ->
+            refused
+                ("task " <> Codec.taskIdText task)
+                ( "breakdown "
+                    <> tshow listed
+                    <> " of the run names a task "
+                    <> Codec.taskIdText task
+                    <> " already: an id is used once per run, a replaced or dropped task's too"
+                )
+                ("state show, then " <> taskAddUsage <> " under an id no breakdown names")
         Task.TaskMerged task url ->
             refused
                 "task_merged"
@@ -1722,6 +1939,8 @@ refusalCode =
                 Task.NotARound {} -> "not_a_round"
                 Task.NotItsRound {} -> "not_its_round"
                 Task.TaskMerged {} -> "task_merged"
+                Task.NoTaskAdded -> "no_task_added"
+                Task.Taken {} -> "task_id_taken"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
@@ -1746,6 +1965,14 @@ refusalCode =
             SqlNotReadOnly -> "sql_not_read_only"
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
+
+-- | @state task add@ as a fix names it: its required arguments.
+taskAddUsage :: Text
+taskAddUsage = "state task add <id> <title> --base <base> --branch <branch> --fuel <fuel>"
+
+-- | @state task change@ as a fix names it, to build on other tasks.
+taskChangeUsage :: Text
+taskChangeUsage = "state task change <id> --base <base> --after <id>,...|none"
 
 -- | Where the run is, by its state's name.
 atText :: Node -> Text
@@ -1846,7 +2073,8 @@ retryOf state task = case ( Task.lookupTask fan task
             Left
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
-                        <> " children tried it, its one retry is spent"
+                        <> " children tried it, "
+                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
                     ( "state ask --kind Stuck --from "
@@ -1862,6 +2090,11 @@ retryOf state task = case ( Task.lookupTask fan task
   where
     fan = Fold.taskFan state task
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
+    retriesSpent :: Natural -> Text
+    retriesSpent = \case
+        0 -> "it gets no retry"
+        1 -> "its one retry is spent"
+        n -> "its " <> tshow n <> " retries are spent"
 
 {- | A question its asker has not open already, and the run has no answer
 to: the same one again would wait twice on one answer, or again on one
