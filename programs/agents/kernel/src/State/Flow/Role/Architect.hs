@@ -55,7 +55,7 @@ architect =
             :> Await delegates
   where
     -- The review-leads a talk spawns, by Fuel.
-    reviewerLimit = UpTo <$> PerFuel 2 5 10
+    reviewerLimit = UpTo <$> PerFuel 2 10 30
     -- Run by @flows/steps.nix@'s runner of @review_code@, which "State.Table" checks.
     reviewers :: Group 'Ctx
     reviewers = Group "reviewers" (AgentRole "review-lead")

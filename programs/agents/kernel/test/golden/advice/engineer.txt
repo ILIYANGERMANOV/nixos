@@ -288,9 +288,9 @@ RUN one option below
     state record gather.interview - on to interview
     state record gather.research - on to gather/research, which spawns a researcher in the foreground
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
@@ -300,9 +300,9 @@ RUN end your turn
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 
 == gather/notes
 RUN state record gather/notes.done
@@ -310,9 +310,9 @@ RUN state record gather/notes.done
   options:
     state record gather/notes.done - on to plan
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
 
 == gather/research
@@ -321,9 +321,9 @@ SPAWN researcher background: no
   outcomes:
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
@@ -332,9 +332,9 @@ RUN state record interview.asked
   options:
     state record interview.asked - back to gather, the gather loop's next round
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
@@ -343,7 +343,7 @@ RUN state record plan.done <path>
   options:
     state record plan.done <path> - on to skip_refine
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: write the plan in the notes directory, as the skill's Propose block says.
 
 == skip_refine
@@ -352,7 +352,7 @@ RUN state record skip_refine.run
   options:
     state record skip_refine.run - on to simplify_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 
 == simplify_plan
 SPAWN researcher background: no
@@ -360,7 +360,7 @@ SPAWN researcher background: no
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == standards_plan
@@ -369,7 +369,7 @@ SPAWN researcher background: no
   outcomes:
     standards_plan.done - on to align_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == align_plan
@@ -378,7 +378,7 @@ SPAWN reviewer background: no
   outcomes:
     align_plan.done - on to present
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one reviewer, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == present
@@ -387,8 +387,8 @@ RUN state record present.done
   options:
     state record present.done - on to confirm
   fuel: balanced
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 20 used, 20 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
 
 == confirm
@@ -399,8 +399,8 @@ ASK Confirm the presented plan: confirmed, or adjusted, or questions?
     state record confirm.confirmed - on to draft
     state record confirm.questions - back to present, the questions loop's next round
   fuel: balanced
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 20 used, 20 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
 
 == adjust
@@ -409,7 +409,7 @@ RUN state record adjust.done <correction>
   options:
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
 ```
 state record adjust.done "$(cat <<'EOF'
@@ -468,7 +468,7 @@ RUN one option below
     state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
     state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
   fuel: balanced
-  Re-reviews: 0 of 3 used, 3 left
+  Re-reviews: 0 of 6 used, 6 left
 Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
@@ -477,7 +477,7 @@ SPAWN fixer background: no
   outcomes:
     fix.done - on to re_review
   fuel: balanced
-  Re-reviews: 0 of 3 used, 3 left
+  Re-reviews: 0 of 6 used, 6 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
@@ -487,7 +487,7 @@ SPAWN review-lead background: no
     re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: balanced
-  Re-reviews: 0 of 3 used, 3 left
+  Re-reviews: 0 of 6 used, 6 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe
@@ -560,8 +560,8 @@ RUN one option below
     state record gather.research - on to gather/research, which spawns a researcher in the foreground
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
@@ -572,8 +572,8 @@ RUN end your turn
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 
 == gather/notes
 RUN state record gather/notes.done
@@ -582,8 +582,8 @@ RUN state record gather/notes.done
     state record gather/notes.done - on to plan
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
 
 == gather/research
@@ -593,8 +593,8 @@ SPAWN researcher background: no
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
@@ -604,8 +604,8 @@ RUN state record interview.asked
     state record interview.asked - back to gather, the gather loop's next round
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
@@ -614,7 +614,7 @@ RUN state record plan.done <path>
   options:
     state record plan.done <path> - on to skip_refine
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: write the plan in the notes directory, as the skill's Propose block says.
 
 == skip_refine
@@ -623,7 +623,7 @@ RUN state record skip_refine.run
   options:
     state record skip_refine.run - on to simplify_plan
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 
 == simplify_plan
 SPAWN researcher background: no
@@ -631,7 +631,7 @@ SPAWN researcher background: no
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == standards_plan
@@ -640,7 +640,7 @@ SPAWN researcher background: no
   outcomes:
     standards_plan.done - on to align_plan
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == align_plan
@@ -649,7 +649,7 @@ SPAWN reviewer background: no
   outcomes:
     align_plan.done - on to present
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one reviewer, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == present
@@ -658,8 +658,8 @@ RUN state record present.done
   options:
     state record present.done - on to confirm
   fuel: max
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 50 used, 50 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
 
 == confirm
@@ -670,8 +670,8 @@ ASK Confirm the presented plan: confirmed, or adjusted, or questions?
     state record confirm.confirmed - on to draft
     state record confirm.questions - back to present, the questions loop's next round
   fuel: max
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 50 used, 50 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
 
 == adjust
@@ -680,7 +680,7 @@ RUN state record adjust.done <correction>
   options:
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
 ```
 state record adjust.done "$(cat <<'EOF'
@@ -737,7 +737,7 @@ RUN one option below
     state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
     state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
   fuel: max
-  Re-reviews: 0 of 5 used, 5 left
+  Re-reviews: 0 of 20 used, 20 left
 Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
@@ -746,7 +746,7 @@ SPAWN fixer background: no
   outcomes:
     fix.done - on to re_review
   fuel: max
-  Re-reviews: 0 of 5 used, 5 left
+  Re-reviews: 0 of 20 used, 20 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
@@ -756,7 +756,7 @@ SPAWN review-lead background: no
     re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: max
-  Re-reviews: 0 of 5 used, 5 left
+  Re-reviews: 0 of 20 used, 20 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe

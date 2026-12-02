@@ -849,26 +849,28 @@ spec = describe "state over the doubles" $ do
                 take 1 advice
                     `shouldBe` ["ASK Stuck the fix loop repeats R1: go on, change course, or stop?"]
 
-            it "refuses a pick.loop past Balanced's 3 re-reviews, then exits by pick.final" $ \world -> do
+            it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
-                            [reviewRound label [] <> [Handback "fixer" ready] | label <- ["R1", "R2", "R3"]]
+                            [ reviewRound label [] <> [Handback "fixer" ready]
+                            | label <- ["R1", "R2", "R3", "R4", "R5", "R6"]
+                            ]
                 _ <- drive world (atReview <> rounds <> [Handback "review-lead" reviewed])
 
                 advice <- succeeded =<< state world ["next"]
-                refused <- state world ["record", "pick.loop", "--row", "R4"]
+                refused <- state world ["record", "pick.loop", "--row", "R7"]
                 exited <- succeeded =<< state world ["record", "pick.final"]
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
                                    [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
                                    ]
-                               , ["  Re-reviews: 3 of 3 used, none left"]
+                               , ["  Re-reviews: 6 of 6 used, none left"]
                                )
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: the spend at pick - Re-reviews allows 3 at this Fuel, all spent"
+                                   [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
                                    , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
                                    ]
                                )

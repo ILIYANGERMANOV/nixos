@@ -382,8 +382,8 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` explainedAt (runAt (knobs Balanced))
 
         it "asks the user whether to go on once the questions are used up" $
-            next noFacts (runAt (knobs Balanced <> questions 30))
-                `shouldBe` Ask Stuck "Interview questions: 30 of 30 used, none left: go on?"
+            next noFacts (runAt (knobs Balanced <> questions 60))
+                `shouldBe` Ask Stuck "Interview questions: 60 of 60 used, none left: go on?"
 
         it
             "asks the user whether to go on at the questions' end, after a Stuck question before it"
@@ -393,8 +393,8 @@ spec = describe "State.Protocol.Advice" $ do
                         , Forwarded goOn.qid TheUser
                         , Answered goOn.qid (Chose "yes") TheUser
                         ]
-                next noFacts (runAt (knobs Balanced <> stuckFirst <> questions 30))
-                    `shouldBe` Ask Stuck "Interview questions: 30 of 30 used, none left: go on?"
+                next noFacts (runAt (knobs Balanced <> stuckFirst <> questions 60))
+                    `shouldBe` Ask Stuck "Interview questions: 60 of 60 used, none left: go on?"
 
         it "asks the user whether to go on once the researchers are used up" $
             next noFacts (runAt (knobs Low <> researched))
@@ -403,7 +403,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "extends on the user's yes, or ends the gather" $ do
             let onStuck =
                     knobs Balanced
-                        <> questions 30
+                        <> questions 60
                         <> [ Asked (Asking goOn gathering Itself) mempty
                            , Forwarded goOn.qid TheUser
                            , Answered goOn.qid (Chose "yes") TheUser
@@ -526,30 +526,30 @@ spec = describe "State.Protocol.Advice" $ do
                 Ask Confirm _ -> True
                 _ -> False
 
-        it "still asks Confirm past the 10th question, and extend grants 10 more" $ do
+        it "still asks Confirm past the 20th question, and extend grants 20 more" $ do
             let atQuestion n = runAt (knobs Balanced <> take 11 happyPath <> questioned n)
-                extended = questioned 10 <> [Extended "the user goes on"]
-            ( next noFacts (atQuestion 9)
-                , next noFacts (atQuestion 10)
+                extended = questioned 20 <> [Extended "the user goes on"]
+            ( next noFacts (atQuestion 19)
+                , next noFacts (atQuestion 20)
                 , concatMap
                     (spentOf "Questions")
-                    [atQuestion 10, runAt (knobs Balanced <> take 11 happyPath <> extended)]
+                    [atQuestion 20, runAt (knobs Balanced <> take 11 happyPath <> extended)]
                 )
                 `shouldBe` ( Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
                            , Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
-                           , ["Questions: 10 of 10 used, none left", "Questions: 0 of 10 used, 10 left"]
+                           , ["Questions: 20 of 20 used, none left", "Questions: 0 of 20 used, 20 left"]
                            )
 
         it
             "offers extend before the exits once Confirm is answered at the questions' cap"
             $ do
-                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 10)
+                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 20)
                     (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
                     answered =
                         runAt
                             ( knobs Balanced
                                 <> take 11 happyPath
-                                <> questioned 10
+                                <> questioned 20
                                 <> asked
                                 <> [Answered question.qid (Chose "questions") TheUser]
                             )
@@ -563,13 +563,13 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "asks Confirm no second time once extend follows its answer at the questions' cap"
             $ do
-                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 10)
+                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 20)
                     (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
                     extended =
                         runAt
                             ( knobs Balanced
                                 <> take 11 happyPath
-                                <> questioned 10
+                                <> questioned 20
                                 <> asked
                                 <> [ Answered question.qid (Chose "questions") TheUser
                                    , Extended "the user asks questions first"

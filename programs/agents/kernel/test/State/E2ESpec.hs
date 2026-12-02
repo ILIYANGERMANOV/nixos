@@ -1371,23 +1371,25 @@ spec = describe "the state binary" $ do
                     exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
                     recorded exited `shouldBe` ["pick.final -> describe"]
 
-            it "refuses a pick.loop past Balanced's 3 re-reviews, then exits by pick.final" $ \repo -> do
+            it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \repo -> do
                 let rounds =
                         concat
-                            [reviewRound label [] <> [Handback "fixer" ready] | label <- ["R1", "R2", "R3"]]
+                            [ reviewRound label [] <> [Handback "fixer" ready]
+                            | label <- ["R1", "R2", "R3", "R4", "R5", "R6"]
+                            ]
                 _ <- drive bin repo (atReview <> rounds <> [Handback "review-lead" reviewed])
                 advice <- succeeded =<< state bin repo ["next"]
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
                                    [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
                                    ]
-                               , ["  Re-reviews: 3 of 3 used, none left"]
+                               , ["  Re-reviews: 6 of 6 used, none left"]
                                )
-                refused <- state bin repo ["record", "pick.loop", "--row", "R4"]
+                refused <- state bin repo ["record", "pick.loop", "--row", "R7"]
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: the spend at pick - Re-reviews allows 3 at this Fuel, all spent"
+                                   [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
                                    , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
                                    ]
                                )
@@ -2081,11 +2083,11 @@ spec = describe "the state binary" $ do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     writeFile repo.prJson (pullRequest True "OPEN")
                     let tasks = repo.root </> "tasks.json"
-                        -- Balanced's five researchers, each picked, spawned and handed back.
-                        fiveResearched =
+                        -- Balanced's ten researchers, each picked, spawned and handed back.
+                        tenResearched =
                             concat
                                 ( replicate
-                                    5
+                                    10
                                     [ ["gather.research"]
                                     , ["gather/research.spawned"]
                                     , ["gather/research.handed_back"]
@@ -2105,7 +2107,7 @@ spec = describe "the state binary" $ do
                             , ["breakdown.done", "--tasks", tasks]
                             ]
                     Text.writeFile tasks (breakdownJson [roundTask "t1" prUrl])
-                    for_ (fiveResearched <> agreed) (succeeded <=< state bin repo . ("record" :))
+                    for_ (tenResearched <> agreed) (succeeded <=< state bin repo . ("record" :))
                     w1 <- worktree repo "w1"
                     _ <- childRun bin w1 parent "n1" "t1"
                     for_
@@ -2119,7 +2121,7 @@ spec = describe "the state binary" $ do
                         `shouldSatisfy` mentions
                             "state record merge.next_round - back to gather, the round loop's next round"
                     for_
-                        (["merge.next_round"] : fiveResearched)
+                        (["merge.next_round"] : tenResearched)
                         (succeeded <=< state bin repo . ("record" :))
                     spent <- state bin repo ["record", "gather.research"]
                     spent.code `shouldBe` 2

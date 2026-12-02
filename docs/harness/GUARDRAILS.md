@@ -45,18 +45,18 @@ The twelve meters:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
-| Researchers | `research` (gather) | engineer, 10x | 1 | 5 | one per fact group | Extend |
-| Researchers | `research` (design) | architect, chief discussion | 10 | 30 | 60 | Extend |
-| Interview questions | `interview` | engineer, 10x | 15 | 30 | 50 | Extend |
-| Discussion questions | `discuss` | architect, chief discussion | 50 | 100 | 200 | Extend |
-| Reviewers | `review_code` | architect | 2 | 5 | 10 | Extend |
+| Researchers | `research` (gather) | engineer, 10x | 1 | 10 | one per fact group | Extend |
+| Researchers | `research` (design) | architect, chief discussion | 10 | 60 | 200 | Extend |
+| Interview questions | `interview` | engineer, 10x | 15 | 60 | 200 | Extend |
+| Discussion questions | `discuss` | architect, chief discussion | 50 | 200 | 500 | Extend |
+| Reviewers | `review_code` | architect | 2 | 10 | 30 | Extend |
 | Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
-| Questions | `confirm.questions` | engineer, 10x | 10 | 10 | 10 | Extend |
-| Plan rounds | `adjust.done` | engineer, 10x | 5 | 5 | 5 | Stop |
-| Re-reviews | `pick.loop` | engineer | 1 | 3 | 5 | Refuse: only `pick.final` is left |
+| Questions | `confirm.questions` | engineer, 10x | 10 | 20 | 50 | Extend |
+| Plan rounds | `adjust.done` | engineer, 10x | 5 | 10 | 30 | Stop |
+| Re-reviews | `pick.loop` | engineer | 1 | 6 | 20 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
-| Rounds | `merge.next_round` | 10x | 9 | 9 | 9 | Stop: 10 rounds in all |
-| Requests | `next.request` | chief | 50 | 100 | 200 | Extend |
+| Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
+| Requests | `next.request` | chief | 50 | 200 | 1000 | Extend |
 
 The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
 [`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs) and
@@ -89,8 +89,8 @@ A higher Fuel never allows less than a lower one
 - The kernel is the one source: each cap and skip is a `PerFuel` value in
   the flow term
   ([`Fuel.hs`](../../programs/agents/kernel/src/State/Category/Fuel.hs)).
-- `state render fuel --flow <flow>` prints the rows that vary by Fuel. Caps
-  equal at every Fuel (plan rounds, CI fixes, 10x rounds) are not in it.
+- `state render fuel --flow <flow>` prints the rows that vary by Fuel. A cap
+  equal at every Fuel, such as CI fixes, is not in it.
 - The agents read the table in
   [`fuel.md`](../../programs/agents/instructions/topics/fuel.md). A Nix
   check fails when a rendered row is not a whole line of it

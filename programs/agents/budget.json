@@ -1,9 +1,9 @@
 {
   "checker": 1750,
-  "engineer": 9652,
+  "engineer": 9676,
   "fixer": 5425,
   "implementer": 5975,
-  "instructions": 6906,
+  "instructions": 6931,
   "qa-runner": 5000,
   "refactorer": 7900,
   "repo-instructions": 1825,
