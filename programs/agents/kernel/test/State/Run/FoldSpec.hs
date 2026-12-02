@@ -1927,7 +1927,7 @@ proposeWalk = describe "the propose block" $ do
                 `shouldBe` Right (Just (StateName "present"))
   where
     toConfirm = take 11 happyPath
-    -- The engineer's run at its 6th confirm, five plans adjusted, then these events.
+    -- The engineer's run at its 11th confirm, ten plans adjusted, then these events.
     afterTenAdjusts events =
         replay
             g
@@ -2068,7 +2068,7 @@ tenXRounds = describe "the 10x's rounds" $ do
                , HandedBack (runId "c1") Nothing (Finished (oneLine "READY"))
                , TaskMoved (refTo "t1") moved
                ]
-    -- The first round spends Balanced's 5 researchers and 30 questions, then loops.
+    -- The first round spends Balanced's 10 researchers and 60 questions, then loops.
     round1 =
         spent 1
             <> [stepTook ResearchHandedBack]

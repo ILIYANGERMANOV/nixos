@@ -61,8 +61,8 @@ import State.Step.Review (ReviewStep (..), Sing (..))
 import State.Step.Ship (ShipStep (..), Sing (..))
 
 {- | Gather and propose until a plan is confirmed: both flows open with it.
-Five adjusted plans are the cap, then a stop: a plan that never settles
-needs the user.
+'settle' caps the adjusted plans by Fuel, then a stop: a plan that never
+settles needs the user.
 -}
 agree :: Flow AgreeS 'Ctx 'Nothing 'Plan
 agree = Loop "plan" (gather :> propose)
