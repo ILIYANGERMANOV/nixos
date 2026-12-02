@@ -9,7 +9,7 @@ module State.Protocol.Record (
     Arity (..),
     recordables,
     usageOf,
-    baseChangeUsage,
+    depsOf,
     recordCommand,
     Option (..),
     commandOption,
@@ -60,9 +60,9 @@ import State.Run.Codec (judgementText)
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Branch (..),
+    BreakdownTasks (..),
     Check (..),
     Commit (..),
-    DepsEdit (..),
     DraftPr (..),
     Event (..),
     Instruction (..),
@@ -73,6 +73,7 @@ import State.Run.Event (
     RunId,
     Sha,
     Target (..),
+    Task,
     TaskId (..),
     TaskRef,
     TaskState (..),
@@ -95,9 +96,7 @@ import State.Run.Id (EventRef (..), parseEventRef, parseSeq)
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyRule)
 import State.Step.Artifact (
     NonBlank,
-    baseTextForms,
     nonBlankText,
-    parseBase,
     parseNamesOrNone,
     parseNonBlank,
     parsePrUrl,
@@ -118,8 +117,8 @@ import State.Step.Ship (Outcome (..), Sing (..))
 import State.Step.Ticket (Outcome (..), Sing (..))
 
 {- | An event to record. Most carry the commit the worktree is at, which only
-the shell can read; a breakdown or an added task is read from a file, by the
-shell too, which registers the file as an artifact of this kind. A plan's
+the shell can read; an event parsed from a file is read by the shell too,
+which registers the file as an artifact of this kind. A plan's
 event only names its file: the shell registers it if it can read it, and a
 file it cannot read refuses nothing. An event naming a task or a child names
 the task's breakdown too, which the shell reads off the run.
@@ -136,8 +135,12 @@ data Recording
     | OnTask TaskId (TaskRef -> Event)
     | -- | The child's task as its @spawned@ names it, none for an untasked child.
       OnChild RunId (Maybe TaskRef -> Event)
-    | -- | A task read from this file joins the breakdown logged at a seq.
-      AddsTask FilePath (Text -> Either Text (Natural -> Event))
+    | -- | The task joins the breakdown the shell reads off the run ('State.Run.Fold.addedTo').
+      AddsTask Task
+    | {- | The task of this id, as the run holds it, edited: the shell logs
+      it whole, beside its breakdown.
+      -}
+      ChangesTask TaskId (Task -> Task)
     | -- | The task's branch is at this commit: the shell prints it as @task <id> head <sha>@.
       HeadOf TaskId Sha
     | -- | An event naming these tasks, none to many, each by its breakdown.
@@ -281,10 +284,6 @@ usageOf r =
         Repeated -> "[" <> given flag <> "]..."
         Switch -> "[--" <> flag.name <> "]"
     given flag = "--" <> flag.name <> " " <> flag.value
-
--- | A task's base change, as @state record task@ takes it.
-baseChangeUsage :: Text
-baseChangeUsage = "<id> base <base> --reason <r> [--deps <task>,...|none]"
 
 -- | Every event a lead records by hand, in the order a run meets them.
 recordables :: [Recordable]
@@ -435,14 +434,9 @@ recordables =
                     "task"
                     ( "<id> <"
                         <> prStateNames
-                        <> "> <pr> | add <task.json> | head <id> <sha> | "
-                        <> baseChangeUsage
-                        <> " | <id> parked <why>"
+                        <> "> <pr> | head <id> <sha> | <id> parked <why>"
                     )
-                    [ Flag "pr" "<url>" Optional
-                    , Flag "reason" "<r>" Optional
-                    , Flag "deps" "<task>,...|none" Optional
-                    ]
+                    [Flag "pr" "<url>" Optional]
                 $ \a -> case a.positional of
                     -- Before a move: no task state is named head.
                     ["head", task, raw] ->
@@ -450,21 +444,6 @@ recordables =
                             (Left (raw <> " is not " <> shaRule))
                             (Right . HeadOf (TaskId task))
                             (parseSha raw)
-                    [task, "base", raw] -> do
-                        base <-
-                            maybe
-                                ( Left
-                                    (raw <> " is no base: " <> baseTextForms)
-                                )
-                                Right
-                                (parseBase raw)
-                        reason <-
-                            maybe
-                                (Left "a base change says why, as --reason <r>: one line")
-                                Right
-                                (parseNonBlank =<< option "reason" a)
-                        deps <- maybe (Right DepsKept) (fmap DepsSet . depsOf) (option "deps" a)
-                        Right (OnTask (TaskId task) (\ref -> TaskBaseChanged ref base reason deps))
                     [task, "round", pr] ->
                         maybe
                             (Left (pr <> " is not " <> prUrlRule))
@@ -475,14 +454,11 @@ recordables =
                             Right (moving task (moved (Url pr)))
                     task : "parked" : why@(_ : _) ->
                         Right (moving task (Parked (Text.unwords why) (Url <$> option "pr" a)))
-                    -- Two words never move a task; a task file refuses the id add.
-                    ["add", path] ->
-                        Right (AddsTask (Text.unpack path) (fmap (flip TaskAdded) . Codec.decodeTask))
                     _ ->
                         Left
                             ( "the task, then "
                                 <> prStateNames
-                                <> " and its PR, base and its base, or parked and why; or add and a task file, or head, the task and its sha"
+                                <> " and its PR, or parked and why; or head, the task and its sha"
                             )
            , named "held" "<task> <url>" $ \case
                 [task, link] -> Right (OnTask (TaskId task) (`Held` Url link))
@@ -513,19 +489,10 @@ recordables =
     flowOutcome o = outcome (Catalog.outcomeEvent o) "" [] $ \a -> case a.positional of
         [] -> Right (Plain (Took a.scope o))
         _ -> Left "no arguments"
-    breakdown fan = outcome
-        (builtEvent (Breakdown fan) (BreakdownDone fan))
-        ""
-        [Flag "tasks" "<file.json>" Required]
-        $ \a -> case (a.positional, option "tasks" a) of
-            ([], Just path) ->
-                Right
-                    ( FromFile
-                        Artifact.TaskList
-                        (Text.unpack path)
-                        (fmap (tookIn a.scope . BreakdownDone fan) . Codec.decodeBreakdown)
-                    )
-            _ -> Left "the tasks file, as --tasks <file.json>"
+    -- The plan is the tasks added at the step: @state task add@ records each.
+    breakdown fan = outcome (builtEvent (Breakdown fan) (BreakdownDone fan)) "" [] $ \a -> case a.positional of
+        [] -> Right (Plain (tookIn a.scope (BreakdownDone fan TasksAdded)))
+        _ -> Left "no arguments: state task add records each task first"
     stay name usageText build = named name usageText (fmap Plain . build)
     named name usageText build = atRoot (Recordable name usageText [] (build . (.positional)))
     moving task = MovesTask (TaskId task)
@@ -606,11 +573,11 @@ draftOf words' a = do
         (Nothing, Just uri) -> Right (OfUrl uri)
         (Nothing, Nothing) -> Left (raw <> " is no <run>:<seq>, nor " <> uriRule)
 
--- | @--deps@: the tasks a task builds on, or @none@ ('parseNamesOrNone').
+-- | @--after@: the tasks a task waits on, or @none@ ('parseNamesOrNone').
 depsOf :: Text -> Either Text (Set TaskId)
 depsOf =
     parseNamesOrNone
-        (taskNamed "a dependency's task id, as --deps t1,t2 or --deps none")
+        (taskNamed "a dependency's task id, as --after t1,t2 or --after none")
 
 -- | A task id a flag names, or the given error.
 taskNamed :: Text -> Text -> Either Text TaskId

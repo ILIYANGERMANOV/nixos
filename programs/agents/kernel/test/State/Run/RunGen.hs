@@ -16,6 +16,7 @@ module State.Run.RunGen (
     roundTask,
     breakdownJson,
     taskFileJson,
+    taskAddArgs,
     childOf,
     refTo,
     sha,
@@ -96,7 +97,7 @@ import State.Run.EventGen (
     runId,
     start,
     started,
-    tasksOf,
+    listedOf,
     titled,
  )
 import State.Run.Fold (
@@ -106,7 +107,20 @@ import State.Run.Fold (
     append,
     replay,
  )
-import State.Step.Artifact (taskEncoding)
+import State.Category.Fuel (fuelName)
+import State.Step.Artifact (
+    baseText,
+    branchText,
+    nonBlankText,
+    planName,
+    repoText,
+    shellPathText,
+    taskEncoding,
+    taskIdText,
+    topicText,
+    urlText,
+ )
+import State.Run.Codec (flowText)
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (outcome)
 import State.Step.Catalog qualified as Catalog
@@ -186,7 +200,7 @@ tenXAt tasks events =
     toFanOut =
         [ fuelSet Balanced
         , Overridden (StateName "breakdown") "the plan is agreed"
-        , stepTook (BreakdownDone engineers (tasksOf tasks))
+        , stepTook (BreakdownDone engineers (listedOf tasks))
         ]
 
 -- | A task on its own branch off main, Balanced, light, after these tasks.
@@ -217,7 +231,33 @@ roundTask name pr = (plainTask name []) {shape = RoundOn (Url pr)}
 breakdownJson :: [Task] -> Text
 breakdownJson = encoded . list taskEncoding
 
--- | The file the 10x writes for @task add@: a task as the log spells it.
+{- | @state task add@'s arguments for this task, every option given, so the
+task it records is this one whole.
+-}
+taskAddArgs :: Task -> [Text]
+taskAddArgs task =
+    ["task", "add", taskIdText task.id, nonBlankText task.title]
+        <> ["--base", baseText task.base, "--branch", branchText task.branch]
+        <> ["--fuel", fuelName task.fuel]
+        <> ["--after", names (map taskIdText task.deps)]
+        <> ["--qa", yesNo task.qa, "--heavy", yesNo task.heavy]
+        <> ["--security", names (map topicText (Set.toList task.security))]
+        <> ["--shape", shapeArg task.shape, "--plan", planName task.plan]
+        <> foldMap (\repo -> ["--repo", repoText repo]) task.repo
+        <> foldMap (\path -> ["--worktree", Text.pack (shellPathText path)]) task.worktree
+        <> ["--flow", flowText task.flow]
+  where
+    names = \case
+        [] -> "none"
+        listed -> Text.intercalate "," listed
+    yesNo = \case
+        True -> "yes"
+        False -> "no"
+    shapeArg = \case
+        OwnPr -> "own_pr"
+        RoundOn url -> "round_on:" <> urlText url
+
+-- | A task as the log spells it.
 taskFileJson :: Task -> Text
 taskFileJson = encoded . taskEncoding
 

@@ -66,7 +66,7 @@ import State.Artifact (
     Blob (..),
     Contents (..),
     FileArtifact (..),
-    FileKind (TaskList, Transcript),
+    FileKind (Transcript),
     FileRef (..),
     Size (..),
     Snapshot (..),
@@ -345,6 +345,7 @@ import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
     Shape (..),
+    epicNameText,
     shellPathText,
     shellWord,
  )
@@ -1445,7 +1446,8 @@ execute steps = \case
         Record recording -> case recording of
             FromFile _ path _ -> Just path
             NamesFile _ path _ -> Just path
-            AddsTask path _ -> Just path
+            AddsTask _ -> Nothing
+            ChangesTask _ _ -> Nothing
             Plain _ -> Nothing
             AtHead _ -> Nothing
             Filing _ -> Nothing
@@ -2125,7 +2127,10 @@ epicMoved after epic move =
         (\found -> "epic " <> epicRow epic found <> "\n")
         (Map.lookup epic after.epics)
         <> case move of
-            Opens _ _ -> "next: state record breakdown.done --tasks <file.json>\n"
+            Opens _ _ ->
+                "next: state task add <id> <title> --base on_epic:"
+                    <> epicNameText epic
+                    <> " --branch <branch> --fuel <fuel>, once per task built on it\n"
             Readies _ -> "tasks on it: " <> onIt <> "\n" <> nextLine
             Merges -> nextLine
   where
@@ -2152,7 +2157,8 @@ recordedAs recording written = case recording of
     Filing _ -> recorded written
     OnTask _ _ -> recorded written
     OnChild _ _ -> recorded written
-    AddsTask _ _ -> recorded written
+    AddsTask _ -> recorded written
+    ChangesTask _ _ -> recorded written
     OnTasks _ _ -> recorded written
     NeedDone _ _ -> recorded written
     MovesTask _ _ -> recorded written
@@ -2398,7 +2404,6 @@ fileRead ::
     Either Unplanned ([Event], Text, Maybe Text)
 fileRead recording file = case recording of
     FromFile kind _ _ -> parsedFrom kind
-    AddsTask _ _ -> parsedFrom TaskList
     NamesFile kind _ _ -> case file of
         Just (path, Unreadable) ->
             Right
@@ -2414,6 +2419,8 @@ fileRead recording file = case recording of
     AtHead _ -> Right ([], "", Nothing)
     Filing _ -> Right ([], "", Nothing)
     OnTask _ _ -> Right ([], "", Nothing)
+    AddsTask _ -> Right ([], "", Nothing)
+    ChangesTask _ _ -> Right ([], "", Nothing)
     OnChild _ _ -> Right ([], "", Nothing)
     HeadOf _ _ -> Right ([], "", Nothing)
     OnTasks _ _ -> Right ([], "", Nothing)
@@ -2524,7 +2531,10 @@ namedEvent g state worktreeHead file n = \case
     NamesFile _ _ event -> Right event
     OnTask task event -> onTask task event
     OnChild child event -> Right (event (Fold.childRefIn state child))
-    AddsTask path parse -> (\event -> event (Fold.addedTo state n)) <$> parsed path parse
+    AddsTask task -> Right (TaskAdded (Fold.addedTo state n) task)
+    ChangesTask task edit ->
+        (\(ref, found) -> TaskChanged ref.breakdown (edit found))
+            <$> refusedAs (Fold.taskIn state task)
     HeadOf task sha -> onTask task (`TaskHead` sha)
     OnTasks ids event -> event <$> traverse taskRef ids
     -- Never met: the shell appends a need's done in the need's own run first ('closeNeed').

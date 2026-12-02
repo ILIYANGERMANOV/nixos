@@ -140,7 +140,7 @@ import State.Run.Event (
     Url (..),
     runIdText,
  )
-import State.Run.RunGen (breakdownJson, plainTask)
+import State.Run.RunGen (plainTask, taskAddArgs)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -331,15 +331,12 @@ tenXAtFanOutOf world = tenXAtFanOutBy world []
 tenXAtFanOutBy :: IORef World -> [Text] -> [Task] -> IO Text
 tenXAtFanOutBy world argv tasks = do
     tenX <- startedIn world (["--flow", "10x"] <> argv)
-    putFile world (notes </> "tasks.json") (breakdownJson tasks)
-    _ <-
-        succeeded
-            =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
-    _ <-
-        succeeded
-            =<< state
-                world
-                ["record", "breakdown.done", "--tasks", Text.pack (notes </> "tasks.json")]
+    mapM_
+        (succeeded <=< state world)
+        ( ["override", "breakdown", "the", "plan", "is", "agreed"]
+            : map taskAddArgs tasks
+            <> [["record", "breakdown.done"]]
+        )
     pure tenX
 
 {- | The child run a parent's brief starts for this task, in the notes dir

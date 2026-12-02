@@ -110,7 +110,7 @@ import State.Run.EventGen (
     run,
     runId,
     started,
-    tasksOf,
+    listedOf,
     titled,
     unlabelled,
     verbatim,
@@ -196,12 +196,12 @@ spec = describe "State.Run.Fold" $ do
             tenXRun = replay tenXGraph . tenXLog
             toEngineers =
                 [ Overridden (StateName "breakdown") "the plan is agreed"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 ]
             child = childOf "c1" "t1"
             rePlan =
                 [ Overridden (StateName "breakdown") "re-plan"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t2" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t2" [] :| [])))
                 ]
         it "refuses a child's spawn off the fan-out's await, at its merge" $
             tenXRun
@@ -501,7 +501,7 @@ spec = describe "State.Run.Fold" $ do
         let twoFansRun events = replay twoFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
             t1 = TaskId "t1"
             firstDone =
-                [ stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                [ stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
                 ]
@@ -592,7 +592,7 @@ spec = describe "State.Run.Fold" $ do
                 replay scopedFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
             inA = tookIn (scopePath "a")
             settled =
-                [ inA (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                [ inA (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
                 , TaskMoved (refTo "t1") (Merged (Url "pr"))
@@ -1840,9 +1840,9 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
         chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
             `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
 
-    it "gives a task two requests' fan-outs hold to the latest breakdown's" $
-        fmap (.notes.held) . Map.elems . (.fans)
-            <$> replay
+    it "refuses a task id another request's breakdown holds" $
+        isRight
+            ( replay
                 scopedFans
                 ( logOf
                     ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
@@ -1850,14 +1850,14 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
                            , Overridden (StateName "b/breakdown") "to b"
                            ]
                         <> within "b" [stepTook broken]
-                        <> [Held (refTo "t1") pr]
                     )
                 )
-            `shouldBe` Right [[], [(t1, pr)]]
+            )
+            `shouldBe` False
   where
     t1 = TaskId "t1"
     pr = Url "https://github.com/o/r/pull/1"
-    broken = BreakdownDone engineers (tasksOf (plainTask "t1" [] :| []))
+    broken = BreakdownDone engineers (listedOf (plainTask "t1" [] :| []))
     waiting =
         [ fuelSet Balanced
         , Took mempty (pickOf "route" "10x")
@@ -2057,12 +2057,12 @@ tenXRounds = describe "the 10x's rounds" $ do
             <> [stepTook (PlanDone "p")]
             <> map (Took mempty) refined
             <> [ stepTook ConfirmConfirmed
-               , stepTook (BreakdownDone engineers (tasksOf (onPr :| [])))
+               , stepTook (BreakdownDone engineers (listedOf (onPr :| [])))
                ]
     onPr = roundTask "t1" "https://pr/1"
     toEngineers task =
         [ Overridden (StateName "breakdown") "the plan is agreed"
-        , stepTook (BreakdownDone engineers (tasksOf (task :| [])))
+        , stepTook (BreakdownDone engineers (listedOf (task :| [])))
         ]
     settled task moved =
         toEngineers task
@@ -2556,7 +2556,7 @@ genReplanning =
                 ( [HandedBack (runId c) Nothing (Finished (oneLine "PR")) | c <- children]
                     <> [ Overridden (StateName "breakdown") "re-plan"
                        , stepTook
-                            (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [plainTask "t2" []])))
+                            (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [plainTask "t2" []])))
                        ]
                 )
             )

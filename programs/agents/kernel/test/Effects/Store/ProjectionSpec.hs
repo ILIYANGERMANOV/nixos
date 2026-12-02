@@ -192,7 +192,7 @@ import State.Run.EventGen (
     start,
     started,
     stopgapKey,
-    tasksOf,
+    listedOf,
     titled,
     uri,
     verbatim,
@@ -1177,7 +1177,7 @@ tenXRun =
                 [ fuelSet Balanced
                 , EpicMoved e1 (Opens (Repo "o" "r") (Branch "epic/e1"))
                 , Overridden (StateName "breakdown") "the plan is agreed"
-                , stepTook (BreakdownDone engineers (tasksOf (t1 :| [t2])))
+                , stepTook (BreakdownDone engineers (listedOf (t1 :| [t2])))
                 ]
             <> [
                    ( Hook (Digest spawnDigest)
@@ -1198,7 +1198,7 @@ tenXRun =
                 , Forwarded (q 15) TheUser
                 , Answered (q 15) (Chose "yes") TheUser
                 , Overridden (StateName "breakdown") "re-plan"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t3" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t3" [] :| [])))
                 , TaskMoved (TaskRef (TaskId "t3") 19) (Delivered (Url "u3"))
                 , UserNeeded
                     ( Need

@@ -79,6 +79,7 @@ module State.Run.Event (
     Repo (..),
     Topic (..),
     Tasks,
+    BreakdownTasks (..),
     BreakdownError (..),
     breakdown,
     taskList,
@@ -171,6 +172,7 @@ import State.Step.Artifact (
     Target (..),
     Task (..),
     Tasks,
+    BreakdownTasks (..),
     Topic (..),
     Url (..),
     breakdown,
@@ -271,11 +273,20 @@ data Event
       Held TaskRef Url
     | -- | The 10x acted on the task's held wake at this url: it is held no more.
       ActedOn TaskRef Url
-    | {- | A task joins the fan-out after its breakdown: a base fix, an epic's
-      final PR. It joins the breakdown logged at this seq; with none, it
-      starts one, at its own seq.
+    | {- | A task joins the fan-out's plan (@state task add@): at the breakdown
+      step, before @breakdown.done@ closes the plan, or after it, as a base
+      fix or an epic's final PR. It joins the breakdown logged at this seq; at
+      its own seq, it starts one.
       -}
       TaskAdded Natural Task
+    | {- | The task of the breakdown logged at this seq is this one from here
+      on, by its id: its other fields replaced whole (@state task change@).
+      -}
+      TaskChanged Natural Task
+    | {- | The task leaves its breakdown: a tombstone, its id never used again
+      (@state task drop@).
+      -}
+      TaskDropped TaskRef
     | {- | The lead's session started afresh, so every agent it had at work
       is gone: no task has one until the 10x sends one again.
       -}
@@ -585,6 +596,8 @@ labelsOf = \case
     Held {} -> mempty
     ActedOn {} -> mempty
     TaskAdded {} -> mempty
+    TaskChanged {} -> mempty
+    TaskDropped {} -> mempty
     Restarted -> mempty
     WorkerHandedBack {} -> mempty
     AgentEnded {} -> mempty

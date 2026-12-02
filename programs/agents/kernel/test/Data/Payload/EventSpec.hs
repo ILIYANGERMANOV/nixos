@@ -165,7 +165,7 @@ import State.Run.EventGen (
     runId,
     runLabels,
     stopgapKey,
-    tasksOf,
+    listedOf,
     titled,
     unlabelled,
     uri,
@@ -1075,7 +1075,7 @@ outcomeGoldens =
         )
     ,
         ( "tasks"
-        , outcome (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [everyKey])))
+        , outcome (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [everyKey])))
             :| []
         )
     ]

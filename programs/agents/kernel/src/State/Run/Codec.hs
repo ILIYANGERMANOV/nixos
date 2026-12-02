@@ -97,6 +97,8 @@ eventType = \case
     Held _ _ -> "held"
     ActedOn _ _ -> "acted"
     TaskAdded _ _ -> "task_added"
+    TaskChanged _ _ -> "task_changed"
+    TaskDropped _ -> "task_dropped"
     Restarted -> "restarted"
     WorkerHandedBack _ _ -> "worker_handed_back"
     AgentEnded _ -> "agent_ended"

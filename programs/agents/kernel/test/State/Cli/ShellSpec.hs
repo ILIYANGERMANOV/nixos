@@ -25,7 +25,7 @@ import State.Run.EventGen (
     runId,
     start,
     stopgapKey,
-    tasksOf,
+    listedOf,
     titled,
  )
 import State.Run.Fold (RunState, replay)
@@ -55,7 +55,7 @@ spec = describe "State.Cli.Shell" $ do
             tasks <- forAll genTasks
             gaps <- forAll (Gen.int (Range.linear 0 4))
             again <- forAll Gen.bool
-            let broken = stepTook (BreakdownDone engineers tasks)
+            let broken = stepTook (BreakdownDone engineers (TasksListed tasks))
                 -- Each epic a base names is opened before the breakdown.
                 opens =
                     [ EpicMoved epic (Opens (Repo "o" "r") (Branch "epic"))
@@ -86,7 +86,7 @@ spec = describe "State.Cli.Shell" $ do
             ( replayed
                 [ fuelSet Balanced
                 , Overridden (StateName "breakdown") "agreed"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 ]
             )
