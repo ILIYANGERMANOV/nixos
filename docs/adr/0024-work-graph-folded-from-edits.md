@@ -47,7 +47,7 @@ records ──join──► status σ
   | `Aside` | always; a new worker clears it | Parked |
   | `OnceIdle` | no worker of it runs | in review, merged, kept, delivered |
   | `Open` | never: the lead still has work on it | a round |
-  | `Awaited` | never; no new worker is sent while it holds | in CI |
+  | `Awaited` | never; no new worker is sent while its latest child is finished | in CI |
 
 - **The graph is a fold of its edits.** `Edit` is `Add`, `Change`, `Drop`
   or `Depend`, and `edit` returns the new graph or a `Refusal`. A cycle
@@ -68,8 +68,9 @@ records ──join──► status σ
   rejected: it would refuse moves the 10x makes today, such as a parked
   task reset on respawn. Merged is still absorbing: a later move is a
   refused edit, not a join rule.
-- **Ready and settled are pure.** `ready` is the live nodes not settled and
-  free of a worker, each node they wait on in E (GitHub Actions' `needs`).
+- **Ready and settled are pure.** `ready` is the live nodes not settled,
+  not `Awaited` past a finished child, free of a worker, and each node
+  they wait on in E (GitHub Actions' `needs`).
   `settled` holds when every live node is settled. Neither does IO.
 
 ## Laws
@@ -81,7 +82,7 @@ Each is a hedgehog property in
 |---|---|
 | Replay | edits fold to the nodes and refusals a plain model of nodes, edges and tombstones gives; records joined in any order give one status |
 | Idempotent | `σ ⊔ r ⊔ r = σ ⊔ r` |
-| Ready | a live node is ready exactly when it is not settled, has no worker (none at work, no child running, its last stop triaged, no question open) and each node it waits on is in E. So an `Open` node with no worker is ready, and an `Awaited` one is not once its latest worker finished |
+| Ready | a live node is ready exactly when it is not settled, is not `Awaited` while its latest child is finished, has no worker (none at work, no child running, its last stop triaged, no question open) and each node it waits on is in E. So an `Open` node with no worker is ready, and an `Awaited` one is ready again once its stopped child is triaged |
 | Join | the await ends exactly when every live node is settled |
 | Antichain | with no edges, every live node that may start is ready at once, as `parallel` |
 | Acyclic | no edit sequence stores a cycle; an edit is refused exactly when it would close one |
