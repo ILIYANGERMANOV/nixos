@@ -81,7 +81,7 @@ Each is a hedgehog property in
 |---|---|
 | Replay | the edits a graph took rebuild it; records joined in any order give one status |
 | Idempotent | `σ ⊔ r ⊔ r = σ ⊔ r` |
-| Ready | `ready v ⇔ v live ∧ σ(v) = ⊥ ∧ ∀u<v. σ(u) ∈ E` |
+| Ready | a live node is ready exactly when it is not settled, has no worker (none at work, no child running, its last stop triaged, no question open) and each node it waits on is in E. So an `Open` node with no worker is ready, and an `Awaited` one is not once its latest worker finished |
 | Join | the await ends exactly when every live node is settled |
 | Antichain | with no edges, every live unstarted node is ready at once, as `parallel` |
 | Acyclic | no edit sequence stores a cycle; an edit is refused exactly when it would close one |
