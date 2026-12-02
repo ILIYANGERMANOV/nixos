@@ -831,6 +831,7 @@ spec = describe "State.Run.Fold" $ do
     architectRun
     chiefRequests
     waitingFanOuts
+    taskIds
 
     it "append_is_idempotent_by_id" . hedgehog $ do
         events <- forAll genAccepted
@@ -1816,6 +1817,57 @@ chiefRequests = describe "the chief's requests" $ do
 {- | A task's events while another request has focus: they reach the
 waiting request's fan-out that holds the task, the focus staying put.
 -}
+
+{- | #527: a task id is used once per run. Breakdowns follow one another
+by re-plans, each adding its tasks at the breakdown step.
+-}
+taskIds :: Spec
+taskIds = describe "a run's task ids" $ do
+    it "never_refuses_adds_under_ids_no_breakdown_named" . hedgehog $ do
+        plans <- forAll genPlans
+        evalEither
+            ( replay
+                tenXGraph
+                (logOf (tenXStart :| fuelSet Balanced : foldMap snd (planned plans)))
+            )
+            *> success
+
+    it "refuses_an_add_under_an_id_an_earlier_breakdown_names" . hedgehog $ do
+        plans <- forAll genPlans
+        let breakdowns = planned plans
+        (held, again) <-
+            forAll
+                (Gen.element [(n, task) | (n, events) <- breakdowns, TaskAdded _ task <- events])
+        replay
+            tenXGraph
+            ( logOf
+                ( tenXStart
+                    :| fuelSet Balanced
+                    : foldMap snd breakdowns
+                        <> [Overridden (StateName "breakdown") "re-plan", TaskAdded 0 again]
+                )
+            )
+            === Left (FanRefused (Task.Taken again.id held))
+  where
+    tenXStart = Started (startOf TenXFlow (ByUser OwnPr))
+    -- One to four breakdowns of one to four tasks each, every id fresh.
+    genPlans :: Gen [Int]
+    genPlans = Gen.list (Range.linear 1 4) (Gen.int (Range.linear 1 4))
+    {- Each breakdown's events beside its seq, that of its first add: the
+    start is seq 0 and the Fuel seq 1, then per breakdown its override, its
+    adds and its close. -}
+    planned :: [Int] -> [(Natural, [Event])]
+    planned sizes =
+        [ ( fromIntegral (2 + sum (map (+ 2) (take k sizes)) + 1)
+          , Overridden (StateName "breakdown") "re-plan"
+                : [ TaskAdded 0 (plainTask ("b" <> Text.show k <> "t" <> Text.show i) [])
+                  | i <- [1 .. size]
+                  ]
+                    <> [stepTook (BreakdownDone engineers TasksAdded)]
+          )
+        | (k, size) <- zip [0 :: Int ..] sizes
+        ]
+
 waitingFanOuts :: Spec
 waitingFanOuts = describe "a waiting request's fan-out" $ do
     it "ties a child to its task while another request has focus" $

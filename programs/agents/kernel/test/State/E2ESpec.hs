@@ -1772,6 +1772,58 @@ spec = describe "the state binary" $ do
                         ["task", "add", "fix", "Fix", "--branch", "fix", "--fuel", "balanced"]
                 (baseless.code, baseless.err) `shouldSatisfy` \(code, err) -> code == 2 && mentions "--base" err
 
+            it
+                "breaks down by a task add each, then changes and drops a task, and show prints the plan"
+                $ \repo -> do
+                    run <- tenXAtFanOut bin repo
+                    for_
+                        [
+                            [ "task"
+                            , "change"
+                            , "t2"
+                            , "--title"
+                            , "Task two"
+                            , "--after"
+                            , "none"
+                            , "--qa"
+                            , "yes"
+                            ]
+                        , taskAdd (plainTask "t3" ["t2"])
+                        , ["task", "drop", "t1"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    shown <- succeeded =<< state bin repo ["show"]
+                    resumed <- succeeded =<< state bin repo ["resume"]
+                    brief <- succeeded =<< state bin repo ["brief", "engineer", "--task", "t2"]
+                    events <-
+                        eventsOf
+                            ["task_added", "task_changed", "task_dropped", "breakdown.done"]
+                            repo
+                            run
+                    ( filter ("task t" `Text.isInfixOf`) shown
+                        , [ Text.words line
+                          | line <- resumed
+                          , any (`Text.isPrefixOf` Text.strip line) ["t1 ", "t2 ", "t3 "]
+                          ]
+                        , take 2 brief
+                        , map fst events
+                        )
+                        `shouldBe` ( ["task t2: not started, tries 0", "task t3: not started, tries 0"]
+                                   ,
+                                       [ ["t2", "planned", "no", "on_default", "-", "-", "-"]
+                                       , ["t3", "planned", "no", "on_default", "-", "-", "-", "after", "t2"]
+                                       ]
+                                   , ["Task: t2", "Title: Task two"]
+                                   ,
+                                       [ "task_added"
+                                       , "task_added"
+                                       , "breakdown.done"
+                                       , "task_changed"
+                                       , "task_added"
+                                       , "task_dropped"
+                                       ]
+                                   )
+
             it "adds a task mid-run and spawns it" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
                 _ <- succeeded =<< state bin repo (taskAdd (plainTask "fix" []))
