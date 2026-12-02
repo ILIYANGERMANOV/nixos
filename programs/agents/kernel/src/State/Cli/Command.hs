@@ -890,7 +890,7 @@ commandInfo steps scope =
                 <*> baseOption
                 <*> branchOption
                 <*> fuelOption
-                <*> taskOptions
+                <*> taskOptions TakesDefault
     taskChange =
         sub "change" "Change a task at any step: each option given replaces its field" $
             ( \raw title base branch fuel edits ->
@@ -908,7 +908,7 @@ commandInfo steps scope =
                 <*> optional baseOption
                 <*> optional branchOption
                 <*> optional fuelOption
-                <*> taskOptions
+                <*> taskOptions KeepsField
     taskDrop =
         sub "drop" "Drop a task no agent works on and no live task builds on" $
             (\raw -> Right (OnRun (Record (OnTask (TaskId raw) TaskDropped))))
@@ -1086,8 +1086,8 @@ newTask taskId title base branch fuel =
 sets its field, the rest are left as they are. A repo or worktree once set
 is not unset: a task's next breakdown names it afresh.
 -}
-taskOptions :: Optparse.Parser (Either Failure (Task -> Task))
-taskOptions =
+taskOptions :: Absent -> Optparse.Parser (Either Failure (Task -> Task))
+taskOptions absent =
     fmap (foldr (.) id) . sequence
         <$> sequenceA
             [ setting afterOf (\deps task -> task {deps})
@@ -1095,33 +1095,33 @@ taskOptions =
                     ( textOption
                         "after"
                         "<id>,...|none"
-                        "the tasks it waits on to merge (default none)"
+                        (defaulted "none" "the tasks it waits on to merge")
                     )
             , setting (yesNo "--qa") (\qa task -> task {qa})
-                <$> optional (textOption "qa" "yes|no" "its child runs QA (default no)")
+                <$> optional (textOption "qa" "yes|no" (defaulted "no" "its child runs QA"))
             , setting (yesNo "--heavy") (\heavy task -> task {heavy})
                 <$> optional
-                    (textOption "heavy" "yes|no" "advisory: the work is heavy (default no)")
+                    (textOption "heavy" "yes|no" (defaulted "no" "advisory: the work is heavy"))
             , setting securityOf (\security task -> task {security})
                 <$> optional
                     ( textOption
                         "security"
                         ("<" <> choices topicText <> ">,...|none")
-                        "the security-sensitive work its brief flags (default none)"
+                        (defaulted "none" "the security-sensitive work its brief flags")
                     )
             , setting shapeOf (\shape task -> task {shape})
                 <$> optional
                     ( textOption
                         "shape"
                         "own_pr|round_on:<url>"
-                        "its own PR, or a round on an open one (default own_pr)"
+                        (defaulted "own_pr" "its own PR, or a round on an open one")
                     )
             , setting (named "plan" (parseByName planName)) (\plan task -> task {plan})
                 <$> optional
                     ( textOption
                         "plan"
                         (choices planName)
-                        "who settles its plan: its child, or you already (default child_confirms)"
+                        (defaulted "child_confirms" "who settles its plan: its child, or you already")
                     )
             , setting repoOf (\repo task -> task {repo = Just repo})
                 <$> optional (textOption "repo" "<owner/name>" "the GitHub repo its work lands in")
@@ -1132,10 +1132,13 @@ taskOptions =
                     ( textOption
                         "flow"
                         (choices Codec.flowText)
-                        "the flow its child run follows (default engineer)"
+                        (defaulted "engineer" "the flow its child run follows")
                     )
             ]
   where
+    defaulted value about = case absent of
+        TakesDefault -> about <> " (default " <> value <> ")"
+        KeepsField -> about
     afterOf raw = first (usage ("--after " <> raw)) (toList <$> depsOf raw)
     yesNo flag = \case
         "yes" -> Right True
@@ -1164,6 +1167,11 @@ taskOptions =
             ("--worktree " <> raw)
             ("a worktree is " <> Text.pack shellPathRule)
             (shellPath (Text.unpack raw))
+
+{- | What an option left out does: @add@ gives the field 'newTask''s
+default, @change@ keeps the field as it is, so its help names no default.
+-}
+data Absent = TakesDefault | KeepsField
 
 -- | An option's edit: given, its parse sets the field; absent, the task is as it was.
 setting ::

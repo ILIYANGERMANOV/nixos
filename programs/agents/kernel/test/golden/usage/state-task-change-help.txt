@@ -16,20 +16,17 @@ Available options:
                            what the task's branch starts from
   --branch <branch>        the task's branch
   --fuel low|balanced|max  the Fuel its child run takes
-  --after <id>,...|none    the tasks it waits on to merge (default none)
-  --qa yes|no              its child runs QA (default no)
-  --heavy yes|no           advisory: the work is heavy (default no)
+  --after <id>,...|none    the tasks it waits on to merge
+  --qa yes|no              its child runs QA
+  --heavy yes|no           advisory: the work is heavy
   --security <ci|auth|database|secrets>,...|none
-                           the security-sensitive work its brief flags (default
-                           none)
+                           the security-sensitive work its brief flags
   --shape own_pr|round_on:<url>
-                           its own PR, or a round on an open one (default
-                           own_pr)
+                           its own PR, or a round on an open one
   --plan child_confirms|parent_decided
                            who settles its plan: its child, or you already
-                           (default child_confirms)
   --repo <owner/name>      the GitHub repo its work lands in
   --worktree <path>        the worktree its child run starts in
   --flow engineer|10x|architect|chief
-                           the flow its child run follows (default engineer)
+                           the flow its child run follows
   -h,--help                Show this help text

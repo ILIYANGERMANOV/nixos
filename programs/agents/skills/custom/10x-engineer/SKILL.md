@@ -248,9 +248,9 @@ branch starts from, one of:
   stacked task with no dep, spawned once its base task's branch is pushed.
   A task with a dep takes the base its dep merges into.
 
-A bare branch name is refused, and so are the ids `head` and `none`. An id
-any breakdown of the run holds, now or replaced, is refused too: pick a
-fresh one. Then `state record breakdown.done` closes the breakdown over the
+A bare branch name as `--base` is refused, and so are the task ids `head`
+and `none`. An id the run ever used, dropped included, is refused too: pick
+a fresh one. Then `state record breakdown.done` closes the breakdown over the
 tasks added. A task outside it, a base fix or an epic's final PR, joins
 mid-run with `state task add`. The final PR's task has base `on_default`
 and branch `epic/<name>`.
@@ -316,18 +316,22 @@ breakdown in place, at whatever step the run is. Running children, PRs and
 held wakes carry on:
 
 - Add: `state task add`, as in Breakdown.
-- Drop: `state task drop <id>`. It is refused while the task's child runs
-  or a live task waits on it: stop the child first. To keep the task but
+- Drop: `state task drop <id>`. It is refused while the task's child runs,
+  an open question or wait included, or while a live task depends on it or
+  takes it as its `on_task` base. To end the child, wait for its final
+  hand-back, or stop its agent and run `state stop failed <why>` in its
+  worktree. To keep the task but
   settle it with a reason, `state record task <id> parked <why>`.
 - Reshape, restack or change deps: `state task change <id>` with the add
   flags to replace, as `--base <base> --after <t>,...|none`. The rest stay.
   The base may name any task. `--after none` clears the deps. A cycle is
   refused `task_cycle`.
 
-A new `breakdown.done` is only for a real next round (Next round), once no
-agent works on a task. Its old tasks stay, as they stood, in `state show`
-and `state resume`, listed as replaced. The next round's tasks take fresh
-ids: a reused id is refused.
+A real next round (Next round) starts a fresh plan at its first `state task
+add` at the breakdown step, refused while an agent works on a task. Its
+`breakdown.done` closes that plan. The old tasks stay, as they stood, in
+`state show` and `state resume`, listed as replaced. The next round's tasks
+take fresh ids: an id the run ever used, dropped included, is refused.
 
 **Round on a PR.** More work on one task's PR in review or kept:
 `state record task <id> round <url>`, then rewrite `briefs/<id>.md` from
