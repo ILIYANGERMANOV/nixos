@@ -39,9 +39,7 @@ import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
-import Data.Foldable (toList)
 import Data.Int (Int64)
-import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -80,7 +78,6 @@ import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
 import State.Requirement qualified as Requirement
-import State.Requirement.Id qualified as RequirementId
 import State.Review.Reviewer (
     Depth,
     Lane (..),
@@ -791,7 +788,7 @@ reviewerData reviewer =
         Locked HouseRules -> mempty
         Locked Tests -> mempty
         Grouped _ requirements ->
-            "requirements" .= map RequirementId.requirementIdText (toList requirements)
+            "requirements" .= Artifact.requirementGroupData requirements
 
 reviewerOf :: Object -> Parser Reviewer
 reviewerOf obj =
@@ -801,11 +798,7 @@ reviewerOf obj =
         LaneId HouseRulesLane -> pure (Locked HouseRules)
         LaneId TestsLane -> pure (Locked Tests)
         GroupId n ->
-            Grouped n
-                <$> ( obj .: "requirements"
-                        >>= traverse (named "requirement id" RequirementId.parseRequirementId)
-                        >>= maybe (fail "a group reviews one requirement at least") pure . NonEmpty.nonEmpty
-                    )
+            Grouped n <$> (obj .: "requirements" >>= Artifact.requirementGroupOf)
   where
     depthNamed :: Text -> Parser Depth
     depthNamed = named "reviewer depth" (parseByName depthText)

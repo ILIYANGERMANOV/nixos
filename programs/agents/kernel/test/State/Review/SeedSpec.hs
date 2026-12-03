@@ -5,7 +5,12 @@ import Hedgehog (Gen, PropertyT, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
-import State.Review.Reviewer (Depth (..), LockedReviewer (..))
+import State.Review.Reviewer (
+    Depth (..),
+    Lane (..),
+    LockedReviewer (..),
+    laneOf,
+ )
 import State.Review.Seed (
     DiffFacts (..),
     GroupCount (..),
@@ -37,8 +42,8 @@ spec = describe "lockedReviewers" $ do
     it "seeds all four lanes at Max on code and sensitive diffs" . hedgehog $ do
         (_, _, facts, groups) <- seeding
         tier <- forAll (Gen.element [Code, Sensitive])
-        map laneName (lockedReviewers Max tier facts groups)
-            === ["blockers", "regressions", "house-rules", "tests"]
+        map laneOf (lockedReviewers Max tier facts groups)
+            === [BlockersLane, RegressionsLane, HouseRulesLane, TestsLane]
 
     it "seeds none on a trivial docs-only or code diff at Low" . hedgehog $ do
         (_, _, facts, groups) <- seeding
@@ -66,7 +71,7 @@ spec = describe "lockedReviewers" $ do
                 `shouldBe` [Blockers Deep, HouseRules, Tests]
 
         it
-            "seeds on docs-only blockers on a sweep hit and house-rules on a model change"
+            "seeds on docs-only blockers on a sweep hit, house-rules on a model change"
             $ ( lockedReviewers Balanced DocsOnly noFacts (GroupCount 0)
               , lockedReviewers
                     Balanced
@@ -99,10 +104,3 @@ isBlockers = \case
     Regressions -> False
     HouseRules -> False
     Tests -> False
-
-laneName :: LockedReviewer -> String
-laneName = \case
-    Blockers _ -> "blockers"
-    Regressions -> "regressions"
-    HouseRules -> "house-rules"
-    Tests -> "tests"

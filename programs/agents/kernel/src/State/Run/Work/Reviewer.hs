@@ -20,7 +20,6 @@ module State.Run.Work.Reviewer (
     seeding,
     regrouped,
     briefPrefix,
-    briefLine,
     briefReviewer,
     sent,
     ended,
@@ -32,10 +31,9 @@ module State.Run.Work.Reviewer (
 
 import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty)
-import Data.Maybe (isNothing, listToMaybe)
+import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Data.Text qualified as Text
 import Data.Void (Void, absurd)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
@@ -145,28 +143,13 @@ regrouped groups work =
     next = 1 + maximum (0 : [n | GroupId n <- Set.toList (Set.union live work.dropped)])
     live = Set.fromList (map reviewerId (Work.nodesOf kind work))
 
-{- | The line a reviewer's brief opens with, naming the reviewer it works:
-the spawn hook reads it back ('briefReviewer').
--}
-briefLine :: ReviewerId -> Text
-briefLine reviewer = briefPrefix <> " " <> reviewerIdText reviewer
-
+-- | The line a reviewer's brief opens with, @Reviewer: <id>@, names the reviewer it works.
 briefPrefix :: Text
 briefPrefix = "Reviewer:"
 
-{- | The reviewer a worker of this role works, by its first @Reviewer: <id>@
-line ('briefLine'): only the kind's worker works one.
--}
+-- | The reviewer a worker of this role works, by its first @Reviewer: <id>@ line.
 briefReviewer :: AgentRole -> Text -> Maybe ReviewerId
-briefReviewer role brief
-    | role == kind.worker =
-        listToMaybe
-            [ reviewer
-            | line <- Text.lines brief
-            , Just rest <- [Text.stripPrefix briefPrefix (Text.strip line)]
-            , Just reviewer <- [parseReviewerId (Text.strip rest)]
-            ]
-    | otherwise = Nothing
+briefReviewer = Work.briefNode kind briefPrefix parseReviewerId
 
 {- | A worker's span started on the reviewer its brief names: its next
 attempt, refused once its retries or successors are spent. A brief naming

@@ -114,6 +114,10 @@ module State.Run.Work (
     busy,
     tries,
     retryLeft,
+
+    -- * Briefs
+    briefNode,
+    linesAfter,
 ) where
 
 import Control.Monad (foldM)
@@ -126,7 +130,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing, listToMaybe)
+import Data.Maybe (isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -1125,3 +1129,21 @@ sets it aside.
 retryLeft :: (Eq i) => Kind w i a s -> Fuel -> Work i a s n -> i -> Bool
 retryLeft kind fuel work node =
     toInteger (tries kind work node) <= toInteger (atFuel fuel kind.retries)
+
+{- | The node a worker of this role works, by its brief's first line that
+opens with the prefix and names one: only the kind's worker works one, so
+another role's prompt quoting the line names none.
+-}
+briefNode ::
+    Kind w i a s -> Text -> (Text -> Maybe i) -> AgentRole -> Text -> Maybe i
+briefNode kind prefix parse role brief
+    | role == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
+    | otherwise = Nothing
+
+-- | What follows the prefix on each line that opens with it, stripped.
+linesAfter :: Text -> Text -> [Text]
+linesAfter prefix text =
+    [ Text.strip rest
+    | line <- Text.lines text
+    , Just rest <- [Text.stripPrefix prefix (Text.strip line)]
+    ]

@@ -56,17 +56,30 @@ noFacts = DiffFacts False False False False
 
 -- | The switch of each fact, as @tier.done@ and @state reviewers@ take them.
 factSwitches :: [Text]
-factSwitches = ["changes-model", "changes-tests", "sweep-hit", "trivial"]
+factSwitches = map switchText [minBound .. maxBound]
 
 -- | The facts whose switches are on, each by its name in 'factSwitches'.
 factsBy :: (Text -> Bool) -> DiffFacts
 factsBy on =
     DiffFacts
-        { changesModel = on "changes-model"
-        , changesTests = on "changes-tests"
-        , sweepHit = on "sweep-hit"
-        , trivial = on "trivial"
+        { changesModel = switched ChangesModel
+        , changesTests = switched ChangesTests
+        , sweepHit = switched SweepHit
+        , trivial = switched Trivial
         }
+  where
+    switched = on . switchText
+
+-- | A fact's switch: one per field of 'DiffFacts'.
+data Switch = ChangesModel | ChangesTests | SweepHit | Trivial
+    deriving stock (Enum, Bounded)
+
+switchText :: Switch -> Text
+switchText = \case
+    ChangesModel -> "changes-model"
+    ChangesTests -> "changes-tests"
+    SweepHit -> "sweep-hit"
+    Trivial -> "trivial"
 
 -- | How many requirement groups the review-lead drew.
 newtype GroupCount = GroupCount Natural

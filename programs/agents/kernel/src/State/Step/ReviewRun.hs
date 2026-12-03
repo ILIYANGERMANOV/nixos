@@ -12,19 +12,19 @@ module State.Step.ReviewRun (
 
 import Data.Aeson (Object, (.:), (.=))
 import Data.Aeson.Types (Parser)
-import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
-import Data.List.NonEmpty qualified as NonEmpty
 import State.Category.Fuel (parseByName)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
-import State.Requirement.Id (
-    RequirementId,
-    parseRequirementId,
-    requirementIdText,
- )
+import State.Requirement.Id (RequirementId)
 import State.Review.Seed (DiffFacts (..), Tiered (..), tierText)
-import State.Step.Artifact (Picks, picksData, picksOf)
+import State.Step.Artifact (
+    Picks,
+    picksData,
+    picksOf,
+    requirementGroupData,
+    requirementGroupOf,
+ )
 
 type data ReviewRunStep = TierS | GroupS | AwaitReviewers | Judge | HandBack
 
@@ -102,7 +102,7 @@ instance StepSet ReviewRunStep where
                 <> "changes_tests" .= facts.changesTests
                 <> "sweep_hit" .= facts.sweepHit
                 <> "trivial" .= facts.trivial
-        GroupDone groups -> "groups" .= map (map requirementIdText . toList) groups
+        GroupDone groups -> "groups" .= map requirementGroupData groups
         AwaitReviewersDone -> mempty
         JudgeDone picks -> picksData picks
         HandBackDone -> mempty
@@ -116,12 +116,7 @@ instance StepSet ReviewRunStep where
         ]
 
 groupsOf :: Object -> Parser (Outcome GroupS 'Continued)
-groupsOf o = o .: "groups" >>= fmap GroupDone . traverse group
-  where
-    group raw =
-        traverse requirement raw
-            >>= maybe (fail "a requirement group is empty") pure . NonEmpty.nonEmpty
-    requirement raw = maybe (fail "no such requirement id") pure (parseRequirementId raw)
+groupsOf o = o .: "groups" >>= fmap GroupDone . traverse requirementGroupOf
 
 tierOf :: Object -> Parser (Outcome TierS 'Continued)
 tierOf o =

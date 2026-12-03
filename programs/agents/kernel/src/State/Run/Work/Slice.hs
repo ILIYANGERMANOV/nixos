@@ -210,34 +210,20 @@ briefHead slice version = ["Slice: " <> sliceIdText slice, briefLine version]
 briefLine :: Natural -> Text
 briefLine version = "Brief: v" <> tshow version
 
-{- | The slice a worker of this role works, by its first @Slice: <id>@
-line ('briefHead'): only the kind's worker works one, so another role's
-prompt quoting the line names none.
--}
+-- | The slice a worker of this role works, by its first @Slice: <id>@ line ('briefHead').
 briefSlice :: AgentRole -> Text -> Maybe SliceId
-briefSlice role brief
-    | role == kind.worker =
-        listToMaybe
-            (mapMaybe (either (const Nothing) Just . newSliceId) (linesAfter "Slice:" brief))
-    | otherwise = Nothing
+briefSlice =
+    Work.briefNode kind "Slice:" (either (const Nothing) Just . newSliceId)
 
 -- | The version a prompt's @Brief: v<n>@ line names, its first such line ('briefHead').
 briefVersion :: Text -> Maybe Natural
-briefVersion = listToMaybe . mapMaybe parseVersion . linesAfter "Brief:"
+briefVersion = listToMaybe . mapMaybe parseVersion . Work.linesAfter "Brief:"
 
 -- | A brief version as a @Brief:@ line spells it: @v@ and a number from 1.
 parseVersion :: Text -> Maybe Natural
 parseVersion raw = case Text.Read.decimal <$> Text.stripPrefix "v" (Text.strip raw) of
     Just (Right (version, "")) | version > 0 -> Just version
     _ -> Nothing
-
--- | What follows the prefix on each line that opens with it, stripped.
-linesAfter :: Text -> Text -> [Text]
-linesAfter prefix text =
-    [ Text.strip rest
-    | line <- Text.lines text
-    , Just rest <- [Text.stripPrefix prefix (Text.strip line)]
-    ]
 
 {- | Where a live slice stands, as the lead acts on it at @implement@. Its
 brief's live version is 'liveVersion'.

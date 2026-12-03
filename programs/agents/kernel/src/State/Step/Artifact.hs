@@ -72,6 +72,7 @@ module State.Step.Artifact (
     draftData,
     commitData,
     picksData,
+    requirementGroupData,
     tasksData,
     breakdownTasksData,
     taskEncoding,
@@ -84,6 +85,7 @@ module State.Step.Artifact (
     draftOf,
     commitOf,
     picksOf,
+    requirementGroupOf,
     breakdownOf,
     breakdownTasksOf,
     taskOf,
@@ -674,6 +676,16 @@ picksOf obj =
                 <*> (Version <$> verdict .: "version")
         "legacy" -> Legacy <$> verdict .: "text"
         other -> unknownCase "verdict key" other
+
+-- | A requirement group as the log lists it: its ids.
+requirementGroupData :: NonEmpty RequirementId -> [Text]
+requirementGroupData = map requirementIdText . toList
+
+-- | A requirement group the log lists: one id at least.
+requirementGroupOf :: [Text] -> Parser (NonEmpty RequirementId)
+requirementGroupOf raw =
+    traverse (named "requirement id" parseRequirementId) raw
+        >>= maybe (fail "a requirement group is empty") pure . NonEmpty.nonEmpty
 
 -- | A breakdown as a legacy @breakdown.done@ lists it.
 breakdownOf :: Value -> Parser Tasks
