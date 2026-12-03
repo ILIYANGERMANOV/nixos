@@ -117,7 +117,7 @@ Extra structure, one constructor each:
 | `Exit`, `Catch` | raise into the exit; `Catch` post-composes the codiagonal `[id, id] : b + b -> b`. `Exit` raises one type; a sum `b` is raised only by a step's labelled exits, and `Catch` passes each summand on as the out's summand of its label | leave early; go on from the exit as if it were the out |
 | `Loop` | Elgot-shaped: a body `a -> a + b` (out `a` goes round, exit `b` leaves) gives `a -> b`, like Elgot's `f†`. `b` may be a sum, routed by label to a `Case` after the loop. Fixpoint law tested: `Loop n f = Catch (f :> Loop n f)`, with a sum exit too | run the body until it exits, one of several ways |
 | `Each` | map over a list, `a -> b` to `List a -> List b` | the body once per item, in order |
-| `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]). `Fork :: Group b -> Flow f c 'Nothing b -> Flow (ForkS f) a 'Nothing a`: the body's input `c` is free, as a child run starts from its own init. A group's `Runner` is `Agents AgentRole \| ChildRuns FlowName` | start child runs, then wait for all, results in fork order. The engineer's review forks one child review run (`ChildRuns ReviewFlow`) and awaits it |
+| `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]). `Fork :: Group b -> Flow f c 'Nothing b -> Flow (ForkS f) a 'Nothing a`: the body's input `c` is free, as a child run starts from its own init. A group's `Runner` is `Agents AgentRole \| ChildRuns FlowName` | start workers or child runs, then wait for all, results in fork order. A work graph may schedule the items: an item starts once the items it waits on are merged, and the await leaves once every live item is settled. An `Agents` group sends subagents (implementers, reviewers); a `ChildRuns` await counts child runs only. The engineer's review forks one child review run (`ChildRuns ReviewFlow`) and awaits it |
 | `Capped` | a meter: a limit per Fuel level, then `AtCap = Refuse \| Stop \| Extend` ([Meter.hs][meter]) | at most this many spends, then refuse, stop or ask the user |
 | `Scope` | the scope path is the free monoid on names; `qualify` is its action on state names (CWM VII.4) | one flow placed twice gets distinct state names |
 | `Handle` | removes one effect from the term's grade | says who answers a pick, a question, a focus wait or an await |
@@ -149,8 +149,9 @@ An engineer run that picks rows, fixes once and re-reviews. Names are from
 - **Objects.** The nodes of `graph F` ([Graph.hs][graph]): each state's
   place, the out port and the exit.
 - **Arrows.** Paths of edges. An edge is keyed by `(place, event)`, so from
-  a state an event names at most one edge. Two kinds of edge are taken with
-  no event: an await's `done` and a parallel's fork ([Path.hs][path]).
+  a state an event names at most one edge. Three kinds of edge are taken
+  with no event: an await's `done`, a parallel's fork, and a pure join right
+  after its await, such as `implement` and `judged` ([Path.hs][path]).
 - **Identity.** The empty path.
 - **Composition.** Concatenation. `Run(F)` is the free category on the
   graph of `F` (CWM II.7).
@@ -284,12 +285,13 @@ recursion. The target composes by [`glue`][glue]:
 ### graph is not a functor
 
 [`graph`][whole] is `whole =<< part`. `whole` closes a whole flow (one in
-type, one out type, no sum). It keeps only reachable states and adds three
+type, one out type, no sum). It keeps only reachable states and adds four
 checks that look at the whole graph:
 
 - `SameState`: two states of one name.
 - `RefuseWithoutWayOut`: a `Refuse` cap with no edge out of its loop.
 - `NotAwaited`: a fork with a way out that passes no await.
+- `JoinNotAwaited`: a pure join entered other than by an await's `done`.
 
 These do not compose. `Do Describe :> Do FixPR` and `Do FixPR` each draw,
 but `Do Describe :> Do FixPR :> Do FixPR` is refused with `SameState`
@@ -482,9 +484,10 @@ These are Nix assertions over the real step table, run as the
 The design lives in
 [ADR 0018](../adr/0018-category-model-haskell-state.md) (the model, Fuel,
 the law table), [ADR 0020](../adr/0020-flow-core-from-sums-and-elgot.md)
-(the flow core), [ADR 0021](../adr/0021-flow-effects.md) (effects) and
+(the flow core), [ADR 0021](../adr/0021-flow-effects.md) (effects),
 [ADR 0014](../adr/0014-pure-core-event-sourced-flow.md) (the event log and
-the fold).
+the fold) and [ADR 0024](../adr/0024-work-graph-folded-from-edits.md) (the
+work graph a fork schedules).
 
 ## Sources
 

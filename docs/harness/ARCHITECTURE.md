@@ -58,8 +58,8 @@ Paths below are under `programs/agents/kernel/src/`.
 | Layer | Holds | Start reading |
 |---|---|---|
 | `State/Category/`, `State/Step/` | the model: artifact types, typed steps, the `Flow` term, its graph, Fuel, meters; the concrete steps by layer (plan, build, review, ship, gather, fan-out) | [`Flow.hs`][flowhs], [`Catalog.hs`][catalog], [CATEGORY-THEORY](CATEGORY-THEORY.md) |
-| `State/Flow/`, `State/Role.hs`, `State/Table.hs` | the blocks every flow shares, the combinators that glue them, the named flows under `Role/` (engineer, 10x, architect, chief), the roles that lead them, the step table | [`Block.hs`][block], [`Combinator.hs`][combinator], [`Role/`][roles], [FLOWS](FLOWS.md) |
-| `State/Run/` | the log's events, its codec, the fold that turns a log into state, the authority table, the work graph (`Work.hs`) | [`Fold.hs`][fold], [RUN-LOOP](RUN-LOOP.md) |
+| `State/Flow/`, `State/Role.hs`, `State/Table.hs` | the blocks every flow shares, the combinators that glue them, the named flows under `Role/` (engineer, 10x, architect, review, chief), the roles that lead them, the step table | [`Block.hs`][block], [`Combinator.hs`][combinator], [`Role/`][roles], [FLOWS](FLOWS.md) |
+| `State/Run/` | the log's events, its codec, the fold that turns a log into state, the authority table, the work graph (`Work.hs`) and its kinds under `Work/` (10x tasks, slices, reviewers) | [`Fold.hs`][fold], [RUN-LOOP](RUN-LOOP.md) |
 | `State/Protocol/` | what a run says to its agents: the next action, the record grammar, hand-backs, hooks | [`Advice.hs`][advice] |
 | `State/Cli/` | the command line, the effect shell, the Mermaid render | [`Command.hs`][command] |
 
