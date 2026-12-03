@@ -704,6 +704,28 @@ CREATE TABLE spans (
   CONSTRAINT spans_handback_token_only_when_ended CHECK (handback_token IS NULL OR ended_at IS NOT NULL),
   CONSTRAINT spans_handback_only_when_ended CHECK (handback IS NULL OR ended_at IS NOT NULL)
 ) STRICT;
+CREATE TABLE feedback (
+  -- What the user said of a run's work, and where the run stood when they said it.
+  -- The time and commit are the event's: events.time and events.head_sha.
+
+  -- The run.
+  run_id      TEXT    NOT NULL REFERENCES runs (id),
+  -- The seq of the feedback event.
+  id          INTEGER NOT NULL,
+  -- How the user feels about the work.
+  sentiment   TEXT    NOT NULL
+              CONSTRAINT feedback_sentiment_enum CHECK (sentiment IN ('negative', 'neutral', 'positive')),
+  -- The user's words.
+  text        TEXT    NOT NULL,
+  -- The flow state the run was at, such as review or gather/researchers.
+  step        TEXT    NOT NULL,
+  -- The run's own pull request then. Optional: none before the draft.
+  pr_url      TEXT,
+  -- The branch the run's pull request came from then. Optional: none before the draft.
+  head_branch TEXT,
+  PRIMARY KEY (run_id, id),
+  FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq)
+) STRICT;
 CREATE VIEW v_sessions AS
 -- One row per harness session of a run, from the event envelope. Events with no session are left out.
 SELECT

@@ -19,7 +19,13 @@ import Data.Time.Format.ISO8601 (iso8601ParseM)
 import State.Run.Event (RunId)
 
 -- | A fixed report: its columns are the body's table (#552 slice 6).
-data Report = RunsReport | StepsReport | SignalsReport | GapsReport | WaitsReport
+data Report
+    = RunsReport
+    | StepsReport
+    | SignalsReport
+    | GapsReport
+    | FeedbackReport
+    | WaitsReport
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The report's name on the command line.
@@ -29,6 +35,7 @@ reportName = \case
     StepsReport -> "steps"
     SignalsReport -> "signals"
     GapsReport -> "gaps"
+    FeedbackReport -> "feedback"
     WaitsReport -> "waits"
 
 {- | The rows a report keeps: at or after this time, by the row's own time,

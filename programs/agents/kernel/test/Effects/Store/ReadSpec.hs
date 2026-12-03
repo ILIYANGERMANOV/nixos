@@ -18,7 +18,7 @@ import Effects.Store.Fixtures (asking, atStore, contextRun)
 import Hedgehog (evalIO, forAll, (===))
 import State.Category.Fuel (Fuel (Balanced))
 import State.Cli.Query (Report (..), SqlRefusal (..), Window (..), parseSince)
-import State.Run.Event (Envelope (..), Event (GapMoved, Gapped), RunId)
+import State.Run.Event (Envelope (..), Event (FedBack, GapMoved, Gapped), RunId)
 import State.Run.EventGen (
     bareGap,
     fuelSet,
@@ -27,7 +27,9 @@ import State.Run.EventGen (
     run,
     runId,
     started,
+    titled,
  )
+import State.Run.Feedback (Sentiment (Negative))
 import State.Run.Fold (RunState (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Closure (..), GapMove (..), Tracked (..), isOpen)
@@ -108,9 +110,9 @@ spec = describe "the store's read side" $ do
                             , "engineer"
                             , "active"
                             , at 1
-                            , at 5
+                            , at 6
                             , "0"
-                            , "5"
+                            , "6"
                             , "0"
                             , "\\N"
                             , "\\N"
@@ -194,6 +196,34 @@ spec = describe "the store's read side" $ do
                                    ]
                                ]
 
+        it "feedback: each feedback as <run>:<seq>, where the run stood, and the words" $
+            withFixture (cellsOf <$> Log.report FeedbackReport everything)
+                `shouldReturn` [
+                                   [ "feedback"
+                                   , "time"
+                                   , "flow"
+                                   , "step"
+                                   , "task_id"
+                                   , "pr_url"
+                                   , "head_branch"
+                                   , "head_sha"
+                                   , "sentiment"
+                                   , "text"
+                                   ]
+                               ,
+                                   [ "g1ap:6"
+                                   , timeOf 6
+                                   , "engineer"
+                                   , "gather"
+                                   , "\\N"
+                                   , "\\N"
+                                   , "\\N"
+                                   , "\\N"
+                                   , "negative"
+                                   , "too slow"
+                                   ]
+                               ]
+
         it "waits: per run and step, its visits, time, agent time and rest" $
             withFixture (cellsOf <$> Log.report WaitsReport (Window Nothing (Just run)))
                 `shouldReturn` [
@@ -271,7 +301,7 @@ spec = describe "the store's read side" $ do
     at = timeOf
     timeOf n = Field.encode Field.time (lineOf run n started).ts
 
--- | The store a test reads: the context run, and a run of gaps, one closed.
+-- | The store a test reads: the context run, and a run of gaps, one closed, then feedback.
 withFixture :: (forall es. (Log :> es) => Eff es a) -> IO a
 withFixture program = withSystemTempDirectory "state-read" $ \dir -> seed dir >> atStore dir program
 
@@ -297,6 +327,7 @@ gapRun =
                , Gapped (bareGap "slow")
                , Gapped (bareGap "done")
                , GapMoved 4 (Close (WontFix (oneLine "not now")))
+               , FedBack Negative (titled "too slow")
                ]
         )
 

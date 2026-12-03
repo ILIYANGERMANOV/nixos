@@ -928,6 +928,7 @@ commandInfo steps scope =
         SignalsReport ->
             "Each refusal, stop, override, void, extension and stuck question (v_signals)"
         GapsReport -> "Each gap: where its fix stands, and who reported it"
+        FeedbackReport -> "Each recorded feedback: its sentiment, words, and where the run stood"
         WaitsReport -> "Per run and step: visits, time, agent time and time with no agent"
     sinceOf raw =
         maybe

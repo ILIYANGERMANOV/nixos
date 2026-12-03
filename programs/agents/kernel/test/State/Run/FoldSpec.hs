@@ -936,7 +936,7 @@ spec = describe "State.Run.Fold" $ do
                     _ -> False
 
     it "stuck_after_two_same_rounds" . hedgehog $ do
-        -- Up to Max's 5 re-reviews, each a pick of the loop.
+        -- Up to 5 re-reviews, under Max's cap of 8, each a pick of the loop.
         rows <- forAll (Gen.list (Range.linear 1 5) (Gen.subsequence ["A", "B", "C"]))
         state <-
             evalEither
