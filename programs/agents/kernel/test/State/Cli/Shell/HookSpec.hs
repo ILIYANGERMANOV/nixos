@@ -5,7 +5,7 @@ binary.
 module State.Cli.Shell.HookSpec (spec) where
 
 import Control.Monad (void)
-import Data.Aeson (Value (..), decodeStrictText)
+import Data.Aeson (Value (..), decodeStrictText, object, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
@@ -29,8 +29,7 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (GoalInstruction),
     Session (..),
-    SpanEnding (WithHandback),
-    TokenWord (ReadyWord),
+    Usage (..),
     tookIn,
     verbatimText,
  )
@@ -223,7 +222,7 @@ spec = describe "state-hook over the doubles" $ do
 
             describe "the engineer's child review run" $ do
                 it
-                    "moves the engineer to pick at its lead's hand-back, once the child handed back"
+                    "keeps the engineer at pick past its lead's hand-back, once the child handed back"
                     $ \world -> do
                         engineer <- reviewSpawned world
                         _ <-
@@ -232,15 +231,14 @@ spec = describe "state-hook over the doubles" $ do
                                 engineer
                                 ["R1,R2"]
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
 
                         said <-
                             hook world "handback" (handedBackBy "review-lead" "a1" "READY\nReviewed.\n")
 
-                        events <- loggedEvents world
+                        after <- logged world
                         shown <- succeeded =<< state world ["show"]
-                        said.code `shouldBe` 0
-                        drop (length events - 3) events
-                            `shouldBe` ["spawned", "handed_back", "span_ended"]
+                        (said.code, length after) `shouldBe` (0, length before')
                         shown `shouldContain` ["step: pick"]
 
                 it "waits at the review's await on the child run alone, not its lead's span too" $ \world -> do
@@ -280,9 +278,10 @@ spec = describe "state-hook over the doubles" $ do
                         shown `shouldContain` ["step: pick"]
 
                 it
-                    "ends its lead's span with the child's hand-back, when the lead's own hooks never fire"
+                    "leaves its lead's span open at the child's hand-back, and moves on, when the lead's own hooks never fire"
                     $ \world -> do
                         engineer <- reviewSpawned world
+                        before' <- logged world
                         _ <-
                             childReview
                                 world
@@ -292,11 +291,31 @@ spec = describe "state-hook over the doubles" $ do
 
                         events <- logged world
                         shown <- succeeded =<< state world ["show"]
-                        map (.event) (drop (length events - 1) events)
-                            `shouldSatisfy` \case
-                                [SpanEnded _ (WithHandback ReadyWord _) _] -> True
-                                _ -> False
+                        [() | SpanEnded {} <- map (.event) (drop (length before') events)]
+                            `shouldBe` []
                         shown `shouldContain` ["step: pick"]
+
+                it
+                    "ends its lead's span with the lead's usage at its own stop hook, after the child handed back"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        _ <-
+                            succeeded
+                                =<< hook
+                                    world
+                                    "stop"
+                                    (agentStopUsing "review-lead" "a1" (object ["input_tokens" .= (1200 :: Int)]) [])
+
+                        events <- logged world
+                        [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events]
+                            `shouldBe` [Just 1200]
 
                 it
                     "ends the await, and no lead's span, with a child's hand-back while two leads of its role are at work"
@@ -409,7 +428,7 @@ spec = describe "state-hook over the doubles" $ do
                         length after `shouldBe` length before'
 
                 it
-                    "ends its lead's span by the lead's fallback, for a child whose own never came"
+                    "settles the child by the lead's fallback, its span left open, for a child whose own never came"
                     $ \world -> do
                         engineer <- reviewSpawned world
                         child <-
@@ -430,7 +449,7 @@ spec = describe "state-hook over the doubles" $ do
                         events <- loggedEvents world
                         shown <- succeeded =<< state world ["show"]
                         drop (length events - 2) events
-                            `shouldBe` ["handed_back", "span_ended"]
+                            `shouldBe` ["spawned", "handed_back"]
                         shown `shouldContain` ["step: pick"]
 
             describe "two engineer leads of a 10x, spawned by the hook" $ do

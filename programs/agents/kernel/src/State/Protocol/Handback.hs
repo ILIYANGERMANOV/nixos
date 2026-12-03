@@ -120,7 +120,6 @@ import State.Run.Fold (
     fanIn,
     forks,
     returnOf,
-    soleReturnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
 import State.Run.Work (Kind (..))
@@ -408,8 +407,7 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
             -- Its end is heard already: hearing it again is a goal that holds, and writes nothing.
             Just child | childOver state child -> Right (Typed [] Nothing)
             _ ->
-                closed (leadReturned (fanIn state.fans here))
-                    <$> fromChild state (fanIn state.fans here) handback
+                closed [] <$> fromChild state (fanIn state.fans here) handback
         [] -> do
             typed <- fromWorker steps g state worktreeHead next agent handback
             ended <- sliceEnded state agent slice handback
@@ -418,12 +416,6 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
   where
     closed more typed = typed {events = typed.events <> more <> gaps}
     ending = handbackEnding handback.token message
-    {- The child's lead returns with its child's end: its span ends too, when
-    the pairing is sure, the role's one open span and the fan's one running
-    child. Else it stays open: telemetry, which holds no await. -}
-    leadReturned fan = case Work.running fan of
-        [_] -> maybeToList (soleReturnOf state.workers agent agentId ending)
-        _ -> []
     -- Last, so a question's line keeps the qid counted for it.
     gaps =
         map
