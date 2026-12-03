@@ -114,9 +114,10 @@ it hit, then run Phases 2-4.
 3. One verdict per requirement, from the patch and a few reads.
 
 An unrefuted blocker, or a requirement you cannot settle that way, ends the sweep,
-as in Not qualifying. Otherwise the diff is `--trivial`; write the report: a row for each
-always-check hit, the verdicts, the line `Security: Low - sweep clean, <tier>`
-and the verdict.
+as in Not qualifying. Otherwise the diff is `--trivial`: a review run records
+`group.done` with no group and spawns no reviewer. Write the report: a row for
+each always-check hit, the verdicts, the line `Security: Low - sweep clean,
+<tier>` and the verdict.
 
 ## Phase 2 - assumptions, requirements, questions
 
@@ -149,7 +150,7 @@ an assumption. With no such question, do not wait.
 
 | Agent | Brief | Depth |
 |---|---|---|
-| **blockers** | `references/blockers.md`, which it reads | STANDARD; DEEP on the sensitive tier |
+| **blockers** | `references/blockers.md`, which it reads | STANDARD, or DEEP as `state reviewers` names it |
 | **regressions** | `references/regressions.md`, which it reads | STANDARD |
 | **house rules** | `references/house-rules.md`, which it reads | STANDARD |
 | **tests** | `references/tests.md`, which it reads | STANDARD |
@@ -175,9 +176,8 @@ before it?
 **Spawn with `subagent_type: reviewer`, in the foreground**,
 `run_in_background: false`, staggered so siblings
 reuse the cached prompt prefix: the first agent alone in one message, then all
-the others together in the next. Never end a turn while a review agent is
-running: an orchestrator that spawned in the background handed back before its
-agents returned.
+the others together in the next. Wait for each: a background agent dies at
+your hand-back.
 
 **Every prompt starts with the same shared block:**
 
@@ -188,7 +188,8 @@ agents returned.
 3. Your intent summary, in your words - never the raw PR prose.
 4. The assumptions.
 
-**Then the part that differs:** the agent's role, depth and brief, its files by
+**Then the part that differs:** in a review run its `Reviewer: <id>` line,
+the id `state next` names; the agent's role, depth and brief, its files by
 angle with their line ranges in `diff`, and for a brief file the absolute path
 of this skill's `references/` directory. The tests agent also gets
 `/tmp/mutation-$HEAD_SHA/mutation-diff.json` or `no mutant data: <stale|missing>`;

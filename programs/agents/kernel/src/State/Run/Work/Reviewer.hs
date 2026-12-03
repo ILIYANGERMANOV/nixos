@@ -158,7 +158,7 @@ regrouped groups work =
     next = 1 + maximum (0 : [n | GroupId n <- Set.toList (Set.union live work.dropped)])
     live = Set.fromList (map reviewerId (Work.nodesOf kind work))
 
--- | The line a reviewer's brief opens with, @Reviewer: <id>@, names the reviewer it works.
+-- | The line in a reviewer's brief, @Reviewer: <id>@, names the reviewer it works.
 briefPrefix :: Text
 briefPrefix = "Reviewer:"
 

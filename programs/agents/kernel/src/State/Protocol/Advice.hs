@@ -1718,7 +1718,7 @@ atLine steps g state = case state.at of
         | place.name == stepName AwaitReviewers ->
             atPlace place (meaning place)
                 :| [ "spawn every reviewer SPAWN names in one message, each in the foreground, and wait for each: a background child dies when you hand back"
-                   , "each reviewer's brief opens with the line "
+                   , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
                    , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"
