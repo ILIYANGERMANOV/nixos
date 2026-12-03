@@ -9,14 +9,18 @@ module State.Review.Seed (
     DiffFacts (..),
     Tiered (..),
     noFacts,
+    factSwitches,
+    factsBy,
     GroupCount (..),
     lockedReviewers,
+    lockedNames,
 ) where
 
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Fuel (Fuel (..))
-import State.Review.Reviewer (Depth (..), LockedReviewer (..))
+import State.Review.Reviewer (Depth (..), LockedReviewer (..), lockedText)
 
 -- | How much a diff risks, as the review-lead judges it.
 data Tier = DocsOnly | Code | Sensitive
@@ -49,6 +53,20 @@ data Tiered = Tiered {tier :: Tier, facts :: DiffFacts}
 -- | A diff with none of the facts.
 noFacts :: DiffFacts
 noFacts = DiffFacts False False False False
+
+-- | The switch of each fact, as @tier.done@ and @state reviewers@ take them.
+factSwitches :: [Text]
+factSwitches = ["changes-model", "changes-tests", "sweep-hit", "trivial"]
+
+-- | The facts whose switches are on, each by its name in 'factSwitches'.
+factsBy :: (Text -> Bool) -> DiffFacts
+factsBy on =
+    DiffFacts
+        { changesModel = on "changes-model"
+        , changesTests = on "changes-tests"
+        , sweepHit = on "sweep-hit"
+        , trivial = on "trivial"
+        }
 
 -- | How many requirement groups the review-lead drew.
 newtype GroupCount = GroupCount Natural
@@ -87,3 +105,9 @@ lockedReviewers fuel tier facts (GroupCount groups) = case fuel of
         Sensitive -> Deep
         Code -> Standard
         DocsOnly -> Standard
+
+-- | The locked reviewers named for the lead: none means it sweeps the diff alone.
+lockedNames :: [LockedReviewer] -> Text
+lockedNames = \case
+    [] -> "none - you sweep the diff alone"
+    locked -> Text.intercalate ", " (map lockedText locked)

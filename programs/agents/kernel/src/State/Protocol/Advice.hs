@@ -128,11 +128,15 @@ import State.Protocol.Record (
 import State.Requirement.Id (requirementIdText)
 import State.Review.Reviewer (
     ReviewerId,
-    lockedText,
     reviewerId,
     reviewerIdText,
  )
-import State.Review.Seed (GroupCount (..), Tiered (..), lockedReviewers)
+import State.Review.Seed (
+    GroupCount (..),
+    Tiered (..),
+    lockedNames,
+    lockedReviewers,
+ )
 import State.Role (
     FlowName (..),
     RoleDef (..),
@@ -1761,18 +1765,14 @@ seededLines :: Fuel -> Maybe Tiered -> [Text]
 seededLines fuel = \case
     Nothing -> ["no tier recorded: the locked reviewers follow from tier.done"]
     Just tiered ->
-        ("locked reviewers the kernel seeds, never dropped: " <> named grouped)
-            : [ "with no requirement group, also " <> named alone
+        ("locked reviewers the kernel seeds, never dropped: " <> lockedNames grouped)
+            : [ "with no requirement group, also " <> lockedNames alone
               | let alone = filter (`notElem` grouped) (seeded 0)
               , not (null alone)
               ]
       where
         seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
         grouped = seeded 1
-  where
-    named = \case
-        [] -> "none - you sweep the diff alone"
-        locked -> Text.intercalate ", " (map lockedText locked)
 
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code

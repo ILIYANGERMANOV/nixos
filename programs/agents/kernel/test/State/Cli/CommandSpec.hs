@@ -1153,6 +1153,8 @@ spec = describe "State.Cli.Command" $ do
             golden
                 "usage/state-requirement-add-help.txt"
                 (helpOf ["requirement", "add", "--help"])
+        it "of state reviewers" $
+            golden "usage/state-reviewers-help.txt" (helpOf ["reviewers", "--help"])
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where

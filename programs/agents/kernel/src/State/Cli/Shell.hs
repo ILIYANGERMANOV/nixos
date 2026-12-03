@@ -256,6 +256,7 @@ import State.Protocol.Hook (
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
 import State.Requirement qualified as Requirement
+import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), SomeFlow (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -1426,6 +1427,13 @@ execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Text)
 execute steps = \case
     Help -> pure (Right (help steps))
     Render block flow -> pure (Right (rendered steps block flow))
+    Reviewers fuel tiered groups ->
+        pure
+            ( Right
+                ( "locked reviewers: "
+                    <> lockedNames (lockedReviewers fuel tiered.tier tiered.facts groups)
+                )
+            )
     Init args ->
         inWorktree $ \top ->
             scopeRuns top args >>= \case

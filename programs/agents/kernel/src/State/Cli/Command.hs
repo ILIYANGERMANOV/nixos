@@ -138,6 +138,13 @@ import State.Protocol.Record (
  )
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (parseReviewerId, reviewerIdText)
+import State.Review.Seed (
+    GroupCount (..),
+    Tiered (..),
+    factSwitches,
+    factsBy,
+    tierText,
+ )
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -297,6 +304,11 @@ data Command
       Report Report Window
     | -- | One read-only SELECT over the run store, its rows as TSV.
       Sql Text
+    | {- | The locked reviewers a review at this Fuel spawns on a diff of this
+      tier and facts, with this many requirement groups: the kernel's one
+      rule, for a review-lead that runs no review run.
+      -}
+      Reviewers Fuel Tiered GroupCount
 
 {- | The packet as it was after the line of this seq (@--until@): a seq
 counts from 1, as the log's first line is its @started@.
@@ -789,6 +801,23 @@ commandInfo steps scope =
                 "reviewer"
                 "Drop a requirement group's reviewer; a locked one is never dropped"
                 (Optparse.hsubparser reviewerDrop)
+            , sub
+                "reviewers"
+                "Print the locked reviewers a review spawns, by Fuel, tier and facts"
+                ( ( \fuel tier on groups ->
+                        Reviewers
+                            <$> fuelOf fuel
+                            <*> ( (`Tiered` factsBy (`elem` on))
+                                    <$> named "tier" (parseByName tierText) tier
+                                )
+                            <*> maybe (Right (GroupCount 0)) (fmap GroupCount . groupsOf) groups
+                  )
+                    <$> textOption "fuel" (choices fuelName) "the review's Fuel"
+                    <*> textOption "tier" (choices tierText) "the diff's tier, as tier.done takes it"
+                    <*> (concat <$> traverse factSwitch factSwitches)
+                    <*> optional
+                        (textOption "groups" "<n>" "how many requirement groups it draws (default 0)")
+                )
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
                     HandOver
@@ -1106,6 +1135,9 @@ commandInfo steps scope =
         parsedOr ("title " <> raw) "a title is one line, not blank" (parseNonBlank raw)
     baseOf raw = parsedOr ("--base " <> raw) ("a base is " <> baseTextForms) (parseBase raw)
     fuelOf = named "fuel" parseFuel
+    factSwitch name = (\on -> [name | on]) <$> Optparse.switch (Optparse.long (Text.unpack name))
+    groupsOf raw =
+        parsedOr ("--groups " <> raw) "a count, from 0" (readMaybe (Text.unpack raw))
     -- A fresh agent reads the handover's words alone: none may be blank.
     said flag =
         parsedOr

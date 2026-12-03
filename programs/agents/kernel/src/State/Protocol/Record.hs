@@ -65,7 +65,7 @@ import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
-import State.Review.Seed (DiffFacts (..), Tiered (..), tierText)
+import State.Review.Seed (Tiered (..), factSwitches, factsBy, tierText)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
@@ -576,23 +576,13 @@ recordables =
         outcome
             (builtEvent TierS TierDone)
             ("<" <> choices tierText <> ">")
-            [ Flag "changes-model" "" Switch
-            , Flag "changes-tests" "" Switch
-            , Flag "sweep-hit" "" Switch
-            , Flag "trivial" "" Switch
-            ]
+            [Flag switch "" Switch | switch <- factSwitches]
             $ \a -> case a.positional of
                 [raw] ->
                     (\level -> Plain (tookIn a.scope (TierDone (Tiered level (factsOf a)))))
                         <$> known "tier" (parseByName tierText) raw
                 _ -> Left ("one tier: " <> choices tierText)
-    factsOf a =
-        DiffFacts
-            { changesModel = switched "changes-model" a
-            , changesTests = switched "changes-tests" a
-            , sweepHit = switched "sweep-hit" a
-            , trivial = switched "trivial" a
-            }
+    factsOf a = factsBy (`switched` a)
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
