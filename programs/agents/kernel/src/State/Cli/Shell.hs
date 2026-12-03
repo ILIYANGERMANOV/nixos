@@ -1609,6 +1609,7 @@ execute steps = \case
         StopRun _ -> Nothing
         Pending -> Nothing
         ListRequirements -> Nothing
+        Feedback _ -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
 
@@ -2394,6 +2395,7 @@ requirementsEdited after written =
             (foldMap (<> "\n") . Requirement.statusLine after.requirements)
             ( concat
                 [ [rid | RequirementAdded rid _ <- [event]]
+                    <> [rid | FedBack rid _ <- [event]]
                     <> [rid | RequirementChanged rid _ <- [event]]
                     <> [rid | RequirementDropped rid <- [event]]
                 | event <- map (.envelope.event) written
@@ -2643,6 +2645,12 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
+    Feedback text ->
+        Right
+            ( Plan
+                [FedBack (Requirement.nextId state.requirements) text]
+                (\after written -> requirementsEdited after written <> recorded written)
+            )
     Brief role (Whole task) -> case brief steps g state role task of
         Left unknown ->
             Left

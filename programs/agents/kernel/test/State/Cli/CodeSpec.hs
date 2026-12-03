@@ -36,6 +36,7 @@ import State.Run.EventGen (
     runId,
     sliceId,
  )
+import State.Run.Feedback qualified as Feedback
 import State.Run.Fold (Refusal (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..))
@@ -166,6 +167,10 @@ samples =
         , Ungroupable (Requirement.Overlapping (requirement :| []))
         , Ungroupable (Requirement.Ungrouped (requirement :| []))
         , Ungroupable (Requirement.TooManyGroups 2 1)
+        , FeedbackRefused Feedback.NotEngineer
+        , FeedbackRefused Feedback.BeforeImplement
+        , FeedbackRefused Feedback.AtAwait
+        , FeedbackRefused (Feedback.UsedUp 5)
         , SweptAlone
         , NotAtFan
         , NotVoidable 4

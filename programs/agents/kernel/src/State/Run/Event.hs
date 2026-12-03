@@ -393,6 +393,11 @@ data Event
       RequirementChanged Requirement.RequirementId NonBlank
     | -- | The requirement leaves the run: a tombstone, its id never used again.
       RequirementDropped Requirement.RequirementId
+    | {- | The user's feedback, word for word, on work past implement (@state
+      feedback@): it joins the requirements under the id the kernel allocated
+      it, its source feedback, and moves the run off its edges back to slice.
+      -}
+      FedBack Requirement.RequirementId NonBlank
     | {- | A reviewer joins the review's plan: a locked one the kernel's rule
       seeded, or a requirement group's.
       -}
@@ -711,6 +716,7 @@ labelsOf = \case
     RequirementAdded {} -> mempty
     RequirementChanged {} -> mempty
     RequirementDropped {} -> mempty
+    FedBack {} -> mempty
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty

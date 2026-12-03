@@ -216,6 +216,7 @@ import State.Run.Event (
     runIdText,
     taskNoText,
  )
+import State.Run.Feedback qualified as Feedback
 import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
@@ -349,6 +350,8 @@ data RunCommand
     | Pending
     | -- | The live requirements, as the file pragmatic-review reads.
       ListRequirements
+    | -- | The user's feedback, word for word: a requirement, and the run back to slice.
+      Feedback NonBlank
     | -- | A note under its topic, then its text and labels.
       NoteOn Text Text (Set RunLabel)
     | -- | An epic of the run opened, made ready for review or merged.
@@ -815,6 +818,10 @@ commandInfo steps scope =
                 "requirements"
                 "Print the requirements file pragmatic-review reads"
                 (pure (Right (OnRun ListRequirements)))
+            , freeText
+                "feedback"
+                "Record the user's feedback past implement: a requirement, and the run back to slice"
+                (fmap (OnRun . Feedback) . requirementTextOf <$> sentence "<the user's words>")
             , sub
                 "reviewer"
                 "Drop a requirement group's reviewer, or record a reviewer's spawn"
@@ -2115,6 +2122,30 @@ explain g fuel at = \case
                 "the requirement groups"
                 (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
                 regroupFix
+    FeedbackRefused refusal -> case refusal of
+        Feedback.NotEngineer ->
+            refused
+                "feedback"
+                "only an engineer run goes back to slice on feedback"
+                feedbackAsRequirement
+        Feedback.BeforeImplement ->
+            refused
+                "feedback"
+                ("the run is at " <> atText at <> ": no slice is implemented yet, nothing to re-enter")
+                feedbackAsRequirement
+        Feedback.AtAwait ->
+            refused
+                "feedback"
+                ( "the run is at "
+                    <> atText at
+                    <> ", where a child works: the run never leaves an await while it runs"
+                )
+                "state next until the child hands back, then state feedback again | to stop the child: state stop failed <why> in the child's worktree"
+        Feedback.UsedUp cap ->
+            refused
+                "feedback"
+                ("Feedback re-entries allows " <> tshow cap <> " at this Fuel, all spent")
+                "state ask --kind Stuck --to user 'Feedback re-entries used up: go on?'; on yes, state record extend <why>, then state feedback again"
     SweptAlone ->
         refused
             "the requirement groups"
@@ -2244,6 +2275,8 @@ explain g fuel at = \case
         "state requirements, then state record group.done <R<n>,... per group>"
             <> "; past group, state override group <why> first"
     reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
+    -- Feedback with nothing to re-enter is a requirement the plan still meets.
+    feedbackAsRequirement = "state requirement add --source feedback '<the user's words>'"
     reviewersListed = "state show lists the reviewers"
     reviewerRefused = \case
         Reviewer.KeptLocked one ->
@@ -2465,6 +2498,11 @@ refusalCode =
                 Requirement.Overlapping {} -> "groups_overlap"
                 Requirement.Ungrouped {} -> "requirement_ungrouped"
                 Requirement.TooManyGroups {} -> "too_many_groups"
+            FeedbackRefused inner -> case inner of
+                Feedback.NotEngineer -> "feedback_off_engineer"
+                Feedback.BeforeImplement -> "feedback_before_implement"
+                Feedback.AtAwait -> "feedback_at_await"
+                Feedback.UsedUp {} -> "feedback_used_up"
             SweptAlone -> "swept_alone"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"

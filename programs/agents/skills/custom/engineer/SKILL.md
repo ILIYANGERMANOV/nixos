@@ -301,3 +301,5 @@ and CI runs.
   the user runs them.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.
+- The user's feedback in this session, past implement or after ready:
+  `state feedback '<their words>'`, then `state next`.

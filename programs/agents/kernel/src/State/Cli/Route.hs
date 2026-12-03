@@ -138,6 +138,7 @@ reachOf = \case
         StopRun _ -> OwnOrChildRun
         Pending -> OwnRun
         ListRequirements -> OwnRun
+        Feedback _ -> OwnRun
         NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun

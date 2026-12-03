@@ -23,6 +23,7 @@ module State.Category.Graph (
     Clash (..),
     graph,
     places,
+    reachable,
     innermost,
     leaving,
     outOf,

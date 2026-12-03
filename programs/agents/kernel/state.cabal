@@ -108,6 +108,7 @@ library
     State.Run.Codec
     State.Run.Epic
     State.Run.Event
+    State.Run.Feedback
     State.Run.Fold
     State.Run.Gap
     State.Run.Id

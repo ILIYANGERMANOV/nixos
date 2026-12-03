@@ -285,6 +285,7 @@ genEvent =
         , RequirementAdded <$> genRequirementId <*> genRequirement
         , RequirementChanged <$> genRequirementId <*> genNonBlank
         , RequirementDropped <$> genRequirementId
+        , FedBack <$> genRequirementId <*> genNonBlank
         , ReviewerPlanted <$> genReviewer
         , ReviewerDropped . reviewerId <$> genReviewer
         , ReviewerMoved . reviewerId

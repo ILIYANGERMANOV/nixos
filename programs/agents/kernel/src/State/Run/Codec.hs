@@ -138,6 +138,7 @@ eventType = \case
     RequirementAdded _ _ -> "requirement_added"
     RequirementChanged _ _ -> "requirement_changed"
     RequirementDropped _ -> "requirement_dropped"
+    FedBack _ _ -> "feedback"
     ReviewerPlanted _ -> "reviewer_planted"
     ReviewerDropped _ -> "reviewer_dropped"
     ReviewerMoved _ move -> case move of

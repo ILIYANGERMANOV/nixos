@@ -15,6 +15,7 @@ by Fuel: a skill reads its row for what, its text how.
 | Reviewers per plan | up to 5 | up to 8 | up to 100 |
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
+| Feedback re-entries | up to 2 | up to 5 | up to 20 |
 | Requirement groups | up to 1 | up to 4 | all |
 | Skippable when trivial | `refine`, `refactor` | none | none |
 | Refactor | unless trivial, quick: items 1-3, no `tests.md` | above about 100 changed lines | always |

@@ -487,6 +487,7 @@ eventData = \case
     RequirementChanged rid text ->
         requirementIdData rid <> "text" .= Artifact.nonBlankText text
     RequirementDropped rid -> requirementIdData rid
+    FedBack rid text -> requirementIdData rid <> "text" .= Artifact.nonBlankText text
     ReviewerPlanted reviewer -> reviewerData reviewer
     ReviewerDropped reviewer -> reviewerIdData reviewer
     ReviewerMoved reviewer move ->
@@ -657,6 +658,7 @@ eventOf kind obj = case kind of
                 )
     "requirement_changed" -> RequirementChanged <$> requirementIdAt obj <*> nonBlankAt "text"
     "requirement_dropped" -> RequirementDropped <$> requirementIdAt obj
+    "feedback" -> FedBack <$> requirementIdAt obj <*> nonBlankAt "text"
     "reviewer_planted" -> ReviewerPlanted <$> reviewerOf obj
     "reviewer_dropped" -> ReviewerDropped <$> reviewerIdAt obj
     "reviewer_spawned" -> ReviewerMoved <$> reviewerIdAt obj <*> pure ReviewerSent

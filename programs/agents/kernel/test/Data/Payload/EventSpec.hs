@@ -892,6 +892,7 @@ eventGoldens =
     , Targeted (OnPr pr)
         :| [Targeted (OnBranch (Branch "feature")), Targeted (OnTicket ticket)]
     , Extended "the plan grew a slice" :| []
+    , FedBack (requirementId 3) (titled "the button reads Save, not Submit") :| []
     , Gapped
         ( Gap
             Kernel
