@@ -142,8 +142,10 @@ every child handed back: wait there, never record it.
 | confirm | you | adjusted: adjust; confirmed: draft; questions: present |
 | adjust | you | done: gather |
 | draft | you | done: slice |
-| slice | you | done: implement |
-| implement | implementer | done: skip_refactor |
+| slice | you | done: implement_slice |
+| implement_slice | implementer | each_done: implementers; spawned: implement_slice |
+| implementers | await | done: implement; handed_back: implementers |
+| implement | join | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: review |
 | refactor | refactorer | done: review |
 | review | review-lead | clean: describe; rows: pick |

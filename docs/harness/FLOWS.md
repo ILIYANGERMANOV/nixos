@@ -58,7 +58,11 @@ stateDiagram-v2
   confirm --> present: questions
   adjust --> gather: done
   draft --> slice: done
-  slice --> implement: done
+  slice --> implement_slice: done
+  implement_slice --> implementers: each_done
+  implement_slice --> implement_slice: spawned
+  implementers --> implement: done
+  implementers --> implementers: handed_back
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> review: skip
@@ -389,6 +393,8 @@ stateDiagram-v2
   state "engineer/adjust" as engineer__adjust
   state "engineer/draft" as engineer__draft
   state "engineer/slice" as engineer__slice
+  state "engineer/implement_slice" as engineer__implement_slice
+  state "engineer/implementers" as engineer__implementers
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
@@ -453,6 +459,8 @@ stateDiagram-v2
   state "building/open_plan" as building__open_plan
   state "building/draft" as building__draft
   state "building/slice" as building__slice
+  state "building/implement_slice" as building__implement_slice
+  state "building/implementers" as building__implementers
   state "building/implement" as building__implement
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
@@ -529,7 +537,11 @@ stateDiagram-v2
   engineer__confirm --> engineer__present: questions
   engineer__adjust --> engineer__gather: done
   engineer__draft --> engineer__slice: done
-  engineer__slice --> engineer__implement: done
+  engineer__slice --> engineer__implement_slice: done
+  engineer__implement_slice --> engineer__implementers: each_done
+  engineer__implement_slice --> engineer__implement_slice: spawned
+  engineer__implementers --> engineer__implement: done
+  engineer__implementers --> engineer__implementers: handed_back
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
   engineer__skip_refactor --> engineer__review: skip
@@ -630,7 +642,11 @@ stateDiagram-v2
   proposing__adjust --> proposing__plan: done
   building__open_plan --> building__draft: done
   building__draft --> building__slice: done
-  building__slice --> building__implement: done
+  building__slice --> building__implement_slice: done
+  building__implement_slice --> building__implementers: each_done
+  building__implement_slice --> building__implement_slice: spawned
+  building__implementers --> building__implement: done
+  building__implementers --> building__implementers: handed_back
   building__implement --> building__skip_refactor: done
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip
