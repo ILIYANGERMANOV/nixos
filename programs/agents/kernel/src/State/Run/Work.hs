@@ -996,9 +996,9 @@ waiting kind work =
     ]
 
 {- | Where a child stands: what it said last, else whether a restart lost
-its agent. A child that never handed back lost it when no worker is at
-work for its node, open or awaited; at a settled node it reads 'Running',
-since no one resumes it there.
+its agent. A child that never handed back lost it when its node is
+unsettled and no worker is at work for it. At a settled node it reads
+'Running', since no one resumes it there.
 -}
 standing :: (Ord i) => Kind w i a s -> Work i a s n -> ChildRun -> Standing
 standing kind work childRun = case (latest childRun, kind.childNode childRun.child) of
