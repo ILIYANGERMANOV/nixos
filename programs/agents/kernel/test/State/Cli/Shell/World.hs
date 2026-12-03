@@ -57,6 +57,7 @@ module State.Cli.Shell.World (
     spawned,
     spawnedAs,
     spawnedSlice,
+    spawnedSliceBy,
     agentStarted,
     stateCall,
     editCall,
@@ -598,10 +599,14 @@ spawnedAs role agent = spawnedWith role agent ("Work as the " <> role <> ".")
 
 -- | The lead spawns implementer @a1@ with its brief for this slice at v1, as @state brief@ prints it.
 spawnedSlice :: Text -> LBS.ByteString
-spawnedSlice slice =
+spawnedSlice slice = spawnedSliceBy slice "a1"
+
+-- | The lead spawns an implementer of this id with its brief for this slice at v1.
+spawnedSliceBy :: Text -> Text -> LBS.ByteString
+spawnedSliceBy slice agent =
     spawnedWith
         "implementer"
-        "a1"
+        agent
         ( "Slice: "
             <> slice
             <> "\nBrief: v1\nHand back with the line `Brief: v1`.\n\nBuild it.\n"

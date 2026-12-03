@@ -212,6 +212,29 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             take 1 piped `shouldBe` ["RUN state slice merged s1 <sha>"]
             filter ("no hand-back recorded" `Text.isInfixOf`) piped `shouldBe` []
 
+        it "has its piped hand-back end its own span, never another slice's" $ \world -> do
+            _ <-
+                drive
+                    world
+                    ( atSliceStep
+                        <> [ Slicing ["add", "s1", "Build", "one"]
+                           , Slicing ["add", "s2", "Build", "two"]
+                           , Record ["slice.done"]
+                           ]
+                    )
+            _ <- succeeded =<< hook world "spawn" (spawnedSliceBy "s1" "a1")
+            _ <- succeeded =<< hook world "bind" (spawnResultOf "implementer" "a1")
+            _ <- succeeded =<< hook world "spawn" (spawnedSliceBy "s2" "a2")
+            _ <- succeeded =<< hook world "bind" (spawnResultOf "implementer" "a2")
+            _ <- succeeded =<< hook world "stop" (agentStop "implementer" "a1" ["a2"])
+            _ <- handBack world "s1" "READY\nDone.\n"
+            _ <- succeeded =<< hook world "stop" (agentStop "implementer" "a2" [])
+            said <- succeeded =<< state world ["next"]
+
+            said
+                `shouldContain` [ "  slice s2: its worker ended with no hand-back recorded: pipe it in with state handback implementer --slice s2"
+                                ]
+
         it "is not flagged once its stop is recorded" $ \world -> do
             _ <- drive world drawnOnly
             sentByHook world
