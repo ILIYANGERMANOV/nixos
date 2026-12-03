@@ -90,6 +90,7 @@ module State.Run.Fold (
     recordedPr,
     forks,
     awaitedOpen,
+    childRunsAwaited,
     ScopedFan (..),
     fanAt,
     fanIn,
@@ -2213,6 +2214,24 @@ awaitedOpen g state place = case Map.lookup place g.groupStates of
             + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0
+
+{- | At an await of child runs this role leads, the child runs still open,
+oldest first: the role's hand-back there is a child run's lead's, which no
+step of this run's takes. None off such an await.
+-}
+childRunsAwaited :: OpenGraph -> RunState -> AgentRole -> Maybe [RunId]
+childRunsAwaited g state role = case state.at of
+    At place -> case Map.lookup place g.groupStates of
+        Just (Awaiting group) -> case group.runner of
+            ChildRuns _
+                | Role.runnerRole group.runner == role ->
+                    Just [run | Open (RunChild run) runs <- ledger g state, runs == role]
+            ChildRuns _ -> Nothing
+            Agents _ -> Nothing
+        Just (Forking _) -> Nothing
+        Nothing -> Nothing
+    Out -> Nothing
+    Exit -> Nothing
 
 {- | The awaited work's live nodes not settled with no worker at work on
 them, as the 'ledger' counts those: a fan-out's tasks with no child

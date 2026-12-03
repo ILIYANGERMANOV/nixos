@@ -306,6 +306,7 @@ import State.Run.Event (
     Handover,
     Instruction (..),
     InstructionKind (GoalInstruction),
+    Label (..),
     NonBlank,
     Note (..),
     Picks (..),
@@ -1315,30 +1316,36 @@ runAnswer steps call found want = case want of
                 pipedFirst = case linked of
                     Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
                     _ -> False
+                handedBackOf child =
+                    either
+                        (\failure -> ([], failureText "handback" failure))
+                        (fmap said . told)
+                        ( handbackPlan
+                            steps
+                            stamp.head
+                            run.g
+                            run.state
+                            (nextAsk run)
+                            role
+                            agent.agentId
+                            child
+                            slice
+                            message
+                        )
              in case ( loggedAlready run.logged sources || pipedFirst
+                     , Fold.childRunsAwaited run.g run.state role
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
                        Fold.returnOf run.state role agent.agentId Nothing (endingOf message)
                      ) of
-                    (True, _, _) -> ([], "")
-                    (False, True, _) ->
-                        either
-                            (\failure -> ([], failureText "handback" failure))
-                            (fmap said . told)
-                            ( handbackPlan
-                                steps
-                                stamp.head
-                                run.g
-                                run.state
-                                (nextAsk run)
-                                role
-                                agent.agentId
-                                Nothing
-                                slice
-                                message
-                            )
+                    (True, _, _, _) -> ([], "")
+                    {- A child run's lead, at the await of its run: its hand-back ends its span,
+                    and settles the child first when the child's own never came. -}
+                    (False, Just (child : _), _, _) -> handedBackOf (Just child)
+                    (False, Just [], _, _) -> said <$> told (Plan [] (\_ _ -> mempty))
+                    (False, Nothing, True, _) -> handedBackOf Nothing
                     -- A worker beside the advice returns, its report its spawner's alone: silent.
-                    (False, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
+                    (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
   where
@@ -2847,10 +2854,9 @@ namedEvent g state reviewed judged worktreeHead n = \case
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
     Judging verdicts event -> event <$> keyed verdicts
     Picking rows verdicts event ->
-        event <$> case (childPick, Set.null rows && null verdicts) of
-            (Just picks, True) -> childPicked picks
-            (Just _, False) -> Picks rows <$> keyed verdicts
-            (Nothing, _) -> Picks rows <$> keyed verdicts
+        event <$> case childPick of
+            Just picks -> childPicked picks rows verdicts
+            Nothing -> Picks rows <$> keyed verdicts
   where
     keyed verdicts =
         Map.fromList
@@ -2864,20 +2870,55 @@ namedEvent g state reviewed judged worktreeHead n = \case
                             )
                 )
                 verdicts
-    -- Right after its child review run, a pick with none typed is the child's judgement.
+    {- Right after its child review run, the pick's verdicts are the child's:
+    a typed one may only repeat it. Its rows are the child's, or the subset
+    typed. -}
     childPick = if Fold.inFirstRound g state then judged else Nothing
-    childPicked picks = case Requirement.judgedAgainst reviewed picks of
-        Right found -> Picks found.rows <$> keyed (Map.toList found.verdicts)
-        Left unjudged ->
-            Left
-                ( Failure
-                    BadInput
-                    "the child review's judgement"
-                    ( "it has no verdict on "
-                        <> Text.intercalate ", " (map Requirement.requirementIdText (toList unjudged))
-                    )
-                    "record the pick with a --verdict R<n>=<met|not-met|unverified> for each requirement, and its --row labels"
-                )
+    childPicked picks rows verdicts = do
+        found <- Bifunctor.first unjudgedBy (Requirement.judgedAgainst reviewed picks)
+        _ <- keyed verdicts
+        case ( [ (rid, typed, theirs)
+               | (rid, typed) <- verdicts
+               , Just theirs <- [Map.lookup rid found.verdicts]
+               , typed /= theirs
+               ]
+             , Set.toList (rows `Set.difference` found.rows)
+             ) of
+            (overruled : _, _) -> Left (overrules overruled)
+            ([], unfound : _) -> Left (unfoundRow found.rows unfound)
+            ([], []) ->
+                Picks (if Set.null rows then found.rows else rows)
+                    <$> keyed (Map.toList found.verdicts)
+    childRefusal = Failure BadInput "the child review's judgement"
+    unjudgedBy unjudged =
+        childRefusal
+            ( "it has no verdict on "
+                <> Text.intercalate ", " (map Requirement.requirementIdText (toList unjudged))
+            )
+            "state requirement drop R<n> for each, or state feedback \"<the user's words>\" for a fresh child review that judges them"
+    overrules (rid, typed, theirs) =
+        childRefusal
+            ( "it judged "
+                <> Requirement.requirementIdText rid
+                <> " "
+                <> Codec.judgementText theirs
+                <> ", not "
+                <> Codec.judgementText typed
+                <> ": the first pick's verdicts are the child's"
+            )
+            "record the pick with no --verdict"
+    unfoundRow theirs (Label label) =
+        childRefusal
+            ( "it found no row "
+                <> label
+                <> ": the first pick keeps a subset of the child's rows"
+            )
+            ( "--row only for the child's rows ("
+                <> case Set.toList theirs of
+                    [] -> "none"
+                    labels -> Text.unwords [l | Label l <- labels]
+                <> "), or no --row to keep them all"
+            )
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state
     refusedAs :: Either Fold.Refusal a -> Either Failure a

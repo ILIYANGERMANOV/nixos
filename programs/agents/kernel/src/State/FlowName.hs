@@ -14,6 +14,7 @@ module State.FlowName (
     fixedFuel,
 ) where
 
+import Data.List (find)
 import Data.Text (Text)
 import State.Category.Fuel (Fuel (Balanced))
 
@@ -48,14 +49,9 @@ ledFlow = \case
     Architect -> ArchitectFlow
     Chief -> ChiefFlow
 
--- | The led flow a name is, unless it names the review flow.
+-- | The led flow a name is, unless it names the review flow: 'ledFlow' inverted.
 ledOf :: FlowName -> Maybe LedFlow
-ledOf = \case
-    EngineerFlow -> Just Engineer
-    TenXFlow -> Just TenX
-    ArchitectFlow -> Just Architect
-    ChiefFlow -> Just Chief
-    ReviewFlow -> Nothing
+ledOf name = find ((== name) . ledFlow) [minBound .. maxBound]
 
 -- | The flow a run, or a breakdown's task, follows when none is named.
 defaultLed :: LedFlow

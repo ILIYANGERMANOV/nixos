@@ -165,6 +165,94 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            , ["state record: the child review's judgement - it has no verdict on R3"]
                            )
 
+        it "refuses a typed verdict on a requirement the child never judged" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <-
+                childReview
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--verdict", "R1=met", "--verdict", "R2=met"]
+            _ <-
+                succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
+            refused <-
+                state
+                    world
+                    [ "record"
+                    , "pick.final"
+                    , "--verdict"
+                    , "R1=met"
+                    , "--verdict"
+                    , "R2=met"
+                    , "--verdict"
+                    , "R3=met"
+                    ]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           , ["state record: the child review's judgement - it has no verdict on R3"]
+                           )
+
+        it "refuses a typed verdict that overrules the child's" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <-
+                childReview
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--row", "B1", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+            refused <-
+                state
+                    world
+                    ["record", "pick.final", "--verdict", "R1=met", "--verdict", "R2=met"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the child review's judgement - it judged R2 not-met, not met: the first pick's verdicts are the child's"
+                               ]
+                           )
+
+        it "keeps the rows typed, a subset of the child's, with the child's verdicts" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <-
+                childReview
+                    world
+                    engineer
+                    ["R1,R2"]
+                    [ "--row"
+                    , "B1"
+                    , "--row"
+                    , "B2"
+                    , "--verdict"
+                    , "R1=met"
+                    , "--verdict"
+                    , "R2=not-met"
+                    ]
+            picked <- succeeded =<< state world ["record", "pick.loop", "--row", "B2"]
+
+            recorded picked `shouldBe` ["pick.loop -> fix"]
+            lastEvent world
+                `shouldReturn` stepTook
+                    (PickLoop (Picks (Set.singleton (Label "B2")) (verdicts Met NotMet)))
+
+        it "refuses a typed row the child did not find" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <-
+                childReview
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--row", "B1", "--verdict", "R1=met", "--verdict", "R2=met"]
+            refused <- state world ["record", "pick.loop", "--row", "X9"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the child review's judgement - it found no row X9: the first pick keeps a subset of the child's rows"
+                               ]
+                           )
+
         it "settles the await by the parent's hand-back of a child whose own never came" $ \world -> do
             engineer <- engineerAtReview world
             child <-

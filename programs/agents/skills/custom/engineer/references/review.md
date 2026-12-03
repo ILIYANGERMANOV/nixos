@@ -43,8 +43,10 @@ broken code), every other row goes in `## Follow-ups`, or in `Known gaps`,
 with why, when ruled won't-fix. A Not met verdict
 never does: `Not met always` below. `pick.loop` sends the chosen rows to a
 fixer, then a `re_review`. `pick.final`, with no row chosen or no Re-review
-left, goes on to describe, the final fixer. Every pick records each live
-requirement's verdict, `--verdict R<n>=met|not-met|unverified`, or is refused.
+left, goes on to describe, the final fixer. The first pick takes the child
+review's verdicts and rows: `--row` keeps a subset, and a differing `--verdict`
+is refused. A later pick records each live requirement's verdict,
+`--verdict R<n>=met|not-met|unverified`, or is refused.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard
