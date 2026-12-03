@@ -13,6 +13,7 @@ import State.Category.Flow (
     CapTarget (..),
     Flow (..),
     Group (..),
+    Runner (..),
     Shape (..),
     branchesWith,
     qualifyEvent,
@@ -58,6 +59,7 @@ import State.Category.Ty (NotSum, TyOf (..))
 import State.Flow.Collect (Sing (Collect), implementers)
 import State.Flow.Combinator (choiceLoop, parallel, upTo)
 import State.Flow.Triage (Sing (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan (Sing (..))
 import State.Step.Gather (GatherStep (..), Sing (..))
@@ -290,14 +292,14 @@ arrows = \case
 
 -- | The 10x's engineers, each a child run from a task's context to its PR.
 engineerGroup :: Group 'PR
-engineerGroup = Group "engineers" (AgentRole "engineer")
+engineerGroup = Group "engineers" (ChildRuns EngineerFlow)
 
 -- | Researchers forked one at a time, three at most: a fork of one step.
 researchers :: Flow (CappedS (ForkS (DoS Research))) 'Ctx 'Nothing 'Ctx
 researchers = upTo 3 Extend (ForkOf researcherGroup Research)
 
 researcherGroup :: Group 'Ctx
-researcherGroup = Group "researchers" (AgentRole "researcher")
+researcherGroup = Group "researchers" (Agents (AgentRole "researcher"))
 
 engineerChild ::
     Flow (DoS PlanS :>> DoS ImplementSlice :>> DoS Describe) 'Ctx 'Nothing 'PR

@@ -17,6 +17,7 @@ import State.Category.Flow (
     CapTarget (..),
     Flow (..),
     Group (..),
+    Runner (..),
     Shape (..),
  )
 import State.Category.Meter (AtCap (..))
@@ -57,7 +58,7 @@ architect =
     reviewerLimit = upToByFuel 2 10 30
     -- Run by @flows/steps.nix@'s runner of @review_code@, which "State.Table" checks.
     reviewers :: Group 'Ctx
-    reviewers = Group "reviewers" (AgentRole "review-lead")
+    reviewers = Group "reviewers" (Agents (AgentRole "review-lead"))
 
 type ArchitectS =
     DoS Fuel

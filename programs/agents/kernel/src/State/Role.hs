@@ -24,6 +24,7 @@ module State.Role (
     graphOf,
     roles,
     leads,
+    runnerRole,
     roleText,
     scopeFlow,
     flowAt,
@@ -48,6 +49,7 @@ import State.Category.Flow (
     Effects,
     Flow (..),
     Name (..),
+    Runner (..),
     roleText,
     scopeNames,
     unqualify,
@@ -148,8 +150,8 @@ roles = map role [minBound .. maxBound]
 
 {- | The flow a role leads once spawned; a worker leads none. A spawned
 review-lead is still the engineer's or the architect's worker: it leads a
-review run only by its own @state init --flow review@, until a flow spawns
-review runs (#548's t5).
+review run only by its own @state init --flow review@, or as a group's
+'ChildRuns' of the review flow, which its fork names, not its role.
 -}
 leads :: AgentRole -> Maybe FlowName
 leads agent =
@@ -163,6 +165,14 @@ leads agent =
         ArchitectFlow -> True
         ChiefFlow -> True
         ReviewFlow -> False
+
+{- | The role of a group's children: the agents', or the role that leads
+each child run's flow.
+-}
+runnerRole :: Runner -> AgentRole
+runnerRole = \case
+    Agents agent -> agent
+    ChildRuns flowName -> (role flowName).name
 
 {- | The flow a scope runs inline: a scope named after a flow's wire name,
 @Scope "10x" tenX@, runs that flow. The chief's @discussion@ runs as the

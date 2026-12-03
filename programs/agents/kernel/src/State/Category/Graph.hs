@@ -41,7 +41,6 @@ import Data.Type.Equality ((:~:) (Refl))
 
 -- Flow's 'Exit' is qualified: 'Exit' here is the 'Node'.
 import State.Category.Flow (
-    AgentRole,
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -66,6 +65,7 @@ import State.Category.Flow (
     Joined (..),
     Joins (..),
     Name (..),
+    Runner,
     ScopePath,
     fanEvent,
     nameText,
@@ -333,8 +333,8 @@ data Part i e o = Part
 data GroupAt = Forking GroupOf | Awaiting GroupOf
     deriving stock (Eq, Show)
 
--- | A group in its scopes, and the role that runs each of its children ('Group').
-data GroupOf = GroupOf {group :: Name, runner :: AgentRole}
+-- | A group in its scopes, and what runs each of its children ('Group').
+data GroupOf = GroupOf {group :: Name, runner :: Runner}
     deriving stock (Eq, Show)
 
 part :: Flow s i e o -> Either Clash (Part i e o)

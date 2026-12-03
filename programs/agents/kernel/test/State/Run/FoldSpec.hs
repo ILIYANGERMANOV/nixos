@@ -32,7 +32,14 @@ import Hedgehog (
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
-import State.Category.Flow (Flow (..), Group (..), Name, scopePath, unqualify)
+import State.Category.Flow (
+    Flow (..),
+    Group (..),
+    Name,
+    Runner (..),
+    scopePath,
+    unqualify,
+ )
 import State.Category.FlowGen (
     AnyFlow (..),
     builds,
@@ -130,6 +137,7 @@ import State.Run.RunGen (
     childOf,
     commit,
     enoughIn,
+    forkGraph,
     g,
     genAccepted,
     genAcceptedOn,
@@ -488,7 +496,10 @@ spec = describe "State.Run.Fold" $ do
                     (error . show)
                     id
                     ( graph
-                        (Combinator.parallel (Group name implementer) Id :> Do Collect :> Do Refactor)
+                        ( Combinator.parallel (Group name (Agents implementer)) Id
+                            :> Do Collect
+                            :> Do Refactor
+                        )
                     )
             implementer = AgentRole "implementer"
             after name events = atName <$> replay (awaiting name) (logOf (started :| events))
@@ -638,6 +649,16 @@ spec = describe "State.Run.Fold" $ do
             "holds none on a log that never ended an agent, as one written before agents ended"
             $ endedAfter [fuelSet Balanced]
                 `shouldBe` Right Nothing
+
+    describe "a fork's children" $ do
+        let joinedAt runner =
+                [ (.fan) . snd <$> childFork (forkGraph runner) place
+                | (place, Graph.Forking _) <- Map.toList (forkGraph runner).groupStates
+                ]
+        it "joins a child run of a flow to its group's await" $
+            joinedAt (ChildRuns ReviewFlow) `shouldBe` [Just "kids"]
+        it "takes no child run at a fork of agents" $
+            joinedAt (Agents (AgentRole "review-lead")) `shouldBe` [Nothing]
 
     describe "two fan-outs in one flow" $ do
         let twoFansRun events = replay twoFans (logOf (Started (startOf TenX (ByUser OwnPr)) :| events))
@@ -2712,7 +2733,7 @@ scopedFans =
   where
     fanned =
         Do (Breakdown engineers)
-            :> Combinator.parallel (Group engineers (AgentRole "engineer")) engineer
+            :> Combinator.parallel (Group engineers (ChildRuns EngineerFlow)) engineer
             :> Do (Merge engineers)
 
 {- | A flow with two fan-outs, the second a scoped copy that runs on the
@@ -2726,10 +2747,10 @@ twoFans =
         id
         ( graph
             ( Do (Breakdown engineers)
-                :> Combinator.parallel (Group engineers (AgentRole "engineer")) engineer
+                :> Combinator.parallel (Group engineers (ChildRuns EngineerFlow)) engineer
                 :> Scope
                     "second"
-                    (Combinator.parallel (Group engineers (AgentRole "engineer")) (Do SimplifyPR))
+                    (Combinator.parallel (Group engineers (ChildRuns EngineerFlow)) (Do SimplifyPR))
                 :> Do (Merge engineers)
             )
         )

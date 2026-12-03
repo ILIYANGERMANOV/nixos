@@ -11,6 +11,7 @@ module State.Run.RunGen (
     securityGraph,
     securityScope,
     scopedIn,
+    forkGraph,
     flowGraph,
     tenXAt,
     plainTask,
@@ -60,7 +61,9 @@ import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Category.Flow (
     Flow (..),
+    Group (..),
     Name (..),
+    Runner,
     ScopePath,
     scopePath,
     unqualify,
@@ -85,6 +88,8 @@ import State.Category.Step (
  )
 import State.Category.Ty (NotSum, TyOf (..))
 import State.Flow.Block (review)
+import State.Flow.Collect (Sing (Collect))
+import State.Flow.Combinator (parallel)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
@@ -129,7 +134,7 @@ import State.Step.Artifact (
     topicText,
     urlText,
  )
-import State.Step.Build (Outcome (..))
+import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Catalog (outcome)
 import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (Outcome (..), engineers)
@@ -155,6 +160,16 @@ securityScope = scopePath "security"
 -- | A whole flow run inline, under a scope named after it.
 scopedIn :: (NotSum o) => Name -> Flow s 'Ctx 'Nothing o -> OpenGraph
 scopedIn name flow = either (error . show) id (graph (Scope name flow))
+
+{- | A fork of the runner's children straight from the start, at state
+@kids@, joined at collect.
+-}
+forkGraph :: Runner -> OpenGraph
+forkGraph runner =
+    either
+        (error . show)
+        id
+        (graph (parallel (Group "kids" runner) Id :> Do Collect :> Do Refactor))
 
 tenXGraph :: OpenGraph
 tenXGraph = either (error . show) id (graph tenX)

@@ -18,13 +18,13 @@ import Hedgehog (Gen, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import State.Category.Effect (Handler (..))
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
     Flow (..),
     Group (..),
     Name (..),
+    Runner (..),
     Shape (..),
     branchesWith,
     nameText,
@@ -79,6 +79,7 @@ import State.Category.Ty (NotSum, TyOf (..))
 import State.Cli.Render (workCaps)
 import State.Flow.Combinator (choice, choiceLoop, nameOf, parallel, upTo)
 import State.Flow.Triage (Sing (..), TriageStep (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Role (RoleDef (..), SomeFlow (..), roles)
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (termSkips)
@@ -393,7 +394,7 @@ sorts = upTo 3 Stop (Step Sort)
 
 -- | The group 'parallel' forks its children into, in the laws.
 engineers :: Group 'Diff
-engineers = Group "engineers" (AgentRole "engineer")
+engineers = Group "engineers" (ChildRuns EngineerFlow)
 
 -- | A capped fix of a PR: what bounds a choice loop over PRs.
 fixCapped :: Flow (CappedS (DoS FixPR)) 'PR 'Nothing 'PR

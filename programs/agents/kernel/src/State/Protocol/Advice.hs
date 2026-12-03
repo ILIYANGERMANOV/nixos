@@ -831,7 +831,9 @@ childBudget g state event =
             owed
             budget
             (eventText <$> pickInto g state.at metered.place)
-            (genericLength (filter ((== group.runner) . (.role)) (ledger g state)))
+            ( genericLength
+                (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
+            )
         | Event.Took _ (AnyOutcome _ some) <- [event]
         , (metered, budget) <- shownBudgets g state
         , Just owed <- [owedBy budget.cap.meter (RecordedOutcome some)]

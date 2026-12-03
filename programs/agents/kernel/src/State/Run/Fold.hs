@@ -112,6 +112,7 @@ import State.Category.Effect (Eff (..), Handler (..))
 import State.Category.Flow (
     FanEvent (..),
     Name (..),
+    Runner (..),
     ScopePath,
     fanEvent,
     nameText,
@@ -462,7 +463,7 @@ ledger :: OpenGraph -> RunState -> [Open]
 ledger g state =
     [ Open (SpanChild (SpanId worker.spawnedAt)) worker.role | worker <- state.workers
     ]
-        <> [ Open (RunChild childRun.child.run) group.runner
+        <> [ Open (RunChild childRun.child.run) (Role.runnerRole group.runner)
            | (scoped, fan) <- Map.toList state.fans
            , (place, Awaiting group) <- Map.toList g.groupStates
            , place.scope == scoped.scope
@@ -1307,23 +1308,24 @@ forkingAt g state = case state.at of
     Out -> Nothing
     Exit -> Nothing
 
-{- | A 'State.Category.Flow.Fork' of child runs, its group's runner leading
-a flow: the @spawned@ edge on, which the child's init takes, and the fan-out
-of the group's 'State.Category.Flow.Await' the child joins. A fork of
-agents, the researchers, is none.
+{- | A 'State.Category.Flow.Fork' of child runs ('ChildRuns'): the
+@spawned@ edge on, which the child's init takes, and the fan-out of the
+group's 'State.Category.Flow.Await' the child joins. A fork of agents, the
+researchers, is none.
 -}
 childFork :: OpenGraph -> Place -> Maybe (Edge Node, ScopedFan)
 childFork g place = case Map.lookup place g.groupStates of
-    Just (Forking group) -> do
-        _ <- Role.leads group.runner
-        edge <- step g place (fanEvent Spawns (placeName place))
-        (edge,)
-            <$> listToMaybe
-                [ ScopedFan awaited.scope (Name name)
-                | (awaited, Awaiting other) <- Map.toList g.groupStates
-                , other == group
-                , StateName name <- [awaited.name]
-                ]
+    Just (Forking group) -> case group.runner of
+        ChildRuns _ -> do
+            edge <- step g place (fanEvent Spawns (placeName place))
+            (edge,)
+                <$> listToMaybe
+                    [ ScopedFan awaited.scope (Name name)
+                    | (awaited, Awaiting other) <- Map.toList g.groupStates
+                    , other == group
+                    , StateName name <- [awaited.name]
+                    ]
+        Agents _ -> Nothing
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing
 
@@ -2076,7 +2078,8 @@ only at none (an AND-join). None elsewhere.
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
-        genericLength (filter ((== group.runner) . (.role)) (ledger g state))
+        genericLength
+            (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
             + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0

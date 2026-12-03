@@ -39,6 +39,7 @@ import State.Category.Flow (
     Flow (..),
     Group (..),
     Name (..),
+    Runner (..),
     Shape (..),
  )
 import State.Category.Fuel (PerFuel (..), SkipWhen (..))
@@ -55,7 +56,7 @@ import State.Flow.Combinator (
     upTo,
     upToByFuel,
  )
-import State.FlowName (FlowName (EngineerFlow), flowText)
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan qualified as Fan
 import State.Step.Gather (GatherStep (..), Sing (..))
@@ -160,7 +161,7 @@ researchLoop name cap actions = choiceLoop name merged (#research :-> researcher
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.
     -- Run by @flows/steps.nix@'s runner of @research@, which "State.Table" checks.
-    researchers = Group "researchers" (AgentRole "researcher")
+    researchers = Group "researchers" (Agents (AgentRole "researcher"))
 
 type ResearchLoopS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type ResearchLoopS ss bs =
@@ -227,7 +228,7 @@ build =
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
   where
     -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
-    implementers = Group Fan.implementers Fan.implementer
+    implementers = Group Fan.implementers (Agents Fan.implementer)
 
 type BuildS =
     DoS Draft
@@ -284,4 +285,4 @@ its init (@state init --parent@) at the fork is its spawn. An engineer's, or a
 10x's: the child's own init names its flow, as the body is not drawn.
 -}
 delegates :: Group 'PR
-delegates = Group "delegates" (AgentRole (flowText EngineerFlow))
+delegates = Group "delegates" (ChildRuns EngineerFlow)

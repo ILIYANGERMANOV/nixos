@@ -18,6 +18,7 @@ module State.Category.Flow (
     branchesWith,
     Label (..),
     Group (..),
+    Runner (..),
     AgentRole (..),
     roleText,
     Join,
@@ -66,6 +67,7 @@ import State.Category.Step (
     spawnedOutcome,
  )
 import State.Category.Ty (KnownTy, NotSum, Ty, TyOf (..))
+import State.FlowName (FlowName)
 
 {- | The exit of @f ':>' g@: either side's, and the same type when both have
 one. The last equation turns a mismatch into a message naming both types,
@@ -226,16 +228,18 @@ data Flow (s :: Shape) (i :: Ty) (e :: Maybe Ty) (o :: Ty) where
     Each ::
         (KnownTy a, KnownTy b, NotSum a, NotSum b) =>
         Flow f a 'Nothing b -> Flow (EachS f) ('List a) 'Nothing ('List b)
-    {- | Start the body as a child run in the group, and go on with the
-    input: the child runs beside the parent. One state, the group's, its
+    {- | Start the body as a child in the group, and go on with the input:
+    the child runs beside the parent. One state, the group's, its
     @spawned@ event the edge on. The body is not drawn: it is the child's
-    own run. Law: every way out of the flow from here passes an 'Await' of
-    the group (structured concurrency), else 'State.Category.Graph.graph'
-    refuses the flow.
+    own run, which starts from its own init, so its input is free of the
+    parent's ('State.Flow.Combinator.parallel' ties it to the element). Law:
+    every way out of the flow from here passes an 'Await' of the group
+    (structured concurrency), else 'State.Category.Graph.graph' refuses the
+    flow.
     -}
     Fork ::
         (KnownTy a, KnownTy b, NotSum a) =>
-        Group b -> Flow f a 'Nothing b -> Flow (ForkS f) a 'Nothing a
+        Group b -> Flow f c 'Nothing b -> Flow (ForkS f) a 'Nothing a
     {- | Wait for every child of the group to hand back: their results, in
     the order they were forked. One state, the group's: @handed_back@ stays,
     @done@ goes on. Law: @parallel g f = Each (Fork g f) :> Await g@ is
@@ -298,11 +302,18 @@ instance (l ~ l') => IsLabel l (Label l') where
     fromLabel = Label
 
 {- | The children a 'Fork' starts and an 'Await' waits for, each ending in
-a @b@, and the role that runs each: an agent of that role, or a child run of
-the flow that role leads. A group is a name, like a loop's; its 'Await'
-waits on the run's open children of its role ("State.Run.Fold"'s ledger).
+a @b@, and what runs each ('Runner'). A group is a name, like a loop's; its
+'Await' waits on the run's open children of its runner's role
+("State.Run.Fold"'s ledger).
 -}
-data Group (b :: Ty) = Group Name AgentRole
+data Group (b :: Ty) = Group Name Runner
+    deriving stock (Eq, Show)
+
+{- | What runs a group's children: agents of a role, each a worker of this
+run, or child runs of a flow, each its own run started by its own
+@state init --parent@.
+-}
+data Runner = Agents AgentRole | ChildRuns FlowName
     deriving stock (Eq, Show)
 
 -- | A subagent's role, as @state handback <role>@ names it: @implementer@.

@@ -32,9 +32,16 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime, diffUTCTime)
 import Numeric.Natural (Natural)
 import State.Artifact (uriText)
-import State.Category.Flow (qualifyEvent)
+import State.Category.Flow (Runner (..), qualifyEvent)
 import State.Category.Fuel (fuelLabel)
-import State.Category.Graph (Edge (..), Node (..), OpenGraph (..), Place (..))
+import State.Category.Graph (
+    Edge (..),
+    GroupAt (..),
+    GroupOf (..),
+    Node (..),
+    OpenGraph (..),
+    Place (..),
+ )
 import State.Category.Step (
     EventName (..),
     SomeStep (..),
@@ -55,7 +62,7 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
-import State.Role (leads)
+import State.Role (leads, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
     Link (..),
@@ -595,28 +602,46 @@ ruleOf (AgentRole role)
 {- | What a hook tells as work begins (#403): a spawned lead and a lead
 skill how its run starts, a step runner its brief: at the worktree's run,
 when read, its 'stepBrief', none for one spawned beside at no step it runs.
+The hook names a role a worker when the role leads no flow ('leads'), so a
+worker of a role whose run is at a fork of child runs of that role's flow
+('ChildRuns') is told the lead's start: a review-lead at a review fork.
 Stated as facts, as imperative text in a hook's context can read as an
 injected order.
 -}
 beginText :: Steps -> Maybe (OpenGraph, RunState) -> Begin -> Text
 beginText steps run = \case
-    SpawnedLead ->
-        "state: this lead's run is driven by `state`. Its first command is the `state init` line in its prompt, as written; "
-            <> "then `state next`, until it prints DONE.\n"
+    SpawnedLead -> leadBegins
     SpawnedWorker role -> case run of
         Nothing -> briefOf steps role
-        Just (g, state) -> case briefHere steps g state.at role of
-            here : _ -> here
-            -- Spawned beside the advice, as a review-lead's reviewer: its
-            -- spawner's prompt is its brief, no step's of the run.
-            []
-                | role `elem` beside -> ""
-                | otherwise -> briefOf steps role
+        Just (g, state)
+            | forksChildRunsOf g state.at role -> leadBegins
+            | otherwise -> case briefHere steps g state.at role of
+                here : _ -> here
+                -- Spawned beside the advice, as a review-lead's reviewer: its
+                -- spawner's prompt is its brief, no step's of the run.
+                []
+                    | role `elem` beside -> ""
+                    | otherwise -> briefOf steps role
     TypedSkill _ _ -> skillBegins
     CalledSkill _ -> skillBegins
   where
+    leadBegins =
+        "state: this lead's run is driven by `state`. Its first command is the `state init` line in its prompt, as written; "
+            <> "then `state next`, until it prints DONE.\n"
     skillBegins =
         "state: this skill begins with `state`: `state init ...`, then `state next`.\n"
+
+-- | The run is at a fork whose children are runs of a flow the role leads.
+forksChildRunsOf :: OpenGraph -> Node -> AgentRole -> Bool
+forksChildRunsOf g at agent = case at of
+    At place -> case Map.lookup place g.groupStates of
+        Just (Forking group) -> case group.runner of
+            ChildRuns _ -> runnerRole group.runner == agent
+            Agents _ -> False
+        Just (Awaiting _) -> False
+        Nothing -> False
+    Out -> False
+    Exit -> False
 
 {- | An epic as a row: its name, repo, branch, stage and its final PR once
 it has one, as the resume packet's @epics@ section lists it.
