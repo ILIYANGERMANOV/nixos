@@ -14,7 +14,13 @@ import State.Category.Step (StateName (..))
 import State.Cli.Command (Command (OnRun), RunCommand (Record), parseCommand)
 import State.Cli.Shell (recordedEvent)
 import State.Flow.Role.TenX (tenX)
-import State.Protocol.Advice (Action (..), Advice (..), Facts (..), advise)
+import State.Protocol.Advice (
+    Action (..),
+    Advice (..),
+    Assignment (..),
+    Facts (..),
+    advise,
+ )
 import State.Protocol.Record (Option (..))
 import State.Role (AgentRole (..), FlowName (TenXFlow))
 import State.Run.Event (
@@ -63,7 +69,8 @@ spec = describe "a 10x run inline under a Scope" $ do
             `shouldBe` Right (Just t1)
 
     it "spawns the task's engineer at the scoped fan-out" $
-        actionAt toFanOut `shouldBe` Right (Spawn (AgentRole "engineer") (Just t1))
+        actionAt toFanOut
+            `shouldBe` Right (Spawn (AgentRole "engineer") (Just (ForTask t1)))
 
     it
         "resumes a child lost at a restart, and waits on it once its resume is recorded bare"

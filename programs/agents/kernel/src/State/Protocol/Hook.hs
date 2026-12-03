@@ -4,8 +4,8 @@ remembering to (#360's hooks contract): the neutral hook event in
 
 @
 resume    sessionStart          records session_started, and restarted for a fresh or resumed session; context: show and next
-spawn     beforeTool delegate   records span_started; to the lead, context: next, and a warning off the advice
-handback  beforeTool handback   records span_ended and a worker's hand-back; context: what it recorded
+spawn     beforeTool delegate   records span_started, and a slice's worker sent when its brief names the slice; to the lead, context: next, and a warning off the advice
+handback  beforeTool handback   records span_ended and a worker's hand-back, an implementer's for the slice its span's brief names; context: what it recorded
 bind      afterTool shell       binds the agent to the run its @state init@ started or resumed; records session_started when another session bound it last
           afterTool delegate    links a subagent to its span, binds a worker to its spawner's run; records a hand-back or stop it made first
 route     beforeTool shell      denies a @state@ command aimed at another run than the agent's
@@ -16,7 +16,7 @@ begin     agentStart            context: how a spawned lead begins, or a worker'
           promptExpansion       context: how a typed lead skill begins; marks the agent a lead
           beforeTool skill      context: how a called lead skill begins; marks the agent a lead
 stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too
-          afterTool stopAgent   records the stopped agent's span and child run ended so
+          afterTool stopAgent   records the stopped agent's span and child run ended so, and its slice's worker stopped
 @
 
 Each finds the caller's run through its binding ("State.Protocol.Binding"),
@@ -76,6 +76,8 @@ module State.Protocol.Hook (
     hookSources,
     spanStartedSource,
     spanEndedSource,
+    sliceSentSource,
+    sliceStoppedSource,
     spanOfCall,
     spanStartOf,
     trackedRole,
@@ -954,6 +956,17 @@ spanStartedSource run (ToolCallId toolCall) =
 spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
+
+-- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
+sliceSentSource :: RunId -> ToolCallId -> Source
+sliceSentSource run (ToolCallId toolCall) =
+    Hook (digestOf [runIdText run, toolCall, "slice_spawned"])
+
+-- | The id of a slice's worker stopped with its span: logged once, as the span's end is.
+sliceStoppedSource :: RunId -> SpanId -> Source
+sliceStoppedSource run stopped =
+    Hook
+        (digestOf [runIdText run, Text.pack (show stopped.spanSeq), "slice_stopped"])
 
 -- | The span this call started in these lines, if it did ('spanStartedSource').
 spanOfCall :: (Foldable t) => RunId -> ToolCallId -> t Envelope -> Maybe SpanId

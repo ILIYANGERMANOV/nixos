@@ -19,6 +19,7 @@ module State.Protocol.Record (
     extendOption,
     spawnChildOption,
     capRecords,
+    sliceAddUsage,
     Args (..),
     option,
     options,
@@ -40,7 +41,13 @@ import Numeric.Natural (Natural)
 import State.Artifact (FileKind, parseUri, uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (ScopePath, nameText, unqualify)
-import State.Category.Fuel (choices, fuelName, parseByName, parseFuel)
+import State.Category.Fuel (
+    choices,
+    everyArea,
+    fuelName,
+    parseByName,
+    parseFuel,
+ )
 import State.Category.Graph (
     Arrow (..),
     Edge (..),
@@ -72,6 +79,9 @@ import State.Run.Event (
     Requirement (..),
     RunId,
     Sha,
+    Slice,
+    SliceId,
+    SliceMove,
     Target (..),
     Task,
     TaskId (..),
@@ -151,6 +161,14 @@ data Recording
       nothing ('State.Run.Fold.holdsAlready').
       -}
       MovesTask TaskId TaskState
+    | {- | The slice of this id, as the run holds it, edited: the shell logs it
+      whole.
+      -}
+      ChangesSlice SliceId (Slice -> Slice)
+    | {- | The slice's move, given the slice's live version. One that holds
+      already logs nothing ('State.Run.Work.Slice.holds').
+      -}
+      MovesSlice SliceId (Natural -> SliceMove)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -216,6 +234,10 @@ spawnChildOption =
     commandOption
         "state brief engineer"
         "fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on"
+
+-- | @state slice add@ as the advice and a fix name it.
+sliceAddUsage :: Text
+sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 
 {- | What the run may record at a used-up budget of the step at this state:
 the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
@@ -383,8 +405,9 @@ recordables =
                             (tookIn a.scope (DraftDone (DraftPr (Url link) (Branch base) (Branch branch))))
                         )
                 _ -> Left "the PR's url, base and branch"
-           , -- As a hand-back with no Touches line reads: an implementer may have touched any area.
-             commitAt Implement ImplementDone (Set.fromList [minBound .. maxBound])
+           , nothing SliceDone
+           , -- Any area: the slices' merges built it, and no worker's Touches line is read for it.
+             atHead Implement (ImplementDone . (`Commit` everyArea))
            , atHead Refactor RefactorDone
            , atHead Review ReviewClean
            , atHead Review ReviewRows

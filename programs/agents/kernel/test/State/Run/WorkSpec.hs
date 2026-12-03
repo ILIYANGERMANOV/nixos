@@ -4,6 +4,7 @@ import Control.Monad (foldM)
 import Data.Bifunctor (first)
 import Data.Either (fromRight, isLeft)
 import Data.Foldable (toList)
+import Data.Function ((&))
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
@@ -11,9 +12,10 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (AgentRole (..))
-import State.Category.Fuel (always)
+import State.Category.Fuel (Fuel (..), PerFuel (..), always, atFuel)
 import State.Run.Ask (QId (..))
 import State.Run.Event (
     Child (..),
@@ -21,7 +23,7 @@ import State.Run.Event (
     RunId,
     Said (..),
     Stop (..),
-    StopReason (..),
+    StopReason (Blocked),
  )
 import State.Run.EventGen (oneLine, runId)
 import State.Run.Id (TaskId (..), TaskRef (..))
@@ -112,6 +114,35 @@ spec = describe "State.Run.Work" $ do
             cover 10 "taken" (either (const False) (const True) verdict)
             isCycle verdict === not (acyclic naive)
 
+    it
+        "bounded: a version's span workers never pass 1 + its retries + its successors, nor live nodes the plan's cap"
+        . hedgehog
+        $ do
+            fuel <- forAll Gen.enumBounded
+            steps <-
+                forAll ((map Grow spanIds <>) <$> Gen.list (Range.linear 10 80) genSpanStep)
+            let graph = foldl (\now step -> fromRight now (stepped fuel step now)) planned steps
+                perVersion =
+                    Map.fromListWith
+                        (+)
+                        [ ((node, attempt.briefed), 1 :: Natural)
+                        | node <- ids
+                        , attempt <- attemptsOf graph node
+                        ]
+                workers =
+                    1
+                        + atFuel fuel spanItems.retries
+                        + atFuel fuel spanItems.runsAs.successors
+                planCap = atFuel fuel spanItems.runsAs.perPlan
+                live = fromIntegral (length (nodesOf spanItems graph))
+            cover 5 "a version sent its cap of workers" (workers `elem` perVersion)
+            cover
+                5
+                "a node past its first version"
+                (any ((> Revision 1) . snd) (Map.keys perVersion))
+            cover 10 "the plan at its cap" (live == planCap)
+            (filter (> workers) (Map.elems perVersion), live <= planCap) === ([], True)
+
     it "antichain: with no edges, every live node that may start is ready at once"
         . hedgehog
         $ do
@@ -158,8 +189,100 @@ spec = describe "State.Run.Work" $ do
                 (const [])
                 (applied [Add 1 (Item 1 []), Add 2 (Item 2 [1]), Depend 1 [2]])
                 `shouldBe` [1, 2]
+
+    describe "a span worker" $ do
+        it "is one attempt however often its spawn is recorded" $
+            (`attemptsOf` 1) <$> spanned [grown 1, send 1 1, send 1 1]
+                `shouldBe` Right [Attempt (Revision 1) Runs]
+        it "is refused for a version the node does not have" $
+            spanned [grown 1, send 1 2] `shouldBe` Left (NotLive 1 (Revision 2))
+        it "is refused for a version done" $
+            spanned [grown 1, send 1 1, back 1 1 Completed, send 1 1]
+                `shouldBe` Left (VersionDone 1 (Revision 1))
+        it "is refused past the Fuel's retries, a stop counting as one" $
+            map
+                (\ending -> spanned [grown 1, send 1 1, back 1 1 ending, send 1 1])
+                [Failed, Halted]
+                `shouldBe` replicate 2 (Left (OutOfRetries 1 (Revision 1)))
+        it "is refused past the Fuel's successors" $
+            spanned
+                [ grown 1
+                , send 1 1
+                , back 1 1 HandedOver
+                , send 1 1
+                , back 1 1 HandedOver
+                , send 1 1
+                ]
+                `shouldBe` Left (OutOfSuccessors 1 (Revision 1))
+        it "takes a version's next worker after a stop or a hand-over, within the caps" $
+            (`attemptsOf` 1)
+                <$> spanned [grown 1, send 1 1, back 1 1 HandedOver, send 1 1]
+                `shouldBe` Right
+                    [Attempt (Revision 1) (Over (Revision 1) HandedOver), Attempt (Revision 1) Runs]
+        it "counts an older version's endings toward neither cap" $
+            (`attemptsOf` 1)
+                <$> spanned
+                    [ grown 1
+                    , grown 2
+                    , send 1 1
+                    , back 1 1 Failed
+                    , rebrief 1 [2]
+                    , send 1 2
+                    ]
+                `shouldBe` Right
+                    [Attempt (Revision 1) (Over (Revision 1) Failed), Attempt (Revision 2) Runs]
+        it "holds its hand-back recorded twice" $
+            spanned [grown 1, send 1 1, back 1 1 Completed, back 1 1 Completed]
+                `shouldBe` spanned [grown 1, send 1 1, back 1 1 Completed]
+        it "is refused a hand-back when none was sent" $
+            spanned [grown 1, back 1 1 Completed] `shouldBe` Left (NeverSent 1 (Revision 1))
+        it "ends a hand-back for the newer brief it was steered to" $
+            (\graph -> (attemptsOf graph 1, settledAt spanItems graph 1))
+                <$> spanned [grown 1, grown 2, send 1 1, rebrief 1 [2], back 1 2 Completed]
+                `shouldBe` Right ([Attempt (Revision 1) (Over (Revision 2) Completed)], True)
+        it "keeps the plan's cap of live nodes at the run's Fuel" $
+            spanned [grown 1, grown 2, grown 3] `shouldBe` Left (Full 2)
+
+    describe "a span node's brief" $ do
+        it "is at version 1 until a change once a worker was sent" $
+            map
+                (fmap (`versionOf` 1) . spanned)
+                [ [grown 1, grown 2, rebrief 1 [2]]
+                , [grown 1, grown 2, send 1 1, rebrief 1 [2]]
+                , [grown 1, send 1 1, rebrief 1 []]
+                ]
+                `shouldBe` [Right (Revision 1), Right (Revision 2), Right (Revision 1)]
+        it "drops the older version's status from its node" $
+            (`statusOf` 1)
+                <$> spanned
+                    [ grown 1
+                    , grown 2
+                    , send 1 1
+                    , Right . record (Stamp 1) 1 (Revision 1) Done
+                    , rebrief 1 [2]
+                    ]
+                `shouldBe` Right Nothing
+        it "makes the live version ready once an older version's worker hands back" $
+            ( \steps ->
+                map (.id) . ready spanItems []
+                    <$> spanned ([grown 1, after 2 [1], send 2 1, rebrief 2 []] <> steps)
+            )
+                <$> [[], [back 2 1 Completed]]
+                `shouldBe` [Right [1], Right [1, 2]]
+        it "is not dropped while its worker runs, until its stop is recorded" $
+            map
+                ( \steps -> map (.id) . nodesOf spanItems <$> spanned ([grown 1, send 1 1] <> steps)
+                )
+                [[edit spanItems (Drop 1)], [halt spanItems 1, edit spanItems (Drop 1)]]
+                `shouldBe` [Left (Unstopped 1), Right []]
   where
     applied = foldl (\graph change -> graph >>= edit items change) (Right planned)
+    spanned = foldM (&) planned
+    grown node = after node []
+    send node version = sent spanItems Low node (Revision version)
+    back node version = ended spanItems node (Revision version)
+    after node deps = grow spanItems Low 1 (Item node deps)
+    rebrief node deps = edit spanItems (Change (Item node deps))
     isCycle = either (not . null . ringOf) (const False)
     ringOf = \case
         Cycle ring -> sort (toList ring)
@@ -175,12 +298,25 @@ data Status = Done | Merged | Shelved | Reworking | Pending
 
 type Items = Work Int Item Status ()
 
-items :: Kind Int Item Status
-items =
+-- | The test kind, its workers child runs.
+items :: Kind AsChildRun Int Item Status
+items = itemsAs AsChildRun
+
+{- | The test kind, its workers spans: caps that differ by Fuel, small so a
+short run of spawns spends them.
+-}
+spanItems :: Kind AsSpan Int Item Status
+spanItems =
+    (itemsAs AsSpan {successors = PerFuel 1 2 3, perPlan = PerFuel 2 3 4})
+        { retries = PerFuel 0 1 2
+        }
+
+itemsAs :: w -> Kind w Int Item Status
+itemsAs runsAs =
     Kind
         { noun = "item"
         , worker = AgentRole "implementer"
-        , runsAs = AsSpan
+        , runsAs
         , key = (.id)
         , after = (.deps)
         , buildsOn = const []
@@ -192,6 +328,7 @@ items =
             Shelved -> Aside
             Reworking -> Open
             Pending -> Awaited
+        , finishedAs = OnceIdle
         , enables = \case
             Done -> False
             Merged -> True
@@ -459,3 +596,50 @@ acyclic = go []
             go
                 (taken <> map (.id) free)
                 [node | node <- left, node.id `notElem` map (.id) free]
+
+-- | One step a lead or a hook takes on a span kind's plan, taken or refused.
+data SpanStep
+    = Grow Int
+    | Rebrief Int [Int]
+    | -- | A spawn at the node's live version, as its brief names it.
+      Send Int
+    | -- | A spawn at a version that may not be live: a stale brief.
+      SendAt Int Natural
+    | -- | A hand-back at the node's live version.
+      End Int Ending
+    | -- | A hand-back at a version that may not be live.
+      EndAt Int Natural Ending
+    | Halt Int
+    deriving stock (Show)
+
+-- | Steps on a few nodes, mostly spawns and hand-backs at the live version, so caps are met.
+genSpanStep :: Gen SpanStep
+genSpanStep =
+    Gen.frequency
+        [ (2, Grow <$> spanId)
+        , (2, Rebrief <$> spanId <*> Gen.subsequence spanIds)
+        , (6, Send <$> spanId)
+        , (1, SendAt <$> spanId <*> version)
+        , (6, End <$> spanId <*> ending)
+        , (1, EndAt <$> spanId <*> version <*> ending)
+        , (1, Halt <$> spanId)
+        ]
+  where
+    spanId = Gen.element spanIds
+    version = Gen.element [1, 2, 3]
+    ending =
+        Gen.frequency
+            [(1, pure Completed), (8, Gen.element [Failed, HandedOver, Halted])]
+
+spanIds :: [Int]
+spanIds = [1 .. 3]
+
+stepped :: Fuel -> SpanStep -> Items -> Either (Refusal Int) Items
+stepped fuel step graph = case step of
+    Grow node -> grow spanItems fuel 1 (Item node []) graph
+    Rebrief node deps -> edit spanItems (Change (Item node deps)) graph
+    Send node -> sent spanItems fuel node (versionOf graph node) graph
+    SendAt node version -> sent spanItems fuel node (Revision version) graph
+    End node ending -> ended spanItems node (versionOf graph node) ending graph
+    EndAt node version ending -> ended spanItems node (Revision version) ending graph
+    Halt node -> halt spanItems node graph

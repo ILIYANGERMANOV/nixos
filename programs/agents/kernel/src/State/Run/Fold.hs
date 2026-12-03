@@ -23,6 +23,7 @@ module State.Run.Fold (
     Open (..),
     ledger,
     returnOf,
+    spanSlice,
     endSpan,
     agentEndedIn,
     forkingAt,
@@ -87,6 +88,7 @@ module State.Run.Fold (
     fanIn,
     currentFan,
     inScope,
+    implementedBy,
 ) where
 
 import Control.Applicative ((<|>))
@@ -116,7 +118,13 @@ import State.Category.Flow (
     qualifyText,
     scopeNames,
  )
-import State.Category.Fuel (Fuel (..), PerFuel, SkipWhen (..), atFuel)
+import State.Category.Fuel (
+    Fuel (..),
+    PerFuel,
+    SkipWhen (..),
+    atFuel,
+    everyArea,
+ )
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -185,6 +193,7 @@ import State.Run.Event (
     Check,
     Child (..),
     ChildTask (..),
+    Commit (..),
     DraftPr,
     Envelope (..),
     EpicName,
@@ -201,8 +210,11 @@ import State.Run.Event (
     Requirement,
     RunId,
     Said (Ended),
+    Sha,
     Shape (..),
-    SpanEnding,
+    SliceId,
+    SliceMove (..),
+    SpanEnding (..),
     SpanId (..),
     Start (..),
     StateName (..),
@@ -228,10 +240,13 @@ import State.Run.Gap qualified as Gap
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
+import State.Run.Work.Slice (SliceWork)
+import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
+import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (
     FanStep,
     Outcome (..),
@@ -304,6 +319,13 @@ data RunState = RunState
     -}
     , fans :: Map ScopedFan TaskWork
     -- ^ Each fan-out's tasks and child runs, by its name in its scopes: none before its breakdown.
+    , slices :: SliceWork
+    -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
+    , endedUnreported :: Set SliceId
+    {- ^ The slices whose worker's span ended with no hand-back, and no
+    worker or move of the slice recorded since: @state next@ asks the lead
+    to pipe the hand-back in.
+    -}
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
     , latest :: Maybe Url
@@ -364,10 +386,11 @@ since it was named: then the user confirms its plan after all.
 data OnTarget = OnTarget {target :: Target, designAsked :: Bool}
     deriving stock (Eq, Show)
 
-{- | A worker at work: its role, and the seq of the @span_started@ that
-opened it, its span's id ('SpanId').
+{- | A worker at work: its role, the seq of the @span_started@ that
+opened it, its span's id ('SpanId'), and the slice its brief names, an
+implementer's ('Slice.briefSlice').
 -}
-data Worker = Worker {role :: AgentRole, spawnedAt :: Natural}
+data Worker = Worker {role :: AgentRole, spawnedAt :: Natural, slice :: Maybe SliceId}
     deriving stock (Eq, Show)
 
 -- | A child of the run: a child run of its fan-out, or a span.
@@ -472,6 +495,9 @@ data Refusal
     | -- | A ruling whose basis names a line this run never logged.
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
+    | SliceRefused (Work.Refusal SliceId)
+    | -- | The plan is drawn as no slice: @slice@ needs one at least.
+      NoSlice
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -618,6 +644,8 @@ begin g envelope = case runStart envelope.event of
                 , workers = []
                 , agentEnded = Nothing
                 , fans = Map.empty
+                , slices = Work.empty
+                , endedUnreported = Set.empty
                 , ticket = Nothing
                 , latest = Nothing
                 , onTarget = Nothing
@@ -679,6 +707,10 @@ runStart = \case
     UserNeededDone _ _ -> Nothing
     StopgapSet {} -> Nothing
     StopgapUnset _ _ -> Nothing
+    SliceAdded _ -> Nothing
+    SliceChanged _ -> Nothing
+    SliceDropped _ -> Nothing
+    SliceMoved _ _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -825,7 +857,15 @@ applyEvent g state n = \case
         going (epicsOf [task.base] state >> inTaskFan task.id (Task.changed task))
     TaskDropped ref -> going (inTaskFan ref.task (Task.dropped ref.task))
     -- The lead's session started afresh: every agent it had at work is gone.
-    Restarted -> going (Right state {fans = Map.map Work.restarted state.fans, workers = []})
+    Restarted ->
+        going
+            ( Right
+                state
+                    { fans = Map.map Work.restarted state.fans
+                    , slices = Work.restarted state.slices
+                    , workers = []
+                    }
+            )
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
     AgentEnded agent -> going (Right state {agentEnded = Just agent})
     Suspended task summary -> going (handle FocusHandler g state (Suspends n task summary))
@@ -839,9 +879,24 @@ applyEvent g state n = \case
     -- A gap's fix may land after its run stopped or finished: taken in any state.
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
     SpanStarted start ->
-        going (Right state {workers = state.workers <> [Worker start.role n]})
-    SpanEnded ended _ _ -> going $ case break (isSpan ended) state.workers of
-        (before, _ : after) -> Right state {workers = before <> after}
+        let slice = Slice.briefSlice start.role start.brief
+         in going
+                ( Right
+                    state
+                        { workers = state.workers <> [Worker start.role n slice]
+                        , endedUnreported = foldr Set.delete state.endedUnreported slice
+                        }
+                )
+    SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
+        (before, worker : after) ->
+            Right
+                state
+                    { workers = before <> after
+                    , endedUnreported = case (ending, worker.slice) of
+                        (NoHandback, Just slice) -> Set.insert slice state.endedUnreported
+                        (NoHandback, Nothing) -> state.endedUnreported
+                        (WithHandback _ _, _) -> state.endedUnreported
+                    }
         (_, []) -> Left (SpanNotOpen ended)
     EpicMoved epic move ->
         going
@@ -873,10 +928,22 @@ applyEvent g state n = \case
         unlessStopped
             (Right state {stopgaps = Map.insert at (Stopgap n value reason) state.stopgaps})
     StopgapUnset at _ -> unlessStopped (Right state {stopgaps = Map.delete at state.stopgaps})
+    -- A slice's event is taken at any step: the lead plans and edits slices as it goes.
+    SliceAdded slice -> going (inSlices (Slice.added (fuelOf state) n slice))
+    SliceChanged slice -> going (inSlices (Slice.changed slice))
+    SliceDropped slice -> going (inSlices (Slice.dropped slice))
+    SliceMoved slice move ->
+        going
+            ( (\moved -> moved {endedUnreported = Set.delete slice moved.endedUnreported})
+                <$> inSlices (Slice.moved (fuelOf state) (Stamp n) slice move)
+            )
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
     working after = after {agentEnded = Nothing}
+    inSlices change =
+        (\slices -> state {slices})
+            <$> Bifunctor.first SliceRefused (change state.slices)
     {- A round reopens its fan-out where the request in focus stands at its
     merge only: a waiting request's cursor stays where it stood, so its
     merge, on the turn back, is refused until the round's task settles (a
@@ -966,16 +1033,31 @@ agentEndedIn state child agent =
 
 {- | The span of a worker of this role that returned, ended so, when one is
 at work: the oldest of the role, as a hand-back piped in by hand names no
-agent id. A hand-back by a known agent ends none here: the hook ends its
-span through its link ('endSpan'), and ending the oldest of its role too
-would end another worker's span.
+agent id; of the slice it names, if one works it, and never another
+slice's, whose worker may still run. A hand-back by a known agent ends
+none here: the hook ends its span through its link ('endSpan'), and ending
+the oldest of its role too would end another worker's span.
 -}
-returnOf :: RunState -> AgentRole -> Maybe AgentId -> SpanEnding -> Maybe Event
-returnOf state role agent ending = case agent of
+returnOf ::
+    RunState ->
+    AgentRole ->
+    Maybe AgentId ->
+    Maybe SliceId ->
+    SpanEnding ->
+    Maybe Event
+returnOf state role agent slice ending = case agent of
     Just _ -> Nothing
     Nothing ->
         (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported)
-            <$> find ((== role) . (.role)) state.workers
+            <$> case slice of
+                Just _ -> find (\worker -> ofRole worker && worker.slice == slice) state.workers
+                Nothing -> find ofRole state.workers
+  where
+    ofRole worker = worker.role == role
+
+-- | The slice the open span's worker works, if its brief names one ('Worker').
+spanSlice :: RunState -> SpanId -> Maybe SliceId
+spanSlice state span' = (.slice) =<< find (isSpan span') state.workers
 
 {- | The event ending this span so, when it is open: none for one that
 ended already, never started or was lost to a restart. Every writer of a
@@ -1223,6 +1305,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     let effect = effects n scope outcome
     maybe (Right ()) (skipped state scope) effect.skip
     epicsOf effect.bases state
+    traverse_ (sliced state.slices) effect.slicing
     case (edge.to == At from, awaitedOpen g state from) of
         (False, open) | open > 0 -> Left (StillOpen open)
         _ -> Right ()
@@ -1315,7 +1398,14 @@ data Effect = Effect
     -- ^ The bases of the tasks a breakdown lists: each epic they name, the run opened.
     , corrected :: Maybe Correction
     -- ^ The user's correction the next plan round is for.
+    , slicing :: Maybe Slicing
+    -- ^ What the outcome needs of the engineer's slices.
     }
+
+{- | @slice@ is done once the plan holds a live slice; @implement@, the
+slices' await, once every live slice is settled: merged or dropped.
+-}
+data Slicing = Drawn | AllMerged
 
 -- | Why a block may be skipped: a level that skips it, or a round on an existing PR, which keeps it.
 data Skipping = ByLevel Name (PerFuel SkipWhen) | ByShape
@@ -1329,7 +1419,7 @@ effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> none
     PlanLayer -> none {corrected = correctedBy o}
-    BuildLayer -> none {draft = built o}
+    BuildLayer -> none {draft = built o, slicing = slicingOf o}
     ReviewLayer -> none {problems = reviewProblems o}
     ShipLayer ->
         let (found, url) = shipped o
@@ -1352,6 +1442,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , skip = Nothing
             , bases = []
             , corrected = Nothing
+            , slicing = Nothing
             }
 
 -- | The correction an @adjust@ records.
@@ -1424,10 +1515,102 @@ startsRequest = \case
     OpenPrDone _ -> False
     DirectDone _ -> False
 
+-- | What a build step's outcome needs of the slices.
+slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
+slicingOf = \case
+    SliceDone -> Just Drawn
+    ImplementDone _ -> Just AllMerged
+    DraftDone _ -> Nothing
+    RefactorDone _ -> Nothing
+
+-- | The slices hold what the outcome needs, or why not.
+sliced :: SliceWork -> Slicing -> Either Refusal ()
+sliced slices = \case
+    Drawn -> case Work.nodesOf Slice.kind slices of
+        [] -> Left NoSlice
+        _ : _ -> Right ()
+    AllMerged -> Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
+
+{- | The @implement.done@ a slice's merge or drop logs in its own write
+(10x ruling on 94770b4c:51): at @implement@, the one that leaves every live
+slice settled exits the slices' await by itself, so the log holds the
+event the path takes. Its commit is the merge's, or HEAD for a drop; its
+areas any, as an implementer's hand-back with no @Touches:@ line reads.
+None for any other event, elsewhere, or with a slice still unsettled.
+-}
+implementedBy ::
+    OpenGraph -> RunState -> Natural -> Maybe Sha -> Event -> Maybe Event
+implementedBy g state n worktreeHead event = do
+    sha <- case event of
+        SliceMoved _ move -> case move of
+            SliceMerged merged -> Just merged
+            WorkerSent _ -> Nothing
+            WorkerStopped -> Nothing
+            WorkerEnded _ _ -> Nothing
+        SliceDropped _ -> worktreeHead
+        Started _ -> Nothing
+        Targeted _ -> Nothing
+        Extended _ -> Nothing
+        Gapped _ -> Nothing
+        Took _ _ -> Nothing
+        Stopped _ -> Nothing
+        Overridden _ _ -> Nothing
+        Refused _ -> Nothing
+        Asked _ _ -> Nothing
+        RetaggedSecurity _ -> Nothing
+        RuledOn _ _ -> Nothing
+        Forwarded _ _ -> Nothing
+        Answered {} -> Nothing
+        QuestionParked _ _ -> Nothing
+        Spawning _ -> Nothing
+        Spawned _ -> Nothing
+        Resumed _ _ -> Nothing
+        HandedBack {} -> Nothing
+        TaskMoved _ _ -> Nothing
+        Held _ _ -> Nothing
+        ActedOn _ _ -> Nothing
+        TaskAdded _ _ -> Nothing
+        TaskChanged _ _ -> Nothing
+        TaskDropped _ -> Nothing
+        Restarted -> Nothing
+        WorkerHandedBack _ _ -> Nothing
+        AgentEnded _ -> Nothing
+        Suspended _ _ -> Nothing
+        Focused _ -> Nothing
+        Voided _ _ -> Nothing
+        WorktreeMoved _ _ -> Nothing
+        ArtifactLogged {} -> Nothing
+        Noted {} -> Nothing
+        HandedOver _ -> Nothing
+        SessionStarted _ -> Nothing
+        GapMoved _ _ -> Nothing
+        SpanStarted _ -> Nothing
+        SpanEnded {} -> Nothing
+        EpicMoved _ _ -> Nothing
+        TaskHead _ _ -> Nothing
+        TaskBaseChanged {} -> Nothing
+        Instructed _ _ -> Nothing
+        UserNeeded _ -> Nothing
+        UserNeededDone _ _ -> Nothing
+        StopgapSet {} -> Nothing
+        StopgapUnset _ _ -> Nothing
+        SliceAdded _ -> Nothing
+        SliceChanged _ -> Nothing
+    after <- either (const Nothing) Just (applyEvent g state n event)
+    place <- case after.at of
+        At place -> Just place
+        Out -> Nothing
+        Exit -> Nothing
+    let done = Catalog.outcome (ImplementDone (Commit sha everyArea))
+    _ <- edgeHere g after (tookEvent place.scope done)
+    either (const Nothing) Just (sliced after.slices AllMerged)
+    Just (Took place.scope done)
+
 -- | The draft PR a draft names.
 built :: Outcome (s :: BuildStep) l -> Maybe DraftPr
 built = \case
     DraftDone pr -> Just pr
+    SliceDone -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
 

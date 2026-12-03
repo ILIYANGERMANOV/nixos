@@ -254,6 +254,7 @@ spec = describe "State.Protocol.Advice" $ do
             (\advice -> (commandsOnly advice.action, advice.at)) (atChief [])
                 `shouldBe` ( offering ["state record fuel.set <low|balanced|max>"]
                            , "at fuel: a step you run - do the task below, run the option that fits its result, then state next"
+                                :| []
                            )
         it "names the target a request may record before its Fuel" $
             (atChief []).prompt `shouldSatisfy` Text.isInfixOf "`target pr <url>`"
@@ -270,7 +271,7 @@ spec = describe "State.Protocol.Advice" $ do
                     ]
         it "names the pick a branch the agent picks" $
             (atChief [fuelSet Balanced]).at
-                `shouldBe` "at route: a branch you pick - take one option below, then state next"
+                `shouldBe` ("at route: a branch you pick - take one option below, then state next" :| [])
         it
             "tells the agent at the pick to guess the branch and ask the user once only when the request is ambiguous"
             $ (atChief [fuelSet Balanced]).prompt
@@ -318,7 +319,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "skips ready on a targeted PR, as GitHub reads it by its url" $
             due
                 withPr
-                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 21 happyPath)))
+                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 26 happyPath)))
                 `shouldBe` Just (Took (scopePath "engineer") (outcome (ReadySkipped prUrl)))
         it
             "explains each discussion question before it is asked, as the architect's discussion does"
@@ -418,7 +419,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` choosing
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
-        explainedAt (runAt (knobs Balanced <> take 16 happyPath))
+        explainedAt (runAt (knobs Balanced <> take 21 happyPath))
             `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
                        , "outcomes:"
                        , "  review.clean - on to describe"
@@ -682,8 +683,8 @@ spec = describe "State.Protocol.Advice" $ do
 
     it "names a subagent's role with its article" $
         map
-            (Text.isPrefixOf "at implement: a step an implementer subagent runs")
-            (take 1 (explainedAt (runAt (knobs Balanced <> take 13 happyPath))))
+            (Text.isPrefixOf "at refactor: a step a refactorer subagent runs")
+            (take 1 (explainedAt (runAt (knobs Balanced <> take 20 happyPath))))
             `shouldBe` [True]
 
     it "advises a scoped step's outcomes under their qualified names" $ do
@@ -749,7 +750,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ due
                     withPr {pr = Just (PullRequest draftPr IsReady)}
                     (runUnder userRound (knobs Balanced <> take n happyPath))
-              | n <- [12, 21]
+              | n <- [12, 26]
               ]
                 `shouldBe` [Just (stepTook (DraftDone draftPr)), Just (stepTook (ReadySkipped prUrl))]
 
@@ -765,7 +766,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ]
         it "spawns the next free task" $
             next noFacts (tenXAt (t1 :| [t2]) [Spawned (childOf "c1" "t1")])
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
         it
             "has a child that ended unrecorded handed back first, one it holds finished never"
             $ [ next
@@ -778,7 +779,7 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
         it "spawns a second heavy task while one runs" $
             next noFacts (tenXAt (heavy "t1" :| [heavy "t2"]) [Spawned (childOf "c1" "t1")])
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
         it "awaits a dependency's merge, not a park of its dependent" $ do
             let reviewed =
                     [ Spawned (childOf "c1" "t1")
@@ -789,7 +790,7 @@ spec = describe "State.Protocol.Advice" $ do
                 (next noFacts . tenXAt (t1 :| [plainTask "t2" ["t1"]]))
                 [reviewed, reviewed <> [TaskMoved (refTo "t1") (Merged prUrl)]]
                 `shouldBe` [ AwaitMerge ((TaskId "t1", Just prUrl) :| [])
-                           , Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
                            ]
         it "stops the run at merge once every task is parked" $
             next
@@ -812,7 +813,7 @@ spec = describe "State.Protocol.Advice" $ do
                 [ [Spawning (refTo "t1")]
                 , [Spawning (refTo "t1"), Spawning (refTo "t2")]
                 ]
-                `shouldBe` [ Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                `shouldBe` [ Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
                            , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
                            ]
         it
@@ -851,7 +852,7 @@ spec = describe "State.Protocol.Advice" $ do
                     (t1 :| [])
                     [Spawned (childOf "c1" "t1"), TaskAdded 1 (plainTask "fix" [])]
                 )
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "fix"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "fix")))
         it "waits on CI no more once the child is resumed" $
             next
                 noFacts
@@ -876,7 +877,7 @@ spec = describe "State.Protocol.Advice" $ do
                        ]
                 ]
                 `shouldBe` [ TriageStop (runId "c1") (Just (TaskId "t1")) stop
-                           , Spawn (AgentRole "engineer") (Just (TaskId "t1"))
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1")))
                            ]
         it "offers no retry of a task once its second child stops" $ do
             let stop = Stop Blocked "no access"
@@ -912,7 +913,9 @@ spec = describe "State.Protocol.Advice" $ do
             map
                 (next noFacts . tenXAt (t1 :| []))
                 [forwarded, forwarded <> [Answered stuckOn.qid (Chose "retry") TheUser]]
-                `shouldBe` [AwaitAnswer stuckOn, Spawn (AgentRole "engineer") (Just (TaskId "t1"))]
+                `shouldBe` [ AwaitAnswer stuckOn
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1")))
+                           ]
         it
             "waits on the merge loop at merge, and ends only once every task is merged or parked"
             $ do
@@ -960,7 +963,7 @@ spec = describe "State.Protocol.Advice" $ do
                     , TaskMoved (refTo "t1") (Merged prUrl)
                     ]
             next noFacts (tenXAt (t1 :| []) (merged <> [TaskAdded 1 (plainTask "fix" [])]))
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "fix"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "fix")))
         it "resumes a ruled child while the user holds another child's question" $ do
             let asks2 = Question (QId (runId "c2") 1) Security (oneLine "token in env?")
                 forwarded =
@@ -987,7 +990,7 @@ spec = describe "State.Protocol.Advice" $ do
                 )
                 [[], [TaskMoved (refTo "t1") (InReview prUrl)]]
                 `shouldBe` [ offering ["state record task t1 review <url>"]
-                           , Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
                            ]
         it "states a child's question no more once it is answered" $
             filter
@@ -1040,8 +1043,8 @@ spec = describe "State.Protocol.Advice" $ do
             (advice.action, advice.more)
                 `shouldBe` ( Resume (runId "c1") "with the answer to c1:1: confirmed"
                            ,
-                               [ Spawn (AgentRole "engineer") (Just (TaskId "t2"))
-                               , Spawn (AgentRole "engineer") (Just (TaskId "t3"))
+                               [ Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
+                               , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t3")))
                                ]
                            )
         it "advises nothing beside a task's action when no other task has one" $
@@ -1105,7 +1108,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "names the task an engineer is spawned for" $
             deliver
                 start {interface = Set.fromList [Background]}
-                (Spawn (AgentRole "engineer") (Just (TaskId "t1")))
+                (Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1"))))
                 `shouldBe` "SPAWN engineer --task t1 background: yes"
 
         it "resumes a child, or waits on the children" $
@@ -1147,8 +1150,8 @@ spec = describe "State.Protocol.Advice" $ do
             let beside first =
                     Advice
                         first
-                        [Spawn (AgentRole "engineer") (Just (TaskId "t2"))]
-                        ""
+                        [Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))]
+                        ("" :| [])
                         []
                         []
                         ""
@@ -1180,12 +1183,12 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` ["STOP rounds review", "HANDBACK BLOCKED out of rounds: review"]
 
     describe "heldBy" $ do
-        let fixer = [Worker (AgentRole "fixer") 7]
+        let fixer = [Worker (AgentRole "fixer") 7 Nothing]
             finished =
                 Advice
                     (Done (OutputEnd (Just (Url "https://pr/1"))))
                     []
-                    "at the end: the flow is done"
+                    ("at the end: the flow is done" :| [])
                     [commandOption "state record x" ""]
                     ["fuel: balanced"]
                     ""
@@ -1194,7 +1197,7 @@ spec = describe "State.Protocol.Advice" $ do
             "holds a hand-back to a parent while a worker is at work, naming it in house format"
             $ heldBy child fixer finished
                 `shouldBe` finished
-                    { action = AwaitWorker (Worker (AgentRole "fixer") 7)
+                    { action = AwaitWorker (Worker (AgentRole "fixer") 7 Nothing)
                     , leads = []
                     , facts =
                         [ "state handback: fixer span 7 is still at work - its hand-back is not recorded"
@@ -1210,7 +1213,7 @@ spec = describe "State.Protocol.Advice" $ do
               ]
                 `shouldBe` [finished, finished, finished {action = Spawn (AgentRole "fixer") Nothing}]
         it "awaits the worker by its role and span" $
-            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7))
+            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7 Nothing))
                 `shouldBe` "AWAIT worker fixer span 7"
 
     describe "ownAsk" $ do
@@ -1220,7 +1223,7 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "hands a Design question back to a parent run" $
             byRow
-                (runUnder child (knobs Balanced <> take 13 happyPath))
+                (runUnder child (knobs Balanced <> take 15 happyPath))
                 Design
                 (oneLine "which store?")
                 `shouldBe` askedUp "HANDBACK NEEDS_DECISION Design r7f2:1: which store?" (ParentRun parent)
@@ -1260,7 +1263,7 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "sends a question its row answers to the user at once, asked and forwarded: up to a parent from a child"
             $ [ ownAsk state (QId state.run 1) ToUser Pick (oneLine "which rows?") mempty
-              | state <- [atImplement, runUnder child (knobs Balanced <> take 13 happyPath)]
+              | state <- [atImplement, runUnder child (knobs Balanced <> take 15 happyPath)]
               ]
                 `shouldBe` [ Right (askedPick askUser TheUser)
                            , Right
@@ -1296,7 +1299,7 @@ spec = describe "State.Protocol.Advice" $ do
             (oneLine "none")
             Nothing
     implement = StateName "implement"
-    atImplement = runAt (knobs Balanced <> take 13 happyPath)
+    atImplement = runAt (knobs Balanced <> take 15 happyPath)
     -- An engineer run inlining 10x, at the scope's first state.
     inTenXScope =
         either (error . show) id (replay (scopedIn "10x" tenX) (logOf (started :| [])))
@@ -1308,7 +1311,7 @@ spec = describe "State.Protocol.Advice" $ do
     spentOf meter state =
         [ line | line <- factLines g noFacts state, (meter <> ": ") `Text.isPrefixOf` line
         ]
-    atRefactor = runAt (knobs Balanced <> take 14 happyPath)
+    atRefactor = runAt (knobs Balanced <> take 19 happyPath)
     -- This many question rounds on the presented plan, each back through present.
     questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
     tenXRun events =
@@ -1364,7 +1367,7 @@ spec = describe "State.Protocol.Advice" $ do
             , "state record gather.interview"
             , "state record gather.research"
             ]
-    atReady = runAt (knobs Balanced <> take 21 happyPath)
+    atReady = runAt (knobs Balanced <> take 26 happyPath)
     -- One review round with a row, fixed, and the next round's rows.
     looped =
         [ stepTook (PickLoop (Picks (Set.singleton (Label "A")) Map.empty))
@@ -1372,7 +1375,7 @@ spec = describe "State.Protocol.Advice" $ do
         , stepTook (ReReviewRows sha)
         ]
     atPick fuel rest =
-        runAt (knobs fuel <> take 16 happyPath <> [stepTook (ReviewRows sha)] <> rest)
+        runAt (knobs fuel <> take 21 happyPath <> [stepTook (ReviewRows sha)] <> rest)
     picked rows = stepTook (PickLoop (Picks (Set.fromList (map Label rows)) Map.empty))
     fixDone = stepTook (FixDone commit)
     fixed = [fixDone, stepTook (ReReviewRows sha)]

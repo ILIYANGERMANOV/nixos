@@ -17,7 +17,7 @@ import Options.Applicative qualified as Optparse
 import State.Artifact (uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (scopePath, unqualify)
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Area (..), Fuel (..))
 import State.Category.Graph (Cap (..), Node (..), OpenGraph (..), Place (..))
 import State.Category.Meter (someMeterName)
 import State.Category.Path (unrecorded)
@@ -264,13 +264,17 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Right (Extended "the user goes on")
 
         it "records a commit event at HEAD with its touched areas" $
-            recorded ["implement.done", "--touches", "none"]
-                `shouldBe` Right (stepTook (ImplementDone (Commit sha Set.empty)))
+            recorded ["fix.done", "--touches", "auth"]
+                `shouldBe` Right (stepTook (FixDone (Commit sha (Set.singleton Auth))))
 
-        it "reads an implementer's unstated touches as every area" $
-            recorded ["implement.done"]
-                `shouldBe` Right
-                    (stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound]))))
+        it "records implement at HEAD as touching every area, its slices' merges unread" $
+            ( recorded ["implement.done"]
+            , recorded ["implement.done", "--touches", "none"]
+            )
+                `shouldBe` ( Right
+                                (stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound]))))
+                           , Left "Invalid option `--touches'"
+                           )
 
         it "leaves an event the table lacks, named as typed, to the run to refuse" $
             case parse ["record", "security/deploy.done", "now"] of
@@ -1059,6 +1063,14 @@ spec = describe "State.Cli.Command" $ do
             golden "usage/state-task-add-help.txt" (helpOf ["task", "add", "--help"])
         it "of state task change" $
             golden "usage/state-task-change-help.txt" (helpOf ["task", "change", "--help"])
+        it "of state slice" $
+            golden "usage/state-slice-help.txt" (helpOf ["slice", "--help"])
+        it "of state slice add" $
+            golden "usage/state-slice-add-help.txt" (helpOf ["slice", "add", "--help"])
+        it "of state slice change" $
+            golden
+                "usage/state-slice-change-help.txt"
+                (helpOf ["slice", "change", "--help"])
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where
@@ -1070,7 +1082,7 @@ spec = describe "State.Cli.Command" $ do
     skipping = fueled <> take 6 happyPath
     simplifying = fueled <> take 7 happyPath
     planned = fueled <> take 11 happyPath
-    picking = fueled <> take 16 happyPath <> [stepTook (ReviewRows sha)]
+    picking = fueled <> take 21 happyPath <> [stepTook (ReviewRows sha)]
     -- The engineer's cap of this meter.
     capOf :: Text -> Cap
     capOf meter = case [cap | cap <- Map.elems g.caps, someMeterName cap.meter == meter] of

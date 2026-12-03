@@ -99,6 +99,8 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   tool). `final` goes to `next`, not to a describe: never `final` with
   chosen rows while a Re-review is left, `loop` them to a fixer instead;
   rows still chosen at `final` go in the result for the user.
+- **Building block.** Run `building/slice` and `building/implement` as
+  `/engineer`'s Slice and Implement say.
 - **Ask through `state ask`.** Never ask the user before
   `state ask`; then do what it, or the next `state next`, prints:
 
@@ -177,7 +179,8 @@ is no arrow: it leaves a request at its state and turns to another.
 | engineer/present | you | done: engineer/confirm |
 | engineer/confirm | you | adjusted: engineer/adjust; confirmed: engineer/draft; questions: engineer/present |
 | engineer/adjust | you | done: engineer/gather |
-| engineer/draft | you | done: engineer/implement |
+| engineer/draft | you | done: engineer/slice |
+| engineer/slice | you | done: engineer/implement |
 | engineer/implement | implementer | done: engineer/skip_refactor |
 | engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/review |
 | engineer/refactor | refactorer | done: engineer/review |
@@ -241,7 +244,8 @@ is no arrow: it leaves a request at its state and turns to another.
 | proposing/confirm | you | adjusted: proposing/adjust; confirmed: next; questions: proposing/present |
 | proposing/adjust | you | done: proposing/plan |
 | building/open_plan | you | done: building/draft |
-| building/draft | you | done: building/implement |
+| building/draft | you | done: building/slice |
+| building/slice | you | done: building/implement |
 | building/implement | implementer | done: building/skip_refactor |
 | building/skip_refactor | you | run: building/refactor; skip: next |
 | building/refactor | refactorer | done: next |

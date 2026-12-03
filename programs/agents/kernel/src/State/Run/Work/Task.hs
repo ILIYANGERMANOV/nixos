@@ -94,11 +94,11 @@ import State.Run.Event (
     tasksInOrder,
  )
 import State.Run.Work (
+    AsChildRun (..),
     ChildRun (..),
     Edit (..),
     Kind (..),
     Revision (..),
-    RunsAs (..),
     Settling (..),
     Stamp,
     Work (breakdown, children, notes),
@@ -169,7 +169,7 @@ data Refusal
 merged, as GitHub Actions' @needs@ waits for success, and builds on its
 base's task without waiting. It gets one retry at every Fuel.
 -}
-kind :: Kind TaskId Task TaskState
+kind :: Kind AsChildRun TaskId Task TaskState
 kind =
     Kind
         { noun = "task"
@@ -181,6 +181,7 @@ kind =
         , withAfter = \deps task -> task {deps}
         , childNode = childTaskId
         , settles = settling
+        , finishedAs = OnceIdle
         , enables = isMerged
         , seed = []
         , retries = always 1

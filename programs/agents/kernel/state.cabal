@@ -111,6 +111,7 @@ library
     State.Run.Stopgap
     State.Run.Trigger
     State.Run.Work
+    State.Run.Work.Slice
     State.Run.Work.Task
     State.Show
     State.Step.Artifact
@@ -212,6 +213,7 @@ test-suite state-test
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
+    State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
     State.Cli.ViewSpec
@@ -245,6 +247,7 @@ test-suite state-test
     State.Run.ReplaySpec
     State.Run.RunGen
     State.Run.StopgapSpec
+    State.Run.Work.SliceSpec
     State.Run.Work.TaskSpec
     State.Run.WorkSpec
     State.TableSpec

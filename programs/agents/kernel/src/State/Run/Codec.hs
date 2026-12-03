@@ -8,6 +8,7 @@ module State.Run.Codec (
     areaText,
     reasonText,
     handoverReasonText,
+    sliceEndingText,
     stopToken,
     stopWire,
     parseStopLine,
@@ -47,6 +48,8 @@ import State.Run.Event (
     Event (..),
     HandoverReason (..),
     InstructionKind (..),
+    SliceEnding (..),
+    SliceMove (..),
     Stop (..),
     StopReason (..),
     TaskState (..),
@@ -123,6 +126,14 @@ eventType = \case
     UserNeededDone _ _ -> "user_needed_done"
     StopgapSet {} -> "stopgap_set"
     StopgapUnset _ _ -> "stopgap_unset"
+    SliceAdded _ -> "slice_added"
+    SliceChanged _ -> "slice_changed"
+    SliceDropped _ -> "slice_dropped"
+    SliceMoved _ move -> case move of
+        WorkerSent _ -> "slice_spawned"
+        WorkerStopped -> "slice_stopped"
+        WorkerEnded _ _ -> "slice_handed_back"
+        SliceMerged _ -> "slice_merged"
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text
@@ -151,6 +162,13 @@ handoverReasonText = \case
     Context -> "context"
     User -> "user"
     Crash -> "crash"
+
+-- | How a slice's worker handed back, as the log spells it.
+sliceEndingText :: SliceEnding -> Text
+sliceEndingText = \case
+    BriefDone -> "done"
+    BriefFailed -> "failed"
+    BriefHandedOver -> "handed_over"
 
 {- | A stop on the wire (#360): its hand-back token, and the prefix its why
 takes there: the hand-back's spelling of a stop. The log's is

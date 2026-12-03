@@ -13,7 +13,8 @@ brief:
 > do not settle, or choosing differently from a decision the plan states:
 > stop at once. Commit and push the work you have, if any, as a
 > normal commit with no WIP marker and `Remaining: <what is left>` in its
-> body, plus `(does not build yet)` when it does not build.
+> body and as a line of your hand-back, plus `(does not build yet)` when
+> it does not build.
 > Start your hand-back with `NEEDS_DECISION <question>`, then that commit, what
 > you tried and the evidence paths. Spawn no researcher.
 
@@ -79,8 +80,10 @@ goes on as prose in the PR body or a hand-back.
 **Resume.** A worker that handed back is gone. Spawn a fresh worker of the
 same role with its brief, the answer, the delta plan when there is one, and
 "continue from commit `<sha>`: its body says what remains; when it says it
-does not build, make it build first". Commits are never reverted unless the
-user asks. The same question back in 2 rounds in a row, whatever the commit,
+does not build, make it build first". A slice's successor works on the
+slice's branch. The kernel reads `Remaining:` from the hand-back, not the
+commit: a `READY` without it counts the slice done. Commits are never
+reverted unless the user asks. The same question back in 2 rounds in a row, whatever the commit,
 trips the stuck guard.
 
 **Fact path.** One researcher per fact gap, prompted per `## Callers` in the

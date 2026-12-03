@@ -91,6 +91,10 @@ module State.Run.Event (
     Waiting (..),
     TaskState (..),
     DepsEdit (..),
+    SliceId,
+    Slice (..),
+    SliceMove (..),
+    SliceEnding (..),
     Instruction (..),
     InstructionKind (..),
     Verbatim,
@@ -141,6 +145,7 @@ import State.Run.Id (
     Digest (..),
     EventId (..),
     RunId,
+    SliceId,
     SpanId (..),
     TaskId (..),
     TaskNo (..),
@@ -359,6 +364,16 @@ data Event
       StopgapSet StopgapAt IJson NonBlank
     | -- | A stopgap is in force no more, and why: unsetting one not set changes nothing.
       StopgapUnset StopgapAt NonBlank
+    | -- | A slice joins the engineer's plan, last (@state slice add@).
+      SliceAdded Slice
+    | {- | The slice of its id is this one from here on (@state slice
+      change@): changed once a worker was sent, its brief's next version.
+      -}
+      SliceChanged Slice
+    | -- | The slice leaves the plan: a tombstone, its id never used again.
+      SliceDropped SliceId
+    | -- | A worker sent to the slice or stopped, or the slice merged.
+      SliceMoved SliceId SliceMove
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -525,6 +540,38 @@ sets them to these, none to many.
 data DepsEdit = DepsKept | DepsSet (Set TaskId)
     deriving stock (Eq, Show)
 
+{- | A slice of an engineer's plan: an implementer's brief, and the slices
+whose merged work it builds on.
+-}
+data Slice = Slice {id :: SliceId, deps :: [SliceId], brief :: NonBlank}
+    deriving stock (Eq, Show)
+
+-- | What happened to a slice's worker, or to the slice's work.
+data SliceMove
+    = -- | A worker was sent, briefed at this version of the slice.
+      WorkerSent Natural
+    | -- | The lead stopped the slice's running worker.
+      WorkerStopped
+    | {- | The slice's worker handed back for this version of its brief, its
+      @Brief: v<n>@ line: a worker steered to a newer brief names that one.
+      -}
+      WorkerEnded Natural SliceEnding
+    | -- | The lead merged the slice's branch into the PR branch: its head then.
+      SliceMerged Sha
+    deriving stock (Eq, Show)
+
+-- | How a slice's worker handed back its brief's version.
+data SliceEnding
+    = -- | @READY@: the version is done, its branch ready to merge.
+      BriefDone
+    | -- | @FAILED@ or @BLOCKED@: a retry of the version may follow.
+      BriefFailed
+    | {- | Handed over unfinished, its @Remaining:@ line saying what is left,
+      or stopped on a question: a successor may follow.
+      -}
+      BriefHandedOver
+    deriving stock (Eq, Show, Enum, Bounded)
+
 -- | What the user told the run to keep to, of this kind, in the user's own words.
 data Instruction = Instruction {kind :: InstructionKind, text :: Verbatim}
     deriving stock (Eq, Show)
@@ -618,6 +665,10 @@ labelsOf = \case
     UserNeededDone {} -> mempty
     StopgapSet {} -> mempty
     StopgapUnset {} -> mempty
+    SliceAdded {} -> mempty
+    SliceChanged {} -> mempty
+    SliceDropped {} -> mempty
+    SliceMoved {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

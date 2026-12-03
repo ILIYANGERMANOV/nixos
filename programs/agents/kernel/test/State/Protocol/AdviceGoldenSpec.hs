@@ -17,23 +17,43 @@ import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
 import State.Run.Event (
+    AgentRole (..),
     Event (..),
     FlowName (..),
+    Harness (..),
     Principal (..),
     Shape (..),
+    Slice (..),
+    SliceEnding (..),
+    SliceMove (..),
+    SpanEnding (..),
+    SpanId (..),
+    SpanStart (..),
     Start (..),
+    unreported,
  )
-import State.Run.EventGen (absolutePath, fuelSet, logOf)
+import State.Run.EventGen (
+    absolutePath,
+    fuelSet,
+    logOf,
+    sliceId,
+    sliceOf,
+    titled,
+ )
 import State.Run.Fold (RunState (..), replay)
 import State.Run.RunGen (
     architectGraph,
     g,
     loadSteps,
+    mergeSha,
     plainTask,
     runAt,
     tenXAt,
     tenXGraph,
+    toSlice,
  )
+import State.Step.Build (Outcome (SliceDone))
+import State.Step.Catalog (outcome)
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO)
 
@@ -54,6 +74,8 @@ spec = describe "the advice at every state" $ do
                 tenXGraph
                 (tenXAt (plainTask "t1" [] :| [plainTask "t2" ["t1"]]) [])
             )
+    it "of the engineer's slices, at slice and implement, is as pinned" $
+        golden "advice/slices.txt" (Text.unlines (map (slicesAt steps) sliceScenes))
     it "of the architect, at each Fuel, is as main printed it" $
         golden
             "advice/architect.txt"
@@ -84,6 +106,110 @@ spec = describe "the advice at every state" $ do
                 )
             )
 
+{- | A titled run of the engineer from @slice@ on: at this Fuel, these
+events past the draft PR.
+-}
+data Scene = Scene Text Fuel [Event]
+
+-- | What @state next@ prints for a scene, under its title.
+slicesAt :: Steps -> Scene -> Text
+slicesAt steps (Scene title fuel events) =
+    "== " <> title <> "\n" <> printed run (advise steps g noFacts run)
+  where
+    run = runAt (fuelSet fuel : toSlice <> events)
+
+{- | The slice step with none drawn and with four; @implement@ with #548's
+mix (merged, ready, running on a changed brief, waiting), with a stale
+hand-back, with a slice out of retries, and with every slice running.
+-}
+sliceScenes :: [Scene]
+sliceScenes =
+    [ Scene "slice, none drawn" Max []
+    , Scene "slice, four drawn" Max fourDrawn
+    , Scene
+        "implement, one merged, one ready, one running on a changed brief, one waiting"
+        Max
+        ( toImplement
+            <> sentDone "S1"
+            <> [ merged "S1"
+               , sent "S3" 1
+               , SliceChanged (Slice (sliceId "S3") [] (titled "build S3, then test it"))
+               ]
+        )
+    , Scene
+        "implement, S1 and S3 merged, S2 done, S4 waiting"
+        Max
+        ( toImplement
+            <> sentDone "S1"
+            <> [merged "S1"]
+            <> sentDone "S3"
+            <> [merged "S3"]
+            <> sentDone "S2"
+        )
+    , Scene
+        "implement, a changed slice's worker handed back its old brief"
+        Max
+        ( toImplement
+            <> [ sent "S1" 1
+               , SliceChanged (Slice (sliceId "S1") [] (titled "build S1, then test it"))
+               , SliceMoved (sliceId "S1") (WorkerEnded 1 BriefDone)
+               ]
+        )
+    , Scene
+        "implement, a slice handed back unfinished"
+        Max
+        ( toImplement
+            <> [sent "S1" 1, SliceMoved (sliceId "S1") (WorkerEnded 1 BriefHandedOver)]
+        )
+    , Scene
+        "implement at Low, a slice failed once, another out of retries"
+        Low
+        ( toImplement
+            <> [sent "S1" 1, failed "S1", sent "S1" 1, failed "S1"]
+            <> [sent "S3" 1, failed "S3"]
+        )
+    , Scene
+        "implement, S1 and S3 running"
+        Max
+        (toImplement <> [sent "S1" 1, sent "S3" 1])
+    , Scene
+        "implement, S1's worker ended with no hand-back recorded, S3 running"
+        Max
+        (endedSilently (toImplement <> [sent "S1" 1, sent "S3" 1, spanFor "S1"]))
+    ]
+  where
+    fourDrawn =
+        [ SliceAdded (sliceOf "S1" [])
+        , SliceAdded (sliceOf "S2" ["S1"])
+        , SliceAdded (sliceOf "S3" [])
+        , SliceAdded (sliceOf "S4" ["S2", "S3"])
+        ]
+    toImplement = fourDrawn <> [Took mempty (outcome SliceDone)]
+    sent slice version = SliceMoved (sliceId slice) (WorkerSent version)
+    sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
+    failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
+    merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha)
+    spanFor slice =
+        SpanStarted
+            ( SpanStart
+                (AgentRole "implementer")
+                (Harness "claude-code")
+                ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
+                Nothing
+                Nothing
+            )
+    -- The span the events end with ends with no hand-back: its seq follows the start, the Fuel and 'toSlice'.
+    endedSilently events =
+        events
+            <> [ SpanEnded
+                    (SpanId (fromIntegral (1 + length toSlice + length events)))
+                    NoHandback
+                    unreported
+               ]
+
+noFacts :: Facts
+noFacts = Facts Nothing Nothing []
+
 -- | The run moved to each state of the graph in turn, and what @state next@ prints there.
 everyState :: Steps -> OpenGraph -> RunState -> Text
 everyState steps flowGraph run =
@@ -97,5 +223,3 @@ everyState steps flowGraph run =
         isNothing (forkPasses flowGraph place)
         , let moved = run {at = At place}
         ]
-  where
-    noFacts = Facts Nothing Nothing []

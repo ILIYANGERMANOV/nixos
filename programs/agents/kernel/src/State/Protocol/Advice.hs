@@ -13,6 +13,7 @@ module State.Protocol.Advice (
     pullRequestOf,
     Advice (..),
     Action (..),
+    Assignment (..),
     End (..),
     explained,
     due,
@@ -68,6 +69,7 @@ import State.Category.Flow (
     qualifyEvent,
  )
 import State.Category.Fuel (SkipWhen (..), atFuel, fuelLabel, fuelName)
+import State.Category.Fuel qualified as Category
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -120,6 +122,7 @@ import State.Protocol.Record (
     goes,
     recordCommand,
     recordOption,
+    sliceAddUsage,
     spawnChildOption,
  )
 import State.Role (
@@ -169,6 +172,8 @@ import State.Run.Event (
     RunId,
     RunLabel,
     Said (..),
+    Slice (..),
+    SliceId,
     Start (..),
     Stop (..),
     Task (..),
@@ -219,12 +224,23 @@ import State.Run.Fold (
     usedUp,
     waitsAt,
  )
+import State.Run.Id (sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
+import State.Run.Work.Slice (
+    Count (..),
+    Sending (..),
+    SliceWork,
+    Spent (..),
+    Standing (..),
+    sliceText,
+ )
+import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (firstLine, tshow)
-import State.Step.Build (Outcome (..), Sing (Draft))
+import State.Step.Artifact (shaText)
+import State.Step.Build (Outcome (..), Sing (Draft, Implement, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (fanNamed)
@@ -315,7 +331,8 @@ and whether the step notifies the user ('deliverPrompt' decides who does).
 data Advice = Advice
     { action :: Action
     , more :: [Action]
-    , at :: Text
+    , at :: NonEmpty Text
+    -- ^ Where the run is, then one line per fact of how to work there.
     , leads :: [Option]
     , facts :: [Text]
     , prompt :: Text
@@ -324,8 +341,8 @@ data Advice = Advice
     deriving stock (Eq, Show)
 
 data Action
-    = -- | The role to spawn, and the 10x's task it takes.
-      Spawn AgentRole (Maybe TaskId)
+    = -- | The role to spawn, and the 10x's task or the engineer's slice it takes.
+      Spawn AgentRole (Maybe Assignment)
     | -- | A question of the run's own, for @state ask --kind@.
       Ask Kind Text
     | -- | A pending question this run rules on or forwards, or only forwards.
@@ -355,6 +372,10 @@ data Action
     | Stopped Stop
     | -- | What the run names at its end.
       Done End
+    deriving stock (Eq, Show)
+
+-- | What a spawned worker takes: a task of the 10x's breakdown, or a slice of the engineer's plan.
+data Assignment = ForTask TaskId | ForSlice SliceId
     deriving stock (Eq, Show)
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
@@ -481,10 +502,15 @@ advise steps g facts state =
   where
     plain next = (next, "")
     askedKinds = map (.kind) state.askedHere
-    more = case (state.stopped, fanHere) of
-        (Nothing, Just here) -> alsoAtFan here facts.ended state action
-        (Nothing, Nothing) -> []
-        (Just _, _) -> []
+    more = case (state.stopped, fanHere, state.at) of
+        (Nothing, Just here, _) -> alsoAtFan here facts.ended state action
+        (Nothing, Nothing, At place)
+            | place.name == stepName Implement ->
+                filter
+                    (/= action)
+                    (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
+        (Nothing, Nothing, _) -> []
+        (Just _, _, _) -> []
     -- Where the step's outcomes lead, for an action at a step that takes none of them itself.
     leads = case (state.stopped, waitedOn state, state.at, action) of
         (Nothing, [], At place, Spawn _ Nothing) -> stepLeads place
@@ -544,6 +570,14 @@ advise steps g facts state =
                 , routePrompt
                 )
         (At _, _) | Just fan <- fanHere -> plain (atFan fan facts.ended state)
+        (At place, _)
+            | place.name == stepName SliceS ->
+                (atSlicing g place state.slices, promptOf (row steps SliceS))
+        (At place, _)
+            | place.name == stepName Implement ->
+                ( atSlices g place (fuelOf state) askedKinds state.endedUnreported state.slices
+                , promptOf (row steps Implement)
+                )
         (At place, _) | Just (Awaiting _) <- Map.lookup place g.groupStates -> plain (atAwait place)
         (At place, _)
             | place.name == stepName Fuel ->
@@ -947,7 +981,7 @@ atOnce at ended state =
             ]
                 <> lost
         , spawn =
-            [ (task.id, Spawn (taskRole task) (Just task.id))
+            [ (task.id, Spawn (taskRole task) (Just (ForTask task.id)))
             | task <- Work.ready Task.kind (askingChildren state) here
             ]
         }
@@ -1013,6 +1047,174 @@ recordTask task =
         <> taskIdText task.id
         <> " "
         <> taskStateArgs (InReview (Url "<url>"))
+
+{- | At @slice@: draw the plan as slices, then on to @implement@, which
+'State.Run.Fold' refuses with no slice drawn.
+-}
+atSlicing :: OpenGraph -> Place -> SliceWork -> Action
+atSlicing g place work = Run $ case Work.nodesOf Slice.kind work of
+    [] -> addSlice :| []
+    _ : _ -> addSlice NonEmpty.<| recordOutcomes g place SliceS
+  where
+    addSlice =
+        commandOption
+            sliceAddUsage
+            "one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs"
+
+{- | At @implement@, the slices' await: what the lead does at once
+('slicesAtOnce'), else end its turn while a worker runs. With none running
+and none to send, each slice left is spent or waits on one that is: a new
+brief or a drop moves it. With none left, the step ended already, unless
+the run moved here by hand.
+-}
+atSlices ::
+    OpenGraph ->
+    Place ->
+    Category.Fuel ->
+    [Ask.Kind] ->
+    Set SliceId ->
+    SliceWork ->
+    Action
+atSlices g place fuel asked unreported work = case slicesAtOnce fuel asked unreported work of
+    first : _ -> first
+    [] -> case (Work.busy Slice.kind work, Work.unsettled Slice.kind work) of
+        (_ : _, _) ->
+            Run
+                ( one
+                    "end your turn"
+                    "until a running slice's implementer hands back: its hand-back is recorded, then state next"
+                )
+        ([], _ : _) ->
+            Run
+                ( commandOption
+                    "state slice change <id> \"<brief>\""
+                    "a spent slice's new brief is a new version, with retries and successors of its own"
+                    :| [ commandOption
+                            "state slice drop <id>"
+                            "a spent slice leaves the plan, once no live slice waits on it"
+                       ]
+                )
+        ([], []) ->
+            Run
+                ( commandOption sliceAddUsage "a slice joins the plan"
+                    NonEmpty.<| recordOutcomes g place Implement
+                )
+
+{- | What the lead does at once at @implement@, in the plan's order: pipe
+in the hand-back of each slice whose worker ended with none recorded
+(@unreported@, 'State.Run.Fold.endedUnreported'), merge each finished
+slice, send a worker to each slice that takes one, then ask the user about
+a spent slice, once at this step.
+-}
+slicesAtOnce ::
+    Category.Fuel -> [Ask.Kind] -> Set SliceId -> SliceWork -> [Action]
+slicesAtOnce fuel asked unreported work =
+    [ Run
+        ( one
+            (pipeHandback slice.id)
+            (sliceText slice.id <> "'s worker ended with no hand-back recorded: pipe it in")
+        )
+    | (slice, standing) <- standings
+    , handbackMissing unreported slice.id standing
+    ]
+        <> [merge slice.id | (slice, Built) <- standings]
+        <> [ Spawn Slice.kind.worker (Just (ForSlice slice.id))
+           | (slice, Sendable _) <- standings
+           ]
+        <> take
+            1
+            [ Ask
+                Ask.Stuck
+                ( sliceText slice.id
+                    <> " is "
+                    <> capSpentText spent
+                    <> ": change its brief, drop it, or stop?"
+                )
+            | Ask.Stuck `notElem` asked
+            , (slice, Spent spent) <- standings
+            ]
+  where
+    standings =
+        [ (slice, Slice.standing fuel work slice) | slice <- Work.nodesOf Slice.kind work
+        ]
+    merge slice =
+        Run
+            ( one
+                ("state slice merged " <> sliceIdText slice <> " <sha>")
+                "its implementer is done: merge its branch into the PR branch, then record the merge commit"
+            )
+
+{- | Whether the slice's worker ended with no hand-back recorded while the
+run still counts it running: a stop or a hand-back recorded since ends its
+attempt, so the flag clears.
+-}
+handbackMissing :: Set SliceId -> SliceId -> Standing -> Bool
+handbackMissing unreported slice = \case
+    RunsLive -> Set.member slice unreported
+    RunsStale -> Set.member slice unreported
+    MergedAt _ -> False
+    Built -> False
+    Waits _ -> False
+    Sendable _ -> False
+    Spent _ -> False
+
+-- | The command that pipes a slice's worker's hand-back in by hand.
+pipeHandback :: SliceId -> Text
+pipeHandback slice =
+    "state handback "
+        <> roleText Slice.kind.worker
+        <> " --slice "
+        <> sliceIdText slice
+
+{- | A slice as the lead reads it: at @slice@ (@drawing@), what it waits
+on; past it, where it stands, in words. A version shows only once a change
+made one past the first.
+-}
+sliceLine :: Category.Fuel -> Bool -> Set SliceId -> SliceWork -> Slice -> Text
+sliceLine fuel drawing unreported work slice =
+    sliceText slice.id <> ": " <> case (drawing, standing) of
+        (True, _) -> case NonEmpty.nonEmpty slice.deps of
+            Nothing -> "starts at once"
+            Just deps -> "waits on " <> andList deps <> " to merge"
+        (False, MergedAt sha) -> "merged at " <> Text.take 7 (shaText sha)
+        (False, Built) -> "done" <> briefed <> "; merge its branch into the PR branch"
+        (False, _)
+            | handbackMissing unreported slice.id standing ->
+                "its worker ended with no hand-back recorded: pipe it in with "
+                    <> pipeHandback slice.id
+        (False, RunsLive) -> "running" <> briefed
+        (False, RunsStale) ->
+            "running; its brief changed while running, so its worker must hand back for brief "
+                <> version
+        (False, Waits deps) -> "waits on " <> andList deps
+        (False, Sendable Fresh) -> "ready, spawn it now"
+        (False, Sendable Rebriefed) ->
+            "its brief changed to "
+                <> version
+                <> " after its worker took an older one: spawn a successor now, from that worker's commit"
+        (False, Sendable (Retry count)) ->
+            "its worker failed or was stopped: spawn retry " <> countText count <> " now"
+        (False, Sendable (Successor count)) ->
+            "its worker handed it back unfinished: spawn successor "
+                <> countText count
+                <> " now, from its commit"
+        (False, Spent spent) ->
+            capSpentText spent <> "; ask the user, then change its brief or drop it"
+  where
+    standing = Slice.standing fuel work slice
+    live = Slice.liveVersion work slice.id
+    version = "v" <> tshow live
+    briefed = if live > 1 then " at brief " <> version else ""
+    countText count = tshow count.nth <> " of " <> tshow count.cap
+    andList ids = case NonEmpty.reverse (NonEmpty.map sliceIdText ids) of
+        only :| [] -> only
+        final :| rest -> Text.intercalate ", " (reverse rest) <> " and " <> final
+
+-- | A slice's spent cap, in words.
+capSpentText :: Spent -> Text
+capSpentText = \case
+    RetriesOut cap -> "out of retries, all " <> tshow cap <> " used at this Fuel"
+    SuccessorsOut cap -> "out of successors, all " <> tshow cap <> " used at this Fuel"
 
 {- | What a run names at its end. An architect's is its notes file, the
 fixed name its skill writes, its ticket's url if it wrote one, then its
@@ -1108,6 +1310,17 @@ factLines g facts state =
            | fan <- Map.elems state.fans
            , task <- Work.nodesOf Task.kind fan
            ]
+        <> [ sliceLine
+                (fuelOf state)
+                (atState (stepName SliceS))
+                state.endedUnreported
+                state.slices
+                slice
+           | atState (stepName SliceS)
+                || atState (stepName Implement)
+                || not (Work.settled Slice.kind state.slices)
+           , slice <- Work.nodesOf Slice.kind state.slices
+           ]
         -- A chief's parked requests, which next.done would leave suspended unsaid.
         <> [ taskNoText task
                 <> " suspended at "
@@ -1130,6 +1343,10 @@ factLines g facts state =
            , Just note <- [otherNote answer.about.kind answer.given]
            ]
   where
+    atState name = case state.at of
+        At place -> place.name == name
+        Out -> False
+        Exit -> False
     readinessText = \case
         IsDraft -> " (draft)"
         IsReady -> " (ready)"
@@ -1232,7 +1449,7 @@ deliver start = \case
     Spawn (AgentRole role) task ->
         "SPAWN "
             <> role
-            <> foldMap ((" --task " <>) . taskIdText) task
+            <> foldMap assignmentArg task
             <> " background: "
             <> if has Event.Background then "yes" else "no"
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
@@ -1282,6 +1499,9 @@ deliver start = \case
   where
     above = upTo (Ask.deliver start.principal)
     has op = Set.member op start.interface
+    assignmentArg = \case
+        ForTask task -> " --task " <> taskIdText task
+        ForSlice slice -> " --slice " <> sliceIdText slice
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
     awaiting waiting refs =
         (if has Event.Await then "" else "HANDBACK ")
@@ -1377,15 +1597,34 @@ askUserAsText qid =
         <> qidText qid
         <> " <answer>"
 
-{- | Where the run is, in one plain line: the state, and what it means to
-an agent that knows nothing of the kernel.
+{- | Where the run is, in plain lines: the state and what it means to an
+agent that knows nothing of the kernel, then at @implement@ one line per
+fact of how its slices move on.
 -}
-atLine :: Steps -> OpenGraph -> RunState -> Text
+atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
 atLine steps g state = case state.at of
-    At place -> "at " <> stateNameText (placeName place) <> ": " <> meaning place
-    Out -> "at the end: the flow is done"
-    Exit -> "at the end: the flow is done"
+    At place
+        | place.name == stepName Implement -> case slices of
+            [] ->
+                atPlace place "no slice in the plan - add one, or record the step done" :| []
+            _ : _ ->
+                atPlace
+                    place
+                    ( tshow (length (filter merged slices))
+                        <> " of "
+                        <> tshow (length slices)
+                        <> " slices merged"
+                    )
+                    :| [ "the step ends by itself at the last merge"
+                       , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state slice spawned <id>"
+                       , "hand-backs are recorded by the hook, best effort: "
+                            <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
+                       ]
+    At place -> atPlace place (meaning place) :| []
+    Out -> "at the end: the flow is done" :| []
+    Exit -> "at the end: the flow is done" :| []
   where
+    atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
     meaning place
         | isPick place.name =
             "a branch you pick - take one option below, then state next"
@@ -1419,6 +1658,9 @@ atLine steps g state = case state.at of
     spawnedAt place =
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
+    slices = Work.nodesOf Slice.kind state.slices
+    -- A slice's merge is the status that frees the slices waiting on it.
+    merged slice = Work.enabled Slice.kind state.slices slice.id
 
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code
@@ -1447,10 +1689,10 @@ option to take, or where the step's outcomes lead, one per line.
 -}
 explained :: Start -> Advice -> [Text]
 explained start advice =
-    advice.at
-        : listed "options:" (runOptions advice.action)
-            <> listed "outcomes:" advice.leads
-            <> callerAnswers
+    NonEmpty.toList advice.at
+        <> listed "options:" (runOptions advice.action)
+        <> listed "outcomes:" advice.leads
+        <> callerAnswers
   where
     -- No parent log records the caller's answer, so the resumed run records it itself.
     callerAnswers =

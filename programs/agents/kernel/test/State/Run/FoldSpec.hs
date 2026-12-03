@@ -2,8 +2,8 @@ module State.Run.FoldSpec (spec) where
 
 import Control.Monad (void)
 import Data.Either (isRight)
-import Data.Foldable (for_)
-import Data.List (inits, intercalate)
+import Data.Foldable (for_, toList)
+import Data.List (genericLength, inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -43,7 +43,7 @@ import State.Category.FlowGen (
     threeWayGraph,
     threeWayPick,
  )
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), everyArea)
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -110,6 +110,8 @@ import State.Run.EventGen (
     outcomeNames,
     run,
     runId,
+    sliceId,
+    sliceOf,
     started,
     titled,
     unlabelled,
@@ -129,6 +131,7 @@ import State.Run.RunGen (
     genAccepted,
     genAcceptedOn,
     happyPath,
+    mergeSha,
     outcomeOf,
     pickOf,
     plainTask,
@@ -136,6 +139,7 @@ import State.Run.RunGen (
     refined,
     researchedIn,
     roundTask,
+    runAt,
     scopedIn,
     securityGraph,
     securityScope,
@@ -151,6 +155,7 @@ import State.Run.RunGen (
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
+import State.Step.Build (Outcome (ImplementDone, SliceDone))
 import State.Step.Catalog (
     AnyOutcome (..),
     Layer (PickLayer),
@@ -420,6 +425,45 @@ spec = describe "State.Run.Fold" $ do
                     , [TaskId "t2"]
                     )
 
+    describe "the slices' await at implement" $ do
+        -- Drafted, two slices drawn, each implementer sent and handed back done.
+        let toImplement =
+                fuelSet Balanced
+                    : take 13 happyPath
+                        <> [ SliceAdded (sliceOf "s1" [])
+                           , SliceAdded (sliceOf "s2" [])
+                           , stepTook SliceDone
+                           ]
+                        <> concatMap handedBack [s1, s2]
+            handedBack slice = [SliceMoved slice (WorkerSent 1), SliceMoved slice (WorkerEnded 1 BriefDone)]
+            merged slice = SliceMoved slice (SliceMerged mergeSha)
+            implementDone at = stepTook (ImplementDone (Commit at everyArea))
+            -- What a write of this event after these logs with it, and where the run then stands.
+            writing before event =
+                let follow =
+                        implementedBy g (runAt before) (genericLength before + 2) (Just sha) event
+                 in (follow, atName (runAt (before <> [event] <> toList follow)))
+            s1 = sliceId "s1"
+            s2 = sliceId "s2"
+        it
+            "logs implement.done with the merge that settles the last live slice, leaving implement"
+            $ writing (toImplement <> [merged s1]) (merged s2)
+                `shouldBe` (Just (implementDone mergeSha), Just (StateName "skip_refactor"))
+        it "logs implement.done at HEAD with the drop that settles the last live slice" $
+            writing (toImplement <> [merged s1]) (SliceDropped s2)
+                `shouldBe` (Just (implementDone sha), Just (StateName "skip_refactor"))
+        it "logs no implement.done while another live slice is unmerged" $
+            writing toImplement (merged s1)
+                `shouldBe` (Nothing, Just (StateName "implement"))
+        it "logs no implement.done for a merge before implement" $
+            writing (take 15 toImplement <> handedBack s1) (merged s1)
+                `shouldBe` (Nothing, Just (StateName "slice"))
+        it "refuses a hand-recorded implement.done while a live slice is unmerged" $
+            replay g (logOf (started :| toImplement <> [merged s1, implementDone sha]))
+                `shouldSatisfy` \case
+                    Left (SliceRefused _) -> True
+                    _ -> False
+
     describe "a lead's spans" $ do
         let fixer = AgentRole "fixer"
             explorer = AgentRole "Explore"
@@ -445,15 +489,29 @@ spec = describe "State.Run.Fold" $ do
             open [started' fixer, started' fixer, Voided 1 "lost at a crash"]
                 `shouldBe` Right [(fixer, 2)]
         it "ends by role the oldest span open since the restart, never one before it" $
-            (\state -> returnOf state fixer Nothing NoHandback)
+            (\state -> returnOf state fixer Nothing Nothing NoHandback)
                 <$> afterLog [started' fixer, Restarted, started' fixer]
                 `shouldBe` Right (Just (SpanEnded (SpanId 3) NoHandback unreported))
         it "ends no span by role for a hand-back naming its agent" $
-            (\state -> returnOf state fixer (Just (AgentId "a1")) NoHandback)
+            (\state -> returnOf state fixer (Just (AgentId "a1")) Nothing NoHandback)
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
+        it "ends the span of the slice a hand-back by hand names, not an older one's" $
+            let implementer = AgentRole "implementer"
+                briefed slice =
+                    SpanStarted
+                        ( SpanStart
+                            implementer
+                            (Harness "claude-code")
+                            ("Slice: " <> slice <> "\nBrief: v1\n")
+                            Nothing
+                            Nothing
+                        )
+             in (\state -> returnOf state implementer Nothing (Just (sliceId "s2")) NoHandback)
+                    <$> afterLog [briefed "s1", briefed "s2"]
+                    `shouldBe` Right (Just (SpanEnded (SpanId 2) NoHandback unreported))
         it "ends no span for a role not at work" $
-            (\state -> returnOf state explorer Nothing NoHandback)
+            (\state -> returnOf state explorer Nothing Nothing NoHandback)
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
         it "ends an open span when asked, and none it does not hold" $
@@ -1205,12 +1263,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 16 happyPath
+toReview = take 21 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 16 happyPath
+    take 21 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)

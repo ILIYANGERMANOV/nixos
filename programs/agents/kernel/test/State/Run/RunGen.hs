@@ -21,8 +21,11 @@ module State.Run.RunGen (
     childOf,
     refTo,
     sha,
+    mergeSha,
     commit,
     happyPath,
+    toSlice,
+    oneSliceMerged,
     refined,
     refinedTranscript,
     researchedIn,
@@ -70,6 +73,7 @@ import State.Category.Graph (
     Place (..),
     graph,
     outOf,
+    placeName,
  )
 import State.Category.Graph qualified as Graph
 import State.Category.Path (unrecorded)
@@ -98,6 +102,8 @@ import State.Run.EventGen (
     oneLine,
     run,
     runId,
+    sliceId,
+    sliceOf,
     start,
     started,
     titled,
@@ -288,25 +294,25 @@ childOf child task = Child (runId child) (Tasked (refTo task)) (Text.unpack chil
 sha :: Sha
 sha = Sha "abc123"
 
+-- | A full commit sha, as a slice's merge records it.
+mergeSha :: Sha
+mergeSha = Sha (Text.replicate 4 "0123456789")
+
 commit :: Commit
 commit = Commit sha Set.empty
 
 -- | An engineer run from its gather to its PR ready: one researcher, the plan confirmed, a clean review.
 happyPath :: [Event]
 happyPath =
-    researchedIn "gather"
-        <> enoughIn "gather"
+    toSlice
+        <> oneSliceMerged
         <> map
             (Took mempty)
-            ( [outcome (PlanDone "plan.md")]
-                <> refined
-                <> [outcome ConfirmConfirmed]
-                <> [ outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))
-                   , outcome (ImplementDone commit)
-                   , runOf "refactor"
-                   , outcome (RefactorDone sha)
-                   , outcome (ReviewClean sha)
-                   ]
+            ( [ outcome (ImplementDone commit)
+              , runOf "refactor"
+              , outcome (RefactorDone sha)
+              , outcome (ReviewClean sha)
+              ]
                 <> [ outcome (DescribeDone sha)
                    , outcome (VisualDone sha)
                    , outcome (SimplifyPrDone sha)
@@ -314,6 +320,31 @@ happyPath =
                    , outcome (ReadyDone (Url "u"))
                    ]
             )
+
+-- | From the gather to @slice@: one researcher, the plan confirmed, the draft PR open.
+toSlice :: [Event]
+toSlice =
+    researchedIn "gather"
+        <> enoughIn "gather"
+        <> map
+            (Took mempty)
+            ( [outcome (PlanDone "plan.md")]
+                <> refined
+                <> [outcome ConfirmConfirmed]
+                <> [outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))]
+            )
+
+{- | One slice drawn at @slice@, its implementer done and its branch merged:
+from @slice@ to the last slice's merge at @implement@.
+-}
+oneSliceMerged :: [Event]
+oneSliceMerged =
+    [ SliceAdded (sliceOf "s1" [])
+    , Took mempty (outcome SliceDone)
+    , SliceMoved (sliceId "s1") (WorkerSent 1)
+    , SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone)
+    , SliceMoved (sliceId "s1") (SliceMerged mergeSha)
+    ]
 
 -- | A plan's refine passes run, then its presentation: from @plan@'s done to @confirm@.
 refined :: [AnyOutcome]
@@ -414,10 +445,11 @@ genAcceptedOn own on = do
             took <-
                 Gen.frequency
                     ( handBack place
-                        : [ (if stays place edge then 5 else 1, tookBy place name)
-                          | isNothing (unrecorded on place)
-                          , (name, edge) <- outOf place on.edges
-                          ]
+                        : sliced place
+                            <> [ (if stays place edge then 5 else 1, tookBy place name)
+                               | isNothing (unrecorded on place)
+                               , (name, edge) <- outOf place on.edges
+                               ]
                     )
             case appended state n took of
                 Right (next, m) -> (took <>) <$> go (k - 1) next m
@@ -430,6 +462,14 @@ genAcceptedOn own on = do
     lines into it (a stopgap, a turn away) and replay it unchanged.
     -}
     handBack place = (1, pure [Took place.scope (outcome ResearchHandedBack)])
+    {- The engineer's slices, so its run gets past @slice@ and @implement@:
+    a slice drawn at the one, merged at the other. A second is refused.
+    -}
+    sliced place = case placeName place of
+        StateName "slice" -> [(5, pure [SliceAdded (sliceOf "s1" [])])]
+        StateName "implement" -> [(5, pure oneMerged)]
+        _ -> []
+    oneMerged = [e | e@(SliceMoved _ _) <- oneSliceMerged]
     -- Each line accepted, in order: the run after them and the next seq; none when one is refused or logged already.
     appended ::
         RunState -> Natural -> [Event] -> Either (Maybe Refusal) (RunState, Natural)

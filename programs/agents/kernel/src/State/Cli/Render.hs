@@ -7,6 +7,7 @@ text cannot drift from what the kernel does.
 module State.Cli.Render (
     states,
     fuel,
+    workCaps,
     kinds,
     stopRule,
     planWrong,
@@ -20,6 +21,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Numeric.Natural (Natural)
 import State.Category.Flow (Name, namedState)
 import State.Category.Fuel (
     Fuel (..),
@@ -56,6 +58,9 @@ import State.Protocol.Handback (
 import State.Role (FlowName (..), RoleDef (..), Rung (..), role, roleText)
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
+import State.Run.Work qualified as Work
+import State.Run.Work.Slice qualified as Slice
+import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Build (Sing (Refactor))
 import State.Step.Catalog (AnyStep (..), shownEdges, stepNamed)
@@ -101,6 +106,7 @@ after it. A meter is a row by its name, in the flow's order, a choice's
 actions in the order the term declares them. One
 capped alike at every level is no row. A step the flow draws as optional
 ('State.Flow.Combinator.skippable') is skippable by its block's name.
+The work graph's caps ('workCaps') follow the meters.
 -}
 fuel :: [(Name, PerFuel SkipWhen)] -> OpenGraph -> Text
 fuel skips g =
@@ -110,6 +116,10 @@ fuel skips g =
         | (_, cap) <- sortOn (uncurry shownOrder) (Map.toList g.caps)
         , varies cap.limit
         ]
+            <> [ name : map (\level -> "up to " <> tshow (atFuel level limit)) levels
+               | (name, limit) <- workCaps
+               , varies limit
+               ]
             <> [ "Skippable when trivial" : map skippable levels
                , "Refactor"
                     : map
@@ -119,6 +129,7 @@ fuel skips g =
                ]
   where
     levels = [minBound .. maxBound]
+    varies :: (Eq a) => PerFuel a -> Bool
     varies limit = nub (map (`atFuel` limit) levels) /= [atFuel Low limit]
     optSteps :: [(StateName, PerFuel SkipWhen)]
     optSteps = nub [(namedState name, when) | (name, when) <- skips]
@@ -140,6 +151,12 @@ fuel skips g =
             | area <- [minBound .. maxBound]
             , Set.member area areas
             ]
+
+{- | Every work kind's caps per Fuel, named as the Fuel table's rows: the
+engineer's slices, then the 10x's tasks. One alike at every level is no row.
+-}
+workCaps :: [(Text, PerFuel Natural)]
+workCaps = Work.spanCaps Slice.kind <> Work.caps Task.kind
 
 {- | A meter's cell: what the level allows, and for researchers and
 re-reviews how deep each goes.
@@ -213,7 +230,8 @@ stopRule =
         , "> do not settle, or choosing differently from a decision the plan states:"
         , "> stop at once. Commit and push the work you have, if any, as a"
         , "> normal commit with no WIP marker and `Remaining: <what is left>` in its"
-        , "> body, plus `(does not build yet)` when it does not build."
+        , "> body and as a line of your hand-back, plus `(does not build yet)` when"
+        , "> it does not build."
         , "> Start your hand-back with `"
             <> needsDecision
             <> " <question>`, then that commit, what"

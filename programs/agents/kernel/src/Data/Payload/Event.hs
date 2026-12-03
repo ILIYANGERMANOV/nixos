@@ -91,6 +91,7 @@ import State.Run.Codec (
     ijsonNatural,
     instructionKindText,
     reasonText,
+    sliceEndingText,
     taskStateKind,
     tokenWordName,
     usageData,
@@ -128,6 +129,9 @@ import State.Run.Event (
     RunLabel,
     Said (..),
     Session (..),
+    Slice (..),
+    SliceId,
+    SliceMove (..),
     Source (..),
     SpanEnding (..),
     SpanId (..),
@@ -163,7 +167,14 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.IJson (ijsonOf, ijsonValue)
-import State.Run.Id (eventIdText, eventRefText, parseEventId, parseEventRef)
+import State.Run.Id (
+    eventIdText,
+    eventRefText,
+    newSliceId,
+    parseEventId,
+    parseEventRef,
+    sliceIdText,
+ )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
@@ -433,6 +444,16 @@ eventData = \case
             <> "value" .= ijsonValue value
             <> "reason" .= Artifact.nonBlankText reason
     StopgapUnset at reason -> stopgapAtData at <> "reason" .= Artifact.nonBlankText reason
+    SliceAdded slice -> sliceData slice
+    SliceChanged slice -> sliceData slice
+    SliceDropped slice -> "slice" .= sliceIdText slice
+    SliceMoved slice move ->
+        "slice" .= sliceIdText slice <> case move of
+            WorkerSent version -> "version" .= version
+            WorkerStopped -> mempty
+            WorkerEnded version ending ->
+                "version" .= version <> "ending" .= sliceEndingText ending
+            SliceMerged sha -> "head_sha" .= Field.encode Field.sha sha
   where
     qidData qid = "qid" .= qidText qid
 
@@ -565,6 +586,27 @@ eventOf kind obj = case kind of
             <*> (obj .: "value" >>= either (fail . show) pure . ijsonOf)
             <*> nonBlankAt "reason"
     "stopgap_unset" -> StopgapUnset <$> stopgapAtOf obj <*> nonBlankAt "reason"
+    "slice_added" -> SliceAdded <$> sliceOf obj
+    "slice_changed" -> SliceChanged <$> sliceOf obj
+    "slice_dropped" -> SliceDropped <$> sliceIdAt obj
+    "slice_spawned" ->
+        SliceMoved
+            <$> sliceIdAt obj
+            <*> (WorkerSent <$> (obj .: "version" >>= ijsonNatural))
+    "slice_stopped" -> SliceMoved <$> sliceIdAt obj <*> pure WorkerStopped
+    "slice_handed_back" ->
+        SliceMoved
+            <$> sliceIdAt obj
+            <*> ( WorkerEnded
+                    <$> (obj .: "version" >>= ijsonNatural)
+                    <*> (obj .: "ending" >>= named "slice ending" (parseByName sliceEndingText))
+                )
+    "slice_merged" ->
+        SliceMoved
+            <$> sliceIdAt obj
+            <*> ( SliceMerged
+                    <$> (obj .: "head_sha" >>= named "head sha" (Field.decode Field.sha))
+                )
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -669,6 +711,26 @@ depsData :: DepsEdit -> Series
 depsData = \case
     DepsKept -> mempty
     DepsSet deps -> "deps" .= map taskIdText (Set.toList deps)
+
+-- | A slice, flat: its id under @slice@, as every slice event names it.
+sliceData :: Slice -> Series
+sliceData slice =
+    "slice" .= sliceIdText slice.id
+        <> "deps" .= map sliceIdText slice.deps
+        <> "brief" .= Artifact.nonBlankText slice.brief
+
+sliceOf :: Object -> Parser Slice
+sliceOf obj =
+    Slice
+        <$> sliceIdAt obj
+        <*> (obj .: "deps" >>= traverse sliceIdNamed)
+        <*> (obj .: "brief" >>= named "non-blank line" Artifact.parseNonBlank)
+
+sliceIdAt :: Object -> Parser SliceId
+sliceIdAt obj = obj .: "slice" >>= sliceIdNamed
+
+sliceIdNamed :: Text -> Parser SliceId
+sliceIdNamed = either (fail . Text.unpack) pure . newSliceId
 
 breakdownSeqOf :: Object -> Parser Natural
 breakdownSeqOf obj = obj .: "breakdown" >>= ijsonNatural

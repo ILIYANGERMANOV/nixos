@@ -18,6 +18,7 @@ import State.Run.Epic qualified as Epic
 import State.Run.Event (
     RefusalCode (..),
     RunId,
+    SliceId,
     SpanId (..),
     StateName (..),
     Stop (..),
@@ -25,7 +26,7 @@ import State.Run.Event (
     TaskId (..),
     TaskNo (..),
  )
-import State.Run.EventGen (absolutePath, epicNamed, oneLine, runId)
+import State.Run.EventGen (absolutePath, epicNamed, oneLine, runId, sliceId)
 import State.Run.Fold (Refusal (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..))
@@ -125,6 +126,19 @@ samples =
         , FanRefused (Task.WorkRefused (Work.Cycle (task :| [])))
         , FanRefused (Task.WorkRefused (Work.Dropped task))
         , FanRefused (Task.WorkRefused (Work.Needed task (task :| [])))
+        , SliceRefused (Work.Unknown slice)
+        , SliceRefused (Work.Exists slice)
+        , SliceRefused (Work.Cycle (slice :| []))
+        , SliceRefused (Work.Dropped slice)
+        , SliceRefused (Work.Needed slice (slice :| []))
+        , SliceRefused (Work.Full 8)
+        , SliceRefused (Work.Unstopped slice)
+        , SliceRefused (Work.NotLive slice (Work.Revision 2))
+        , SliceRefused (Work.VersionDone slice (Work.Revision 1))
+        , SliceRefused (Work.OutOfRetries slice (Work.Revision 1))
+        , SliceRefused (Work.OutOfSuccessors slice (Work.Revision 1))
+        , SliceRefused (Work.NeverSent slice (Work.Revision 1))
+        , NoSlice
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
@@ -154,6 +168,9 @@ qid = QId run 2
 
 task :: TaskId
 task = TaskId "t1"
+
+slice :: SliceId
+slice = sliceId "s1"
 
 epic :: EpicName
 epic = epicNamed "auth"

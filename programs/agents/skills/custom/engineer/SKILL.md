@@ -53,7 +53,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is `state brief <role>` plus the step's own part below |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is `state brief <role> [--slice <id>]` plus the step's own part below |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -141,7 +141,8 @@ every child handed back: wait there, never record it.
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: draft; questions: present |
 | adjust | you | done: gather |
-| draft | you | done: implement |
+| draft | you | done: slice |
+| slice | you | done: implement |
 | implement | implementer | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: review |
 | refactor | refactorer | done: review |
@@ -194,14 +195,11 @@ Fuel row's Researchers, each prompt `state brief
 researcher` filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md`
 says. An answer that opens a new fact gap gets research too.
 
-Gather is a choice, one pick at a time, in any order: `gather.research`, then
-spawn a researcher in the background as its option says; `gather.interview`,
-then ask and record `interview.asked`; or `gather.enough`. `gather.enough` waits at `gather/researchers` until
-every open researcher handed back, then `gather/notes` merges their hand-backs
-into your notes (`notes.done`).
-Your Fuel row caps researchers and interview questions apart; at either cap
-`state next` asks the user whether to go on: yes is `state record extend
-<why>`, no is `gather.enough`.
+Gather is a choice, one pick at a time, in any order, as `state next` lists
+it. `gather.enough` waits until every open researcher handed back, then
+`gather/notes` merges their hand-backs into your notes.
+At either Fuel cap the user's yes is `state record extend <why>`, no is
+`gather.enough`.
 
 Interview with the `grilling` skill, and `domain-modeling` too when the task
 changes the domain language or the architecture - your call. It covers the
@@ -233,30 +231,32 @@ question as its final text: "Yes, build it (Recommended)" / "No, adjust" /
 what changed, then confirm asks again. On adjust, `adjust` records the
 correction; gather again for it only, keeping all you learned and the Fuel.
 
-### Build: draft, implement, refactor
+### Build: draft, slice, implement, refactor
 
-**Draft.** Branch from `origin/<base>` (`main` unless your brief names one),
-or keep the current branch when the worktree already holds the task branch.
-Commit the first change or an empty commit `Draft: <task> (plan only)`, push,
-and open a **draft** PR against `<base>` (`gh pr create --draft --base <base>`)
-whose body is the agreed plan: goals, decisions, trade-offs & gaps, the `Fuel:` line and
-the **acceptance criteria** - each goal as a checkable
-statement, input to observable outcome. A plan touching auth, sessions,
+**Draft.** Open it as `state next` says; `<base>` is `main` unless your
+brief names one. The draft PR's body is the agreed plan: goals, decisions,
+trade-offs & gaps, the `Fuel:` line and the **acceptance criteria** - each
+goal as a checkable statement, input to observable outcome. A plan touching auth, sessions,
 authorization, databases, secrets or CI states `Security-sensitive: <topics>`
 from `ci`, `auth`, `database`, `secrets`. Attach the PR to the session when
 your instructions say how (`add_repo`, `subscribe_pr_activity`). A round (`--pr`,
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
 
-**Implement.** One implementer explores
-and implements a self-contained slice: splitting exploring from implementing
-makes it re-read everything. An implementer spawns no agent, so split a large
-task into slices up front, one implementer after another, in parallel only
-when independent - no shared files, no ordering. Its brief adds the slice, the
-targeted checks (never the full check), the research notes and the sections it
-needs, and the sha the previous slice started from. One that hands back at the
-context warning gets a successor as `blockers.md`'s Resume says. Add any
-security-sensitive topic an implementer reports to the plan's line.
+**Slice.** A slice is what one implementer builds, spawning no agent. Its
+one-line brief names the targeted checks (never the full check) and the
+notes sections it needs. Slices editing the same files get an edge.
+
+**Implement.** Each slice's prompt adds its worktree and branch, cut from
+the PR branch once all it waits on merged, and its sha before they merged.
+Merge a slice `state next` calls done, push the PR branch, then `state slice
+merged <id> <sha>`. Resolve a conflict there or in a new slice. To steer a
+running slice: `state slice change <id> "<brief>"`, then message its worker
+the new brief and "hand back with `Brief: v<n>`". To drop one: stop its
+worker (`state slice stopped <id>` if unrecorded), `state slice change` its
+dependents' `--after`, then `state slice drop`. A respawn spends a retry,
+unless for a new brief version. Add a security-sensitive topic a worker
+reports to the plan's line.
 
 **Refactor.** One fresh refactorer; keep only its hand-back. Its proposals,
 the bigger refactors past the diff, are one `Scope` question with their scope

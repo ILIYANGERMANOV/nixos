@@ -758,7 +758,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                ]
                            )
 
@@ -1614,6 +1614,39 @@ spec = describe "the state binary" $ do
                 stopped <- succeeded =<< state bin w1 ["stop", "failed", "no", "access"]
                 stopped
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
+
+        describe "an engineer's slices" $ do
+            it
+                "plans slices at any step, logs a spawn recorded twice once, and refuses a cycle with a fix"
+                $ \repo -> do
+                    _ <- startedRun bin repo
+                    for_
+                        [ ["slice", "add", "s1", "Build", "the", "parser"]
+                        , ["slice", "add", "s2", "--after", "s1", "Wire", "it", "in"]
+                        , ["slice", "spawned", "s1"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    again <- succeeded =<< state bin repo ["slice", "spawned", "s1"]
+                    fix <- fixOf bin repo ["slice", "change", "s1", "--after", "s2"]
+                    followed bin fix repo ["show"]
+                    _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
+                    types <- loggedTypes bin repo
+                    (again, fix, filter ("slice_" `Text.isPrefixOf`) types)
+                        `shouldBe` ( ["slice s1 spawned v1 already: nothing written", "next: state next"]
+                                   , "state show, then state slice change <id> --after <id>,...|none that waits on no slice of the cycle"
+                                   , ["slice_added", "slice_added", "slice_spawned", "slice_merged"]
+                                   )
+
+            it "refuses to drop a running slice until its stop is recorded" $ \repo -> do
+                _ <- startedRun bin repo
+                for_
+                    [["slice", "add", "s1", "Build", "it"], ["slice", "spawned", "s1"]]
+                    (succeeded <=< state bin repo)
+                fix <- fixOf bin repo ["slice", "drop", "s1"]
+                fix
+                    `shouldBe` "stop the implementer, then state slice stopped s1, then state slice drop s1"
+                followed bin fix repo ["slice", "stopped", "s1"]
+                followed bin fix repo ["slice", "drop", "s1"]
 
         describe "the 10x" $ do
             it
@@ -2725,30 +2758,67 @@ spec = describe "the state binary" $ do
                 said `shouldSatisfy` mentions "step: gather"
 
             it "record a hand-back seen twice once, appending what they recorded" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : init toImplement)
-                _ <- succeeded =<< hook hookBin repo "spawn" (spawned repo "implementer")
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
                 _ <-
                     succeeded
-                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "a1")
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
                 before <- logLines bin repo
-                first <-
-                    succeeded =<< hook hookBin repo "handback" (handedBack repo "implementer")
+                first <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
                 once <- logLines bin repo
-                again <-
-                    succeeded =<< hook hookBin repo "handback" (handedBack repo "implementer")
+                again <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
                 twice <- logLines bin repo
                 first `shouldSatisfy` mentions "state: recorded"
                 once `shouldSatisfy` (> before)
                 (again, twice) `shouldBe` ([], once)
 
+            it
+                "and the lead recording one slice's spawn and hand-back log each once"
+                $ \repo -> do
+                    -- The lead records s1's spawn as it draws it ('atImplement').
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                    drove <- length <$> loggedTypes bin repo
+                    brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "spawn"
+                                (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                    _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                    piped <-
+                        succeeded
+                            =<< stateIn
+                                bin
+                                repo
+                                (Text.unpack (ready ""))
+                                ["handback", "implementer", "--slice", "s1"]
+                    types <- loggedTypes bin repo
+                    (piped, drop drove types, length (filter (== "slice_spawned") types))
+                        `shouldBe` ( ["slice s1 handed back v1 done already: nothing written", "next: state next"]
+                                   , ["span_started", "slice_handed_back", "span_ended"]
+                                   , 1
+                                   )
+
             it "are silent off the branch the draft PR bound the run to" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
                 git repo ["checkout", "-q", "-b", "other"]
                 said <- succeeded =<< hook hookBin repo "resume" (sessionStart repo)
                 said `shouldBe` []
 
             it "are silent once the drafted PR is merged or closed" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
                 _ <-
                     succeeded
                         =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "a1")
@@ -3464,6 +3534,10 @@ sessionFrom source repo =
 handedBack :: Repo -> Text -> String
 handedBack repo role = reportedBack repo role (ready "")
 
+-- | Implementer @i1@ hands back @READY@: its id apart from @a1@, a researcher the drives spawn.
+implementerBack :: Repo -> String
+implementerBack repo = reportedBy repo (worker "i1" "implementer") (ready "")
+
 -- | A subagent of this role hands back this message.
 reportedBack :: Repo -> Text -> Text -> String
 reportedBack repo role = reportedBy repo (worker "a1" role)
@@ -3523,6 +3597,20 @@ worker agentId role = object ["id" .= agentId, "role" .= role]
 -- | The lead spawns a subagent @a1@ of this role.
 spawned :: Repo -> Text -> String
 spawned repo role = spawnedAs repo Null role "a1"
+
+-- | The lead spawns a subagent of this role that will be this child, with this prompt.
+spawnedWith :: Repo -> Text -> Text -> Text -> String
+spawnedWith repo role child prompt =
+    hookEvent
+        repo
+        Null
+        [ "event" .= String "beforeTool"
+        , "tool" .= String "delegate"
+        , "call" .= spawnCall child
+        , "input" .= object ["subagent_type" .= role, "prompt" .= prompt]
+        , "history" .= ([] :: [Text])
+        , "usage" .= Null
+        ]
 
 {- | This agent (the lead: @Null@) spawns a subagent of this role that will
 be this child, by the call 'spawnCall' names.
@@ -4049,6 +4137,12 @@ data Act
       AskUser String [String]
     | -- | The lead writes its plan to the notes dir and records @plan.done@.
       Planned
+    | -- | @state slice@ with these arguments.
+      Slicing [String]
+    | -- | This slice's implementer's hand-back on stdin, given the worktree's HEAD.
+      SliceHandback String (Text -> Text)
+    | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
+      Merged String
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers:
@@ -4088,6 +4182,18 @@ driveOn bin repo acts = do
         Planned -> do
             path <- writtenPlan repo
             succeeded =<< state bin repo ["record", "plan.done", path]
+        Slicing argv -> succeeded =<< state bin repo ("slice" : argv)
+        SliceHandback slice report -> do
+            sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
+            succeeded
+                =<< stateIn
+                    bin
+                    repo
+                    (Text.unpack (report sha))
+                    ["handback", "implementer", "--slice", slice]
+        Merged slice -> do
+            sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
+            succeeded =<< state bin repo ["slice", "merged", slice, Text.unpack sha]
     -- The context a hook replies with, line by line, as the CLI prints it.
     hooked name event = do
         hookBin <- getEnv "STATE_HOOK_BIN"
@@ -4130,9 +4236,43 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | From the start to the draft PR and a first commit on it.
+-- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
-toImplement =
+toImplement = atImplement <> built
+
+-- | One slice drawn, its implementer sent, done and merged: from @slice@ past @implement@.
+oneSlice :: [Act]
+oneSlice = drawn <> built
+
+{- | 'oneSlice''s path in this scope (@engineer/@ or none), from the draft
+PR's done, the merge ending @implement@ by itself.
+-}
+oneSliceIn :: Text -> [Text]
+oneSliceIn scope =
+    [ scope <> "draft.done -> " <> scope <> "slice"
+    , "slice_added -> " <> scope <> "slice"
+    , scope <> "slice.done -> " <> scope <> "implement"
+    , "slice_spawned -> " <> scope <> "implement"
+    , "slice_handed_back -> " <> scope <> "implement"
+    , "slice_merged -> " <> scope <> "implement"
+    , scope <> "implement.done -> " <> scope <> "skip_refactor"
+    ]
+
+-- | Slice s1 drawn and its implementer sent: from @slice@ to @implement@.
+drawn :: [Act]
+drawn =
+    [ Slicing ["add", "s1", "Build", "it"]
+    , Record ["slice.done"]
+    , Slicing ["spawned", "s1"]
+    ]
+
+-- | Slice s1's implementer done and its branch merged.
+built :: [Act]
+built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | From the start to @implement@: the draft PR, a first commit, one slice drawn and its implementer sent.
+atImplement :: [Act]
+atImplement =
     [ Record ["gather.research"]
     , Spawn "researcher"
     , Record ["gather.interview"]
@@ -4143,11 +4283,8 @@ toImplement =
         <> gathered
         <> [Planned]
         <> refinePasses
-        <> [ Record ["confirm.confirmed"]
-           , OpenPr
-           , Commit
-           , Handback "implementer" ready
-           ]
+        <> [Record ["confirm.confirmed"], OpenPr, Commit]
+        <> drawn
 
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]
@@ -4194,10 +4331,9 @@ balancedTranscript =
     , "gather/notes.done -> plan"
     ]
         <> refinedTranscript
-        <> [ "confirm.confirmed -> draft"
-           , "draft.done -> implement"
-           , "implement.done -> skip_refactor"
-           , "skip_refactor.skip -> review"
+        <> ["confirm.confirmed -> draft"]
+        <> oneSliceIn ""
+        <> [ "skip_refactor.skip -> review"
            , "review.rows -> pick"
            , "pick.final -> describe"
            , "describe.done -> visual"
@@ -4233,10 +4369,9 @@ cleanTranscript =
     , "gather/notes.done -> plan"
     ]
         <> refinedTranscript
-        <> [ "confirm.confirmed -> draft"
-           , "draft.done -> implement"
-           , "implement.done -> skip_refactor"
-           , "skip_refactor.skip -> review"
+        <> ["confirm.confirmed -> draft"]
+        <> oneSliceIn ""
+        <> [ "skip_refactor.skip -> review"
            , "review.clean -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -4256,8 +4391,9 @@ trivialPath =
                , Record ["confirm.confirmed"]
                , OpenPr
                , Commit
-               , Handback "implementer" ready
-               , Record ["skip_refactor.skip"]
+               ]
+            <> oneSlice
+            <> [ Record ["skip_refactor.skip"]
                , Handback "review-lead" reviewed
                , Record ["pick.final"]
                , Handback "fixer" ready
@@ -4277,17 +4413,17 @@ trivialTranscript =
     , "skip_refine.skip -> present"
     , "present.done -> confirm"
     , "confirm.confirmed -> draft"
-    , "draft.done -> implement"
-    , "implement.done -> skip_refactor"
-    , "skip_refactor.skip -> review"
-    , "review.rows -> pick"
-    , "pick.final -> describe"
-    , "describe.done -> visual"
-    , "visual.done -> simplify_pr"
-    , "simplify_pr.done -> await_ci"
-    , "await_ci.green -> ready"
-    , "ready.done -> out"
     ]
+        <> oneSliceIn ""
+        <> [ "skip_refactor.skip -> review"
+           , "review.rows -> pick"
+           , "pick.final -> describe"
+           , "describe.done -> visual"
+           , "visual.done -> simplify_pr"
+           , "simplify_pr.done -> await_ci"
+           , "await_ci.green -> ready"
+           , "ready.done -> out"
+           ]
 
 {- | 'trivialPath' from the gather, in a chief's request on a targeted PR:
 the plan is neither refined, presented nor confirmed, no draft PR opened, as GitHub
@@ -4305,17 +4441,17 @@ targetedTranscript =
     , "engineer/skip_refine.skip -> engineer/present"
     , "engineer/present.done -> engineer/confirm"
     , "engineer/confirm.confirmed -> engineer/draft"
-    , "engineer/draft.done -> engineer/implement"
-    , "engineer/implement.done -> engineer/skip_refactor"
-    , "engineer/skip_refactor.skip -> engineer/review"
-    , "engineer/review.rows -> engineer/pick"
-    , "engineer/pick.final -> engineer/describe"
-    , "engineer/describe.done -> engineer/visual"
-    , "engineer/visual.done -> engineer/simplify_pr"
-    , "engineer/simplify_pr.done -> engineer/await_ci"
-    , "engineer/await_ci.green -> engineer/ready"
-    , "engineer/ready.skipped -> next"
     ]
+        <> oneSliceIn "engineer/"
+        <> [ "engineer/skip_refactor.skip -> engineer/review"
+           , "engineer/review.rows -> engineer/pick"
+           , "engineer/pick.final -> engineer/describe"
+           , "engineer/describe.done -> engineer/visual"
+           , "engineer/visual.done -> engineer/simplify_pr"
+           , "engineer/simplify_pr.done -> engineer/await_ci"
+           , "engineer/await_ci.green -> engineer/ready"
+           , "engineer/ready.skipped -> next"
+           ]
 
 {- | 'trivialPath' as a round on 'roundUrlString': no draft PR opened, as
 GitHub has the round's, and no ready, which the round skips.

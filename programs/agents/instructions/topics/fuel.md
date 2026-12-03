@@ -9,6 +9,9 @@ by Fuel: a skill reads its row for what, its text how.
 | Interview questions | up to 15 | up to 60 | up to 200 |
 | Questions | up to 10 | up to 20 | up to 50 |
 | Plan rounds | up to 5 | up to 10 | up to 30 |
+| Slices per plan | up to 8 | up to 20 | up to 100 |
+| Retries per slice | up to 1 | up to 2 | up to 5 |
+| Successors per slice | up to 3 | up to 6 | up to 20 |
 | Skippable when trivial | `refine`, `refactor` | none | none |
 | Refactor | unless trivial, quick: items 1-3, no `tests.md` | above about 100 changed lines | always |
 | Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
