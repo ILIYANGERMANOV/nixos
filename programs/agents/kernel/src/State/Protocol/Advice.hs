@@ -551,14 +551,17 @@ advise steps g facts state =
         Just (AnyStep _ (SomeStep s)) ->
             ( case (row steps s).runner of
                 Agent _ _ ->
-                    [ commandOption (eventText event) (goes edge)
+                    [ commandOption (eventText event) (goes g edge)
                     | (event, edge) <- shownEdges g place
                     , along edge
                     ]
-                Inline -> [recordOption event edge | (event, edge) <- shownEdges g place, along edge]
+                Inline ->
+                    [recordOption g event edge | (event, edge) <- shownEdges g place, along edge]
             )
                 -- The run records a stuck loop's exit itself: no worker's hand-back takes it.
-                <> [ recordOption event edge | (event, edge) <- stuckExits g state place, along edge
+                <> [ recordOption g event edge
+                   | (event, edge) <- stuckExits g state place
+                   , along edge
                    ]
         Nothing -> []
     along edge = case edge.arrow of
@@ -596,7 +599,7 @@ advise steps g facts state =
         (At place, _)
             | isPick place.name ->
                 ( Run
-                    (someOptions [recordOption event edge | (event, edge) <- shownEdges g place])
+                    (someOptions [recordOption g event edge | (event, edge) <- shownEdges g place])
                 , routePrompt
                 )
         (At _, _) | Just fan <- fanHere -> plain (atFan fan facts.ended state)
@@ -605,7 +608,12 @@ advise steps g facts state =
                 (atSlicing g place state.slices, promptOf (row steps SliceS))
         (At place, _)
             | place.name == slicesAwait ->
-                ( atSlices (fuelOf state) askedKinds state.endedUnreported state.slices
+                ( atSlices
+                    (fuelOf state)
+                    askedKinds
+                    state.endedUnreported
+                    (implementersRunning state)
+                    state.slices
                 , promptOf (row steps ImplementSlice)
                 )
         (At place, _)
@@ -622,7 +630,7 @@ advise steps g facts state =
                 plain
                     ( Run
                         ( someOptions
-                            [ recordOption event edge
+                            [ recordOption g event edge
                             | (event, edge) <- shownEdges g place
                             , fuelTakes (fuelOf state) place.name event
                             ]
@@ -684,11 +692,11 @@ advise steps g facts state =
             | Just (Forking _) <- Map.lookup next g.groupStates
             , Just (AnyStep _ (SomeStep s)) <- stepNamed next.name
             , Agent (AgentRole role) _ <- (row steps s).runner ->
-                (recordOption event edge)
-                    { means = goes edge <> ", which spawns " <> withArticle role
+                (recordOption g event edge)
+                    { means = goes g edge <> ", which spawns " <> withArticle role
                     , spawns = True
                     }
-        _ -> recordOption event edge
+        _ -> recordOption g event edge
     usedUpOn edge = case edge.to of
         At next -> usedUpAt next
         Out -> Nothing
@@ -1104,15 +1112,19 @@ slicesAwait = namedState implementers
 ('slicesAtOnce'), else end its turn while a worker runs. With none running
 and none to send, each slice left is spent or waits on one that is: a new
 brief or a drop moves it. With none left, an implementer briefed for no
-slice still runs: the await is left by itself once it hands back.
+slice may still run: the await is left by itself once it hands back. With
+none left and no implementer running, the await has already been left: only
+a run put at the await by hand, never a replayed one, gets that advice.
 -}
 atSlices ::
     Category.Fuel ->
     [Ask.Kind] ->
     Set SliceId ->
+    -- | The implementers running, on a live slice or not.
+    Int ->
     SliceWork ->
     Action
-atSlices fuel asked unreported work = case slicesAtOnce fuel asked unreported work of
+atSlices fuel asked unreported running work = case slicesAtOnce fuel asked unreported work of
     first : _ -> first
     [] -> case (Work.busy Slice.kind work, Work.unsettled Slice.kind work) of
         (_ : _, _) ->
@@ -1131,13 +1143,13 @@ atSlices fuel asked unreported work = case slicesAtOnce fuel asked unreported wo
                             "a spent slice leaves the plan, once no live slice waits on it"
                        ]
                 )
-        ([], []) ->
-            Run
-                ( commandOption sliceAddUsage "a slice joins the plan"
-                    NonEmpty.<| one
-                        "end your turn"
-                        "until the running implementer hands back: the await then moves on by itself"
-                )
+        ([], []) -> Run (addSlice :| [endTurn | running > 0])
+  where
+    addSlice = commandOption sliceAddUsage "a slice joins the plan"
+    endTurn =
+        commandOption
+            "end your turn"
+            "until the running implementer hands back: the await then moves on by itself"
 
 -- | The reviewers' await: the state of a review run's group of reviewers.
 reviewersAwait :: StateName
@@ -1363,7 +1375,7 @@ recordOutcomes g place s =
     someOptions
         [ maybe
             (commandOption (recordCommand event) "")
-            (recordOption event)
+            (recordOption g event)
             (Map.lookup (place, event) g.edges)
         | outcome <- outcomeNames (outcomes s)
         , EventName place.name outcome /= shapeSkip
@@ -1711,8 +1723,7 @@ atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
 atLine steps g state = case state.at of
     At place
         | place.name == slicesAwait -> case slices of
-            [] ->
-                atPlace place "no slice in the plan - add one" :| []
+            [] -> atPlace place ("no slice in the plan" <> stillRunning) :| []
             _ : _ ->
                 atPlace
                     place
@@ -1787,9 +1798,18 @@ atLine steps g state = case state.at of
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
     slices = Work.nodesOf Slice.kind state.slices
+    stillRunning = case implementersRunning state of
+        0 -> " - add one"
+        1 -> ", 1 implementer still running"
+        n -> ", " <> tshow n <> " implementers still running"
     reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+-- | The implementers the run waits on: on a live slice, a dropped one or none.
+implementersRunning :: RunState -> Int
+implementersRunning state =
+    length (filter ((== Slice.kind.worker) . (.role)) state.workers)
 
 -- | What a review run reviews, in words.
 reviewsLine :: ReviewTarget -> [Text]

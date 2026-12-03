@@ -164,7 +164,9 @@ slicesAt steps (Scene title fuel events) =
 
 {- | The slice step with none drawn and with four; the slices' await with #548's
 mix (merged, ready, running on a changed brief, waiting), with a stale
-hand-back, with a slice out of retries, and with every slice running.
+hand-back, with a slice out of retries, with every slice running, and with
+every slice dropped: while an implementer still runs, and with none, which
+leaves the await.
 -}
 sliceScenes :: [Scene]
 sliceScenes =
@@ -220,6 +222,17 @@ sliceScenes =
         "implementers, S1's worker ended with no hand-back recorded, S3 running"
         Max
         (endedSilently (toImplement <> [sent "S1" 1, sent "S3" 1, spanFor "S1"]))
+    , Scene
+        "implementers, every slice dropped, an implementer briefed for no slice running"
+        Max
+        ( toImplement
+            <> [implementerSpan "Build it.\n"]
+            <> dropAll
+        )
+    , Scene
+        "implementers, every slice dropped and no implementer running: the await is left"
+        Max
+        (toImplement <> dropAll)
     ]
   where
     fourDrawn =
@@ -229,16 +242,18 @@ sliceScenes =
         , SliceAdded (sliceOf "S4" ["S2", "S3"])
         ]
     toImplement = fourDrawn <> [Took mempty (outcome SliceDone)]
+    dropAll = map (SliceDropped . sliceId) ["S4", "S2", "S3", "S1"]
     sent slice version = SliceMoved (sliceId slice) (WorkerSent version)
     sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
     failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
     merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha)
-    spanFor slice =
+    spanFor slice = implementerSpan ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
+    implementerSpan brief =
         SpanStarted
             ( SpanStart
                 (AgentRole "implementer")
                 (Harness "claude-code")
-                ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
+                brief
                 Nothing
                 Nothing
             )

@@ -22,7 +22,7 @@ RUN state record group.done [R<n>,... ...]
   locked reviewers the kernel seeds, never dropped: blockers
   with no requirement group, also regressions
   options:
-    state record group.done [R<n>,... ...] - on to review_group
+    state record group.done [R<n>,... ...] - on to review_agents
   fuel: balanced
 Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
 

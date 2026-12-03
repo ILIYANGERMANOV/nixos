@@ -7,6 +7,7 @@ module State.Category.Path (
     forkPasses,
     joinPasses,
     unrecorded,
+    landing,
     ty,
 ) where
 
@@ -63,6 +64,15 @@ done, a parallel's fork's, a pure join's.
 -}
 unrecorded :: OpenGraph -> Place -> Maybe (Edge Node)
 unrecorded g place = awaitDone g place <|> forkPasses g place <|> joinPasses g place
+
+{- | Where a run that reaches this node rests: past each parallel's fork
+state and pure join, which go on at once ('forkPasses', 'joinPasses').
+-}
+landing :: OpenGraph -> Node -> Node
+landing g = \case
+    At place
+        | Just edge <- forkPasses g place <|> joinPasses g place -> landing g edge.to
+    node -> node
 
 {- | @ty@ on the path the events walk from the in port: each
 outcome to its edge of @Cap@, a child's hand-back at an await to the
