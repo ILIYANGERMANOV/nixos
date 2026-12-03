@@ -17,6 +17,13 @@ import State.Category.Step (stateNameText)
 import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
+import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+ )
 import State.Run.Event (
     AgentRole (..),
     Event (..),
@@ -37,6 +44,7 @@ import State.Run.EventGen (
     absolutePath,
     fuelSet,
     logOf,
+    requirementId,
     sliceId,
     sliceOf,
     titled,
@@ -48,13 +56,16 @@ import State.Run.RunGen (
     loadSteps,
     mergeSha,
     plainTask,
+    reviewGraph,
     runAt,
     tenXAt,
     tenXGraph,
     toSlice,
  )
+import State.Step.Artifact (Branch (..), ReviewTarget (..))
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
+import State.Step.ReviewRun (Outcome (TierDone))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO)
 
@@ -77,6 +88,9 @@ spec = describe "the advice at every state" $ do
             )
     it "of the engineer's slices, at slice and their await, is as pinned" $
         golden "advice/slices.txt" (Text.unlines (map (slicesAt steps) sliceScenes))
+    it
+        "of a review run, its blockers and one group planted, none sent, is as pinned"
+        $ golden "advice/review.txt" (everyState steps reviewGraph reviewAt)
     it "of the architect, at each Fuel, is as main printed it" $
         golden
             "advice/architect.txt"
@@ -86,6 +100,34 @@ spec = describe "the advice at every state" $ do
                 ]
             )
   where
+    -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
+    reviewAt =
+        either
+            (error . show)
+            id
+            ( replay
+                reviewGraph
+                ( logOf
+                    ( Started
+                        ( Start
+                            ReviewFlow
+                            "notes"
+                            (ByUser OwnPr)
+                            Set.empty
+                            (absolutePath "/work")
+                            Nothing
+                            (Just (ReviewsFrom (Branch "main")))
+                        )
+                        :| [ fuelSet Balanced
+                           , Took
+                                mempty
+                                (outcome (TierDone (Tiered (Code NotTrivial) (DiffFacts False False))))
+                           , ReviewerPlanted (Locked (Blockers Standard))
+                           , ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                           ]
+                    )
+                )
+            )
     architectAt fuel =
         either
             (error . show)

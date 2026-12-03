@@ -435,8 +435,8 @@ recordables =
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
            , tier
-           , grouping
-           , nothing AwaitReviewersDone
+           , -- No review_group.done: a forked child's done, which a reviewer's span carries.
+             grouping
            , picks Judge JudgeDone
            , nothing HandBackDone
            , atHead Describe DescribeDone

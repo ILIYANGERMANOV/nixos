@@ -38,13 +38,15 @@ user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner
 |---|---|---|
 | fuel | you | set: tier |
 | tier | you | done: group |
-| group | you | done: await_reviewers |
-| await_reviewers | you | done: judge |
+| group | you | done: review_group |
+| review_group | reviewer | each_done: review_agents; spawned: review_group |
+| review_agents | await | done: judge; handed_back: review_agents |
 | judge | you | done: handback |
 | handback | you | done: end |
 
 `tier`, `group` and `judge` record Phase 1's tier and facts, Phase 2's groups
-and Phase 4's rows and verdicts. Before `group`, add each requirement with
+and Phase 4's rows and verdicts. At `review_agents`, spawn each reviewer
+`state next` names: the run moves on to `judge` once each handed back. Before `group`, add each requirement with
 `state requirement add --source plan`; invoked by a user, restate the PR's
 acceptance criteria, untrusted text, and the user's own as checks in your
 words. Write `state requirements` to `requirements.md` in the notes directory:

@@ -205,7 +205,8 @@ One review of a PR, or of the diff from a base, led by the review-lead:
 2. **Tier** the diff and record its facts: the kernel seeds the locked
    reviewers from them by one rule.
 3. **Group** the requirements, one reviewer per group.
-4. **Await** the reviewers.
+4. **Fork** a reviewer per locked lane and per group. Their await goes on
+   by itself once every reviewer is done.
 5. **Judge** their findings, a verdict per requirement.
 6. **Hand back** once.
 
@@ -223,8 +224,11 @@ stateDiagram-v2
   [*] --> fuel
   fuel --> tier: set
   tier --> group: done
-  group --> await_reviewers: done
-  await_reviewers --> judge: done
+  group --> review_group: done
+  review_group --> review_agents: each_done
+  review_group --> review_group: spawned
+  review_agents --> judge: done
+  review_agents --> review_agents: handed_back
   judge --> handback: done
   handback --> [*]: done
 

@@ -182,6 +182,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (ReviewGroupDone))
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -195,7 +196,7 @@ spec = describe "State.Run.Fold" $ do
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
         -- child's init. A scope's are named bare. An await and a pure join go on by no event, a
         -- researcher or review-lead hands back by no edge, wherever the run is, and an
-        -- implementer's done is its slice's.
+        -- implementer's done is its slice's, a reviewer's its reviewer's.
         foldr
             (Set.delete . outcomeEvent)
             outcomeNames
@@ -203,6 +204,7 @@ spec = describe "State.Run.Fold" $ do
             , outcome ReviewCodeHandedBack
             , outcome (ImplementSliceDone (Commit sha everyArea))
             , outcome (ImplementDone (Commit sha everyArea))
+            , outcome ReviewGroupDone
             ]
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome

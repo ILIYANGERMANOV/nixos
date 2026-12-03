@@ -783,7 +783,7 @@ templates =
     , outcome (ReReviewRows (Sha ""))
     , outcome (TierDone (Tiered (Code NotTrivial) noFacts))
     , outcome (GroupDone [])
-    , outcome AwaitReviewersDone
+    , outcome ReviewGroupDone
     , outcome (JudgeDone (Picks Set.empty Map.empty))
     , outcome HandBackDone
     , outcome (DescribeDone (Sha ""))
@@ -885,7 +885,7 @@ likeIn = \case
         GroupDone _ ->
             GroupDone
                 <$> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
-        AwaitReviewersDone -> pure AwaitReviewersDone
+        ReviewGroupDone -> pure ReviewGroupDone
         JudgeDone _ -> JudgeDone <$> genPicks
         HandBackDone -> pure HandBackDone
     ShipLayer -> \case

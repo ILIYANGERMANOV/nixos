@@ -9,6 +9,7 @@ import State.Cli.Render.Mermaid (mermaid)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
+import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
 import State.Flow.Triage (triaged)
 import State.Golden (golden)
@@ -25,6 +26,9 @@ spec = describe "State.Cli.Render.Mermaid" $ do
 
     it "draws the architect flow" $
         golden "architect.mmd" (render architect)
+
+    it "draws the review flow" $
+        golden "review.mmd" (render reviewRun)
 
     it "draws the chief flow" $
         golden "chief.mmd" (render chief)

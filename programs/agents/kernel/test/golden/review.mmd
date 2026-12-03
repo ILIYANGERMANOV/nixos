@@ -1,0 +1,12 @@
+stateDiagram-v2
+  direction TB
+  [*] --> fuel
+  fuel --> tier: set
+  tier --> group: done
+  group --> review_group: done
+  review_group --> review_agents: each_done
+  review_group --> review_group: spawned
+  review_agents --> judge: done
+  review_agents --> review_agents: handed_back
+  judge --> handback: done
+  handback --> [*]: done

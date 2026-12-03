@@ -28,7 +28,7 @@ import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
 import State.Run.Event (Envelope (..), Picks (..), StateName (..), stepTook)
 import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
-import State.Run.RunGen (g, loadSteps, tenXGraph)
+import State.Run.RunGen (g, loadSteps, reviewGraph, tenXGraph)
 import State.Step.Review (Outcome (PickFinal))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
@@ -54,6 +54,11 @@ spec = describe "an in-flight log, as stored" $ do
     merge logged, before implement was a pure join past the slices' await.
     -}
     implemented <- runIO (stored "engineer-implemented")
+    {- A review run cut after its reviewers handed back and the
+    await_reviewers.done the lead recorded, before the reviewers were a fork
+    whose await goes on by itself.
+    -}
+    awaited <- runIO (stored "review-awaited")
     it
         "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
         ( golden
@@ -68,6 +73,12 @@ spec = describe "an in-flight log, as stored" $ do
         ( golden
             "replay/engineer-implemented.txt"
             (views steps g (replayed g implemented))
+        )
+    it
+        "replays an old review run's await_reviewers.done, a retired row, as a no-op, to judge"
+        ( golden
+            "replay/review-awaited.txt"
+            (views steps reviewGraph (replayed reviewGraph awaited))
         )
     it
         "replays an engineer run past its review by text verdicts to describe"

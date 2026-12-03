@@ -163,8 +163,11 @@ let
       group = reviewStep {
         task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
       };
-      await_reviewers = reviewStep {
-        task = "Review: spawn one `reviewer` per locked reviewer and per requirement group, as pragmatic-review's spawn phase says. Record `await_reviewers.done` once each handed back.";
+      # Forked: each reviewer runs it while the run awaits the group of reviewers.
+      review_group = reviewStep {
+        runner = "reviewer";
+        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
       };
       judge = reviewStep {
         task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";

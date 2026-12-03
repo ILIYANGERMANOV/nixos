@@ -1179,6 +1179,7 @@ spec = describe "State.Cli.Command" $ do
     unrecordableOutcomes =
         [ outcome (ImplementSliceDone (Commit sha Set.empty))
         , outcome (ImplementDone (Commit sha Set.empty))
+        , outcome ReviewGroupDone
         ]
     unrecordable = map outcomeEvent unrecordableOutcomes
     -- At the gather, past the root's Fuel; then with a researcher open, at the refine block's skip, at simplify_plan, at confirm and at the fix loop's pick, past the happy path's first steps.

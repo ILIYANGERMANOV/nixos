@@ -249,7 +249,7 @@ spec = describe "Data.Payload.Event" $ do
                         cover 10 "known" True
                         decodeRow shipped (eventRow decoded) === Known decoded
                     Retired _ -> do
-                        annotate "a kernel that retires no type read a row as retired"
+                        annotate "a row of a type this kernel writes read as retired"
                         failure
                     Unknown u -> do
                         cover 10 "unknown" True

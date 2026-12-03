@@ -266,14 +266,14 @@ import State.Step.Artifact (
 import State.Step.Build (Outcome (..), Sing (Draft, ImplementSlice, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (fanNamed, implementers)
+import State.Step.Fan (fanNamed, implementers, reviewAgents)
 import State.Step.Fuel (Sing (Fuel))
 import State.Step.Plan (
     Outcome (..),
     Sing (Confirm, PlanS, Present),
     correctionText,
  )
-import State.Step.ReviewRun (Sing (AwaitReviewers, GroupS, TierS))
+import State.Step.ReviewRun (Sing (GroupS, ReviewGroup, TierS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
@@ -537,7 +537,7 @@ advise steps g facts state =
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
-            | place.name == stepName AwaitReviewers ->
+            | place.name == reviewersAwait ->
                 filter (/= action) (reviewersAtOnce (fuelOf state) state.reviewers)
         (Nothing, Nothing, _) -> []
         (Just _, _, _) -> []
@@ -609,9 +609,9 @@ advise steps g facts state =
                 , promptOf (row steps ImplementSlice)
                 )
         (At place, _)
-            | place.name == stepName AwaitReviewers ->
-                ( atReviewers g place (fuelOf state) state.reviewers
-                , promptOf (row steps AwaitReviewers)
+            | place.name == reviewersAwait ->
+                ( atReviewers (fuelOf state) state.reviewers
+                , promptOf (row steps ReviewGroup)
                 )
         (At place, _) | Just (Awaiting _) <- Map.lookup place g.groupStates -> plain (atAwait place)
         (At place, _)
@@ -1139,13 +1139,19 @@ atSlices fuel asked unreported work = case slicesAtOnce fuel asked unreported wo
                         "until the running implementer hands back: the await then moves on by itself"
                 )
 
-{- | At @await_reviewers@: send a worker to each reviewer that takes one,
-all at once ('reviewersAtOnce'); else end the turn while one runs; once
-every reviewer is done, on. A reviewer spent and not done leaves only by a
-drop, which a locked one refuses: the lead stops the run then.
+-- | The reviewers' await: the state of a review run's group of reviewers.
+reviewersAwait :: StateName
+reviewersAwait = namedState reviewAgents
+
+{- | At @review_agents@, the reviewers' await: send a worker to each
+reviewer that takes one, all at once ('reviewersAtOnce'); else end the turn
+while one runs. A reviewer spent and not done leaves only by a drop, which
+a locked one refuses: the lead stops the run then. With none left, a
+reviewer briefed for no reviewer of the plan still runs: the await is left
+by itself once it hands back.
 -}
-atReviewers :: OpenGraph -> Place -> Category.Fuel -> ReviewerWork -> Action
-atReviewers g place fuel work = case reviewersAtOnce fuel work of
+atReviewers :: Category.Fuel -> ReviewerWork -> Action
+atReviewers fuel work = case reviewersAtOnce fuel work of
     first : _ -> first
     [] -> case (Work.busy Reviewer.kind work, Work.unsettled Reviewer.kind work) of
         (_ : _, _) ->
@@ -1161,7 +1167,12 @@ atReviewers g place fuel work = case reviewersAtOnce fuel work of
                     "a spent group's reviewer leaves the plan; a locked one never does, so stop the run"
                     :| []
                 )
-        ([], []) -> Run (recordOutcomes g place AwaitReviewers)
+        ([], []) ->
+            Run
+                ( one
+                    "wait for the running reviewer"
+                    "the await moves on by itself once it hands back"
+                )
 
 -- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
 reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
@@ -1693,8 +1704,8 @@ askUserAsText qid =
         <> " <answer>"
 
 {- | Where the run is, in plain lines: the state and what it means to an
-agent that knows nothing of the kernel, then at the slices' await one line
-per fact of how its slices move on.
+agent that knows nothing of the kernel, then at the slices' or the
+reviewers' await one line per fact of how its work moves on.
 -}
 atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
 atLine steps g state = case state.at of
@@ -1720,9 +1731,16 @@ atLine steps g state = case state.at of
             atPlace place (meaning place) :| foldMap reviewsLine state.start.reviews
         | place.name == stepName GroupS ->
             atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
-        | place.name == stepName AwaitReviewers ->
-            atPlace place (meaning place)
-                :| [ "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
+        | place.name == reviewersAwait ->
+            atPlace
+                place
+                ( tshow (length reviewers - length (Work.unsettled Reviewer.kind state.reviewers))
+                    <> " of "
+                    <> tshow (length reviewers)
+                    <> " reviewers done"
+                )
+                :| [ "the await ends by itself once every reviewer is done"
+                   , "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
@@ -1769,6 +1787,7 @@ atLine steps g state = case state.at of
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
     slices = Work.nodesOf Slice.kind state.slices
+    reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
 

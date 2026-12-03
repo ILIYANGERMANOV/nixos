@@ -1,8 +1,8 @@
 {-# LANGUAGE TypeData #-}
 
 {- | The steps of a review run ("State.Flow.Role.Review"): the review-lead
-tiers the diff, groups the requirements, awaits its reviewers, judges their
-findings and hands back once.
+tiers the diff, groups the requirements, a reviewer reviews each group,
+the lead judges their findings and hands back once.
 -}
 module State.Step.ReviewRun (
     ReviewRunStep (..),
@@ -35,21 +35,21 @@ import State.Step.Artifact (
     requirementGroupOf,
  )
 
-type data ReviewRunStep = TierS | GroupS | AwaitReviewers | Judge | HandBack
+type data ReviewRunStep = TierS | GroupS | ReviewGroup | Judge | HandBack
 
 instance StepSet ReviewRunStep where
     type Raises s = '[]
 
     type Sig TierS = '( 'Ctx, 'Nothing, 'Diff)
-    type Sig GroupS = '( 'Diff, 'Nothing, 'Diff)
-    type Sig AwaitReviewers = '( 'Diff, 'Nothing, 'Findings)
-    type Sig Judge = '( 'Findings, 'Nothing, 'Findings)
+    type Sig GroupS = '( 'Diff, 'Nothing, 'List 'Diff)
+    type Sig ReviewGroup = '( 'Diff, 'Nothing, 'Findings)
+    type Sig Judge = '( 'List 'Findings, 'Nothing, 'Findings)
     type Sig HandBack = '( 'Findings, 'Nothing, 'Findings)
 
     data Sing s where
         TierS :: Sing TierS
         GroupS :: Sing GroupS
-        AwaitReviewers :: Sing AwaitReviewers
+        ReviewGroup :: Sing ReviewGroup
         Judge :: Sing Judge
         HandBack :: Sing HandBack
 
@@ -60,7 +60,8 @@ instance StepSet ReviewRunStep where
         partition the live requirements ("State.Requirement").
         -}
         GroupDone :: [NonEmpty RequirementId] -> Outcome GroupS 'Continued
-        AwaitReviewersDone :: Outcome AwaitReviewers 'Continued
+        -- \| A reviewer handed back its findings: the forked child's own done, which no parent records.
+        ReviewGroupDone :: Outcome ReviewGroup 'Continued
         -- \| The findings the lead keeps, as rows, and a verdict per live requirement.
         JudgeDone :: Picks -> Outcome Judge 'Continued
         HandBackDone :: Outcome HandBack 'Continued
@@ -68,7 +69,7 @@ instance StepSet ReviewRunStep where
     layerSteps =
         [ SomeStep TierS
         , SomeStep GroupS
-        , SomeStep AwaitReviewers
+        , SomeStep ReviewGroup
         , SomeStep Judge
         , SomeStep HandBack
         ]
@@ -77,30 +78,29 @@ instance StepSet ReviewRunStep where
         _listsEvery = \case
             TierS -> ()
             GroupS -> ()
-            AwaitReviewers -> ()
+            ReviewGroup -> ()
             Judge -> ()
             HandBack -> ()
 
-    -- Not @reviewers@: the architect's review scope awaits a group of that name.
     stepName =
         StateName . \case
             TierS -> "tier"
             GroupS -> "group"
-            AwaitReviewers -> "await_reviewers"
+            ReviewGroup -> "review_group"
             Judge -> "judge"
             HandBack -> "handback"
 
     outcomes = \case
         TierS -> Continues (OutcomeName "done")
         GroupS -> Continues (OutcomeName "done")
-        AwaitReviewers -> Continues (OutcomeName "done")
+        ReviewGroup -> Continues (OutcomeName "done")
         Judge -> Continues (OutcomeName "done")
         HandBack -> Continues (OutcomeName "done")
 
     pack = \case
         o@(TierDone _) -> packed TierS o
         o@(GroupDone _) -> packed GroupS o
-        o@AwaitReviewersDone -> packed AwaitReviewers o
+        o@ReviewGroupDone -> packed ReviewGroup o
         o@(JudgeDone _) -> packed Judge o
         o@HandBackDone -> packed HandBack o
 
@@ -112,14 +112,14 @@ instance StepSet ReviewRunStep where
                 <> "sweep_hit" .= (sweepOf tier == SweepHit)
                 <> "trivial" .= (triviality tier == Trivial)
         GroupDone groups -> "groups" .= map requirementGroupData groups
-        AwaitReviewersDone -> mempty
+        ReviewGroupDone -> mempty
         JudgeDone picks -> picksData picks
         HandBackDone -> mempty
 
     decoders =
         [ Decoder TierS tierOf
         , Decoder GroupS groupsOf
-        , Decoder AwaitReviewers (const (pure AwaitReviewersDone))
+        , Decoder ReviewGroup (const (pure ReviewGroupDone))
         , Decoder Judge (fmap JudgeDone . picksOf)
         , Decoder HandBack (const (pure HandBackDone))
         ]

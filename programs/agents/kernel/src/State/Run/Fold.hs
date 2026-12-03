@@ -1566,9 +1566,10 @@ data Effect = Effect
 
 {- | A review run's outcome needs: the groups it draws partition the live
 requirements within the cap; the groups its reviewers hold still do, as a
-requirement edit since asks a regroup; every reviewer is done.
+requirement edit since asks a regroup. The reviewers' await needs no
+outcome: it is left by itself once every reviewer is settled ('awaitedOpen').
 -}
-data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions | Reviewed
+data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions
 
 {- | @slice@ is done once the plan holds a live slice. The slices' await
 needs no outcome: it is left by itself once every live slice is settled
@@ -1630,7 +1631,7 @@ tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
 tieredBy = \case
     TierDone tiered -> Just tiered
     GroupDone _ -> Nothing
-    AwaitReviewersDone -> Nothing
+    ReviewGroupDone -> Nothing
     JudgeDone _ -> Nothing
     HandBackDone -> Nothing
 
@@ -1639,7 +1640,7 @@ reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
 reviewingBy = \case
     TierDone _ -> Nothing
     GroupDone groups -> Just (Partitions groups)
-    AwaitReviewersDone -> Just Reviewed
+    ReviewGroupDone -> Nothing
     JudgeDone _ -> Just StillPartitions
     HandBackDone -> Nothing
 
@@ -1648,13 +1649,13 @@ judgementBy :: Outcome (s :: ReviewRunStep) l -> Maybe Picks
 judgementBy = \case
     TierDone _ -> Nothing
     GroupDone _ -> Nothing
-    AwaitReviewersDone -> Nothing
+    ReviewGroupDone -> Nothing
     JudgeDone picks -> Just picks
     HandBackDone -> Nothing
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
 drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel; or every reviewer is done. A diff swept alone
+cap at the run's Fuel. A diff swept alone
 ('sweptAlone') takes no group: the lead judges each requirement itself, as
 the judge's totality still asks.
 -}
@@ -1664,10 +1665,6 @@ reviewed state = \case
     StillPartitions ->
         partitioned
             [group | Grouped _ group <- Work.nodesOf Reviewer.kind state.reviewers]
-    Reviewed ->
-        Bifunctor.first
-            (ReviewerRefused . Reviewer.SpanRefused)
-            (Work.leave Reviewer.kind state.reviewers)
   where
     partitioned groups = case (alone, groups) of
         (True, []) -> Right ()
@@ -1768,7 +1765,8 @@ sliced slices = \case
         [] -> Left NoSlice
         _ : _ -> Right ()
 
-{- | The reviewers a @group.done@ plants in its own write: at the run's first grouping, the locked set by
+{- | The reviewers a @group.done@ plants in its own write, before it, so the
+reviewers' await it leads to waits on them: at the run's first grouping, the locked set by
 the one seed rule ("State.Review.Seed"), then a reviewer per group in place
 of the groups before. A regroup (the run moved back to @group@) replaces the
 group reviewers alone: the locked set stays as planted, so a regroup from no
@@ -1780,7 +1778,6 @@ plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) o
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
         Just (Partitions groups) -> seeded groups <> Reviewer.regrouped groups state.reviewers
         Just StillPartitions -> []
-        Just Reviewed -> []
         Nothing -> []
     (Just _, Left _) -> []
     (Nothing, _) -> []

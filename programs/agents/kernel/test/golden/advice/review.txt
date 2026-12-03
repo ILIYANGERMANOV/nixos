@@ -1,0 +1,56 @@
+== fuel
+RUN state record fuel.set <low|balanced|max>
+  at fuel: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record fuel.set <low|balanced|max> - on to tier
+  fuel: balanced
+Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.
+The Fuel given: balanced. Record it, unless the request names another.
+
+== tier
+RUN state record tier.done <docs-only|code|sensitive> [--changes-model] [--changes-tests] [--sweep-hit] [--trivial]
+  at tier: a step you run - do the task below, run the option that fits its result, then state next
+  it reviews the diff from main to HEAD
+  options:
+    state record tier.done <docs-only|code|sensitive> [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to group
+  fuel: balanced
+Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.
+
+== group
+RUN state record group.done [R<n>,... ...]
+  at group: a step you run - do the task below, run the option that fits its result, then state next
+  locked reviewers the kernel seeds, never dropped: blockers
+  with no requirement group, also regressions
+  options:
+    state record group.done [R<n>,... ...] - on to review_group
+  fuel: balanced
+Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
+
+== review_agents
+SPAWN reviewer --reviewer blockers background: no
+SPAWN reviewer --reviewer G1 background: no
+  at review_agents: 0 of 2 reviewers done
+  the await ends by itself once every reviewer is done
+  spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back
+  each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
+  spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>
+  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer --reviewer <id>; otherwise never
+  fuel: balanced
+Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.
+
+== judge
+RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]...
+  at judge: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to handback
+  fuel: balanced
+Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.
+
+== handback
+RUN state record handback.done
+  at handback: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record handback.done - the flow ends
+  fuel: balanced
+Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.
+

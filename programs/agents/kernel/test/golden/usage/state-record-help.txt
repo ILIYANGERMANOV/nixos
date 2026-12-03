@@ -46,7 +46,6 @@ Available commands:
   tier.done                <docs-only|code|sensitive> [--changes-model]
                            [--changes-tests] [--sweep-hit] [--trivial]
   group.done               [R<n>,... ...]
-  await_reviewers.done     no arguments
   judge.done               [--row <label>]... [--verdict
                            R<n>=<met|not-met|unverified>]...
   handback.done            no arguments

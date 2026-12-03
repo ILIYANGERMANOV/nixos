@@ -20,6 +20,7 @@ module State.Step.Fan (
     implementers,
     implementer,
     reviewAgents,
+    reviewer,
     awaitedNamed,
 ) where
 
@@ -160,6 +161,10 @@ Not @reviewers@: the architect's group of review leads holds that name.
 -}
 reviewAgents :: Name
 reviewAgents = "review_agents"
+
+-- | The role of each of 'reviewAgents': the worker of a reviewer.
+reviewer :: AgentRole
+reviewer = AgentRole "reviewer"
 
 -- | The work the 'State.Category.Flow.Await' state, named by its group, waits on: none for another group.
 awaitedNamed :: StateName -> Maybe Awaited

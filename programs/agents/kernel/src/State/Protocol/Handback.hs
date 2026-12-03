@@ -135,6 +135,7 @@ import State.Step.Plan qualified as Plan
 import State.Step.Request qualified as Request
 import State.Step.Review (Outcome (..))
 import State.Step.Review qualified as Review
+import State.Step.ReviewRun qualified as ReviewRun
 import State.Step.Ship (Outcome (..))
 import State.Step.Ship qualified as Ship
 import State.Step.Ticket qualified as Ticket
@@ -541,7 +542,7 @@ stepHere steps g state agent =
 
 {- | At a group's await, the step its fork starts each child of, at the
 fork's state: an implementer works @implement_slice@ while the run awaits
-the slices.
+the slices, a reviewer @review_group@ while it awaits the reviewers.
 -}
 awaitedStep :: OpenGraph -> RunState -> Maybe (Place, AnyStep)
 awaitedStep g state =
@@ -673,8 +674,14 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Review.ReReview ->
                 reported
                     (took . ReReviewRows =<< required "Reviewed head: <sha>" handback.reviewedHead)
-        -- The review-lead runs each of its run's steps itself.
-        ReviewRunLayer -> inline s
+        -- The review-lead runs each of its run's steps itself, but the forked one.
+        ReviewRunLayer -> case s of
+            -- A forked child: a hand-back ends its reviewer's worker alone, and the reviewers' await moves on by itself.
+            ReviewRun.ReviewGroup -> reported (Right [])
+            ReviewRun.TierS -> inline s
+            ReviewRun.GroupS -> inline s
+            ReviewRun.Judge -> inline s
+            ReviewRun.HandBack -> inline s
         ShipLayer -> case s of
             Ship.Describe -> tokened (took . DescribeDone =<< atHead)
             Ship.Visual -> tokened (took . VisualDone =<< atHead)
