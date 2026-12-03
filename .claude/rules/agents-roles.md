@@ -9,6 +9,11 @@ paths:
 `shared/` is not a role. The ladder: `agents-frontend.md`;
 `shared/building.md` serves `implementer`, `fixer` and `refactorer`.
 
+`shared/common.md` is what every worker needs: asking its caller, the
+hand-back, its checks. No step row names it: the base profile lists it in
+`forRole`, which `renderRole` gives every role and `renderLead` never reads
+(`agents-lib.md`). A rule every agent needs stays in `instructions/agent.md`.
+
 - A `role.nix` is a function of `{ role }` returning the identity only:
   `description`, `instructions` (its own `role.md`), `tier`, `effort` and
   `cache` (`default`, or `long` for a role that waits long on its workers).

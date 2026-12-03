@@ -11,7 +11,8 @@ profile is the vendor-free part of one setup: `skills`, `instructions`, `mcp`
 secret name) and `hooks` (hook module files, `agents-frontend.md`). Profiles are deltas and never import each other; a backend's
 flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
 
-- `base` - every flavor: the shared skills, `agent.md`, `lead.md`,
+- `base` - every flavor: the shared skills, `agent.md`, `roles/shared/common.md`
+  in `forRole` for every subagent role, `lead.md`,
   `fuel.md`, `fuel-lead.md`, `runtime` (`programs/playwright`'s `qa`, `ctx`
   and `state`), `secretFiles` and the state hooks (`kernel/hooks.nix`).
 - `web-ui` - figma.

@@ -9,6 +9,9 @@ paths:
 ### Instructions
 
 - `instructions/agent.md` - what every agent gets, subagent roles included.
+  What only a subagent needs (asking its caller, hand-back, its checks) is in
+  `roles/shared/common.md`, the base profile's `forRole`, so a lead never
+  reads it.
   `lead.md`, `topics/fuel.md` and `topics/fuel-lead.md` are for the agent
   leading a session, with `fuel.md` also in the roles that vary by Fuel:
   `engineer`, `researcher`, `refactorer`, `review-lead`, `reviewer`, and
@@ -27,17 +30,19 @@ paths:
 
 - `instructions.nix` - the instructions monoid. `mkFragment { layer; file; }` is
   one file at a layer: `agent < context < role < topic`; an unknown layer
-  throws. `mkInstructions { forAll; forLead; }` holds two ordered sets, `append`
-  concatenates each keeping the first occurrence, `empty` is its identity.
-  `renderLead` gives the lead `forAll` and `forLead`, `renderRole` a role
-  `forAll` and its own fragments, both sorted stably by layer.
+  throws. `mkInstructions { forAll; forLead; forRole; }` holds three ordered
+  sets, `append` concatenates each keeping the first occurrence, `empty` is its
+  identity. `renderLead` gives the lead `forAll` and `forLead`, `renderRole` a
+  role `forAll`, `forRole` and its own fragments, both sorted stably by layer.
+  `default.nix`'s `common` check holds the law: every role's render holds
+  `common.md` exactly once, the lead's none of it.
 - `profile.nix` - the profile monoid. `mkProfile` throws on an unknown field, or
   a skill or MCP server not in its catalog. `append` unions lists keeping the
   first occurrence, appends instructions, and **throws when one key gets two
   different values**, never last-writer-wins. `empty` is its identity, `fold`
   appends a list.
 - `passes/dedup.nix` - a guard, not a transformer: it throws if a folded profile
-  still holds a skill twice or one file at two layers.
+  still holds a skill twice or one file at two layers, across all three sets.
 - `passes/modes.nix` - a guard: it throws if a skill, role or instructions
   file, the table and self-improve aside, holds a Fuel table row, a `<level>:` branch
   it does not allow or a self-activation phrase.

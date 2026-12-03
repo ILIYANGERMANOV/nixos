@@ -141,7 +141,10 @@ dropped field can widen what an agent may do. Detail: `agents-lib.md`.
 
 **A role reads only its own folder and any `shared/` at or above it, never
 another role** (Deslop `roles-climb-the-ladder`). Prose moves to `shared/` at
-its second reader, never in anticipation, and back out when one is left.
+its second reader, never in anticipation, and back out when one is left. A
+role reaches `shared/` prose through a step row's `prose`, or, for
+`roles/shared/common.md` that every role reads, through the base profile's
+`forRole`.
 
 ### Size budget
 

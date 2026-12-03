@@ -131,6 +131,26 @@ let
       ;
   };
 
+  # Law: every role's render holds roles/shared/common.md exactly once, and the
+  # lead's render none of it. The base profile is in every setup, and no other
+  # profile lists it.
+  commonCheck =
+    let
+      inherit (profiles.base) instructions;
+      common = toString ./roles/shared/common.md;
+      held = files: lib.count (file: toString file == common) files;
+      wrong = lib.filterAttrs (
+        _: role: held (instructionsLib.renderRole instructions role.instructions) != 1
+      ) roles;
+    in
+    assert lib.assertMsg (
+      wrong == { }
+    ) "common: these roles do not hold common.md exactly once: ${toString (lib.attrNames wrong)}";
+    assert lib.assertMsg (
+      held (instructionsLib.renderLead instructions) == 0
+    ) "common: the lead's render holds common.md";
+    pkgs.writeText "common-check" "";
+
   # A folded profile narrowed to what this host can run: servers whose secrets it
   # lacks dropped, secret names resolved to their paths. Its hook files become
   # each event's hooks in the order they run, seeing those secret files.
@@ -236,6 +256,10 @@ in
     {
       name = "dedup";
       path = dedupLib.check;
+    }
+    {
+      name = "common";
+      path = commonCheck;
     }
     {
       name = "modes";
