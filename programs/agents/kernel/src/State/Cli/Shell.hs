@@ -4123,6 +4123,7 @@ rendered steps block flow = case block of
     StopRule -> Render.stopRule
     PlanWrong -> Render.planWrong
     HooksRule -> Render.hooksRule
+    Gaps -> Render.gaps
     InitLine -> case flow of
         EngineerFlow -> initFix <> "\n"
         TenXFlow -> tenXInitFix <> "\n"

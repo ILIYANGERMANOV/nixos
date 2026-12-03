@@ -29,9 +29,19 @@ gets the Fuel table.
   another worktree has checked out.
 - Hand back in about 250 words, never over 300, unless the invoked skill
   sets its own return format. Detail goes in commits, the PR or a file.
-- Hand back each gap you hit as a `Gap: <kind> <severity> <text>` line
-  after line 1. Kinds: kernel, prose, tool, permission, ci, process, other.
-  Severities: blocker, slowdown, papercut.
+
+## Gaps
+
+A gap is a flaw you hit in the flow, its prose or its tools. Hand back each
+one as its own line after line 1, so the run logs it and the next agent does
+not hit it. The kind names the part at fault. The severity says how much it
+hurt.
+
+`Gap: <kind> <severity> <text>, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`
+
+- `blocker`: the run could not go on.
+- `slowdown`: it cost time or tokens.
+- `papercut`: an annoyance.
 
 ## Checks
 

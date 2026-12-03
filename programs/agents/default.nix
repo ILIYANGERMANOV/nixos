@@ -279,6 +279,7 @@ in
         chief = ./skills/custom/chief;
         review = ./skills/custom/pragmatic-review;
         fuel = ./instructions/topics/fuel.md;
+        agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };
     }
