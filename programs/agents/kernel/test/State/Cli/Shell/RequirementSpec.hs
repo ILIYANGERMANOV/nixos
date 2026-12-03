@@ -46,7 +46,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
         _ <- requirement world ["add", "--source", "plan", "One"]
         _ <- requirement world ["add", "--source", "plan", "Two"]
         _ <- requirement world ["drop", "R2"]
-        _ <- requirement world ["add", "--source", "feedback", "Three"]
+        _ <- requirement world ["add", "--source", "decision", "Three"]
         requirementsFile world `shouldReturn` ["- R1 (v1): One", "- R3 (v1): Three"]
 
     it "prints no requirements before any is added" $ \world -> do
@@ -88,7 +88,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state requirement: R1 - it was dropped: a dropped requirement takes no change and no verdict"
-                                   , "fix: state requirements, then state requirement add --source plan|decision|security|feedback \"<text>\" for a new one"
+                                   , "fix: state requirements, then state requirement add --source plan|decision|security \"<text>\" for a new one"
                                    ]
                                )
 
@@ -147,7 +147,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state record: R2 - it was dropped: a dropped requirement takes no change and no verdict"
-                                   , "fix: state requirements, then state requirement add --source plan|decision|security|feedback \"<text>\" for a new one"
+                                   , "fix: state requirements, then state requirement add --source plan|decision|security \"<text>\" for a new one"
                                    ]
                                )
 

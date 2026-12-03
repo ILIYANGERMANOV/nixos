@@ -5,6 +5,7 @@ values, each monotone ('monotone'); 'fullReview' sets the rest. A brief spells i
 -}
 module State.Category.Fuel (
     Fuel (..),
+    unrecorded,
     fuelName,
     fuelLabel,
     parseFuel,
@@ -30,6 +31,10 @@ import Numeric.Natural (Natural)
 -- | Ordered by spend: every 'PerFuel' a flow carries is 'monotone' in this order.
 data Fuel = Low | Balanced | Max
     deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+-- | A run's Fuel until it records one, as a brief with no @Fuel@ line reads.
+unrecorded :: Fuel
+unrecorded = Max
 
 -- | The wire name, as @state record fuel@ and a task's JSON spell it.
 fuelName :: Fuel -> Text

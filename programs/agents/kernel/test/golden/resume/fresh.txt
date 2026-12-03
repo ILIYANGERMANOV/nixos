@@ -1,4 +1,4 @@
-resume run 00010203 (engineer), active at fuel, fuel balanced
+resume run 00010203 (engineer), active at fuel, fuel max
 take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:

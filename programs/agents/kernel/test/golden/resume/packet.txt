@@ -1,4 +1,4 @@
-resume run 00010203 (10x), active at engineers, fuel balanced
+resume run 00010203 (10x), active at engineers, fuel max
 take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
 goal: ship the packet today
 instructions (2, newest first):

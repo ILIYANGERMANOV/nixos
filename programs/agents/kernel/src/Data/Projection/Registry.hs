@@ -7,6 +7,7 @@ module Data.Projection.Registry (projections, views, rows) where
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Projection (Insert, Projection)
 import Data.Projection.Context qualified as Context
+import Data.Projection.Feedback qualified as Feedback
 import Data.Projection.Gaps qualified as Gaps
 import Data.Projection.Questions qualified as Questions
 import Data.Projection.Runs qualified as Runs
@@ -25,6 +26,7 @@ groups =
     , (Gaps.projection, Gaps.rows)
     , (Context.projection, Context.rows)
     , (Spans.projection, Spans.rows)
+    , (Feedback.projection, Feedback.rows)
     ]
 
 projections :: [Projection]

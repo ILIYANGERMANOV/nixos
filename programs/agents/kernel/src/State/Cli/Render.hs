@@ -61,7 +61,6 @@ import State.Requirement qualified as Requirement
 import State.Role (FlowName (..), RoleDef (..), Rung (..), role, roleText)
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
-import State.Run.Feedback qualified as Feedback
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -164,16 +163,12 @@ fuel skips g =
             ]
 
 {- | Every work kind's caps per Fuel, named as the Fuel table's rows: the
-engineer's slices, a review's reviewers, then the 10x's tasks; and the
-user's feedback re-entries into an engineer run. One alike at every level
-is no row.
+engineer's slices, a review's reviewers, then the 10x's tasks. One alike at
+every level is no row.
 -}
 workCaps :: [(Text, PerFuel Natural)]
 workCaps =
-    Work.spanCaps Slice.kind
-        <> Work.spanCaps Reviewer.kind
-        <> Work.caps Task.kind
-        <> [("Feedback re-entries", Feedback.reentries)]
+    Work.spanCaps Slice.kind <> Work.spanCaps Reviewer.kind <> Work.caps Task.kind
 
 -- | How many requirement groups a review draws at a level: Max's no cap is all.
 groupsCell :: Limit -> Text

@@ -42,7 +42,6 @@ module State.Run.RunGen (
     loadSteps,
     genAccepted,
     genAcceptedOn,
-    genFedBack,
     outcomeOf,
 ) where
 
@@ -96,7 +95,6 @@ import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
-import State.Requirement qualified as Requirement
 import State.Role (drawnOutcomes)
 import State.Run.Ask (Above (..), Kind (Confirm), QId (..), Question (..))
 import State.Run.Codec (flowText)
@@ -455,29 +453,7 @@ place's scope. The outcomes given are the flow's own picks and skips, which
 no role's flow draws (a generated term's), found before the drawn ones.
 -}
 genAcceptedOn :: [AnyOutcome] -> OpenGraph -> Gen [Event]
-genAcceptedOn = genAcceptedWith (const [])
-
-{- | 'genAccepted' with the user's feedback and extends at any state, a
-finished run's included: a run goes back to slice and on again, until its
-re-entries are used up and an extend grants them afresh.
--}
-genFedBack :: Gen [Event]
-genFedBack = genAcceptedWith userSays [] g
-  where
-    userSays state =
-        [
-            ( 2
-            , pure [FedBack (Requirement.nextId state.requirements) (titled "make it blue")]
-            )
-        , (1, pure [Extended "go on"])
-        ]
-
-{- | 'genAcceptedOn' with these weighted events open at every state, its
-end's included, where the walk goes on while they are accepted.
--}
-genAcceptedWith ::
-    (RunState -> [(Int, Gen [Event])]) -> [AnyOutcome] -> OpenGraph -> Gen [Event]
-genAcceptedWith extra own on = do
+genAcceptedOn own on = do
     steps <- Gen.int (Range.linear 0 300)
     first <- either (fail . show) pure (replay on (logOf (started :| [])))
     go steps first 1
@@ -491,18 +467,14 @@ genAcceptedWith extra own on = do
                 ( handBack place
                     : sliced place
                         <> pastChildRuns place
-                        <> extra state
                         <> [ (if stays place edge then 5 else 1, tookBy place name)
                            | isNothing (unrecorded on place)
                            , (name, edge) <- outOf place on.edges
                            ]
                 )
                 >>= taken k state n
-        Out -> ended k state n
-        Graph.Exit -> ended k state n
-    ended k state n = case extra state of
-        [] -> pure []
-        extras -> Gen.frequency extras >>= taken k state n
+        Out -> pure []
+        Graph.Exit -> pure []
     taken k state n took = case appended state n took of
         Right (next, m) -> (took <>) <$> go (k - 1) next m
         Left _ -> go (k - 1) state n

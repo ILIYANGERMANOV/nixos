@@ -43,6 +43,7 @@ library
     Data.Projection
     Data.Projection.Column
     Data.Projection.Context
+    Data.Projection.Feedback
     Data.Projection.Gaps
     Data.Projection.Questions
     Data.Projection.Registry
@@ -219,6 +220,7 @@ test-suite state-test
     State.Cli.RouteSpec
     State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
+    State.Cli.Shell.FeedbackSpec
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec

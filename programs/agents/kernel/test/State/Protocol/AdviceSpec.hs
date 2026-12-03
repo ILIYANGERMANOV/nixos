@@ -1338,8 +1338,8 @@ spec = describe "State.Protocol.Advice" $ do
             (error . show)
             id
             (replay tenXGraph (logOf (Started start {Event.flow = Leads TenX} :| events)))
-    -- As init starts a 10x: at Balanced, given.
-    tenXStarted = tenXRun [fuelSet Balanced]
+    -- As init starts a 10x: at Max, given.
+    tenXStarted = tenXRun [fuelSet Max]
     gathering = StateName "gather"
     -- A researcher spawned, its span started: open in the ledger until it ends.
     researched =

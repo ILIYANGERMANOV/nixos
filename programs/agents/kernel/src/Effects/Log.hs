@@ -292,6 +292,7 @@ onStore upcasts path op store = case op of
         StepsReport -> Report.steps
         SignalsReport -> Report.signals
         GapsReport -> Report.gaps
+        FeedbackReport -> Report.feedback
         WaitsReport -> Report.waits
     filterOf window =
         Report.Filter

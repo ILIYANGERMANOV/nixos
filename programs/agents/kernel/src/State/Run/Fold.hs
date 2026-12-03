@@ -136,6 +136,7 @@ import State.Category.Fuel (
     PerFuel,
     SkipWhen (..),
     atFuel,
+    unrecorded,
  )
 import State.Category.Graph (
     Arrow (..),
@@ -225,7 +226,6 @@ import State.Run.Event (
     Judgement (..),
     Label,
     Need,
-    NonBlank,
     Note,
     Picks (..),
     PlanCall (ParentDecided),
@@ -257,7 +257,6 @@ import State.Run.Event (
     unreported,
  )
 import State.Run.Event qualified as Event
-import State.Run.Feedback qualified as Feedback
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
@@ -353,8 +352,6 @@ data RunState = RunState
     -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
     , requirements :: Requirements
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
-    , feedbacks :: Natural
-    -- ^ The user's feedback re-entries since the run started or an extend granted them afresh.
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
     , grouping :: [Either Lane (NonEmpty RequirementId)]
@@ -566,8 +563,6 @@ data Refusal
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
     | SliceRefused (Work.SpanRefusal SliceId)
-    | -- | The user's feedback, refused where the run is.
-      FeedbackRefused Feedback.Refusal
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
     | RequirementRefused Requirement.Refusal
@@ -726,7 +721,6 @@ begin g envelope = case runStart envelope.event of
                 , fans = Map.empty
                 , slices = Work.empty
                 , requirements = Requirement.empty
-                , feedbacks = 0
                 , reviewers = Work.empty
                 , grouping = []
                 , tiered = Nothing
@@ -938,6 +932,8 @@ applyEvent ::
     OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
 applyEvent g state n = \case
     Refused note -> Right state {refused = Just note}
+    -- Feedback is logged only, at any step and after a stop too: the run reads it nowhere.
+    FedBack _ _ -> Right state
     Started _ -> going (Left StartedTwice)
     Targeted target -> going (targeted state target)
     Extended _ -> going (extended g state)
@@ -1104,7 +1100,6 @@ applyEvent g state n = \case
     RequirementAdded rid requirement -> going (inRequirements (Requirement.added rid requirement))
     RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
     RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
-    FedBack rid text -> going (fedBack g n state rid text)
     -- A reviewer's event is taken at any step: the review flow plants them.
     ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
@@ -2043,34 +2038,6 @@ reopened g n scoped state = case state.at of
     Out -> Right state
     Exit -> Right state
 
-{- | The user's feedback, a requirement of source feedback under this id,
-sends the run back to slice off its edges, as 'reopened' does a fan-out:
-from a state past implement, a finished run's included, under its Fuel's
-cap of re-entries ('Feedback.reentry').
--}
-fedBack ::
-    OpenGraph ->
-    Natural ->
-    RunState ->
-    RequirementId ->
-    NonBlank ->
-    Either Refusal RunState
-fedBack g n state rid text = do
-    slice <-
-        Bifunctor.first
-            FeedbackRefused
-            (Feedback.reentry g state.start.flow (fuelOf state) state.feedbacks state.at)
-    requirements <-
-        Bifunctor.first
-            RequirementRefused
-            ( Requirement.added
-                rid
-                (Requirement.Requirement Requirement.Feedback text)
-                state.requirements
-            )
-    Right
-        (movedTo g n state {requirements, feedbacks = state.feedbacks + 1} (At slice))
-
 {- | A fan-out inside the scopes it sits in: two scoped copies of one
 fan-out are two, each with its own tasks and children.
 -}
@@ -2147,22 +2114,20 @@ asked g state asking
         (ChildRun _, _) -> False
 
 {- | An @extend@ grants again every budget the user may extend that holds
-the run, its feedback re-entries once used up among them: their meters
-start afresh, and the run may ask whether to go on once more. The other questions asked here stay asked: a Confirm answered
+the run: their meters start afresh, and the run may ask whether to go on
+once more. The other questions asked here stay asked: a Confirm answered
 at the cap is not asked again after the extend it led to.
 -}
 extended :: OpenGraph -> RunState -> Either Refusal RunState
-extended g state = case (extendable g state, feedbackUsedUp) of
-    ([], False) -> Left NothingToExtend
-    (regranted, _) ->
+extended g state = case extendable g state of
+    [] -> Left NothingToExtend
+    regranted ->
         Right
             state
                 { meters = foldr Map.delete state.meters regranted
                 , askedHere = filter (not . goesOn . (.kind)) state.askedHere
-                , feedbacks = if feedbackUsedUp then 0 else state.feedbacks
                 }
   where
-    feedbackUsedUp = Feedback.usedUp (fuelOf state) state.feedbacks
     goesOn = \case
         Ask.Stuck -> True
         Ask.Fact -> False
@@ -2856,9 +2821,8 @@ shipped = \case
     AwaitCiGreen _ -> (Set.empty, Nothing)
     FixPrDone _ -> (Set.empty, Nothing)
 
--- | Balanced until recorded, as a brief with no @Fuel@ line reads.
 fuelOf :: RunState -> Fuel
-fuelOf state = fromMaybe Balanced state.fuel
+fuelOf state = fromMaybe unrecorded state.fuel
 
 {- | The run's goal: the newest instructed goal in force, word for word, by
 its seq, if any.

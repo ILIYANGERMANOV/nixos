@@ -66,10 +66,6 @@ grouped_not_live
 groups_overlap
 requirement_ungrouped
 too_many_groups
-feedback_off_engineer
-feedback_before_implement
-feedback_at_await
-feedback_used_up
 swept_alone
 not_at_fan
 not_voidable

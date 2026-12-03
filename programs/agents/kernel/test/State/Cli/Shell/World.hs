@@ -878,8 +878,6 @@ data Act
       groups, then its judge's rows and verdicts ('childReview').
       -}
       ChildReview [Text] [Text]
-    | -- | The user's feedback, these words: @state feedback@.
-      Feedback [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -924,7 +922,6 @@ driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
         ChildReview groups judgement -> do
             parent <- runOf world
             [] <$ childReview world parent groups judgement
-        Feedback said -> succeeded =<< state world ("feedback" : said)
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.

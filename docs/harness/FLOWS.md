@@ -121,14 +121,6 @@ runs or join:
   researcher, slice, reviewer or child run;
 - a join (`implement`, `judged`) passes at once after its await.
 
-The user's feedback, at any state past `implement`, a finished run's
-included, is `state feedback '<the user's words>'`. It adds a requirement
-of source feedback and moves the run back to `slice` off the edges, so no
-arrow draws it. Slice, implement, refactor, a fresh child review, describe
-and ready follow on the drawn edges. It is refused at the review's await
-while the child works. Its cap is the Fuel table's "Feedback re-entries";
-at the cap the user says whether to go on (`state record extend`).
-
 ## 10x
 
 Many engineers in parallel:
@@ -406,7 +398,7 @@ the `refine` block; [`build`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114
 for `refactor`; [`settledSkips`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1171)
 for the settled plan; the kernel takes the skip in
 [`due`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Protocol/Advice.hs#L360).
-A run that never set its Fuel counts as Balanced.
+A run that never set its Fuel counts as Max.
 
 ## The caps
 

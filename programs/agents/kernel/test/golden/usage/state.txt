@@ -36,8 +36,8 @@ Available commands:
                            merge
   requirement              Add, change or drop a requirement, by its id R<n>
   requirements             Print the requirements file pragmatic-review reads
-  feedback                 Record the user's feedback past implement: a
-                           requirement, and the run back to slice
+  feedback                 Log the user's feedback, its sentiment and words: the
+                           run reads it nowhere
   reviewer                 Drop a requirement group's reviewer, or record a
                            reviewer's spawn
   reviewers                Print the locked reviewers a review spawns, by Fuel,

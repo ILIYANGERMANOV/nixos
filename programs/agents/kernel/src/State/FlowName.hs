@@ -16,15 +16,15 @@ module State.FlowName (
 
 import Data.List (find)
 import Data.Text (Text)
-import State.Category.Fuel (Fuel (Balanced))
+import State.Category.Fuel (Fuel (Max))
 
 {- | The Fuel a flow runs at whoever starts it: the 10x picks each task's
-Fuel and runs at Balanced itself, so its user is asked none. The chief has
+Fuel and runs at Max itself, so its user is asked none. The chief has
 none: each request, the first too, records its own at its Fuel step.
 -}
 fixedFuel :: FlowName -> Maybe Fuel
 fixedFuel = \case
-    TenXFlow -> Just Balanced
+    TenXFlow -> Just Max
     ChiefFlow -> Nothing
     EngineerFlow -> Nothing
     ArchitectFlow -> Nothing
