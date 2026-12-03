@@ -870,6 +870,7 @@ likeIn = \case
         ImplementSliceDone -> pure ImplementSliceDone
         ImplementDone _ -> ImplementDone <$> genCommit
         RefactorDone _ -> RefactorDone <$> genSha
+        FeedbackDone -> pure FeedbackDone
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha
         ReviewRows _ -> ReviewRows <$> genSha

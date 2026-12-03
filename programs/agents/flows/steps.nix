@@ -435,6 +435,16 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
+    # Reached off-edge: a slice edit after implement moves the run here.
+    feedback = {
+      runner = "inline";
+      task = "Build: a slice was added or changed after implement, so the run goes back to slicing. Record `done`: the run returns to slice, implements the edited slices, refactors and starts a fresh child review run. It spends one Feedback re-entry; past the Fuel cap the user decides whether to go on.";
+      tools = [ "shell" ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
     judged = {
       runner = "inline";
       task = "Review: the child review run's findings are joined; nothing to record.";

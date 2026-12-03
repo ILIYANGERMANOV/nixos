@@ -2,7 +2,7 @@
 
 {- | The steps that build the plan into a diff: open the draft PR, slice the
 plan into implementers' briefs, implement each slice, join the slices'
-diffs, refactor.
+diffs, refactor; and, on a slice edit after implement, go back to slicing.
 -}
 module State.Step.Build (
     BuildStep (..),
@@ -10,6 +10,7 @@ module State.Step.Build (
     Outcome (..),
 ) where
 
+import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Step.Artifact (
@@ -24,7 +25,7 @@ import State.Step.Artifact (
     headOf,
  )
 
-type data BuildStep = Draft | SliceS | ImplementSlice | Implement | Refactor
+type data BuildStep = Draft | SliceS | ImplementSlice | Implement | Refactor | Feedback
 
 instance StepSet BuildStep where
     type Raises s = '[]
@@ -34,6 +35,7 @@ instance StepSet BuildStep where
     type Sig ImplementSlice = '( 'Plan, 'Nothing, 'Diff)
     type Sig Implement = '( 'List 'Diff, 'Nothing, 'Diff)
     type Sig Refactor = '( 'Diff, 'Nothing, 'Diff)
+    type Sig Feedback = '( 'Diff, 'Nothing, 'Plan)
 
     data Sing s where
         Draft :: Sing Draft
@@ -41,6 +43,7 @@ instance StepSet BuildStep where
         ImplementSlice :: Sing ImplementSlice
         Implement :: Sing Implement
         Refactor :: Sing Refactor
+        Feedback :: Sing Feedback
 
     data Outcome s l where
         DraftDone :: DraftPr -> Outcome Draft 'Continued
@@ -51,6 +54,8 @@ instance StepSet BuildStep where
         -- \| The slices' diffs joined, a pure join no one records. Old logs hold it, at the last merge's commit.
         ImplementDone :: Commit -> Outcome Implement 'Continued
         RefactorDone :: Sha -> Outcome Refactor 'Continued
+        -- \| The feedback loop's back-arrow: the edited slices are built again, from @slice@.
+        FeedbackDone :: Outcome Feedback 'Continued
 
     layerSteps =
         [ SomeStep Draft
@@ -58,6 +63,7 @@ instance StepSet BuildStep where
         , SomeStep ImplementSlice
         , SomeStep Implement
         , SomeStep Refactor
+        , SomeStep Feedback
         ]
       where
         _listsEvery :: Sing (s :: BuildStep) -> ()
@@ -67,6 +73,7 @@ instance StepSet BuildStep where
             ImplementSlice -> ()
             Implement -> ()
             Refactor -> ()
+            Feedback -> ()
 
     stepName =
         StateName . \case
@@ -75,6 +82,7 @@ instance StepSet BuildStep where
             ImplementSlice -> "implement_slice"
             Implement -> "implement"
             Refactor -> "refactor"
+            Feedback -> "feedback"
 
     outcomes = \case
         Draft -> Continues (OutcomeName "done")
@@ -82,6 +90,7 @@ instance StepSet BuildStep where
         ImplementSlice -> ChildDone (OutcomeName "done")
         Implement -> PureJoin (OutcomeName "done")
         Refactor -> Continues (OutcomeName "done")
+        Feedback -> Continues (OutcomeName "done")
 
     pack = \case
         o@(DraftDone _) -> packed Draft o
@@ -89,6 +98,7 @@ instance StepSet BuildStep where
         o@ImplementSliceDone -> packed ImplementSlice o
         o@(ImplementDone _) -> packed Implement o
         o@(RefactorDone _) -> packed Refactor o
+        o@FeedbackDone -> packed Feedback o
 
     encodeOutcome = \case
         DraftDone draft -> draftData draft
@@ -96,6 +106,7 @@ instance StepSet BuildStep where
         ImplementSliceDone -> mempty
         ImplementDone commit -> commitData commit
         RefactorDone sha -> headData sha
+        FeedbackDone -> mempty
 
     decoders =
         [ Decoder Draft (fmap DraftDone . draftOf)
@@ -103,8 +114,16 @@ instance StepSet BuildStep where
         , Decoder ImplementSlice (const (pure ImplementSliceDone))
         , Decoder Implement (fmap ImplementDone . commitOf)
         , Decoder Refactor (fmap RefactorDone . headOf)
+        , Decoder Feedback (const (pure FeedbackDone))
         ]
 
 deriving stock instance Show (Sing (s :: BuildStep))
 deriving stock instance Show (Outcome (s :: BuildStep) l)
 deriving stock instance Eq (Outcome (s :: BuildStep) l)
+
+-- | Each re-entry of the feedback loop: another round of slice, implement, refactor and review.
+instance Meter Feedback where
+    meterName Feedback = "Feedback re-entries"
+    spends Feedback = \case
+        Ends _ FeedbackDone -> 1
+        Asks -> 0

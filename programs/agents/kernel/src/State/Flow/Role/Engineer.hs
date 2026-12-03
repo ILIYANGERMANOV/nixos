@@ -8,18 +8,16 @@ import State.Flow.Block (
     AgreeS,
     BuildS,
     DescribeS,
-    ReviewS,
     ShipS,
     agree,
     build,
     describe,
-    review,
     ship,
  )
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 
 engineer :: Flow (HandleS PickE EngineerS) 'Ctx 'Nothing 'PR
-engineer = Handle PickHandler (Do Fuel :> agree :> build :> review :> describe :> ship)
+engineer = Handle PickHandler (Do Fuel :> agree :> build :> describe :> ship)
 
 type EngineerS =
-    DoS Fuel :>> AgreeS :>> BuildS :>> ReviewS :>> DescribeS :>> ShipS
+    DoS Fuel :>> AgreeS :>> BuildS :>> DescribeS :>> ShipS

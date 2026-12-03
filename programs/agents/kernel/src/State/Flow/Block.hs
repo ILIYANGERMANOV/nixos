@@ -218,25 +218,42 @@ branch starts off the PR branch. At @slice@ the lead draws the plan as a
 graph of slices; an implementer builds each, and the group's await is left
 by itself once every live slice is settled: merged or dropped. @implement@
 joins the slices' diffs at once. Balanced skips the refactor at or below
-100 changed lines, Low on a trivial task.
+100 changed lines, Low on a trivial task. Then the 'review'.
+
+The feedback loop: a slice edit after implement moves the run to
+@feedback@, off any drawn edge, as a reopen moves it; @feedback.done@ is
+the back-arrow to @slice@, which spends a re-entry. The review's exit
+leaves the loop for describe. Re-entries are capped by Fuel, then the
+user is asked.
 -}
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
     Do Draft
-        :> Do SliceS
-        :> parallel implementers (Do ImplementSlice)
-        :> Do Implement
-        :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
+        :> Loop
+            "feedback"
+            ( Do SliceS
+                :> parallel implementers (Do ImplementSlice)
+                :> Do Implement
+                :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
+                :> review
+                :> Exit
+                :> Capped (upToByFuel 2 5 20) Extend (Step Feedback)
+            )
   where
     -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
     implementers = Group Fan.implementers (Agents Fan.implementer)
 
 type BuildS =
     DoS Draft
-        :>> DoS SliceS
-        :>> ParallelS (DoS ImplementSlice)
-        :>> DoS Implement
-        :>> SkippableS 'Diff (DoS Refactor)
+        :>> LoopS
+                ( DoS SliceS
+                    :>> ParallelS (DoS ImplementSlice)
+                    :>> DoS Implement
+                    :>> SkippableS 'Diff (DoS Refactor)
+                    :>> ReviewS
+                    :>> ExitS
+                    :>> CappedS (DoS Feedback)
+                )
 
 {- | The review block, one 'Diff' in and one out, so another flow can glue it
 in: whoever does supplies the requirements the diff must meet. It forks a

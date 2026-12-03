@@ -665,6 +665,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Build.Refactor -> tokened (took . RefactorDone =<< atHead)
             Build.Draft -> inline s
             Build.SliceS -> inline s
+            Build.Feedback -> inline s
         ReviewLayer -> case s of
             -- Historical: no flow draws it, so no worker hands it back.
             Review.Review -> inline s

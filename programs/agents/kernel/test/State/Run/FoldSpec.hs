@@ -50,7 +50,7 @@ import State.Category.FlowGen (
     threeWayGraph,
     threeWayPick,
  )
-import State.Category.Fuel (Fuel (..), everyArea)
+import State.Category.Fuel (Fuel (..), atFuel, everyArea)
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -64,7 +64,8 @@ import State.Category.Graph (
     places,
  )
 import State.Category.Graph qualified as Graph
-import State.Category.Meter (someMeterName)
+import State.Category.Meter (SomeMeter (..), someMeterName)
+import State.Category.Meter qualified as Meter
 import State.Category.Path (ty, unrecorded)
 import State.Category.Step (
     EventName (..),
@@ -168,8 +169,8 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (
-    Outcome (ImplementDone, SliceDone),
-    Sing (Refactor),
+    Outcome (FeedbackDone, ImplementDone, SliceDone),
+    Sing (Feedback, Refactor),
  )
 import State.Step.Catalog (
     AnyOutcome (..),
@@ -825,10 +826,58 @@ spec = describe "State.Run.Fold" $ do
         cover 1 "a used-up budget" (any usedUp held)
         for_ held $ \budget -> assert (all (budget.spent <=) budget.allows)
 
+    -- Bounded: each extend grants the allowance once more, and nothing else lets the loop go round.
+    it "never_re_enters_feedback_past_its_allowance_and_extensions" . hedgehog $ do
+        events <- forAll genAccepted
+        let prefixes = inits events
+        states <- traverse (evalEither . replay g . logOf . (started :|)) prefixes
+        let reEntries state =
+                maybe 0 (subtract 1 . length) (Map.lookup "feedback" state.rounds)
+            allows state = Meter.allowed (atFuel (fuelOf state) feedbackCap.limit)
+            extensions prefix = length [() | Extended _ <- prefix]
+            bounds = zip prefixes states
+        cover 1 "a re-entry" (any ((> 0) . reEntries) states)
+        cover 1 "a re-entry past the allowance" $
+            or [Just (fromIntegral (reEntries state)) > allows state | state <- states]
+        for_ bounds $ \(prefix, state) ->
+            assert
+                ( all
+                    ( \most ->
+                        fromIntegral (reEntries state) <= most * fromIntegral (1 + extensions prefix)
+                    )
+                    (allows state)
+                )
+
     -- At the pick, before the fixer runs, so the run can still take the loop's exit.
     it "refuses a re-review past Low's one at the loop pick" $
         replay g (logOf (started :| fuelSet Low : toReview <> reviewRounds [[], []]))
             `shouldSatisfy` outOf "Re-reviews" 1
+
+    describe "the feedback loop" $ do
+        -- A stand-in for a slice edit after implement, which moves the run to feedback.
+        let reEnter = [Overridden (StateName "feedback") "a slice edit", stepTook FeedbackDone]
+            reEntered fuel times = fuelSet fuel : toReview <> concat (replicate times reEnter)
+        it "goes back to slice on feedback.done" $
+            atName <$> replay g (logOf (started :| reEntered Balanced 1))
+                `shouldBe` Right (Just (StateName "slice"))
+
+        it "refuses a re-entry past Low's two" $
+            replay g (logOf (started :| reEntered Low 3))
+                `shouldSatisfy` outOf "Feedback re-entries" 2
+
+        it "re-enters once more after the user extends at Low's cap" $
+            atName
+                <$> replay
+                    g
+                    ( logOf
+                        ( started :| reEntered Low 2
+                            <> [ Overridden (StateName "feedback") "a slice edit"
+                               , Extended "the user goes on"
+                               , stepTook FeedbackDone
+                               ]
+                        )
+                    )
+                `shouldBe` Right (Just (StateName "slice"))
 
     it "takes the loop's exit at Low's used-up pick" $
         atName
@@ -3166,3 +3215,9 @@ appendAll flow logged state = \case
         appendTo flow state logged envelope >>= \case
             Appended later -> appendAll flow (logged <> pure envelope) later rest
             AlreadyLogged -> appendAll flow logged state rest
+
+-- | The engineer's feedback loop's cap.
+feedbackCap :: Cap
+feedbackCap = case [cap | cap <- Map.elems g.caps, cap.meter == SomeMeter Feedback] of
+    [cap] -> cap
+    caps -> error ("the engineer flow has no one feedback cap: " <> show caps)

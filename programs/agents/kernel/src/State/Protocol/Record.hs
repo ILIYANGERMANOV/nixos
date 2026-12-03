@@ -447,6 +447,7 @@ recordables =
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
            , atHead Refactor RefactorDone
+           , nothing FeedbackDone
            , picks PickRows PickFinal Picking
            , picks PickRows PickLoop Picking
            , -- A fixer's hand-back with no Touches line touches no area.

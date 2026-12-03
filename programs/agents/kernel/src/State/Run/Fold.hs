@@ -1855,6 +1855,7 @@ slicingOf = \case
     ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
     RefactorDone _ -> Nothing
+    FeedbackDone -> Nothing
 
 -- | The slices hold what the outcome needs, or why not.
 sliced :: SliceWork -> Slicing -> Either Refusal ()
@@ -1910,6 +1911,7 @@ built = \case
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
+    FeedbackDone -> Nothing
 
 {- | A breakdown, logged at seq @n@, closes its fan-out's drafted plan; a
 legacy one listing its tasks sets them, each under an id no breakdown of
