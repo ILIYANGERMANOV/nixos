@@ -336,13 +336,7 @@ import State.Run.Fold (
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
-import State.Run.Id (
-    EventRef (..),
-    digestOf,
-    eventRefText,
-    numberedText,
-    sliceIdText,
- )
+import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
 import State.Run.Place (
     Liveness (..),
     Relocation (Moves, Stays),
@@ -927,10 +921,7 @@ agentsEnded ::
     (Shell es) => Steps -> BS.ByteString -> Call -> End -> Eff es Text
 agentsEnded steps input call = \case
     -- The lead stopped it: a slice's worker it was is stopped too.
-    StopsAgent agent ->
-        (<>)
-            <$> spanStopped sliceHalted call.session (const True) agent
-            <*> agentEnded steps call.session (const True) agent
+    StopsAgent agent -> stopped sliceHalted (const True) agent
     Stops key running usage -> do
         own <- case key of
             AgentKey agent ->
@@ -944,13 +935,13 @@ agentsEnded steps input call = \case
             Just run -> do
                 agents <- sessionAgents call.session
                 traverse
-                    (stopped (== run))
+                    (stopped (\_ _ -> []) (== run))
                     [agent | agent <- agents, agent `notElem` running, AgentKey agent /= key]
         pure (own <> Text.concat unseen)
   where
-    stopped under agent =
+    stopped also under agent =
         (<>)
-            <$> spanStopped (\_ _ -> []) call.session under agent
+            <$> spanStopped also call.session under agent
             <*> agentEnded steps call.session under agent
     -- A foreground agent stops before its spawner's hook links its span: its stop waits for it.
     ownStop agent usage =
@@ -2250,8 +2241,7 @@ sliceAlready slice move =
         []
         ( \_ _ ->
             printed
-                ( "slice "
-                    <> sliceIdText slice
+                ( Slice.sliceText slice
                     <> " "
                     <> sliceMoveText move
                     <> " already: nothing written\n"
@@ -2303,8 +2293,9 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                 )
     -- A worker's spawn or stop, or a merge, recorded by the hook and the lead both: logged once.
     Record (MovesSlice slice move)
-        | Slice.holds slice (move (Slice.liveVersion state.slices slice)) state.slices ->
-            Right (sliceAlready slice (move (Slice.liveVersion state.slices slice)))
+        | let moved = move (Slice.liveVersion state.slices slice)
+        , Slice.holds slice moved state.slices ->
+            Right (sliceAlready slice moved)
     Record recording -> do
         case unstoredEvidence of
             ref : _ -> Left (Refusing (UnknownEvent ref))

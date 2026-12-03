@@ -233,6 +233,7 @@ import State.Run.Work.Slice (
     SliceWork,
     Spent (..),
     Standing (..),
+    sliceText,
  )
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
@@ -1208,10 +1209,6 @@ sliceLine fuel drawing unreported work slice =
         only :| [] -> only
         final :| rest -> Text.intercalate ", " (reverse rest) <> " and " <> final
 
--- | A slice as the advice names it: @slice S1@.
-sliceText :: SliceId -> Text
-sliceText = ("slice " <>) . sliceIdText
-
 -- | A slice's spent cap, in words.
 capSpentText :: Spent -> Text
 capSpentText = \case
@@ -1650,14 +1647,8 @@ atLine steps g state = case state.at of
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
     slices = Work.nodesOf Slice.kind state.slices
-    merged slice = case Slice.standing (fuelOf state) state.slices slice of
-        MergedAt _ -> True
-        Built -> False
-        RunsLive -> False
-        RunsStale -> False
-        Waits _ -> False
-        Sendable _ -> False
-        Spent _ -> False
+    -- A slice's merge is the status that frees the slices waiting on it.
+    merged slice = Work.enabled Slice.kind state.slices slice.id
 
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code

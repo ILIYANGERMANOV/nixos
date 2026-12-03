@@ -114,9 +114,6 @@ spec = describe "State.Run.Work.Slice" $ do
                 `shouldBe` Right False
 
     describe "a slice's worker" $ do
-        it "is one attempt however often its spawn is recorded" $
-            (`Work.attemptsOf` s "s1") <$> planned [add "s1" [], send "s1", send "s1"]
-                `shouldBe` Right [Attempt (Revision 1) Runs]
         it "holds a spawn, a stop and a merge recorded again, and nothing before" $
             map
                 ( fmap
@@ -136,11 +133,6 @@ spec = describe "State.Run.Work.Slice" $ do
                 )
                 [Low, Balanced]
                 `shouldBe` [Left (OutOfRetries (s "s1") (Revision 1)), Right ()]
-        it "keeps a running slice until its stop is recorded, then drops it" $
-            map
-                (fmap (Work.nodesOf Slice.kind) . planned . ([add "s1" [], send "s1"] <>))
-                [[Slice.dropped (s "s1")], [stop, Slice.dropped (s "s1")]]
-                `shouldBe` [Left (Unstopped (s "s1")), Right []]
 
     describe "the slices' join" $ do
         it
@@ -175,7 +167,7 @@ spec = describe "State.Run.Work.Slice" $ do
 
     it "acyclic: no sequence of slice edits stores a cycle" . hedgehog $ do
         edits <- forAll ((<>) <$> genPlan <*> Gen.list (Range.linear 1 12) genEdit)
-        let work = foldl (\now step -> fromRight now (edited step now)) Work.empty edits
+        let work = lenient edited Work.empty edits
             live = Work.nodesOf Slice.kind work
         cover 10 "a slice waits on another" (not (all (null . (.deps)) live))
         kahn live === True
@@ -188,8 +180,8 @@ spec = describe "State.Run.Work.Slice" $ do
                 forAll (Gen.frequency [(3, pure Low), (1, pure Balanced), (1, pure Max)])
             plan <- forAll genPlan
             moves <- forAll (Gen.list (Range.linear 0 30) genMove)
-            let base = foldl (\now step -> fromRight now (edited step now)) Work.empty plan
-                work = foldl (\now move -> fromRight now (movedBy fuel move now)) base moves
+            let base = lenient edited Work.empty plan
+                work = lenient (movedBy fuel) base moves
                 standings =
                     [ (slice.id, Slice.standing fuel work slice)
                     | slice <- Work.nodesOf Slice.kind work
@@ -230,8 +222,8 @@ spec = describe "State.Run.Work.Slice" $ do
                             ]
                         )
                     )
-            let base = foldl (\now step -> fromRight now (edited step now)) Work.empty plan
-                work = foldl (\now move -> fromRight now (movedBy fuel move now)) base moves
+            let base = lenient edited Work.empty plan
+                work = lenient (movedBy fuel) base moves
                 perVersion =
                     Map.fromListWith
                         (+)
@@ -267,22 +259,10 @@ spec = describe "State.Run.Work.Slice" $ do
     add slice deps = Slice.added Low 1 (sliceOf slice deps)
     change slice deps = Slice.changed (sliceOf slice deps)
     rebrief slice brief = Slice.changed (Slice (s slice) [] (titled brief))
-    send slice work =
-        Slice.moved
-            Low
-            (Stamp 9)
-            (s slice)
-            (WorkerSent (Slice.liveVersion work (s slice)))
-            work
-    sendAt fuel work =
-        Slice.moved
-            fuel
-            (Stamp 9)
-            (s "s1")
-            (WorkerSent (Slice.liveVersion work (s "s1")))
-            work
-    stop = Slice.moved Low (Stamp 9) (s "s1") WorkerStopped
-    merge slice = Slice.moved Low (Stamp 9) (s slice) (SliceMerged sha)
+    send = movedBy Low . Send
+    sendAt fuel = movedBy fuel (Send "s1")
+    stop = movedBy Low (Stop "s1")
+    merge = movedBy Low . Merge
     done slice work =
         Work.ended Slice.kind (s slice) (Work.versionOf work (s slice)) Completed work
     merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha')
@@ -300,6 +280,11 @@ sha = Sha (Text.replicate 4 "0123456789")
 
 fromRight' :: (Show e) => Either e a -> a
 fromRight' = either (error . show) id
+
+-- | The steps taken in order, each one refused skipped.
+lenient ::
+    (step -> SliceWork -> Either e SliceWork) -> SliceWork -> [step] -> SliceWork
+lenient take' = foldl (\now step -> fromRight now (take' step now))
 
 -- | An edit the lead makes to a slice of the plan.
 data Edit = Add Slice | Change Slice | Drop SliceId

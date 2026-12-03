@@ -205,6 +205,7 @@ import State.Run.Id (
     sliceIdText,
  )
 import State.Run.Work qualified as Work
+import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
@@ -1811,42 +1812,14 @@ explain g fuel at = \case
                         <> taskChangeUsage
                         <> " for each of them, so none builds on it"
                     )
-            -- A span kind's refusals: a task runs as a child run, so none is met here yet.
-            Work.Full cap ->
-                refused
-                    "a new task"
-                    ("the plan holds its cap of " <> tshow cap <> " tasks")
-                    "state show"
-            Work.Unstopped task ->
-                refused
-                    ("task " <> Codec.taskIdText task)
-                    "its worker runs: its stop is recorded first"
-                    "state next"
-            Work.NotLive task revision ->
-                refused
-                    ("version " <> versionText revision <> " of task " <> Codec.taskIdText task)
-                    "it is not the task's live version"
-                    "state show"
-            Work.VersionDone task revision ->
-                refused
-                    ("a worker for task " <> Codec.taskIdText task)
-                    ("version " <> versionText revision <> " is done")
-                    "state next"
-            Work.OutOfRetries task revision ->
-                refused
-                    ("a retry of task " <> Codec.taskIdText task)
-                    ("version " <> versionText revision <> " spent its retries")
-                    "state next"
-            Work.OutOfSuccessors task revision ->
-                refused
-                    ("a successor for task " <> Codec.taskIdText task)
-                    ("version " <> versionText revision <> " spent its successors")
-                    "state next"
-            Work.NeverSent task revision ->
-                refused
-                    ("the hand-back of task " <> Codec.taskIdText task)
-                    ("no worker of version " <> versionText revision <> " was sent")
-                    "state next"
+            -- A task's worker is a child run, never a span of the lead's session: none of these is met.
+            Work.Full _ -> childOnly "a new task"
+            Work.Unstopped task -> childOnly ("task " <> Codec.taskIdText task)
+            Work.NotLive task _ -> childOnly ("task " <> Codec.taskIdText task)
+            Work.VersionDone task _ -> childOnly ("task " <> Codec.taskIdText task)
+            Work.OutOfRetries task _ -> childOnly ("task " <> Codec.taskIdText task)
+            Work.OutOfSuccessors task _ -> childOnly ("task " <> Codec.taskIdText task)
+            Work.NeverSent task _ -> childOnly ("task " <> Codec.taskIdText task)
         Task.Unmerged tasks ->
             refused
                 "the round's end"
@@ -2016,7 +1989,7 @@ explain g fuel at = \case
     rule qid = "state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
     triage qid = rule qid <> " | state forward " <> qid
     versionText (Work.Revision n) = "v" <> tshow n
-    slice = ("slice " <>) . sliceIdText
+    slice = Slice.sliceText
     slices = Text.unwords . map sliceIdText . toList
     sliceRefused = \case
         Work.Unknown one ->
@@ -2118,6 +2091,11 @@ explain g fuel at = \case
             what
             "a slice's worker is a span of the lead's session, no child run"
             "state show"
+    childOnly what =
+        refused
+            what
+            "a task's worker is a child run, no span of the lead's session"
+            "state show"
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -2153,56 +2131,14 @@ refusalCode =
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of
-                Task.WorkRefused work -> case work of
-                    Work.Unknown {} -> "unknown_task"
-                    Work.StillRunning {} -> "still_running"
-                    Work.SpawnedTwice {} -> "spawned_twice"
-                    Work.UnknownChild {} -> "unknown_child"
-                    Work.ChildOver {} -> "child_over"
-                    Work.Unsettled {} -> "unsettled"
-                    Work.AtWork {} -> "at_work"
-                    Work.StopUntriaged {} -> "stop_untriaged"
-                    Work.AwaitsUser {} -> "awaits_user"
-                    Work.Busy {} -> "busy"
-                    Work.Exists {} -> "task_exists"
-                    Work.Cycle {} -> "task_cycle"
-                    Work.Dropped {} -> "task_dropped"
-                    Work.Needed {} -> "task_needed"
-                    Work.Full {} -> "plan_full"
-                    Work.Unstopped {} -> "unstopped"
-                    Work.NotLive {} -> "not_live"
-                    Work.VersionDone {} -> "version_done"
-                    Work.OutOfRetries {} -> "out_of_retries"
-                    Work.OutOfSuccessors {} -> "out_of_successors"
-                    Work.NeverSent {} -> "never_sent"
+                Task.WorkRefused work -> workCode Task.kind.noun work
                 Task.Unmerged {} -> "unmerged"
                 Task.NotARound {} -> "not_a_round"
                 Task.NotItsRound {} -> "not_its_round"
                 Task.TaskMerged {} -> "task_merged"
                 Task.NoTaskAdded -> "no_task_added"
                 Task.Taken {} -> "task_id_taken"
-            SliceRefused inner -> case inner of
-                Work.Unknown {} -> "unknown_slice"
-                Work.Exists {} -> "slice_exists"
-                Work.Cycle {} -> "slice_cycle"
-                Work.Dropped {} -> "slice_dropped"
-                Work.Needed {} -> "slice_needed"
-                Work.Full {} -> "plan_full"
-                Work.Unstopped {} -> "unstopped"
-                Work.NotLive {} -> "not_live"
-                Work.VersionDone {} -> "version_done"
-                Work.OutOfRetries {} -> "out_of_retries"
-                Work.OutOfSuccessors {} -> "out_of_successors"
-                Work.NeverSent {} -> "never_sent"
-                Work.Unsettled {} -> "unsettled"
-                Work.StillRunning {} -> "still_running"
-                Work.SpawnedTwice {} -> "spawned_twice"
-                Work.UnknownChild {} -> "unknown_child"
-                Work.ChildOver {} -> "child_over"
-                Work.AtWork {} -> "at_work"
-                Work.StopUntriaged {} -> "stop_untriaged"
-                Work.AwaitsUser {} -> "awaits_user"
-                Work.Busy {} -> "busy"
+            SliceRefused inner -> workCode Slice.kind.noun inner
             NoSlice -> "no_slice"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
@@ -2228,6 +2164,33 @@ refusalCode =
             SqlNotReadOnly -> "sql_not_read_only"
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
+
+{- | The code of a work graph's refusal: an edit of the plan's names the
+kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.
+-}
+workCode :: Text -> Work.Refusal i -> Text
+workCode noun = \case
+    Work.Unknown {} -> "unknown_" <> noun
+    Work.Exists {} -> noun <> "_exists"
+    Work.Cycle {} -> noun <> "_cycle"
+    Work.Dropped {} -> noun <> "_dropped"
+    Work.Needed {} -> noun <> "_needed"
+    Work.StillRunning {} -> "still_running"
+    Work.SpawnedTwice {} -> "spawned_twice"
+    Work.UnknownChild {} -> "unknown_child"
+    Work.ChildOver {} -> "child_over"
+    Work.Unsettled {} -> "unsettled"
+    Work.AtWork {} -> "at_work"
+    Work.StopUntriaged {} -> "stop_untriaged"
+    Work.AwaitsUser {} -> "awaits_user"
+    Work.Busy {} -> "busy"
+    Work.Full {} -> "plan_full"
+    Work.Unstopped {} -> "unstopped"
+    Work.NotLive {} -> "not_live"
+    Work.VersionDone {} -> "version_done"
+    Work.OutOfRetries {} -> "out_of_retries"
+    Work.OutOfSuccessors {} -> "out_of_successors"
+    Work.NeverSent {} -> "never_sent"
 
 -- | @state task add@ as a fix names it: its required arguments.
 taskAddUsage :: Text

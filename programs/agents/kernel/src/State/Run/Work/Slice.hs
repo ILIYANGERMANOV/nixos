@@ -19,6 +19,7 @@ module State.Run.Work.Slice (
     SliceWork,
     Merged (..),
     kind,
+    sliceText,
     added,
     changed,
     dropped,
@@ -105,6 +106,10 @@ kind =
         , retries = PerFuel {low = 1, balanced = 2, max = 5}
         }
 
+-- | A slice as the lead reads it: @slice S1@.
+sliceText :: SliceId -> Text
+sliceText = ((kind.noun <> " ") <>) . sliceIdText
+
 {- | A slice added at seq @n@ joins the plan, last: refused under an id the
 plan has or had, naming a slice it lacks, or past the plan's cap at this Fuel.
 -}
@@ -179,12 +184,20 @@ liveVersion work slice = case Work.versionOf work slice of
 running worker was briefed at, else the live one.
 -}
 briefedAt :: SliceWork -> SliceId -> Natural
-briefedAt work slice =
-    case [ version
-         | Attempt (Revision version) Runs <- reverse (Work.attemptsOf work slice)
-         ] of
-        version : _ -> version
-        [] -> liveVersion work slice
+briefedAt work slice = case runningAt work slice of
+    Just (Revision version) -> version
+    Nothing -> liveVersion work slice
+
+{- | The version the slice's newest running worker was briefed at: a
+restart's runs beside the old one until its stop.
+-}
+runningAt :: SliceWork -> SliceId -> Maybe Revision
+runningAt work slice =
+    listToMaybe
+        [ attempt.briefed
+        | attempt <- reverse (Work.attemptsOf work slice)
+        , attempt.life == Runs
+        ]
 
 {- | The lines an implementer's brief opens with: the slice it works and
 the version of the slice's brief, which its hand-back names on a @Brief:@
@@ -275,7 +288,7 @@ standing :: Fuel -> SliceWork -> Slice -> Standing
 standing fuel work slice =
     case ( Work.statusOf work slice.id
          , Work.closed kind fuel work slice.id live
-         , running
+         , runningAt work slice.id
          , NonEmpty.nonEmpty (filter (not . Work.enabled kind work) slice.deps)
          ) of
         (Just (Merged sha), _, _, _) -> MergedAt sha
@@ -292,10 +305,6 @@ standing fuel work slice =
     attempts = Work.attemptsOf work slice.id
     retries = atFuel fuel kind.retries
     successors = atFuel fuel kind.runsAs.successors
-    -- The newest running worker's version: a restart's runs beside the old one until its stop.
-    running =
-        listToMaybe
-            [attempt.briefed | attempt <- reverse attempts, attempt.life == Runs]
     sending = case (reverse (Work.endingsAt work slice.id live), attempts) of
         (ending : _, _)
             | Work.retried ending ->
