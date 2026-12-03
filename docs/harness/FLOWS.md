@@ -13,6 +13,15 @@ The diagrams are not drawn by hand. Each is the output of
 `state render mermaid --flow <flow>`, and a Nix check fails when the page and
 the kernel disagree ([Keeping this page true](#keeping-this-page-true)).
 
+Three kinds of state stand out. Every other state keeps the plain look.
+
+| Look | Meaning | Examples |
+|---|---|---|
+| Blue fill, blue border | Scheduler: a fork or await that starts the ready items of a work graph as their dependencies finish | implementer slices (`implementers`), reviewers (`review_agents`) |
+| Dashed purple border | Sub-flow: a fork or await whose workers are child runs, each a whole flow | review under engineer (`review`), delegates (`delegates`) |
+| Blue fill, dashed purple border | Both: a scheduler whose workers are child runs | 10x tasks, each an engineer run (`engineers`) |
+| Amber fill | Join: the kernel passes it by itself once its await is done | `implement`, `judged` |
+
 ## Engineer
 
 The recommended flow for one task. From a task to a ready pull request:
@@ -84,6 +93,12 @@ stateDiagram-v2
   fix_pr --> await_ci: done
   ready --> [*]: done
   ready --> [*]: skipped
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
+  class implement_slice,implementers scheduler
+  class spawn_review,review subflow
+  class implement,judged join
 
 ```
 
@@ -145,6 +160,8 @@ stateDiagram-v2
   engineers --> engineers: handed_back
   merge --> [*]: done
   merge --> gather: next_round
+  classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  class spawn_engineers,engineers schedsub
 
 ```
 
@@ -204,6 +221,8 @@ stateDiagram-v2
   review__reviewers --> review__reviewers: handed_back
   delegates --> [*]: done
   delegates --> delegates: handed_back
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  class spawn_delegates,delegates subflow
 
 ```
 
@@ -241,6 +260,8 @@ stateDiagram-v2
   review_agents --> review_agents: handed_back
   judge --> handback: done
   handback --> [*]: done
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  class review_group,review_agents scheduler
 
 ```
 
@@ -706,6 +727,14 @@ stateDiagram-v2
   next --> fuel: request
   delegates --> [*]: done
   delegates --> delegates: handed_back
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
+  class engineer__implement_slice,engineer__implementers,building__implement_slice,building__implementers scheduler
+  class architect__spawn_delegates,architect__delegates,engineer__spawn_review,engineer__review,reviewing__spawn_review,reviewing__review,spawn_delegates,delegates subflow
+  class 10x__spawn_engineers,10x__engineers schedsub
+  class engineer__implement,engineer__judged,building__implement,reviewing__judged join
 
 ```
 

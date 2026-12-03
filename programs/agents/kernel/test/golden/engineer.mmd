@@ -51,3 +51,9 @@ stateDiagram-v2
   fix_pr --> await_ci: done
   ready --> [*]: done
   ready --> [*]: skipped
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
+  class implement_slice,implementers scheduler
+  class spawn_review,review subflow
+  class implement,judged join
