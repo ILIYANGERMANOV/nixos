@@ -146,9 +146,11 @@ wait, never record them.
 | implement_slice | implementer | each_done: implementers; spawned: implement_slice |
 | implementers | await | done: implement; handed_back: implementers |
 | implement | join | done: skip_refactor |
-| skip_refactor | you | run: refactor; skip: review |
-| refactor | refactorer | done: review |
-| review | review-lead | clean: describe; rows: pick |
+| skip_refactor | you | run: refactor; skip: spawn_review |
+| refactor | refactorer | done: spawn_review |
+| spawn_review | fan-out | spawned: review |
+| review | await | done: judged; handed_back: review |
+| judged | join | done: pick |
 | pick | you | final: describe; loop: fix |
 | fix | fixer | done: re_review |
 | re_review | review-lead | clean: describe; rows: pick |

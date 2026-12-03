@@ -21,7 +21,7 @@ import State.Category.Fuel (Area (..), Fuel (..))
 import State.Category.Graph (Cap (..), Node (..), OpenGraph (..), Place (..))
 import State.Category.Meter (someMeterName)
 import State.Category.Path (unrecorded)
-import State.Category.Step (eventText)
+import State.Category.Step (EventName (..), SomeStep (..), eventText, stepName)
 import State.Cli.Command (
     BriefPart (..),
     Command (..),
@@ -110,7 +110,7 @@ import State.Run.EventGen (
     uri,
     verbatim,
  )
-import State.Run.Fold (Refusal (..), RunState (..))
+import State.Run.Fold (Refusal (..), RunState (..), childFlowAt)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..))
 import State.Run.RunGen (
@@ -132,6 +132,8 @@ import State.Step.Artifact (
     shellPathText,
  )
 import State.Step.Catalog (
+    AnyStep (..),
+    historicalSteps,
     outcome,
     outcomeDecoders,
     outcomeEvent,
@@ -172,6 +174,7 @@ spec = describe "State.Cli.Command" $ do
             Right (OnRun (Record (AtHead event))) -> Right (event sha)
             -- No verdict to key: the run keys one by its requirement.
             Right (OnRun (Record (Judging [] event))) -> Right (event Map.empty)
+            Right (OnRun (Record (Picking rows [] event))) -> Right (event (Picks rows Map.empty))
             Right _ -> Left "not a record"
             Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
@@ -225,10 +228,11 @@ spec = describe "State.Cli.Command" $ do
 
         -- 'recordables' is a hand-kept list: a step whose outcome it misses still builds.
         it
-            "records every outcome a step or a flow declares, but a forked child's and a pure join's"
+            "records every outcome a step or a flow declares, but a forked child's, a pure join's and a historical step's"
             $ [ eventText event
               | event <- map fst (outcomeDecoders <> drawnDecoders)
               , event `notElem` unrecordedEvents
+              , event.step `notElem` [stepName s | AnyStep _ (SomeStep s) <- historicalSteps]
               , eventText event `notElem` map (.name) recordables
               ]
                 `shouldBe` []
@@ -364,8 +368,8 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Right (stepTook (DirectDone "-x --flag added"))
 
         it "records a step's outcome named inside a scope in that scope" $
-            recorded ["security/review.rows"]
-                `shouldBe` Right (tookIn securityScope (ReviewRows sha))
+            recorded ["security/re_review.rows"]
+                `shouldBe` Right (tookIn securityScope (ReReviewRows sha))
 
         it "refuses a run's event named inside a scope" $
             case parseCommand steps ["record", "security/target", "branch", "b"] of
@@ -1134,10 +1138,12 @@ spec = describe "State.Cli.Command" $ do
 
     describe "help" $ do
         it "record's help lists every event the flow's arrows take" $
-            -- An await's edges take no event; a scoped event is recorded by its step's bare name.
+            -- An await's edges take no event, nor a fork of child runs', whose child's
+            -- init records its spawn; a scoped event is recorded by its step's bare name.
             [ event
             | ((from, event), _) <- Map.toList g.edges
             , isNothing (unrecorded g from)
+            , isNothing (childFlowAt g from)
             , not
                 (snd (unqualify (eventText event)) `Text.isInfixOf` helpOf ["record", "--help"])
             ]

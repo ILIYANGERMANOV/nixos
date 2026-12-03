@@ -614,11 +614,11 @@ spec = describe "state over the doubles" $ do
 
                 moved <-
                     succeeded
-                        =<< state world ["override", "review", "resume", "after", "a", "crash"]
+                        =<< state world ["override", "spawn_review", "resume", "after", "a", "crash"]
 
-                moved `shouldBe` ["recorded 2 overridden -> review", "next: state next"]
+                moved `shouldBe` ["recorded 2 overridden -> spawn_review", "next: state next"]
                 shown <- succeeded =<< state world ["show"]
-                shown `shouldContain` ["step: review"]
+                shown `shouldContain` ["step: spawn_review"]
 
             it "refuses an override to an unknown state, listing the states" $ \world -> do
                 _ <- drive world []
@@ -629,7 +629,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                    ]
                                )
 
@@ -845,7 +845,7 @@ spec = describe "state over the doubles" $ do
                     drive
                         world
                         ( atReview
-                            <> reviewRound "R1" []
+                            <> childRound "R1"
                             <> [Handback "fixer" ready]
                             <> reviewRound "R1" []
                         )
@@ -858,8 +858,10 @@ spec = describe "state over the doubles" $ do
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
-                            [ reviewRound label [] <> [Handback "fixer" ready]
-                            | label <- ["R1", "R2", "R3", "R4", "R5", "R6"]
+                            [ pass <> [Handback "fixer" ready]
+                            | pass <-
+                                childRound "R1"
+                                    : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
                             ]
                 _ <- drive world (atReview <> rounds <> [Handback "review-lead" reviewed])
 
@@ -2026,12 +2028,7 @@ spec = describe "state over the doubles" $ do
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
-                    _ <-
-                        drive
-                            world
-                            ( atReview
-                                <> [Commit, Handback "review-lead" reviewed, Record ["pick.loop", "--row", "R1"]]
-                            )
+                    _ <- drive world (atReview <> childRound "R1")
 
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
@@ -2240,7 +2237,7 @@ toSimplifyPr :: [Act]
 toSimplifyPr =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ Handback "review-lead" reviewed
+            <> [ ChildReview [] []
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -2266,8 +2263,7 @@ balancedTranscript =
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
         <> oneSliceTranscript
-        <> [ "skip_refactor.skip -> review"
-           , "review.rows -> pick"
+        <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -2290,7 +2286,7 @@ trivialPath =
                ]
             <> oneSlice
             <> [ Record ["skip_refactor.skip"]
-               , Handback "review-lead" reviewed
+               , ChildReview [] []
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -2311,8 +2307,7 @@ trivialTranscript =
     , "confirm.confirmed -> draft"
     ]
         <> oneSliceTranscript
-        <> [ "skip_refactor.skip -> review"
-           , "review.rows -> pick"
+        <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -2334,7 +2329,13 @@ ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
   where
     (planned, proposed) = splitAt 6 toImplement
 
--- | A review back with its rows, and the lead's picks: a loop on this row.
+{- | The child review run's round: it judges this row, and the lead's
+pick, typing none, takes its judgement: a loop on the row.
+-}
+childRound :: Text -> [Act]
+childRound label = [Commit, ChildReview [] ["--row", label], Record ["pick.loop"]]
+
+-- | A re-review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: Text -> [Text] -> [Act]
 reviewRound label verdicts =
     [ Commit

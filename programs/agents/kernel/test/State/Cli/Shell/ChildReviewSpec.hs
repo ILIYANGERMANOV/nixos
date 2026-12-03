@@ -1,7 +1,8 @@
 {- | A review run started under an engineer run, over the test doubles and
 with no hook: it reviews the parent's requirements, read from the parent's
 log, and keeps none of its own; the parent reads the child's judgement
-from the store.
+from the store. The engineer's review forks one, and its hand-back, by the
+child or by the parent's fallback, settles the await on to pick.
 -}
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
@@ -14,6 +15,8 @@ import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
 import State.Requirement (Version (..))
 import State.Run.Event (
+    Envelope (..),
+    Event,
     Judgement (..),
     Label (..),
     Picks (..),
@@ -21,9 +24,19 @@ import State.Run.Event (
     VerdictKey (Keyed),
     parseRunId,
     runIdText,
+    stepTook,
  )
 import State.Run.EventGen (requirementId)
-import Test.Hspec (Spec, before, describe, it, shouldBe)
+import State.Step.Review (Outcome (PickFinal, PickLoop))
+import Test.Hspec (
+    Spec,
+    before,
+    describe,
+    it,
+    shouldBe,
+    shouldContain,
+    shouldReturn,
+ )
 
 spec :: Spec
 spec = describe "a review run under an engineer run" $ before newWorld $ do
@@ -95,11 +108,114 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             judged <- inWorld world (Shell.childJudgement engineer)
             judged `shouldBe` Right Nothing
 
+    describe "the engineer's review, with no hook" $ do
+        it
+            "spawns a child review whose hand-back moves the engineer to pick, and on to describe"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                advised <- succeeded =<< state world ["next"]
+                _ <-
+                    childReview
+                        world
+                        engineer
+                        ["R1,R2"]
+                        ["--verdict", "R1=met", "--verdict", "R2=met"]
+                events <- loggedEvents world
+                shown <- succeeded =<< state world ["show"]
+                picked <- succeeded =<< state world ["record", "pick.final"]
+                described <- succeeded =<< state world ["next"]
+
+                take 1 advised `shouldBe` ["RUN state brief review-lead"]
+                drop (length events - 2) events `shouldBe` ["spawned", "handed_back"]
+                shown `shouldContain` ["step: pick"]
+                recorded picked `shouldBe` ["pick.final -> describe"]
+                lastEvent world
+                    `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
+                take 1 described `shouldBe` ["SPAWN fixer background: yes"]
+
+        it "takes the child's rows and verdicts into a pick that types none" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <-
+                childReview
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--row", "B1", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+            picked <- succeeded =<< state world ["record", "pick.loop"]
+
+            recorded picked `shouldBe` ["pick.loop -> fix"]
+            lastEvent world
+                `shouldReturn` stepTook
+                    (PickLoop (Picks (Set.singleton (Label "B1")) (verdicts Met NotMet)))
+
+        it "refuses a pick from a child's judgement lacking a requirement's verdict" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <-
+                childReview
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--verdict", "R1=met", "--verdict", "R2=met"]
+            _ <-
+                succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
+            refused <- state world ["record", "pick.final"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           , ["state record: the child review's judgement - it has no verdict on R3"]
+                           )
+
+        it "settles the await by the parent's hand-back of a child whose own never came" $ \world -> do
+            engineer <- engineerAtReview world
+            child <-
+                childJudged
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--verdict", "R1=met", "--verdict", "R2=met"]
+            atWorktree world "/work"
+            settled <-
+                succeeded
+                    =<< stateIn world "READY\nReviewed.\n" ["handback", "review-lead", "--child", child]
+            shown <- succeeded =<< state world ["show"]
+            picked <- succeeded =<< state world ["record", "pick.final"]
+
+            recorded settled `shouldBe` ["handed_back -> pick"]
+            shown `shouldContain` ["step: pick"]
+            recorded picked `shouldBe` ["pick.final -> describe"]
+            lastEvent world
+                `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
+
     it "a standalone review run still lists its own requirements" $ \world -> do
         _ <- startedIn world ["--flow", "review", "--pr", prUrl]
         _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Own"]
         listed <- succeeded =<< state world ["requirements"]
         listed `shouldBe` ["- R1 (v1): Own"]
+
+-- | The event the run here logged last.
+lastEvent :: IORef World -> IO Event
+lastEvent world =
+    map (.event) <$> logged world >>= \case
+        [] -> fail "no event logged"
+        events -> pure (last events)
+
+-- | Verdicts on R1 and R2, each at version 1.
+verdicts :: Judgement -> Judgement -> Map.Map VerdictKey Judgement
+verdicts r1 r2 =
+    Map.fromList
+        [ (Keyed (requirementId 1) (Version 1), r1)
+        , (Keyed (requirementId 2) (Version 1), r2)
+        ]
+
+-- | A Balanced engineer run at its review's fork, holding requirements R1 and R2; its id.
+engineerAtReview :: IORef World -> IO Text
+engineerAtReview world = do
+    _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
+    mapM_
+        ( \text -> succeeded =<< state world ["requirement", "add", "--source", "plan", text]
+        )
+        ["One", "Two"]
+    runOf world
 
 -- | An engineer run at @/work@ holding requirements R1 and R2; its id.
 engineerWithRequirements :: IORef World -> IO RunId

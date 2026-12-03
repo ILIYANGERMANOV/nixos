@@ -23,6 +23,8 @@ module State.Cli.Shell.World (
     tenXAtFanOutOf,
     tenXAtFanOutBy,
     childRun,
+    childReview,
+    childJudged,
     delegating,
     untaskedChild,
     atWorktree,
@@ -365,6 +367,59 @@ childRun :: IORef World -> Text -> FilePath -> Text -> IO Text
 childRun world parent dir task = do
     atWorktree world childWorktree
     startedIn world ["--notes", Text.pack dir, "--parent", parent, "--task", task]
+
+{- | A child review run of this run, at its review fork, of the PR, with
+no hook, judged with these @judge.done@ arguments ('childJudged'), then
+handed back by the child's lead, which settles the parent's await. Later calls run in the
+parent's worktree again. The child's id.
+-}
+childReview :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childReview world parent groups judgement = do
+    child <- childJudged world parent groups judgement
+    -- The child's @state next@ past its hand_back is what hands it back.
+    mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
+    atWorktree world "/work"
+    pure child
+
+{- | A child review run of this run, of the PR, with no hook: started in
+'childWorktree', where later calls run, at Low on a code tier, these
+requirement groups recorded, each reviewer it plants sent and handed back
+by the lead's records, then judged with these @judge.done@ arguments. The
+child's id.
+-}
+childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childJudged world parent groups judgement = do
+    atWorktree world childWorktree
+    child <-
+        startedIn
+            world
+            ["--notes", "/review", "--parent", parent, "--flow", "review", "--pr", prUrl]
+    mapM_
+        (succeeded <=< state world)
+        [ ["record", "fuel.set", "low"]
+        , ["record", "tier.done", "code"]
+        , ["record", "group.done"] <> groups
+        ]
+    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
+    mapM_
+        (\reviewer -> succeeded =<< state world ["reviewer", "spawned", reviewer])
+        reviewers
+    mapM_
+        ( \reviewer ->
+            succeeded
+                =<< stateIn
+                    world
+                    "READY\nReviewed.\n"
+                    ["handback", "reviewer", "--reviewer", reviewer]
+        )
+        reviewers
+    _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
+    pure child
+  where
+    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+    plantedReviewers = concatMap $ \line -> case Text.words line of
+        "reviewer" : reviewer : _ -> [reviewer]
+        _ -> []
 
 -- | A chief run whose first request is routed to a child run: at the fork that hands it on.
 delegating :: IORef World -> IO Text
@@ -785,6 +840,10 @@ data Act
       SliceHandback Text (Text -> Text)
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
+    | {- | A child review run of the run, with no hook: its requirement
+      groups, then its judge's rows and verdicts ('childReview').
+      -}
+      ChildReview [Text] [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -823,6 +882,9 @@ driveOut world acts = do
         Merged slice -> do
             Sha sha <- headOf . (.commits) <$> readIORef world
             succeeded =<< state world ["slice", "merged", slice, sha]
+        ChildReview groups judgement -> do
+            parent <- runOf world
+            [] <$ childReview world parent groups judgement
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -836,9 +898,9 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | Balanced, moved to the review by override.
+-- | Balanced, moved to the review's fork by override.
 atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
+atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
 -- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
