@@ -110,9 +110,9 @@ program needs a flake input.
 7. `nix develop -c just quick-check` before handing back mid-work: lint,
    architecture, format and every `checks` derivation for this system. On
    Linux that evaluates each factory (`<factory>-activation`).
-8. `nix develop -c just check` once on the final state, run as the Checks rules in
-   `programs/agents/instructions/lead.md` say. Never after a docs-only edit or
-   behind a chained build, lint or test.
+8. `nix develop -c just check` once on the final state, run as the Checks
+   rules in `programs/agents/instructions/lead.md` say. Never after a
+   docs-only edit or behind a chained build, lint or test.
 
 ## Dependency Updates
 

@@ -27,10 +27,10 @@ Caveats:
   `nix run .#kernel-test -- State.Run.Event`. All words join into one hspec
   pattern, a substring of the spec path. `kernel-test` reads `--match X` as
   the text "--match X".
-- For a shell with ghc, cabal and ghcid, run `nix develop .#kernel`. The default
-  shell has none, and `nix develop` in the kernel dir opens the default
-  shell, since the kernel has no flake of its own. The `nix run .#kernel-*` runners
-  carry their own toolchain.
+- For a shell with ghc, cabal and ghcid, run `nix develop .#kernel`. The
+  default shell has none, and `nix develop` in the kernel dir opens the
+  default shell, since the kernel has no flake of its own. The
+  `nix run .#kernel-*` runners carry their own toolchain.
 - An E2E spec in `quick-test` runs the executable from the last cabal build.
   After an `app/` edit, run `kernel-build` (or `kernel-test`) first.
 - fourmolu formats at 80 columns, and a multi-line operand before
