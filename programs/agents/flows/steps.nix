@@ -166,6 +166,8 @@ let
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
         runner = "reviewer";
+        # The lead's prompt carries the brief: a reviewer loads no skill.
+        skills = [ ];
         lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
       };

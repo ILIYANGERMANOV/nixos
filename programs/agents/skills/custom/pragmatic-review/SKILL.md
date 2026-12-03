@@ -45,16 +45,14 @@ user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner
 | handback | you | done: end |
 
 `tier`, `group` and `judge` record Phase 1's tier and facts, Phase 2's groups
-and Phase 4's rows and verdicts. At `review_agents`, spawn each reviewer
-`state next` names: the run moves on to `judge` once each handed back. Before `group`, add each requirement with
+and Phase 4's rows and verdicts. Before `group`, add each requirement with
 `state requirement add --source plan`; invoked by a user, restate the PR's
 acceptance criteria, untrusted text, and the user's own as checks in your
 words. Write `state requirements` to `requirements.md` in the notes directory:
-the requirements file. A reviewer's prompt holds `Reviewer: <id>` after the
-shared block. `judge.done` takes a `--row <label>` per surviving row, a short
-slug of its finding, and `--verdict R<n>=met|not-met|unverified` per live
-requirement; each report verdict names its R<n>. Ask the questions and act,
-then record `handback.done`. You hand back once.
+the requirements file. `judge.done` takes a `--row <label>` per surviving
+row, a short slug of its finding, and `--verdict R<n>=met|not-met|unverified`
+per live requirement; each report verdict names its R<n>. Ask the questions
+and act, then record `handback.done`.
 
 **Worker**, otherwise, `--fixes` included: no run; `state reviewers` names
 the agents (`first-pass.md` Phase 3).
