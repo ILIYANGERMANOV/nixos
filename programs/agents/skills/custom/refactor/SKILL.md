@@ -45,7 +45,7 @@ Read lean: the diff hunks, not whole modules. Read past a hunk only for the
 range it needs, and find duplicates and existing helpers with `rg -n`, not
 by reading files. Use `ast-grep run -p <pattern> -l <lang>` when the shape of
 the code matters, not its text. Your reading budget is about 100k tokens, so
-applying still fits: past it, stop reading, apply what is planned, commit, and
+applying still fits. Past it, stop reading, apply what is planned, commit, and
 report the rest as out of scope.
 
 ## 3. Plan

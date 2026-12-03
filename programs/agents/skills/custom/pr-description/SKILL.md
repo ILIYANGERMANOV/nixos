@@ -183,11 +183,14 @@ section 4.6).
 Pass the body through a file so the shell does not mangle it. Row R0 writes
 it with `gh pr create --body-file <file>` for a new PR, or `gh pr edit <n>
 --body-file <file>` for an existing one, so rows V0 and S0 always edit. Write
-the file outside the repository, so it is never committed. Before posting, run
-`vale-house <file>` to lint it against the house style. Fix each error. Judge
-each warning: fix it, or keep the line for a reason. Pass the real file: vale
-lints a missing path as text, so a typo passes silently. A rewrite keeps
-the shape, the budget and the bottom line. It keeps each visual, except one
+the file outside the repository, so it is never committed.
+
+Before posting, run `vale-house <file>` to lint it against the house style.
+Fix each error. Judge each warning: fix it, or keep the line for a reason.
+Pass the real file: vale lints a missing path as text, so a typo passes
+silently.
+
+A rewrite keeps the shape, the budget and the bottom line. It keeps each visual, except one
 that repeats another or shows nothing new. The focus visual stays visible.
 The Feedback log stays verbatim. Every open Follow-up, the Known gaps and the
 QA block stay collapsed, never dropped. An old body's visible
