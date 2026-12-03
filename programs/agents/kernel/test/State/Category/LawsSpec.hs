@@ -76,6 +76,7 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Category.Ty (NotSum, TyOf (..))
+import State.Cli.Render (workCaps)
 import State.Flow.Combinator (choice, choiceLoop, nameOf, parallel, upTo)
 import State.Flow.Triage (Sing (..), TriageStep (..))
 import State.Role (RoleDef (..), SomeFlow (..), roles)
@@ -332,6 +333,10 @@ spec = describe "laws" $ do
               , (name, False) <- budgetsOf f
               ]
                 `shouldBe` []
+
+        it
+            "allows each level at least the work graph's caps of the level below, in every kind"
+            $ [name | (name, limit) <- workCaps, not (monotone (<=) limit)] `shouldBe` []
 
         -- Keep: Fuel skips only what may go; the kept steps run at every level.
         it "never lets a Fuel level skip a kept step, in every role's flow" $

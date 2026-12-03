@@ -36,7 +36,7 @@ spec = describe "State.Cli.Render" $ do
                 `shouldBe` ["| route | you | big: big/refactor; other: other/describe; small: describe |"]
 
     it
-        "renders the Fuel rows from the Fuel table: the meters by state, a choice's in the order it declares them, then Low's skips in the flow's order"
+        "renders the Fuel rows from the Fuel table: the meters by state, a choice's in the order it declares them, the work graph's caps that vary, then Low's skips in the flow's order"
         $ fuel (termSkips engineer) g
             `shouldBe` Text.unlines
                 [ "| Researchers | 1 for all, 8 calls, notes past the hand-back limit | up to 10, 15 calls, notes | one per group, 30 calls, notes, top 5 facts re-checked |"
@@ -44,6 +44,9 @@ spec = describe "State.Cli.Render" $ do
                 , "| Questions | up to 10 | up to 20 | up to 50 |"
                 , "| Plan rounds | up to 5 | up to 10 | up to 30 |"
                 , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 20 |"
+                , "| Slices per plan | up to 8 | up to 20 | up to 100 |"
+                , "| Retries per slice | up to 1 | up to 2 | up to 5 |"
+                , "| Successors per slice | up to 3 | up to 6 | up to 20 |"
                 , "| Skippable when trivial | `refine`, `refactor` | none | none |"
                 , "| Refactor | unless trivial, quick: items 1-3, no `tests.md` | above about 100 changed lines | always |"
                 , "| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |"

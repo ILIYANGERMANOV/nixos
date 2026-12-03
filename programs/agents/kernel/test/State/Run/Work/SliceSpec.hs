@@ -5,12 +5,14 @@ import Data.Either (fromRight)
 import Data.Function ((&))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import State.Category.Fuel (Fuel (..))
+import Numeric.Natural (Natural)
+import State.Category.Fuel (Fuel (..), atFuel)
 import State.Run.Event (
     AgentRole (..),
     Envelope (..),
@@ -37,8 +39,10 @@ import State.Run.Fold (RunState (..), replay)
 import State.Run.Id (Digest (..))
 import State.Run.RunGen (g)
 import State.Run.Work (
+    AsSpan (..),
     Attempt (..),
     Ending (..),
+    Kind (..),
     Life (..),
     Refusal (..),
     Revision (..),
@@ -205,6 +209,42 @@ spec = describe "State.Run.Work.Slice" $ do
                       )
                     | (slice, _) <- standings
                     ]
+
+    it
+        "bounded: a slice version's workers never pass 1 + its retries + its successors"
+        . hedgehog
+        $ do
+            fuel <- forAll (Gen.frequency [(3, pure Low), (1, pure Balanced)])
+            plan <- forAll genPlan
+            -- Mostly unfinished endings, so a version's caps come into reach.
+            moves <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 10 80)
+                        ( Gen.frequency
+                            [ (6, pure (Send "s1"))
+                            , (4, pure (HandBack "s1" BriefHandedOver))
+                            , (1, pure (HandBack "s1" BriefFailed))
+                            , (1, pure (Stop "s1"))
+                            , (1, genMove)
+                            ]
+                        )
+                    )
+            let base = foldl (\now step -> fromRight now (edited step now)) Work.empty plan
+                work = foldl (\now move -> fromRight now (movedBy fuel move now)) base moves
+                perVersion =
+                    Map.fromListWith
+                        (+)
+                        [ ((slice, attempt.briefed), 1 :: Natural)
+                        | slice <- map sliceId ids
+                        , attempt <- Work.attemptsOf work slice
+                        ]
+                workers =
+                    1
+                        + atFuel fuel Slice.kind.retries
+                        + atFuel fuel Slice.kind.runsAs.successors
+            cover 5 "a version sent its cap of workers" (workers `elem` perVersion)
+            filter (> workers) (Map.elems perVersion) === []
 
     it "replay: merges joined in any order, or one again, give one status"
         . hedgehog

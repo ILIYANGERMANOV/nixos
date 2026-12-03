@@ -195,14 +195,11 @@ Fuel row's Researchers, each prompt `state brief
 researcher` filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md`
 says. An answer that opens a new fact gap gets research too.
 
-Gather is a choice, one pick at a time, in any order: `gather.research`, then
-spawn a researcher in the background as its option says; `gather.interview`,
-then ask and record `interview.asked`; or `gather.enough`. `gather.enough` waits at `gather/researchers` until
-every open researcher handed back, then `gather/notes` merges their hand-backs
-into your notes (`notes.done`).
-Your Fuel row caps researchers and interview questions apart; at either cap
-`state next` asks the user whether to go on: yes is `state record extend
-<why>`, no is `gather.enough`.
+Gather is a choice, one pick at a time, in any order, as `state next` lists
+it. `gather.enough` waits until every open researcher handed back, then
+`gather/notes` merges their hand-backs into your notes.
+At either Fuel cap the user's yes is `state record extend <why>`, no is
+`gather.enough`.
 
 Interview with the `grilling` skill, and `domain-modeling` too when the task
 changes the domain language or the architecture - your call. It covers the
@@ -234,30 +231,32 @@ question as its final text: "Yes, build it (Recommended)" / "No, adjust" /
 what changed, then confirm asks again. On adjust, `adjust` records the
 correction; gather again for it only, keeping all you learned and the Fuel.
 
-### Build: draft, implement, refactor
+### Build: draft, slice, implement, refactor
 
-**Draft.** Branch from `origin/<base>` (`main` unless your brief names one),
-or keep the current branch when the worktree already holds the task branch.
-Commit the first change or an empty commit `Draft: <task> (plan only)`, push,
-and open a **draft** PR against `<base>` (`gh pr create --draft --base <base>`)
-whose body is the agreed plan: goals, decisions, trade-offs & gaps, the `Fuel:` line and
-the **acceptance criteria** - each goal as a checkable
-statement, input to observable outcome. A plan touching auth, sessions,
+**Draft.** As `state next` says, `<base>` being `main` unless your brief
+names one. The draft PR's body is the agreed plan: goals, decisions,
+trade-offs & gaps, the `Fuel:` line and the **acceptance criteria** - each
+goal as a checkable statement, input to observable outcome. A plan touching auth, sessions,
 authorization, databases, secrets or CI states `Security-sensitive: <topics>`
 from `ci`, `auth`, `database`, `secrets`. Attach the PR to the session when
 your instructions say how (`add_repo`, `subscribe_pr_activity`). A round (`--pr`,
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
 
-**Implement.** One implementer explores
-and implements a self-contained slice: splitting exploring from implementing
-makes it re-read everything. An implementer spawns no agent, so split a large
-task into slices up front, one implementer after another, in parallel only
-when independent - no shared files, no ordering. Its brief adds the slice, the
-targeted checks (never the full check), the research notes and the sections it
-needs, and the sha the previous slice started from. One that hands back at the
-context warning gets a successor as `blockers.md`'s Resume says. Add any
-security-sensitive topic an implementer reports to the plan's line.
+**Slice.** A slice is what one implementer explores and builds, as it
+spawns no agent. Its one-line brief names the targeted checks (never the
+full check) and the notes sections it needs. Draw an `--after` edge only for
+merged work the slice needs, and say why in its brief.
+
+**Implement.** Give each slice its own branch and worktree off the PR branch.
+Its prompt is `state brief implementer --slice <id>`, plus those and the sha
+the slice it builds on started from. On `READY`, merge its branch into the PR
+branch (a fast-forward in a chain), then `state slice merged <id> <sha>`.
+Resolve a conflict there, or add a slice for it. Changing a running slice
+makes a new brief version: steer its worker by message, or stop and respawn
+it. A missed hook: `state slice spawned|stopped <id>`, or `state handback
+implementer --slice <id>`. Add any security-sensitive topic a worker reports
+to the plan's line.
 
 **Refactor.** One fresh refactorer; keep only its hand-back. Its proposals,
 the bigger refactors past the diff, are one `Scope` question with their scope

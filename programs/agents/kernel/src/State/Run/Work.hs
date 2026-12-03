@@ -34,6 +34,8 @@ module State.Run.Work (
     AsSpan (..),
     AsChildRun (..),
     Settling (..),
+    caps,
+    spanCaps,
 
     -- * The graph
     Work (breakdown, dropped, children, atWork, notes, replaced),
@@ -123,6 +125,7 @@ import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel, atFuel)
@@ -180,6 +183,19 @@ data AsSpan = AsSpan
     , perPlan :: PerFuel Natural
     -- ^ The live nodes a plan holds at most.
     }
+
+{- | A kind's caps per Fuel, each named as the Fuel table's row: its
+retries. A span kind has more ('spanCaps').
+-}
+caps :: Kind w i a s -> [(Text, PerFuel Natural)]
+caps k = [("Retries per " <> k.noun, k.retries)]
+
+-- | A span kind's caps per Fuel, named as 'caps' names them: its live nodes per plan, retries and successors.
+spanCaps :: Kind AsSpan i a s -> [(Text, PerFuel Natural)]
+spanCaps k =
+    [(Text.toTitle k.noun <> "s per plan", k.runsAs.perPlan)]
+        <> caps k
+        <> [("Successors per " <> k.noun, k.runsAs.successors)]
 
 -- | A kind whose worker is a child run.
 data AsChildRun = AsChildRun
