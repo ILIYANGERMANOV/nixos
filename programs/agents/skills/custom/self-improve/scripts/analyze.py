@@ -2092,15 +2092,6 @@ def research_overlaps(session: Session) -> Iterator[set[str]]:
 # and limit, so an agent reads only what it needs with the Read tool.
 # Tables are `|`-separated rows under one header row; no markdown padding.
 
-
-def legend(head_limit: int) -> str:
-    return (
-        f"Read this head with limit {head_limit}, a section with its index row's"
-        " offset and limit. Tokens: input/cache read/cache write/output."
-        f" Effective weighs {WEIGHTS}."
-    )
-
-
 INDEX_HEADER = ["section", "offset", "limit", "headline"]
 NONE = "none"
 
@@ -2166,6 +2157,14 @@ def indexed(sections: list[Section], above: int) -> tuple[list[str], list[str]]:
         blocks += [*block, ""]
         start += len(block) + 1
     return ["## index", *table(INDEX_HEADER, rows), ""], blocks
+
+
+def legend(head_limit: int) -> str:
+    return (
+        f"Read this head with limit {head_limit}, a section with its index row's"
+        " offset and limit. Tokens: input/cache read/cache write/output."
+        f" Effective weighs {WEIGHTS}."
+    )
 
 
 def summary(sessions: list[Session]) -> list[str]:

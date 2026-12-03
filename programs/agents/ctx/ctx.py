@@ -35,6 +35,8 @@ MEANINGS = {
     "ancestor": "yes|no: prev is an ancestor of head",
     "diff": "unified diff",
 }
+# How to read one file's range in diff, from its index row.
+READ_RANGE = "Read offset <first>, limit <last>-<first>+1"
 
 HELP = (
     """\
@@ -58,8 +60,8 @@ Folder files (ancestor: delta only)
         f"  {name:<9}{text.format(range='from..head')}\n"
         for name, text in MEANINGS.items()
     )
+    + f'Read     index first, then "$d/diff" with {READ_RANGE}\n'
     + """\
-Read     index first, then "$d/diff" with Read offset <first>, limit <last>-<first>+1
 Exit     0 ok (cached reruns too)  2 bad usage or ref  1 git or disk failure
 Errors go to stderr with a fix: line. Same inputs give the same folder.
 """
@@ -409,7 +411,7 @@ def manifest(folder: Path, target: Range, *, cached: bool) -> str:
             describe(target),
             f"{count} files, +{added} -{deleted}, cached: {'yes' if cached else 'no'}",
             *rows,
-            "read: index, then diff per file with Read offset <first>, limit <last>-<first>+1",
+            f"read: index, then diff per file with {READ_RANGE}",
             "",
         ]
     )
