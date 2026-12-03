@@ -70,6 +70,7 @@ import State.Category.Step (
     EventName (..),
     OutcomeName (..),
     StepSet (stepName),
+    spawnedOutcome,
     stateNameText,
  )
 import State.Flow.Block qualified as Block
@@ -704,21 +705,27 @@ spec = describe "State.Run.Fold" $ do
 
     describe "a flow with a scoped copy" $ do
         let securityRun events = replay securityGraph (logOf (started :| events))
-            toSecurity = [stepTook (ReviewRows sha), stepTook (PickFinal (Picks Set.empty Map.empty))]
+            picked = Picks Set.empty Map.empty
+            -- An old log's own reviews: each lands at its block's pick.
+            toSecurity =
+                [ stepTook (ReviewRows sha)
+                , stepTook (PickFinal picked)
+                , tookIn securityScope (ReviewRows sha)
+                ]
         it "takes the copy's outcome in its scope, to the copy's next state" $
-            atName <$> securityRun (toSecurity <> [tookIn securityScope (ReviewRows sha)])
+            atName <$> securityRun toSecurity
                 `shouldBe` Right (Just (StateName "security/pick"))
         it
             "records the copy's outcome named bare in the copy's scope, where only the copy takes it"
-            $ (\state -> inScope securityGraph state (stepTook (ReviewRows sha)))
+            $ (\state -> inScope securityGraph state (stepTook (PickFinal picked)))
                 <$> securityRun toSecurity
-                `shouldBe` Right (tookIn securityScope (ReviewRows sha))
+                `shouldBe` Right (tookIn securityScope (PickFinal picked))
         it "records an outcome named bare as named where an edge takes it so" $
-            (\state -> inScope securityGraph state (stepTook (ReviewRows sha)))
-                <$> securityRun []
-                `shouldBe` Right (stepTook (ReviewRows sha))
+            (\state -> inScope securityGraph state (stepTook (PickFinal picked)))
+                <$> securityRun [stepTook (ReviewRows sha)]
+                `shouldBe` Right (stepTook (PickFinal picked))
         it "refuses the copy's outcome named bare: it is the other review's" $
-            securityRun (toSecurity <> [stepTook (ReviewRows sha)]) `shouldSatisfy` \case
+            securityRun (toSecurity <> [stepTook (PickFinal picked)]) `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
 
@@ -785,9 +792,7 @@ spec = describe "State.Run.Fold" $ do
             Right state -> do
                 cover 20 "accepted" True
                 cover 5 "reached the end" (state.at == Out)
-                path <-
-                    evalMaybe
-                        (ty g [tookEvent scope took | Took scope took <- events, not (handsBack took)])
+                path <- evalMaybe (ty g (concatMap pathOf events))
                 assert (composes path)
 
     it "records_every_event_as_named_outside_any_scope" . hedgehog $ do
@@ -1351,8 +1356,8 @@ spec = describe "State.Run.Fold" $ do
         atName
             <$> replay
                 g
-                (logOf (started :| fuelSet Balanced : [Overridden (StateName "review") "why"]))
-            `shouldBe` Right (Just (StateName "review"))
+                (logOf (started :| fuelSet Balanced : [Overridden (StateName "fix") "why"]))
+            `shouldBe` Right (Just (StateName "fix"))
 
     it "refuses an override to a state the flow does not have" $
         replay
@@ -1435,14 +1440,22 @@ genCandidate = do
     noise <- Gen.element (Set.toList outcomeNames)
     at <- Gen.int (Range.linear 0 (length walk))
     names <- Gen.element [walk, take at walk <> [noise] <> drop at walk]
-    events <- traverse took names
+    events <- concat <$> traverse took names
     pure (fuelSet fuel : concatMap handedBackAtOnce events)
   where
     -- Every level's Fuel step takes one edge name: the level is the outcome's data.
     unwalked = Set.insert (outcomeEvent (outcome (LevelSet Balanced))) awaitNames
-    took name =
-        let (scope, bare) = unqualify (stateNameText name.step)
-         in Took scope <$> outcomeOf (EventName (StateName bare) name.outcome)
+    -- A child review run's spawn is its init, which hands back at once.
+    took name
+        | Set.member name childSpawns =
+            pure
+                [ Spawned reviewChild
+                , HandedBack reviewChild.run Nothing (Finished (oneLine "READY"))
+                ]
+        | otherwise =
+            let (scope, bare) = unqualify (stateNameText name.step)
+             in pure . Took scope <$> outcomeOf (EventName (StateName bare) name.outcome)
+    reviewChild = Child (runId "c1") Untasked "c1"
     awaitNames =
         Set.fromList
             [name | ((from, name), _) <- Map.toList g.edges, isJust (unrecorded g from)]
@@ -1451,6 +1464,25 @@ genCandidate = do
             | outcomeEvent spawned == outcomeEvent (outcome ResearchSpawned) ->
                 [event, stepTook ResearchHandedBack]
         _ -> [event]
+
+{- | The events a path walks: each outcome but a researcher's hand-back,
+and a child run's init as its fork's spawn.
+-}
+pathOf :: Event -> [EventName]
+pathOf = \case
+    Took scope took | not (handsBack took) -> [tookEvent scope took]
+    Spawned _ -> Set.toList childSpawns
+    _ -> []
+
+-- | The engineer's forks of child runs, by their spawn: its review's.
+childSpawns :: Set EventName
+childSpawns =
+    Set.fromList
+        [ name
+        | ((from, name), _) <- Map.toList g.edges
+        , isJust (childFork g from)
+        , name.outcome == spawnedOutcome
+        ]
 
 -- | A researcher's hand-back: it closes its fork wherever the run is, by no edge, so a path leaves it out.
 handsBack :: AnyOutcome -> Bool

@@ -190,10 +190,10 @@ SPAWN refactorer background: no
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
-RUN state brief engineer
+RUN state brief review-lead
   at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
+    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: low
 
 == review
@@ -474,10 +474,10 @@ SPAWN refactorer background: no
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
-RUN state brief engineer
+RUN state brief review-lead
   at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
+    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: balanced
 
 == review
@@ -756,10 +756,10 @@ SPAWN refactorer background: no
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
-RUN state brief engineer
+RUN state brief review-lead
   at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
+    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: max
 
 == review

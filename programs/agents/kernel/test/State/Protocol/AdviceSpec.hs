@@ -424,12 +424,26 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` choosing
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
-        explainedAt (runAt (knobs Balanced <> take 20 happyPath))
-            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
-                       , "outcomes:"
-                       , "  review.clean - on to describe"
-                       , "  review.rows - on to pick"
+        explainedAt
+            ( runAt
+                ( knobs Balanced
+                    <> take 20 happyPath
+                    <> [ stepTook (ReviewRows sha)
+                       , stepTook (PickLoop (Picks Set.empty Map.empty))
+                       , stepTook (FixDone commit)
                        ]
+                )
+            )
+            `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
+                       , "outcomes:"
+                       , "  re_review.clean - on to describe"
+                       , "  re_review.rows - back to pick, the fix loop's next round"
+                       ]
+
+    it
+        "advises spawning the child review run at the review fork, its init moving the run on"
+        $ next noFacts (runAt (knobs Balanced <> take 20 happyPath))
+            `shouldSatisfy` offers (== ["state brief review-lead"])
 
     describe "pick" $ do
         it "offers pick.loop while a re-review is left" $

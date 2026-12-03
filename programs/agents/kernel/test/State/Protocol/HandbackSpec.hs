@@ -262,12 +262,15 @@ typing = describe "typeHandback" $ do
     it "refuses a READY from a role that does not run the step" $
         typed atImplement "fixer" "READY fixed" `shouldSatisfy` isLeft
 
-    it "types a review-lead's report as review.rows at its reviewed head" $
-        typed atReview "review-lead" "| # | Severity | What |\n\nReviewed head: 9f8e7d6"
-            `shouldBe` Right (Typed [stepTook (ReviewRows (Sha "9f8e7d6"))] Nothing)
+    it "types a review-lead's report as re_review.rows at its reviewed head" $
+        typed
+            atReReview
+            "review-lead"
+            "| # | Severity | What |\n\nReviewed head: 9f8e7d6"
+            `shouldBe` Right (Typed [stepTook (ReReviewRows (Sha "9f8e7d6"))] Nothing)
 
     it "refuses a review-lead's report with no reviewed head" $
-        typed atReview "review-lead" "| # | Severity | What |" `shouldSatisfy` isLeft
+        typed atReReview "review-lead" "| # | Severity | What |" `shouldSatisfy` isLeft
 
     it "refuses a line 1 with no token from any other role" $
         typed atImplement "implementer" "built it" `shouldBe` Left NoToken
@@ -303,7 +306,7 @@ typing = describe "typeHandback" $ do
                 )
 
     it "leaves a review-lead's NEEDS_DECISION with no reviewed head to triage alone" $
-        typed atReview "review-lead" "NEEDS_DECISION which rows?"
+        typed atReReview "review-lead" "NEEDS_DECISION which rows?"
             `shouldBe` Right
                 ( Typed
                     [ Event.WorkerHandedBack
@@ -526,7 +529,7 @@ typing = describe "typeHandback" $ do
     slicesEnd version ending = SliceMoved s1 (WorkerEnded version ending)
     implementDone =
         stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))
-    atReview = runAt (fuelSet Balanced : take 20 happyPath)
+    atReReview = runAt (fixEvents <> [stepTook (FixDone (Commit sha Set.empty))])
     atFix = runAt fixEvents
     -- At the fix, a fixer at work: its span open.
     fixing =
