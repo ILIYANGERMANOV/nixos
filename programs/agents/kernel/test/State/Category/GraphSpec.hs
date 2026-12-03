@@ -160,7 +160,7 @@ spec = describe "State.Category.Graph" $ do
                             :-> Do Describe
                             :> Flow.Exit
                             :& #big
-                            :-> Do Implement
+                            :-> Do ImplementSlice
                             :> Await engineerGroup
                             :> upTo 9 Stop (Step (Merge "engineers"))
                             :& End
@@ -300,8 +300,8 @@ researcherGroup :: Group 'Ctx
 researcherGroup = Group "researchers" (AgentRole "researcher")
 
 engineerChild ::
-    Flow (DoS PlanS :>> DoS Implement :>> DoS Describe) 'Ctx 'Nothing 'PR
-engineerChild = Do PlanS :> Do Implement :> Do Describe
+    Flow (DoS PlanS :>> DoS ImplementSlice :>> DoS Describe) 'Ctx 'Nothing 'PR
+engineerChild = Do PlanS :> Do ImplementSlice :> Do Describe
 
 -- | A fix of a red CI, capped as the ship flow caps it.
 fixCapped :: Flow (CappedS (DoS FixPR)) 'PR 'Nothing 'PR

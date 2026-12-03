@@ -1,6 +1,6 @@
 {- | The engineer's slices end to end over the test doubles: the lead draws
-them, @state next@ sends their implementers, and @implement@ ends only once
-every slice is merged.
+them, @state next@ sends their implementers, and the slices' await ends by
+itself only once every slice is merged.
 -}
 module State.Cli.Shell.SliceSpec (spec) where
 
@@ -21,7 +21,7 @@ import Test.Hspec (
 spec :: Spec
 spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
     it
-        "ends implement only once all three are merged, S3 sent only after S1 and S2 merged"
+        "leaves the slices' await and joins only once all three are merged, S3 sent only after S1 and S2 merged, with no record by the lead"
         $ \world -> do
             outs <-
                 driveOut
@@ -50,17 +50,16 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                 `shouldBe` [ "slice_added -> slice"
                            , "slice_added -> slice"
                            , "slice_added -> slice"
-                           , "slice.done -> implement"
-                           , "slice_spawned -> implement"
-                           , "slice_spawned -> implement"
-                           , "slice_handed_back -> implement"
-                           , "slice_merged -> implement"
-                           , "slice_handed_back -> implement"
-                           , "slice_merged -> implement"
-                           , "slice_spawned -> implement"
-                           , "slice_handed_back -> implement"
-                           , "slice_merged -> implement"
-                           , "implement.done -> skip_refactor"
+                           , "slice.done -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> skip_refactor"
                            , "skip_refactor.skip -> review"
                            ]
 
@@ -246,7 +245,7 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
 
             filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
   where
-    -- Slice s1 drawn and the run at implement, no worker sent.
+    -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]
     -- The spawn hook sends s1's implementer a1, its spawner's hook binding it.
     sentByHook world = do

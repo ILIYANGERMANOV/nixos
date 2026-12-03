@@ -2,8 +2,8 @@ module State.Run.FoldSpec (spec) where
 
 import Control.Monad (void)
 import Data.Either (isRight)
-import Data.Foldable (for_, toList)
-import Data.List (genericLength, inits, intercalate)
+import Data.Foldable (for_)
+import Data.List (inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -143,7 +143,6 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
-    runAt,
     scopedIn,
     securityGraph,
     securityScope,
@@ -159,7 +158,10 @@ import State.Run.RunGen (
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Step.Build (Outcome (ImplementDone, SliceDone), Sing (Refactor))
+import State.Step.Build (
+    Outcome (ImplementDone, ImplementSliceDone, SliceDone),
+    Sing (Refactor),
+ )
 import State.Step.Catalog (
     AnyOutcome (..),
     Layer (PickLayer),
@@ -191,12 +193,17 @@ spec = describe "State.Run.Fold" $ do
         "names every edge of the engineer, 10x, architect, chief and review flows by exactly one kind of outcome"
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
-        -- child's init. A scope's are named bare. An await goes on by no event, and a researcher
-        -- or review-lead hands back by no edge: wherever the run is.
+        -- child's init. A scope's are named bare. An await and a pure join go on by no event, a
+        -- researcher or review-lead hands back by no edge, wherever the run is, and an
+        -- implementer's done is its slice's.
         foldr
             (Set.delete . outcomeEvent)
             outcomeNames
-            [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
+            [ outcome ResearchHandedBack
+            , outcome ReviewCodeHandedBack
+            , outcome (ImplementSliceDone (Commit sha everyArea))
+            , outcome (ImplementDone (Commit sha everyArea))
+            ]
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
                 | flow <- [g, tenXGraph, architectGraph, chiefGraph, reviewGraph]
@@ -436,7 +443,7 @@ spec = describe "State.Run.Fold" $ do
                     , [TaskId "t2"]
                     )
 
-    describe "the slices' await at implement" $ do
+    describe "the slices' await" $ do
         -- Drafted, two slices drawn, each implementer sent and handed back done.
         let toImplement =
                 fuelSet Balanced
@@ -448,54 +455,32 @@ spec = describe "State.Run.Fold" $ do
                         <> concatMap handedBack [s1, s2]
             handedBack slice = [SliceMoved slice (WorkerSent 1), SliceMoved slice (WorkerEnded 1 BriefDone)]
             merged slice = SliceMoved slice (SliceMerged mergeSha)
-            implementDone at = stepTook (ImplementDone (Commit at everyArea))
-            -- What a write of this event after these logs with it, and where the run then stands.
-            writing before event =
-                let follow =
-                        implementedBy g (runAt before) (genericLength before + 2) (Just sha) event
-                 in (follow, atName (runAt (before <> [event] <> toList follow)))
+            implementDone = stepTook (ImplementDone (Commit sha everyArea))
+            at events = atName <$> replay g (logOf (started :| events))
             s1 = sliceId "s1"
             s2 = sliceId "s2"
+        it "leaves the await and joins at the merge that settles the last live slice" $
+            at (toImplement <> [merged s1, merged s2])
+                `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "leaves the await at the drop that settles the last live slice" $
+            at (toImplement <> [merged s1, SliceDropped s2])
+                `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "stays at the await while another live slice is unmerged" $
+            at (toImplement <> [merged s1])
+                `shouldBe` Right (Just (StateName "implementers"))
+        it "stays at slice for a merge before the slices are drawn" $
+            at (take 15 toImplement <> handedBack s1 <> [merged s1])
+                `shouldBe` Right (Just (StateName "slice"))
+        it "replays an old log's implement.done after the last merge as a no-op" $
+            unseen
+                <$> replay
+                    g
+                    (logOf (started :| toImplement <> [merged s1, merged s2, implementDone]))
+                `shouldBe` unseen <$> replay g (logOf (started :| toImplement <> [merged s1, merged s2]))
         it
-            "logs implement.done with the merge that settles the last live slice, leaving implement"
-            $ writing (toImplement <> [merged s1]) (merged s2)
-                `shouldBe` (Just (implementDone mergeSha), Just (StateName "skip_refactor"))
-        it "logs implement.done at HEAD with the drop that settles the last live slice" $
-            writing (toImplement <> [merged s1]) (SliceDropped s2)
-                `shouldBe` (Just (implementDone sha), Just (StateName "skip_refactor"))
-        it "logs no implement.done while another live slice is unmerged" $
-            writing toImplement (merged s1)
-                `shouldBe` (Nothing, Just (StateName "implement"))
-        it "logs no implement.done for a merge before implement" $
-            writing (take 15 toImplement <> handedBack s1) (merged s1)
-                `shouldBe` (Nothing, Just (StateName "slice"))
-        it "refuses a hand-recorded implement.done while a live slice is unmerged" $
-            replay g (logOf (started :| toImplement <> [merged s1, implementDone sha]))
-                `shouldSatisfy` \case
-                    Left (SliceRefused _) -> True
-                    _ -> False
-
-    describe "a pure join" $ do
-        -- The engineer's graph with implement drawn as a pure join.
-        let joining =
-                g
-                    { joins =
-                        Map.fromList
-                            [ (place, OutcomeName "done")
-                            | place <- Set.toList (places g)
-                            , placeName place == StateName "implement"
-                            ]
-                    }
-            toJoin =
-                fuelSet Balanced
-                    : take 13 happyPath
-                        <> [SliceAdded (sliceOf "s1" []), stepTook SliceDone]
-            after events = replay joining (logOf (started :| events))
-        it "goes on past a pure join with no event" $
-            atName <$> after toJoin `shouldBe` Right (Just (StateName "skip_refactor"))
-        it "takes a pure join's event, logged before the step was one, as a no-op" $
-            unseen <$> after (toJoin <> [stepTook (ImplementDone (Commit sha everyArea))])
-                `shouldBe` unseen <$> after toJoin
+            "takes an old log's implement.done at the await as a no-op: the run still awaits"
+            $ at (toImplement <> [merged s1, implementDone])
+                `shouldBe` Right (Just (StateName "implementers"))
 
     describe "an await over span work" $ do
         -- A fork of span workers straight from the start, joined at collect.
@@ -1363,12 +1348,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 21 happyPath
+toReview = take 20 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 21 happyPath
+    take 20 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)

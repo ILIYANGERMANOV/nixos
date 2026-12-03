@@ -771,6 +771,7 @@ templates =
     , outcome (AdjustDone (corrected "x"))
     , outcome (DraftDone (DraftPr (Url "") (Branch "") (Branch "")))
     , outcome SliceDone
+    , outcome (ImplementSliceDone (Commit (Sha "") Set.empty))
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
@@ -866,6 +867,7 @@ likeIn = \case
             DraftDone
                 <$> (DraftPr . Url <$> genText <*> (Branch <$> genText) <*> (Branch <$> genText))
         SliceDone -> pure SliceDone
+        ImplementSliceDone _ -> ImplementSliceDone <$> genCommit
         ImplementDone _ -> ImplementDone <$> genCommit
         RefactorDone _ -> RefactorDone <$> genSha
     ReviewLayer -> \case

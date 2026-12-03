@@ -829,23 +829,22 @@ atReview = [Record ["fuel.set", "balanced"], Override "review"]
 toImplement :: [Act]
 toImplement = atImplement <> built
 
--- | One slice drawn, its implementer sent, done and merged: from @slice@ past @implement@.
+-- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
 oneSlice = drawn <> built
 
--- | 'oneSlice''s path, from the draft PR's done, the merge ending @implement@ by itself.
+-- | 'oneSlice''s path, from the draft PR's done, the merge leaving the slices' await and its join by itself.
 oneSliceTranscript :: [Text]
 oneSliceTranscript =
     [ "draft.done -> slice"
     , "slice_added -> slice"
-    , "slice.done -> implement"
-    , "slice_spawned -> implement"
-    , "slice_handed_back -> implement"
-    , "slice_merged -> implement"
-    , "implement.done -> skip_refactor"
+    , "slice.done -> implementers"
+    , "slice_spawned -> implementers"
+    , "slice_handed_back -> implementers"
+    , "slice_merged -> skip_refactor"
     ]
 
--- | Slice s1 drawn and its implementer sent: from @slice@ to @implement@.
+-- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
 drawn :: [Act]
 drawn =
     [ Slicing ["add", "s1", "Build", "it"]
@@ -857,7 +856,7 @@ drawn =
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
 
--- | From the start to @implement@: the draft PR, a first commit, one slice drawn and its implementer sent.
+-- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
 atImplement = toSliceStep <> drawn
 

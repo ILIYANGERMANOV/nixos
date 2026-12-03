@@ -74,6 +74,7 @@ import State.Run.Work (
  )
 import State.Run.Work qualified as Work
 import State.Show (tshow)
+import State.Step.Fan qualified as Fan
 
 type SliceWork = Work SliceId Slice Merged ()
 
@@ -88,7 +89,7 @@ kind :: Kind AsSpan SliceId Slice Merged
 kind =
     Kind
         { noun = "slice"
-        , worker = AgentRole "implementer"
+        , worker = Fan.implementer
         , runsAs =
             AsSpan
                 { successors = PerFuel {low = 3, balanced = 6, max = 20}

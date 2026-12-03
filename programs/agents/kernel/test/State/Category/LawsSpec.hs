@@ -129,7 +129,7 @@ spec = describe "laws" $ do
                             Right whole {inPort = entry}
                     other -> other
             ( bisimilar <$> walked "small" <*> graph f
-                , bisimilar <$> walked "big" <*> graph (Do Implement :> g)
+                , bisimilar <$> walked "big" <*> graph (Do ImplementSlice :> g)
                 )
                 === (Right [], Right [])
 
@@ -140,17 +140,18 @@ spec = describe "laws" $ do
                         ( \(AnyFlow f, AnyFlow g, AnyFlow h) ->
                             isRight
                                 ( graph
-                                    (Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End) :> h)
+                                    (Do Triage :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End) :> h)
                                 )
                         )
                         ((,,) <$> genEndo diffKit <*> genEndo diffKit <*> genBranching)
                     )
             ( bisimilar
                     <$> graph
-                        (Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End) :> h)
+                        (Do Triage :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End) :> h)
                     <*> graph
                         ( Do Triage
-                            :> Case (#small :-> f :> h :& #big :-> Do Implement :> g :> Scope copy h :& End)
+                            :> Case
+                                (#small :-> f :> h :& #big :-> Do ImplementSlice :> g :> Scope copy h :& End)
                         )
                 )
                 === Right []
@@ -166,7 +167,7 @@ spec = describe "laws" $ do
                             Right whole {inPort = entry}
                     other -> other
             ( bisimilar <$> walked "small" <*> graph f
-                , bisimilar <$> walked "big" <*> graph (Do Implement :> g)
+                , bisimilar <$> walked "big" <*> graph (Do ImplementSlice :> g)
                 )
                 === (Right [], Right [])
 
@@ -189,7 +190,7 @@ spec = describe "laws" $ do
                 forAll
                     ( (,)
                         <$> genExiting diffKit
-                        <*> (series (AnyFlow (Do Implement)) <$> genExiting diffKit)
+                        <*> (series (AnyFlow (Do ImplementSlice)) <$> genExiting diffKit)
                     )
             drawn (Do Triage :> Catch (Case (#small :-> f :& #big :-> g :& End)))
                 === drawn (Do Triage :> Case (#small :-> Catch f :& #big :-> Catch g :& End))
@@ -219,7 +220,7 @@ spec = describe "laws" $ do
                         (genEndo diffKit)
                     )
             let body = before :> sorts
-                branches = Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+                branches = Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End)
             ( bisimilar
                     <$> graph (sorted body f g)
                     <*> graph (Catch (Scope copy body :> Loop "sort" body) :> branches)
@@ -366,8 +367,8 @@ genPolishActions =
 triaged ::
     Flow f 'Diff 'Nothing 'PR ->
     Flow g 'Diff 'Nothing 'PR ->
-    Flow (DoS Triage :>> CaseS '[f, DoS Implement :>> g]) 'Diff 'Nothing 'PR
-triaged f g = Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+    Flow (DoS Triage :>> CaseS '[f, DoS ImplementSlice :>> g]) 'Diff 'Nothing 'PR
+triaged f g = Do Triage :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End)
 
 {- | A loop of the body, which exits as a sum, then a case of its two
 summands: the shape of a sum exit, as 'triaged' is of a sum out.
@@ -376,8 +377,10 @@ sorted ::
     Flow s 'Diff ('Just ('Sum '[ '("small", 'Diff), '("big", 'Plan)])) 'Diff ->
     Flow f 'Diff 'Nothing 'PR ->
     Flow g 'Diff 'Nothing 'PR ->
-    Flow (LoopS s :>> CaseS '[f, DoS Implement :>> g]) 'Diff 'Nothing 'PR
-sorted body f g = Loop "sort" body :> Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+    Flow (LoopS s :>> CaseS '[f, DoS ImplementSlice :>> g]) 'Diff 'Nothing 'PR
+sorted body f g =
+    Loop "sort" body
+        :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End)
 
 -- | A capped sort: what bounds a loop that exits as a sum.
 sorts ::

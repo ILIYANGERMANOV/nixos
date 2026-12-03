@@ -29,6 +29,7 @@ module State.Protocol.Handback (
 import Control.Applicative ((<|>))
 import Data.Bifunctor qualified as Bifunctor
 import Data.List (genericLength)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (
     catMaybes,
     fromMaybe,
@@ -45,9 +46,10 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Area, parseByName)
 import State.Category.Graph (
+    GroupAt (..),
     Metered (..),
     Node (..),
-    OpenGraph,
+    OpenGraph (..),
     Place (..),
     placeName,
  )
@@ -375,8 +377,8 @@ the worktree's HEAD; the qid is the id of the next line, which a question
 the run mints counts on from. A hand-back naming a child of a fan-out is
 that child's, wherever the run's step is ('childFan'), so a re-plan never
 files it as a worker's. An implementer's hand-back ends its slice's worker
-('sliceEnded'): its @READY@ is no step's done, as @implement@ awaits every
-slice merged.
+('sliceEnded'): its @READY@ is no step's done, as the slices' await is
+left by itself once every live slice is merged or dropped.
 -}
 typeHandback ::
     Steps ->
@@ -533,8 +535,25 @@ stepHere ::
     Steps -> OpenGraph -> RunState -> AgentRole -> Maybe (Place, AnyStep)
 stepHere steps g state agent =
     forkedStep steps g state agent
+        <|> awaitedStep g state
         <|> listToMaybe
             [(place, step) | At place <- [state.at], Just step <- [stepNamed place.name]]
+
+{- | At a group's await, the step its fork starts each child of, at the
+fork's state: an implementer works @implement_slice@ while the run awaits
+the slices.
+-}
+awaitedStep :: OpenGraph -> RunState -> Maybe (Place, AnyStep)
+awaitedStep g state =
+    listToMaybe
+        [ (fork, step)
+        | At place <- [state.at]
+        , Just (Awaiting group) <- [Map.lookup place g.groupStates]
+        , (fork, Forking forked) <- Map.toList g.groupStates
+        , forked == group
+        , fork.scope == place.scope
+        , Just step <- [stepNamed fork.name]
+        ]
 
 -- | The step forked that this role runs, if a group's worker of it hands back.
 forkedStep ::
@@ -639,8 +658,9 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Plan.Confirm -> inline s
             Plan.Adjust -> inline s
         BuildLayer -> case s of
-            -- Its done is the slices' await: a hand-back ends its slice's worker alone ('sliceEnded').
-            Build.Implement -> tokened (Right [])
+            -- A forked child: a hand-back ends its slice's worker alone ('sliceEnded'), and the slices' await moves on by itself.
+            Build.ImplementSlice -> tokened (Right [])
+            Build.Implement -> inline s
             Build.Refactor -> tokened (took . RefactorDone =<< atHead)
             Build.Draft -> inline s
             Build.SliceS -> inline s

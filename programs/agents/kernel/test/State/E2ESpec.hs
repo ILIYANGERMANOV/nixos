@@ -758,7 +758,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                ]
                            )
 
@@ -4271,25 +4271,24 @@ simplified sha = "READY\nSimplified: " <> sha <> "\n"
 toImplement :: [Act]
 toImplement = atImplement <> built
 
--- | One slice drawn, its implementer sent, done and merged: from @slice@ past @implement@.
+-- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
 oneSlice = drawn <> built
 
 {- | 'oneSlice''s path in this scope (@engineer/@ or none), from the draft
-PR's done, the merge ending @implement@ by itself.
+PR's done, the merge leaving the slices' await and its join by itself.
 -}
 oneSliceIn :: Text -> [Text]
 oneSliceIn scope =
     [ scope <> "draft.done -> " <> scope <> "slice"
     , "slice_added -> " <> scope <> "slice"
-    , scope <> "slice.done -> " <> scope <> "implement"
-    , "slice_spawned -> " <> scope <> "implement"
-    , "slice_handed_back -> " <> scope <> "implement"
-    , "slice_merged -> " <> scope <> "implement"
-    , scope <> "implement.done -> " <> scope <> "skip_refactor"
+    , scope <> "slice.done -> " <> scope <> "implementers"
+    , "slice_spawned -> " <> scope <> "implementers"
+    , "slice_handed_back -> " <> scope <> "implementers"
+    , "slice_merged -> " <> scope <> "skip_refactor"
     ]
 
--- | Slice s1 drawn and its implementer sent: from @slice@ to @implement@.
+-- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
 drawn :: [Act]
 drawn =
     [ Slicing ["add", "s1", "Build", "it"]
@@ -4301,7 +4300,7 @@ drawn =
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
 
--- | From the start to @implement@: the draft PR, a first commit, one slice drawn and its implementer sent.
+-- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
 atImplement =
     [ Record ["gather.research"]

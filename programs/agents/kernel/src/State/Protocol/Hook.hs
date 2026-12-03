@@ -113,7 +113,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, absPath)
-import State.Category.Flow (ScopePath)
+import State.Category.Flow (ScopePath, namedState)
 import State.Category.Graph (
     Edge (..),
     Metered (..),
@@ -172,6 +172,7 @@ import State.Run.Work (Work (..))
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
+import State.Step.Fan qualified as Fan
 import State.Step.Gather qualified as Gather
 import State.Step.Ticket qualified as Ticket
 import State.Table (Steps, agentRoles, stepsRunBy)
@@ -889,15 +890,15 @@ boundBranch envelopes = case [ draft.branch
 
 {- | The warning on a spawn off the advice: a flow role that is neither the
 advised one nor one spawned beside it. Implementer slices run one after
-another, so a later slice spawns while the advice has moved on to the
-refactorer. A role outside the flows (Explore, Plan) is no step of the run.
+another, so at the slices' await or the refactor a slice's implementer
+spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | spawned `notElem` flowRoles steps = Nothing
     | spawned == advised || spawned `elem` beside = Nothing
     | spawned == AgentRole "implementer"
-        && atStep [stepName Build.Implement, stepName Build.Refactor] =
+        && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
     | otherwise =
         Just

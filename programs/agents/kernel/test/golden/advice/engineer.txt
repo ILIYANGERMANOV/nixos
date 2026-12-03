@@ -164,12 +164,12 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   fuel: low
 Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
-== implement
+== implementers
 RUN one option below
-  at implement: no slice in the plan - add one, or record the step done
+  at implementers: no slice in the plan - add one
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    state record implement.done - on to skip_refactor
+    end your turn - until the running implementer hands back: the await then moves on by itself
   fuel: low
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
@@ -444,12 +444,12 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   fuel: balanced
 Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
-== implement
+== implementers
 RUN one option below
-  at implement: no slice in the plan - add one, or record the step done
+  at implementers: no slice in the plan - add one
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    state record implement.done - on to skip_refactor
+    end your turn - until the running implementer hands back: the await then moves on by itself
   fuel: balanced
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
@@ -724,12 +724,12 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   fuel: max
 Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
-== implement
+== implementers
 RUN one option below
-  at implement: no slice in the plan - add one, or record the step done
+  at implementers: no slice in the plan - add one
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    state record implement.done - on to skip_refactor
+    end your turn - until the running implementer hands back: the await then moves on by itself
   fuel: max
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 

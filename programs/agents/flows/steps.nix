@@ -391,7 +391,8 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
-    implement = {
+    # Forked: each slice's implementer runs it while the run awaits the group of implementers.
+    implement_slice = {
       runner = "implementer";
       lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
@@ -402,6 +403,16 @@ in
       ];
       skills = [ ];
       prose = buildingProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
+    # A pure join: the run passes it at once, once every live slice is settled.
+    implement = {
+      runner = "inline";
+      task = "Build: the slices' diffs are merged into the PR branch; nothing to record.";
+      tools = [ ];
+      skills = [ "engineer" ];
+      prose = leadProse;
       ops = [ ];
       flows = [ "engineer" ];
     };

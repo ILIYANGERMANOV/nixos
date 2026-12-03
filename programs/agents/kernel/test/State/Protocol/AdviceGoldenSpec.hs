@@ -4,6 +4,7 @@ leave what @state next@ tells an agent in these flows as it was.
 -}
 module State.Protocol.AdviceGoldenSpec (spec) where
 
+import Control.Applicative ((<|>))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
@@ -11,7 +12,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
-import State.Category.Path (forkPasses)
+import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
 import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
@@ -74,7 +75,7 @@ spec = describe "the advice at every state" $ do
                 tenXGraph
                 (tenXAt (plainTask "t1" [] :| [plainTask "t2" ["t1"]]) [])
             )
-    it "of the engineer's slices, at slice and implement, is as pinned" $
+    it "of the engineer's slices, at slice and their await, is as pinned" $
         golden "advice/slices.txt" (Text.unlines (map (slicesAt steps) sliceScenes))
     it "of the architect, at each Fuel, is as main printed it" $
         golden
@@ -119,7 +120,7 @@ slicesAt steps (Scene title fuel events) =
   where
     run = runAt (fuelSet fuel : toSlice <> events)
 
-{- | The slice step with none drawn and with four; @implement@ with #548's
+{- | The slice step with none drawn and with four; the slices' await with #548's
 mix (merged, ready, running on a changed brief, waiting), with a stale
 hand-back, with a slice out of retries, and with every slice running.
 -}
@@ -128,7 +129,7 @@ sliceScenes =
     [ Scene "slice, none drawn" Max []
     , Scene "slice, four drawn" Max fourDrawn
     , Scene
-        "implement, one merged, one ready, one running on a changed brief, one waiting"
+        "implementers, one merged, one ready, one running on a changed brief, one waiting"
         Max
         ( toImplement
             <> sentDone "S1"
@@ -138,7 +139,7 @@ sliceScenes =
                ]
         )
     , Scene
-        "implement, S1 and S3 merged, S2 done, S4 waiting"
+        "implementers, S1 and S3 merged, S2 done, S4 waiting"
         Max
         ( toImplement
             <> sentDone "S1"
@@ -148,7 +149,7 @@ sliceScenes =
             <> sentDone "S2"
         )
     , Scene
-        "implement, a changed slice's worker handed back its old brief"
+        "implementers, a changed slice's worker handed back its old brief"
         Max
         ( toImplement
             <> [ sent "S1" 1
@@ -157,24 +158,24 @@ sliceScenes =
                ]
         )
     , Scene
-        "implement, a slice handed back unfinished"
+        "implementers, a slice handed back unfinished"
         Max
         ( toImplement
             <> [sent "S1" 1, SliceMoved (sliceId "S1") (WorkerEnded 1 BriefHandedOver)]
         )
     , Scene
-        "implement at Low, a slice failed once, another out of retries"
+        "implementers at Low, a slice failed once, another out of retries"
         Low
         ( toImplement
             <> [sent "S1" 1, failed "S1", sent "S1" 1, failed "S1"]
             <> [sent "S3" 1, failed "S3"]
         )
     , Scene
-        "implement, S1 and S3 running"
+        "implementers, S1 and S3 running"
         Max
         (toImplement <> [sent "S1" 1, sent "S3" 1])
     , Scene
-        "implement, S1's worker ended with no hand-back recorded, S3 running"
+        "implementers, S1's worker ended with no hand-back recorded, S3 running"
         Max
         (endedSilently (toImplement <> [sent "S1" 1, sent "S3" 1, spanFor "S1"]))
     ]
@@ -220,7 +221,7 @@ everyState steps flowGraph run =
             <> "\n"
             <> printed moved (advise steps flowGraph noFacts moved)
         | place <- Set.toList (places flowGraph)
-        , -- A parallel's fork state passes at once: no run rests there.
-        isNothing (forkPasses flowGraph place)
+        , -- A parallel's fork state and a pure join pass at once: no run rests there.
+        isNothing (forkPasses flowGraph place <|> joinPasses flowGraph place)
         , let moved = run {at = At place}
         ]

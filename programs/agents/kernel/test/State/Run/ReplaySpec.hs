@@ -50,6 +50,10 @@ spec = describe "an in-flight log, as stored" $ do
     midReview <- runIO (stored "engineer-mid-review")
     -- The same run on to its third review and a final pick at version 1 too.
     textVerdicts <- runIO (stored "engineer-text-verdicts")
+    {- The same run cut after its slice's merge and the implement.done that
+    merge logged, before implement was a pure join past the slices' await.
+    -}
+    implemented <- runIO (stored "engineer-implemented")
     it
         "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
         ( golden
@@ -59,6 +63,12 @@ spec = describe "an in-flight log, as stored" $ do
     it
         "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
         (golden "replay/engineer-mid-review.txt" (views steps g (replayed g midReview)))
+    it
+        "replays an old engineer run's implement.done after its last merge as a no-op, to skip_refactor"
+        ( golden
+            "replay/engineer-implemented.txt"
+            (views steps g (replayed g implemented))
+        )
     it
         "replays an engineer run past its review by text verdicts to describe"
         ( golden

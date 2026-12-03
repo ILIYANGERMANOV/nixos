@@ -89,7 +89,6 @@ module State.Run.Fold (
     fanIn,
     currentFan,
     inScope,
-    implementedBy,
     plantedBy,
 ) where
 
@@ -126,7 +125,6 @@ import State.Category.Fuel (
     PerFuel,
     SkipWhen (..),
     atFuel,
-    everyArea,
  )
 import State.Category.Graph (
     Arrow (..),
@@ -205,7 +203,6 @@ import State.Run.Event (
     Check,
     Child (..),
     ChildTask (..),
-    Commit (..),
     DraftPr,
     Envelope (..),
     EpicName,
@@ -221,10 +218,8 @@ import State.Run.Event (
     PlanCall (ParentDecided),
     RunId,
     Said (Ended),
-    Sha,
     Shape (..),
     SliceId,
-    SliceMove (..),
     SpanEnding (..),
     SpanId (..),
     Start (..),
@@ -260,7 +255,6 @@ import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
-import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (
     Awaited (..),
     FanStep,
@@ -1576,10 +1570,11 @@ requirement edit since asks a regroup; every reviewer is done.
 -}
 data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions | Reviewed
 
-{- | @slice@ is done once the plan holds a live slice; @implement@, the
-slices' await, once every live slice is settled: merged or dropped.
+{- | @slice@ is done once the plan holds a live slice. The slices' await
+needs no outcome: it is left by itself once every live slice is settled
+('awaitedOpen').
 -}
-data Slicing = Drawn | AllMerged
+data Slicing = Drawn
 
 -- | Why a block may be skipped: a level that skips it, or a round on an existing PR, which keeps it.
 data Skipping = ByLevel Name (PerFuel SkipWhen) | ByShape
@@ -1761,7 +1756,8 @@ startsRequest = \case
 slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
 slicingOf = \case
     SliceDone -> Just Drawn
-    ImplementDone _ -> Just AllMerged
+    ImplementSliceDone _ -> Nothing
+    ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
     RefactorDone _ -> Nothing
 
@@ -1771,92 +1767,8 @@ sliced slices = \case
     Drawn -> case Work.nodesOf Slice.kind slices of
         [] -> Left NoSlice
         _ : _ -> Right ()
-    AllMerged ->
-        Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
 
-{- | The @implement.done@ a slice's merge or drop logs in its own write
-(10x ruling on 94770b4c:51): at @implement@, the one that leaves every live
-slice settled exits the slices' await by itself, so the log holds the
-event the path takes. Its commit is the merge's, or HEAD for a drop; its
-areas any, as an implementer's hand-back with no @Touches:@ line reads.
-None for any other event, elsewhere, or with a slice still unsettled.
--}
-implementedBy ::
-    OpenGraph -> RunState -> Natural -> Maybe Sha -> Event -> Maybe Event
-implementedBy g state n worktreeHead event = do
-    sha <- case event of
-        SliceMoved _ move -> case move of
-            SliceMerged merged -> Just merged
-            WorkerSent _ -> Nothing
-            WorkerStopped -> Nothing
-            WorkerEnded _ _ -> Nothing
-        SliceDropped _ -> worktreeHead
-        Started _ -> Nothing
-        Targeted _ -> Nothing
-        Extended _ -> Nothing
-        Gapped _ -> Nothing
-        Took _ _ -> Nothing
-        Stopped _ -> Nothing
-        Overridden _ _ -> Nothing
-        Refused _ -> Nothing
-        Asked _ _ -> Nothing
-        RetaggedSecurity _ -> Nothing
-        RuledOn _ _ -> Nothing
-        Forwarded _ _ -> Nothing
-        Answered {} -> Nothing
-        QuestionParked _ _ -> Nothing
-        Spawning _ -> Nothing
-        Spawned _ -> Nothing
-        Resumed _ _ -> Nothing
-        HandedBack {} -> Nothing
-        TaskMoved _ _ -> Nothing
-        Held _ _ -> Nothing
-        ActedOn _ _ -> Nothing
-        TaskAdded _ _ -> Nothing
-        TaskChanged _ _ -> Nothing
-        TaskDropped _ -> Nothing
-        Restarted -> Nothing
-        WorkerHandedBack _ _ -> Nothing
-        AgentEnded _ -> Nothing
-        Suspended _ _ -> Nothing
-        Focused _ -> Nothing
-        Voided _ _ -> Nothing
-        WorktreeMoved _ _ -> Nothing
-        ArtifactLogged {} -> Nothing
-        Noted {} -> Nothing
-        HandedOver _ -> Nothing
-        SessionStarted _ -> Nothing
-        GapMoved _ _ -> Nothing
-        SpanStarted _ -> Nothing
-        SpanEnded {} -> Nothing
-        EpicMoved _ _ -> Nothing
-        TaskHead _ _ -> Nothing
-        TaskBaseChanged {} -> Nothing
-        Instructed _ _ -> Nothing
-        UserNeeded _ -> Nothing
-        UserNeededDone _ _ -> Nothing
-        StopgapSet {} -> Nothing
-        StopgapUnset _ _ -> Nothing
-        SliceAdded _ -> Nothing
-        SliceChanged _ -> Nothing
-        RequirementAdded _ _ -> Nothing
-        RequirementChanged _ _ -> Nothing
-        RequirementDropped _ -> Nothing
-        ReviewerPlanted _ -> Nothing
-        ReviewerDropped _ -> Nothing
-        ReviewerMoved _ _ -> Nothing
-    after <- either (const Nothing) Just (applyEvent g state n event)
-    place <- case after.at of
-        At place -> Just place
-        Out -> Nothing
-        Exit -> Nothing
-    let done = Catalog.outcome (ImplementDone (Commit sha everyArea))
-    _ <- edgeHere g after (tookEvent place.scope done)
-    either (const Nothing) Just (sliced after.slices AllMerged)
-    Just (Took place.scope done)
-
-{- | The reviewers a @group.done@ plants in its own write, as a slice's
-merge logs @implement.done@: at the run's first grouping, the locked set by
+{- | The reviewers a @group.done@ plants in its own write: at the run's first grouping, the locked set by
 the one seed rule ("State.Review.Seed"), then a reviewer per group in place
 of the groups before. A regroup (the run moved back to @group@) replaces the
 group reviewers alone: the locked set stays as planted, so a regroup from no
@@ -1896,6 +1808,7 @@ built :: Outcome (s :: BuildStep) l -> Maybe DraftPr
 built = \case
     DraftDone pr -> Just pr
     SliceDone -> Nothing
+    ImplementSliceDone _ -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
 

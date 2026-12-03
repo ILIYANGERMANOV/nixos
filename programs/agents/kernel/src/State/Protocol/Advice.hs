@@ -96,6 +96,7 @@ import State.Category.Step (
     Sig,
     Sing,
     SomeStep (..),
+    StateName,
     StepSet (..),
     confirmText,
     eventText,
@@ -262,10 +263,10 @@ import State.Step.Artifact (
     shaText,
     verdictKeyText,
  )
-import State.Step.Build (Outcome (..), Sing (Draft, Implement, SliceS))
+import State.Step.Build (Outcome (..), Sing (Draft, ImplementSlice, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
-import State.Step.Fan (fanNamed)
+import State.Step.Fan (fanNamed, implementers)
 import State.Step.Fuel (Sing (Fuel))
 import State.Step.Plan (
     Outcome (..),
@@ -532,7 +533,7 @@ advise steps g facts state =
     more = case (state.stopped, fanHere, state.at) of
         (Nothing, Just here, _) -> alsoAtFan here facts.ended state action
         (Nothing, Nothing, At place)
-            | place.name == stepName Implement ->
+            | place.name == slicesAwait ->
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
@@ -603,9 +604,9 @@ advise steps g facts state =
             | place.name == stepName SliceS ->
                 (atSlicing g place state.slices, promptOf (row steps SliceS))
         (At place, _)
-            | place.name == stepName Implement ->
-                ( atSlices g place (fuelOf state) askedKinds state.endedUnreported state.slices
-                , promptOf (row steps Implement)
+            | place.name == slicesAwait ->
+                ( atSlices (fuelOf state) askedKinds state.endedUnreported state.slices
+                , promptOf (row steps ImplementSlice)
                 )
         (At place, _)
             | place.name == stepName AwaitReviewers ->
@@ -1082,7 +1083,7 @@ recordTask task =
         <> " "
         <> taskStateArgs (InReview (Url "<url>"))
 
-{- | At @slice@: draw the plan as slices, then on to @implement@, which
+{- | At @slice@: draw the plan as slices, then on to their await, which
 'State.Run.Fold' refuses with no slice drawn.
 -}
 atSlicing :: OpenGraph -> Place -> SliceWork -> Action
@@ -1095,21 +1096,23 @@ atSlicing g place work = Run $ case Work.nodesOf Slice.kind work of
             sliceAddUsage
             "one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs"
 
-{- | At @implement@, the slices' await: what the lead does at once
+-- | The slices' await: the state of the engineer's group of implementers.
+slicesAwait :: StateName
+slicesAwait = namedState implementers
+
+{- | At @implementers@, the slices' await: what the lead does at once
 ('slicesAtOnce'), else end its turn while a worker runs. With none running
 and none to send, each slice left is spent or waits on one that is: a new
-brief or a drop moves it. With none left, the step ended already, unless
-the run moved here by hand.
+brief or a drop moves it. With none left, an implementer briefed for no
+slice still runs: the await is left by itself once it hands back.
 -}
 atSlices ::
-    OpenGraph ->
-    Place ->
     Category.Fuel ->
     [Ask.Kind] ->
     Set SliceId ->
     SliceWork ->
     Action
-atSlices g place fuel asked unreported work = case slicesAtOnce fuel asked unreported work of
+atSlices fuel asked unreported work = case slicesAtOnce fuel asked unreported work of
     first : _ -> first
     [] -> case (Work.busy Slice.kind work, Work.unsettled Slice.kind work) of
         (_ : _, _) ->
@@ -1131,7 +1134,9 @@ atSlices g place fuel asked unreported work = case slicesAtOnce fuel asked unrep
         ([], []) ->
             Run
                 ( commandOption sliceAddUsage "a slice joins the plan"
-                    NonEmpty.<| recordOutcomes g place Implement
+                    NonEmpty.<| one
+                        "end your turn"
+                        "until the running implementer hands back: the await then moves on by itself"
                 )
 
 {- | At @await_reviewers@: send a worker to each reviewer that takes one,
@@ -1165,7 +1170,7 @@ reviewersAtOnce fuel work =
     | reviewer <- Reviewer.sendable fuel work
     ]
 
-{- | What the lead does at once at @implement@, in the plan's order: pipe
+{- | What the lead does at once at the slices' await, in the plan's order: pipe
 in the hand-back of each slice whose worker ended with none recorded
 (@unreported@, 'State.Run.Fold.endedUnreported'), merge each finished
 slice, send a worker to each slice that takes one, then ask the user about
@@ -1395,7 +1400,7 @@ factLines g facts state =
                 state.slices
                 slice
            | atState (stepName SliceS)
-                || atState (stepName Implement)
+                || atState slicesAwait
                 || not (Work.settled Slice.kind state.slices)
            , slice <- Work.nodesOf Slice.kind state.slices
            ]
@@ -1688,15 +1693,15 @@ askUserAsText qid =
         <> " <answer>"
 
 {- | Where the run is, in plain lines: the state and what it means to an
-agent that knows nothing of the kernel, then at @implement@ one line per
-fact of how its slices move on.
+agent that knows nothing of the kernel, then at the slices' await one line
+per fact of how its slices move on.
 -}
 atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
 atLine steps g state = case state.at of
     At place
-        | place.name == stepName Implement -> case slices of
+        | place.name == slicesAwait -> case slices of
             [] ->
-                atPlace place "no slice in the plan - add one, or record the step done" :| []
+                atPlace place "no slice in the plan - add one" :| []
             _ : _ ->
                 atPlace
                     place
@@ -1705,7 +1710,7 @@ atLine steps g state = case state.at of
                         <> tshow (length slices)
                         <> " slices merged"
                     )
-                    :| [ "the step ends by itself at the last merge"
+                    :| [ "the await ends by itself once every live slice is merged or dropped"
                        , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state slice spawned <id>"
                        , "hand-backs are recorded by the hook, best effort: "
                             <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")

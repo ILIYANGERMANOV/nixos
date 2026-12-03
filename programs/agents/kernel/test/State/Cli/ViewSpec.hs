@@ -42,13 +42,13 @@ spec = describe "the texts that need no run" $ do
             let atImplement = runAt (fuelSet Balanced : take 15 happyPath)
             brief steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
                 Right text ->
-                    take 1 (Text.lines text) == ["## implement"]
+                    take 1 (Text.lines text) == ["## implement_slice"]
                         && all (\word -> ("`" <> word) `Text.isInfixOf` text) tokenWords
                 Left _ -> False
 
         it "gives an implementer its step's task, then the stop rule" $ do
             let text = briefOf steps (AgentRole "implementer")
-            take 1 (Text.lines text) `shouldBe` ["## implement"]
+            take 1 (Text.lines text) `shouldBe` ["## implement_slice"]
             text `shouldSatisfy` (Render.stopRule `Text.isSuffixOf`)
 
         it "gives a review-lead the plan-wrong line" $
@@ -140,4 +140,4 @@ spec = describe "the texts that need no run" $ do
   where
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)
-    atReview = runAt (fuelSet Balanced : take 21 happyPath)
+    atReview = runAt (fuelSet Balanced : take 20 happyPath)

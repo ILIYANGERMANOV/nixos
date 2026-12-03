@@ -18,6 +18,7 @@ module State.Step.Fan (
     fanNamed,
     Awaited (..),
     implementers,
+    implementer,
     reviewAgents,
     awaitedNamed,
 ) where
@@ -25,7 +26,7 @@ module State.Step.Fan (
 import Data.List (find)
 import Data.Text (Text)
 import State.Category.Effect qualified as Effect
-import State.Category.Flow (Name, nameText, namedState)
+import State.Category.Flow (AgentRole (..), Name, nameText, namedState)
 import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
@@ -149,6 +150,10 @@ data Awaited = Tasks Name | Slices | Reviewers
 -- | The engineer's group of implementers, one per slice: its await waits on the slices.
 implementers :: Name
 implementers = "implementers"
+
+-- | The role of each of 'implementers': the worker of a slice.
+implementer :: AgentRole
+implementer = AgentRole "implementer"
 
 {- | A review run's group of reviewers: its await waits on the reviewers.
 Not @reviewers@: the architect's group of review leads holds that name.

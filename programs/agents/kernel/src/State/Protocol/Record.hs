@@ -45,7 +45,6 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (ScopePath, nameText, unqualify)
 import State.Category.Fuel (
     choices,
-    everyArea,
     fuelName,
     parseByName,
     parseFuel,
@@ -425,9 +424,8 @@ recordables =
                         )
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
-           , -- Any area: the slices' merges built it, and no worker's Touches line is read for it.
-             atHead Implement (ImplementDone . (`Commit` everyArea))
-           , atHead Refactor RefactorDone
+           , -- No implement_slice.done or implement.done: a forked child's done and a pure join's, which no one records.
+             atHead Refactor RefactorDone
            , atHead Review ReviewClean
            , atHead Review ReviewRows
            , picks PickRows PickFinal

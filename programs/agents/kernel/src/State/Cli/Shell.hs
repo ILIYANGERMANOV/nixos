@@ -2396,12 +2396,11 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             QId _ first = next
             n = first + genericLength registered
         event <- unlogged (recordedEvent g state worktreeHead n recording)
-        -- The file registered first, then the outcome that names it, then the await it ends.
+        -- The file registered first, then the outcome that names it, then the reviewers it plants.
         Right
             ( Plan
                 ( registered
                     <> [event]
-                    <> toList (Fold.implementedBy g state n worktreeHead event)
                     <> Fold.plantedBy g state n event
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
