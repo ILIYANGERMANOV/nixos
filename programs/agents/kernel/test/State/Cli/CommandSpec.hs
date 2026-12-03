@@ -1177,7 +1177,7 @@ spec = describe "State.Cli.Command" $ do
   where
     -- A forked child's done, which its worker's hand-back carries as its span's, and a pure join's, which passes at once.
     unrecordableOutcomes =
-        [ outcome (ImplementSliceDone (Commit sha Set.empty))
+        [ outcome ImplementSliceDone
         , outcome (ImplementDone (Commit sha Set.empty))
         , outcome ReviewGroupDone
         ]

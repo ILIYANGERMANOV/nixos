@@ -897,7 +897,7 @@ offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | spawned `notElem` flowRoles steps = Nothing
     | spawned == advised || spawned `elem` beside = Nothing
-    | spawned == AgentRole "implementer"
+    | spawned == Fan.implementer
         && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
     | otherwise =

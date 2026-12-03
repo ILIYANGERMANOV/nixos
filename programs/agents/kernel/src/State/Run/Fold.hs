@@ -1753,7 +1753,7 @@ startsRequest = \case
 slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
 slicingOf = \case
     SliceDone -> Just Drawn
-    ImplementSliceDone _ -> Nothing
+    ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
     RefactorDone _ -> Nothing
@@ -1805,7 +1805,7 @@ built :: Outcome (s :: BuildStep) l -> Maybe DraftPr
 built = \case
     DraftDone pr -> Just pr
     SliceDone -> Nothing
-    ImplementSliceDone _ -> Nothing
+    ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
 

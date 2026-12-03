@@ -202,7 +202,7 @@ spec = describe "State.Run.Fold" $ do
             outcomeNames
             [ outcome ResearchHandedBack
             , outcome ReviewCodeHandedBack
-            , outcome (ImplementSliceDone (Commit sha everyArea))
+            , outcome ImplementSliceDone
             , outcome (ImplementDone (Commit sha everyArea))
             , outcome ReviewGroupDone
             ]

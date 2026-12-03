@@ -47,7 +47,7 @@ instance StepSet BuildStep where
         -- \| The plan is drawn as slices (@state slice add@): at least one is live.
         SliceDone :: Outcome SliceS 'Continued
         -- \| An implementer built its slice: the forked child's own done, which no parent records.
-        ImplementSliceDone :: Commit -> Outcome ImplementSlice 'Continued
+        ImplementSliceDone :: Outcome ImplementSlice 'Continued
         -- \| The slices' diffs joined, a pure join no one records. Old logs hold it, at the last merge's commit.
         ImplementDone :: Commit -> Outcome Implement 'Continued
         RefactorDone :: Sha -> Outcome Refactor 'Continued
@@ -86,21 +86,21 @@ instance StepSet BuildStep where
     pack = \case
         o@(DraftDone _) -> packed Draft o
         o@SliceDone -> packed SliceS o
-        o@(ImplementSliceDone _) -> packed ImplementSlice o
+        o@ImplementSliceDone -> packed ImplementSlice o
         o@(ImplementDone _) -> packed Implement o
         o@(RefactorDone _) -> packed Refactor o
 
     encodeOutcome = \case
         DraftDone draft -> draftData draft
         SliceDone -> mempty
-        ImplementSliceDone commit -> commitData commit
+        ImplementSliceDone -> mempty
         ImplementDone commit -> commitData commit
         RefactorDone sha -> headData sha
 
     decoders =
         [ Decoder Draft (fmap DraftDone . draftOf)
         , Decoder SliceS (const (pure SliceDone))
-        , Decoder ImplementSlice (fmap ImplementSliceDone . commitOf)
+        , Decoder ImplementSlice (const (pure ImplementSliceDone))
         , Decoder Implement (fmap ImplementDone . commitOf)
         , Decoder Refactor (fmap RefactorDone . headOf)
         ]
