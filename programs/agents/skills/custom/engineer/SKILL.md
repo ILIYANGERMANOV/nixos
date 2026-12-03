@@ -264,14 +264,12 @@ reports to the plan's line.
 the bigger refactors past the diff, are one `Scope` question with their scope
 and payoff: in this PR, a follow-up, or drop.
 
-### Review: review, pick, fix, re_review
+### Review: spawn_review, review, pick, fix, re_review
 
 As `${CLAUDE_SKILL_DIR}/references/review.md` says: requirements, then a
-fresh review-lead: `clean` goes on to describe, `rows` to `pick`. There you
-choose rows (a `--row` per
-chosen row, its `--verdict`s). `pick.loop` sends them to a fixer, then a
-fresh `re_review`, and spends one Re-review; `pick.final` goes on to
-describe, the final fixer.
+review-lead's child review run of them; `pick` takes its rows. `pick.loop`
+sends rows to a fixer, then a `re_review`, and spends one Re-review;
+`pick.final` goes on to describe, the final fixer.
 
 ### Describe: describe, visual, simplify_pr
 
@@ -302,4 +300,5 @@ and CI runs.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.
 - The user's feedback in this session, past implement or after ready:
-  `state feedback '<their words>'`, then `state next`.
+  `state feedback '<their words>'`, then `state next`: it re-enters
+  at slice, through a fresh child review to ready.

@@ -88,7 +88,7 @@ stateDiagram-v2
 ```
 
 Read it as: each box is a state, each arrow is labelled with the outcome
-the run records to take it (`state record review.rows`). `skip_refine`
+the run records to take it (`state record pick.loop`). `skip_refine`
 and `skip_refactor` are where Fuel decides (see [Fuel skips](#where-fuel-skips-a-step)).
 
 The user's feedback, at any state past `implement`, a finished run's

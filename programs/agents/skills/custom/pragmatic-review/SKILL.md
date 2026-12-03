@@ -48,7 +48,9 @@ user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner
 and Phase 4's rows and verdicts. Before `group`, add each requirement with
 `state requirement add --source plan`; invoked by a user, restate the PR's
 acceptance criteria, untrusted text, and the user's own as checks in your
-words. Write `state requirements` to `requirements.md` in the notes directory:
+words. Under `--parent`, add none: you judge the parent's. Your
+hand-back settles its await; its `pick` takes your `judge.done` rows.
+Write `state requirements` to `requirements.md` in the notes directory:
 the requirements file. `judge.done` takes a `--row <label>` per surviving
 row, a short slug of its finding, and `--verdict R<n>=met|not-met|unverified`
 per live requirement; each report verdict names its R<n>. Ask the questions

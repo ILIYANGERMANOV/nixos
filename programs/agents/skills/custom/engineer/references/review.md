@@ -1,8 +1,8 @@
 # The review loop
 
 The Review flow and Ship's CI fix. You drive the loop: a fresh review-lead
-per round, a fixer between rounds. Each `pick.loop` spends one of your Fuel
-row's Re-reviews; the stuck guard ends the loop early. Never load
+per round, a fixer between rounds. Round 1 is a child review run. Each
+`pick.loop` spends one of your Fuel row's Re-reviews; the stuck guard ends the loop early. Never load
 `pragmatic-review` yourself.
 
 ## Requirements
@@ -18,10 +18,18 @@ edge case is not raised. A later review through `/chief` gets this file.
 
 ## Each round
 
-The review-lead's prompt: `state brief review-lead`, then "invoke
-`pragmatic-review` with: `--requirements <path> <PR> Fuel: <level>`". A `re_review` adds `--fixes <sha>`, the
-last return's `Reviewed head`, and its requirements are a copy with a
-"finding N is fixed: <What and Impact>" line per fixed row. A diff that
+At `spawn_review`, the review-lead's prompt is `state brief review-lead`,
+filled in. Its `state init --parent` line starts a child review run, which
+reviews your requirements and records its rows and verdicts. Its hand-back
+settles your `review` await. With no hook, the lead's last `state next`
+hands it back. If the await still waits once it returned, pipe its return
+into `state handback review-lead --child <run>`.
+
+A `re_review` is a worker pass, no run: `state brief review-lead`, then
+"invoke `pragmatic-review` with: `--requirements <path> <PR> --fixes <sha>
+Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Its
+requirements are a copy with a "finding N is fixed: <What and Impact>" line
+per fixed row. A diff that
 changes a skill gets your Fuel row's Skill dry run in round 1: a fresh
 `subagent_type: reviewer` agent walks the skill on a toy task.
 
@@ -40,11 +48,10 @@ requirement's verdict, `--verdict R<n>=met|not-met|unverified`, or is refused.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard
-compares labels. A recorded review-lead hand-back is `review.rows` or
-`re_review.rows` even with no findings. An Unverified requirement is a
-verdict, never a row: with no surviving Major and no Not met, `pick.final`
-with no `--row`, the Unverified one as `--verdict R<n>=unverified`.
-`clean` is only for a review you record by hand that found nothing.
+compares labels. A recorded `re_review` hand-back is `re_review.rows`
+even with no findings. An Unverified requirement is a verdict, never a
+row: with no surviving Major and no Not met, `pick.final` with no `--row`, the Unverified one as `--verdict R<n>=unverified`.
+`clean` is only for a re-review you record by hand that found nothing.
 
 A return that starts `NEEDS_DECISION plan wrong` is a question: fix and
 record no row, security included. A re-plan's round 1 finds the rows again.
