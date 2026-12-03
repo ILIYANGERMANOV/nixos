@@ -24,6 +24,7 @@ module State.Run.RunGen (
     mergeSha,
     commit,
     happyPath,
+    toSlice,
     oneSliceMerged,
     refined,
     refinedTranscript,
@@ -303,15 +304,7 @@ commit = Commit sha Set.empty
 -- | An engineer run from its gather to its PR ready: one researcher, the plan confirmed, a clean review.
 happyPath :: [Event]
 happyPath =
-    researchedIn "gather"
-        <> enoughIn "gather"
-        <> map
-            (Took mempty)
-            ( [outcome (PlanDone "plan.md")]
-                <> refined
-                <> [outcome ConfirmConfirmed]
-                <> [outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))]
-            )
+    toSlice
         <> oneSliceMerged
         <> map
             (Took mempty)
@@ -326,6 +319,19 @@ happyPath =
                    , outcome (AwaitCiGreen sha)
                    , outcome (ReadyDone (Url "u"))
                    ]
+            )
+
+-- | From the gather to @slice@: one researcher, the plan confirmed, the draft PR open.
+toSlice :: [Event]
+toSlice =
+    researchedIn "gather"
+        <> enoughIn "gather"
+        <> map
+            (Took mempty)
+            ( [outcome (PlanDone "plan.md")]
+                <> refined
+                <> [outcome ConfirmConfirmed]
+                <> [outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))]
             )
 
 {- | One slice drawn at @slice@, its implementer done and its branch merged:

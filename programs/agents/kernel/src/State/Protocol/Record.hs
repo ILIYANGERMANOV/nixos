@@ -19,6 +19,7 @@ module State.Protocol.Record (
     extendOption,
     spawnChildOption,
     capRecords,
+    sliceAddUsage,
     Args (..),
     option,
     options,
@@ -233,6 +234,10 @@ spawnChildOption =
     commandOption
         "state brief engineer"
         "fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on"
+
+-- | @state slice add@ as the advice and a fix name it.
+sliceAddUsage :: Text
+sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 
 {- | What the run may record at a used-up budget of the step at this state:
 the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,

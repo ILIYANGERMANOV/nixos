@@ -129,6 +129,7 @@ import State.Protocol.Record (
     extendOption,
     recordCommand,
     recordables,
+    sliceAddUsage,
     spawnChildOption,
     usageOf,
  )
@@ -2235,10 +2236,6 @@ taskAddUsage = "state task add <id> <title> --base <base> --branch <branch> --fu
 -- | @state task change@ as a fix names it, to build on other tasks.
 taskChangeUsage :: Text
 taskChangeUsage = "state task change <id> --base <base> --after <id>,...|none"
-
--- | @state slice add@ as a fix names it.
-sliceAddUsage :: Text
-sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
 
 -- | @state slice change@ as a fix names it, to wait on other slices.
 sliceChangeUsage :: Text

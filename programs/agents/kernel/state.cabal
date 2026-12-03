@@ -213,6 +213,7 @@ test-suite state-test
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
+    State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
     State.Cli.ViewSpec

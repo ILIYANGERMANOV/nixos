@@ -63,8 +63,11 @@ module State.Run.Work (
     Attempt (..),
     Life (..),
     Ending (..),
+    Closed (..),
     grow,
     sent,
+    closed,
+    retried,
     ended,
     halt,
     versionOf,
@@ -552,24 +555,42 @@ sent kind fuel node version work = do
     _ <- known kind node work
     case ( Attempt version Runs `elem` tried
          , compare version (versionOf work node)
-         , spent
+         , closed kind fuel work node version
          ) of
         (True, _, _) -> Right work
         (False, LT, _) -> Left (NotLive node version)
         (False, GT, _) -> Left (NotLive node version)
-        (False, EQ, Just refusal) -> Left refusal
+        (False, EQ, Just VersionCompleted) -> Left (VersionDone node version)
+        (False, EQ, Just RetriesSpent) -> Left (OutOfRetries node version)
+        (False, EQ, Just SuccessorsSpent) -> Left (OutOfSuccessors node version)
         (False, EQ, Nothing) ->
             Right
                 work {spans = Map.insert node (tried <> [Attempt version Runs]) work.spans}
   where
     tried = attemptsOf work node
-    spent = case ( Completed `elem` endingsAt work node version
-                 , retriesAt work node version > atFuel fuel kind.retries
-                 , successorsAt work node version > atFuel fuel kind.runsAs.successors
-                 ) of
-        (True, _, _) -> Just (VersionDone node version)
-        (False, True, _) -> Just (OutOfRetries node version)
-        (False, False, True) -> Just (OutOfSuccessors node version)
+
+-- | Why a version of a span node takes no further worker at this Fuel.
+data Closed
+    = -- | A worker completed it: a change makes the next version.
+      VersionCompleted
+    | -- | Its retries are spent.
+      RetriesSpent
+    | -- | Its successors are spent.
+      SuccessorsSpent
+    deriving stock (Eq, Show)
+
+-- | Why this version of the node takes no further worker at this Fuel, if it is closed.
+closed ::
+    (Ord i) =>
+    Kind AsSpan i a s -> Fuel -> Work i a s n -> i -> Revision -> Maybe Closed
+closed kind fuel work node version =
+    case ( Completed `elem` endingsAt work node version
+         , retriesAt work node version > atFuel fuel kind.retries
+         , successorsAt work node version > atFuel fuel kind.runsAs.successors
+         ) of
+        (True, _, _) -> Just VersionCompleted
+        (False, True, _) -> Just RetriesSpent
+        (False, False, True) -> Just SuccessorsSpent
         (False, False, False) -> Nothing
 
 {- | A span worker's hand-back for this version of the node: the latest
@@ -596,7 +617,7 @@ ended kind node version ending work = do
          , ending `elem` endingsAt work node version
          ) of
         (True, _, _) -> Left (NotLive node version)
-        (False, Just closed, _) -> Right work {spans = Map.insert node closed work.spans}
+        (False, Just over, _) -> Right work {spans = Map.insert node over work.spans}
         (False, Nothing, True) -> Right work
         (False, Nothing, False) -> Left (NeverSent node version)
   where
@@ -654,12 +675,14 @@ endingsAt work node version =
 retriesAt :: (Ord i) => Work i a s n -> i -> Revision -> Natural
 retriesAt work node version =
     fromIntegral (length (filter retried (endingsAt work node version)))
-  where
-    retried = \case
-        Failed -> True
-        Halted -> True
-        Completed -> False
-        HandedOver -> False
+
+-- | The ending counts as a retry: the worker failed or was stopped.
+retried :: Ending -> Bool
+retried = \case
+    Failed -> True
+    Halted -> True
+    Completed -> False
+    HandedOver -> False
 
 -- | The version's successors so far: its workers that handed it over unfinished.
 successorsAt :: (Ord i) => Work i a s n -> i -> Revision -> Natural

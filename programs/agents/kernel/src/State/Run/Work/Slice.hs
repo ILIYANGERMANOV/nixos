@@ -26,11 +26,19 @@ module State.Run.Work.Slice (
     holds,
     liveVersion,
     briefedAt,
+    Standing (..),
+    Sending (..),
+    Spent (..),
+    Count (..),
+    standing,
 ) where
 
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (listToMaybe)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
-import State.Category.Fuel (Fuel, PerFuel (..))
+import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
 import State.Run.Event (
     ChildTask (..),
     Sha,
@@ -42,6 +50,7 @@ import State.Run.Event (
 import State.Run.Work (
     AsSpan (..),
     Attempt (..),
+    Closed (..),
     Edit (..),
     Ending (..),
     Kind (..),
@@ -167,3 +176,82 @@ briefedAt work slice =
          ] of
         version : _ -> version
         [] -> liveVersion work slice
+
+{- | Where a live slice stands, as the lead acts on it at @implement@. Its
+brief's live version is 'liveVersion'.
+-}
+data Standing
+    = -- | Its branch merged into the PR branch at this commit.
+      MergedAt Sha
+    | -- | A worker completed its live version: the lead merges its branch.
+      Built
+    | -- | A worker runs on its live version.
+      RunsLive
+    | -- | A worker runs on an older version: its brief changed since.
+      RunsStale
+    | -- | It waits on these slices to merge.
+      Waits (NonEmpty SliceId)
+    | -- | A worker may be sent to it now.
+      Sendable Sending
+    | -- | No worker may be sent to its live version at the run's Fuel.
+      Spent Spent
+    deriving stock (Eq, Show)
+
+-- | The worker a slice takes now.
+data Sending
+    = -- | Its first.
+      Fresh
+    | {- | One for the live version after a worker took an older one, from
+      that worker's commit.
+      -}
+      Rebriefed
+    | -- | Another after a worker of the live version failed or was stopped.
+      Retry Count
+    | {- | Another after a worker of the live version handed it over
+      unfinished, from its commit.
+      -}
+      Successor Count
+    deriving stock (Eq, Show)
+
+-- | Which cap of the live version is spent, and its size at the run's Fuel.
+data Spent = RetriesOut Natural | SuccessorsOut Natural
+    deriving stock (Eq, Show)
+
+-- | The how-manyth retry or successor this one is, of the cap at the run's Fuel.
+data Count = Count {nth :: Natural, cap :: Natural}
+    deriving stock (Eq, Show)
+
+-- | Where the slice stands in its plan at this Fuel.
+standing :: Fuel -> SliceWork -> Slice -> Standing
+standing fuel work slice =
+    case ( Work.statusOf work slice.id
+         , Work.closed kind fuel work slice.id live
+         , running
+         , NonEmpty.nonEmpty (filter (not . Work.enabled kind work) slice.deps)
+         ) of
+        (Just (Merged sha), _, _, _) -> MergedAt sha
+        (Nothing, Just VersionCompleted, _, _) -> Built
+        (Nothing, _, Just briefed, _)
+            | briefed == live -> RunsLive
+            | otherwise -> RunsStale
+        (Nothing, _, Nothing, Just deps) -> Waits deps
+        (Nothing, Just RetriesSpent, Nothing, Nothing) -> Spent (RetriesOut retries)
+        (Nothing, Just SuccessorsSpent, Nothing, Nothing) -> Spent (SuccessorsOut successors)
+        (Nothing, Nothing, Nothing, Nothing) -> Sendable sending
+  where
+    live = Work.versionOf work slice.id
+    attempts = Work.attemptsOf work slice.id
+    retries = atFuel fuel kind.retries
+    successors = atFuel fuel kind.runsAs.successors
+    -- The newest running worker's version: a restart's runs beside the old one until its stop.
+    running =
+        listToMaybe
+            [attempt.briefed | attempt <- reverse attempts, attempt.life == Runs]
+    sending = case (reverse (Work.endingsAt work slice.id live), attempts) of
+        (ending : _, _)
+            | Work.retried ending ->
+                Retry (Count (Work.retriesAt work slice.id live) retries)
+            | otherwise ->
+                Successor (Count (Work.successorsAt work slice.id live) successors)
+        ([], []) -> Fresh
+        ([], _ : _) -> Rebriefed

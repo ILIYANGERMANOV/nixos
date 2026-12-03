@@ -76,6 +76,7 @@ module State.Cli.Shell.World (
     reviewed,
     simplified,
     toImplement,
+    toSliceStep,
     atImplement,
     atRefactor,
     oneSlice,
@@ -832,7 +833,11 @@ built = [SliceHandback "s1" ready, Merged "s1"]
 
 -- | From the start to @implement@: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
-atImplement =
+atImplement = toSliceStep <> drawn
+
+-- | From the start to @slice@: the plan confirmed, the draft PR and a first commit on it.
+toSliceStep :: [Act]
+toSliceStep =
     [ Record ["gather.research"]
     , Record ["gather/research.spawned"]
     , Handback "researcher" ready
@@ -841,7 +846,6 @@ atImplement =
         <> [Planned]
         <> refinePasses
         <> [Record ["confirm.confirmed"], OpenPr, Commit]
-        <> drawn
 
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]

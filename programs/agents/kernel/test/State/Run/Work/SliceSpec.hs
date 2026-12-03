@@ -16,6 +16,7 @@ import State.Run.Event (
     Event (SliceAdded, SliceMoved, Started),
     Sha (..),
     Slice (..),
+    SliceEnding (..),
     SliceId,
     SliceMove (..),
     Source (..),
@@ -159,6 +160,36 @@ spec = describe "State.Run.Work.Slice" $ do
         cover 10 "a slice waits on another" (not (all (null . (.deps)) live))
         kahn live === True
 
+    it
+        "ready: a slice takes a worker exactly when the graph lists it ready and the send is taken"
+        . hedgehog
+        $ do
+            fuel <-
+                forAll (Gen.frequency [(3, pure Low), (1, pure Balanced), (1, pure Max)])
+            plan <- forAll genPlan
+            moves <- forAll (Gen.list (Range.linear 0 30) genMove)
+            let base = foldl (\now step -> fromRight now (edited step now)) Work.empty plan
+                work = foldl (\now move -> fromRight now (movedBy fuel move now)) base moves
+                standings =
+                    [ (slice.id, Slice.standing fuel work slice)
+                    | slice <- Work.nodesOf Slice.kind work
+                    ]
+                ready = map (.id) (Work.ready Slice.kind [] work)
+                taken slice =
+                    either
+                        (const False)
+                        (/= work)
+                        (Slice.moved fuel (Stamp 99) slice (sent work slice) work)
+            cover 10 "a slice takes a worker" (any (sendable . snd) standings)
+            cover 1 "a slice is spent" (any (spent . snd) standings)
+            [(slice, sendable standing, spent standing) | (slice, standing) <- standings]
+                === [ ( slice
+                      , slice `elem` ready && taken slice
+                      , slice `elem` ready && not (taken slice)
+                      )
+                    | (slice, _) <- standings
+                    ]
+
     it "replay: merges joined in any order, or one again, give one status"
         . hedgehog
         $ do
@@ -217,6 +248,66 @@ fromRight' = either (error . show) id
 -- | An edit the lead makes to a slice of the plan.
 data Edit = Add Slice | Change Slice | Drop SliceId
     deriving stock (Show)
+
+-- | What befalls a slice's worker, or the slice: a send, a hand-back, a stop, a merge or a new brief.
+data Move
+    = Send Text
+    | HandBack Text SliceEnding
+    | Stop Text
+    | Merge Text
+    | Rebrief Text Text
+    deriving stock (Show)
+
+-- | A move, most on the first slice, which waits on none, so its worker's caps come into reach.
+genMove :: Gen Move
+genMove = do
+    slice <- Gen.frequency [(6, pure "s1"), (1, pure "s2"), (1, pure "s3")]
+    Gen.frequency
+        [ (4, pure (Send slice))
+        , (4, HandBack slice <$> Gen.element [BriefDone, BriefFailed, BriefHandedOver])
+        , (1, pure (Stop slice))
+        , (2, pure (Merge slice))
+        , (1, Rebrief slice <$> Gen.element ["again", "more"])
+        ]
+
+-- | The move as the slice's events take it, a worker sent and ended at the version the lead would name.
+movedBy :: Fuel -> Move -> SliceWork -> Either (Refusal SliceId) SliceWork
+movedBy fuel move work = case move of
+    Send slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (sent work (sliceId slice)) work
+    HandBack slice ending ->
+        Slice.moved
+            fuel
+            (Stamp 9)
+            (sliceId slice)
+            (WorkerEnded (Slice.briefedAt work (sliceId slice)) ending)
+            work
+    Stop slice -> Slice.moved fuel (Stamp 9) (sliceId slice) WorkerStopped work
+    Merge slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (SliceMerged sha) work
+    Rebrief slice brief -> Slice.changed (Slice (sliceId slice) [] (titled brief)) work
+
+-- | A worker sent to the slice at its live version.
+sent :: SliceWork -> SliceId -> SliceMove
+sent work slice = WorkerSent (Slice.liveVersion work slice)
+
+sendable :: Slice.Standing -> Bool
+sendable = \case
+    Slice.Sendable _ -> True
+    Slice.MergedAt _ -> False
+    Slice.Built -> False
+    Slice.RunsLive -> False
+    Slice.RunsStale -> False
+    Slice.Waits _ -> False
+    Slice.Spent _ -> False
+
+spent :: Slice.Standing -> Bool
+spent = \case
+    Slice.Spent _ -> True
+    Slice.Sendable _ -> False
+    Slice.MergedAt _ -> False
+    Slice.Built -> False
+    Slice.RunsLive -> False
+    Slice.RunsStale -> False
+    Slice.Waits _ -> False
 
 -- | Each slice added, waiting on some of those before it.
 genPlan :: Gen [Edit]

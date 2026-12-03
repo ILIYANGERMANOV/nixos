@@ -682,8 +682,8 @@ spec = describe "State.Protocol.Advice" $ do
 
     it "names a subagent's role with its article" $
         map
-            (Text.isPrefixOf "at implement: a step an implementer subagent runs")
-            (take 1 (explainedAt (runAt (knobs Balanced <> take 15 happyPath))))
+            (Text.isPrefixOf "at refactor: a step a refactorer subagent runs")
+            (take 1 (explainedAt (runAt (knobs Balanced <> take 20 happyPath))))
             `shouldBe` [True]
 
     it "advises a scoped step's outcomes under their qualified names" $ do
@@ -765,7 +765,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ]
         it "spawns the next free task" $
             next noFacts (tenXAt (t1 :| [t2]) [Spawned (childOf "c1" "t1")])
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
         it
             "has a child that ended unrecorded handed back first, one it holds finished never"
             $ [ next
@@ -778,7 +778,7 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
         it "spawns a second heavy task while one runs" $
             next noFacts (tenXAt (heavy "t1" :| [heavy "t2"]) [Spawned (childOf "c1" "t1")])
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
         it "awaits a dependency's merge, not a park of its dependent" $ do
             let reviewed =
                     [ Spawned (childOf "c1" "t1")
@@ -789,7 +789,7 @@ spec = describe "State.Protocol.Advice" $ do
                 (next noFacts . tenXAt (t1 :| [plainTask "t2" ["t1"]]))
                 [reviewed, reviewed <> [TaskMoved (refTo "t1") (Merged prUrl)]]
                 `shouldBe` [ AwaitMerge ((TaskId "t1", Just prUrl) :| [])
-                           , Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
                            ]
         it "stops the run at merge once every task is parked" $
             next
@@ -812,7 +812,7 @@ spec = describe "State.Protocol.Advice" $ do
                 [ [Spawning (refTo "t1")]
                 , [Spawning (refTo "t1"), Spawning (refTo "t2")]
                 ]
-                `shouldBe` [ Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                `shouldBe` [ Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
                            , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
                            ]
         it
@@ -851,7 +851,7 @@ spec = describe "State.Protocol.Advice" $ do
                     (t1 :| [])
                     [Spawned (childOf "c1" "t1"), TaskAdded 1 (plainTask "fix" [])]
                 )
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "fix"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "fix")))
         it "waits on CI no more once the child is resumed" $
             next
                 noFacts
@@ -876,7 +876,7 @@ spec = describe "State.Protocol.Advice" $ do
                        ]
                 ]
                 `shouldBe` [ TriageStop (runId "c1") (Just (TaskId "t1")) stop
-                           , Spawn (AgentRole "engineer") (Just (TaskId "t1"))
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1")))
                            ]
         it "offers no retry of a task once its second child stops" $ do
             let stop = Stop Blocked "no access"
@@ -912,7 +912,9 @@ spec = describe "State.Protocol.Advice" $ do
             map
                 (next noFacts . tenXAt (t1 :| []))
                 [forwarded, forwarded <> [Answered stuckOn.qid (Chose "retry") TheUser]]
-                `shouldBe` [AwaitAnswer stuckOn, Spawn (AgentRole "engineer") (Just (TaskId "t1"))]
+                `shouldBe` [ AwaitAnswer stuckOn
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1")))
+                           ]
         it
             "waits on the merge loop at merge, and ends only once every task is merged or parked"
             $ do
@@ -960,7 +962,7 @@ spec = describe "State.Protocol.Advice" $ do
                     , TaskMoved (refTo "t1") (Merged prUrl)
                     ]
             next noFacts (tenXAt (t1 :| []) (merged <> [TaskAdded 1 (plainTask "fix" [])]))
-                `shouldBe` Spawn (AgentRole "engineer") (Just (TaskId "fix"))
+                `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "fix")))
         it "resumes a ruled child while the user holds another child's question" $ do
             let asks2 = Question (QId (runId "c2") 1) Security (oneLine "token in env?")
                 forwarded =
@@ -987,7 +989,7 @@ spec = describe "State.Protocol.Advice" $ do
                 )
                 [[], [TaskMoved (refTo "t1") (InReview prUrl)]]
                 `shouldBe` [ offering ["state record task t1 review <url>"]
-                           , Spawn (AgentRole "engineer") (Just (TaskId "t2"))
+                           , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
                            ]
         it "states a child's question no more once it is answered" $
             filter
@@ -1040,8 +1042,8 @@ spec = describe "State.Protocol.Advice" $ do
             (advice.action, advice.more)
                 `shouldBe` ( Resume (runId "c1") "with the answer to c1:1: confirmed"
                            ,
-                               [ Spawn (AgentRole "engineer") (Just (TaskId "t2"))
-                               , Spawn (AgentRole "engineer") (Just (TaskId "t3"))
+                               [ Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
+                               , Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t3")))
                                ]
                            )
         it "advises nothing beside a task's action when no other task has one" $
@@ -1105,7 +1107,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "names the task an engineer is spawned for" $
             deliver
                 start {interface = Set.fromList [Background]}
-                (Spawn (AgentRole "engineer") (Just (TaskId "t1")))
+                (Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t1"))))
                 `shouldBe` "SPAWN engineer --task t1 background: yes"
 
         it "resumes a child, or waits on the children" $
@@ -1147,7 +1149,7 @@ spec = describe "State.Protocol.Advice" $ do
             let beside first =
                     Advice
                         first
-                        [Spawn (AgentRole "engineer") (Just (TaskId "t2"))]
+                        [Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))]
                         ""
                         []
                         []
