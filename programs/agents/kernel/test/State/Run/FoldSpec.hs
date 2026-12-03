@@ -2,8 +2,8 @@ module State.Run.FoldSpec (spec) where
 
 import Control.Monad (void)
 import Data.Either (isRight)
-import Data.Foldable (for_, toList)
-import Data.List (genericLength, inits, intercalate)
+import Data.Foldable (for_)
+import Data.List (inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -66,9 +66,11 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Flow.Block qualified as Block
+import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
+import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -108,6 +110,7 @@ import State.Run.EventGen (
     logOf,
     oneLine,
     outcomeNames,
+    requirementId,
     run,
     runId,
     sliceId,
@@ -140,7 +143,6 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
-    runAt,
     scopedIn,
     securityGraph,
     securityScope,
@@ -156,7 +158,10 @@ import State.Run.RunGen (
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Step.Build (Outcome (ImplementDone, SliceDone))
+import State.Step.Build (
+    Outcome (ImplementDone, SliceDone),
+    Sing (Refactor),
+ )
 import State.Step.Catalog (
     AnyOutcome (..),
     Layer (PickLayer),
@@ -164,8 +169,15 @@ import State.Step.Catalog (
     outcome,
     outcomeEvent,
     termSteps,
+    unrecordedEvents,
  )
-import State.Step.Fan (Outcome (..), Sing (Breakdown, Merge), engineers)
+import State.Step.Fan (
+    Outcome (..),
+    Sing (Breakdown, Merge),
+    engineers,
+    implementers,
+    reviewAgents,
+ )
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
@@ -182,12 +194,15 @@ spec = describe "State.Run.Fold" $ do
         "names every edge of the engineer, 10x, architect, chief and review flows by exactly one kind of outcome"
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
-        -- child's init. A scope's are named bare. An await goes on by no event, and a researcher
-        -- or review-lead hands back by no edge: wherever the run is.
+        -- child's init. A scope's are named bare. An await and a pure join go on by no event, a
+        -- researcher or review-lead hands back by no edge, wherever the run is, and an
+        -- implementer's done is its slice's, a reviewer's its reviewer's.
         foldr
-            (Set.delete . outcomeEvent)
+            Set.delete
             outcomeNames
-            [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
+            ( map outcomeEvent [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
+                <> unrecordedEvents
+            )
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
                 | flow <- [g, tenXGraph, architectGraph, chiefGraph, reviewGraph]
@@ -427,7 +442,7 @@ spec = describe "State.Run.Fold" $ do
                     , [TaskId "t2"]
                     )
 
-    describe "the slices' await at implement" $ do
+    describe "the slices' await" $ do
         -- Drafted, two slices drawn, each implementer sent and handed back done.
         let toImplement =
                 fuelSet Balanced
@@ -439,32 +454,99 @@ spec = describe "State.Run.Fold" $ do
                         <> concatMap handedBack [s1, s2]
             handedBack slice = [SliceMoved slice (WorkerSent 1), SliceMoved slice (WorkerEnded 1 BriefDone)]
             merged slice = SliceMoved slice (SliceMerged mergeSha)
-            implementDone at = stepTook (ImplementDone (Commit at everyArea))
-            -- What a write of this event after these logs with it, and where the run then stands.
-            writing before event =
-                let follow =
-                        implementedBy g (runAt before) (genericLength before + 2) (Just sha) event
-                 in (follow, atName (runAt (before <> [event] <> toList follow)))
+            implementDone = stepTook (ImplementDone (Commit sha everyArea))
+            at events = atName <$> replay g (logOf (started :| events))
             s1 = sliceId "s1"
             s2 = sliceId "s2"
+        it "leaves the await and joins at the merge that settles the last live slice" $
+            at (toImplement <> [merged s1, merged s2])
+                `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "leaves the await at the drop that settles the last live slice" $
+            at (toImplement <> [merged s1, SliceDropped s2])
+                `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "stays at the await while another live slice is unmerged" $
+            at (toImplement <> [merged s1])
+                `shouldBe` Right (Just (StateName "implementers"))
+        it "stays at slice for a merge before the slices are drawn" $
+            at (take 15 toImplement <> handedBack s1 <> [merged s1])
+                `shouldBe` Right (Just (StateName "slice"))
+        it "replays an old log's implement.done after the last merge as a no-op" $
+            unseen
+                <$> replay
+                    g
+                    (logOf (started :| toImplement <> [merged s1, merged s2, implementDone]))
+                `shouldBe` unseen <$> replay g (logOf (started :| toImplement <> [merged s1, merged s2]))
         it
-            "logs implement.done with the merge that settles the last live slice, leaving implement"
-            $ writing (toImplement <> [merged s1]) (merged s2)
-                `shouldBe` (Just (implementDone mergeSha), Just (StateName "skip_refactor"))
-        it "logs implement.done at HEAD with the drop that settles the last live slice" $
-            writing (toImplement <> [merged s1]) (SliceDropped s2)
-                `shouldBe` (Just (implementDone sha), Just (StateName "skip_refactor"))
-        it "logs no implement.done while another live slice is unmerged" $
-            writing toImplement (merged s1)
-                `shouldBe` (Nothing, Just (StateName "implement"))
-        it "logs no implement.done for a merge before implement" $
-            writing (take 15 toImplement <> handedBack s1) (merged s1)
-                `shouldBe` (Nothing, Just (StateName "slice"))
-        it "refuses a hand-recorded implement.done while a live slice is unmerged" $
-            replay g (logOf (started :| toImplement <> [merged s1, implementDone sha]))
-                `shouldSatisfy` \case
-                    Left (SliceRefused _) -> True
-                    _ -> False
+            "takes an old log's implement.done at the await as a no-op: the run still awaits"
+            $ at (toImplement <> [merged s1, implementDone])
+                `shouldBe` Right (Just (StateName "implementers"))
+
+    describe "an await over span work" $ do
+        -- A fork of span workers straight from the start, joined at collect.
+        let awaiting name =
+                either
+                    (error . show)
+                    id
+                    ( graph
+                        (Combinator.parallel (Group name implementer) Id :> Do Collect :> Do Refactor)
+                    )
+            implementer = AgentRole "implementer"
+            after name events = atName <$> replay (awaiting name) (logOf (started :| events))
+            s1 = sliceId "s1"
+            s2 = sliceId "s2"
+            g1 = GroupId 1
+            g2 = GroupId 2
+            sliced = [SliceAdded (sliceOf "s1" []), SliceAdded (sliceOf "s2" [])]
+            planted =
+                [ ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                , ReviewerPlanted (Grouped 2 (requirementId 2 :| []))
+                ]
+            reviewed reviewer =
+                [ ReviewerMoved reviewer ReviewerSent
+                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord)
+                ]
+        it "stays at the implementers' await while a slice is unsettled" $
+            after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])
+                `shouldBe` Right (Just (StateName "implementers"))
+        it "leaves the implementers' await once every slice settles" $
+            after
+                implementers
+                (sliced <> [SliceMoved s1 (SliceMerged mergeSha), SliceDropped s2])
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "stays at the review agents' await while a reviewer is unsettled" $
+            after reviewAgents (planted <> reviewed g1)
+                `shouldBe` Right (Just (StateName "review_agents"))
+        it "leaves the review agents' await once every reviewer settles" $
+            after reviewAgents (planted <> reviewed g1 <> reviewed g2)
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "leaves another group's await whatever slices and reviewers are open" $
+            after "others" (sliced <> planted)
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "counts a slice its open worker is at work on once" $
+            ( \state ->
+                [ awaitedOpen (awaiting implementers) state place
+                | place <- Set.toList (places (awaiting implementers))
+                , place.name == StateName "implementers"
+                ]
+            )
+                <$> replay
+                    (awaiting implementers)
+                    ( logOf
+                        ( started
+                            :| sliced
+                            <> [ SliceMoved s1 (WorkerSent 1)
+                               , SpanStarted
+                                    ( SpanStart
+                                        implementer
+                                        (Harness "claude-code")
+                                        "Slice: s1\nBrief: v1\n"
+                                        Nothing
+                                        Nothing
+                                    )
+                               ]
+                        )
+                    )
+                `shouldBe` Right [2]
 
     describe "a lead's spans" $ do
         let fixer = AgentRole "fixer"
@@ -1265,12 +1347,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 21 happyPath
+toReview = take 20 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 21 happyPath
+    take 20 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)

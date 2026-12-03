@@ -98,10 +98,11 @@ triaged =
             ( #small
                 :-> Do Describe
                 :& #big
-                :-> Scope "big" (Do Implement :> Do Refactor :> Do Describe)
+                :-> Scope "big" (Do ImplementSlice :> Do Refactor :> Do Describe)
                 :& End
             )
 
 type TriagedS =
     DoS Triage
-        :>> CaseS '[DoS Describe, ScopeS (DoS Implement :>> DoS Refactor :>> DoS Describe)]
+        :>> CaseS
+                '[DoS Describe, ScopeS (DoS ImplementSlice :>> DoS Refactor :>> DoS Describe)]

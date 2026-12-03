@@ -189,7 +189,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 21 slice_handed_back -> implement\nstate: recorded 22 span_ended -> implement\n"
+                            <> ": state: recorded 21 slice_handed_back -> implementers\nstate: recorded 22 span_ended -> implementers\n"
                         )
                 first.out `shouldSatisfy` not . any (Text.isInfixOf "updatedInput")
                 length once `shouldSatisfy` (> length before')
@@ -449,7 +449,7 @@ spec = describe "state-hook over the doubles" $ do
                     contextOf bound
                         `shouldSatisfy` maybe
                             False
-                            ( "state: recorded 21 slice_handed_back -> implement\nstate: recorded 22 span_ended -> implement"
+                            ( "state: recorded 21 slice_handed_back -> implementers\nstate: recorded 22 span_ended -> implementers"
                                 `Text.isInfixOf`
                             )
                     (length once, length twice) `shouldBe` (length before' + 2, length once)
@@ -512,7 +512,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 21 slice_handed_back -> implement\nstate: recorded 22 span_ended -> implement\n"
+                            <> ": state: recorded 21 slice_handed_back -> implementers\nstate: recorded 22 span_ended -> implementers\n"
                         )
 
             it "binds no subagent no flow knows, whose hand-back stays its own" $ \world -> do

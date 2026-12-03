@@ -122,8 +122,8 @@ who owns each decision.
 ## States
 
 Each step is a state; `state next` names the one you are in. Fuel takes
-`skip` arrows, never adds any. An `await` state goes on by itself (`done`) once
-every child handed back: wait there, never record it.
+`skip` arrows, never adds any. `await` and `join` states go on by themselves:
+wait, never record them.
 
 | State | Run by | Arrows out |
 |---|---|---|
@@ -142,8 +142,10 @@ every child handed back: wait there, never record it.
 | confirm | you | adjusted: adjust; confirmed: draft; questions: present |
 | adjust | you | done: gather |
 | draft | you | done: slice |
-| slice | you | done: implement |
-| implement | implementer | done: skip_refactor |
+| slice | you | done: implement_slice |
+| implement_slice | implementer | each_done: implementers; spawned: implement_slice |
+| implementers | await | done: implement; handed_back: implementers |
+| implement | join | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: review |
 | refactor | refactorer | done: review |
 | review | review-lead | clean: describe; rows: pick |
@@ -157,9 +159,8 @@ every child handed back: wait there, never record it.
 | fix_pr | fixer | done: await_ci |
 | ready | you | done: end; skipped: end |
 
-In any state, a worker's question goes through Ask and the stuck guard
-applies. Every Fuel keeps Confirm, the quick security review, fact-gap
-research and the final fixer.
+The stuck guard applies in any state. Every Fuel keeps Confirm, the quick
+security review, fact-gap research and the final fixer.
 
 ## State hooks
 
@@ -180,9 +181,8 @@ its branch, on a merged or closed PR, or on an older `state`'s log; there
 ## Steps
 
 Your flow is small reusable flows in a row: Gather, Propose, Build, Review,
-Describe, Ship. `state next` prints the step you are at, its options, each
-with its command and where it goes, and the budgets left; `state record`
-logs the option you took. Here is what only you decide.
+Describe, Ship. `state next` prints your step, its options with their
+commands and targets, and the budgets left. Here is what only you decide.
 
 ### Gather: research, interview
 

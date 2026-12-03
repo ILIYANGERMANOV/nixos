@@ -58,7 +58,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
     describe "the walk from group to the hand-back" $ do
         it
-            "plants the locked set and a reviewer per group, spawns, awaits, judges, hands back"
+            "plants the locked set and a reviewer per group, spawns, passes the await by itself, judges, hands back"
             $ \world -> do
                 atGroup world
                 _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
@@ -78,7 +78,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                         =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nR2 unmet.\n")
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                _ <- succeeded =<< state world ["record", "await_reviewers.done"]
                 partial <- state world ["record", "judge.done", "--verdict", "R1=met"]
                 _ <-
                     succeeded
@@ -97,7 +96,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 ended <- succeeded =<< state world ["next"]
 
                 drop (length planted - 3) planted
-                    `shouldBe` ["group.done", "reviewer_planted", "reviewer_planted"]
+                    `shouldBe` ["reviewer_planted", "reviewer_planted", "group.done"]
                 take 1 busy `shouldBe` ["RUN wait for each reviewer"]
                 filter ("SPAWN " `Text.isPrefixOf`) advised
                     `shouldBe` [ "SPAWN reviewer --reviewer blockers background: no"
@@ -121,7 +120,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` [ "reviewer blockers (locked, standard): done"
                                , "reviewer G1 (group of R1 R2): done"
                                ]
-                take 1 awaited `shouldBe` ["RUN state record await_reviewers.done"]
+                take 1 awaited
+                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                               ]
                 (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
 
@@ -172,7 +173,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 grouping <- state world ["record", "group.done", "R1,R2"]
                 _ <- succeeded =<< state world ["record", "group.done"]
                 listed <- reviewerLines world
-                _ <- succeeded =<< state world ["record", "await_reviewers.done"]
                 partial <- state world ["record", "judge.done", "--verdict", "R1=met"]
 
                 (grouping.code, take 1 grouping.err)
@@ -186,7 +186,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
 
         it
-            "refuses await_reviewers.done while a reviewer is not done, logging only the refusal"
+            "stays at review_agents while a reviewer is not done, then moves on to judge by itself"
             $ \world -> do
                 grouped world
                 spawnReviewer world "a1" "blockers"
@@ -194,17 +194,20 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     succeeded
                         =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
                 spawnReviewer world "a2" "G1"
-                before' <- loggedEvents world
-                refused <- state world ["record", "await_reviewers.done"]
+                waiting <- succeeded =<< state world ["next"]
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
+                judging <- succeeded =<< state world ["next"]
 
-                (refused.code, refused.err)
-                    `shouldBe` ( 2
-                               ,
-                                   [ "state record: the reviewers' end - reviewers G1 are not done"
-                                   , "fix: state next"
-                                   ]
-                               )
-                loggedEvents world `shouldReturn` (before' <> ["refused"])
+                take 3 waiting
+                    `shouldBe` [ "RUN wait for each reviewer"
+                               , "  at review_agents: 1 of 2 reviewers done"
+                               , "  the await ends by itself once every reviewer is done"
+                               ]
+                take 1 judging
+                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                               ]
 
         it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
             atGroup world
@@ -217,7 +220,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             _ <-
                 succeeded
                     =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
-            _ <- succeeded =<< state world ["record", "await_reviewers.done"]
             _ <-
                 succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
             refused <-
@@ -240,7 +242,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                            )
 
     describe "the lead's records when a hook misses" $ do
-        it "names state reviewer spawned at await_reviewers" $ \world -> do
+        it "names state reviewer spawned at review_agents" $ \world -> do
             grouped world
             advice <- succeeded =<< state world ["next"]
             advice
@@ -261,7 +263,6 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 _ <- leadHandsBack world "G1" "| # | Finding |\n|---|---|\n| B1 | R2 unmet |\n"
                 done <- reviewerLines world
                 awaited <- succeeded =<< state world ["next"]
-                _ <- succeeded =<< state world ["record", "await_reviewers.done"]
                 _ <-
                     succeeded
                         =<< state
@@ -288,7 +289,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` [ "reviewer blockers (locked, standard): done"
                                , "reviewer G1 (group of R1 R2): done"
                                ]
-                take 1 awaited `shouldBe` ["RUN state record await_reviewers.done"]
+                take 1 awaited
+                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                               ]
                 filter (`elem` ["reviewer_spawned", "reviewer_handed_back"]) events
                     `shouldBe` [ "reviewer_spawned"
                                , "reviewer_spawned"
@@ -320,7 +323,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
             awaited <- succeeded =<< state world ["next"]
 
-            take 1 awaited `shouldBe` ["RUN state record await_reviewers.done"]
+            take 1 awaited
+                `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                           ]
 
         it "log a hand-back once, the hook's first" $ \world -> do
             grouped world
@@ -374,7 +379,7 @@ atGroup world = do
     _ <- succeeded =<< state world ["record", "tier.done", "code"]
     addRequirements world
 
--- | At @await_reviewers@: blockers and G1, of R1 and R2, planted, no worker sent.
+-- | At @review_agents@: blockers and G1, of R1 and R2, planted, no worker sent.
 grouped :: IORef World -> IO ()
 grouped world = do
     atGroup world

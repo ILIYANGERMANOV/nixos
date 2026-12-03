@@ -209,7 +209,7 @@ typing = describe "typeHandback" $ do
             `shouldSatisfy` isLeft
 
     it
-        "ends implement on no implementer's READY while another's slice is still at work (gap 194)"
+        "records no implement.done on an implementer's READY while another's slice is still at work (gap 194)"
         $ (\result -> implementDone `elem` result.events)
             <$> typed twoImplementing "implementer" "READY built\nBrief: v1"
             `shouldBe` Right False
@@ -335,7 +335,7 @@ typing = describe "typeHandback" $ do
                     [ Asked
                         ( Asking
                             (Question (QId run 7) Stuck (oneLine "the same test fails"))
-                            implement
+                            slicesAwait
                             (Subagent (AgentRole "implementer"))
                         )
                         mempty
@@ -358,7 +358,7 @@ typing = describe "typeHandback" $ do
                     [ Asked
                         ( Asking
                             (Question (QId (runId "c1") 2) Design (oneLine "which store?"))
-                            implement
+                            slicesAwait
                             (ChildRun (runId "c1"))
                         )
                         mempty
@@ -383,7 +383,7 @@ typing = describe "typeHandback" $ do
                     [ Asked
                         ( Asking
                             (Question (QId run 7) Stuck (oneLine "two stores"))
-                            implement
+                            slicesAwait
                             (Subagent (AgentRole "implementer"))
                         )
                         mempty
@@ -405,7 +405,7 @@ typing = describe "typeHandback" $ do
                 "implementer"
                 "NEEDS_DECISION stuck: two stores\nGap: tool papercut slow grep\nGap: odd words"
             )
-            `shouldBe` Right ([QId run 7], replicate 2 (GapArea (oneLine "implement")))
+            `shouldBe` Right ([QId run 7], replicate 2 (GapArea (oneLine "implement_slice")))
 
     describe "a child's hand-back at the fan-out" $ do
         let fromChild = typed atFanOut "engineer"
@@ -502,15 +502,15 @@ typing = describe "typeHandback" $ do
   where
     atGather = runAt (fuelSet Balanced : take 2 happyPath)
     findings = "| Concern | Finding | Change | Source | Confidence |"
-    -- At implement, slice s1's implementer at work.
+    -- At the slices' await, slice s1's implementer at work.
     atImplement = runAt (fuelSet Balanced : take 16 happyPath)
-    -- At implement, s1's brief changed while its implementer works on version 1.
+    -- At the slices' await, s1's brief changed while its implementer works on version 1.
     atImplementV2 =
         runAt
             ( fuelSet Balanced
                 : take 16 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
             )
-    -- At implement, two implementers at work, one per slice of the plan.
+    -- At the slices' await, two implementers at work, one per slice of the plan.
     twoImplementing =
         runAt
             ( fuelSet Balanced
@@ -526,7 +526,7 @@ typing = describe "typeHandback" $ do
     slicesEnd version ending = SliceMoved s1 (WorkerEnded version ending)
     implementDone =
         stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))
-    atReview = runAt (fuelSet Balanced : take 21 happyPath)
+    atReview = runAt (fuelSet Balanced : take 20 happyPath)
     atFix = runAt fixEvents
     -- At the fix, a fixer at work: its span open.
     fixing =
@@ -544,12 +544,12 @@ typing = describe "typeHandback" $ do
             )
     fixEvents =
         fuelSet Balanced
-            : take 21 happyPath
+            : take 20 happyPath
                 <> map
                     (Took mempty)
                     [outcome (ReviewRows sha), outcome (PickLoop (Picks Set.empty Map.empty))]
     atFanOut = tenXAt (plainTask "t1" [] :| []) [Spawned (childOf "c1" "t1")]
-    implement = StateName "implement"
+    slicesAwait = StateName "implementers"
     engineers = StateName "engineers"
     isLeft = either (const True) (const False)
 

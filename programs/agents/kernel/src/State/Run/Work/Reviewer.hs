@@ -40,7 +40,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Void (Void, absurd)
 import Numeric.Natural (Natural)
-import State.Category.Flow (AgentRole (..))
+import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel (..))
 import State.Category.Meter (Limit (..))
 import State.Requirement qualified as Requirement
@@ -72,6 +72,7 @@ import State.Run.Work (
     Work,
  )
 import State.Run.Work qualified as Work
+import State.Step.Fan qualified as Fan
 
 -- | No status is recorded of a reviewer: its lifecycle is its workers'.
 type ReviewerWork = Work ReviewerId Reviewer Void ()
@@ -83,7 +84,7 @@ kind :: Kind AsSpan ReviewerId Reviewer Void
 kind =
     Kind
         { noun = "reviewer"
-        , worker = AgentRole "reviewer"
+        , worker = Fan.reviewer
         , runsAs =
             AsSpan
                 { successors = PerFuel {low = 1, balanced = 2, max = 3}

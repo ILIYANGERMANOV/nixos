@@ -629,7 +629,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                    ]
                                )
 

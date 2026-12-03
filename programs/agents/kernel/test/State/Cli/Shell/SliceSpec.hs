@@ -1,6 +1,6 @@
 {- | The engineer's slices end to end over the test doubles: the lead draws
-them, @state next@ sends their implementers, and @implement@ ends only once
-every slice is merged.
+them, @state next@ sends their implementers, and the slices' await ends by
+itself only once every slice is merged.
 -}
 module State.Cli.Shell.SliceSpec (spec) where
 
@@ -21,7 +21,7 @@ import Test.Hspec (
 spec :: Spec
 spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
     it
-        "ends implement only once all three are merged, S3 sent only after S1 and S2 merged"
+        "leaves the slices' await and joins only once all three are merged, S3 sent only after S1 and S2 merged, with no record by the lead"
         $ \world -> do
             outs <-
                 driveOut
@@ -50,17 +50,16 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                 `shouldBe` [ "slice_added -> slice"
                            , "slice_added -> slice"
                            , "slice_added -> slice"
-                           , "slice.done -> implement"
-                           , "slice_spawned -> implement"
-                           , "slice_spawned -> implement"
-                           , "slice_handed_back -> implement"
-                           , "slice_merged -> implement"
-                           , "slice_handed_back -> implement"
-                           , "slice_merged -> implement"
-                           , "slice_spawned -> implement"
-                           , "slice_handed_back -> implement"
-                           , "slice_merged -> implement"
-                           , "implement.done -> skip_refactor"
+                           , "slice.done -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> skip_refactor"
                            , "skip_refactor.skip -> review"
                            ]
 
@@ -199,6 +198,61 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             (,) <$> count "slice_stopped" world <*> count "span_ended" world
                 `shouldReturn` (1, 1)
 
+    describe "the lead's records when a hook misses" $ do
+        it
+            "walks three slices from the spawns past the slices' await and its join, with no hook firing and no override"
+            $ \world -> do
+                outs <-
+                    driveOut
+                        world
+                        ( atSliceStep
+                            <> [ Slicing ["add", "S1", "Build", "one"]
+                               , Slicing ["add", "S2", "Build", "two"]
+                               , Slicing ["add", "S3", "--after", "S1", "Build", "on", "one"]
+                               , Record ["slice.done"]
+                               , Slicing ["spawned", "S1"]
+                               , Slicing ["spawned", "S2"]
+                               , SliceHandback "S1" ready
+                               , Merged "S1"
+                               , Slicing ["spawned", "S3"]
+                               , SliceHandback "S2" ready
+                               , Merged "S2"
+                               , SliceHandback "S3" ready
+                               , Merged "S3"
+                               ]
+                        )
+                events <- loggedEvents world
+
+                recorded (concat (drop (length atSliceStep + 1) outs))
+                    `shouldBe` [ "slice_added -> slice"
+                               , "slice_added -> slice"
+                               , "slice_added -> slice"
+                               , "slice.done -> implementers"
+                               , "slice_spawned -> implementers"
+                               , "slice_spawned -> implementers"
+                               , "slice_handed_back -> implementers"
+                               , "slice_merged -> implementers"
+                               , "slice_spawned -> implementers"
+                               , "slice_handed_back -> implementers"
+                               , "slice_merged -> implementers"
+                               , "slice_handed_back -> implementers"
+                               , "slice_merged -> skip_refactor"
+                               , "skip_refactor.skip -> review"
+                               ]
+                filter (`elem` ["overridden", "implement.done"]) events `shouldBe` []
+
+        it
+            "merges a slice whose hand-back was never recorded, leaving the slices' await"
+            $ \world -> do
+                _ <- drive world (drawnOnly <> [Slicing ["spawned", "s1"]])
+                merged <-
+                    succeeded =<< state world ["slice", "merged", "s1", Text.replicate 40 "a"]
+                said <- succeeded =<< state world ["next"]
+
+                recorded (merged <> said)
+                    `shouldBe` ["slice_merged -> skip_refactor", "skip_refactor.skip -> review"]
+                count "slice_handed_back" world `shouldReturn` 0
+
     describe "a worker that ended with no hand-back recorded" $ do
         it "is flagged by next until its hand-back is piped in" $ \world -> do
             _ <- drive world drawnOnly
@@ -246,7 +300,7 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
 
             filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
   where
-    -- Slice s1 drawn and the run at implement, no worker sent.
+    -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]
     -- The spawn hook sends s1's implementer a1, its spawner's hook binding it.
     sentByHook world = do

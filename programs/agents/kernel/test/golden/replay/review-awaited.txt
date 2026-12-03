@@ -1,0 +1,28 @@
+== state show
+run: 00010203 (review)
+step: judge
+fuel: balanced
+reviewers:
+  blockers (locked, standard): done
+  G1 (group of R1 R2): done
+
+== state next
+RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]...
+  at judge: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to handback
+  fuel: balanced
+Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.
+
+== state resume
+resume run 00010203 (review), active at judge, fuel balanced
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+goal: none - log it: state record instructed goal '<the user's request, word for word>'
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+
+context map (load on demand, or in a subagent):
+  raw log: state dump 00010203
+

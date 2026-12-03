@@ -322,7 +322,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "skips ready on a targeted PR, as GitHub reads it by its url" $
             due
                 withPr
-                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 26 happyPath)))
+                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 25 happyPath)))
                 `shouldBe` Just (Took (scopePath "engineer") (outcome (ReadySkipped prUrl)))
         it
             "explains each discussion question before it is asked, as the architect's discussion does"
@@ -422,7 +422,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` choosing
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
-        explainedAt (runAt (knobs Balanced <> take 21 happyPath))
+        explainedAt (runAt (knobs Balanced <> take 20 happyPath))
             `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
                        , "outcomes:"
                        , "  review.clean - on to describe"
@@ -687,7 +687,7 @@ spec = describe "State.Protocol.Advice" $ do
     it "names a subagent's role with its article" $
         map
             (Text.isPrefixOf "at refactor: a step a refactorer subagent runs")
-            (take 1 (explainedAt (runAt (knobs Balanced <> take 20 happyPath))))
+            (take 1 (explainedAt (runAt (knobs Balanced <> take 19 happyPath))))
             `shouldBe` [True]
 
     it "advises a scoped step's outcomes under their qualified names" $ do
@@ -753,7 +753,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ due
                     withPr {pr = Just (PullRequest draftPr IsReady)}
                     (runUnder userRound (knobs Balanced <> take n happyPath))
-              | n <- [12, 26]
+              | n <- [12, 25]
               ]
                 `shouldBe` [Just (stepTook (DraftDone draftPr)), Just (stepTook (ReadySkipped prUrl))]
 
@@ -1257,7 +1257,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` ( Question (QId run 1) Pick (oneLine "which rows?")
                            ,
                                [ Asked
-                                    (Asking (Question (QId run 1) Pick (oneLine "which rows?")) implement Itself)
+                                    (Asking (Question (QId run 1) Pick (oneLine "which rows?")) slicesAwait Itself)
                                     mempty
                                ]
                            , "ANSWER yourself"
@@ -1301,7 +1301,7 @@ spec = describe "State.Protocol.Advice" $ do
             (oneLine "the plan holds")
             (oneLine "none")
             Nothing
-    implement = StateName "implement"
+    slicesAwait = StateName "implementers"
     atImplement = runAt (knobs Balanced <> take 15 happyPath)
     -- An engineer run inlining 10x, at the scope's first state.
     inTenXScope =
@@ -1314,7 +1314,7 @@ spec = describe "State.Protocol.Advice" $ do
     spentOf meter state =
         [ line | line <- factLines g noFacts state, (meter <> ": ") `Text.isPrefixOf` line
         ]
-    atRefactor = runAt (knobs Balanced <> take 19 happyPath)
+    atRefactor = runAt (knobs Balanced <> take 18 happyPath)
     -- This many question rounds on the presented plan, each back through present.
     questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
     tenXRun events =
@@ -1370,7 +1370,7 @@ spec = describe "State.Protocol.Advice" $ do
             , "state record gather.interview"
             , "state record gather.research"
             ]
-    atReady = runAt (knobs Balanced <> take 26 happyPath)
+    atReady = runAt (knobs Balanced <> take 25 happyPath)
     -- One review round with a row, fixed, and the next round's rows.
     looped =
         [ stepTook (PickLoop (Picks (Set.singleton (Label "A")) Map.empty))
@@ -1378,7 +1378,7 @@ spec = describe "State.Protocol.Advice" $ do
         , stepTook (ReReviewRows sha)
         ]
     atPick fuel rest =
-        runAt (knobs fuel <> take 21 happyPath <> [stepTook (ReviewRows sha)] <> rest)
+        runAt (knobs fuel <> take 20 happyPath <> [stepTook (ReviewRows sha)] <> rest)
     picked rows = stepTook (PickLoop (Picks (Set.fromList (map Label rows)) Map.empty))
     fixDone = stepTook (FixDone commit)
     fixed = [fixDone, stepTook (ReReviewRows sha)]
@@ -1392,14 +1392,14 @@ spec = describe "State.Protocol.Advice" $ do
     -- A Design question the run's own row forwards: asked, then forwarded at once.
     askedUp line above =
         ( which
-        , [Asked (Asking which implement Itself) mempty, Forwarded which.qid above]
+        , [Asked (Asking which slicesAwait Itself) mempty, Forwarded which.qid above]
         , line
         )
     -- A Pick question the run's own row answers, sent to the user at once.
     askedPick line above =
         let rows = Question (QId run 1) Pick (oneLine "which rows?")
          in ( rows
-            , [Asked (Asking rows implement Itself) mempty, Forwarded rows.qid above]
+            , [Asked (Asking rows slicesAwait Itself) mempty, Forwarded rows.qid above]
             , line
             )
 

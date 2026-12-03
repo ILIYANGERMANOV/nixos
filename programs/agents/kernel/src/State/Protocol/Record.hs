@@ -45,7 +45,6 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (ScopePath, nameText, unqualify)
 import State.Category.Fuel (
     choices,
-    everyArea,
     fuelName,
     parseByName,
     parseFuel,
@@ -61,6 +60,7 @@ import State.Category.Graph (
     placeName,
  )
 import State.Category.Meter (AtCap (..))
+import State.Category.Path (landing)
 import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
@@ -211,12 +211,12 @@ commandOption :: Text -> Text -> Option
 commandOption command means = Option command means False
 
 -- | The record of an event along its edge, saying where the run goes.
-recordOption :: EventName -> Edge Node -> Option
-recordOption event edge = commandOption (recordCommand event) (goes edge)
+recordOption :: OpenGraph -> EventName -> Edge Node -> Option
+recordOption g event edge = commandOption (recordCommand event) (goes g edge)
 
--- | Where an edge takes the run, in words.
-goes :: Edge Node -> Text
-goes edge = case (edge.arrow, edge.to, edge.back) of
+-- | Where an edge takes the run, in words: the state it rests at ('landing').
+goes :: OpenGraph -> Edge Node -> Text
+goes g edge = case (edge.arrow, landing g edge.to, edge.back) of
     (Stay, _, _) -> "the run stays here"
     (Along _, At place, Just loop) ->
         "back to "
@@ -270,8 +270,8 @@ capRecords g place atCap = case atCap of
             <> [commandOption "state stop rounds <why>" "stops the run: the budget is used up"]
     Extend -> extendOption : if null exits then outs else exits
   where
-    exits = [recordOption event edge | (event, edge) <- leaving g place]
-    outs = [recordOption event edge | (event, edge) <- outOf place g.edges]
+    exits = [recordOption g event edge | (event, edge) <- leaving g place]
+    outs = [recordOption g event edge | (event, edge) <- outOf place g.edges]
 
 -- | The user's yes to one more interview round, and why.
 extend :: Recordable
@@ -324,7 +324,9 @@ usageOf r =
         Switch -> "[--" <> flag.name <> "]"
     given flag = "--" <> flag.name <> " " <> flag.value
 
--- | Every event a lead records by hand, in the order a run meets them.
+{- | Every event a lead records by hand, in the order a run meets them: each
+step's outcome but 'State.Step.Catalog.unrecordedEvents'.
+-}
 recordables :: [Recordable]
 recordables =
     [ atRoot
@@ -425,8 +427,6 @@ recordables =
                         )
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
-           , -- Any area: the slices' merges built it, and no worker's Touches line is read for it.
-             atHead Implement (ImplementDone . (`Commit` everyArea))
            , atHead Refactor RefactorDone
            , atHead Review ReviewClean
            , atHead Review ReviewRows
@@ -438,7 +438,6 @@ recordables =
            , atHead ReReview ReReviewRows
            , tier
            , grouping
-           , nothing AwaitReviewersDone
            , picks Judge JudgeDone
            , nothing HandBackDone
            , atHead Describe DescribeDone

@@ -58,7 +58,11 @@ stateDiagram-v2
   confirm --> present: questions
   adjust --> gather: done
   draft --> slice: done
-  slice --> implement: done
+  slice --> implement_slice: done
+  implement_slice --> implementers: each_done
+  implement_slice --> implement_slice: spawned
+  implementers --> implement: done
+  implementers --> implementers: handed_back
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> review: skip
@@ -201,7 +205,8 @@ One review of a PR, or of the diff from a base, led by the review-lead:
 2. **Tier** the diff and record its facts: the kernel seeds the locked
    reviewers from them by one rule.
 3. **Group** the requirements, one reviewer per group.
-4. **Await** the reviewers.
+4. **Fork** a reviewer per locked lane and per group. Their await goes on
+   by itself once every reviewer is done.
 5. **Judge** their findings, a verdict per requirement.
 6. **Hand back** once.
 
@@ -219,8 +224,11 @@ stateDiagram-v2
   [*] --> fuel
   fuel --> tier: set
   tier --> group: done
-  group --> await_reviewers: done
-  await_reviewers --> judge: done
+  group --> review_group: done
+  review_group --> review_agents: each_done
+  review_group --> review_group: spawned
+  review_agents --> judge: done
+  review_agents --> review_agents: handed_back
   judge --> handback: done
   handback --> [*]: done
 
@@ -303,12 +311,13 @@ Source: [`blocks` in `Chief.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d
 |---|---|---|
 | lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `pick`, `await_ci`, `ready`, `breakdown`, `merge`, `route`, `next`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `simplify_plan`, `standards_plan` | finds facts; reports where a plan could be simpler or follow a standard |
-| `reviewer` | `align_plan` | reports where a plan breaks the engineering instructions |
-| `implementer` | `implement` | builds one slice of the plan |
+| `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one requirement group |
+| `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `review`, `re_review` | one review pass (a re-review reads only the fix) |
 | `fixer` | `fix`, `describe`, `visual`, `simplify_pr`, `fix_pr` | fixes rows, writes the PR text and its visuals, fixes red CI |
-| await | `*/researchers`, `engineers`, `delegates` | waits for every worker or child to hand back |
+| await | `*/researchers`, `implementers`, `review_agents`, `engineers`, `delegates` | waits for every worker or child to hand back |
+| join | `implement` | passes at once after its await: no one records it |
 | fan-out | `spawn_engineers`, `spawn_delegates` | starts one child run per task |
 
 The lead is the agent that ran the flow's skill (`/engineer`,
@@ -389,6 +398,8 @@ stateDiagram-v2
   state "engineer/adjust" as engineer__adjust
   state "engineer/draft" as engineer__draft
   state "engineer/slice" as engineer__slice
+  state "engineer/implement_slice" as engineer__implement_slice
+  state "engineer/implementers" as engineer__implementers
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
@@ -453,6 +464,8 @@ stateDiagram-v2
   state "building/open_plan" as building__open_plan
   state "building/draft" as building__draft
   state "building/slice" as building__slice
+  state "building/implement_slice" as building__implement_slice
+  state "building/implementers" as building__implementers
   state "building/implement" as building__implement
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
@@ -529,7 +542,11 @@ stateDiagram-v2
   engineer__confirm --> engineer__present: questions
   engineer__adjust --> engineer__gather: done
   engineer__draft --> engineer__slice: done
-  engineer__slice --> engineer__implement: done
+  engineer__slice --> engineer__implement_slice: done
+  engineer__implement_slice --> engineer__implementers: each_done
+  engineer__implement_slice --> engineer__implement_slice: spawned
+  engineer__implementers --> engineer__implement: done
+  engineer__implementers --> engineer__implementers: handed_back
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
   engineer__skip_refactor --> engineer__review: skip
@@ -630,7 +647,11 @@ stateDiagram-v2
   proposing__adjust --> proposing__plan: done
   building__open_plan --> building__draft: done
   building__draft --> building__slice: done
-  building__slice --> building__implement: done
+  building__slice --> building__implement_slice: done
+  building__implement_slice --> building__implementers: each_done
+  building__implement_slice --> building__implement_slice: spawned
+  building__implementers --> building__implement: done
+  building__implementers --> building__implementers: handed_back
   building__implement --> building__skip_refactor: done
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip

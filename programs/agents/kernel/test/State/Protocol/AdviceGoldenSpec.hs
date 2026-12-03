@@ -4,6 +4,7 @@ leave what @state next@ tells an agent in these flows as it was.
 -}
 module State.Protocol.AdviceGoldenSpec (spec) where
 
+import Control.Applicative ((<|>))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
@@ -11,11 +12,18 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
-import State.Category.Path (forkPasses)
+import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
 import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
+import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+ )
 import State.Run.Event (
     AgentRole (..),
     Event (..),
@@ -36,6 +44,7 @@ import State.Run.EventGen (
     absolutePath,
     fuelSet,
     logOf,
+    requirementId,
     sliceId,
     sliceOf,
     titled,
@@ -47,13 +56,16 @@ import State.Run.RunGen (
     loadSteps,
     mergeSha,
     plainTask,
+    reviewGraph,
     runAt,
     tenXAt,
     tenXGraph,
     toSlice,
  )
+import State.Step.Artifact (Branch (..), ReviewTarget (..))
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
+import State.Step.ReviewRun (Outcome (TierDone))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO)
 
@@ -74,8 +86,11 @@ spec = describe "the advice at every state" $ do
                 tenXGraph
                 (tenXAt (plainTask "t1" [] :| [plainTask "t2" ["t1"]]) [])
             )
-    it "of the engineer's slices, at slice and implement, is as pinned" $
+    it "of the engineer's slices, at slice and their await, is as pinned" $
         golden "advice/slices.txt" (Text.unlines (map (slicesAt steps) sliceScenes))
+    it
+        "of a review run, its blockers and one group planted, none sent, is as pinned"
+        $ golden "advice/review.txt" (everyState steps reviewGraph reviewAt)
     it "of the architect, at each Fuel, is as main printed it" $
         golden
             "advice/architect.txt"
@@ -85,6 +100,34 @@ spec = describe "the advice at every state" $ do
                 ]
             )
   where
+    -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
+    reviewAt =
+        either
+            (error . show)
+            id
+            ( replay
+                reviewGraph
+                ( logOf
+                    ( Started
+                        ( Start
+                            ReviewFlow
+                            "notes"
+                            (ByUser OwnPr)
+                            Set.empty
+                            (absolutePath "/work")
+                            Nothing
+                            (Just (ReviewsFrom (Branch "main")))
+                        )
+                        :| [ fuelSet Balanced
+                           , Took
+                                mempty
+                                (outcome (TierDone (Tiered (Code NotTrivial) (DiffFacts False False))))
+                           , ReviewerPlanted (Locked (Blockers Standard))
+                           , ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                           ]
+                    )
+                )
+            )
     architectAt fuel =
         either
             (error . show)
@@ -119,16 +162,18 @@ slicesAt steps (Scene title fuel events) =
   where
     run = runAt (fuelSet fuel : toSlice <> events)
 
-{- | The slice step with none drawn and with four; @implement@ with #548's
+{- | The slice step with none drawn and with four; the slices' await with #548's
 mix (merged, ready, running on a changed brief, waiting), with a stale
-hand-back, with a slice out of retries, and with every slice running.
+hand-back, with a slice out of retries, with every slice running, and with
+every slice dropped: while an implementer still runs, and with none, which
+leaves the await.
 -}
 sliceScenes :: [Scene]
 sliceScenes =
     [ Scene "slice, none drawn" Max []
     , Scene "slice, four drawn" Max fourDrawn
     , Scene
-        "implement, one merged, one ready, one running on a changed brief, one waiting"
+        "implementers, one merged, one ready, one running on a changed brief, one waiting"
         Max
         ( toImplement
             <> sentDone "S1"
@@ -138,7 +183,7 @@ sliceScenes =
                ]
         )
     , Scene
-        "implement, S1 and S3 merged, S2 done, S4 waiting"
+        "implementers, S1 and S3 merged, S2 done, S4 waiting"
         Max
         ( toImplement
             <> sentDone "S1"
@@ -148,7 +193,7 @@ sliceScenes =
             <> sentDone "S2"
         )
     , Scene
-        "implement, a changed slice's worker handed back its old brief"
+        "implementers, a changed slice's worker handed back its old brief"
         Max
         ( toImplement
             <> [ sent "S1" 1
@@ -157,26 +202,37 @@ sliceScenes =
                ]
         )
     , Scene
-        "implement, a slice handed back unfinished"
+        "implementers, a slice handed back unfinished"
         Max
         ( toImplement
             <> [sent "S1" 1, SliceMoved (sliceId "S1") (WorkerEnded 1 BriefHandedOver)]
         )
     , Scene
-        "implement at Low, a slice failed once, another out of retries"
+        "implementers at Low, a slice failed once, another out of retries"
         Low
         ( toImplement
             <> [sent "S1" 1, failed "S1", sent "S1" 1, failed "S1"]
             <> [sent "S3" 1, failed "S3"]
         )
     , Scene
-        "implement, S1 and S3 running"
+        "implementers, S1 and S3 running"
         Max
         (toImplement <> [sent "S1" 1, sent "S3" 1])
     , Scene
-        "implement, S1's worker ended with no hand-back recorded, S3 running"
+        "implementers, S1's worker ended with no hand-back recorded, S3 running"
         Max
         (endedSilently (toImplement <> [sent "S1" 1, sent "S3" 1, spanFor "S1"]))
+    , Scene
+        "implementers, every slice dropped, an implementer briefed for no slice running"
+        Max
+        ( toImplement
+            <> [implementerSpan "Build it.\n"]
+            <> dropAll
+        )
+    , Scene
+        "implementers, every slice dropped and no implementer running: the await is left"
+        Max
+        (toImplement <> dropAll)
     ]
   where
     fourDrawn =
@@ -186,16 +242,18 @@ sliceScenes =
         , SliceAdded (sliceOf "S4" ["S2", "S3"])
         ]
     toImplement = fourDrawn <> [Took mempty (outcome SliceDone)]
+    dropAll = map (SliceDropped . sliceId) ["S4", "S2", "S3", "S1"]
     sent slice version = SliceMoved (sliceId slice) (WorkerSent version)
     sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
     failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
     merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha)
-    spanFor slice =
+    spanFor slice = implementerSpan ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
+    implementerSpan brief =
         SpanStarted
             ( SpanStart
                 (AgentRole "implementer")
                 (Harness "claude-code")
-                ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
+                brief
                 Nothing
                 Nothing
             )
@@ -220,7 +278,7 @@ everyState steps flowGraph run =
             <> "\n"
             <> printed moved (advise steps flowGraph noFacts moved)
         | place <- Set.toList (places flowGraph)
-        , -- A parallel's fork state passes at once: no run rests there.
-        isNothing (forkPasses flowGraph place)
+        , -- A parallel's fork state and a pure join pass at once: no run rests there.
+        isNothing (forkPasses flowGraph place <|> joinPasses flowGraph place)
         , let moved = run {at = At place}
         ]

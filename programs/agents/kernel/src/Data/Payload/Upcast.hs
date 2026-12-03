@@ -42,12 +42,15 @@ data Upcaster
       PickVerdictsByText
     deriving stock (Eq, Show)
 
--- | What this kernel ships: no alias, no retired type, the picks' upcaster.
+{- | What this kernel ships: no alias; @await_reviewers.done@ retired, as
+the reviewers' await now goes on by itself and its row carried nothing; the
+picks' upcaster.
+-}
 shipped :: Upcasts
 shipped =
     Upcasts
         { aliases = Map.empty
-        , retired = Set.empty
+        , retired = Set.fromList ["await_reviewers.done"]
         , upcasters =
             Map.fromList
                 [ ("pick.final", [PickVerdictsByText])

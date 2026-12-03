@@ -41,6 +41,7 @@ import State.Category.Graph (
     Place (..),
     graph,
     outOf,
+    placeName,
     places,
  )
 import State.Category.Graph qualified as Graph
@@ -54,6 +55,7 @@ import State.Category.Step (
     outcomes,
  )
 import State.Category.Ty (NotSum, TyOf (..))
+import State.Flow.Collect (Sing (Collect), implementers)
 import State.Flow.Combinator (choiceLoop, parallel, upTo)
 import State.Flow.Triage (Sing (..))
 import State.Step.Build (BuildStep (..), Sing (..))
@@ -158,7 +160,7 @@ spec = describe "State.Category.Graph" $ do
                             :-> Do Describe
                             :> Flow.Exit
                             :& #big
-                            :-> Do Implement
+                            :-> Do ImplementSlice
                             :> Await engineerGroup
                             :> upTo 9 Stop (Step (Merge "engineers"))
                             :& End
@@ -196,6 +198,21 @@ spec = describe "State.Category.Graph" $ do
               , void (graph (Do Describe :> Do FixPR :> Scope "x" (Do FixPR)))
               ]
                 `shouldBe` [Left (SameState (StateName "fix_pr")), Right ()]
+
+    describe "a pure join" $ do
+        it "marks a pure join right after its await, gone on by its outcome" $
+            (\g -> [(placeName place, join) | (place, join) <- Map.toList g.joins])
+                <$> graph (parallel implementers Id :> Do Collect :> Do Refactor)
+                `shouldBe` Right [(StateName "collect", OutcomeName "done")]
+
+        it
+            "refuses a pure join entered other than by an await's done: the work before it would go unawaited"
+            $ [ graph (Do Collect :> Do Refactor)
+              , graph (Each (Do Refactor) :> Do Collect)
+              ]
+                `shouldBe` [ Left (JoinNotAwaited (Place [0] mempty (StateName "collect")))
+                           , Left (JoinNotAwaited (Place [1] mempty (StateName "collect")))
+                           ]
 
     describe "a choice" $ do
         it
@@ -283,8 +300,8 @@ researcherGroup :: Group 'Ctx
 researcherGroup = Group "researchers" (AgentRole "researcher")
 
 engineerChild ::
-    Flow (DoS PlanS :>> DoS Implement :>> DoS Describe) 'Ctx 'Nothing 'PR
-engineerChild = Do PlanS :> Do Implement :> Do Describe
+    Flow (DoS PlanS :>> DoS ImplementSlice :>> DoS Describe) 'Ctx 'Nothing 'PR
+engineerChild = Do PlanS :> Do ImplementSlice :> Do Describe
 
 -- | A fix of a red CI, capped as the ship flow caps it.
 fixCapped :: Flow (CappedS (DoS FixPR)) 'PR 'Nothing 'PR

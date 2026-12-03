@@ -82,8 +82,11 @@ states g steps =
         | place <- Set.toList (places g)
         ]
   where
-    -- A group's fork fans out and its await waits for the children; any other unnamed state, a pick or a skip, is the lead's own.
+    {- A group's fork fans out and its await waits for the children; a pure
+    join passes at once; any other unnamed state, a pick or a skip, is the lead's own.
+    -}
     runBy place = case (stepNamed place.name, Map.lookup place g.groupStates) of
+        _ | Map.member place g.joins -> "join"
         (Just (AnyStep _ (SomeStep s)), _) -> case (row steps s).runner of
             Agent agent _ -> roleText agent
             Inline -> "you"

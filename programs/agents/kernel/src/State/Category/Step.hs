@@ -350,6 +350,17 @@ data Outcomes (e :: Maybe Ty) (o :: Ty) where
     'State.Category.Flow.Fork', whose group's await takes the hand-back.
     -}
     OpensChildren :: (NotSum o) => Outcomes 'Nothing o
+    {- | A pure join, @'List a -> a@ with no work of its own: right after its
+    group's 'State.Category.Flow.Await' it goes on at once, by its one
+    outcome, which no one records. A log may still hold it, from before
+    the step was a pure join: the run passed it, so it changes nothing.
+    -}
+    PureJoin :: (NotSum o) => OutcomeName -> Outcomes 'Nothing o
+    {- | A forked child's own done, the step a 'State.Category.Flow.Fork'
+    runs: its worker's hand-back carries it in the child's span, so no lead
+    records it. Its edge is a continuing one's.
+    -}
+    ChildDone :: (NotSum o) => OutcomeName -> Outcomes 'Nothing o
 
 -- | Every outcome name, exit first.
 outcomeNames :: Outcomes e o -> [OutcomeName]
@@ -359,6 +370,8 @@ outcomeNames = \case
     exits@(ExitsOneOf continue) -> exitNames exits <> [continue]
     branches@Branches -> branchNames branches
     OpensChildren -> [spawnedOutcome, handedBackOutcome]
+    PureJoin join -> [join]
+    ChildDone done -> [done]
 
 -- | A branching step's outcome names: its summands' labels, in the sum's order.
 branchNames :: forall ss. Outcomes 'Nothing ('Sum ss) -> [OutcomeName]
@@ -382,6 +395,8 @@ continueEvent s = EventName (stepName s) $ case outcomes s of
     Continues continue -> continue
     ExitsOr _ continue -> continue
     ExitsOneOf continue -> continue
+    PureJoin join -> join
+    ChildDone done -> done
     -- Unreached: a forked step declares no continuing outcome, and the step table's catalog check refuses a reader of one.
     OpensChildren -> error (show (stepName s) <> " is forked: it has no continuing outcome")
 

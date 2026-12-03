@@ -46,8 +46,10 @@ import State.Category.Meter (AtCap (..), Limit (..))
 import State.Category.Ty (Summands, Ty, TyOf (..))
 import State.Flow.Combinator (
     ChoiceLoopS,
+    ParallelS,
     SkippableS,
     choiceLoop,
+    parallel,
     skippable,
     skippableBlock,
     upTo,
@@ -55,6 +57,7 @@ import State.Flow.Combinator (
  )
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Step.Build (BuildStep (..), Sing (..))
+import State.Step.Fan qualified as Fan
 import State.Step.Gather (GatherStep (..), Sing (..))
 import State.Step.Pick (Over, PickLabels)
 import State.Step.Plan (PlanStep (..), Sing (..), refineName)
@@ -210,19 +213,28 @@ type RefineS = DoS SimplifyP :>> DoS StandardsP :>> DoS AlignP
 
 {- | @draft@ opens the draft PR before the first commit, so each slice's
 branch starts off the PR branch. At @slice@ the lead draws the plan as a
-graph of slices; @implement@ awaits them, left only once every live slice
-is merged. Balanced skips the refactor at or below 100 changed lines, Low
-on a trivial task.
+graph of slices; an implementer builds each, and the group's await is left
+by itself once every live slice is settled: merged or dropped. @implement@
+joins the slices' diffs at once. Balanced skips the refactor at or below
+100 changed lines, Low on a trivial task.
 -}
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
     Do Draft
         :> Do SliceS
+        :> parallel implementers (Do ImplementSlice)
         :> Do Implement
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
+  where
+    -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
+    implementers = Group Fan.implementers Fan.implementer
 
 type BuildS =
-    DoS Draft :>> DoS SliceS :>> DoS Implement :>> SkippableS 'Diff (DoS Refactor)
+    DoS Draft
+        :>> DoS SliceS
+        :>> ParallelS (DoS ImplementSlice)
+        :>> DoS Implement
+        :>> SkippableS 'Diff (DoS Refactor)
 
 {- | The review flow, one 'Diff' in and one out, so another flow can glue it
 in: whoever does supplies the requirements the diff must meet. A clean

@@ -180,8 +180,10 @@ is no arrow: it leaves a request at its state and turns to another.
 | engineer/confirm | you | adjusted: engineer/adjust; confirmed: engineer/draft; questions: engineer/present |
 | engineer/adjust | you | done: engineer/gather |
 | engineer/draft | you | done: engineer/slice |
-| engineer/slice | you | done: engineer/implement |
-| engineer/implement | implementer | done: engineer/skip_refactor |
+| engineer/slice | you | done: engineer/implement_slice |
+| engineer/implement_slice | implementer | each_done: engineer/implementers; spawned: engineer/implement_slice |
+| engineer/implementers | await | done: engineer/implement; handed_back: engineer/implementers |
+| engineer/implement | join | done: engineer/skip_refactor |
 | engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/review |
 | engineer/refactor | refactorer | done: engineer/review |
 | engineer/review | review-lead | clean: engineer/describe; rows: engineer/pick |
@@ -245,8 +247,10 @@ is no arrow: it leaves a request at its state and turns to another.
 | proposing/adjust | you | done: proposing/plan |
 | building/open_plan | you | done: building/draft |
 | building/draft | you | done: building/slice |
-| building/slice | you | done: building/implement |
-| building/implement | implementer | done: building/skip_refactor |
+| building/slice | you | done: building/implement_slice |
+| building/implement_slice | implementer | each_done: building/implementers; spawned: building/implement_slice |
+| building/implementers | await | done: building/implement; handed_back: building/implementers |
+| building/implement | join | done: building/skip_refactor |
 | building/skip_refactor | you | run: building/refactor; skip: next |
 | building/refactor | refactorer | done: next |
 | reviewing/open_branch | you | done: reviewing/review |

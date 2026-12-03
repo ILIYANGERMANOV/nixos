@@ -140,7 +140,8 @@ genFlow = do
     AnyFlow plan <- genEndo planKit
     Gen.choice
         [ ( \(AnyFlow diff) (AnyFlow pr) ->
-                AnyFlow (ctx :> Do PlanS :> plan :> Do Implement :> diff :> Do Describe :> pr)
+                AnyFlow
+                    (ctx :> Do PlanS :> plan :> Do ImplementSlice :> diff :> Do Describe :> pr)
           )
             <$> genEndo diffKit
             <*> genEndo prKit
@@ -159,7 +160,7 @@ genFlow = do
             )
         ]
   where
-    engineer = Do PlanS :> Do Implement :> Do Describe
+    engineer = Do PlanS :> Do ImplementSlice :> Do Describe
 
 {- | A term from @Diff@ to @PR@ that branches: a triage whose two branches go
 on, or a pick of one of two.
@@ -174,7 +175,7 @@ genBranching =
             , inFresh
                 ( ( \(AnyFlow small) (AnyFlow big) ->
                         AnyFlow
-                            (Do Triage :> Case (#small :-> small :& #big :-> Do Implement :> big :& End))
+                            (Do Triage :> Case (#small :-> small :& #big :-> Do ImplementSlice :> big :& End))
                   )
                     <$> genBranching
                     <*> genBranching
@@ -389,6 +390,7 @@ redrawn g =
                 g.loops
         , caps = Map.mapKeys (\metered -> metered {place = ranked metered.place}) g.caps
         , groupStates = Map.mapKeys ranked g.groupStates
+        , joins = Map.mapKeys ranked g.joins
         }
   where
     ranks = Map.fromList (zip (Set.toList (places g)) [0 ..])

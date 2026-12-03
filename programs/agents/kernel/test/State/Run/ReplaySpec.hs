@@ -26,9 +26,16 @@ import State.Cli.View (showRun)
 import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
-import State.Run.Event (Envelope (..), Picks (..), StateName (..), stepTook)
+import State.Review.Reviewer (ReviewerId (GroupId))
+import State.Run.Event (
+    Envelope (..),
+    Event (ReviewerDropped),
+    Picks (..),
+    StateName (..),
+    stepTook,
+ )
 import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
-import State.Run.RunGen (g, loadSteps, tenXGraph)
+import State.Run.RunGen (g, loadSteps, reviewGraph, tenXGraph)
 import State.Step.Review (Outcome (PickFinal))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
@@ -50,6 +57,15 @@ spec = describe "an in-flight log, as stored" $ do
     midReview <- runIO (stored "engineer-mid-review")
     -- The same run on to its third review and a final pick at version 1 too.
     textVerdicts <- runIO (stored "engineer-text-verdicts")
+    {- The same run cut after its slice's merge and the implement.done that
+    merge logged, before implement was a pure join past the slices' await.
+    -}
+    implemented <- runIO (stored "engineer-implemented")
+    {- A review run cut after its reviewers handed back and the
+    await_reviewers.done the lead recorded, before the reviewers were a fork
+    whose await goes on by itself.
+    -}
+    awaited <- runIO (stored "review-awaited")
     it
         "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
         ( golden
@@ -59,6 +75,40 @@ spec = describe "an in-flight log, as stored" $ do
     it
         "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
         (golden "replay/engineer-mid-review.txt" (views steps g (replayed g midReview)))
+    it
+        "replays an old engineer run's implement.done after its last merge as a no-op, to skip_refactor"
+        ( golden
+            "replay/engineer-implemented.txt"
+            (views steps g (replayed g implemented))
+        )
+    it
+        "replays an old review run's await_reviewers.done, a retired row, as a no-op, to judge"
+        ( golden
+            "replay/review-awaited.txt"
+            (views steps reviewGraph (replayed reviewGraph awaited))
+        )
+    it
+        "replays an old review run cut while its reviewers run at their await: group.done came before their plants"
+        ( golden
+            "replay/review-spawned.txt"
+            (views steps reviewGraph (replayed reviewGraph (rowsUpTo 10 awaited)))
+        )
+    it
+        "holds an old review run at its await after group.done, before the reviewers it plants"
+        $ nodeName (snd (replayed reviewGraph (rowsUpTo 6 awaited))).at
+            `shouldBe` StateName "review_agents"
+    it
+        "leaves the reviewers' await once the rest hand back, a group's reviewer dropped before its spawn"
+        $ let rows = Text.lines awaited
+              -- Planted both, spawned and handed back blockers alone.
+              (logged, _) = replayed reviewGraph (Text.unlines (take 9 rows <> [rows !! 10]))
+              drop' =
+                (NonEmpty.last logged)
+                    { seq = (NonEmpty.last logged).seq + 1
+                    , event = ReviewerDropped (GroupId 1)
+                    }
+           in nodeName . (.at) <$> replay reviewGraph (logged <> (drop' :| []))
+                `shouldBe` Right (StateName "judge")
     it
         "replays an engineer run past its review by text verdicts to describe"
         ( golden
@@ -80,6 +130,10 @@ spec = describe "an in-flight log, as stored" $ do
 -- | The fixture's rows, as @state dump@ printed them.
 stored :: String -> IO Text
 stored name = Text.readFile ("test/golden/replay/" <> name <> ".jsonl")
+
+-- | The fixture's first @n@ rows: the run as it stood at that seq.
+rowsUpTo :: Int -> Text -> Text
+rowsUpTo n = Text.unlines . take n . Text.lines
 
 -- | The run's log, read from the rows as the store reads them, and the run it replays to.
 replayed :: OpenGraph -> Text -> (NonEmpty Envelope, RunState)

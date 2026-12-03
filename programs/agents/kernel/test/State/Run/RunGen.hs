@@ -314,8 +314,7 @@ happyPath =
         <> oneSliceMerged
         <> map
             (Took mempty)
-            ( [ outcome (ImplementDone commit)
-              , runOf "refactor"
+            ( [ runOf "refactor"
               , outcome (RefactorDone sha)
               , outcome (ReviewClean sha)
               ]
@@ -341,7 +340,7 @@ toSlice =
             )
 
 {- | One slice drawn at @slice@, its implementer done and its branch merged:
-from @slice@ to the last slice's merge at @implement@.
+from @slice@ past the slices' await, which the merge leaves, and its join.
 -}
 oneSliceMerged :: [Event]
 oneSliceMerged =
@@ -468,12 +467,12 @@ genAcceptedOn own on = do
     lines into it (a stopgap, a turn away) and replay it unchanged.
     -}
     handBack place = (1, pure [Took place.scope (outcome ResearchHandedBack)])
-    {- The engineer's slices, so its run gets past @slice@ and @implement@:
+    {- The engineer's slices, so its run gets past @slice@ and their await:
     a slice drawn at the one, merged at the other. A second is refused.
     -}
     sliced place = case placeName place of
         StateName "slice" -> [(5, pure [SliceAdded (sliceOf "s1" [])])]
-        StateName "implement" -> [(5, pure oneMerged)]
+        StateName "implementers" -> [(5, pure oneMerged)]
         _ -> []
     oneMerged = [e | e@(SliceMoved _ _) <- oneSliceMerged]
     -- Each line accepted, in order: the run after them and the next seq; none when one is refused or logged already.

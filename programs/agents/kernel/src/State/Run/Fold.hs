@@ -89,14 +89,13 @@ module State.Run.Fold (
     fanIn,
     currentFan,
     inScope,
-    implementedBy,
     plantedBy,
 ) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, void)
 import Data.Bifunctor qualified as Bifunctor
-import Data.Foldable (for_, maximumBy, traverse_)
+import Data.Foldable (for_, maximumBy, toList, traverse_)
 import Data.Functor ((<&>))
 import Data.List (find, genericLength, isSuffixOf, partition)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -126,7 +125,6 @@ import State.Category.Fuel (
     PerFuel,
     SkipWhen (..),
     atFuel,
-    everyArea,
  )
 import State.Category.Graph (
     Arrow (..),
@@ -152,9 +150,9 @@ import State.Category.Meter (
     owedBy,
     spentBy,
  )
-import State.Category.Path (awaitDone, forkPasses, step)
+import State.Category.Path (awaitDone, forkPasses, joinPasses, step)
 import State.Category.Step (
-    EventName,
+    EventName (..),
     Outcome,
     SomeOutcome (..),
     SomeStep (..),
@@ -165,7 +163,7 @@ import State.Category.Step (
 import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (Reviewer (Grouped), ReviewerId)
+import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
@@ -205,7 +203,6 @@ import State.Run.Event (
     Check,
     Child (..),
     ChildTask (..),
-    Commit (..),
     DraftPr,
     Envelope (..),
     EpicName,
@@ -221,10 +218,8 @@ import State.Run.Event (
     PlanCall (ParentDecided),
     RunId,
     Said (Ended),
-    Sha,
     Shape (..),
     SliceId,
-    SliceMove (..),
     SpanEnding (..),
     SpanId (..),
     Start (..),
@@ -260,12 +255,12 @@ import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
-import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (
+    Awaited (..),
     FanStep,
     Outcome (..),
+    awaitedNamed,
     breakdownName,
-    fanNamed,
     fanOf,
     mergeName,
  )
@@ -340,6 +335,12 @@ data RunState = RunState
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
+    , grouping :: [Either Lane (NonEmpty RequirementId)]
+    {- ^ What the reviewers the last @group.done@ plants ('planting') stand
+    for ('seatOf'): the reviewers' await holds until each is planted. This
+    kernel writes them before the outcome, in its write; an older one wrote
+    them after it.
+    -}
     , tiered :: Maybe Tiered
     -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
     , judgement :: Maybe Picks
@@ -702,6 +703,7 @@ begin g envelope = case runStart envelope.event of
                 , slices = Work.empty
                 , requirements = Requirement.empty
                 , reviewers = Work.empty
+                , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
                 , endedUnreported = Set.empty
@@ -1225,7 +1227,9 @@ triagedBy role untriaged = case break ((== role) . fst) untriaged of
 {- | Moves along the outcome's edge, after the outcome spends its step's
 meter and its problems join the rounds it ends. A forked child's hand-back
 (@research.handed_back@) is taken anywhere, before its bind too, and
-changes nothing: its agent's return closes its entry in the 'ledger'.
+changes nothing: its agent's return closes its entry in the 'ledger'. So
+does a pure join's outcome, logged before the step was a pure join: the
+run never stands at one, it passed it ('joined').
 -}
 took ::
     OpenGraph ->
@@ -1237,12 +1241,18 @@ took ::
 took g state n scope outcome@(AnyOutcome _ some)
     | any (\cap -> owedBy cap.meter (RecordedOutcome some) == Just Closes) g.caps =
         Right state
+    | isJoin (tookEvent scope outcome) = Right state
     | otherwise = walked g state n scope outcome
+  where
+    isJoin event =
+        or
+            [ EventName (placeName place) join == event | (place, join) <- Map.toList g.joins
+            ]
 
 {- | A group's 'State.Category.Flow.Await' goes on by itself once every
 child handed back (an AND-join): no one records its @done@, as the
 run's ledger already holds the fact. A parallel's fork state goes on at once
-('forkPasses'). At any other state, the run stays.
+('forkPasses'), as does a pure join ('joinPasses'). At any other state, the run stays.
 -}
 joined :: OpenGraph -> Natural -> RunState -> RunState
 joined g n state = case state.at of
@@ -1251,6 +1261,7 @@ joined g n state = case state.at of
         , awaitedOpen g state place == 0 ->
             joined g n (movedOn g n edge state)
         | Just edge <- forkPasses g place -> joined g n (movedOn g n edge state)
+        | Just edge <- joinPasses g place -> joined g n (movedOn g n edge state)
     At _ -> state
     Out -> state
     Exit -> state
@@ -1475,6 +1486,11 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , published = effect.pr <|> state.published
                 , ticket = effect.written <|> state.ticket
                 , tiered = effect.tierSet <|> state.tiered
+                , grouping = case effect.reviewing of
+                    Just (Partitions groups) ->
+                        [seatOf reviewer | ReviewerPlanted reviewer <- planting state groups]
+                    Just StillPartitions -> state.grouping
+                    Nothing -> state.grouping
                 , judgement = effect.picked <|> state.judgement
                 , latest =
                     (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
@@ -1562,14 +1578,16 @@ data Effect = Effect
 
 {- | A review run's outcome needs: the groups it draws partition the live
 requirements within the cap; the groups its reviewers hold still do, as a
-requirement edit since asks a regroup; every reviewer is done.
+requirement edit since asks a regroup. The reviewers' await needs no
+outcome: it is left by itself once every reviewer is settled ('awaitedOpen').
 -}
-data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions | Reviewed
+data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions
 
-{- | @slice@ is done once the plan holds a live slice; @implement@, the
-slices' await, once every live slice is settled: merged or dropped.
+{- | @slice@ is done once the plan holds a live slice. The slices' await
+needs no outcome: it is left by itself once every live slice is settled
+('awaitedOpen').
 -}
-data Slicing = Drawn | AllMerged
+data Slicing = Drawn
 
 -- | Why a block may be skipped: a level that skips it, or a round on an existing PR, which keeps it.
 data Skipping = ByLevel Name (PerFuel SkipWhen) | ByShape
@@ -1625,7 +1643,7 @@ tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
 tieredBy = \case
     TierDone tiered -> Just tiered
     GroupDone _ -> Nothing
-    AwaitReviewersDone -> Nothing
+    ReviewGroupDone -> Nothing
     JudgeDone _ -> Nothing
     HandBackDone -> Nothing
 
@@ -1634,7 +1652,7 @@ reviewingBy :: Outcome (s :: ReviewRunStep) l -> Maybe Reviewing
 reviewingBy = \case
     TierDone _ -> Nothing
     GroupDone groups -> Just (Partitions groups)
-    AwaitReviewersDone -> Just Reviewed
+    ReviewGroupDone -> Nothing
     JudgeDone _ -> Just StillPartitions
     HandBackDone -> Nothing
 
@@ -1643,13 +1661,13 @@ judgementBy :: Outcome (s :: ReviewRunStep) l -> Maybe Picks
 judgementBy = \case
     TierDone _ -> Nothing
     GroupDone _ -> Nothing
-    AwaitReviewersDone -> Nothing
+    ReviewGroupDone -> Nothing
     JudgeDone picks -> Just picks
     HandBackDone -> Nothing
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
 drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel; or every reviewer is done. A diff swept alone
+cap at the run's Fuel. A diff swept alone
 ('sweptAlone') takes no group: the lead judges each requirement itself, as
 the judge's totality still asks.
 -}
@@ -1659,10 +1677,6 @@ reviewed state = \case
     StillPartitions ->
         partitioned
             [group | Grouped _ group <- Work.nodesOf Reviewer.kind state.reviewers]
-    Reviewed ->
-        Bifunctor.first
-            (ReviewerRefused . Reviewer.SpanRefused)
-            (Work.leave Reviewer.kind state.reviewers)
   where
     partitioned groups = case (alone, groups) of
         (True, []) -> Right ()
@@ -1751,7 +1765,8 @@ startsRequest = \case
 slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
 slicingOf = \case
     SliceDone -> Just Drawn
-    ImplementDone _ -> Just AllMerged
+    ImplementSliceDone -> Nothing
+    ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
     RefactorDone _ -> Nothing
 
@@ -1761,92 +1776,9 @@ sliced slices = \case
     Drawn -> case Work.nodesOf Slice.kind slices of
         [] -> Left NoSlice
         _ : _ -> Right ()
-    AllMerged ->
-        Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
 
-{- | The @implement.done@ a slice's merge or drop logs in its own write
-(10x ruling on 94770b4c:51): at @implement@, the one that leaves every live
-slice settled exits the slices' await by itself, so the log holds the
-event the path takes. Its commit is the merge's, or HEAD for a drop; its
-areas any, as an implementer's hand-back with no @Touches:@ line reads.
-None for any other event, elsewhere, or with a slice still unsettled.
--}
-implementedBy ::
-    OpenGraph -> RunState -> Natural -> Maybe Sha -> Event -> Maybe Event
-implementedBy g state n worktreeHead event = do
-    sha <- case event of
-        SliceMoved _ move -> case move of
-            SliceMerged merged -> Just merged
-            WorkerSent _ -> Nothing
-            WorkerStopped -> Nothing
-            WorkerEnded _ _ -> Nothing
-        SliceDropped _ -> worktreeHead
-        Started _ -> Nothing
-        Targeted _ -> Nothing
-        Extended _ -> Nothing
-        Gapped _ -> Nothing
-        Took _ _ -> Nothing
-        Stopped _ -> Nothing
-        Overridden _ _ -> Nothing
-        Refused _ -> Nothing
-        Asked _ _ -> Nothing
-        RetaggedSecurity _ -> Nothing
-        RuledOn _ _ -> Nothing
-        Forwarded _ _ -> Nothing
-        Answered {} -> Nothing
-        QuestionParked _ _ -> Nothing
-        Spawning _ -> Nothing
-        Spawned _ -> Nothing
-        Resumed _ _ -> Nothing
-        HandedBack {} -> Nothing
-        TaskMoved _ _ -> Nothing
-        Held _ _ -> Nothing
-        ActedOn _ _ -> Nothing
-        TaskAdded _ _ -> Nothing
-        TaskChanged _ _ -> Nothing
-        TaskDropped _ -> Nothing
-        Restarted -> Nothing
-        WorkerHandedBack _ _ -> Nothing
-        AgentEnded _ -> Nothing
-        Suspended _ _ -> Nothing
-        Focused _ -> Nothing
-        Voided _ _ -> Nothing
-        WorktreeMoved _ _ -> Nothing
-        ArtifactLogged {} -> Nothing
-        Noted {} -> Nothing
-        HandedOver _ -> Nothing
-        SessionStarted _ -> Nothing
-        GapMoved _ _ -> Nothing
-        SpanStarted _ -> Nothing
-        SpanEnded {} -> Nothing
-        EpicMoved _ _ -> Nothing
-        TaskHead _ _ -> Nothing
-        TaskBaseChanged {} -> Nothing
-        Instructed _ _ -> Nothing
-        UserNeeded _ -> Nothing
-        UserNeededDone _ _ -> Nothing
-        StopgapSet {} -> Nothing
-        StopgapUnset _ _ -> Nothing
-        SliceAdded _ -> Nothing
-        SliceChanged _ -> Nothing
-        RequirementAdded _ _ -> Nothing
-        RequirementChanged _ _ -> Nothing
-        RequirementDropped _ -> Nothing
-        ReviewerPlanted _ -> Nothing
-        ReviewerDropped _ -> Nothing
-        ReviewerMoved _ _ -> Nothing
-    after <- either (const Nothing) Just (applyEvent g state n event)
-    place <- case after.at of
-        At place -> Just place
-        Out -> Nothing
-        Exit -> Nothing
-    let done = Catalog.outcome (ImplementDone (Commit sha everyArea))
-    _ <- edgeHere g after (tookEvent place.scope done)
-    either (const Nothing) Just (sliced after.slices AllMerged)
-    Just (Took place.scope done)
-
-{- | The reviewers a @group.done@ plants in its own write, as a slice's
-merge logs @implement.done@: at the run's first grouping, the locked set by
+{- | The reviewers a @group.done@ plants in its own write, before it, so the
+reviewers' await it leads to waits on them: at the run's first grouping, the locked set by
 the one seed rule ("State.Review.Seed"), then a reviewer per group in place
 of the groups before. A regroup (the run moved back to @group@) replaces the
 group reviewers alone: the locked set stays as planted, so a regroup from no
@@ -1856,14 +1788,17 @@ carry (a known gap). None for any other event, or one the fold refuses.
 plantedBy :: OpenGraph -> RunState -> Natural -> Event -> [Event]
 plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) of
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
-        Just (Partitions groups) -> seeded groups <> Reviewer.regrouped groups state.reviewers
+        Just (Partitions groups) -> planting state groups
         Just StillPartitions -> []
-        Just Reviewed -> []
         Nothing -> []
     (Just _, Left _) -> []
     (Nothing, _) -> []
+
+-- | The events that plant the reviewers of these groups, as 'plantedBy' says.
+planting :: RunState -> [NonEmpty RequirementId] -> [Event]
+planting state groups = seeded <> Reviewer.regrouped groups state.reviewers
   where
-    seeded groups = case (state.tiered, firstGrouping) of
+    seeded = case (state.tiered, firstGrouping) of
         (Just tiered, True) ->
             Reviewer.seeding
                 ( lockedReviewers
@@ -1886,6 +1821,7 @@ built :: Outcome (s :: BuildStep) l -> Maybe DraftPr
 built = \case
     DraftDone pr -> Just pr
     SliceDone -> Nothing
+    ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
 
@@ -2131,23 +2067,67 @@ spend g state recorded = case state.at of
         Right (if spent == 0 then meters else Map.insert metered spent meters)
 
 {- | At a group's 'State.Category.Flow.Await', the 'ledger''s open children
-of its role, and a fan-out's tasks not yet settled with no child running:
-the state is left only at none (an AND-join). None elsewhere.
+of its role, and the work nodes the group waits on not yet settled with no
+worker at work on them, or not yet planted ('unworked'): the state is left
+only at none (an AND-join). None elsewhere.
 -}
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
         genericLength (filter ((== group.runner) . (.role)) (ledger g state))
-            + sum
-                [ genericLength (filter (`notElem` running fan) (Work.unsettled Task.kind fan))
-                | Just name <- [fanNamed place.name]
-                , let fan = fanIn state.fans (ScopedFan place.scope name)
-                ]
+            + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0
+
+{- | The awaited work's live nodes not settled with no worker at work on
+them, as the 'ledger' counts those: a fan-out's tasks with no child
+running, or slices or reviewers with no open span. Reviewers count too
+while the last grouping's are not all planted ('unplanted'), whatever the
+order its rows were written in. A run holds one plan of slices and one of
+reviewers, whatever the await's scope.
+-}
+unworked :: RunState -> ScopePath -> Awaited -> Natural
+unworked state scope = \case
+    Tasks name ->
+        let fan = fanIn state.fans (ScopedFan scope name)
+         in idle
+                [ref.task | childRun <- Work.running fan, Tasked ref <- [childRun.child.task]]
+                (Work.unsettled Task.kind fan)
+    Slices ->
+        idle
+            [slice | OnSlice slice <- spanNodes]
+            (Work.unsettled Slice.kind state.slices)
+    Reviewers ->
+        idle
+            [reviewer | OnReviewer reviewer <- spanNodes]
+            (Work.unsettled Reviewer.kind state.reviewers)
+            + unplanted state
   where
-    running fan =
-        [ref.task | childRun <- Work.running fan, Tasked ref <- [childRun.child.task]]
+    spanNodes = map (.node) state.workers
+    idle worked = genericLength . filter (`notElem` worked)
+
+{- | The last grouping's reviewers no reviewer planted, live or dropped,
+stands for yet: one dropped since was planted, and holds no await. A group
+reviewer is matched by its requirements, not its number: this kernel's
+@group.done@ finds its reviewers planted already, by numbers past those its
+own 'planting' would give. An older log's regroup that drew a group it had
+may leave before that group's new plant (a known gap: old logs only).
+-}
+unplanted :: RunState -> Natural
+unplanted state =
+    genericLength (filter (`notElem` standing) state.grouping)
+  where
+    standing =
+        [ seatOf reviewer
+        | listed <- toList state.reviewers.breakdown
+        , reviewer <- toList listed.nodes
+        ]
+
+-- | What a reviewer stands for, whatever its number: its lane, or its group's requirements.
+seatOf :: Reviewer -> Either Lane (NonEmpty RequirementId)
+seatOf = \case
+    Locked locked -> Left (laneOf locked)
+    Grouped _ group -> Right group
 
 {- | The capped forks whose budget holds the run: a forked child's
 hand-back is recorded at one, in its scope, wherever the run is in the

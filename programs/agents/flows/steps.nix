@@ -163,8 +163,13 @@ let
       group = reviewStep {
         task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
       };
-      await_reviewers = reviewStep {
-        task = "Review: spawn one `reviewer` per locked reviewer and per requirement group, as pragmatic-review's spawn phase says. Record `await_reviewers.done` once each handed back.";
+      # Forked: each reviewer runs it while the run awaits the group of reviewers.
+      review_group = reviewStep {
+        runner = "reviewer";
+        # The lead's prompt carries the brief: a reviewer loads no skill.
+        skills = [ ];
+        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
       };
       judge = reviewStep {
         task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";
@@ -391,7 +396,8 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
-    implement = {
+    # Forked: each slice's implementer runs it while the run awaits the group of implementers.
+    implement_slice = {
       runner = "implementer";
       lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
@@ -402,6 +408,16 @@ in
       ];
       skills = [ ];
       prose = buildingProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
+    # A pure join: the run passes it at once, once every live slice is settled.
+    implement = {
+      runner = "inline";
+      task = "Build: the slices' diffs are merged into the PR branch; nothing to record.";
+      tools = [ ];
+      skills = [ "engineer" ];
+      prose = leadProse;
       ops = [ ];
       flows = [ "engineer" ];
     };

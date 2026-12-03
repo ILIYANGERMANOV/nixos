@@ -16,12 +16,18 @@ module State.Step.Fan (
     mergeName,
     fanOf,
     fanNamed,
+    Awaited (..),
+    implementers,
+    implementer,
+    reviewAgents,
+    reviewer,
+    awaitedNamed,
 ) where
 
 import Data.List (find)
 import Data.Text (Text)
 import State.Category.Effect qualified as Effect
-import State.Category.Flow (Name, nameText, namedState)
+import State.Category.Flow (AgentRole (..), Name, nameText, namedState)
 import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
@@ -134,6 +140,39 @@ fanOf name =
 -- | The fan-out whose 'State.Category.Flow.Await' state, named by its group, this is.
 fanNamed :: StateName -> Maybe Name
 fanNamed name = find ((== name) . namedState) fanOuts
+
+{- | The work nodes an await's group waits on beyond its open workers:
+a fan-out's tasks, the engineer's slices or a review run's reviewers.
+'State.Run.Fold.awaitedOpen' reads each from its own work.
+-}
+data Awaited = Tasks Name | Slices | Reviewers
+    deriving stock (Eq, Show)
+
+-- | The engineer's group of implementers, one per slice: its await waits on the slices.
+implementers :: Name
+implementers = "implementers"
+
+-- | The role of each of 'implementers': the worker of a slice.
+implementer :: AgentRole
+implementer = AgentRole "implementer"
+
+{- | A review run's group of reviewers: its await waits on the reviewers.
+Not @reviewers@: the architect's group of review leads holds that name.
+-}
+reviewAgents :: Name
+reviewAgents = "review_agents"
+
+-- | The role of each of 'reviewAgents': the worker of a reviewer.
+reviewer :: AgentRole
+reviewer = AgentRole "reviewer"
+
+-- | The work the 'State.Category.Flow.Await' state, named by its group, waits on: none for another group.
+awaitedNamed :: StateName -> Maybe Awaited
+awaitedNamed name = snd <$> find ((== name) . namedState . fst) awaits
+  where
+    awaits =
+        [(fan, Tasks fan) | fan <- fanOuts]
+            <> [(implementers, Slices), (reviewAgents, Reviewers)]
 
 -- | Each round that leaves its PRs open: another round of the fan-out.
 instance Meter Merge where
