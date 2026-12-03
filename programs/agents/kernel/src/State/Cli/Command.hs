@@ -1754,6 +1754,10 @@ data CommandRefusal
       OutsideRunTree EventRef RunId
     | -- | A @state sql@ statement not run. Only told, as no run takes it.
       SqlRefused SqlRefusal
+    | {- | A final pick judging these requirements not met while a Re-review
+      is left. The fold takes it, so a log that holds one still replays.
+      -}
+      ReReviewLeft (NonEmpty Requirement.RequirementId)
     deriving stock (Eq, Show)
 
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
@@ -1781,6 +1785,19 @@ explainRefusal g fuel at = \case
             "name a line state dump <run> prints"
     OutsideRunTree ref caller -> outsideRunTree ref caller
     SqlRefused refusal -> sqlRefused refusal
+    ReReviewLeft rids ->
+        let unmet = Text.unwords (map Requirement.requirementIdText (toList rids))
+         in Failure
+                BadInput
+                "pick.final"
+                ( "a Re-review is left and the pick judges "
+                    <> unmet
+                    <> " not met: a Not met requirement is fixed and reviewed again"
+                )
+                ( "state record pick.loop with the same --row and --verdict: a fixer fixes "
+                    <> unmet
+                    <> ", then a re_review checks the fix"
+                )
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -2531,6 +2548,7 @@ refusalCode =
             SqlNotReadOnly -> "sql_not_read_only"
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
+        ReReviewLeft {} -> "re_review_left"
 
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.

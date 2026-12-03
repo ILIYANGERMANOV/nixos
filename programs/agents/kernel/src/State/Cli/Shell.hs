@@ -2509,7 +2509,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
         case ( Fold.reviewHolds reviewed state n event
              , Fold.unmetWithReReviewLeft g state event
              ) of
-            (Right (), rid : more) -> Left (Told (unmetLeft (rid :| more)))
+            (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
             (Right (), []) -> Right ()
             (Left _, _) -> Right ()
         {- The file registered first, then the reviewers the outcome plants,
@@ -2679,19 +2679,6 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
         Right text -> Right (Plan [] (\_ _ -> printed text))
   where
     reviewed = reviewRequirements reviewing state
-    unmetLeft rids =
-        let named = Text.unwords (map Requirement.requirementIdText (toList rids))
-         in Failure
-                BadInput
-                "pick.final"
-                ( "a Re-review is left and the pick judges "
-                    <> named
-                    <> " not met: a Not met requirement is fixed and reviewed again"
-                )
-                ( "state record pick.loop with the same --row and --verdict: a fixer fixes "
-                    <> named
-                    <> ", then a re_review checks the fix"
-                )
     parentsRequirements =
         Failure
             BadInput

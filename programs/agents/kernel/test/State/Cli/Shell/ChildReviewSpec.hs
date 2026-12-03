@@ -214,7 +214,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                            )
 
         it
-            "refuses a final pick, writing nothing, while R2 is not met and a Re-review is left"
+            "refuses a final pick, logging the refusal, while R2 is not met and a Re-review is left"
             $ \world -> do
                 engineer <- engineerAtReview world
                 _ <-
@@ -226,7 +226,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 before' <- loggedEvents world
                 refused <- state world ["record", "pick.final"]
 
-                loggedEvents world `shouldReturn` before'
+                drop (length before') <$> loggedEvents world `shouldReturn` ["refused"]
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
