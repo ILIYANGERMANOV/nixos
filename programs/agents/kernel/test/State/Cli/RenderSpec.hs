@@ -46,7 +46,7 @@ spec = describe "State.Cli.Render" $ do
                 , "| Interview questions | up to 15 | up to 60 | up to 200 |"
                 , "| Questions | up to 10 | up to 20 | up to 50 |"
                 , "| Plan rounds | up to 5 | up to 10 | up to 30 |"
-                , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 20 |"
+                , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 8 |"
                 , "| Slices per plan | up to 8 | up to 20 | up to 100 |"
                 , "| Retries per slice | up to 1 | up to 2 | up to 5 |"
                 , "| Successors per slice | up to 3 | up to 6 | up to 20 |"

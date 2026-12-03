@@ -53,7 +53,7 @@ The twelve meters, and one cap of the whole run:
 | Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
 | Questions | `confirm.questions` | engineer, 10x | 10 | 20 | 50 | Extend |
 | Plan rounds | `adjust.done` | engineer, 10x | 5 | 10 | 30 | Stop |
-| Re-reviews | `pick.loop` | engineer | 1 | 6 | 20 | Refuse: only `pick.final` is left |
+| Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
 | Requests | `next.request` | chief | 50 | 200 | 1000 | Extend |

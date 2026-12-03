@@ -58,7 +58,7 @@ spec = Hspec.describe "State.Flow.Block" $ do
                     , ("Interview questions", (UpTo <$> PerFuel 15 60 200, Extend))
                     , ("Plan rounds", (UpTo <$> PerFuel 5 10 30, Stop))
                     , ("Questions", (UpTo <$> PerFuel 10 20 50, Extend))
-                    , ("Re-reviews", (UpTo <$> PerFuel 1 6 20, Refuse))
+                    , ("Re-reviews", (UpTo <$> PerFuel 1 6 8, Refuse))
                     , ("CI fixes", (always (UpTo 5), Stop))
                     ]
                 )

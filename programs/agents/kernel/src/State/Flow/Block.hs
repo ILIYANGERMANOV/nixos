@@ -262,7 +262,7 @@ fixReReview :: Flow FixReReviewS 'Findings 'Nothing 'Diff
 fixReReview =
     Loop
         "fix"
-        (Capped (upToByFuel 1 6 20) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
+        (Capped (upToByFuel 1 6 8) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
 
 type FixReReviewS = LoopS (CappedS (DoS PickRows) :>> DoS Fix :>> DoS ReReview)
 
