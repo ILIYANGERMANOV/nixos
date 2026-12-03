@@ -1,0 +1,34 @@
+== state show
+run: 00010203 (engineer)
+step: skip_refactor
+fuel: balanced
+hooks:
+  gather/research.spawned: the spawn hook, as the lead spawns a researcher
+  gather/research.handed_back: the handback hook, at its hand-back
+  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+
+== state next
+RUN one option below
+  at skip_refactor: an optional block - take one option below, then state next
+  options:
+    state record skip_refactor.run - on to refactor
+    state record skip_refactor.skip - on to spawn_review
+  fuel: balanced
+  Balanced: skip it at or below 100 changed lines, else run it
+
+== state resume
+resume run 00010203 (engineer), active at skip_refactor, fuel balanced
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+goal: none - log it: state record instructed goal '<the user's request, word for word>'
+where:
+  worktree: /work   repo: none
+  pr: https://github.com/o/r/pull/1
+  notes dir: /notes
+read first:
+  plan 00010203:8 /notes/plan.md 8 bytes   load: state artifact show 00010203:8
+
+context map (load on demand, or in a subagent):
+  raw log: state dump 00010203
+
+live state (not in the log): gh pr checks https://github.com/o/r/pull/1; gh pr view https://github.com/o/r/pull/1 --json mergeable
+

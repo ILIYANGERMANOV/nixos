@@ -1,7 +1,8 @@
 {-# LANGUAGE TypeData #-}
 
-{- | The steps of the review flow: review the diff, then, while it has findings,
-pick the rows to fix, fix them and re-review the fix.
+{- | The steps of the review block: join the child review run's findings,
+then, while they hold rows, pick the rows to fix, fix them and re-review
+the fix. 'Review' is historical.
 -}
 module State.Step.Review (
     ReviewStep (..),
@@ -24,18 +25,25 @@ import State.Step.Artifact (
     picksOf,
  )
 
-type data ReviewStep = Review | PickRows | Fix | ReReview
+type data ReviewStep = Review | Judged | PickRows | Fix | ReReview
 
 instance StepSet ReviewStep where
     type Raises s = '[]
 
     type Sig Review = '( 'Diff, 'Just 'Diff, 'Findings)
+    type Sig Judged = '( 'List 'Findings, 'Nothing, 'Findings)
     type Sig PickRows = '( 'Findings, 'Just 'Diff, 'Findings)
     type Sig Fix = '( 'Findings, 'Nothing, 'Diff)
     type Sig ReReview = '( 'Diff, 'Just 'Diff, 'Findings)
 
     data Sing s where
+        {- \| Historical: the engineer's own first review, before the review
+        block forked a child review run. No flow draws it, so 'layerSteps'
+        leaves it out; its outcomes still decode, and an old log's replay
+        ("State.Run.Fold"'s @reviewedInline@).
+        -}
         Review :: Sing Review
+        Judged :: Sing Judged
         PickRows :: Sing PickRows
         Fix :: Sing Fix
         ReReview :: Sing ReReview
@@ -43,17 +51,21 @@ instance StepSet ReviewStep where
     data Outcome s l where
         ReviewClean :: Sha -> Outcome Review 'Exited
         ReviewRows :: Sha -> Outcome Review 'Continued
+        -- \| The child review's findings joined, a pure join no one records.
+        JudgedDone :: Outcome Judged 'Continued
         PickFinal :: Picks -> Outcome PickRows 'Exited
         PickLoop :: Picks -> Outcome PickRows 'Continued
         FixDone :: Commit -> Outcome Fix 'Continued
         ReReviewClean :: Sha -> Outcome ReReview 'Exited
         ReReviewRows :: Sha -> Outcome ReReview 'Continued
 
-    layerSteps = [SomeStep Review, SomeStep PickRows, SomeStep Fix, SomeStep ReReview]
+    layerSteps = [SomeStep Judged, SomeStep PickRows, SomeStep Fix, SomeStep ReReview]
       where
         _listsEvery :: Sing (s :: ReviewStep) -> ()
         _listsEvery = \case
+            -- Historical: no flow draws it.
             Review -> ()
+            Judged -> ()
             PickRows -> ()
             Fix -> ()
             ReReview -> ()
@@ -61,12 +73,14 @@ instance StepSet ReviewStep where
     stepName =
         StateName . \case
             Review -> "review"
+            Judged -> "judged"
             PickRows -> "pick"
             Fix -> "fix"
             ReReview -> "re_review"
 
     outcomes = \case
         Review -> ExitsOr (OutcomeName "clean") (OutcomeName "rows")
+        Judged -> PureJoin (OutcomeName "done")
         PickRows -> ExitsOr (OutcomeName "final") (OutcomeName "loop")
         Fix -> Continues (OutcomeName "done")
         ReReview -> ExitsOr (OutcomeName "clean") (OutcomeName "rows")
@@ -74,6 +88,7 @@ instance StepSet ReviewStep where
     pack = \case
         o@(ReviewClean _) -> packed Review o
         o@(ReviewRows _) -> packed Review o
+        o@JudgedDone -> packed Judged o
         o@(PickFinal _) -> packed PickRows o
         o@(PickLoop _) -> packed PickRows o
         o@(FixDone _) -> packed Fix o
@@ -83,6 +98,7 @@ instance StepSet ReviewStep where
     encodeOutcome = \case
         ReviewClean sha -> headData sha
         ReviewRows sha -> headData sha
+        JudgedDone -> mempty
         PickFinal picks -> picksData picks
         PickLoop picks -> picksData picks
         FixDone commit -> commitData commit
@@ -92,6 +108,7 @@ instance StepSet ReviewStep where
     decoders =
         [ Decoder Review (fmap ReviewClean . headOf)
         , Decoder Review (fmap ReviewRows . headOf)
+        , Decoder Judged (const (pure JudgedDone))
         , Decoder PickRows (fmap PickFinal . picksOf)
         , Decoder PickRows (fmap PickLoop . picksOf)
         , Decoder Fix (fmap FixDone . commitOf)

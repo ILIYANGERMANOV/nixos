@@ -32,17 +32,21 @@ Available commands:
   confirm.questions        no arguments
   adjust.done              <correction>
   draft.done               <url> <base> <branch>
-  implement.done           [--touches <area>,...|none]
+  slice.done               no arguments
   refactor.done            no arguments
-  review.clean             no arguments
-  review.rows              no arguments
   pick.final               [--row <label>]... [--verdict
-                           <requirement>=<met|not-met|unverified>]...
+                           R<n>=<met|not-met|unverified>]...
   pick.loop                [--row <label>]... [--verdict
-                           <requirement>=<met|not-met|unverified>]...
+                           R<n>=<met|not-met|unverified>]...
   fix.done                 [--touches <area>,...|none]
   re_review.clean          no arguments
   re_review.rows           no arguments
+  tier.done                <docs-only|code|sensitive> [--changes-model]
+                           [--changes-tests] [--sweep-hit] [--trivial]
+  group.done               [R<n>,... ...]
+  judge.done               [--row <label>]... [--verdict
+                           R<n>=<met|not-met|unverified>]...
+  handback.done            no arguments
   describe.done            no arguments
   visual.done              no arguments
   simplify_pr.done         no arguments
@@ -64,12 +68,9 @@ Available commands:
   direct.done              <note>
   next.request             no arguments
   next.done                no arguments
-  breakdown.done           --tasks <file.json>
+  breakdown.done           no arguments
   task                     <id> <ci|review|merged|kept|round|delivered> <pr> |
-                           add <task.json> | head <id> <sha> | <id> base <base>
-                           --reason <r> [--deps <task>,...|none] | <id> parked
-                           <why> [--pr <url>] [--reason <r>] [--deps
-                           <task>,...|none]
+                           head <id> <sha> | <id> parked <why> [--pr <url>]
   held                     <task> <url>
   acted                    <task> <url>
   spawning                 <task>

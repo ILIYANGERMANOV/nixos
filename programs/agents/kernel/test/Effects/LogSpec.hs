@@ -55,9 +55,10 @@ import State.Run.Event (
     Digest (..),
     Envelope (..),
     Event (..),
-    FlowName (..),
+    LedFlow (..),
     Note (..),
     RefusalCode (..),
+    RunFlow (..),
     RunId,
     Shape (..),
     Source (..),
@@ -470,7 +471,7 @@ started run =
         1
         ( Started
             Start
-                { flow = EngineerFlow
+                { flow = Leads Engineer
                 , notes = "/notes"
                 , principal = ByUser OwnPr
                 , interface = Set.empty
@@ -487,7 +488,7 @@ childOf parent run =
         1
         ( Started
             Start
-                { flow = EngineerFlow
+                { flow = Leads Engineer
                 , notes = "/child"
                 , principal = ByRole (Parent parent (InFan (Tasked (TaskId "t1")))) OwnPr minBound
                 , interface = Set.empty

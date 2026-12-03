@@ -7,6 +7,7 @@ import Data.Either (fromLeft)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
+import State.Category.Flow (Runner (..))
 import State.Category.Graph (
     GroupAt (..),
     GroupOf (..),
@@ -48,7 +49,7 @@ spec = describe "State.Table" $ do
           , Just (Forking group) <- [Map.lookup metered.place g.groupStates]
           , Just (AnyStep _ (SomeStep s)) <- [stepNamed metered.step]
           , Agent runner _ <- [(row steps s).runner]
-          , runner /= group.runner
+          , Agents runner /= group.runner
           ]
             `shouldBe` []
 
@@ -64,14 +65,14 @@ spec = describe "State.Table" $ do
         reparse (KeyMap.insert "fix" (dropField "lead" (rowNamed "fix")) rows)
             `shouldBe` ["fix: a step run by fixer needs a lead"]
 
-    it "refuses a row in a flow no role leads" $
+    it "refuses a row in no flow" $
         reparse
             ( KeyMap.insert
                 "fix"
                 (setValue "flows" (Array (pure (String "qa"))) (rowNamed "fix"))
                 rows
             )
-            `shouldBe` ["fix: flows names qa, which no role leads"]
+            `shouldBe` ["fix: flows names qa, which is no flow"]
 
     it "refuses a row run by a role that leads a flow" $
         reparse (KeyMap.insert "fix" (setField "runner" "10x" (rowNamed "fix")) rows)

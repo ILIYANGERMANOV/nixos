@@ -38,6 +38,7 @@ module State.Run.Event (
     Usage (..),
     unreported,
     FlowName (..),
+    LedFlow (..),
     Principal (..),
     Parent (..),
     Link (..),
@@ -63,7 +64,7 @@ module State.Run.Event (
     Url (..),
     Branch (..),
     Label (..),
-    Requirement (..),
+    VerdictKey (..),
     Check (..),
     StateName (..),
     TaskId (..),
@@ -75,10 +76,14 @@ module State.Run.Event (
     NonBlank,
     Shape (..),
     Target (..),
+    ReviewTarget (..),
+    RunFlow (..),
+    runFlowName,
     PlanCall (..),
     Repo (..),
     Topic (..),
     Tasks,
+    BreakdownTasks (..),
     BreakdownError (..),
     breakdown,
     taskList,
@@ -90,6 +95,11 @@ module State.Run.Event (
     Waiting (..),
     TaskState (..),
     DepsEdit (..),
+    SliceId,
+    Slice (..),
+    SliceMove (..),
+    SliceEnding (..),
+    ReviewerMove (..),
     Instruction (..),
     InstructionKind (..),
     Verbatim,
@@ -118,6 +128,9 @@ import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
+import State.FlowName (LedFlow (..))
+import State.Requirement qualified as Requirement
+import State.Review.Reviewer (Reviewer, ReviewerId)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
     Above,
@@ -133,6 +146,7 @@ import State.Run.Ask (
     Reply (..),
  )
 import State.Run.Epic (EpicMove (..))
+import State.Run.Feedback (Sentiment)
 import State.Run.Gap (Gap, GapMove)
 import State.Run.IJson (IJson)
 import State.Run.Id (
@@ -140,6 +154,7 @@ import State.Run.Id (
     Digest (..),
     EventId (..),
     RunId,
+    SliceId,
     SpanId (..),
     TaskId (..),
     TaskNo (..),
@@ -155,6 +170,7 @@ import State.Step.Artifact (
     Base (..),
     Branch (..),
     BreakdownError (..),
+    BreakdownTasks (..),
     Check (..),
     Commit (..),
     DraftPr (..),
@@ -165,7 +181,8 @@ import State.Step.Artifact (
     Picks (..),
     PlanCall (..),
     Repo (..),
-    Requirement (..),
+    ReviewTarget (..),
+    RunFlow (..),
     Sha (..),
     Shape (..),
     Target (..),
@@ -173,8 +190,10 @@ import State.Step.Artifact (
     Tasks,
     Topic (..),
     Url (..),
+    VerdictKey (..),
     breakdown,
     builtOn,
+    runFlowName,
     taskList,
     tasksInOrder,
  )
@@ -271,11 +290,20 @@ data Event
       Held TaskRef Url
     | -- | The 10x acted on the task's held wake at this url: it is held no more.
       ActedOn TaskRef Url
-    | {- | A task joins the fan-out after its breakdown: a base fix, an epic's
-      final PR. It joins the breakdown logged at this seq; with none, it
-      starts one, at its own seq.
+    | {- | A task joins the fan-out's plan (@state task add@): at the breakdown
+      step, before @breakdown.done@ closes the plan, or after it, as a base
+      fix or an epic's final PR. It joins the breakdown logged at this seq; at
+      its own seq, it starts one.
       -}
       TaskAdded Natural Task
+    | {- | The task of the breakdown logged at this seq is this one from here
+      on, by its id: its other fields replaced whole (@state task change@).
+      -}
+      TaskChanged Natural Task
+    | {- | The task leaves its breakdown: a tombstone, its id never used again
+      (@state task drop@).
+      -}
+      TaskDropped TaskRef
     | {- | The lead's session started afresh, so every agent it had at work
       is gone: no task has one until the 10x sends one again.
       -}
@@ -348,6 +376,36 @@ data Event
       StopgapSet StopgapAt IJson NonBlank
     | -- | A stopgap is in force no more, and why: unsetting one not set changes nothing.
       StopgapUnset StopgapAt NonBlank
+    | -- | A slice joins the engineer's plan, last (@state slice add@).
+      SliceAdded Slice
+    | {- | The slice of its id is this one from here on (@state slice
+      change@): changed once a worker was sent, its brief's next version.
+      -}
+      SliceChanged Slice
+    | -- | The slice leaves the plan: a tombstone, its id never used again.
+      SliceDropped SliceId
+    | -- | A worker sent to the slice or stopped, or the slice merged.
+      SliceMoved SliceId SliceMove
+    | {- | A requirement joins the run under the id the kernel allocated it
+      (@state requirement add@), at its first version.
+      -}
+      RequirementAdded Requirement.RequirementId Requirement.Requirement
+    | -- | A live requirement's text from here on, its next version (@state requirement change@).
+      RequirementChanged Requirement.RequirementId NonBlank
+    | -- | The requirement leaves the run: a tombstone, its id never used again.
+      RequirementDropped Requirement.RequirementId
+    | -- | The user's feedback, its sentiment and words (@state feedback@): logged only, the fold ignores it.
+      FedBack Sentiment NonBlank
+    | {- | A reviewer joins the review's plan: a locked one the kernel's rule
+      seeded, or a requirement group's.
+      -}
+      ReviewerPlanted Reviewer
+    | -- | A group's reviewer leaves the plan: a tombstone, its id never used again.
+      ReviewerDropped ReviewerId
+    | {- | The lead recorded a reviewer's worker by hand (@state reviewer
+      spawned@, @state handback reviewer --reviewer@): a hook missed it.
+      -}
+      ReviewerMoved ReviewerId ReviewerMove
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -366,7 +424,7 @@ tookEvent scope = qualifyEvent scope . outcomeEvent
 by the flow: a flow does not branch on who runs it (law Principal-blind).
 -}
 data Start = Start
-    { flow :: FlowName
+    { flow :: RunFlow
     , notes :: FilePath
     , principal :: Principal
     , interface :: Set Op
@@ -514,6 +572,48 @@ sets them to these, none to many.
 data DepsEdit = DepsKept | DepsSet (Set TaskId)
     deriving stock (Eq, Show)
 
+{- | A slice of an engineer's plan: an implementer's brief, and the slices
+whose merged work it builds on.
+-}
+data Slice = Slice {id :: SliceId, deps :: [SliceId], brief :: NonBlank}
+    deriving stock (Eq, Show)
+
+-- | What happened to a slice's worker, or to the slice's work.
+data SliceMove
+    = -- | A worker was sent, briefed at this version of the slice.
+      WorkerSent Natural
+    | -- | The lead stopped the slice's running worker.
+      WorkerStopped
+    | {- | The slice's worker handed back for this version of its brief, its
+      @Brief: v<n>@ line: a worker steered to a newer brief names that one.
+      -}
+      WorkerEnded Natural SliceEnding
+    | -- | The lead merged the slice's branch into the PR branch: its head then.
+      SliceMerged Sha
+    deriving stock (Eq, Show)
+
+{- | What happened to a reviewer's worker: no version, as a reviewer's
+brief never changes.
+-}
+data ReviewerMove
+    = -- | A worker was sent to the reviewer.
+      ReviewerSent
+    | -- | The reviewer's worker handed back, its line 1 opening with this token.
+      ReviewerHandedBack TokenWord
+    deriving stock (Eq, Show)
+
+-- | How a slice's worker handed back its brief's version.
+data SliceEnding
+    = -- | @READY@: the version is done, its branch ready to merge.
+      BriefDone
+    | -- | @FAILED@ or @BLOCKED@: a retry of the version may follow.
+      BriefFailed
+    | {- | Handed over unfinished, its @Remaining:@ line saying what is left,
+      or stopped on a question: a successor may follow.
+      -}
+      BriefHandedOver
+    deriving stock (Eq, Show, Enum, Bounded)
+
 -- | What the user told the run to keep to, of this kind, in the user's own words.
 data Instruction = Instruction {kind :: InstructionKind, text :: Verbatim}
     deriving stock (Eq, Show)
@@ -585,6 +685,8 @@ labelsOf = \case
     Held {} -> mempty
     ActedOn {} -> mempty
     TaskAdded {} -> mempty
+    TaskChanged {} -> mempty
+    TaskDropped {} -> mempty
     Restarted -> mempty
     WorkerHandedBack {} -> mempty
     AgentEnded {} -> mempty
@@ -605,6 +707,17 @@ labelsOf = \case
     UserNeededDone {} -> mempty
     StopgapSet {} -> mempty
     StopgapUnset {} -> mempty
+    SliceAdded {} -> mempty
+    SliceChanged {} -> mempty
+    SliceDropped {} -> mempty
+    SliceMoved {} -> mempty
+    RequirementAdded {} -> mempty
+    RequirementChanged {} -> mempty
+    RequirementDropped {} -> mempty
+    FedBack {} -> mempty
+    ReviewerPlanted {} -> mempty
+    ReviewerDropped {} -> mempty
+    ReviewerMoved {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

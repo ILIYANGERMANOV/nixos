@@ -14,17 +14,17 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (eqT)
-import Hedgehog (Gen, forAll, (===))
+import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import State.Category.Effect (Handler (..))
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
     Flow (..),
     Group (..),
     Name (..),
+    Runner (..),
     Shape (..),
     branchesWith,
     nameText,
@@ -76,8 +76,10 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Category.Ty (NotSum, TyOf (..))
+import State.Cli.Render (workCaps)
 import State.Flow.Combinator (choice, choiceLoop, nameOf, parallel, upTo)
 import State.Flow.Triage (Sing (..), TriageStep (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Role (RoleDef (..), SomeFlow (..), roles)
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (termSkips)
@@ -128,7 +130,7 @@ spec = describe "laws" $ do
                             Right whole {inPort = entry}
                     other -> other
             ( bisimilar <$> walked "small" <*> graph f
-                , bisimilar <$> walked "big" <*> graph (Do Implement :> g)
+                , bisimilar <$> walked "big" <*> graph (Do ImplementSlice :> g)
                 )
                 === (Right [], Right [])
 
@@ -139,17 +141,18 @@ spec = describe "laws" $ do
                         ( \(AnyFlow f, AnyFlow g, AnyFlow h) ->
                             isRight
                                 ( graph
-                                    (Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End) :> h)
+                                    (Do Triage :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End) :> h)
                                 )
                         )
                         ((,,) <$> genEndo diffKit <*> genEndo diffKit <*> genBranching)
                     )
             ( bisimilar
                     <$> graph
-                        (Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End) :> h)
+                        (Do Triage :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End) :> h)
                     <*> graph
                         ( Do Triage
-                            :> Case (#small :-> f :> h :& #big :-> Do Implement :> g :> Scope copy h :& End)
+                            :> Case
+                                (#small :-> f :> h :& #big :-> Do ImplementSlice :> g :> Scope copy h :& End)
                         )
                 )
                 === Right []
@@ -165,7 +168,7 @@ spec = describe "laws" $ do
                             Right whole {inPort = entry}
                     other -> other
             ( bisimilar <$> walked "small" <*> graph f
-                , bisimilar <$> walked "big" <*> graph (Do Implement :> g)
+                , bisimilar <$> walked "big" <*> graph (Do ImplementSlice :> g)
                 )
                 === (Right [], Right [])
 
@@ -188,7 +191,7 @@ spec = describe "laws" $ do
                 forAll
                     ( (,)
                         <$> genExiting diffKit
-                        <*> (series (AnyFlow (Do Implement)) <$> genExiting diffKit)
+                        <*> (series (AnyFlow (Do ImplementSlice)) <$> genExiting diffKit)
                     )
             drawn (Do Triage :> Catch (Case (#small :-> f :& #big :-> g :& End)))
                 === drawn (Do Triage :> Case (#small :-> Catch f :& #big :-> Catch g :& End))
@@ -209,6 +212,23 @@ spec = describe "laws" $ do
             (bisimilar <$> graph loop <*> graph (Catch (Scope copy body :> loop)))
                 === Right []
 
+        -- Bounded: a nested loop's caps start afresh each time the run enters it, so they bound nothing here.
+        it "a_loop_that_graphs_caps_a_step_of_its_own_outside_nested_loops" . hedgehog $ do
+            AnyFlow body <- forAll (Gen.choice [genBody, genExitFirst])
+            case graph (Loop "outer" body) of
+                Left _ -> cover 5 "refused" True
+                Right g -> do
+                    let nested = foldMap (.body) (Map.delete "outer" g.loops)
+                        outer = foldMap (.body) (Map.lookup "outer" g.loops)
+                        own =
+                            [ metered
+                            | metered <- Map.keys g.caps
+                            , Set.member metered.place outer
+                            , Set.notMember metered.place nested
+                            ]
+                    cover 5 "graphs with a nested loop" (not (Set.null nested))
+                    assert (not (null own))
+
         it "a_sum_exiting_loop_walks_as_its_body_unrolled_once" . hedgehog $ do
             (AnyFlow f, AnyFlow g) <- forAll genSorted
             AnyFlow before <-
@@ -218,7 +238,7 @@ spec = describe "laws" $ do
                         (genEndo diffKit)
                     )
             let body = before :> sorts
-                branches = Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+                branches = Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End)
             ( bisimilar
                     <$> graph (sorted body f g)
                     <*> graph (Catch (Scope copy body :> Loop "sort" body) :> branches)
@@ -333,6 +353,10 @@ spec = describe "laws" $ do
               ]
                 `shouldBe` []
 
+        it
+            "allows each level at least the work graph's caps of the level below, in every kind"
+            $ [name | (name, limit) <- workCaps, not (monotone (<=) limit)] `shouldBe` []
+
         -- Keep: Fuel skips only what may go; the kept steps run at every level.
         it "never lets a Fuel level skip a kept step, in every role's flow" $
             [ (r.name, name)
@@ -361,8 +385,8 @@ genPolishActions =
 triaged ::
     Flow f 'Diff 'Nothing 'PR ->
     Flow g 'Diff 'Nothing 'PR ->
-    Flow (DoS Triage :>> CaseS '[f, DoS Implement :>> g]) 'Diff 'Nothing 'PR
-triaged f g = Do Triage :> Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+    Flow (DoS Triage :>> CaseS '[f, DoS ImplementSlice :>> g]) 'Diff 'Nothing 'PR
+triaged f g = Do Triage :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End)
 
 {- | A loop of the body, which exits as a sum, then a case of its two
 summands: the shape of a sum exit, as 'triaged' is of a sum out.
@@ -371,8 +395,10 @@ sorted ::
     Flow s 'Diff ('Just ('Sum '[ '("small", 'Diff), '("big", 'Plan)])) 'Diff ->
     Flow f 'Diff 'Nothing 'PR ->
     Flow g 'Diff 'Nothing 'PR ->
-    Flow (LoopS s :>> CaseS '[f, DoS Implement :>> g]) 'Diff 'Nothing 'PR
-sorted body f g = Loop "sort" body :> Case (#small :-> f :& #big :-> Do Implement :> g :& End)
+    Flow (LoopS s :>> CaseS '[f, DoS ImplementSlice :>> g]) 'Diff 'Nothing 'PR
+sorted body f g =
+    Loop "sort" body
+        :> Case (#small :-> f :& #big :-> Do ImplementSlice :> g :& End)
 
 -- | A capped sort: what bounds a loop that exits as a sum.
 sorts ::
@@ -385,7 +411,7 @@ sorts = upTo 3 Stop (Step Sort)
 
 -- | The group 'parallel' forks its children into, in the laws.
 engineers :: Group 'Diff
-engineers = Group "engineers" (AgentRole "engineer")
+engineers = Group "engineers" (ChildRuns EngineerFlow)
 
 -- | A capped fix of a PR: what bounds a choice loop over PRs.
 fixCapped :: Flow (CappedS (DoS FixPR)) 'PR 'Nothing 'PR
@@ -430,6 +456,13 @@ genBody =
             <*> Gen.element diffKit.exiting
             <*> genEndo diffKit
         ]
+
+-- | A loop body whose way round, if any, comes after its exit: its caps, if any, sit in nested loops.
+genExitFirst :: Gen (AnyFlow 'Diff ('Just 'Diff) 'Diff)
+genExitFirst =
+    (\f g -> series f (series (AnyFlow Flow.Exit) g))
+        <$> genEndo diffKit
+        <*> genEndo diffKit
 
 {- | The pairs of states, one per graph, that a run reaches together from
 the in ports but that differ: in name, in the events that leave them, or in
@@ -491,6 +524,7 @@ unscoped scope g =
                 ]
         , caps = Map.mapKeys (\metered -> metered {place = place metered.place}) g.caps
         , groupStates = Map.mapKeys place (fmap renameGroup g.groupStates)
+        , joins = Map.mapKeys place g.joins
         }
   where
     renameGroup = \case

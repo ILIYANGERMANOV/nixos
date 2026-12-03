@@ -7,8 +7,10 @@ text cannot drift from what the kernel does.
 module State.Cli.Render (
     states,
     fuel,
+    workCaps,
     kinds,
     stopRule,
+    touchesRule,
     planWrong,
     hooksRule,
     handbackRule,
@@ -20,6 +22,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Numeric.Natural (Natural)
 import State.Category.Flow (Name, namedState)
 import State.Category.Fuel (
     Fuel (..),
@@ -47,15 +50,21 @@ import State.Category.Step (
     StepSet (stepName),
     stateNameText,
  )
-import State.Protocol.Advice (missedHandback)
+import State.Protocol.Advice (missedHandback, missedStepSpawn)
 import State.Protocol.Handback (
     TokenWord (NeedsDecisionWord),
+    areaNames,
     tokenWordText,
     tokenWords,
  )
+import State.Requirement qualified as Requirement
 import State.Role (FlowName (..), RoleDef (..), Rung (..), role, roleText)
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
+import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
+import State.Run.Work.Slice qualified as Slice
+import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Build (Sing (Refactor))
 import State.Step.Catalog (AnyStep (..), shownEdges, stepNamed)
@@ -75,8 +84,11 @@ states g steps =
         | place <- Set.toList (places g)
         ]
   where
-    -- A group's fork fans out and its await waits for the children; any other unnamed state, a pick or a skip, is the lead's own.
+    {- A group's fork fans out and its await waits for the children; a pure
+    join passes at once; any other unnamed state, a pick or a skip, is the lead's own.
+    -}
     runBy place = case (stepNamed place.name, Map.lookup place g.groupStates) of
+        _ | Map.member place g.joins -> "join"
         (Just (AnyStep _ (SomeStep s)), _) -> case (row steps s).runner of
             Agent agent _ -> roleText agent
             Inline -> "you"
@@ -101,6 +113,7 @@ after it. A meter is a row by its name, in the flow's order, a choice's
 actions in the order the term declares them. One
 capped alike at every level is no row. A step the flow draws as optional
 ('State.Flow.Combinator.skippable') is skippable by its block's name.
+The work graph's caps ('workCaps') follow the meters.
 -}
 fuel :: [(Name, PerFuel SkipWhen)] -> OpenGraph -> Text
 fuel skips g =
@@ -110,6 +123,13 @@ fuel skips g =
         | (_, cap) <- sortOn (uncurry shownOrder) (Map.toList g.caps)
         , varies cap.limit
         ]
+            <> [ name : map (\level -> "up to " <> tshow (atFuel level limit)) levels
+               | (name, limit) <- workCaps
+               , varies limit
+               ]
+            <> [ "Requirement groups"
+                    : map (groupsCell . (`atFuel` Requirement.requirementGroups)) levels
+               ]
             <> [ "Skippable when trivial" : map skippable levels
                , "Refactor"
                     : map
@@ -119,6 +139,7 @@ fuel skips g =
                ]
   where
     levels = [minBound .. maxBound]
+    varies :: (Eq a) => PerFuel a -> Bool
     varies limit = nub (map (`atFuel` limit) levels) /= [atFuel Low limit]
     optSteps :: [(StateName, PerFuel SkipWhen)]
     optSteps = nub [(namedState name, when) | (name, when) <- skips]
@@ -140,6 +161,20 @@ fuel skips g =
             | area <- [minBound .. maxBound]
             , Set.member area areas
             ]
+
+{- | Every work kind's caps per Fuel, named as the Fuel table's rows: the
+engineer's slices, a review's reviewers, then the 10x's tasks. One alike at
+every level is no row.
+-}
+workCaps :: [(Text, PerFuel Natural)]
+workCaps =
+    Work.spanCaps Slice.kind <> Work.spanCaps Reviewer.kind <> Work.caps Task.kind
+
+-- | How many requirement groups a review draws at a level: Max's no cap is all.
+groupsCell :: Limit -> Text
+groupsCell = \case
+    UpTo most -> "up to " <> tshow most
+    PerGroup -> "all"
 
 {- | A meter's cell: what the level allows, and for researchers and
 re-reviews how deep each goes.
@@ -213,7 +248,8 @@ stopRule =
         , "> do not settle, or choosing differently from a decision the plan states:"
         , "> stop at once. Commit and push the work you have, if any, as a"
         , "> normal commit with no WIP marker and `Remaining: <what is left>` in its"
-        , "> body, plus `(does not build yet)` when it does not build."
+        , "> body and as a line of your hand-back, plus `(does not build yet)` when"
+        , "> it does not build."
         , "> Start your hand-back with `"
             <> needsDecision
             <> " <question>`, then that commit, what"
@@ -222,6 +258,14 @@ stopRule =
 
 needsDecision :: Text
 needsDecision = tokenWordText NeedsDecisionWord
+
+-- | The line a fixer brief carries after 'stopRule': the hand-back refuses any other @Touches:@ name.
+touchesRule :: Text
+touchesRule =
+    Text.unlines
+        [ "> End your hand-back with a `Touches:` line, what your fix changed, bare"
+        , "> names only, comma-separated: " <> areaNames <> "."
+        ]
 
 -- | The line a review-lead brief carries instead of 'stopRule'.
 planWrong :: Text
@@ -238,15 +282,19 @@ planWrong =
         ]
 
 {- | The paragraph each lead skill carries on what the hooks may miss: its
-hand-back rule is the advice's own ('missedHandback'), wrapped as Markdown.
+spawn and hand-back rules are the advice's own ('missedStepSpawn',
+'missedHandback'), wrapped as Markdown.
 -}
 hooksRule :: Text
 hooksRule =
     Text.unlines . wrap 76 . Text.words $
-        "**Hooks are best effort.** A hook prints a `recorded` line after a spawn; with none, run `state record <step>.spawned`. A worker's hand-back line lands in its own transcript, so the hooks may miss it. "
-            <> capitalised (missedHandback (\command -> "`" <> command <> "`") "<role>")
+        "**Hooks are best effort.** "
+            <> capitalised (missedStepSpawn code)
+            <> ". A worker's hand-back line lands in its own transcript, so the hooks may miss it. "
+            <> capitalised (missedHandback code "<role>")
             <> "."
   where
+    code command = "`" <> command <> "`"
     capitalised text = case Text.uncons text of
         Just (first, rest) -> Text.cons (toUpper first) rest
         Nothing -> text

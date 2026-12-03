@@ -9,6 +9,7 @@ import Control.Exception (try)
 import Data.Either (isRight)
 import Data.Field qualified as Field
 import Data.Foldable (for_, toList, traverse_)
+import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -30,6 +31,7 @@ import Data.Projection.Context (
     noteInsert,
     stopgapInsert,
  )
+import Data.Projection.Feedback (FeedbackRow (..), feedbackInsert)
 import Data.Projection.Gaps (GapRow (..), evidenceInserts, gapInsert)
 import Data.Projection.Questions (
     AnswerRow (..),
@@ -143,6 +145,7 @@ import State.Run.Event (
         Answered,
         Asked,
         EpicMoved,
+        FedBack,
         Forwarded,
         HandedBack,
         Held,
@@ -186,17 +189,18 @@ import State.Run.EventGen (
     ijson,
     line,
     lineOf,
+    listedOf,
     oneLine,
     run,
     runId,
     start,
     started,
     stopgapKey,
-    tasksOf,
     titled,
     uri,
     verbatim,
  )
+import State.Run.Feedback (Sentiment (..))
 import State.Run.Fold (
     RunState (..),
     Waits (..),
@@ -205,7 +209,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), Gap (..), Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..), SpanId (..))
-import State.Run.RunGen (g, genAccepted, happyPath, plainTask, sha)
+import State.Run.RunGen (g, genAccepted, happyPath, plainTask, sha, toSlice)
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..))
 import State.Step.Fan (Outcome (BreakdownDone), engineers)
 import System.IO.Temp (withSystemTempDirectory)
@@ -363,6 +367,8 @@ spec = describe "Effects.Store.Projection" $ do
                             )
                         )
                 traverse_ (written . stopgapInsert) stopgapRows
+                for_ feedbackRows $ \row ->
+                    execute_ conn "DELETE FROM feedback" >> written (feedbackInsert row)
 
         it
             "spells each task state's status as the log's kind, and each epic's as its stage"
@@ -498,6 +504,42 @@ spec = describe "Effects.Store.Projection" $ do
         ]
             `shouldBe` [Just (SqlText "ship it now")]
 
+    describe "a run's feedback" $ do
+        it
+            "keeps each feedback line's sentiment and words, and the step and PR of the run at it"
+            $ sortOn
+                (take 1)
+                [ map
+                    (`Map.lookup` columns)
+                    ["id", "sentiment", "text", "step", "pr_url", "head_branch"]
+                | (t, columns) <- Set.toList (inserted (Registry.rows feedbackRun))
+                , t == "feedback"
+                ]
+                `shouldBe` [
+                               [ Just (SqlInteger 3)
+                               , Just (SqlText "negative")
+                               , Just (SqlText "too slow")
+                               , Just (SqlText "gather")
+                               , Just SqlNull
+                               , Just SqlNull
+                               ]
+                           ,
+                               [ Just (SqlInteger (fromIntegral (length feedbackRun)))
+                               , Just (SqlText "positive")
+                               , Just (SqlText "a clean PR")
+                               , Just (SqlText "slice")
+                               , Just (SqlText "u")
+                               , Just (SqlText "b")
+                               ]
+                           ]
+
+        it "stores the rows the fold makes" $
+            withSystemTempDirectory "state-store" $ \dir -> do
+                stored <- opened dir shippedProjections $ \store -> do
+                    appendedAll store feedbackRun
+                    projectionRows store.connection
+                stored `shouldBe` inserted (Registry.rows feedbackRun)
+
     describe "a run's context, gaps and spans" $ do
         let rowsOf table =
                 [ columns
@@ -614,6 +656,7 @@ spec = describe "Effects.Store.Projection" $ do
             cover 5 "an answer" ("answers" `elem` tables)
             cover 5 "a gap with evidence" ("gap_evidence" `elem` tables)
             cover 5 "a note" ("notes" `elem` tables)
+            cover 5 "a feedback" ("feedback" `elem` tables)
             cover 5 "a label" ("labels" `elem` tables)
             cover 5 "a hand-over" ("handover_next_steps" `elem` tables)
             cover 5 "a stopgap in force" ("stopgaps" `elem` tables)
@@ -691,6 +734,17 @@ schemaVersion dir =
     raw dir (`query_` "PRAGMA schema_version") >>= \case
         [Only v] -> pure v
         _ -> fail "no schema version"
+
+-- | An engineer run with feedback at its gather and at its slice, its draft PR open.
+feedbackRun :: NonEmpty Envelope
+feedbackRun =
+    numbered
+        ( started
+            :| fuelSet Balanced
+            : FedBack Negative (titled "too slow")
+            : toSlice
+                <> [FedBack Positive (titled "a clean PR")]
+        )
 
 engineerRun :: NonEmpty Envelope
 engineerRun = numbered (started :| fuelSet Balanced : happyPath)
@@ -892,6 +946,7 @@ refusals =
         , withValue "source_artifact_id" (SqlInteger 1) (artifactInsert urlArtifact)
         )
     , ("handovers_reason_enum", with "reason" "bored" (handover1 Context))
+    , ("feedback_sentiment_enum", with "sentiment" "meh" (feedbackInsert neutral))
     , ("stopgaps_value_json", with "value" "{x" (stopgapInsert runStopgap))
     ,
         ( "stopgaps_task_id_iff_breakdown_id"
@@ -964,6 +1019,7 @@ refusals =
     own = questionRow Pick Itself (Waiting ForTriage)
     ruled = RulingRow run 1 (oneLine "a") (oneLine "w") (oneLine "c")
     byUser = AnswerRow run 1 (Chose "a") TheUser
+    neutral = FeedbackRow run 1 Neutral "fine" "plan" Nothing Nothing
     with column value = withValue column (SqlText value)
     withValue column value row =
         row
@@ -1147,6 +1203,15 @@ artifactRows =
                | kind <- [minBound .. maxBound]
                ]
 
+-- | Feedback of each sentiment, before the run's PR and after it.
+feedbackRows :: [FeedbackRow]
+feedbackRows =
+    [ FeedbackRow run 1 sentiment "make it blue" "slice" pr branch
+    | sentiment <- [minBound .. maxBound]
+    , (pr, branch) <-
+        [(Nothing, Nothing), (Just "https://example.com/pr/1", Just "b")]
+    ]
+
 -- | The run's stopgap, and a task's.
 stopgapRows :: [StopgapRow]
 stopgapRows =
@@ -1171,13 +1236,13 @@ tenXRun =
     NonEmpty.zipWith
         (\n (source, event) -> (line n event) {source})
         (1 :| [2 ..])
-        ( (Cli, Started start {Started.flow = TenXFlow})
+        ( (Cli, Started start {Started.flow = Event.Leads Event.TenX})
             :| map
                 (Cli,)
                 [ fuelSet Balanced
                 , EpicMoved e1 (Opens (Repo "o" "r") (Branch "epic/e1"))
                 , Overridden (StateName "breakdown") "the plan is agreed"
-                , stepTook (BreakdownDone engineers (tasksOf (t1 :| [t2])))
+                , stepTook (BreakdownDone engineers (listedOf (t1 :| [t2])))
                 ]
             <> [
                    ( Hook (Digest spawnDigest)
@@ -1198,7 +1263,7 @@ tenXRun =
                 , Forwarded (q 15) TheUser
                 , Answered (q 15) (Chose "yes") TheUser
                 , Overridden (StateName "breakdown") "re-plan"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t3" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t3" [] :| [])))
                 , TaskMoved (TaskRef (TaskId "t3") 19) (Delivered (Url "u3"))
                 , UserNeeded
                     ( Need

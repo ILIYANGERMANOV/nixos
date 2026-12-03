@@ -22,12 +22,15 @@ module State.Protocol.Handback (
     Typed (..),
     typeHandback,
     handbackEnding,
+    handbackWord,
     typeDirectHandback,
+    childOver,
 ) where
 
 import Control.Applicative ((<|>))
 import Data.Bifunctor qualified as Bifunctor
 import Data.List (genericLength)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (
     catMaybes,
     fromMaybe,
@@ -40,12 +43,14 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Numeric.Natural (Natural)
 import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Area, parseByName)
 import State.Category.Graph (
+    GroupAt (..),
     Metered (..),
     Node (..),
-    OpenGraph,
+    OpenGraph (..),
     Place (..),
     placeName,
  )
@@ -86,11 +91,14 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Commit (..),
-    Event (Asked, Gapped, HandedBack, TaskMoved),
+    Event (Asked, Gapped, HandedBack, SliceMoved, TaskMoved),
     RunId,
     Said (..),
     Sha (..),
     Shape (..),
+    SliceEnding (..),
+    SliceId,
+    SliceMove (..),
     SpanEnding (..),
     Stop,
     StopReason (Replan),
@@ -99,11 +107,11 @@ import State.Run.Event (
     TokenWord (..),
     Waiting (..),
     parseRunId,
+    roleText,
     runIdText,
     tookIn,
  )
 import State.Run.Event qualified as Event
-import State.Run.Fan (Fan, childRef, lookupTask, saidPr)
 import State.Run.Fold (
     RunState (..),
     ScopedFan (..),
@@ -114,6 +122,10 @@ import State.Run.Fold (
     returnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
+import State.Run.Work (Kind (..))
+import State.Run.Work qualified as Work
+import State.Run.Work.Slice qualified as Slice
+import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
 import State.Step.Artifact (parseNamesOrNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Build qualified as Build
@@ -125,6 +137,7 @@ import State.Step.Plan qualified as Plan
 import State.Step.Request qualified as Request
 import State.Step.Review (Outcome (..))
 import State.Step.Review qualified as Review
+import State.Step.ReviewRun qualified as ReviewRun
 import State.Step.Ship (Outcome (..))
 import State.Step.Ship qualified as Ship
 import State.Step.Ticket qualified as Ticket
@@ -140,6 +153,12 @@ data Handback = Handback
     , touches :: Maybe (Set Area)
     {- ^ 'Nothing' when no @Touches:@ line came: 'typeHandback' reads it as
     every area from an implementer and none from a fixer, the safe default.
+    -}
+    , brief :: Maybe Natural
+    -- ^ The version of its brief an implementer hands back for, its @Brief: v<n>@ line.
+    , remaining :: Maybe Text
+    {- ^ What an implementer left undone, its @Remaining:@ line as its commit
+    has it: a successor takes it on.
     -}
     , gaps :: [GapLine]
     -- ^ Every @Gap:@ line, in order: unlike the other trailers, each one counts.
@@ -194,8 +213,11 @@ parseHandback message = do
     reviewedHead <- traverse (sha "Reviewed head:") (trailer "Reviewed head:")
     simplified <- traverse (sha "Simplified:") (trailer "Simplified:")
     touches <- traverse parseTouches (trailer "Touches:")
-    let gaps = mapMaybe parseGapLine rest
-    Right Handback {token, run, reviewedHead, simplified, touches, gaps}
+    brief <- traverse parseBrief (trailer "Brief:")
+    let remaining = Text.strip <$> trailer "Remaining:"
+        gaps = mapMaybe parseGapLine rest
+    Right
+        Handback {token, run, reviewedHead, simplified, touches, brief, remaining, gaps}
   where
     (first, rest) = case Text.lines message of
         [] -> ("", [])
@@ -209,6 +231,19 @@ parseHandback message = do
     sha label raw = case Text.strip raw of
         "" -> Left (Why (label <> " names no sha"))
         named -> Right (Sha named)
+
+-- | A @Brief:@ line's version: @v@ and a number from 1, as the brief names it.
+parseBrief :: Text -> Either Refusal Natural
+parseBrief raw = case Slice.parseVersion raw of
+    Just version -> Right version
+    Nothing ->
+        Left
+            ( Why
+                ( "Brief: "
+                    <> Text.strip raw
+                    <> " is no brief version: v<n>, as its brief names it"
+                )
+            )
 
 parseToken :: Text -> Either Refusal (Maybe Token)
 parseToken line = case parseByName tokenWordText word of
@@ -279,6 +314,8 @@ renderHandback handback =
                 , ("Reviewed head: " <>) . shaText <$> handback.reviewedHead
                 , ("Simplified: " <>) . shaText <$> handback.simplified
                 , ("Touches: " <>) . touchesText <$> handback.touches
+                , Slice.briefLine <$> handback.brief
+                , ("Remaining: " <>) <$> handback.remaining
                 ]
                 <> map (("Gap: " <>) . gapLineText) handback.gaps
 
@@ -316,7 +353,11 @@ and a report with none (a review-lead's table) as @READY@, the agent's
 finished result.
 -}
 handbackEnding :: Maybe Token -> Text -> SpanEnding
-handbackEnding token = WithHandback (maybe ReadyWord wordOf token)
+handbackEnding token = WithHandback (handbackWord token)
+
+-- | A hand-back's token word: a report with none reads as @READY@ ('handbackEnding').
+handbackWord :: Maybe Token -> TokenWord
+handbackWord = maybe ReadyWord wordOf
   where
     wordOf = \case
         Ready _ -> ReadyWord
@@ -338,7 +379,9 @@ work ('returnOf'), its span ended by this hand-back, in full. The sha is
 the worktree's HEAD; the qid is the id of the next line, which a question
 the run mints counts on from. A hand-back naming a child of a fan-out is
 that child's, wherever the run's step is ('childFan'), so a re-plan never
-files it as a worker's.
+files it as a worker's. An implementer's hand-back ends its slice's worker
+('sliceEnded'): its @READY@ is no step's done, as the slices' await is
+left by itself once every live slice is merged or dropped.
 -}
 typeHandback ::
     Steps ->
@@ -348,28 +391,31 @@ typeHandback ::
     QId ->
     AgentRole ->
     Maybe AgentId ->
+    -- | The slice an implementer worked, when the caller knows it.
+    Maybe SliceId ->
     Text ->
     Handback ->
     Either Refusal Typed
-typeHandback steps g state worktreeHead next agent agentId message handback =
-    (\typed -> typed {events = typed.events <> gaps}) <$> case [fan | Just child <- [handback.run], Just fan <- [childFan state child]]
+typeHandback steps g state worktreeHead next agent agentId slice message handback =
+    case [fan | Just child <- [handback.run], Just fan <- [childFan state child]]
         <> [ ScopedFan place.scope fan
            | Just _ <- [leads agent]
            , At place <- [state.at]
            , Just fan <- [Fan.fanNamed place.name]
            ] of
-        here : _ -> fromChild state (fanIn state.fans here) handback
-        [] ->
-            ( \typed ->
-                typed
-                    { events =
-                        typed.events
-                            <> maybeToList
-                                (returnOf state agent agentId (handbackEnding handback.token message))
-                    }
-            )
-                <$> fromWorker steps g state worktreeHead next agent handback
+        here : _ -> case handback.run of
+            -- Its end is heard already: hearing it again is a goal that holds, and writes nothing.
+            Just child | childOver state child -> Right (Typed [] Nothing)
+            _ ->
+                closed [] <$> fromChild state (fanIn state.fans here) handback
+        [] -> do
+            typed <- fromWorker steps g state worktreeHead next agent handback
+            ended <- sliceEnded state agent slice handback
+            Right
+                (closed (ended <> maybeToList (returnOf state agent agentId slice ending)) typed)
   where
+    closed more typed = typed {events = typed.events <> more <> gaps}
+    ending = handbackEnding handback.token message
     -- Last, so a question's line keeps the qid counted for it.
     gaps =
         map
@@ -385,6 +431,38 @@ typeHandback steps g state worktreeHead next agent agentId message handback =
                     agent
             )
             handback.gaps
+
+{- | The slice's worker ended by its hand-back, at the version its @Brief:@
+line names, else the one its latest running worker was briefed at: @READY@
+does the version, @FAILED@ or @BLOCKED@ fails it, and a @Remaining:@ line,
+a question or an @AWAIT@ hands it over unfinished. Only an implementer
+works a slice; any other role's hand-back ends none.
+-}
+sliceEnded ::
+    RunState -> AgentRole -> Maybe SliceId -> Handback -> Either Refusal [Event]
+sliceEnded state agent slice handback = case (agent == Slice.kind.worker, slice) of
+    (False, _) -> Right []
+    (True, Nothing) ->
+        Left
+            ( Why
+                ( "an implementer's hand-back ends its slice: state handback "
+                    <> roleText agent
+                    <> " --slice <id>"
+                )
+            )
+    (True, Just named) ->
+        (\ending -> [SliceMoved named (WorkerEnded (version named) ending)])
+            <$> endingOf
+  where
+    version named = fromMaybe (Slice.briefedAt state.slices named) handback.brief
+    endingOf = case (handback.remaining, handback.token) of
+        (Just _, _) -> Right BriefHandedOver
+        (Nothing, Just (Ready _)) -> Right BriefDone
+        (Nothing, Just (Failed _)) -> Right BriefFailed
+        (Nothing, Just (Blocked _)) -> Right BriefFailed
+        (Nothing, Just (NeedsDecision _)) -> Right BriefHandedOver
+        (Nothing, Just (Await _ _)) -> Right BriefHandedOver
+        (Nothing, Nothing) -> Left NoToken
 
 {- | A direct child's hand-back, wherever this run is: only a question is
 this run's, which joins its pending to rule on or forward up. The rest
@@ -420,7 +498,7 @@ unaskedByChild =
 which it must name. A question it asked joins this run's pending; its stop
 leaves the task to another child or a park, and is this run's to triage.
 -}
-fromChild :: RunState -> Fan -> Handback -> Either Refusal Typed
+fromChild :: RunState -> TaskWork -> Handback -> Either Refusal Typed
 fromChild state fan handback = case handback.run of
     Nothing -> Left (Why "a child's hand-back names its run: add Run: <run id> as line 2")
     Just child -> case handback.token of
@@ -452,6 +530,13 @@ fromChild state fan handback = case handback.run of
                     <$> Bifunctor.first Why (oneLine (tokenLine token))
             Nothing -> Left (Why ("line 1 is no stop: " <> tokenLine token))
 
+-- | A child of a fan-out that finished or stopped: its end is heard, it hands back nothing more.
+childOver :: RunState -> RunId -> Bool
+childOver state child =
+    any
+        (notElem child . map (.child.run) . Work.running . fanIn state.fans)
+        (childFan state child)
+
 {- | The step a worker's hand-back closes: the one forked, as a worker of a
 group hands back wherever the run is, before its bind too (structured
 concurrency); else the step here.
@@ -460,8 +545,25 @@ stepHere ::
     Steps -> OpenGraph -> RunState -> AgentRole -> Maybe (Place, AnyStep)
 stepHere steps g state agent =
     forkedStep steps g state agent
+        <|> awaitedStep g state
         <|> listToMaybe
             [(place, step) | At place <- [state.at], Just step <- [stepNamed place.name]]
+
+{- | At a group's await, the step its fork starts each child of, at the
+fork's state: an implementer works @implement_slice@ while the run awaits
+the slices, a reviewer @review_group@ while it awaits the reviewers.
+-}
+awaitedStep :: OpenGraph -> RunState -> Maybe (Place, AnyStep)
+awaitedStep g state =
+    listToMaybe
+        [ (fork, step)
+        | At place <- [state.at]
+        , Just (Awaiting group) <- [Map.lookup place g.groupStates]
+        , (fork, Forking forked) <- Map.toList g.groupStates
+        , forked == group
+        , fork.scope == place.scope
+        , Just step <- [stepNamed fork.name]
+        ]
 
 -- | The step forked that this role runs, if a group's worker of it hands back.
 forkedStep ::
@@ -566,20 +668,30 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Plan.Confirm -> inline s
             Plan.Adjust -> inline s
         BuildLayer -> case s of
-            -- An implementer that names no areas may have touched any (#360's state help).
-            Build.Implement ->
-                tokened (took . ImplementDone =<< commit (Set.fromList [minBound .. maxBound]))
+            -- A forked child: a hand-back ends its slice's worker alone ('sliceEnded'), and the slices' await moves on by itself.
+            Build.ImplementSlice -> tokened (Right [])
+            Build.Implement -> inline s
             Build.Refactor -> tokened (took . RefactorDone =<< atHead)
             Build.Draft -> inline s
+            Build.SliceS -> inline s
         ReviewLayer -> case s of
-            Review.Review ->
-                reported
-                    (took . ReviewRows =<< required "Reviewed head: <sha>" handback.reviewedHead)
+            -- Historical: no flow draws it, so no worker hands it back.
+            Review.Review -> inline s
+            -- The child review run's hand-back settles the review await, then this join passes.
+            Review.Judged -> inline s
             Review.Fix -> tokened (took . FixDone =<< commit Set.empty)
             Review.PickRows -> inline s
             Review.ReReview ->
                 reported
                     (took . ReReviewRows =<< required "Reviewed head: <sha>" handback.reviewedHead)
+        -- The review-lead runs each of its run's steps itself, but the forked one.
+        ReviewRunLayer -> case s of
+            -- A forked child: a hand-back ends its reviewer's worker alone, and the reviewers' await moves on by itself.
+            ReviewRun.ReviewGroup -> reported (Right [])
+            ReviewRun.TierS -> inline s
+            ReviewRun.GroupS -> inline s
+            ReviewRun.Judge -> inline s
+            ReviewRun.HandBack -> inline s
         ShipLayer -> case s of
             Ship.Describe -> tokened (took . DescribeDone =<< atHead)
             Ship.Visual -> tokened (took . VisualDone =<< atHead)

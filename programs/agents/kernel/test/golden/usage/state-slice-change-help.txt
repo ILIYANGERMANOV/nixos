@@ -1,0 +1,7 @@
+Usage: state slice change <id> [--after <id>,...|none] [<brief>]
+
+  Change a slice at any step: once a worker was sent, its brief's next version
+
+Available options:
+  --after <id>,...|none    the slices it waits on to merge
+  -h,--help                Show this help text

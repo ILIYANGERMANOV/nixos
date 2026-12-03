@@ -17,8 +17,7 @@ import State.Run.Event (
     Harness (..),
     SpanStart (..),
  )
-import State.Run.RunGen (breakdownJson, plainTask)
-import System.FilePath ((</>))
+import State.Run.RunGen (plainTask, taskAddArgs)
 import Test.Hspec (Spec, before, describe, it, shouldBe)
 
 spec :: Spec
@@ -195,13 +194,13 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
             "takes a child of the task and the task's merge while another request has focus"
         $ \world -> do
             chief <- startedIn world ["--flow", "chief"]
-            putFile world (notes </> "tasks.json") (breakdownJson [plainTask "t1" []])
             mapM_
                 (succeeded <=< state world)
                 ( [ ["record", "fuel.set", "balanced"]
                   , ["record", "route.10x"]
                   , ["override", "10x/breakdown", "the", "plan", "is", "agreed"]
-                  , ["record", "breakdown.done", "--tasks", Text.pack (notes </> "tasks.json")]
+                  , taskAddArgs (plainTask "t1" [])
+                  , ["record", "breakdown.done"]
                   , ["focus", "--summary", "engineers at work"]
                   ] ::
                     [[Text]]
@@ -268,7 +267,7 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                     `shouldBe` (["RUN state brief engineer"], True, 2, ["fix: state brief engineer"])
 
         it
-            "briefs an engineer child to record its Fuel line at fuel, and a 10x child that it runs at Balanced"
+            "briefs an engineer child to record its Fuel line at fuel, and a 10x child that it runs at Max"
             $ \world -> do
                 _ <- delegating world
 
@@ -279,7 +278,7 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                     `shouldBe` (
                                    [ "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
                                    ]
-                               , ["Your run starts past fuel, at Balanced: record no fuel.set."]
+                               , ["Your run starts past fuel, at Max: record no fuel.set."]
                                )
 
         it
@@ -317,6 +316,28 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
 
             (recorded waiting, take 1 next)
                 `shouldBe` (["next.done -> delegates"], ["DONE"])
+
+        it
+            "ends the chief's await once the child hands back, its lead spawned by the hook and its stop hook missed"
+            $ \world -> do
+                chief <- delegating world
+                _ <- succeeded =<< hook world "spawn" (spawnedAs "engineer" "e1")
+                _ <- succeeded =<< hook world "bind" (spawnResultOf "engineer" "e1")
+                child <- untaskedChild world chief
+                atWorktree world "/work"
+                _ <- succeeded =<< state world ["record", "next.done"]
+                held <- succeeded =<< state world ["show"]
+
+                _ <-
+                    succeeded
+                        =<< stateIn
+                            world
+                            ("READY https://github.com/o/r/pull/1\nRun: " <> encodeUtf8 child)
+                            ["handback", "engineer", "--child", child]
+                next <- succeeded =<< state world ["next"]
+
+                (filter ("step:" `Text.isPrefixOf`) held, take 1 next)
+                    `shouldBe` (["step: delegates"], ["DONE"])
 
         it "holds the chief's end until the child's agent stops with no hand-back" $ \world -> do
             chief <- delegating world

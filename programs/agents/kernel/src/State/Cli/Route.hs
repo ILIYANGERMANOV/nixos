@@ -74,7 +74,7 @@ data Target = Target {top :: FilePath, parent :: Maybe RunId}
     deriving stock (Eq, Show)
 
 {- | The calls of a command run in this directory that read a run, in order.
-@init@, @help@, @render@, @show@, @dump@, @artifact show@, @resume@, @report@, @sql@ and argv @state@
+@init@, @help@, @render@, @reviewers@, @show@, @dump@, @artifact show@, @resume@, @report@, @sql@ and argv @state@
 refuses never route.
 -}
 stateCalls :: Steps -> FilePath -> Text -> [StateCall]
@@ -90,8 +90,9 @@ stateCalls steps cwd command =
         InitResume _ -> False
         Help -> False
         Render _ _ -> False
+        Reviewers {} -> False
         Next -> True
-        HandbackOf _ _ -> True
+        HandbackOf {} -> True
         Move _ -> True
         Focus _ _ -> True
         Tasks -> True
@@ -136,13 +137,15 @@ reachOf = \case
         Park _ _ -> OwnRun
         StopRun _ -> OwnOrChildRun
         Pending -> OwnRun
+        ListRequirements -> OwnRun
         NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
     InitResume _ -> OwnRun
-    HandbackOf _ _ -> OwnRun
+    HandbackOf {} -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun
+    Reviewers {} -> OwnRun
     Help -> OwnRun
     Move _ -> OwnRun
     Dump _ -> OwnRun

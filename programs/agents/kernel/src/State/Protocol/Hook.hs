@@ -4,8 +4,8 @@ remembering to (#360's hooks contract): the neutral hook event in
 
 @
 resume    sessionStart          records session_started, and restarted for a fresh or resumed session; context: show and next
-spawn     beforeTool delegate   records span_started; to the lead, context: next, and a warning off the advice
-handback  beforeTool handback   records span_ended and a worker's hand-back; context: what it recorded
+spawn     beforeTool delegate   records span_started, and a slice's worker sent when its brief names the slice; to the lead, context: next, and a warning off the advice
+handback  beforeTool handback   records span_ended and a worker's hand-back, an implementer's for the slice its span's brief names; context: what it recorded
 bind      afterTool shell       binds the agent to the run its @state init@ started or resumed; records session_started when another session bound it last
           afterTool delegate    links a subagent to its span, binds a worker to its spawner's run; records a hand-back or stop it made first
 route     beforeTool shell      denies a @state@ command aimed at another run than the agent's
@@ -16,7 +16,7 @@ begin     agentStart            context: how a spawned lead begins, or a worker'
           promptExpansion       context: how a typed lead skill begins; marks the agent a lead
           beforeTool skill      context: how a called lead skill begins; marks the agent a lead
 stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too
-          afterTool stopAgent   records the stopped agent's span and child run ended so
+          afterTool stopAgent   records the stopped agent's span and child run ended so, and its slice's worker stopped
 @
 
 Each finds the caller's run through its binding ("State.Protocol.Binding"),
@@ -76,6 +76,8 @@ module State.Protocol.Hook (
     hookSources,
     spanStartedSource,
     spanEndedSource,
+    sliceSentSource,
+    sliceStoppedSource,
     spanOfCall,
     spanStartOf,
     trackedRole,
@@ -111,7 +113,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Artifact (AbsPath, absPath)
-import State.Category.Flow (ScopePath)
+import State.Category.Flow (ScopePath, namedState)
 import State.Category.Graph (
     Edge (..),
     Metered (..),
@@ -155,7 +157,6 @@ import State.Run.Event (
     tookIn,
     unreported,
  )
-import State.Run.Fan (Fan (..))
 import State.Run.Fold (
     Open (..),
     RunState (..),
@@ -167,9 +168,11 @@ import State.Run.Fold (
  )
 import State.Run.Id (digestOf)
 import State.Run.Trigger (StartSource (..), Trigger (..), startSourceName)
+import State.Run.Work (Work (..))
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
+import State.Step.Fan qualified as Fan
 import State.Step.Gather qualified as Gather
 import State.Step.Ticket qualified as Ticket
 import State.Table (Steps, agentRoles, stepsRunBy)
@@ -835,6 +838,7 @@ opening scope l s = case l of
     PlanLayer -> Nothing
     BuildLayer -> Nothing
     ReviewLayer -> Nothing
+    ReviewRunLayer -> Nothing
     ShipLayer -> Nothing
     TicketLayer -> case s of
         Ticket.ReviewCode -> Just (tookIn scope Ticket.ReviewCodeSpawned)
@@ -886,15 +890,15 @@ boundBranch envelopes = case [ draft.branch
 
 {- | The warning on a spawn off the advice: a flow role that is neither the
 advised one nor one spawned beside it. Implementer slices run one after
-another, so a later slice spawns while the advice has moved on to the
-refactorer. A role outside the flows (Explore, Plan) is no step of the run.
+another, so at the slices' await or the refactor a slice's implementer
+spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | spawned `notElem` flowRoles steps = Nothing
     | spawned == advised || spawned `elem` beside = Nothing
-    | spawned == AgentRole "implementer"
-        && atStep [stepName Build.Implement, stepName Build.Refactor] =
+    | spawned == Fan.implementer
+        && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
     | otherwise =
         Just
@@ -954,6 +958,17 @@ spanStartedSource run (ToolCallId toolCall) =
 spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
+
+-- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
+sliceSentSource :: RunId -> ToolCallId -> Source
+sliceSentSource run (ToolCallId toolCall) =
+    Hook (digestOf [runIdText run, toolCall, "slice_spawned"])
+
+-- | The id of a slice's worker stopped with its span: logged once, as the span's end is.
+sliceStoppedSource :: RunId -> SpanId -> Source
+sliceStoppedSource run stopped =
+    Hook
+        (digestOf [runIdText run, Text.pack (show stopped.spanSeq), "slice_stopped"])
 
 -- | The span this call started in these lines, if it did ('spanStartedSource').
 spanOfCall :: (Foldable t) => RunId -> ToolCallId -> t Envelope -> Maybe SpanId

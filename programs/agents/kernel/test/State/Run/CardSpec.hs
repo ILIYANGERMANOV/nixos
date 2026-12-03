@@ -34,7 +34,7 @@ spec = do
                     logOf
                         ( Started
                             ( Start
-                                ChiefFlow
+                                (Leads Chief)
                                 "notes"
                                 (ByUser OwnPr)
                                 Set.empty

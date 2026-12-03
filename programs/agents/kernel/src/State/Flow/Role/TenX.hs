@@ -6,18 +6,18 @@ module State.Flow.Role.TenX (tenX, TenXS) where
 
 import State.Category.Effect (Eff (PickE), Handler (PickHandler))
 import State.Category.Flow (
-    AgentRole (..),
     CapTarget (..),
     Flow (..),
     Group (..),
+    Runner (..),
     Shape (..),
  )
 import State.Category.Meter (AtCap (..))
 import State.Category.Ty (TyOf (..))
 import State.Flow.Block (AgreeS, agree)
-import State.Flow.Combinator (ParallelS, parallel, upTo)
+import State.Flow.Combinator (ParallelS, parallel, upToByFuel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
-import State.FlowName (FlowName (EngineerFlow), flowText)
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Fan (
     FanStep (Breakdown, Merge),
     Sing (Breakdown, Merge),
@@ -25,7 +25,7 @@ import State.Step.Fan (
  )
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 
--- | Each @next_round@ spends a round, so a stuck loop ends: 10 rounds are generous for one PR.
+-- | Each @next_round@ spends a round, so a stuck loop ends: Max's cap only guards a runaway loop.
 tenX :: Flow (HandleS PickE TenXS) 'Ctx 'Nothing 'PR
 tenX =
     Handle
@@ -35,8 +35,8 @@ tenX =
                 "round"
                 ( agree
                     :> Do (Breakdown engineers)
-                    :> parallel (Group engineers (AgentRole (flowText EngineerFlow))) engineer
-                    :> upTo 9 Stop (Step (Merge engineers))
+                    :> parallel (Group engineers (ChildRuns EngineerFlow)) engineer
+                    :> Capped (upToByFuel 9 15 50) Stop (Step (Merge engineers))
                 )
         )
 

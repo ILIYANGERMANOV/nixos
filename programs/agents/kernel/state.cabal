@@ -43,6 +43,7 @@ library
     Data.Projection
     Data.Projection.Column
     Data.Projection.Context
+    Data.Projection.Feedback
     Data.Projection.Gaps
     Data.Projection.Questions
     Data.Projection.Registry
@@ -90,6 +91,7 @@ library
     State.Flow.Role.Architect
     State.Flow.Role.Chief
     State.Flow.Role.Engineer
+    State.Flow.Role.Review
     State.Flow.Role.TenX
     State.FlowName
     State.Protocol.Advice
@@ -97,13 +99,17 @@ library
     State.Protocol.Handback
     State.Protocol.Hook
     State.Protocol.Record
+    State.Requirement
+    State.Requirement.Id
+    State.Review.Reviewer
+    State.Review.Seed
     State.Role
     State.Run.Ask
     State.Run.Card
     State.Run.Codec
     State.Run.Epic
     State.Run.Event
-    State.Run.Fan
+    State.Run.Feedback
     State.Run.Fold
     State.Run.Gap
     State.Run.Id
@@ -111,6 +117,10 @@ library
     State.Run.Place
     State.Run.Stopgap
     State.Run.Trigger
+    State.Run.Work
+    State.Run.Work.Reviewer
+    State.Run.Work.Slice
+    State.Run.Work.Task
     State.Show
     State.Step.Artifact
     State.Step.Build
@@ -122,6 +132,7 @@ library
     State.Step.Plan
     State.Step.Request
     State.Step.Review
+    State.Step.ReviewRun
     State.Step.Ship
     State.Step.Ticket
     State.Table
@@ -207,16 +218,23 @@ test-suite state-test
     State.Cli.RenderSpec
     State.Cli.ResumeSpec
     State.Cli.RouteSpec
+    State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
+    State.Cli.Shell.FeedbackSpec
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
+    State.Cli.Shell.RequirementSpec
+    State.Cli.Shell.ReviewerSpec
+    State.Cli.Shell.ReviewRunSpec
+    State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
     State.Cli.ViewSpec
     State.E2ESpec
     State.Flow.Attend
     State.Flow.BlockSpec
+    State.Flow.Collect
     State.Flow.CombinatorSpec
     State.Flow.InlineSpec
     State.Flow.Role.ChiefSpec
@@ -229,6 +247,9 @@ test-suite state-test
     State.Protocol.BindingSpec
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
+    State.Protocol.Printed
+    State.RequirementSpec
+    State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec
     State.Run.CardSpec
@@ -236,13 +257,17 @@ test-suite state-test
     State.Run.EpicSpec
     State.Run.EventGen
     State.Run.EventSpec
-    State.Run.FanSpec
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
     State.Run.PlaceSpec
+    State.Run.ReplaySpec
     State.Run.RunGen
     State.Run.StopgapSpec
+    State.Run.Work.ReviewerSpec
+    State.Run.Work.SliceSpec
+    State.Run.Work.TaskSpec
+    State.Run.WorkSpec
     State.TableSpec
 
   build-depends:

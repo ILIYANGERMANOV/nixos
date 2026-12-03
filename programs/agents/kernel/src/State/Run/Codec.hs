@@ -8,6 +8,7 @@ module State.Run.Codec (
     areaText,
     reasonText,
     handoverReasonText,
+    sliceEndingText,
     stopToken,
     stopWire,
     parseStopLine,
@@ -26,8 +27,6 @@ module State.Run.Codec (
     taskStateArgs,
     prStates,
     topicText,
-    decodeBreakdown,
-    decodeTask,
     ijsonNatural,
     instructionKindText,
     usageData,
@@ -49,6 +48,9 @@ import State.Run.Event (
     Event (..),
     HandoverReason (..),
     InstructionKind (..),
+    ReviewerMove (..),
+    SliceEnding (..),
+    SliceMove (..),
     Stop (..),
     StopReason (..),
     TaskState (..),
@@ -63,8 +65,6 @@ import State.Run.IJson (maxIJsonInteger)
 import State.Step.Artifact (
     areaText,
     branchText,
-    decodeBreakdown,
-    decodeTask,
     judgementText,
     repoText,
     shaText,
@@ -97,6 +97,8 @@ eventType = \case
     Held _ _ -> "held"
     ActedOn _ _ -> "acted"
     TaskAdded _ _ -> "task_added"
+    TaskChanged _ _ -> "task_changed"
+    TaskDropped _ -> "task_dropped"
     Restarted -> "restarted"
     WorkerHandedBack _ _ -> "worker_handed_back"
     AgentEnded _ -> "agent_ended"
@@ -125,6 +127,23 @@ eventType = \case
     UserNeededDone _ _ -> "user_needed_done"
     StopgapSet {} -> "stopgap_set"
     StopgapUnset _ _ -> "stopgap_unset"
+    SliceAdded _ -> "slice_added"
+    SliceChanged _ -> "slice_changed"
+    SliceDropped _ -> "slice_dropped"
+    SliceMoved _ move -> case move of
+        WorkerSent _ -> "slice_spawned"
+        WorkerStopped -> "slice_stopped"
+        WorkerEnded _ _ -> "slice_handed_back"
+        SliceMerged _ -> "slice_merged"
+    RequirementAdded _ _ -> "requirement_added"
+    RequirementChanged _ _ -> "requirement_changed"
+    RequirementDropped _ -> "requirement_dropped"
+    FedBack _ _ -> "feedback"
+    ReviewerPlanted _ -> "reviewer_planted"
+    ReviewerDropped _ -> "reviewer_dropped"
+    ReviewerMoved _ move -> case move of
+        ReviewerSent -> "reviewer_spawned"
+        ReviewerHandedBack _ -> "reviewer_handed_back"
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text
@@ -153,6 +172,13 @@ handoverReasonText = \case
     Context -> "context"
     User -> "user"
     Crash -> "crash"
+
+-- | How a slice's worker handed back, as the log spells it.
+sliceEndingText :: SliceEnding -> Text
+sliceEndingText = \case
+    BriefDone -> "done"
+    BriefFailed -> "failed"
+    BriefHandedOver -> "handed_over"
 
 {- | A stop on the wire (#360): its hand-back token, and the prefix its why
 takes there: the hand-back's spelling of a stop. The log's is

@@ -18,7 +18,7 @@ RUN one option below
   Researchers: 0 of 1 used, 1 left
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -40,11 +40,11 @@ RUN state record gather/notes.done
   Researchers: 0 of 1 used, 1 left
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == gather/research
 SPAWN researcher background: no
-  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: low
@@ -62,7 +62,7 @@ RUN state record interview.asked
   Researchers: 0 of 1 used, 1 left
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -85,7 +85,7 @@ RUN one option below
 
 == simplify_plan
 SPAWN researcher background: no
-  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: low
@@ -94,7 +94,7 @@ Propose: one researcher, naming the plan, the research notes paths and the notes
 
 == standards_plan
 SPAWN researcher background: no
-  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     standards_plan.done - on to align_plan
   fuel: low
@@ -103,7 +103,7 @@ Propose: one researcher, naming the plan, the research notes paths and the notes
 
 == align_plan
 SPAWN reviewer background: no
-  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer; otherwise never; then state next
+  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback reviewer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     align_plan.done - on to present
   fuel: low
@@ -152,57 +152,70 @@ If they did not say, ask them first. The next gather and plan are for that corre
 RUN state record draft.done <url> <base> <branch>
   at draft: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record draft.done <url> <base> <branch> - on to implement
+    state record draft.done <url> <base> <branch> - on to slice
   fuel: low
 Build: branch from origin/<base>, or keep the worktree's task branch; an empty commit `Draft: <task> (plan only)`, push, and the draft PR against <base> (`gh pr create --draft --base <base>`) with the plan as its body.
 
-== implement
-SPAWN implementer background: no
-  at implement: a step an implementer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback implementer; otherwise never; then state next
-  outcomes:
-    implement.done - on to skip_refactor
+== slice
+RUN state slice add <id> [--after <id>,...] "<brief>"
+  at slice: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: low
-Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice. Build the slice your prompt names, as the plan says.
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+
+== implementers
+RUN state slice add <id> [--after <id>,...] "<brief>"
+  at implementers: no slice in the plan - add one
+  options:
+    state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
+  fuel: low
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
   at skip_refactor: an optional block - take one option below, then state next
   options:
     state record skip_refactor.run - on to refactor
-    state record skip_refactor.skip - on to review
+    state record skip_refactor.skip - on to spawn_review
   fuel: low
   Low: skip it when the task is trivial: state record skip_refactor.skip
 
 == refactor
 SPAWN refactorer background: no
-  at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback refactorer; otherwise never; then state next
+  at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback refactorer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
-    refactor.done - on to review
+    refactor.done - on to spawn_review
   fuel: low
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
-== review
-SPAWN review-lead background: no
-  at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
-  outcomes:
-    review.clean - on to describe
-    review.rows - on to pick
+== spawn_review
+RUN state brief review-lead
+  at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: low
-Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-review` on the branch against the requirements file.
+
+== review
+RUN end your turn
+  at review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: low
 
 == pick
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
-    state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
+    state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
-  at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     fix.done - on to re_review
   fuel: low
@@ -211,7 +224,7 @@ Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the
 
 == re_review
 SPAWN review-lead background: no
-  at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
@@ -221,7 +234,7 @@ Review: one review-lead for the fix, briefed with `state brief review-lead`. Run
 
 == describe
 SPAWN fixer background: no
-  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     describe.done - on to visual
   fuel: low
@@ -229,7 +242,7 @@ Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing
 
 == visual
 SPAWN fixer background: no
-  at visual: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at visual: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     visual.done - on to simplify_pr
   fuel: low
@@ -237,7 +250,7 @@ Describe: a fixer on row V0, briefed with `state brief fixer`. Row V0: `pr-descr
 
 == simplify_pr
 SPAWN fixer background: no
-  at simplify_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at simplify_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: low
@@ -255,7 +268,7 @@ Ship: CI on the PR. `green` when every check passes; `red` names the failing che
 
 == fix_pr
 SPAWN fixer background: no
-  at fix_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at fix_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     fix_pr.done - back to await_ci, the ci loop's next round
   fuel: low
@@ -288,10 +301,10 @@ RUN one option below
     state record gather.interview - on to interview
     state record gather.research - on to gather/research, which spawns a researcher in the foreground
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -300,9 +313,9 @@ RUN end your turn
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 
 == gather/notes
 RUN state record gather/notes.done
@@ -310,20 +323,20 @@ RUN state record gather/notes.done
   options:
     state record gather/notes.done - on to plan
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == gather/research
 SPAWN researcher background: no
-  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
@@ -332,10 +345,10 @@ RUN state record interview.asked
   options:
     state record interview.asked - back to gather, the gather loop's next round
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -343,7 +356,7 @@ RUN state record plan.done <path>
   options:
     state record plan.done <path> - on to skip_refine
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: write the plan in the notes directory, as the skill's Propose block says.
 
 == skip_refine
@@ -352,33 +365,33 @@ RUN state record skip_refine.run
   options:
     state record skip_refine.run - on to simplify_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 
 == simplify_plan
 SPAWN researcher background: no
-  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == standards_plan
 SPAWN researcher background: no
-  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     standards_plan.done - on to align_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == align_plan
 SPAWN reviewer background: no
-  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer; otherwise never; then state next
+  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback reviewer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     align_plan.done - on to present
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one reviewer, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == present
@@ -387,8 +400,8 @@ RUN state record present.done
   options:
     state record present.done - on to confirm
   fuel: balanced
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 20 used, 20 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
 
 == confirm
@@ -399,8 +412,8 @@ ASK Confirm the presented plan: confirmed, or adjusted, or questions?
     state record confirm.confirmed - on to draft
     state record confirm.questions - back to present, the questions loop's next round
   fuel: balanced
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 20 used, 20 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
 
 == adjust
@@ -409,7 +422,7 @@ RUN state record adjust.done <correction>
   options:
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 10 used, 10 left
 Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
 ```
 state record adjust.done "$(cat <<'EOF'
@@ -423,76 +436,89 @@ If they did not say, ask them first. The next gather and plan are for that corre
 RUN state record draft.done <url> <base> <branch>
   at draft: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record draft.done <url> <base> <branch> - on to implement
+    state record draft.done <url> <base> <branch> - on to slice
   fuel: balanced
 Build: branch from origin/<base>, or keep the worktree's task branch; an empty commit `Draft: <task> (plan only)`, push, and the draft PR against <base> (`gh pr create --draft --base <base>`) with the plan as its body.
 
-== implement
-SPAWN implementer background: no
-  at implement: a step an implementer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback implementer; otherwise never; then state next
-  outcomes:
-    implement.done - on to skip_refactor
+== slice
+RUN state slice add <id> [--after <id>,...] "<brief>"
+  at slice: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: balanced
-Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice. Build the slice your prompt names, as the plan says.
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+
+== implementers
+RUN state slice add <id> [--after <id>,...] "<brief>"
+  at implementers: no slice in the plan - add one
+  options:
+    state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
+  fuel: balanced
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
   at skip_refactor: an optional block - take one option below, then state next
   options:
     state record skip_refactor.run - on to refactor
-    state record skip_refactor.skip - on to review
+    state record skip_refactor.skip - on to spawn_review
   fuel: balanced
   Balanced: skip it at or below 100 changed lines, else run it
 
 == refactor
 SPAWN refactorer background: no
-  at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback refactorer; otherwise never; then state next
+  at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback refactorer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
-    refactor.done - on to review
+    refactor.done - on to spawn_review
   fuel: balanced
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
-== review
-SPAWN review-lead background: no
-  at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
-  outcomes:
-    review.clean - on to describe
-    review.rows - on to pick
+== spawn_review
+RUN state brief review-lead
+  at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: balanced
-Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-review` on the branch against the requirements file.
+
+== review
+RUN end your turn
+  at review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
 
 == pick
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
-    state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
+    state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: balanced
-  Re-reviews: 0 of 3 used, 3 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+  Re-reviews: 0 of 6 used, 6 left
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
-  at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     fix.done - on to re_review
   fuel: balanced
-  Re-reviews: 0 of 3 used, 3 left
+  Re-reviews: 0 of 6 used, 6 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
-  at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: balanced
-  Re-reviews: 0 of 3 used, 3 left
+  Re-reviews: 0 of 6 used, 6 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
-  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     describe.done - on to visual
   fuel: balanced
@@ -500,7 +526,7 @@ Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing
 
 == visual
 SPAWN fixer background: no
-  at visual: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at visual: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     visual.done - on to simplify_pr
   fuel: balanced
@@ -508,7 +534,7 @@ Describe: a fixer on row V0, briefed with `state brief fixer`. Row V0: `pr-descr
 
 == simplify_pr
 SPAWN fixer background: no
-  at simplify_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at simplify_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: balanced
@@ -526,7 +552,7 @@ Ship: CI on the PR. `green` when every check passes; `red` names the failing che
 
 == fix_pr
 SPAWN fixer background: no
-  at fix_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at fix_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     fix_pr.done - back to await_ci, the ci loop's next round
   fuel: balanced
@@ -560,9 +586,9 @@ RUN one option below
     state record gather.research - on to gather/research, which spawns a researcher in the foreground
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -572,8 +598,8 @@ RUN end your turn
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 
 == gather/notes
 RUN state record gather/notes.done
@@ -582,19 +608,19 @@ RUN state record gather/notes.done
     state record gather/notes.done - on to plan
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == gather/research
 SPAWN researcher background: no
-  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
@@ -604,9 +630,9 @@ RUN state record interview.asked
     state record interview.asked - back to gather, the gather loop's next round
   fuel: max
   Researchers: 0 used, one per group
-  Interview questions: 0 of 50 used, 50 left
-  Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -614,7 +640,7 @@ RUN state record plan.done <path>
   options:
     state record plan.done <path> - on to skip_refine
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: write the plan in the notes directory, as the skill's Propose block says.
 
 == skip_refine
@@ -623,33 +649,33 @@ RUN state record skip_refine.run
   options:
     state record skip_refine.run - on to simplify_plan
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 
 == simplify_plan
 SPAWN researcher background: no
-  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == standards_plan
 SPAWN researcher background: no
-  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     standards_plan.done - on to align_plan
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == align_plan
 SPAWN reviewer background: no
-  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer; otherwise never; then state next
+  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback reviewer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     align_plan.done - on to present
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one reviewer, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == present
@@ -658,8 +684,8 @@ RUN state record present.done
   options:
     state record present.done - on to confirm
   fuel: max
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 50 used, 50 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
 
 == confirm
@@ -670,8 +696,8 @@ ASK Confirm the presented plan: confirmed, or adjusted, or questions?
     state record confirm.confirmed - on to draft
     state record confirm.questions - back to present, the questions loop's next round
   fuel: max
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
+  Questions: 0 of 50 used, 50 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
 
 == adjust
@@ -680,7 +706,7 @@ RUN state record adjust.done <correction>
   options:
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: max
-  Plan rounds: 0 of 5 used, 5 left
+  Plan rounds: 0 of 30 used, 30 left
 Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
 ```
 state record adjust.done "$(cat <<'EOF'
@@ -694,17 +720,25 @@ If they did not say, ask them first. The next gather and plan are for that corre
 RUN state record draft.done <url> <base> <branch>
   at draft: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record draft.done <url> <base> <branch> - on to implement
+    state record draft.done <url> <base> <branch> - on to slice
   fuel: max
 Build: branch from origin/<base>, or keep the worktree's task branch; an empty commit `Draft: <task> (plan only)`, push, and the draft PR against <base> (`gh pr create --draft --base <base>`) with the plan as its body.
 
-== implement
-SPAWN implementer background: no
-  at implement: a step an implementer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback implementer; otherwise never; then state next
-  outcomes:
-    implement.done - on to skip_refactor
+== slice
+RUN state slice add <id> [--after <id>,...] "<brief>"
+  at slice: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: max
-Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice. Build the slice your prompt names, as the plan says.
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
+
+== implementers
+RUN state slice add <id> [--after <id>,...] "<brief>"
+  at implementers: no slice in the plan - add one
+  options:
+    state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
+  fuel: max
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN state record skip_refactor.run
@@ -715,53 +749,58 @@ RUN state record skip_refactor.run
 
 == refactor
 SPAWN refactorer background: no
-  at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback refactorer; otherwise never; then state next
+  at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback refactorer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
-    refactor.done - on to review
+    refactor.done - on to spawn_review
   fuel: max
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
-== review
-SPAWN review-lead background: no
-  at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
-  outcomes:
-    review.clean - on to describe
-    review.rows - on to pick
+== spawn_review
+RUN state brief review-lead
+  at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: max
-Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-review` on the branch against the requirements file.
+
+== review
+RUN end your turn
+  at review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: max
 
 == pick
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
-    state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
+    state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: max
-  Re-reviews: 0 of 5 used, 5 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+  Re-reviews: 0 of 8 used, 8 left
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
-  at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     fix.done - on to re_review
   fuel: max
-  Re-reviews: 0 of 5 used, 5 left
+  Re-reviews: 0 of 8 used, 8 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
-  at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: max
-  Re-reviews: 0 of 5 used, 5 left
+  Re-reviews: 0 of 8 used, 8 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
-  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     describe.done - on to visual
   fuel: max
@@ -769,7 +808,7 @@ Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing
 
 == visual
 SPAWN fixer background: no
-  at visual: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at visual: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     visual.done - on to simplify_pr
   fuel: max
@@ -777,7 +816,7 @@ Describe: a fixer on row V0, briefed with `state brief fixer`. Row V0: `pr-descr
 
 == simplify_pr
 SPAWN fixer background: no
-  at simplify_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at simplify_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: max
@@ -795,7 +834,7 @@ Ship: CI on the PR. `green` when every check passes; `red` names the failing che
 
 == fix_pr
 SPAWN fixer background: no
-  at fix_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
+  at fix_pr: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     fix_pr.done - back to await_ci, the ci loop's next round
   fuel: max

@@ -13,6 +13,8 @@ module State.Step.Catalog (
     outcomeDecoders,
     AnyStep (..),
     allSteps,
+    historicalSteps,
+    unrecordedEvents,
     termSteps,
     termSkips,
     flowOutcomes,
@@ -81,7 +83,8 @@ import State.Step.Gather (GatherStep)
 import State.Step.Pick (PickStep, pickOutcomes)
 import State.Step.Plan (PlanStep)
 import State.Step.Request (RequestStep)
-import State.Step.Review (ReviewStep)
+import State.Step.Review (ReviewStep, Sing (Review))
+import State.Step.ReviewRun (ReviewRunStep)
 import State.Step.Ship (ShipStep)
 import State.Step.Ticket (TicketStep)
 
@@ -91,6 +94,7 @@ data Layer k where
     PlanLayer :: Layer PlanStep
     BuildLayer :: Layer BuildStep
     ReviewLayer :: Layer ReviewStep
+    ReviewRunLayer :: Layer ReviewRunStep
     ShipLayer :: Layer ShipStep
     TicketLayer :: Layer TicketStep
     RequestLayer :: Layer RequestStep
@@ -108,6 +112,7 @@ instance KnownLayer GatherStep where layer = GatherLayer
 instance KnownLayer PlanStep where layer = PlanLayer
 instance KnownLayer BuildStep where layer = BuildLayer
 instance KnownLayer ReviewStep where layer = ReviewLayer
+instance KnownLayer ReviewRunStep where layer = ReviewRunLayer
 instance KnownLayer ShipStep where layer = ShipLayer
 instance KnownLayer TicketStep where layer = TicketLayer
 instance KnownLayer RequestStep where layer = RequestLayer
@@ -122,6 +127,7 @@ layers =
     , SomeLayer PlanLayer
     , SomeLayer BuildLayer
     , SomeLayer ReviewLayer
+    , SomeLayer ReviewRunLayer
     , SomeLayer ShipLayer
     , SomeLayer TicketLayer
     , SomeLayer RequestLayer
@@ -136,6 +142,7 @@ layers =
         PlanLayer -> ()
         BuildLayer -> ()
         ReviewLayer -> ()
+        ReviewRunLayer -> ()
         ShipLayer -> ()
         TicketLayer -> ()
         RequestLayer -> ()
@@ -190,6 +197,33 @@ allSteps = concatMap stepsOf layers
   where
     stepsOf (SomeLayer l) = map (AnyStep l) layerSteps
 
+{- | The steps no flow draws any more, whose outcomes old logs still hold:
+their readers stay (ADR 0023), so each old line decodes, and the fold
+replays it. No layer lists them, so none has a row or a state.
+-}
+historicalSteps :: [AnyStep]
+historicalSteps = [AnyStep ReviewLayer (SomeStep Review)]
+
+{- | The step outcomes no lead records: a forked child's done, which its
+worker's hand-back carries, and a pure join's, which passes at once.
+-}
+unrecordedEvents :: [EventName]
+unrecordedEvents =
+    [ EventName (stepName s) name
+    | AnyStep _ (SomeStep s) <- allSteps
+    , name <- unrecorded (outcomes s)
+    ]
+  where
+    unrecorded :: Step.Outcomes e o -> [Step.OutcomeName]
+    unrecorded = \case
+        Step.ChildDone done -> [done]
+        Step.PureJoin join -> [join]
+        Step.Continues _ -> []
+        Step.ExitsOr _ _ -> []
+        Step.ExitsOneOf _ -> []
+        Step.Branches -> []
+        Step.OpensChildren -> []
+
 {- | The pick and skip steps of a term: a flow names its own, with its
 labels, so no layer lists them. In the term's order; a fork's child is
 its own run, of its own flow.
@@ -237,6 +271,7 @@ flowOutcomes (AnyStep l (SomeStep s)) = case l of
     PlanLayer -> []
     BuildLayer -> []
     ReviewLayer -> []
+    ReviewRunLayer -> []
     ShipLayer -> []
     TicketLayer -> []
     RequestLayer -> []

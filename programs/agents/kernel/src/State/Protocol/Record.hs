@@ -9,7 +9,7 @@ module State.Protocol.Record (
     Arity (..),
     recordables,
     usageOf,
-    baseChangeUsage,
+    depsOf,
     recordCommand,
     Option (..),
     commandOption,
@@ -19,6 +19,8 @@ module State.Protocol.Record (
     extendOption,
     spawnChildOption,
     capRecords,
+    sliceAddUsage,
+    requirementAddUsage,
     Args (..),
     option,
     options,
@@ -29,7 +31,8 @@ import Data.Aeson.Key qualified as Key
 import Data.Bifunctor qualified as Bifunctor
 import Data.Char (ord)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Map.Strict qualified as Map
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -39,8 +42,13 @@ import Numeric (showHex)
 import Numeric.Natural (Natural)
 import State.Artifact (FileKind, parseUri, uriRule)
 import State.Artifact qualified as Artifact
-import State.Category.Flow (ScopePath, nameText, unqualify)
-import State.Category.Fuel (choices, fuelName, parseByName, parseFuel)
+import State.Category.Flow (ScopePath, nameText, roleText, unqualify)
+import State.Category.Fuel (
+    choices,
+    fuelName,
+    parseByName,
+    parseFuel,
+ )
 import State.Category.Graph (
     Arrow (..),
     Edge (..),
@@ -52,31 +60,42 @@ import State.Category.Graph (
     placeName,
  )
 import State.Category.Meter (AtCap (..))
+import State.Category.Path (landing)
 import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
+import State.FlowName (FlowName (..))
 import State.Protocol.Handback (parseTouches, refusalText)
+import State.Requirement (RequirementId)
+import State.Requirement qualified as Requirement
+import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
 import State.Role (drawnOutcomes)
+import State.Role qualified as Role
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
     Branch (..),
+    BreakdownTasks (..),
     Check (..),
     Commit (..),
-    DepsEdit (..),
     DraftPr (..),
     Event (..),
     Instruction (..),
+    Judgement,
     Label (..),
     Need (..),
     Picks (..),
-    Requirement (..),
     RunId,
     Sha,
+    Slice,
+    SliceId,
+    SliceMove,
     Target (..),
+    Task,
     TaskId (..),
     TaskRef,
     TaskState (..),
     Url (..),
+    VerdictKey,
     parseRunId,
     parseVerbatim,
     tookIn,
@@ -95,9 +114,7 @@ import State.Run.Id (EventRef (..), parseEventRef, parseSeq)
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyRule)
 import State.Step.Artifact (
     NonBlank,
-    baseTextForms,
     nonBlankText,
-    parseBase,
     parseNamesOrNone,
     parseNonBlank,
     parsePrUrl,
@@ -114,20 +131,19 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (..), parseCorrection)
 import State.Step.Request (Outcome (..), Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
+import State.Step.ReviewRun (Outcome (..), Sing (..))
 import State.Step.Ship (Outcome (..), Sing (..))
 import State.Step.Ticket (Outcome (..), Sing (..))
 
 {- | An event to record. Most carry the commit the worktree is at, which only
-the shell can read; a breakdown or an added task is read from a file, by the
-shell too, which registers the file as an artifact of this kind. A plan's
-event only names its file: the shell registers it if it can read it, and a
-file it cannot read refuses nothing. An event naming a task or a child names
+the shell can read. A plan's event names its file: the shell registers it
+as an artifact of this kind if it can read it, and a file it cannot read
+refuses nothing. An event naming a task or a child names
 the task's breakdown too, which the shell reads off the run.
 -}
 data Recording
     = Plain Event
     | AtHead (Sha -> Event)
-    | FromFile FileKind FilePath (Text -> Either Text Event)
     | NamesFile FileKind FilePath Event
     | {- | A gap, its area left to the step the run is at when not given, its
       reporter the run's role; its evidence lines are looked up first.
@@ -136,8 +152,12 @@ data Recording
     | OnTask TaskId (TaskRef -> Event)
     | -- | The child's task as its @spawned@ names it, none for an untasked child.
       OnChild RunId (Maybe TaskRef -> Event)
-    | -- | A task read from this file joins the breakdown logged at a seq.
-      AddsTask FilePath (Text -> Either Text (Natural -> Event))
+    | -- | The task joins the breakdown the shell reads off the run ('State.Run.Fold.addedTo').
+      AddsTask Task
+    | {- | The task of this id, as the run holds it, edited: the shell logs
+      it whole, beside its breakdown.
+      -}
+      ChangesTask TaskId (Task -> Task)
     | -- | The task's branch is at this commit: the shell prints it as @task <id> head <sha>@.
       HeadOf TaskId Sha
     | -- | An event naming these tasks, none to many, each by its breakdown.
@@ -150,6 +170,25 @@ data Recording
       nothing ('State.Run.Fold.holdsAlready').
       -}
       MovesTask TaskId TaskState
+    | {- | The slice of this id, as the run holds it, edited: the shell logs it
+      whole.
+      -}
+      ChangesSlice SliceId (Slice -> Slice)
+    | {- | The slice's move, given the slice's live version. One that holds
+      already logs nothing ('State.Run.Work.Slice.holds').
+      -}
+      MovesSlice SliceId (Natural -> SliceMove)
+    | -- | The requirement joins the run under the id the shell allocates off the run ('Requirement.nextId').
+      AddsRequirement Requirement.Requirement
+    | {- | Verdicts by requirement id: the shell keys each at its live
+      requirement's version now, refusing an id unknown or dropped.
+      -}
+      Judging [(RequirementId, Judgement)] (Map VerdictKey Judgement -> Event)
+    | {- | A pick's rows and verdicts, the verdicts keyed as 'Judging''s;
+      with none typed in the review's first round, the child review run's
+      judgement instead.
+      -}
+      Picking (Set Label) [(RequirementId, Judgement)] (Picks -> Event)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -179,12 +218,12 @@ commandOption :: Text -> Text -> Option
 commandOption command means = Option command means False
 
 -- | The record of an event along its edge, saying where the run goes.
-recordOption :: EventName -> Edge Node -> Option
-recordOption event edge = commandOption (recordCommand event) (goes edge)
+recordOption :: OpenGraph -> EventName -> Edge Node -> Option
+recordOption g event edge = commandOption (recordCommand event) (goes g edge)
 
--- | Where an edge takes the run, in words.
-goes :: Edge Node -> Text
-goes edge = case (edge.arrow, edge.to, edge.back) of
+-- | Where an edge takes the run, in words: the state it rests at ('landing').
+goes :: OpenGraph -> Edge Node -> Text
+goes g edge = case (edge.arrow, landing g edge.to, edge.back) of
     (Stay, _, _) -> "the run stays here"
     (Along _, At place, Just loop) ->
         "back to "
@@ -206,15 +245,37 @@ extendOption =
         (Text.unwords ["state record", extend.name, usageOf extend])
         "when the user goes on: the used-up budgets here start afresh"
 
-{- | At a fork of child runs (the chief's delegate): the brief to fill in
-and spawn the child with. Nothing is recorded here: the child's init moves
+{- | At a fork of child runs of the flow (the chief's delegate, the
+engineer's review): the brief to fill in and spawn the child with, by the
+role that leads the flow. Nothing is recorded here: the child's init moves
 the run on.
 -}
-spawnChildOption :: Option
-spawnChildOption =
+spawnChildOption :: FlowName -> Option
+spawnChildOption flow =
     commandOption
-        "state brief engineer"
-        "fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on"
+        ("state brief " <> roleText (Role.role flow).name)
+        ( "fill it in and spawn "
+            <> spawned
+            <> "; record nothing - the child's state init --parent moves this run on"
+        )
+  where
+    spawned = case flow of
+        -- The chief's delegate may be a 10x.
+        EngineerFlow -> "an engineer with it (state brief 10x: a 10x)"
+        TenXFlow -> "a 10x with it"
+        ReviewFlow -> "a review-lead with it"
+        ArchitectFlow -> "an architect with it"
+        ChiefFlow -> "a chief with it"
+
+-- | @state slice add@ as the advice and a fix name it.
+sliceAddUsage :: Text
+sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
+
+requirementAddUsage :: Text
+requirementAddUsage =
+    "state requirement add --source "
+        <> choices Requirement.sourceText
+        <> " \"<text>\""
 
 {- | What the run may record at a used-up budget of the step at this state:
 the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
@@ -228,8 +289,8 @@ capRecords g place atCap = case atCap of
             <> [commandOption "state stop rounds <why>" "stops the run: the budget is used up"]
     Extend -> extendOption : if null exits then outs else exits
   where
-    exits = [recordOption event edge | (event, edge) <- leaving g place]
-    outs = [recordOption event edge | (event, edge) <- outOf place g.edges]
+    exits = [recordOption g event edge | (event, edge) <- leaving g place]
+    outs = [recordOption g event edge | (event, edge) <- outOf place g.edges]
 
 -- | The user's yes to one more interview round, and why.
 extend :: Recordable
@@ -282,11 +343,9 @@ usageOf r =
         Switch -> "[--" <> flag.name <> "]"
     given flag = "--" <> flag.name <> " " <> flag.value
 
--- | A task's base change, as @state record task@ takes it.
-baseChangeUsage :: Text
-baseChangeUsage = "<id> base <base> --reason <r> [--deps <task>,...|none]"
-
--- | Every event a lead records by hand, in the order a run meets them.
+{- | Every event a lead records by hand, in the order a run meets them: each
+step's outcome but 'State.Step.Catalog.unrecordedEvents'.
+-}
 recordables :: [Recordable]
 recordables =
     [ atRoot
@@ -386,17 +445,21 @@ recordables =
                             (tookIn a.scope (DraftDone (DraftPr (Url link) (Branch base) (Branch branch))))
                         )
                 _ -> Left "the PR's url, base and branch"
-           , -- As a hand-back with no Touches line reads: an implementer may have touched any area.
-             commitAt Implement ImplementDone (Set.fromList [minBound .. maxBound])
+           , nothing SliceDone
            , atHead Refactor RefactorDone
-           , atHead Review ReviewClean
-           , atHead Review ReviewRows
-           , picks PickRows PickFinal
-           , picks PickRows PickLoop
+           , picks PickRows PickFinal Picking
+           , picks PickRows PickLoop Picking
            , -- A fixer's hand-back with no Touches line touches no area.
              commitAt Fix FixDone Set.empty
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
+           , tier
+           , grouping
+           , picks
+                Judge
+                JudgeDone
+                (\rows verdicts done -> Judging verdicts (done . Picks rows))
+           , nothing HandBackDone
            , atHead Describe DescribeDone
            , atHead Visual VisualDone
            , atHead SimplifyPR SimplifyPrDone
@@ -435,14 +498,9 @@ recordables =
                     "task"
                     ( "<id> <"
                         <> prStateNames
-                        <> "> <pr> | add <task.json> | head <id> <sha> | "
-                        <> baseChangeUsage
-                        <> " | <id> parked <why>"
+                        <> "> <pr> | head <id> <sha> | <id> parked <why>"
                     )
-                    [ Flag "pr" "<url>" Optional
-                    , Flag "reason" "<r>" Optional
-                    , Flag "deps" "<task>,...|none" Optional
-                    ]
+                    [Flag "pr" "<url>" Optional]
                 $ \a -> case a.positional of
                     -- Before a move: no task state is named head.
                     ["head", task, raw] ->
@@ -450,21 +508,6 @@ recordables =
                             (Left (raw <> " is not " <> shaRule))
                             (Right . HeadOf (TaskId task))
                             (parseSha raw)
-                    [task, "base", raw] -> do
-                        base <-
-                            maybe
-                                ( Left
-                                    (raw <> " is no base: " <> baseTextForms)
-                                )
-                                Right
-                                (parseBase raw)
-                        reason <-
-                            maybe
-                                (Left "a base change says why, as --reason <r>: one line")
-                                Right
-                                (parseNonBlank =<< option "reason" a)
-                        deps <- maybe (Right DepsKept) (fmap DepsSet . depsOf) (option "deps" a)
-                        Right (OnTask (TaskId task) (\ref -> TaskBaseChanged ref base reason deps))
                     [task, "round", pr] ->
                         maybe
                             (Left (pr <> " is not " <> prUrlRule))
@@ -475,14 +518,11 @@ recordables =
                             Right (moving task (moved (Url pr)))
                     task : "parked" : why@(_ : _) ->
                         Right (moving task (Parked (Text.unwords why) (Url <$> option "pr" a)))
-                    -- Two words never move a task; a task file refuses the id add.
-                    ["add", path] ->
-                        Right (AddsTask (Text.unpack path) (fmap (flip TaskAdded) . Codec.decodeTask))
                     _ ->
                         Left
                             ( "the task, then "
                                 <> prStateNames
-                                <> " and its PR, base and its base, or parked and why; or add and a task file, or head, the task and its sha"
+                                <> " and its PR, or parked and why; or head, the task and its sha"
                             )
            , named "held" "<task> <url>" $ \case
                 [task, link] -> Right (OnTask (TaskId task) (`Held` Url link))
@@ -513,19 +553,10 @@ recordables =
     flowOutcome o = outcome (Catalog.outcomeEvent o) "" [] $ \a -> case a.positional of
         [] -> Right (Plain (Took a.scope o))
         _ -> Left "no arguments"
-    breakdown fan = outcome
-        (builtEvent (Breakdown fan) (BreakdownDone fan))
-        ""
-        [Flag "tasks" "<file.json>" Required]
-        $ \a -> case (a.positional, option "tasks" a) of
-            ([], Just path) ->
-                Right
-                    ( FromFile
-                        Artifact.TaskList
-                        (Text.unpack path)
-                        (fmap (tookIn a.scope . BreakdownDone fan) . Codec.decodeBreakdown)
-                    )
-            _ -> Left "the tasks file, as --tasks <file.json>"
+    -- The plan is the tasks added at the step: @state task add@ records each.
+    breakdown fan = outcome (builtEvent (Breakdown fan) (BreakdownDone fan)) "" [] $ \a -> case a.positional of
+        [] -> Right (Plain (tookIn a.scope (BreakdownDone fan TasksAdded)))
+        _ -> Left "no arguments: state task add records each task first"
     stay name usageText build = named name usageText (fmap Plain . build)
     named name usageText build = atRoot (Recordable name usageText [] (build . (.positional)))
     moving task = MovesTask (TaskId task)
@@ -545,30 +576,53 @@ recordables =
                     (Bifunctor.first refusalText . parseTouches)
                     (option "touches" a)
         _ -> Left "no arguments: the head is HEAD"
-    picks s done = outcome
+    picks s done judging = outcome
         (builtEvent s done)
         ""
         [ Flag "row" "<label>" Repeated
-        , Flag "verdict" ("<requirement>=<" <> choices judgementText <> ">") Repeated
+        , Flag "verdict" ("R<n>=<" <> choices judgementText <> ">") Repeated
         ]
         $ \a -> case a.positional of
             [] ->
-                Plain
-                    . tookIn a.scope
-                    . done
-                    . Picks (Set.fromList (map Label (options "row" a)))
-                    . Map.fromList
+                ( \verdicts ->
+                    judging
+                        (Set.fromList (map Label (options "row" a)))
+                        verdicts
+                        (tookIn a.scope . done)
+                )
                     <$> traverse verdict (options "verdict" a)
             _ -> Left "rows and verdicts are options"
+    tier =
+        outcome
+            (builtEvent TierS TierDone)
+            ("<" <> tierChoices <> ">")
+            [Flag switch "" Switch | switch <- factSwitches]
+            $ \a -> case a.positional of
+                [raw] -> case tieredBy (`switched` a) raw of
+                    Right tiered -> Right (Plain (tookIn a.scope (TierDone tiered)))
+                    Left (NoTier _) -> Left ("no tier " <> raw)
+                    Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
+                    Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
+                _ -> Left ("one tier: " <> tierChoices)
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
-    verdict raw = case Text.breakOnEnd "=" raw of
+    -- Each argument one group, its ids by commas; no argument, no group.
+    grouping =
+        outcome (builtEvent GroupS GroupDone) "[R<n>,... ...]" [] $ \a ->
+            Plain . tookIn a.scope . GroupDone <$> traverse requirementGroup a.positional
+    requirementGroup raw =
+        traverse
+            (known "requirement id" Requirement.parseRequirementId)
+            (Text.splitOn "," raw)
+            >>= maybe (Left "a requirement group names one id at least") Right
+                . NonEmpty.nonEmpty
+    verdict raw = case Text.breakOn "=" raw of
         (requirement, judgement)
-            | Just r <- Text.stripSuffix "=" requirement
-            , not (Text.null r) ->
-                (Requirement r,) <$> known "verdict" (parseByName judgementText) judgement
-        _ -> Left (raw <> " is not <requirement>=<verdict>")
+            | Just rid <- Requirement.parseRequirementId requirement
+            , Just j <- Text.stripPrefix "=" judgement ->
+                (rid,) <$> known "verdict" (parseByName judgementText) j
+        _ -> Left (raw <> " is not R<n>=<verdict>")
     known :: Text -> (Text -> Maybe a) -> Text -> Either Text a
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 
@@ -606,11 +660,11 @@ draftOf words' a = do
         (Nothing, Just uri) -> Right (OfUrl uri)
         (Nothing, Nothing) -> Left (raw <> " is no <run>:<seq>, nor " <> uriRule)
 
--- | @--deps@: the tasks a task builds on, or @none@ ('parseNamesOrNone').
+-- | @--after@: the tasks a task waits on, or @none@ ('parseNamesOrNone').
 depsOf :: Text -> Either Text (Set TaskId)
 depsOf =
     parseNamesOrNone
-        (taskNamed "a dependency's task id, as --deps t1,t2 or --deps none")
+        (taskNamed "a dependency's task id, as --after t1,t2 or --after none")
 
 -- | A task id a flag names, or the given error.
 taskNamed :: Text -> Text -> Either Text TaskId

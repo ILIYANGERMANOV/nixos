@@ -14,6 +14,7 @@ module Effects.Store.Report (
     steps,
     signals,
     gaps,
+    feedback,
     waits,
 ) where
 
@@ -109,6 +110,33 @@ gaps ro window =
         , "JOIN events ON events.run_id = gaps.run_id AND events.seq = gaps.id"
         , "WHERE (?1 IS NULL OR events.time >= ?1) AND (?2 IS NULL OR gaps.run_id = ?2)"
         , "ORDER BY gaps.run_id, gaps.id"
+        ]
+        (bound window)
+
+{- | One row per feedback line, named @<run_id>:<id>@, by its time: where
+the run stood then, its task its spawn's when a fan-out spawned it.
+-}
+feedback :: ReadOnly -> Filter -> IO Result
+feedback ro window =
+    fixed
+        ro
+        [ "SELECT"
+        , "  feedback.run_id || ':' || feedback.id AS feedback,"
+        , "  events.time,"
+        , "  runs.flow,"
+        , "  feedback.step,"
+        , "  child_runs.task_id,"
+        , "  feedback.pr_url,"
+        , "  feedback.head_branch,"
+        , "  events.head_sha,"
+        , "  feedback.sentiment,"
+        , "  feedback.text"
+        , "FROM feedback"
+        , "JOIN events ON events.run_id = feedback.run_id AND events.seq = feedback.id"
+        , "JOIN runs ON runs.id = feedback.run_id"
+        , "LEFT JOIN child_runs ON child_runs.child_run_id = feedback.run_id"
+        , "WHERE (?1 IS NULL OR events.time >= ?1) AND (?2 IS NULL OR feedback.run_id = ?2)"
+        , "ORDER BY feedback.run_id, feedback.id"
         ]
         (bound window)
 

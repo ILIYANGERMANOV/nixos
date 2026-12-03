@@ -117,7 +117,7 @@ Extra structure, one constructor each:
 | `Exit`, `Catch` | raise into the exit; `Catch` post-composes the codiagonal `[id, id] : b + b -> b`. `Exit` raises one type; a sum `b` is raised only by a step's labelled exits, and `Catch` passes each summand on as the out's summand of its label | leave early; go on from the exit as if it were the out |
 | `Loop` | Elgot-shaped: a body `a -> a + b` (out `a` goes round, exit `b` leaves) gives `a -> b`, like Elgot's `f†`. `b` may be a sum, routed by label to a `Case` after the loop. Fixpoint law tested: `Loop n f = Catch (f :> Loop n f)`, with a sum exit too | run the body until it exits, one of several ways |
 | `Each` | map over a list, `a -> b` to `List a -> List b` | the body once per item, in order |
-| `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]) | start child runs, then wait for all, results in fork order |
+| `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]). `Fork :: Group b -> Flow f c 'Nothing b -> Flow (ForkS f) a 'Nothing a`: the body's input `c` is free, as a child run starts from its own init. A group's `Runner` is `Agents AgentRole \| ChildRuns FlowName` | start workers or child runs, then wait for all, results in fork order. A work graph may schedule the items: an item starts once the items it waits on are merged, and the await leaves once every live item is settled. An `Agents` group sends subagents (implementers, reviewers); a `ChildRuns` await counts child runs only. The engineer's review forks one child review run (`ChildRuns ReviewFlow`) and awaits it |
 | `Capped` | a meter: a limit per Fuel level, then `AtCap = Refuse \| Stop \| Extend` ([Meter.hs][meter]) | at most this many spends, then refuse, stop or ask the user |
 | `Scope` | the scope path is the free monoid on names; `qualify` is its action on state names (CWM VII.4) | one flow placed twice gets distinct state names |
 | `Handle` | removes one effect from the term's grade | says who answers a pick, a question, a focus wait or an await |
@@ -138,20 +138,20 @@ machine.
 
 ```mermaid
 flowchart LR
-  Review["review"] -->|"review.rows"| Pick["pick"]
-  Pick -->|"pick.loop"| Fix["fix"]
+  Pick["pick"] -->|"pick.loop"| Fix["fix"]
   Fix -->|"fix.done"| ReReview["re_review"]
   ReReview -->|"re_review.clean"| Describe["describe"]
 ```
 
-An engineer run that reviews, fixes once and re-reviews. Names are from
+An engineer run that picks rows, fixes once and re-reviews. Names are from
 [engineer.mmd][golden-engineer].
 
 - **Objects.** The nodes of `graph F` ([Graph.hs][graph]): each state's
   place, the out port and the exit.
 - **Arrows.** Paths of edges. An edge is keyed by `(place, event)`, so from
-  a state an event names at most one edge. Two kinds of edge are taken with
-  no event: an await's `done` and a parallel's fork ([Path.hs][path]).
+  a state an event names at most one edge. Three kinds of edge are taken
+  with no event: an await's `done`, a parallel's fork, and a pure join right
+  after its await, such as `implement` and `judged` ([Path.hs][path]).
 - **Identity.** The empty path.
 - **Composition.** Concatenation. `Run(F)` is the free category on the
   graph of `F` (CWM II.7).
@@ -285,12 +285,13 @@ recursion. The target composes by [`glue`][glue]:
 ### graph is not a functor
 
 [`graph`][whole] is `whole =<< part`. `whole` closes a whole flow (one in
-type, one out type, no sum). It keeps only reachable states and adds three
+type, one out type, no sum). It keeps only reachable states and adds four
 checks that look at the whole graph:
 
 - `SameState`: two states of one name.
 - `RefuseWithoutWayOut`: a `Refuse` cap with no edge out of its loop.
 - `NotAwaited`: a fork with a way out that passes no await.
+- `JoinNotAwaited`: a pure join entered other than by an await's `done`.
 
 These do not compose. `Do Describe :> Do FixPR` and `Do FixPR` each draw,
 but `Do Describe :> Do FixPR :> Do FixPR` is refused with `SameState`
@@ -386,9 +387,9 @@ otherwise. Names are the current test names.
 | Series is glue | the graph of `f :> g` holds both sides' edges and loops; a walk goes through `f`, then `g`; either exit is the whole's | `Category/GraphSpec.hs` "graph_of_seq_is_glue_of_graphs" (4 cases) |
 | Deterministic | from a state, an event names at most one edge | `GraphSpec` `graph_has_one_target_per_state_event` |
 | Reachable | every state is reached from the start and reaches the end | `GraphSpec` `every_state_is_reached_from_the_start_and_reaches_the_end` |
-| Bounded | a loop whose body caps no step is refused; no run spends past a cap | `GraphSpec` "refuses a loop whose body caps no step: nothing bounds it"; `Run/FoldSpec.hs` `never_spends_past_a_cap` |
+| Bounded | a loop whose body caps no step a round reaches is refused; no run spends past a cap | `GraphSpec` "refuses a loop whose body caps no step: nothing bounds it", "refuses a loop whose only cap is past its exit: no round reaches it"; `LawsSpec` `a_loop_that_graphs_caps_a_step_of_its_own_outside_nested_loops`; `Run/FoldSpec.hs` `never_spends_past_a_cap` |
 | Structured concurrency | a fork with a way out that passes no await is refused | `GraphSpec` "refuses a fork no await follows: its children would outlive the flow" |
-| Fixed targets | an event's target is a function of the graph, except an override | by construction in the fold |
+| Fixed targets | an event's target is a function of the graph, except an override and the off-edge move of a round's `reopened`, back to its fan-out's spawn state | by construction in the fold |
 | Prose guard | the blocks the skills paste equal `state render` | `checks.agents` (`kernel/rendered.nix`) |
 
 ### Cap and ty
@@ -483,9 +484,10 @@ These are Nix assertions over the real step table, run as the
 The design lives in
 [ADR 0018](../adr/0018-category-model-haskell-state.md) (the model, Fuel,
 the law table), [ADR 0020](../adr/0020-flow-core-from-sums-and-elgot.md)
-(the flow core), [ADR 0021](../adr/0021-flow-effects.md) (effects) and
+(the flow core), [ADR 0021](../adr/0021-flow-effects.md) (effects),
 [ADR 0014](../adr/0014-pure-core-event-sourced-flow.md) (the event log and
-the fold).
+the fold) and [ADR 0024](../adr/0024-work-graph-folded-from-edits.md) (the
+work graph a fork schedules).
 
 ## Sources
 

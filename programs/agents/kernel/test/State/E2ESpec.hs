@@ -34,11 +34,11 @@ import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
 import State.Run.Event qualified as Event
 import State.Run.EventGen (epicNamed)
 import State.Run.RunGen (
-    breakdownJson,
+    breakdownArgs,
     plainTask,
     refinedTranscript,
     roundTask,
-    taskFileJson,
+    taskAddArgs,
  )
 import System.Directory (
     createDirectory,
@@ -746,10 +746,10 @@ spec = describe "the state binary" $ do
             _ <- drive bin repo []
             moved <-
                 succeeded
-                    =<< state bin repo ["override", "review", "resume", "after", "a", "crash"]
-            moved `shouldBe` ["recorded 2 overridden -> review", "next: state next"]
+                    =<< state bin repo ["override", "spawn_review", "resume", "after", "a", "crash"]
+            moved `shouldBe` ["recorded 2 overridden -> spawn_review", "next: state next"]
             shown <- succeeded =<< state bin repo ["show"]
-            shown `shouldContain` ["step: review"]
+            shown `shouldContain` ["step: spawn_review"]
 
         it "refuses an override to an unknown state, listing the states" $ \repo -> do
             _ <- drive bin repo []
@@ -758,7 +758,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                ]
                            )
 
@@ -1343,7 +1343,7 @@ spec = describe "the state binary" $ do
                         bin
                         repo
                         ( atReview
-                            <> reviewRound "R1" []
+                            <> childRound "R1"
                             <> [Handback "fixer" ready]
                             <> reviewRound "R1" []
                         )
@@ -1359,36 +1359,40 @@ spec = describe "the state binary" $ do
                             bin
                             repo
                             ( atReview
-                                <> reviewRound "R1" []
+                                <> childRound "R1"
                                 <> [Handback "fixer" ready]
                                 <> reviewRound "R1" []
                                 <> [AskUser "Stuck" ["stop?"]]
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
-                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                                    ]
                     exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
                     recorded exited `shouldBe` ["pick.final -> describe"]
 
-            it "refuses a pick.loop past Balanced's 3 re-reviews, then exits by pick.final" $ \repo -> do
+            it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \repo -> do
                 let rounds =
                         concat
-                            [reviewRound label [] <> [Handback "fixer" ready] | label <- ["R1", "R2", "R3"]]
+                            [ pass <> [Handback "fixer" ready]
+                            | pass <-
+                                childRound "R1"
+                                    : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
+                            ]
                 _ <- drive bin repo (atReview <> rounds <> [Handback "review-lead" reviewed])
                 advice <- succeeded =<< state bin repo ["next"]
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
-                               , ["  Re-reviews: 3 of 3 used, none left"]
+                               , ["  Re-reviews: 6 of 6 used, none left"]
                                )
-                refused <- state bin repo ["record", "pick.loop", "--row", "R4"]
+                refused <- state bin repo ["record", "pick.loop", "--row", "R7"]
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: the spend at pick - Re-reviews allows 3 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
+                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                )
                 exited <- succeeded =<< state bin repo ["record", "pick.final"]
@@ -1613,6 +1617,70 @@ spec = describe "the state binary" $ do
                 stopped
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
 
+        describe "an engineer's slices" $ do
+            it
+                "plans slices at any step, logs a spawn recorded twice once, and refuses a cycle with a fix"
+                $ \repo -> do
+                    _ <- startedRun bin repo
+                    for_
+                        [ ["slice", "add", "s1", "Build", "the", "parser"]
+                        , ["slice", "add", "s2", "--after", "s1", "Wire", "it", "in"]
+                        , ["slice", "spawned", "s1"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    again <- succeeded =<< state bin repo ["slice", "spawned", "s1"]
+                    fix <- fixOf bin repo ["slice", "change", "s1", "--after", "s2"]
+                    followed bin fix repo ["show"]
+                    _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
+                    types <- loggedTypes bin repo
+                    (again, fix, filter ("slice_" `Text.isPrefixOf`) types)
+                        `shouldBe` ( ["slice s1 spawned v1 already: nothing written", "next: state next"]
+                                   , "state show, then state slice change <id> --after <id>,...|none that waits on no slice of the cycle"
+                                   , ["slice_added", "slice_added", "slice_spawned", "slice_merged"]
+                                   )
+
+            it "refuses to drop a running slice until its stop is recorded" $ \repo -> do
+                _ <- startedRun bin repo
+                for_
+                    [["slice", "add", "s1", "Build", "it"], ["slice", "spawned", "s1"]]
+                    (succeeded <=< state bin repo)
+                fix <- fixOf bin repo ["slice", "drop", "s1"]
+                fix
+                    `shouldBe` "stop the implementer, then state slice stopped s1, then state slice drop s1"
+                followed bin fix repo ["slice", "stopped", "s1"]
+                followed bin fix repo ["slice", "drop", "s1"]
+
+        describe "a run's requirements" $
+            it "stores each edit at schema version 1 and prints the live ones by id" $ \repo -> do
+                _ <- startedRun bin repo
+                for_
+                    [ ["requirement", "add", "--source", "plan", "One"]
+                    , ["requirement", "add", "--source", "security", "Two"]
+                    , ["requirement", "change", "R1", "One", "again"]
+                    , ["requirement", "drop", "R2"]
+                    , ["requirement", "add", "--source", "decision", "Three"]
+                    ]
+                    (succeeded <=< state bin repo)
+                file <- succeeded =<< state bin repo ["requirements"]
+                rows <- dumped bin repo
+                ( file
+                    , [ (kind, column "schema_version" row)
+                      | row <- rows
+                      , Just (String kind) <- [column "type" row]
+                      , "requirement_" `Text.isPrefixOf` kind
+                      ]
+                    )
+                    `shouldBe` ( ["- R1 (v2): One again", "- R3 (v1): Three"]
+                               , map
+                                    (,Just (Number 1))
+                                    [ "requirement_added"
+                                    , "requirement_added"
+                                    , "requirement_changed"
+                                    , "requirement_dropped"
+                                    , "requirement_added"
+                                    ]
+                               )
+
         describe "the 10x" $ do
             it
                 "rules one child's question, forwards the other's Security question, and resumes both"
@@ -1675,13 +1743,8 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     -- The only task: parked, it would settle the fan-out.
-                    let tasks = repo.root </> "tasks.json"
-                    Text.writeFile tasks (breakdownJson [plainTask "t1" []])
                     for_
-                        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-                        , ["record", "breakdown.done", "--tasks", tasks]
-                        , ["record", "spawning", "t1"]
-                        ]
+                        (brokenDownTo [plainTask "t1" []] <> [["record", "spawning", "t1"]])
                         (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     c1 <- childRun bin w1 parent "n1" "t1"
@@ -1766,14 +1829,70 @@ spec = describe "the state binary" $ do
                 take 1 resume
                     `shouldBe` ["RESUME " <> c1 <> " with the answer to " <> qid <> ": confirmed"]
 
-            it "refuses a malformed task file with the breakdown's error" $ \repo -> do
+            it "refuses a task added with no base, naming the option" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                malformed <- taskAdded bin repo "{\"id\": \"fix\"}"
-                (malformed.code, malformed.err) `shouldSatisfy` \(code, err) -> code == 2 && mentions "key \"title\" not found" err
+                baseless <-
+                    state
+                        bin
+                        repo
+                        ["task", "add", "fix", "Fix", "--branch", "fix", "--fuel", "balanced"]
+                (baseless.code, baseless.err) `shouldSatisfy` \(code, err) -> code == 2 && mentions "--base" err
+
+            it
+                "breaks down by a task add each, then changes and drops a task, and show prints the plan"
+                $ \repo -> do
+                    run <- tenXAtFanOut bin repo
+                    for_
+                        [
+                            [ "task"
+                            , "change"
+                            , "t2"
+                            , "--title"
+                            , "Task two"
+                            , "--after"
+                            , "none"
+                            , "--qa"
+                            , "yes"
+                            ]
+                        , taskAdd (plainTask "t3" ["t2"])
+                        , ["task", "drop", "t1"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    shown <- succeeded =<< state bin repo ["show"]
+                    resumed <- succeeded =<< state bin repo ["resume"]
+                    brief <- succeeded =<< state bin repo ["brief", "engineer", "--task", "t2"]
+                    events <-
+                        eventsOf
+                            ["task_added", "task_changed", "task_dropped", "breakdown.done"]
+                            repo
+                            run
+                    ( filter ("task t" `Text.isInfixOf`) shown
+                        , [ Text.words line
+                          | line <- resumed
+                          , any (`Text.isPrefixOf` Text.strip line) ["t1 ", "t2 ", "t3 "]
+                          ]
+                        , take 2 brief
+                        , map fst events
+                        )
+                        `shouldBe` ( ["task t2: not started, tries 0", "task t3: not started, tries 0"]
+                                   ,
+                                       [ ["t2", "planned", "no", "on_default", "-", "-", "-"]
+                                       , ["t3", "planned", "no", "on_default", "-", "-", "-", "after", "t2"]
+                                       ]
+                                   , ["Task: t2", "Title: Task two"]
+                                   ,
+                                       [ "task_added"
+                                       , "task_added"
+                                       , "breakdown.done"
+                                       , "task_changed"
+                                       , "task_added"
+                                       , "task_dropped"
+                                       ]
+                                   )
 
             it "adds a task mid-run and spawns it" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                _ <- succeeded =<< taskAdded bin repo (taskFileJson (plainTask "fix" []))
+                _ <- succeeded =<< state bin repo (taskAdd (plainTask "fix" []))
                 _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
                 spawn <- succeeded =<< state bin repo ["next"]
                 take 1 spawn `shouldBe` ["SPAWN engineer --task fix background: yes"]
@@ -1898,14 +2017,8 @@ spec = describe "the state binary" $ do
 
             it "retries a stopped child's task under a fresh notes dir, once" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-                let tasks = repo.root </> "tasks.json"
-                Text.writeFile
-                    tasks
-                    (breakdownJson [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                 for_
-                    [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-                    , ["record", "breakdown.done", "--tasks", tasks]
-                    ]
+                    (brokenDownTo [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                     (succeeded <=< state bin repo)
                 first <- succeeded =<< state bin repo ["brief", "engineer", "--task", "t1"]
                 w1 <- worktree repo "w1"
@@ -2017,7 +2130,7 @@ spec = describe "the state binary" $ do
                 "prints a line per task it can act on: the resume first, then a free task's spawn"
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
-                    _ <- succeeded =<< taskAdded bin repo (taskFileJson (plainTask "fix" []))
+                    _ <- succeeded =<< state bin repo (taskAdd (plainTask "fix" []))
                     w1 <- worktree repo "w1"
                     c1 <- childRun bin w1 parent "n1" "t1"
                     qid <- askedQid bin w1 "Confirm" ["the", "plan", "holds?"]
@@ -2044,8 +2157,6 @@ spec = describe "the state binary" $ do
 
             it "runs from init to done, its child through the engineer flow" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-                let tasks = repo.root </> "tasks.json"
-                Text.writeFile tasks (breakdownJson [(plainTask "t1" []) {fuel = Low}])
                 plan <- writtenPlan repo
                 for_
                     [ ["gather.enough"]
@@ -2057,9 +2168,11 @@ spec = describe "the state binary" $ do
                     , ["align_plan.done"]
                     , ["present.done"]
                     , ["confirm.confirmed"]
-                    , ["breakdown.done", "--tasks", tasks]
                     ]
                     (succeeded <=< state bin repo . ("record" :))
+                for_
+                    [taskAdd ((plainTask "t1" []) {fuel = Low}), ["record", "breakdown.done"]]
+                    (succeeded <=< state bin repo)
                 spawn <- succeeded =<< state bin repo ["next"]
                 take 1 spawn `shouldBe` ["SPAWN engineer --task t1 background: yes"]
                 w1 <- worktree repo "w1"
@@ -2080,19 +2193,10 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     writeFile repo.prJson (pullRequest True "OPEN")
-                    let tasks = repo.root </> "tasks.json"
-                        -- Balanced's five researchers, each picked, spawned and handed back.
-                        fiveResearched =
-                            concat
-                                ( replicate
-                                    5
-                                    [ ["gather.research"]
-                                    , ["gather/research.spawned"]
-                                    , ["gather/research.handed_back"]
-                                    ]
-                                )
                     plan <- writtenPlan repo
-                    let agreed =
+                    let
+                        -- Up to confirm, Max's fifty questions asked.
+                        questioned =
                             [ ["gather.enough"]
                             , ["gather/notes.done"]
                             , ["plan.done", plan]
@@ -2101,11 +2205,15 @@ spec = describe "the state binary" $ do
                             , ["standards_plan.done"]
                             , ["align_plan.done"]
                             , ["present.done"]
-                            , ["confirm.confirmed"]
-                            , ["breakdown.done", "--tasks", tasks]
                             ]
-                    Text.writeFile tasks (breakdownJson [roundTask "t1" prUrl])
-                    for_ (fiveResearched <> agreed) (succeeded <=< state bin repo . ("record" :))
+                                <> concat (replicate 50 [["confirm.questions"], ["present.done"]])
+                        -- A round's task, under a fresh id each round.
+                        brokenDownAs task =
+                            [taskAdd (roundTask task prUrl), ["record", "breakdown.done"]]
+                    for_
+                        (questioned <> [["confirm.confirmed"]])
+                        (succeeded <=< state bin repo . ("record" :))
+                    for_ (brokenDownAs "t1") (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     _ <- childRun bin w1 parent "n1" "t1"
                     for_
@@ -2119,27 +2227,22 @@ spec = describe "the state binary" $ do
                         `shouldSatisfy` mentions
                             "state record merge.next_round - back to gather, the round loop's next round"
                     for_
-                        (["merge.next_round"] : fiveResearched)
+                        (["merge.next_round"] : questioned)
                         (succeeded <=< state bin repo . ("record" :))
-                    spent <- state bin repo ["record", "gather.research"]
+                    spent <- state bin repo ["record", "confirm.questions"]
                     spent.code `shouldBe` 2
-                    for_ agreed (succeeded <=< state bin repo . ("record" :))
+                    _ <- succeeded =<< state bin repo ["record", "confirm.confirmed"]
+                    for_ (brokenDownAs "t1r2") (succeeded <=< state bin repo)
                     respawn <- succeeded =<< state bin repo ["next"]
-                    take 1 respawn `shouldBe` ["SPAWN engineer --task t1 background: yes"]
+                    take 1 respawn `shouldBe` ["SPAWN engineer --task t1r2 background: yes"]
 
             it
                 "runs another round on a task in review: spawns it under a fresh notes dir, refused while its child runs, kept on READY"
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     writeFile repo.prJson (pullRequest True "OPEN")
-                    let tasks = repo.root </> "tasks.json"
-                    Text.writeFile
-                        tasks
-                        (breakdownJson [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                     for_
-                        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-                        , ["record", "breakdown.done", "--tasks", tasks]
-                        ]
+                        (brokenDownTo [(plainTask "t1" []) {repo = Just (Event.Repo "o" "r")}])
                         (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     _ <- childRun bin w1 parent "n1" "t1"
@@ -2202,7 +2305,7 @@ spec = describe "the state binary" $ do
                     let epicPr = "https://github.com/o/r/pull/40"
                     for_
                         [ ["record", "task", "head", "t1", Text.unpack head']
-                        , ["record", "task", "t2", "base", "on_task:t1", "--reason", "restacked"]
+                        , ["task", "change", "t2", "--base", "on_task:t1"]
                         , ["record", "task", "t1", "delivered", prUrlString]
                         , ["epic", "ready", "limits", "--pr", epicPr]
                         ]
@@ -2215,7 +2318,7 @@ spec = describe "the state binary" $ do
                                    , "  - merge epic limits (ready_for_review, " <> Text.pack epicPr <> ")"
                                    , "epics:"
                                    , "  limits o/r epic/limits ready_for_review " <> Text.pack epicPr
-                                   , "tasks (breakdown " <> parent <> ":6, in breakdown order):"
+                                   , "tasks (breakdown " <> parent <> ":5, in breakdown order):"
                                    , "  id  status     at_work  base            pr                             head     child run"
                                    , "  t1  delivered  no       on_epic:limits  "
                                         <> prUrl
@@ -2246,14 +2349,17 @@ spec = describe "the state binary" $ do
                 for_
                     [["record", "spawning", "t1"], ["override", "breakdown", "re-plan"]]
                     (succeeded <=< state bin repo)
-                fix <-
-                    fixOf
-                        bin
-                        repo
-                        ["record", "breakdown.done", "--tasks", repo.root </> "tasks.json"]
+                fix <- fixOf bin repo (taskAdd (plainTask "t3" []))
                 fix
-                    `shouldBe` "state override engineers <why>, then edit the breakdown in place: state record task add <task.json> | state record task <id> parked <why> | state record task <id> base <base> --reason <r> [--deps <task>,...|none]"
+                    `shouldBe` "state override engineers <why>, then edit the breakdown in place: state task add <id> <title> --base <base> --branch <branch> --fuel <fuel> | state task change <id> --base <base> --after <id>,...|none | state task drop <id> | state record task <id> parked <why>"
                 followed bin fix repo ["override", "engineers", "back", "to", "the", "fan-out"]
+                followed bin fix repo (taskAdd (plainTask "t3" []))
+                followed
+                    bin
+                    fix
+                    repo
+                    ["task", "change", "t3", "--base", "on_task:t1", "--after", "t1"]
+                followed bin fix repo ["task", "drop", "t3"]
                 followed bin fix repo ["record", "task", "t2", "parked", "dropped"]
 
             it
@@ -2345,11 +2451,7 @@ spec = describe "the state binary" $ do
                     _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
                     w1 <- worktree repo "w1"
                     c1 <- childRun bin w1 parent "n1" "t1"
-                    fix <-
-                        fixOf
-                            bin
-                            repo
-                            ["record", "breakdown.done", "--tasks", repo.root </> "tasks.json"]
+                    fix <- fixOf bin repo ["record", "breakdown.done"]
                     fix `shouldBe` "state show"
                     followed bin fix repo ["show"]
                     unknown <- fixOf bin repo ["record", "engineers.done"]
@@ -2375,34 +2477,29 @@ spec = describe "the state binary" $ do
 
             it "task_cycle: the tasks shown, then a base change on none of the cycle" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                fix <-
-                    fixOf
-                        bin
-                        repo
-                        ["record", "task", "t1", "base", "on_task:t2", "--reason", "restack"]
+                fix <- fixOf bin repo ["task", "change", "t1", "--base", "on_task:t2"]
                 fix
-                    `shouldBe` "state show, then state record task <id> base <base> --reason <r> [--deps <task>,...|none] that builds on no task of the cycle"
+                    `shouldBe` "state show, then state task change <id> --base <base> --after <id>,...|none that builds on no task of the cycle"
                 followed bin fix repo ["show"]
                 followed
                     bin
                     fix
                     repo
-                    [ "record"
-                    , "task"
-                    , "t2"
-                    , "base"
-                    , "on_default"
-                    , "--reason"
-                    , "r"
-                    , "--deps"
-                    , "none"
-                    ]
+                    ["task", "change", "t2", "--base", "on_default", "--after", "none"]
 
             it "unknown_task: a base on a task the breakdown lacks" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
-                fix <-
-                    fixOf bin repo ["record", "task", "t9", "base", "on_default", "--reason", "r"]
+                fix <- fixOf bin repo ["task", "change", "t9", "--base", "on_default"]
                 followed bin fix repo ["show"]
+
+            it
+                "task_id_taken: a task added under a dropped task's id, then under a fresh one"
+                $ \repo -> do
+                    _ <- tenXAtFanOut bin repo
+                    _ <- succeeded =<< state bin repo ["task", "drop", "t2"]
+                    fix <- fixOf bin repo (taskAdd (plainTask "t2" []))
+                    followed bin fix repo ["show"]
+                    followed bin fix repo (taskAdd (plainTask "t3" []))
 
         {- The reviewer's probes p2, p3 and p10: a 10x re-plans with its
         children at work, and starts a next round. -}
@@ -2412,8 +2509,6 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
                     let pr n = "https://github.com/o/r/pull/" <> show (n :: Int)
-                        next = repo.root </> "next.json"
-                    Text.writeFile next (breakdownJson [plainTask "t3" []])
                     for_
                         [["record", "task", "t1", "merged", pr 1], ["record", "spawning", "t2"]]
                         (succeeded <=< state bin repo)
@@ -2427,7 +2522,8 @@ spec = describe "the state binary" $ do
                         [ ["record", "task", "t2", "merged", pr 2]
                         , ["record", "held", "t2", pr 3]
                         , ["override", "breakdown", "a", "next", "round"]
-                        , ["record", "breakdown.done", "--tasks", next]
+                        , taskAdd (plainTask "t3" [])
+                        , ["record", "breakdown.done"]
                         ]
                         (succeeded <=< state bin repo)
                     spawns <- succeeded =<< state bin repo ["next"]
@@ -2446,7 +2542,7 @@ spec = describe "the state binary" $ do
                         `shouldBe` ( ["SPAWN engineer --task t3 background: yes"]
                                    ,
                                        [ "task t3: not started, tries 0"
-                                       , "breakdown 5, replaced:"
+                                       , "breakdown 4, replaced:"
                                        , "  task t1: not started, PR merged " <> Text.pack (pr 1) <> ", tries 0"
                                        , "  task t2: child "
                                             <> c2
@@ -2523,7 +2619,8 @@ spec = describe "the state binary" $ do
                     _ <- succeeded =<< stateIn bin repo failed ["handback", "engineer"]
                     for_
                         [ ["override", "breakdown", "re-plan"]
-                        , ["record", "breakdown.done", "--tasks", repo.root </> "tasks.json"]
+                        , taskAdd (plainTask "t3" [])
+                        , ["record", "breakdown.done"]
                         ]
                         (succeeded <=< state bin repo)
                     workers <- eventsOf ["worker_handed_back"] repo parent
@@ -2534,26 +2631,16 @@ spec = describe "the state binary" $ do
                 "restacks a task onto a later one once its deps change, a cycle refused with no write"
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
-                    let onT2 = ["record", "task", "t1", "base", "on_task:t2", "--reason", "restack"]
+                    let onT2 = ["task", "change", "t1", "--base", "on_task:t2"]
                     -- t2 depends on t1: t1 on t2's branch would build on itself.
                     _ <- fixOf bin repo onT2
-                    refusedOnce <- eventsOf ["task_base_changed"] repo parent
+                    refusedOnce <- eventsOf ["task_changed"] repo parent
                     for_
-                        [
-                            [ "record"
-                            , "task"
-                            , "t2"
-                            , "base"
-                            , "on_default"
-                            , "--reason"
-                            , "t1 waits"
-                            , "--deps"
-                            , "none"
-                            ]
-                        , onT2 <> ["--deps", "t2,t2"]
+                        [ ["task", "change", "t2", "--base", "on_default", "--after", "none"]
+                        , onT2 <> ["--after", "t2,t2"]
                         ]
                         (succeeded <=< state bin repo)
-                    changed <- eventsOf ["task_base_changed"] repo parent
+                    changed <- eventsOf ["task_changed"] repo parent
                     spawns <- succeeded =<< state bin repo ["next"]
                     resumed <- succeeded =<< state bin repo ["resume"]
                     ( length refusedOnce
@@ -2651,9 +2738,7 @@ spec = describe "the state binary" $ do
                         drive
                             bin
                             repo
-                            ( atReview
-                                <> [Commit, Handback "review-lead" reviewed, Record ["pick.loop", "--row", "R1"]]
-                            )
+                            (atReview <> childRound "R1")
                     fixer <- succeeded =<< state bin repo ["brief", "fixer"]
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
                     for_ ["researcher", "implementer", "refactorer", "fixer"] $ \role -> do
@@ -2697,30 +2782,67 @@ spec = describe "the state binary" $ do
                 said `shouldSatisfy` mentions "step: gather"
 
             it "record a hand-back seen twice once, appending what they recorded" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : init toImplement)
-                _ <- succeeded =<< hook hookBin repo "spawn" (spawned repo "implementer")
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
                 _ <-
                     succeeded
-                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "a1")
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
                 before <- logLines bin repo
-                first <-
-                    succeeded =<< hook hookBin repo "handback" (handedBack repo "implementer")
+                first <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
                 once <- logLines bin repo
-                again <-
-                    succeeded =<< hook hookBin repo "handback" (handedBack repo "implementer")
+                again <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
                 twice <- logLines bin repo
                 first `shouldSatisfy` mentions "state: recorded"
                 once `shouldSatisfy` (> before)
                 (again, twice) `shouldBe` ([], once)
 
+            it
+                "and the lead recording one slice's spawn and hand-back log each once"
+                $ \repo -> do
+                    -- The lead records s1's spawn as it draws it ('atImplement').
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                    drove <- length <$> loggedTypes bin repo
+                    brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "spawn"
+                                (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                    _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                    piped <-
+                        succeeded
+                            =<< stateIn
+                                bin
+                                repo
+                                (Text.unpack (ready ""))
+                                ["handback", "implementer", "--slice", "s1"]
+                    types <- loggedTypes bin repo
+                    (piped, drop drove types, length (filter (== "slice_spawned") types))
+                        `shouldBe` ( ["slice s1 handed back v1 done already: nothing written", "next: state next"]
+                                   , ["span_started", "slice_handed_back", "span_ended"]
+                                   , 1
+                                   )
+
             it "are silent off the branch the draft PR bound the run to" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
                 git repo ["checkout", "-q", "-b", "other"]
                 said <- succeeded =<< hook hookBin repo "resume" (sessionStart repo)
                 said `shouldBe` []
 
             it "are silent once the drafted PR is merged or closed" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
                 _ <-
                     succeeded
                         =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "a1")
@@ -3436,6 +3558,10 @@ sessionFrom source repo =
 handedBack :: Repo -> Text -> String
 handedBack repo role = reportedBack repo role (ready "")
 
+-- | Implementer @i1@ hands back @READY@: its id apart from @a1@, a researcher the drives spawn.
+implementerBack :: Repo -> String
+implementerBack repo = reportedBy repo (worker "i1" "implementer") (ready "")
+
 -- | A subagent of this role hands back this message.
 reportedBack :: Repo -> Text -> Text -> String
 reportedBack repo role = reportedBy repo (worker "a1" role)
@@ -3495,6 +3621,20 @@ worker agentId role = object ["id" .= agentId, "role" .= role]
 -- | The lead spawns a subagent @a1@ of this role.
 spawned :: Repo -> Text -> String
 spawned repo role = spawnedAs repo Null role "a1"
+
+-- | The lead spawns a subagent of this role that will be this child, with this prompt.
+spawnedWith :: Repo -> Text -> Text -> Text -> String
+spawnedWith repo role child prompt =
+    hookEvent
+        repo
+        Null
+        [ "event" .= String "beforeTool"
+        , "tool" .= String "delegate"
+        , "call" .= spawnCall child
+        , "input" .= object ["subagent_type" .= role, "prompt" .= prompt]
+        , "history" .= ([] :: [Text])
+        , "usage" .= Null
+        ]
 
 {- | This agent (the lead: @Null@) spawns a subagent of this role that will
 be this child, by the call 'spawnCall' names.
@@ -3839,12 +3979,8 @@ lawRuns =
 tenXAtFanOut :: FilePath -> Repo -> IO Text
 tenXAtFanOut bin repo = do
     run <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-    let tasks = repo.root </> "tasks.json"
-    Text.writeFile tasks (breakdownJson [plainTask "t1" [], plainTask "t2" ["t1"]])
     for_
-        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-        , ["record", "breakdown.done", "--tasks", tasks]
-        ]
+        (brokenDownTo [plainTask "t1" [], plainTask "t2" ["t1"]])
         (succeeded <=< state bin repo)
     pure run
 
@@ -3917,14 +4053,12 @@ treeOfRuns bin repo = do
 -- | A 10x run's breakdown of these tasks, agreed and recorded; the @next@ after it.
 brokenDown :: FilePath -> Repo -> [Task] -> IO [Text]
 brokenDown bin repo tasks = do
-    let file = repo.notes </> "tasks.json"
-    Text.writeFile file (breakdownJson tasks)
-    for_
-        [ ["override", "breakdown", "the", "plan", "is", "agreed"]
-        , ["record", "breakdown.done", "--tasks", file]
-        ]
-        (succeeded <=< state bin repo)
+    for_ (brokenDownTo tasks) (succeeded <=< state bin repo)
     succeeded =<< state bin repo ["next"]
+
+-- | The calls that record an agreed breakdown of these tasks ('breakdownArgs').
+brokenDownTo :: [Task] -> [[String]]
+brokenDownTo = map (map Text.unpack) . breakdownArgs
 
 -- | The child run the parent's brief for this role and task starts in the child's notes, by the brief's init line; its id.
 briefedRun :: FilePath -> Repo -> String -> String -> Repo -> IO Text
@@ -3969,12 +4103,9 @@ writtenPlan repo = plan <$ writeFile plan "the plan"
   where
     plan = repo.notes </> "plan.md"
 
--- | @state record task add@ on a task file holding these contents.
-taskAdded :: FilePath -> Repo -> Text -> IO Ran
-taskAdded bin repo contents = do
-    let file = repo.root </> "task.json"
-    Text.writeFile file contents
-    state bin repo ["record", "task", "add", file]
+-- | @state task add@ of this task, every option given ('taskAddArgs').
+taskAdd :: Task -> [String]
+taskAdd = map Text.unpack . taskAddArgs
 
 -- | A worktree of its own on a new branch, as a child runs in; the repo as seen from it.
 worktree :: Repo -> String -> IO Repo
@@ -4030,6 +4161,16 @@ data Act
       AskUser String [String]
     | -- | The lead writes its plan to the notes dir and records @plan.done@.
       Planned
+    | -- | @state slice@ with these arguments.
+      Slicing [String]
+    | -- | This slice's implementer's hand-back on stdin, given the worktree's HEAD.
+      SliceHandback String (Text -> Text)
+    | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
+      Merged String
+    | {- | A child review run of the run, with no hook: its requirement
+      groups, then its judge's rows and verdicts ('childReview').
+      -}
+      ChildReview [String] [String]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers:
@@ -4069,6 +4210,19 @@ driveOn bin repo acts = do
         Planned -> do
             path <- writtenPlan repo
             succeeded =<< state bin repo ["record", "plan.done", path]
+        Slicing argv -> succeeded =<< state bin repo ("slice" : argv)
+        SliceHandback slice report -> do
+            sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
+            succeeded
+                =<< stateIn
+                    bin
+                    repo
+                    (Text.unpack (report sha))
+                    ["handback", "implementer", "--slice", slice]
+        Merged slice -> do
+            sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
+            succeeded =<< state bin repo ["slice", "merged", slice, Text.unpack sha]
+        ChildReview groups judgement -> [] <$ childReview bin repo groups judgement
     -- The context a hook replies with, line by line, as the CLI prints it.
     hooked name event = do
         hookBin <- getEnv "STATE_HOOK_BIN"
@@ -4079,6 +4233,57 @@ driveOn bin repo acts = do
             []
             (map (unstated . aboutNoRun) . Text.lines)
             (replyField "context" [reply])
+
+{- | A child review run of the worktree's run, at its review fork, of the
+PR, with no hook: started in a worktree of its own at Low on a code tier,
+these requirement groups recorded, each reviewer it plants sent and handed
+back by the lead's records, judged with these @judge.done@ arguments, then
+handed back by its @state next@, which settles the parent's await.
+-}
+childReview :: FilePath -> Repo -> [String] -> [String] -> IO ()
+childReview bin repo groups judgement = do
+    parent <- runOf bin repo
+    lead <- worktree repo "review"
+    let run = succeeded <=< state bin lead
+    _ <-
+        startedIn
+            bin
+            lead
+            [ "--notes"
+            , repo.root </> "review-notes"
+            , "--parent"
+            , Text.unpack parent
+            , "--flow"
+            , "review"
+            , "--pr"
+            , prUrlString
+            ]
+    mapM_
+        run
+        [ ["record", "fuel.set", "low"]
+        , ["record", "tier.done", "code"]
+        , ["record", "group.done"] <> groups
+        ]
+    reviewers <- plantedReviewers <$> run ["tasks"]
+    mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
+    mapM_
+        ( \reviewer ->
+            succeeded
+                =<< stateIn
+                    bin
+                    lead
+                    "READY\nReviewed.\n"
+                    ["handback", "reviewer", "--reviewer", reviewer]
+        )
+        reviewers
+    mapM_
+        run
+        [["record", "judge.done"] <> judgement, ["record", "handback.done"], ["next"]]
+  where
+    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+    plantedReviewers = concatMap $ \line -> case Text.words line of
+        "reviewer" : reviewer : _ -> [Text.unpack reviewer]
+        _ -> []
 
 unstated :: Text -> Text
 unstated line = fromMaybe line (Text.stripPrefix "state: " line)
@@ -4111,9 +4316,42 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | From the start to the draft PR and a first commit on it.
+-- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
-toImplement =
+toImplement = atImplement <> built
+
+-- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
+oneSlice :: [Act]
+oneSlice = drawn <> built
+
+{- | 'oneSlice''s path in this scope (@engineer/@ or none), from the draft
+PR's done, the merge leaving the slices' await and its join by itself.
+-}
+oneSliceIn :: Text -> [Text]
+oneSliceIn scope =
+    [ scope <> "draft.done -> " <> scope <> "slice"
+    , "slice_added -> " <> scope <> "slice"
+    , scope <> "slice.done -> " <> scope <> "implementers"
+    , "slice_spawned -> " <> scope <> "implementers"
+    , "slice_handed_back -> " <> scope <> "implementers"
+    , "slice_merged -> " <> scope <> "skip_refactor"
+    ]
+
+-- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
+drawn :: [Act]
+drawn =
+    [ Slicing ["add", "s1", "Build", "it"]
+    , Record ["slice.done"]
+    , Slicing ["spawned", "s1"]
+    ]
+
+-- | Slice s1's implementer done and its branch merged.
+built :: [Act]
+built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
+atImplement :: [Act]
+atImplement =
     [ Record ["gather.research"]
     , Spawn "researcher"
     , Record ["gather.interview"]
@@ -4124,11 +4362,8 @@ toImplement =
         <> gathered
         <> [Planned]
         <> refinePasses
-        <> [ Record ["confirm.confirmed"]
-           , OpenPr
-           , Commit
-           , Handback "implementer" ready
-           ]
+        <> [Record ["confirm.confirmed"], OpenPr, Commit]
+        <> drawn
 
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]
@@ -4148,7 +4383,7 @@ toSimplifyPr :: [Act]
 toSimplifyPr =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ Handback "review-lead" reviewed
+            <> [ ChildReview [] ["--row", "B1"]
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -4175,11 +4410,9 @@ balancedTranscript =
     , "gather/notes.done -> plan"
     ]
         <> refinedTranscript
-        <> [ "confirm.confirmed -> draft"
-           , "draft.done -> implement"
-           , "implement.done -> skip_refactor"
-           , "skip_refactor.skip -> review"
-           , "review.rows -> pick"
+        <> ["confirm.confirmed -> draft"]
+        <> oneSliceIn ""
+        <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -4188,12 +4421,13 @@ balancedTranscript =
            , "ready.done -> out"
            ]
 
--- | Balanced, its review clean: no pick and no fix loop.
+-- | Balanced, its child review clean: the pick takes final, so no fix loop.
 cleanPath :: [Act]
 cleanPath =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ Record ["review.clean"]
+            <> [ ChildReview [] []
+               , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                , Handback "fixer" simplified
@@ -4214,11 +4448,10 @@ cleanTranscript =
     , "gather/notes.done -> plan"
     ]
         <> refinedTranscript
-        <> [ "confirm.confirmed -> draft"
-           , "draft.done -> implement"
-           , "implement.done -> skip_refactor"
-           , "skip_refactor.skip -> review"
-           , "review.clean -> describe"
+        <> ["confirm.confirmed -> draft"]
+        <> oneSliceIn ""
+        <> [ "skip_refactor.skip -> spawn_review"
+           , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
@@ -4237,9 +4470,10 @@ trivialPath =
                , Record ["confirm.confirmed"]
                , OpenPr
                , Commit
-               , Handback "implementer" ready
-               , Record ["skip_refactor.skip"]
-               , Handback "review-lead" reviewed
+               ]
+            <> oneSlice
+            <> [ Record ["skip_refactor.skip"]
+               , ChildReview [] []
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -4258,17 +4492,16 @@ trivialTranscript =
     , "skip_refine.skip -> present"
     , "present.done -> confirm"
     , "confirm.confirmed -> draft"
-    , "draft.done -> implement"
-    , "implement.done -> skip_refactor"
-    , "skip_refactor.skip -> review"
-    , "review.rows -> pick"
-    , "pick.final -> describe"
-    , "describe.done -> visual"
-    , "visual.done -> simplify_pr"
-    , "simplify_pr.done -> await_ci"
-    , "await_ci.green -> ready"
-    , "ready.done -> out"
     ]
+        <> oneSliceIn ""
+        <> [ "skip_refactor.skip -> spawn_review"
+           , "pick.final -> describe"
+           , "describe.done -> visual"
+           , "visual.done -> simplify_pr"
+           , "simplify_pr.done -> await_ci"
+           , "await_ci.green -> ready"
+           , "ready.done -> out"
+           ]
 
 {- | 'trivialPath' from the gather, in a chief's request on a targeted PR:
 the plan is neither refined, presented nor confirmed, no draft PR opened, as GitHub
@@ -4286,17 +4519,16 @@ targetedTranscript =
     , "engineer/skip_refine.skip -> engineer/present"
     , "engineer/present.done -> engineer/confirm"
     , "engineer/confirm.confirmed -> engineer/draft"
-    , "engineer/draft.done -> engineer/implement"
-    , "engineer/implement.done -> engineer/skip_refactor"
-    , "engineer/skip_refactor.skip -> engineer/review"
-    , "engineer/review.rows -> engineer/pick"
-    , "engineer/pick.final -> engineer/describe"
-    , "engineer/describe.done -> engineer/visual"
-    , "engineer/visual.done -> engineer/simplify_pr"
-    , "engineer/simplify_pr.done -> engineer/await_ci"
-    , "engineer/await_ci.green -> engineer/ready"
-    , "engineer/ready.skipped -> next"
     ]
+        <> oneSliceIn "engineer/"
+        <> [ "engineer/skip_refactor.skip -> engineer/spawn_review"
+           , "engineer/pick.final -> engineer/describe"
+           , "engineer/describe.done -> engineer/visual"
+           , "engineer/visual.done -> engineer/simplify_pr"
+           , "engineer/simplify_pr.done -> engineer/await_ci"
+           , "engineer/await_ci.green -> engineer/ready"
+           , "engineer/ready.skipped -> next"
+           ]
 
 {- | 'trivialPath' as a round on 'roundUrlString': no draft PR opened, as
 GitHub has the round's, and no ready, which the round skips.
@@ -4308,11 +4540,17 @@ roundPath = take 7 trivialPath <> drop 8 (init trivialPath)
 roundUrlString :: String
 roundUrlString = "https://github.com/o/r/pull/7"
 
--- | Balanced, moved to the review by override.
+-- | Balanced, moved to the review's fork by override.
 atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
+atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
--- | A review back with its rows, and the lead's picks: a loop on this row.
+{- | The child review run's round: it judges this row, and the lead's
+pick, typing none, takes its judgement: a loop on the row.
+-}
+childRound :: String -> [Act]
+childRound label = [Commit, ChildReview [] ["--row", label], Record ["pick.loop"]]
+
+-- | A re-review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: String -> [String] -> [Act]
 reviewRound label verdicts =
     [ Commit

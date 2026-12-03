@@ -10,11 +10,13 @@ module State.Cli.Shell.World (
     newWorld,
     state,
     stateIn,
+    inWorld,
     hook,
     succeeded,
     askedQId,
     startedRun,
     startedIn,
+    addRequirements,
     putFile,
     putBytes,
     removeFile,
@@ -22,6 +24,8 @@ module State.Cli.Shell.World (
     tenXAtFanOutOf,
     tenXAtFanOutBy,
     childRun,
+    childReview,
+    childJudged,
     delegating,
     untaskedChild,
     atWorktree,
@@ -54,8 +58,12 @@ module State.Cli.Shell.World (
     asSession,
     transcriptFile,
     handedBack,
+    handedBackBy,
+    spawnedWith,
     spawned,
     spawnedAs,
+    spawnedSlice,
+    spawnedSliceBy,
     agentStarted,
     stateCall,
     editCall,
@@ -66,16 +74,25 @@ module State.Cli.Shell.World (
     leadInitRan,
     typedSkill,
     agentStop,
+    agentStopUsing,
     leadStop,
     stopCall,
     Act (..),
     drive,
     driveOut,
+    driveOn,
     recorded,
     ready,
     reviewed,
     simplified,
     toImplement,
+    toSimplifyPr,
+    balancedPath,
+    atReview,
+    toSliceStep,
+    atImplement,
+    oneSlice,
+    oneSliceTranscript,
     refinePasses,
     gathered,
 ) where
@@ -90,6 +107,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -140,7 +158,7 @@ import State.Run.Event (
     Url (..),
     runIdText,
  )
-import State.Run.RunGen (breakdownJson, plainTask)
+import State.Run.RunGen (breakdownArgs, plainTask)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -214,6 +232,30 @@ run ::
     (forall es. (Shell.Shell es) => Eff es ExitCode) ->
     IO Ran
 run world input program = atomicModifyIORef' world $ \w ->
+    let ((code, streams), after) = withDoubles input program w
+     in ( after
+        , Ran
+            (exitNumber code)
+            (Text.lines (decodeUtf8Lenient streams.stdout))
+            (Text.lines streams.stderr)
+            streams.stdout
+        )
+  where
+    exitNumber = \case
+        ExitSuccess -> 0
+        ExitFailure n -> n
+
+-- | A shell program run in the world, as a call runs it but for its streams: what it returns.
+inWorld :: IORef World -> (forall es. (Shell.Shell es) => Eff es a) -> IO a
+inWorld world program = atomicModifyIORef' world $ \w ->
+    let ((a, _), after) = withDoubles "" program w in (after, a)
+
+withDoubles ::
+    ByteString ->
+    (forall es. (Shell.Shell es) => Eff es a) ->
+    World ->
+    ((a, Streams), World)
+withDoubles input program w =
     let ((opened, disk), streams) =
             runPureEff
                 . runClockFixed w.clock
@@ -229,18 +271,8 @@ run world input program = atomicModifyIORef' world $ \w ->
                 . runRandomFixed w.entropy
                 $ program
         -- The double opens no file, so it refuses none.
-        ((code, entropy), runs) = either (error . show) id opened
-     in ( w {entropy, runs, disk}
-        , Ran
-            (exitNumber code)
-            (Text.lines (decodeUtf8Lenient streams.stdout))
-            (Text.lines streams.stderr)
-            streams.stdout
-        )
-  where
-    exitNumber = \case
-        ExitSuccess -> 0
-        ExitFailure n -> n
+        ((a, entropy), runs) = either (error . show) id opened
+     in ((a, streams), w {entropy, runs, disk})
 
 worktreeOf :: World -> Worktree
 worktreeOf w =
@@ -296,6 +328,13 @@ startedIn world argv =
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
             other -> fail ("not started: " <> show other)
 
+-- | Requirements R1 and R2, @One@ and @Two@, added to the run here.
+addRequirements :: IORef World -> IO ()
+addRequirements world = do
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
+    pure ()
+
 notes :: FilePath
 notes = "/notes"
 
@@ -331,15 +370,7 @@ tenXAtFanOutOf world = tenXAtFanOutBy world []
 tenXAtFanOutBy :: IORef World -> [Text] -> [Task] -> IO Text
 tenXAtFanOutBy world argv tasks = do
     tenX <- startedIn world (["--flow", "10x"] <> argv)
-    putFile world (notes </> "tasks.json") (breakdownJson tasks)
-    _ <-
-        succeeded
-            =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
-    _ <-
-        succeeded
-            =<< state
-                world
-                ["record", "breakdown.done", "--tasks", Text.pack (notes </> "tasks.json")]
+    mapM_ (succeeded <=< state world) (breakdownArgs tasks)
     pure tenX
 
 {- | The child run a parent's brief starts for this task, in the notes dir
@@ -349,6 +380,76 @@ childRun :: IORef World -> Text -> FilePath -> Text -> IO Text
 childRun world parent dir task = do
     atWorktree world childWorktree
     startedIn world ["--notes", Text.pack dir, "--parent", parent, "--task", task]
+
+{- | A child review run of this run, at its review fork, of the PR, with
+no hook, judged with these @judge.done@ arguments ('childJudged'), then
+handed back by the child's lead, which settles the parent's await. Later calls run in the
+parent's worktree again. The child's id.
+-}
+childReview :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childReview world parent groups judgement = do
+    child <- childJudged world parent groups judgement
+    -- The child's @state next@ past its hand_back is what hands it back.
+    mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
+    atWorktree world "/work"
+    pure child
+
+{- | A child review run of this run, of the PR, with no hook: started in
+'childWorktree', where later calls run, at Low on a code tier, these
+requirement groups recorded, each reviewer it plants sent and handed back
+by the lead's records, then judged with these @judge.done@ arguments. The
+child's id.
+-}
+childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childJudged world parent groups judgement = do
+    atWorktree world childWorktree
+    -- A finished run's notes dir starts no other: a later child takes the next one free.
+    taken <- (.disk.dirs) <$> readIORef world
+    let fresh =
+            fromMaybe
+                "/review"
+                ( find
+                    (`Set.notMember` taken)
+                    ("/review" : ["/review-" <> show n | n <- [2 :: Int ..]])
+                )
+    child <-
+        startedIn
+            world
+            [ "--notes"
+            , Text.pack fresh
+            , "--parent"
+            , parent
+            , "--flow"
+            , "review"
+            , "--pr"
+            , prUrl
+            ]
+    mapM_
+        (succeeded <=< state world)
+        [ ["record", "fuel.set", "low"]
+        , ["record", "tier.done", "code"]
+        , ["record", "group.done"] <> groups
+        ]
+    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
+    mapM_
+        (\reviewer -> succeeded =<< state world ["reviewer", "spawned", reviewer])
+        reviewers
+    mapM_
+        ( \reviewer ->
+            succeeded
+                =<< stateIn
+                    world
+                    "READY\nReviewed.\n"
+                    ["handback", "reviewer", "--reviewer", reviewer]
+        )
+        reviewers
+    _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
+    pure child
+  where
+    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+    plantedReviewers = concatMap $ \line -> case Text.words line of
+        "reviewer" : reviewer : _ -> [reviewer]
+        _ -> []
 
 -- | A chief run whose first request is routed to a child run: at the fork that hands it on.
 delegating :: IORef World -> IO Text
@@ -580,13 +681,17 @@ transcriptFile = "/home/u/.claude/projects/p/s1.jsonl"
 
 -- | A subagent of this role hands back @READY@.
 handedBack :: Text -> LBS.ByteString
-handedBack role =
+handedBack role = handedBackBy role "a1" "READY\nDone.\n"
+
+-- | A subagent of this role and id hands back this report.
+handedBackBy :: Text -> Text -> Text -> LBS.ByteString
+handedBackBy role agent report =
     hookEvent
-        (object ["id" .= String "a1", "role" .= role])
+        (object ["id" .= agent, "role" .= role])
         [ "event" .= String "beforeTool"
         , "tool" .= String "handback"
         , "call" .= Null
-        , "input" .= object ["message" .= String "READY\nDone.\n"]
+        , "input" .= object ["message" .= report]
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
@@ -597,14 +702,32 @@ spawned role = spawnedAs role "a1"
 
 -- | The lead spawns a subagent of this role that will be this agent, by the call 'spawnCall' names.
 spawnedAs :: Text -> Text -> LBS.ByteString
-spawnedAs role agent =
+spawnedAs role agent = spawnedWith role agent ("Work as the " <> role <> ".")
+
+-- | The lead spawns implementer @a1@ with its brief for this slice at v1, as @state brief@ prints it.
+spawnedSlice :: Text -> LBS.ByteString
+spawnedSlice slice = spawnedSliceBy slice "a1"
+
+-- | The lead spawns an implementer of this id with its brief for this slice at v1.
+spawnedSliceBy :: Text -> Text -> LBS.ByteString
+spawnedSliceBy slice agent =
+    spawnedWith
+        "implementer"
+        agent
+        ( "Slice: "
+            <> slice
+            <> "\nBrief: v1\nHand back with the line `Brief: v1`.\n\nBuild it.\n"
+        )
+
+-- | The lead spawns a subagent of this role and id with this prompt.
+spawnedWith :: Text -> Text -> Text -> LBS.ByteString
+spawnedWith role agent prompt =
     hookEvent
         Null
         [ "event" .= String "beforeTool"
         , "tool" .= String "delegate"
         , "call" .= spawnCall agent
-        , "input"
-            .= object ["subagent_type" .= role, "prompt" .= ("Work as the " <> role <> ".")]
+        , "input" .= object ["subagent_type" .= role, "prompt" .= prompt]
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
@@ -704,17 +827,21 @@ typedSkill skill args =
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString
-agentStop role agent = stopOf (object ["id" .= agent, "role" .= role])
+agentStop role agent = agentStopUsing role agent Null
+
+-- | 'agentStop', having used these tokens (@Null@: unknown).
+agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
+agentStopUsing role agent = stopOf (object ["id" .= agent, "role" .= role])
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null
+leadStop = stopOf Null Null
 
-stopOf :: Value -> [Text] -> LBS.ByteString
-stopOf agent running =
+stopOf :: Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage running =
     hookEvent
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= Null]
+        ["event" .= String "agentStop", "running" .= running, "usage" .= usage]
 
 -- | The lead's call stopping the agent of this id, done.
 stopCall :: Text -> LBS.ByteString
@@ -741,6 +868,16 @@ data Act
     | Override Text
     | -- | The lead writes its plan to the notes dir and records @plan.done@.
       Planned
+    | -- | @state slice@ with these arguments.
+      Slicing [Text]
+    | -- | This slice's implementer's hand-back on stdin, given the worktree's HEAD.
+      SliceHandback Text (Text -> Text)
+    | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
+      Merged Text
+    | {- | A child review run of the run, with no hook: its requirement
+      groups, then its judge's rows and verdicts ('childReview').
+      -}
+      ChildReview [Text] [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -752,9 +889,12 @@ drive world acts = recorded . concat <$> driveOut world acts
 driveOut :: IORef World -> [Act] -> IO [[Text]]
 driveOut world acts = do
     _ <- startedRun world
-    first <- next
-    rest <- traverse (\act -> (<>) <$> perform act <*> next) acts
-    pure (first : rest)
+    first <- succeeded =<< state world ["next"]
+    (first :) <$> driveOn world acts
+
+-- | As 'driveOut' on the run started already: each act's whole output with its @next@.
+driveOn :: IORef World -> [Act] -> IO [[Text]]
+driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
   where
     next = succeeded =<< state world ["next"]
     perform = \case
@@ -768,6 +908,20 @@ driveOut world acts = do
         Planned -> do
             putFile world plan "the plan"
             succeeded =<< state world ["record", "plan.done", Text.pack plan]
+        Slicing argv -> succeeded =<< state world ("slice" : argv)
+        SliceHandback slice report -> do
+            Sha sha <- headOf . (.commits) <$> readIORef world
+            succeeded
+                =<< stateIn
+                    world
+                    (encodeUtf8 (report sha))
+                    ["handback", "implementer", "--slice", slice]
+        Merged slice -> do
+            Sha sha <- headOf . (.commits) <$> readIORef world
+            succeeded =<< state world ["slice", "merged", slice, sha]
+        ChildReview groups judgement -> do
+            parent <- runOf world
+            [] <$ childReview world parent groups judgement
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -781,9 +935,67 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | From the start to the draft PR and a first commit on it.
+-- | Balanced, moved to the review's fork by override.
+atReview :: [Act]
+atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
+
+-- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
-toImplement =
+toImplement = atImplement <> built
+
+-- | A Balanced run to its first Simplify of the PR.
+toSimplifyPr :: [Act]
+toSimplifyPr =
+    Record ["fuel.set", "balanced"]
+        : toImplement
+            <> [ ChildReview [] []
+               , Record ["pick.final"]
+               , Handback "fixer" ready
+               , Handback "fixer" ready
+               ]
+
+balancedPath :: [Act]
+balancedPath =
+    toSimplifyPr
+        <> [ Handback "fixer" simplified
+           , Record ["await_ci.green"]
+           , Record ["ready.done", prUrl]
+           ]
+
+-- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
+oneSlice :: [Act]
+oneSlice = drawn <> built
+
+-- | 'oneSlice''s path, from the draft PR's done, the merge leaving the slices' await and its join by itself.
+oneSliceTranscript :: [Text]
+oneSliceTranscript =
+    [ "draft.done -> slice"
+    , "slice_added -> slice"
+    , "slice.done -> implementers"
+    , "slice_spawned -> implementers"
+    , "slice_handed_back -> implementers"
+    , "slice_merged -> skip_refactor"
+    ]
+
+-- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
+drawn :: [Act]
+drawn =
+    [ Slicing ["add", "s1", "Build", "it"]
+    , Record ["slice.done"]
+    , Slicing ["spawned", "s1"]
+    ]
+
+-- | Slice s1's implementer done and its branch merged.
+built :: [Act]
+built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
+atImplement :: [Act]
+atImplement = toSliceStep <> drawn
+
+-- | From the start to @slice@: the plan confirmed, the draft PR and a first commit on it.
+toSliceStep :: [Act]
+toSliceStep =
     [ Record ["gather.research"]
     , Record ["gather/research.spawned"]
     , Handback "researcher" ready
@@ -791,11 +1003,7 @@ toImplement =
         <> gathered
         <> [Planned]
         <> refinePasses
-        <> [ Record ["confirm.confirmed"]
-           , OpenPr
-           , Commit
-           , Handback "implementer" ready
-           ]
+        <> [Record ["confirm.confirmed"], OpenPr, Commit]
 
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]

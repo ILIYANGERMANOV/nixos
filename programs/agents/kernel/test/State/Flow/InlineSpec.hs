@@ -14,11 +14,19 @@ import State.Category.Step (StateName (..))
 import State.Cli.Command (Command (OnRun), RunCommand (Record), parseCommand)
 import State.Cli.Shell (recordedEvent)
 import State.Flow.Role.TenX (tenX)
-import State.Protocol.Advice (Action (..), Advice (..), Facts (..), advise)
+import State.Protocol.Advice (
+    Action (..),
+    Advice (..),
+    Assignment (..),
+    Facts (..),
+    advise,
+ )
 import State.Protocol.Record (Option (..))
-import State.Role (AgentRole (..), FlowName (TenXFlow))
+import State.Role (AgentRole (..))
 import State.Run.Event (
     Event (..),
+    LedFlow (..),
+    RunFlow (..),
     Said (Finished),
     Task (..),
     TaskId (..),
@@ -26,7 +34,6 @@ import State.Run.Event (
  )
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (logOf, oneLine, runId, start)
-import State.Run.Fan (Fan (..), lookupTask)
 import State.Run.Fold (
     Refusal,
     RunState (..),
@@ -36,13 +43,15 @@ import State.Run.Fold (
     replay,
  )
 import State.Run.RunGen (
-    breakdownJson,
     childOf,
     loadSteps,
     plainTask,
     refTo,
     scopedIn,
+    taskAddArgs,
  )
+import State.Run.Work (Work (..))
+import State.Run.Work.Task (Notes (..), lookupTask)
 import State.Step.Fan (engineers)
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
@@ -62,7 +71,8 @@ spec = describe "a 10x run inline under a Scope" $ do
             `shouldBe` Right (Just t1)
 
     it "spawns the task's engineer at the scoped fan-out" $
-        actionAt toFanOut `shouldBe` Right (Spawn (AgentRole "engineer") (Just t1))
+        actionAt toFanOut
+            `shouldBe` Right (Spawn (AgentRole "engineer") (Just (ForTask t1)))
 
     it
         "resumes a child lost at a restart, and waits on it once its resume is recorded bare"
@@ -74,7 +84,7 @@ spec = describe "a 10x run inline under a Scope" $ do
 
     it "holds a wake recorded bare in the scoped fan-out, until it is acted on" $
         map
-            (fmap ((.held) . currentFan) . walked)
+            (fmap ((.notes.held) . currentFan) . walked)
             [handedBack <> [held], handedBack <> [held, bare ["acted", "t1", wake]]]
             `shouldBe` [Right [(t1, Url wake)], Right []]
 
@@ -91,9 +101,8 @@ spec = describe "a 10x run inline under a Scope" $ do
     t1 = TaskId "t1"
     toFanOut =
         [ logged (Overridden (StateName "10x/breakdown") "the plan is agreed")
-        , bareFile
-            ["breakdown.done", "--tasks", "tasks.json"]
-            (breakdownJson [plainTask "t1" []])
+        , recorded (taskAddArgs (plainTask "t1" []))
+        , bare ["breakdown.done"]
         ]
     lost = toFanOut <> [logged (Spawned (childOf "c1" "t1")), logged Restarted]
     handedBack =
@@ -130,24 +139,24 @@ walk steps = go []
     go events = \case
         [] -> replayed events
         next : rest -> replayed events >>= \state -> go (events <> [next steps state]) rest
-    replayed events = replay inline (logOf (Started start {Event.flow = TenXFlow} :| events))
+    replayed events = replay inline (logOf (Started start {Event.flow = Leads TenX} :| events))
 
 -- | An event the shell or a hook appends as it is: no name to resolve.
 logged :: Event -> Step
 logged event _ _ = event
 
--- | @state record <words>@, a bare name recorded where the run is, as the shell records it.
+-- | @state record <words>@, a bare name recorded where the run is.
 bare :: [Text] -> Step
-bare words' = recorded words' Nothing
+bare words' = recorded ("record" : words')
 
--- | 'bare' for an event read from a file that holds this text.
-bareFile :: [Text] -> Text -> Step
-bareFile words' = recorded words' . Just
-
-{- | The seq passed is the one a @task add@ takes as its breakdown when the
-run has none: no recording here adds a task.
+{- | A @state@ command's event, recorded where the run is, as the shell
+records it. The seq passed, 0, is the breakdown a @task add@ starting a
+plan names in its event: the fold keys the plan on the log's own seq.
 -}
-recorded :: [Text] -> Maybe Text -> Step
-recorded words' file steps state = case parseCommand steps ("record" : words') of
-    Right (_, Right (OnRun (Record recording))) | Right event <- recordedEvent inline state Nothing file 0 recording -> event
-    _ -> error ("not a recording of this test: " <> show words')
+recorded :: [Text] -> Step
+recorded argv steps state = case parseCommand steps argv of
+    Right (_, Right (OnRun (Record recording)))
+        | Right event <-
+            recordedEvent inline state state.requirements Nothing Nothing 0 recording ->
+            event
+    _ -> error ("not a recording of this test: " <> show argv)

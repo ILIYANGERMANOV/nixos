@@ -14,7 +14,7 @@ sequenceDiagram
     Lead->>State: state next
     State->>Log: read the run's log
     State->>State: replay the log, record what GitHub and Fuel already decide, advise
-    State-->>Lead: one line, e.g. SPAWN implementer background: no
+    State-->>Lead: one line, e.g. SPAWN implementer --slice S1 background: no
     alt the step is a subagent's
       Lead->>Worker: spawn (a hook records it)
       Worker-->>Lead: hand-back (a hook records its outcome)
@@ -43,7 +43,11 @@ safe:
   lead pipes the hand-back into `state handback <role>`.
 - **Each subagent is a span.** The spawn hook logs `span_started` with the
   brief in full; the hand-back, or a stop with none, logs `span_ended` with
-  the hand-back text. They follow OpenTelemetry's GenAI agent spans:
+  the hand-back text. A spawn whose child is a run (a review-lead under an
+  engineer, an engineer under a 10x, a delegate) opens a span that is
+  telemetry only: the spawned lead's own hooks end it, and the child run's
+  hand-back never does. The parent's await counts the child runs alone.
+  The spans follow OpenTelemetry's GenAI agent spans:
   - The hook contract's `call` is the harness's tool call id
     (`gen_ai.tool.call.id`). It links a spawn to the agent it started.
   - `status_code` `ok` deviates: OpenTelemetry leaves a success Unset, and
@@ -70,7 +74,7 @@ state next = load the log -> settledAdvice (record due events) -> advise -> held
 
 | Line | Means | The lead then |
 |---|---|---|
-| `SPAWN <role> [--task <id>] background: yes\|no` | the step is a subagent's; a 10x names the task | spawns that role with `state brief`'s text |
+| `SPAWN <role> [--task <id>\|--slice <id>\|--reviewer <id>] background: yes\|no` | the step is a subagent's; a 10x names the task, an engineer the slice, a review the reviewer | spawns that role with `state brief`'s text |
 | `ASK <Kind> <question>` | the run must ask a question of its own | asks it with `state ask --kind <Kind>` |
 | `ASK <question> - <how>` | a forwarded question waits on the user | asks the user, then records `state answer` |
 | `RUN state rule <qid> ... \| state forward <qid> - <question>` | a question from a worker or child waits on this run | rules on it, or forwards it up |
@@ -90,7 +94,7 @@ kind. Each kind is a case of [`Action`][action], printed by
 the options or outcomes, the Fuel, the meters and the step's task.
 
 A run that has a caller cannot talk to the user: a child run of a 10x or
-a chief, or a run a spawning agent started. Wherever a top-level run would
+a chief, an engineer's child review run, or a run a spawning agent started. Wherever a top-level run would
 print `ASK`, `AWAIT`, `STOP` or `DONE`, such a run prints `HANDBACK` and
 the hand-back token its caller reads: `READY`, `NEEDS_DECISION <Kind>`,
 `AWAIT`, `BLOCKED` or `FAILED` ([`TokenWord`][tokenword], [`upTo`][upto]).
@@ -144,7 +148,7 @@ indexes each run's first event. `blobs` holds file content by sha256
 | No two events share a number | each write is `BEGIN IMMEDIATE`: read, decide, append under one lock; a misnumbered batch throws | [`Events.hs`][events] |
 | Append-only | triggers abort every UPDATE and DELETE on the three tables. A line logged in error gets a `Voided` reversal line; replay drops both | [`appendOnly`][appendonly], [`unvoided`][unvoided] |
 | Hook records are idempotent | a hook can fire twice; its record is keyed on a hash of the run, agent and message (`hook_digest`), and a second copy is a no-op | [`Source`][source], [`append`][append] |
-| Parent and child runs | the first event of a run adds its `runs` row with its parent, in the same transaction; a 10x's engineers and a chief's delegates are children | [`Events.hs`][events] |
+| Parent and child runs | the first event of a run adds its `runs` row with its parent, in the same transaction; a 10x's engineers, a chief's or an architect's delegates and an engineer's review run are children | [`Events.hs`][events] |
 | The envelope is columns | `seq`, `time` (UTC, 3 fraction digits), `session_id`, `head_sha` and `hook_digest` are columns; `data` is the payload, one JSON object | [`Codec.hs`][codec] |
 | Every line stays readable | each event type has its own `schema_version`. A line this binary cannot read decodes to `Unknown`: dump reads it, while append refuses, naming its seq and type | [`Codec.hs`][codec] |
 | Schema migrations | `PRAGMA user_version` counts the migrations applied | [`Migration.hs`][migration] |
@@ -166,7 +170,19 @@ To look inside a run, or keep what a fresh agent needs:
 | `state note --topic <t> "<text>"` | logs `note`, context for a fresh agent |
 | `state handover --reason context\|user\|crash --summary "<s>" --next "<step>"...` | logs `handover`, after a fresh snapshot of each changed file; names each file it could not read, then prints `resume with: state init --resume <run>`. A run the user started with no goal, or a written plan not registered, is refused with one `fix:` line per missing item, and nothing is logged |
 | `state epic open <name> --repo <owner/name> --branch <b>`, `state epic ready <name> --pr <url>`, `state epic merged <name>` | logs `epic_opened`, `epic_ready`, `epic_merged`: an epic opens, its final PR opens, it merges. `ready` again names a replacement final PR; `merged` again succeeds, as the goal holds. Every other move is refused |
-| `state record task head <id> <sha>`, `state record task <id> base <base> --reason <r> [--deps <task>,...\|none]`, `state record task <id> delivered <pr>` | logs `task_head`, `task_base_changed` and `task`: the task's branch is at that commit, the task builds on a new base (any task of the breakdown, and on these deps when given; a cycle is refused `task_cycle`), its work is done and its PR is left open for the user |
+| `state task add <id> <title> --base <base> --branch <b> --fuel <f> [...]` | logs `task_added`: at the breakdown step it drafts the plan, past it the task joins the plan. An id the run ever used, dropped included, is refused, and so is an unknown dep or a cycle (`task_cycle`). `state task add --help` lists the flags |
+| `state task change <id> [--base <base>] [--after <task>,...\|none] [...]` | logs `task_changed`: each flag given replaces its field, at any step; a cycle is refused `task_cycle` |
+| `state task drop <id>` | logs `task_dropped`: the task leaves the breakdown. Refused while its child runs, or while a live task depends on it or takes it as its `on_task` base |
+| `state record breakdown.done` | closes the breakdown over the tasks added; refused with none added |
+| `state slice add <id> [--after <id>,...\|none] <brief>`, `state slice change <id> [...]`, `state slice drop <id>` | an engineer's slice graph, edited at any step. A change once a worker was sent makes the brief's next version. A used id, an unknown dep or a cycle is refused. A drop is refused while an implementer runs on the slice or a live slice waits on it |
+| `state slice merged <id> <sha>` | the slice's branch merged into the PR branch at that commit. Slices that wait on it can start. The merge that settles the last live slice ends the `implementers` await |
+| `state slice spawned\|stopped <id>`, `state reviewer spawned <id>` | the lead's record of a worker's spawn or stop, when the hook missed it |
+| `state requirement add --source <source> <text>`, `state requirement change <id> <text>`, `state requirement drop <id>` | a requirement `R<n>`, edited at any step. A change makes its next version; a dropped id is never used again |
+| `state requirements` | prints the requirements file `pragmatic-review` reads |
+| `state reviewer drop <id>` | drops a requirement group's reviewer `G<n>`: its id is never used again |
+| `state reviewers --fuel <f> --tier <t> [...]` | prints the locked reviewers a review spawns, by the rule a review run seeds them with |
+| `state init --flow review --pr <url>\|--base <ref> [--parent <run>]` | starts a review run of a PR or of the diff from a base: standalone, or as a child of `--parent` |
+| `state record task head <id> <sha>`, `state record task <id> delivered <pr>` | logs `task_head` and `task`: the task's branch is at that commit, its work is done and its PR is left open for the user |
 | `state record instructed <goal\|scope\|rule\|permission> '<words>' [--replaces <seq>]` | logs `instructed`: the user's instruction word for word; `--replaces` retires an earlier one. `goal` only when the user changes the goal. `state record --help` glosses each kind and says which row holds which fact |
 | `state record user_needed '<text>' [--blocks t3,t4] [--url <u>]`, `state record user_needed <run:seq> --done [--note <n>]` | logs `user_needed` the moment the user must do something by hand, and `user_needed_done` in the need's own run once it is done. It tells no one: still ask or hand back |
 | `state record stopgap <key> <json>\|--unset [--task <id>] --reason <r>` | logs `stopgap_set` or `stopgap_unset`: a keyed value read back later, `--unset` when it ends. Last resort: only when no typed command fits; prose context is a `note`. Never a secret. The value is I-JSON (RFC 7493), at most 1024 bytes; the kernel never reads it |
@@ -223,7 +239,7 @@ sequenceDiagram
   Hook->>State: record restarted, if agents were at work
   Hook-->>New: state show and state next, as context
   New->>State: state next
-  State-->>New: the same next action, e.g. SPAWN implementer background: no
+  State-->>New: the same next action, e.g. SPAWN implementer --slice S1 background: no
 ```
 
 The state is the log, so a new agent rebuilds it by replay and goes on

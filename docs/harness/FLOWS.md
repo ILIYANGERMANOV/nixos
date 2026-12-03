@@ -2,8 +2,8 @@
 
 Which skill to run: [README, Where to start](README.md#where-to-start).
 This page draws each flow: [Engineer](#engineer), [10x](#10x),
-[Architect](#architect), [The chief routes requests](#the-chief-routes-requests)
-and [Chief](#chief).
+[Architect](#architect), [Review](#review),
+[The chief routes requests](#the-chief-routes-requests) and [Chief](#chief).
 
 A flow is the path one run walks: a state machine. Its states are steps
 (plan, implement, review, ...); its arrows are the outcomes a step can end
@@ -13,6 +13,15 @@ The diagrams are not drawn by hand. Each is the output of
 `state render mermaid --flow <flow>`, and a Nix check fails when the page and
 the kernel disagree ([Keeping this page true](#keeping-this-page-true)).
 
+Three kinds of state stand out. Every other state keeps the plain look.
+
+| Look | Meaning | Examples |
+|---|---|---|
+| Blue fill, blue border | Scheduler: a fork or await that starts the ready items of a work graph as their dependencies finish | implementer slices (`implementers`), reviewers (`review_agents`) |
+| Dashed purple border | Sub-flow: a fork or await whose workers are child runs, each a whole flow | review under engineer (`review`), delegates (`delegates`) |
+| Blue fill, dashed purple border | Both: a scheduler whose workers are child runs | 10x tasks, each an engineer run (`engineers`) |
+| Amber fill | Join: the kernel passes it by itself once its await is done | `implement`, `judged` |
+
 ## Engineer
 
 The recommended flow for one task. From a task to a ready pull request:
@@ -20,9 +29,15 @@ The recommended flow for one task. From a task to a ready pull request:
 1. Set the Fuel.
 2. **Agree** on a plan: gather facts, interview the user, plan, refine,
    present, confirm.
-3. **Build**: draft PR, implement, refactor.
-4. **Review**: one review. If it finds rows: pick, fix, re-review, in a
-   loop.
+3. **Build**: draft PR, slice, implement, refactor. At `slice` the lead
+   draws the plan as a graph of slices (`state slice add|change|drop`, at
+   any step). One implementer starts per ready slice, in its own worktree,
+   once the slices it waits on are merged. `implement` passes by itself
+   once every live slice is merged or dropped.
+4. **Review**: one child review run, led by a review-lead. It judges each
+   requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
+   rows: pick, fix, re-review, in a loop. `pick.final` is refused while a
+   requirement is not met and a re-review is left.
 5. **Describe** the PR: describe, add visuals, simplify the text.
 6. **Ship**: wait for CI, fix it, mark the PR ready.
 
@@ -57,13 +72,20 @@ stateDiagram-v2
   confirm --> draft: confirmed
   confirm --> present: questions
   adjust --> gather: done
-  draft --> implement: done
+  draft --> slice: done
+  slice --> implement_slice: done
+  implement_slice --> implementers: each_done
+  implement_slice --> implement_slice: spawned
+  implementers --> implement: done
+  implementers --> implementers: handed_back
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
-  skip_refactor --> review: skip
-  refactor --> review: done
-  review --> describe: clean
-  review --> pick: rows
+  skip_refactor --> spawn_review: skip
+  refactor --> spawn_review: done
+  spawn_review --> review: spawned
+  review --> judged: done
+  review --> review: handed_back
+  judged --> pick: done
   pick --> describe: final
   pick --> fix: loop
   fix --> re_review: done
@@ -77,20 +99,39 @@ stateDiagram-v2
   fix_pr --> await_ci: done
   ready --> [*]: done
   ready --> [*]: skipped
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
+  class implement_slice,implementers scheduler
+  class spawn_review,review subflow
+  class implement,judged join
 
 ```
 
 Read it as: each box is a state, each arrow is labelled with the outcome
-the run records to take it (`state record review.rows`). `skip_refine`
+the run records to take it (`state record pick.loop`). `skip_refine`
 and `skip_refactor` are where Fuel decides (see [Fuel skips](#where-fuel-skips-a-step)).
+Three kinds of state go on with no record. The
+[legend at the top](#flows) styles those that schedule work, start child
+runs or join:
+
+- a fork goes on at once: `slice.done` lands the run on the
+  `implementers` await;
+- an await ends by itself once all it waits on is settled: every
+  researcher, slice, reviewer or child run;
+- a join (`implement`, `judged`) passes at once after its await.
 
 ## 10x
 
 Many engineers in parallel:
 
 1. Agree on a plan, like the engineer.
-2. Break it into tasks; start one engineer child run per task.
-3. Wait for all of them; merge their PRs.
+2. Break it into tasks: a dependency graph (`state task add --after`).
+   Tasks change or drop at any step. An id is never reused, and a cycle is
+   refused.
+3. Start one engineer child run per ready task: a task whose dependencies
+   are merged. The `engineers` await ends by itself once every live task
+   is settled; then merge their PRs.
 4. `merge.next_round` loops back to plan the next round in the same run.
 
 Source: [`TenX.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Flow/Role/TenX.hs#L29).
@@ -130,6 +171,8 @@ stateDiagram-v2
   engineers --> engineers: handed_back
   merge --> [*]: done
   merge --> gather: next_round
+  classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  class spawn_engineers,engineers schedsub
 
 ```
 
@@ -189,6 +232,55 @@ stateDiagram-v2
   review__reviewers --> review__reviewers: handed_back
   delegates --> [*]: done
   delegates --> delegates: handed_back
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  class spawn_delegates,delegates subflow
+
+```
+
+## Review
+
+One review of a PR, or of the diff from a base, led by the review-lead:
+
+1. Set the Fuel.
+2. **Tier** the diff and record its facts: the kernel seeds the locked
+   reviewers from them by one rule.
+3. **Group** the requirements (`R1`, `R2`, ...), one reviewer per group.
+   A child run reads its parent's. A standalone run adds them first, with
+   `state requirement add`.
+4. **Fork** a reviewer per locked lane and per group. Their await goes on
+   by itself once every reviewer is done.
+5. **Judge** their findings, a verdict per requirement.
+6. **Hand back** once.
+
+Source: [`Review.hs`](../../programs/agents/kernel/src/State/Flow/Role/Review.hs),
+the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs).
+It runs three ways:
+
+- standalone: `state init --flow review --pr <url>` or `--base <ref>`;
+- as a child run: the same with `--parent <run>`, as the engineer's
+  `spawn_review` starts it;
+- as a worker: a review-lead spawned with no run runs no review run, and
+  `state reviewers` prints the same rule's set for it.
+
+[`pragmatic-review`](../../programs/agents/skills/custom/pragmatic-review/SKILL.md)
+says when it leads a run.
+
+```mermaid
+
+stateDiagram-v2
+  direction TB
+  [*] --> fuel
+  fuel --> tier: set
+  tier --> group: done
+  group --> review_group: done
+  review_group --> review_agents: each_done
+  review_group --> review_group: spawned
+  review_agents --> judge: done
+  review_agents --> review_agents: handed_back
+  judge --> handback: done
+  handback --> [*]: done
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  class review_group,review_agents scheduler
 
 ```
 
@@ -231,7 +323,7 @@ hand; the full render is [at the end](#chief).
 
 What only the chief does:
 
-- **A loop of requests.** Up to 50, 100 or 200 by Fuel; then it asks
+- **A loop of requests.** Up to 50, 200 or 1000 by Fuel; then it asks
   whether to go on ([GUARDRAILS](GUARDRAILS.md#fuel-and-caps)).
 - **Focus.** One request is in focus. `state focus --summary <where it
   stands>` parks it at any state and opens a new one; `state focus rK`
@@ -252,8 +344,8 @@ A request's states sit under its route's name (`engineer/plan`,
 | `gathering` | gather (research, interview) | context |
 | `agreeing` | gather, plan, refine, present, confirm | context |
 | `proposing` | plan, refine, present, confirm | context |
-| `building` | draft, implement, refactor | a plan (`open_plan`) |
-| `reviewing` | review, pick, fix, re-review | a branch (`open_branch`) |
+| `building` | draft, slice, implement, refactor | a plan (`open_plan`) |
+| `reviewing` | a child review run, pick, fix, re-review | a branch (`open_branch`) |
 | `describing` | describe, visual, simplify the PR | a branch (`open_branch`) |
 | `shipping` | await CI, fix CI, ready | a PR (`open_pr`) |
 
@@ -267,18 +359,20 @@ Source: [`blocks` in `Chief.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d
 
 | Runner | States | What it does |
 |---|---|---|
-| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `pick`, `await_ci`, `ready`, `breakdown`, `merge`, `route`, `next`, ... | decides, asks the user, records outcomes |
+| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, `route`, `next`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `simplify_plan`, `standards_plan` | finds facts; reports where a plan could be simpler or follow a standard |
-| `reviewer` | `align_plan` | reports where a plan breaks the engineering instructions |
-| `implementer` | `implement` | builds one slice of the plan |
+| `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one locked lane or one requirement group |
+| `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
-| `review-lead` | `review`, `re_review` | one review pass (a re-review reads only the fix) |
+| `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
 | `fixer` | `fix`, `describe`, `visual`, `simplify_pr`, `fix_pr` | fixes rows, writes the PR text and its visuals, fixes red CI |
-| await | `*/researchers`, `engineers`, `delegates` | waits for every worker or child to hand back |
-| fan-out | `spawn_engineers`, `spawn_delegates` | starts one child run per task |
+| await | `*/researchers`, `implementers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child run to hand back. An await over child runs (`review`, `engineers`, `delegates`) counts only the child runs: the span the spawn hook opens for each is telemetry |
+| join | `implement`, `judged` | passes at once after its await: no one records it |
+| fan-out | `spawn_engineers`, `spawn_delegates`, `spawn_review` | starts one child run per task, or one child review run |
 
 The lead is the agent that ran the flow's skill (`/engineer`,
-`/10x-engineer`, `/architect`, `/chief`); every other runner is a subagent
+`/10x-engineer`, `/architect`, `/chief`), or the review-lead that leads a
+review run (`/pragmatic-review`); every other runner is a subagent
 with a narrow role. Each step's runner is one row of
 [`flows/steps.nix`](../../programs/agents/flows/steps.nix),
 and each role's tools are derived from the rows it runs
@@ -304,13 +398,14 @@ the `refine` block; [`build`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114
 for `refactor`; [`settledSkips`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1171)
 for the settled plan; the kernel takes the skip in
 [`due`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Protocol/Advice.hs#L360).
-A run that never set its Fuel counts as Balanced.
+A run that never set its Fuel counts as Max.
 
 ## The caps
 
 Every loop in a flow holds a capped step, so no run loops forever. Each cap
-counts one thing (a meter) and is sized by the run's Fuel. The nine meters,
-their limits and what happens at each cap are in
+counts one thing (a meter) and is sized by the run's Fuel. The meters, the
+work graph's caps (slices, reviewers, requirement groups), their limits and
+what happens at each cap are in
 [GUARDRAILS: Fuel and caps](GUARDRAILS.md#fuel-and-caps).
 
 ## Chief
@@ -354,10 +449,15 @@ stateDiagram-v2
   state "engineer/confirm" as engineer__confirm
   state "engineer/adjust" as engineer__adjust
   state "engineer/draft" as engineer__draft
+  state "engineer/slice" as engineer__slice
+  state "engineer/implement_slice" as engineer__implement_slice
+  state "engineer/implementers" as engineer__implementers
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
+  state "engineer/spawn_review" as engineer__spawn_review
   state "engineer/review" as engineer__review
+  state "engineer/judged" as engineer__judged
   state "engineer/pick" as engineer__pick
   state "engineer/fix" as engineer__fix
   state "engineer/re_review" as engineer__re_review
@@ -417,11 +517,16 @@ stateDiagram-v2
   state "proposing/adjust" as proposing__adjust
   state "building/open_plan" as building__open_plan
   state "building/draft" as building__draft
+  state "building/slice" as building__slice
+  state "building/implement_slice" as building__implement_slice
+  state "building/implementers" as building__implementers
   state "building/implement" as building__implement
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
   state "reviewing/open_branch" as reviewing__open_branch
+  state "reviewing/spawn_review" as reviewing__spawn_review
   state "reviewing/review" as reviewing__review
+  state "reviewing/judged" as reviewing__judged
   state "reviewing/pick" as reviewing__pick
   state "reviewing/fix" as reviewing__fix
   state "reviewing/re_review" as reviewing__re_review
@@ -492,13 +597,20 @@ stateDiagram-v2
   engineer__confirm --> engineer__draft: confirmed
   engineer__confirm --> engineer__present: questions
   engineer__adjust --> engineer__gather: done
-  engineer__draft --> engineer__implement: done
+  engineer__draft --> engineer__slice: done
+  engineer__slice --> engineer__implement_slice: done
+  engineer__implement_slice --> engineer__implementers: each_done
+  engineer__implement_slice --> engineer__implement_slice: spawned
+  engineer__implementers --> engineer__implement: done
+  engineer__implementers --> engineer__implementers: handed_back
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
-  engineer__skip_refactor --> engineer__review: skip
-  engineer__refactor --> engineer__review: done
-  engineer__review --> engineer__describe: clean
-  engineer__review --> engineer__pick: rows
+  engineer__skip_refactor --> engineer__spawn_review: skip
+  engineer__refactor --> engineer__spawn_review: done
+  engineer__spawn_review --> engineer__review: spawned
+  engineer__review --> engineer__judged: done
+  engineer__review --> engineer__review: handed_back
+  engineer__judged --> engineer__pick: done
   engineer__pick --> engineer__describe: final
   engineer__pick --> engineer__fix: loop
   engineer__fix --> engineer__re_review: done
@@ -592,14 +704,21 @@ stateDiagram-v2
   proposing__confirm --> proposing__present: questions
   proposing__adjust --> proposing__plan: done
   building__open_plan --> building__draft: done
-  building__draft --> building__implement: done
+  building__draft --> building__slice: done
+  building__slice --> building__implement_slice: done
+  building__implement_slice --> building__implementers: each_done
+  building__implement_slice --> building__implement_slice: spawned
+  building__implementers --> building__implement: done
+  building__implementers --> building__implementers: handed_back
   building__implement --> building__skip_refactor: done
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip
   building__refactor --> next: done
-  reviewing__open_branch --> reviewing__review: done
-  reviewing__review --> next: clean
-  reviewing__review --> reviewing__pick: rows
+  reviewing__open_branch --> reviewing__spawn_review: done
+  reviewing__spawn_review --> reviewing__review: spawned
+  reviewing__review --> reviewing__judged: done
+  reviewing__review --> reviewing__review: handed_back
+  reviewing__judged --> reviewing__pick: done
   reviewing__pick --> next: final
   reviewing__pick --> reviewing__fix: loop
   reviewing__fix --> reviewing__re_review: done
@@ -629,6 +748,14 @@ stateDiagram-v2
   next --> fuel: request
   delegates --> [*]: done
   delegates --> delegates: handed_back
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
+  class engineer__implement_slice,engineer__implementers,building__implement_slice,building__implementers scheduler
+  class architect__spawn_delegates,architect__delegates,engineer__spawn_review,engineer__review,reviewing__spawn_review,reviewing__review,spawn_delegates,delegates subflow
+  class 10x__spawn_engineers,10x__engineers schedsub
+  class engineer__implement,engineer__judged,building__implement,reviewing__judged join
 
 ```
 
@@ -636,7 +763,7 @@ stateDiagram-v2
 
 ## Keeping this page true
 
-The four state diagrams above are checked, not trusted. The Nix check
+The five state diagrams above are checked, not trusted. The Nix check
 `rendered` ([`kernel/rendered.nix`](../../programs/agents/kernel/rendered.nix), part of
 `checks.<system>.agents`) runs `state render mermaid --flow <flow>` for each
 flow and fails when this page does not hold the output exactly, as a whole
@@ -646,6 +773,8 @@ what the check prints.
 ## Decisions
 
 The flow core is in [ADR 0020](../adr/0020-flow-core-from-sums-and-elgot.md)
-and its effects in [ADR 0021](../adr/0021-flow-effects.md); how a run moves
+and its effects in [ADR 0021](../adr/0021-flow-effects.md); the work graph
+that schedules tasks, slices and reviewers in
+[ADR 0024](../adr/0024-work-graph-folded-from-edits.md); how a run moves
 through one is in [RUN-LOOP](RUN-LOOP.md); the caps and who answers what are
 in [GUARDRAILS](GUARDRAILS.md).

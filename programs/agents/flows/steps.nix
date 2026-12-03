@@ -12,9 +12,10 @@
 # comes from a `spawn:` op); `skills` its runner preloads; `prose` the
 # instruction fragments it reads, by name (programs/agents/default.nix);
 # `ops` what it may call: `ask`, `await`, `notify`, `spawn:<role>`. `flows`
-# names the flows the step is in, `engineer`, `10x`, `architect` or `chief`. A role leads the flow
-# named after it (the kernel's `State.Role`), so the `engineer` flow's inline rows are the engineer
-# role's. `offFlow` is a `role`'s work outside the flows: the
+# names the flows the step is in, `engineer`, `10x`, `architect`, `chief` or `review`. A role leads
+# the flow named after it, the review-lead the `review` flow (the kernel's `State.Role`, and
+# flows/default.nix's `leads`), so the `engineer` flow's inline rows are the engineer role's.
+# `offFlow` is a `role`'s work outside the flows: the
 # kernel never sees it, and only the derivation reads it.
 let
   # The engineering instructions, and the Fuel table and its run rules the
@@ -43,7 +44,7 @@ let
   fanSteps = {
     breakdown = {
       runner = "inline";
-      task = "Break the confirmed plan into tasks.";
+      task = "Break the confirmed plan into tasks: add each with `state task add`.";
       tools = [
         "read"
         "edit"
@@ -85,7 +86,7 @@ let
     in
     {
       discuss = architectStep {
-        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
+        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
         tools = [
           "read"
           "web"
@@ -132,6 +133,49 @@ let
         prose = engProse;
         ops = [ "spawn:reviewer" ];
         flows = [ "architect" ];
+      };
+    };
+
+  # The review flow's steps, each run by the review-lead that leads it, with
+  # the prose of its steps in the engineer's flow: a split role's prose is
+  # the same on every step.
+  reviewSteps =
+    let
+      reviewStep =
+        step:
+        {
+          runner = "inline";
+          tools = [
+            "read"
+            "shell"
+          ];
+          skills = [ "pragmatic-review" ];
+          prose = engProse;
+          ops = [ ];
+          flows = [ "review" ];
+        }
+        // step;
+    in
+    {
+      tier = reviewStep {
+        task = "Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
+      };
+      group = reviewStep {
+        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
+      };
+      # Forked: each reviewer runs it while the run awaits the group of reviewers.
+      review_group = reviewStep {
+        runner = "reviewer";
+        # The lead's prompt carries the brief: a reviewer loads no skill.
+        skills = [ ];
+        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
+      };
+      judge = reviewStep {
+        task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";
+      };
+      handback = reviewStep {
+        task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.";
       };
     };
 
@@ -204,7 +248,7 @@ in
     };
     interview = {
       runner = "inline";
-      task = "Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.";
+      task = "Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.";
       # `skill` invokes grilling, which the engineer does not preload; `web`
       # reads a link or doc an answer points to.
       tools = [
@@ -222,7 +266,7 @@ in
     };
     notes = {
       runner = "inline";
-      task = "Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.";
+      task = "Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.";
       tools = [ "read" ];
       skills = [ ];
       prose = leadProse;
@@ -343,9 +387,19 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
-    implement = {
+    slice = {
+      runner = "inline";
+      task = "Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] \"<brief>\"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.";
+      tools = [ "shell" ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
+    # Forked: each slice's implementer runs it while the run awaits the group of implementers.
+    implement_slice = {
       runner = "implementer";
-      lead = "Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice.";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"
@@ -354,6 +408,16 @@ in
       ];
       skills = [ ];
       prose = buildingProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
+    # A pure join: the run passes it at once, once every live slice is settled.
+    implement = {
+      runner = "inline";
+      task = "Build: the slices' diffs are merged into the PR branch; nothing to record.";
+      tools = [ ];
+      skills = [ "engineer" ];
+      prose = leadProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
@@ -371,23 +435,18 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
-    review = {
-      runner = "review-lead";
-      lead = "Review: one review-lead, briefed with `state brief review-lead`.";
-      task = "Run `pragmatic-review` on the branch against the requirements file.";
-      # Its Low sweep reads the Fuel table; it spawns the `reviewer`s.
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ "pragmatic-review" ];
-      prose = engProse;
-      ops = [ "spawn:reviewer" ];
+    judged = {
+      runner = "inline";
+      task = "Review: the child review run's findings are joined; nothing to record.";
+      tools = [ ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ ];
       flows = [ "engineer" ];
     };
     pick = {
       runner = "inline";
-      task = "Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -502,6 +561,7 @@ in
   }
   // fanSteps
   // architectSteps
+  // reviewSteps
   // chiefSteps;
 
   # Role work outside the flows: only lib/derive.nix reads it.

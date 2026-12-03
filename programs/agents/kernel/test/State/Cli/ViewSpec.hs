@@ -4,14 +4,17 @@ import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
+import State.Category.Flow (Runner (..))
 import State.Category.Fuel (Fuel (Balanced))
 import State.Cli.Render qualified as Render
 import State.Cli.View (beginText, brief, briefOf, briefSection, showRun)
+import State.FlowName (FlowName (ReviewFlow))
 import State.Protocol.Handback (tokenWords)
 import State.Protocol.Hook (Begin (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..), Event (Gapped, Noted), StateName (..))
 import State.Run.EventGen (bareGap, fuelSet, logOf, runLabels, started)
-import State.Run.RunGen (g, happyPath, loadSteps, runAt)
+import State.Run.Fold (replay)
+import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt)
 import State.Table (agentRoles)
 import Test.Hspec (
     Spec,
@@ -20,6 +23,7 @@ import Test.Hspec (
     it,
     runIO,
     shouldBe,
+    shouldNotBe,
     shouldSatisfy,
  )
 
@@ -39,17 +43,21 @@ spec = describe "the texts that need no run" $ do
                 briefOf steps role `shouldSatisfy` \text -> all (\word -> ("`" <> word) `Text.isInfixOf` text) tokenWords
 
         it "names every hand-back token for line 1 at a step the role runs" $ do
-            let atImplement = runAt (fuelSet Balanced : take 13 happyPath)
+            let atImplement = runAt (fuelSet Balanced : take 15 happyPath)
             brief steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
                 Right text ->
-                    take 1 (Text.lines text) == ["## implement"]
+                    take 1 (Text.lines text) == ["## implement_slice"]
                         && all (\word -> ("`" <> word) `Text.isInfixOf` text) tokenWords
                 Left _ -> False
 
         it "gives an implementer its step's task, then the stop rule" $ do
             let text = briefOf steps (AgentRole "implementer")
-            take 1 (Text.lines text) `shouldBe` ["## implement"]
+            take 1 (Text.lines text) `shouldBe` ["## implement_slice"]
             text `shouldSatisfy` (Render.stopRule `Text.isSuffixOf`)
+
+        it "gives a fixer the stop rule, then the Touches line its hand-back takes" $
+            briefOf steps (AgentRole "fixer")
+                `shouldSatisfy` ((Render.stopRule <> Render.touchesRule) `Text.isSuffixOf`)
 
         it "gives a review-lead the plan-wrong line" $
             briefOf steps (AgentRole "review-lead")
@@ -91,7 +99,7 @@ spec = describe "the texts that need no run" $ do
                     [ "hooks:\n"
                     , "  gather/research.spawned: the spawn hook, as the lead spawns a researcher\n"
                     , "  gather/research.handed_back: the handback hook, at its hand-back\n"
-                    , "  best effort: with no recorded line after a spawn, run state record <step>.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback <role>; otherwise never\n"
+                    , "  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never\n"
                     ]
 
         it "lists the run's gaps, oldest first, each after its seq" $
@@ -132,6 +140,21 @@ spec = describe "the texts that need no run" $ do
             $ beginText steps Nothing SpawnedLead `shouldSatisfy` \text -> all (`Text.isInfixOf` text) ["`state init` line", "`state next`"]
 
         it
+            "tells a worker at a fork of child runs of the flow its role leads its run starts as a lead's"
+            $ beginText
+                steps
+                (atKids (ChildRuns ReviewFlow))
+                (SpawnedWorker (AgentRole "review-lead"))
+                `shouldBe` beginText steps Nothing SpawnedLead
+
+        it "tells a worker at a fork of agents of its role no lead's start" $
+            beginText
+                steps
+                (atKids (Agents (AgentRole "review-lead")))
+                (SpawnedWorker (AgentRole "review-lead"))
+                `shouldNotBe` beginText steps Nothing SpawnedLead
+
+        it
             "tells a lead skill it begins with state init, then state next, typed or called alike"
             $ do
                 beginText steps Nothing (TypedSkill EngineerSkill Nothing)
@@ -140,4 +163,10 @@ spec = describe "the texts that need no run" $ do
   where
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)
-    atReview = runAt (fuelSet Balanced : take 16 happyPath)
+    atReview = runAt (fuelSet Balanced : take 20 happyPath)
+    -- The run just started, at the @kids@ fork of 'forkGraph'.
+    atKids runner =
+        Just
+            ( forkGraph runner
+            , either (error . show) id (replay (forkGraph runner) (logOf (started :| [])))
+            )

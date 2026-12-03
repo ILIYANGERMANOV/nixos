@@ -17,11 +17,11 @@ import Options.Applicative qualified as Optparse
 import State.Artifact (uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (scopePath, unqualify)
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Area (..), Fuel (..))
 import State.Category.Graph (Cap (..), Node (..), OpenGraph (..), Place (..))
 import State.Category.Meter (someMeterName)
 import State.Category.Path (unrecorded)
-import State.Category.Step (eventText)
+import State.Category.Step (EventName (..), SomeStep (..), eventText, stepName)
 import State.Cli.Command (
     BriefPart (..),
     Command (..),
@@ -51,6 +51,14 @@ import State.Protocol.Record (
     recordables,
     usageOf,
  )
+import State.Review.Seed (
+    DiffFacts (..),
+    Sweep (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+    noFacts,
+ )
 import State.Role (drawnDecoders)
 import State.Run.Ask (
     Above (..),
@@ -73,8 +81,10 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (..),
     Label (..),
+    LedFlow (..),
     Need (..),
     Picks (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     SpanId (..),
@@ -100,8 +110,7 @@ import State.Run.EventGen (
     uri,
     verbatim,
  )
-import State.Run.Fan qualified as Fan
-import State.Run.Fold (Refusal (..), RunState (..))
+import State.Run.Fold (Refusal (..), RunState (..), childFlowAt)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..))
 import State.Run.RunGen (
@@ -114,12 +123,26 @@ import State.Run.RunGen (
     sha,
  )
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
-import State.Step.Artifact (Shape (..), Url (..), shellPathText)
-import State.Step.Build (Outcome (..))
-import State.Step.Catalog (outcome, outcomeDecoders, outcomeEvent)
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
+import State.Step.Artifact (
+    ReviewTarget (..),
+    Shape (..),
+    Url (..),
+    shellPathText,
+ )
+import State.Step.Catalog (
+    AnyStep (..),
+    historicalSteps,
+    outcome,
+    outcomeDecoders,
+    outcomeEvent,
+    unrecordedEvents,
+ )
 import State.Step.Plan (Outcome (..))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (..))
 import System.Exit (ExitCode (..))
 import Test.Hspec (
     Spec,
@@ -149,6 +172,9 @@ spec = describe "State.Cli.Command" $ do
         recorded argv = case parse ("record" : argv) of
             Right (OnRun (Record (Plain event))) -> Right event
             Right (OnRun (Record (AtHead event))) -> Right (event sha)
+            -- No verdict to key: the run keys one by its requirement.
+            Right (OnRun (Record (Judging [] event))) -> Right (event Map.empty)
+            Right (OnRun (Record (Picking rows [] event))) -> Right (event (Picks rows Map.empty))
             Right _ -> Left "not a record"
             Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
@@ -201,10 +227,20 @@ spec = describe "State.Cli.Command" $ do
                 _ -> expectationFailure "not a refusal"
 
         -- 'recordables' is a hand-kept list: a step whose outcome it misses still builds.
-        it "records every outcome a step or a flow declares" $
-            [ eventText event
-            | event <- map fst (outcomeDecoders <> drawnDecoders)
-            , eventText event `notElem` map (.name) recordables
+        it
+            "records every outcome a step or a flow declares, but a forked child's, a pure join's and a historical step's"
+            $ [ eventText event
+              | event <- map fst (outcomeDecoders <> drawnDecoders)
+              , event `notElem` unrecordedEvents
+              , event.step `notElem` [stepName s | AnyStep _ (SomeStep s) <- historicalSteps]
+              , eventText event `notElem` map (.name) recordables
+              ]
+                `shouldBe` []
+
+        it "records no forked child's or pure join's outcome: no one does" $
+            [ name
+            | name <- map eventText unrecordedEvents
+            , name `elem` map (.name) recordables
             ]
                 `shouldBe` []
 
@@ -263,13 +299,8 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Right (Extended "the user goes on")
 
         it "records a commit event at HEAD with its touched areas" $
-            recorded ["implement.done", "--touches", "none"]
-                `shouldBe` Right (stepTook (ImplementDone (Commit sha Set.empty)))
-
-        it "reads an implementer's unstated touches as every area" $
-            recorded ["implement.done"]
-                `shouldBe` Right
-                    (stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound]))))
+            recorded ["fix.done", "--touches", "auth"]
+                `shouldBe` Right (stepTook (FixDone (Commit sha (Set.singleton Auth))))
 
         it "leaves an event the table lacks, named as typed, to the run to refuse" $
             case parse ["record", "security/deploy.done", "now"] of
@@ -287,8 +318,44 @@ spec = describe "State.Cli.Command" $ do
                                    )
                 _ -> expectationFailure "not a recording that names a file"
 
+        it "records a review's tier, each diff fact off unless its switch is given" $
+            map
+                (recorded . ("tier.done" :))
+                [ ["docs-only"]
+                , ["code", "--changes-model"]
+                , ["code", "--changes-tests"]
+                , ["docs-only", "--sweep-hit"]
+                , ["code", "--trivial"]
+                , ["docs-only", "--changes-model", "--changes-tests", "--sweep-hit", "--trivial"]
+                ]
+                `shouldBe` map
+                    (Right . stepTook . TierDone)
+                    [ Tiered (DocsOnly SweepClean NotTrivial) noFacts
+                    , Tiered (Code NotTrivial) noFacts {changesModel = True}
+                    , Tiered (Code NotTrivial) noFacts {changesTests = True}
+                    , Tiered (DocsOnly SweepHit NotTrivial) noFacts
+                    , Tiered (Code Trivial) noFacts
+                    , Tiered (DocsOnly SweepHit Trivial) (DiffFacts True True)
+                    ]
+
+        it "refuses a sensitive diff called trivial: a sensitive diff never is" $
+            recorded ["tier.done", "sensitive", "--trivial"]
+                `shouldBe` Left "record tier.done"
+
+        it "refuses a sweep hit on a code or sensitive diff: only docs-only is swept" $
+            map
+                (recorded . ("tier.done" :))
+                [["code", "--sweep-hit"], ["sensitive", "--sweep-hit"]]
+                `shouldBe` replicate 2 (Left "record tier.done")
+
+        it "refuses a tier that is none of the three, or no tier" $
+            map
+                (recorded . ("tier.done" :))
+                [["risky"], [], ["code", "docs-only"]]
+                `shouldBe` replicate 3 (Left "record tier.done")
+
         it "refuses an option the event does not take" $
-            recorded ["implement.done", "--row", "R1"]
+            recorded ["refactor.done", "--row", "R1"]
                 `shouldBe` Left "Invalid option `--row'"
 
         it "takes a repeated flag once per time it is given" $
@@ -301,8 +368,8 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Right (stepTook (DirectDone "-x --flag added"))
 
         it "records a step's outcome named inside a scope in that scope" $
-            recorded ["security/review.rows"]
-                `shouldBe` Right (tookIn securityScope (ReviewRows sha))
+            recorded ["security/re_review.rows"]
+                `shouldBe` Right (tookIn securityScope (ReReviewRows sha))
 
         it "refuses a run's event named inside a scope" $
             case parseCommand steps ["record", "security/target", "branch", "b"] of
@@ -876,6 +943,56 @@ spec = describe "State.Cli.Command" $ do
                 [["--parent", "r1", "--task", "t1"], ["--parent", "r1"], ["--task", "t1"]]
                 `shouldBe` replicate 3 (Just "--pr with --parent")
 
+        it "takes a review run's target: a PR by its URL, or a base ref" $
+            map
+                (fmap flowOf . parse . (["init", "--notes", "/n", "--flow", "review"] <>))
+                [["--pr", "https://github.com/o/r/pull/5"], ["--base", "main"]]
+                `shouldBe` [ Right (Just (Just (Reviews (ReviewsPr (Url "https://github.com/o/r/pull/5")))))
+                           , Right (Just (Just (Reviews (ReviewsFrom (Branch "main")))))
+                           ]
+
+        it "keeps a review run's PR as its target, not a round on it" $
+            fmap
+                originOf
+                ( parse
+                    [ "init"
+                    , "--notes"
+                    , "/n"
+                    , "--flow"
+                    , "review"
+                    , "--pr"
+                    , "https://github.com/o/r/pull/5"
+                    ]
+                )
+                `shouldBe` Right (Just (FromUser OwnPr))
+
+        it "refuses a review run with no target, or with both" $
+            map
+                (failureWhat . parse . (["init", "--notes", "/n", "--flow", "review"] <>))
+                [[], ["--pr", "https://github.com/o/r/pull/5", "--base", "main"]]
+                `shouldBe` [Just "--flow review", Just "--pr with --base"]
+
+        it "refuses a base on any flow but review" $
+            map
+                (failureWhat . parse . (["init", "--notes", "/n", "--base", "main"] <>))
+                [[], ["--flow", "10x"], ["--flow", "engineer"]]
+                `shouldBe` replicate 3 (Just "--base")
+
+        it "reads --pr on any flow but review as a round, with no review target" $
+            fmap
+                flowOf
+                ( parse
+                    [ "init"
+                    , "--notes"
+                    , "/n"
+                    , "--flow"
+                    , "10x"
+                    , "--pr"
+                    , "https://github.com/o/r/pull/5"
+                    ]
+                )
+                `shouldBe` Right (Just (Just (Leads TenX)))
+
     describe "argv" $ do
         it "decodes each argument as UTF-8" $
             argvText
@@ -934,7 +1051,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "fixes a re-review past the cap by the loop's exit alone" $
             (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fix
-                `shouldBe` "state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                `shouldBe` "state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
 
         it
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"
@@ -942,7 +1059,7 @@ spec = describe "State.Cli.Command" $ do
                     g
                     Balanced
                     (At (Place [] (scopePath "a/b") (StateName "breakdown")))
-                    (FanRefused (Fan.Busy (TaskId "t1" :| [])))
+                    (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
               ).fix
                 `shouldSatisfy` Text.isPrefixOf
                     "state override a/b/engineers <why>, then edit the breakdown in place: "
@@ -1021,10 +1138,12 @@ spec = describe "State.Cli.Command" $ do
 
     describe "help" $ do
         it "record's help lists every event the flow's arrows take" $
-            -- An await's edges take no event; a scoped event is recorded by its step's bare name.
+            -- An await's edges take no event, nor a fork of child runs', whose child's
+            -- init records its spawn; a scoped event is recorded by its step's bare name.
             [ event
             | ((from, event), _) <- Map.toList g.edges
             , isNothing (unrecorded g from)
+            , isNothing (childFlowAt g from)
             , not
                 (snd (unqualify (eventText event)) `Text.isInfixOf` helpOf ["record", "--help"])
             ]
@@ -1052,6 +1171,28 @@ spec = describe "State.Cli.Command" $ do
             golden "usage/state-nope.txt" (usageError "state" (parseCommand steps ["nope"]))
         it "of state rule" $
             golden "usage/state-rule-help.txt" (helpOf ["rule", "--help"])
+        it "of state task" $
+            golden "usage/state-task-help.txt" (helpOf ["task", "--help"])
+        it "of state task add" $
+            golden "usage/state-task-add-help.txt" (helpOf ["task", "add", "--help"])
+        it "of state task change" $
+            golden "usage/state-task-change-help.txt" (helpOf ["task", "change", "--help"])
+        it "of state slice" $
+            golden "usage/state-slice-help.txt" (helpOf ["slice", "--help"])
+        it "of state slice add" $
+            golden "usage/state-slice-add-help.txt" (helpOf ["slice", "add", "--help"])
+        it "of state slice change" $
+            golden
+                "usage/state-slice-change-help.txt"
+                (helpOf ["slice", "change", "--help"])
+        it "of state requirement" $
+            golden "usage/state-requirement-help.txt" (helpOf ["requirement", "--help"])
+        it "of state requirement add" $
+            golden
+                "usage/state-requirement-add-help.txt"
+                (helpOf ["requirement", "add", "--help"])
+        it "of state reviewers" $
+            golden "usage/state-reviewers-help.txt" (helpOf ["reviewers", "--help"])
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where
@@ -1063,7 +1204,7 @@ spec = describe "State.Cli.Command" $ do
     skipping = fueled <> take 6 happyPath
     simplifying = fueled <> take 7 happyPath
     planned = fueled <> take 11 happyPath
-    picking = fueled <> take 16 happyPath <> [stepTook (ReviewRows sha)]
+    picking = fueled <> take 20 happyPath <> [stepTook (ReviewRows sha)]
     -- The engineer's cap of this meter.
     capOf :: Text -> Cap
     capOf meter = case [cap | cap <- Map.elems g.caps, someMeterName cap.meter == meter] of
@@ -1119,6 +1260,10 @@ spec = describe "State.Cli.Command" $ do
         Right (HandOver handover) -> Right handover
         Right _ -> Left "not a handover"
         Left why -> Left why
+    flowOf :: Command -> Maybe (Maybe RunFlow)
+    flowOf = \case
+        Init args -> Just args.flow
+        _ -> Nothing
     notesOf :: Command -> Maybe FilePath
     notesOf = \case
         Init args -> Just (shellPathText args.notes)

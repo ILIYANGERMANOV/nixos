@@ -39,13 +39,17 @@ import State.Category.Step (
  )
 import State.Role (
     AgentRole (..),
-    RoleDef (..),
     drawnDecoders,
     drawnSteps,
-    roleText,
-    roles,
+    flowText,
+    leads,
  )
-import State.Step.Catalog (AnyStep (..), allSteps, outcomeDecoders)
+import State.Step.Catalog (
+    AnyStep (..),
+    allSteps,
+    historicalSteps,
+    outcomeDecoders,
+ )
 
 -- | A row for every step of the layers and no other. Only 'parseSteps' builds one.
 newtype Steps = Steps (Map StateName Row)
@@ -111,7 +115,11 @@ catalogProblems = namingProblems stepNames readers declared
     readers = map fst (outcomeDecoders <> drawnDecoders)
     declared =
         Set.fromList
-            (concat [stepEvents s | AnyStep _ (SomeStep s) <- allSteps <> drawnSteps])
+            ( concat
+                [ stepEvents s
+                | AnyStep _ (SomeStep s) <- allSteps <> drawnSteps <> historicalSteps
+                ]
+            )
 
 {- | Every way these names clash or miss an outcome: the steps' names, the
 event each outcome reader reads, and the events the steps declare.
@@ -148,20 +156,18 @@ check rows (AnyStep _ (SomeStep s)) = case Map.lookup name rows of
     name@(StateName label) = stepName s
 
 {- | Every way a row's roles miss the registry ("State.Role"): each flow it
-names is a role's, and its runner leads no flow, since a lead runs its own
-flow's steps inline.
+names is a flow, and its runner is spawned leading no flow, since a lead
+runs its own flow's steps inline.
 -}
 roleProblems :: Written -> [Text]
 roleProblems written =
-    [ "flows names " <> flow <> ", which no role leads"
+    [ "flows names " <> flow <> ", which is no flow"
     | flow <- written.flows
-    , flow `notElem` leads
+    , flow `notElem` map flowText [minBound .. maxBound]
     ]
         <> [ written.runner <> " leads a flow, so it runs no step as a subagent"
-           | written.runner `elem` leads
+           | Just _ <- [leads (AgentRole written.runner)]
            ]
-  where
-    leads = map (\def -> roleText def.name) roles
 
 -- | The runner sum: an inline step has no lead, a role's step has one.
 runnerOf :: Text -> Maybe Text -> Either Text Runner

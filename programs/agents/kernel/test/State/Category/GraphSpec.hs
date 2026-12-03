@@ -13,6 +13,7 @@ import State.Category.Flow (
     CapTarget (..),
     Flow (..),
     Group (..),
+    Runner (..),
     Shape (..),
     branchesWith,
     qualifyEvent,
@@ -41,6 +42,7 @@ import State.Category.Graph (
     Place (..),
     graph,
     outOf,
+    placeName,
     places,
  )
 import State.Category.Graph qualified as Graph
@@ -54,8 +56,10 @@ import State.Category.Step (
     outcomes,
  )
 import State.Category.Ty (NotSum, TyOf (..))
+import State.Flow.Collect (Sing (Collect), implementers)
 import State.Flow.Combinator (choiceLoop, parallel, upTo)
 import State.Flow.Triage (Sing (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan (Sing (..))
 import State.Step.Gather (GatherStep (..), Sing (..))
@@ -139,6 +143,10 @@ spec = describe "State.Category.Graph" $ do
         $ graph (Loop "outer" (Do AwaitCi :> Loop "ci" (Do AwaitCi :> fixCapped)))
             `shouldBe` Left (Unbounded "outer")
 
+    it "refuses a loop whose only cap is past its exit: no round reaches it" $
+        graph (Loop "ci" (Do AwaitCi :> Flow.Exit :> fixCapped))
+            `shouldBe` Left (Unbounded "ci")
+
     it
         "refuses a Refuse cap on a step whose every outcome stays in its loop: past the cap nothing is left to record"
         $ graph (Loop "ci" (Do AwaitCi :> upTo 5 Refuse (Step FixPR)))
@@ -158,7 +166,7 @@ spec = describe "State.Category.Graph" $ do
                             :-> Do Describe
                             :> Flow.Exit
                             :& #big
-                            :-> Do Implement
+                            :-> Do ImplementSlice
                             :> Await engineerGroup
                             :> upTo 9 Stop (Step (Merge "engineers"))
                             :& End
@@ -196,6 +204,21 @@ spec = describe "State.Category.Graph" $ do
               , void (graph (Do Describe :> Do FixPR :> Scope "x" (Do FixPR)))
               ]
                 `shouldBe` [Left (SameState (StateName "fix_pr")), Right ()]
+
+    describe "a pure join" $ do
+        it "marks a pure join right after its await, gone on by its outcome" $
+            (\g -> [(placeName place, join) | (place, join) <- Map.toList g.joins])
+                <$> graph (parallel implementers Id :> Do Collect :> Do Refactor)
+                `shouldBe` Right [(StateName "collect", OutcomeName "done")]
+
+        it
+            "refuses a pure join entered other than by an await's done: the work before it would go unawaited"
+            $ [ graph (Do Collect :> Do Refactor)
+              , graph (Each (Do Refactor) :> Do Collect)
+              ]
+                `shouldBe` [ Left (JoinNotAwaited (Place [0] mempty (StateName "collect")))
+                           , Left (JoinNotAwaited (Place [1] mempty (StateName "collect")))
+                           ]
 
     describe "a choice" $ do
         it
@@ -273,18 +296,18 @@ arrows = \case
 
 -- | The 10x's engineers, each a child run from a task's context to its PR.
 engineerGroup :: Group 'PR
-engineerGroup = Group "engineers" (AgentRole "engineer")
+engineerGroup = Group "engineers" (ChildRuns EngineerFlow)
 
 -- | Researchers forked one at a time, three at most: a fork of one step.
 researchers :: Flow (CappedS (ForkS (DoS Research))) 'Ctx 'Nothing 'Ctx
 researchers = upTo 3 Extend (ForkOf researcherGroup Research)
 
 researcherGroup :: Group 'Ctx
-researcherGroup = Group "researchers" (AgentRole "researcher")
+researcherGroup = Group "researchers" (Agents (AgentRole "researcher"))
 
 engineerChild ::
-    Flow (DoS PlanS :>> DoS Implement :>> DoS Describe) 'Ctx 'Nothing 'PR
-engineerChild = Do PlanS :> Do Implement :> Do Describe
+    Flow (DoS PlanS :>> DoS ImplementSlice :>> DoS Describe) 'Ctx 'Nothing 'PR
+engineerChild = Do PlanS :> Do ImplementSlice :> Do Describe
 
 -- | A fix of a red CI, capped as the ship flow caps it.
 fixCapped :: Flow (CappedS (DoS FixPR)) 'PR 'Nothing 'PR

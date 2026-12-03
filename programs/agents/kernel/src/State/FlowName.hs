@@ -4,41 +4,71 @@ with each flow's definition.
 -}
 module State.FlowName (
     FlowName (..),
+    LedFlow (..),
+    ledFlow,
+    ledOf,
+    defaultLed,
     defaultFlow,
     flowText,
     namedFlowText,
     fixedFuel,
 ) where
 
+import Data.List (find)
 import Data.Text (Text)
-import State.Category.Fuel (Fuel (Balanced))
+import State.Category.Fuel (Fuel (Max))
 
 {- | The Fuel a flow runs at whoever starts it: the 10x picks each task's
-Fuel and runs at Balanced itself, so its user is asked none. The chief has
+Fuel and runs at Max itself, so its user is asked none. The chief has
 none: each request, the first too, records its own at its Fuel step.
 -}
 fixedFuel :: FlowName -> Maybe Fuel
 fixedFuel = \case
-    TenXFlow -> Just Balanced
+    TenXFlow -> Just Max
     ChiefFlow -> Nothing
     EngineerFlow -> Nothing
     ArchitectFlow -> Nothing
+    ReviewFlow -> Nothing
 
--- | A flow a run follows, named after the role that leads it.
-data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ChiefFlow
+{- | A flow a run follows. Each but the review flow is named after the role
+that leads it: the review-lead leads @review@ ("State.Role").
+-}
+data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ChiefFlow | ReviewFlow
     deriving stock (Eq, Show, Enum, Bounded)
 
--- | The flow a run, or a breakdown's task, follows when none is named.
-defaultFlow :: FlowName
-defaultFlow = EngineerFlow
+{- | A flow its role leads: every flow but the review flow, whose run
+reviews a target instead ("State.Step.Artifact" 'RunFlow').
+-}
+data LedFlow = Engineer | TenX | Architect | Chief
+    deriving stock (Eq, Show, Enum, Bounded)
 
--- | Its wire name, which is also the name of the role that leads it.
+ledFlow :: LedFlow -> FlowName
+ledFlow = \case
+    Engineer -> EngineerFlow
+    TenX -> TenXFlow
+    Architect -> ArchitectFlow
+    Chief -> ChiefFlow
+
+-- | The led flow a name is, unless it names the review flow: 'ledFlow' inverted.
+ledOf :: FlowName -> Maybe LedFlow
+ledOf name = find ((== name) . ledFlow) [minBound .. maxBound]
+
+-- | The flow a run, or a breakdown's task, follows when none is named.
+defaultLed :: LedFlow
+defaultLed = Engineer
+
+-- | 'defaultLed', named.
+defaultFlow :: FlowName
+defaultFlow = ledFlow defaultLed
+
+-- | Its wire name: @--flow@'s and the step table's.
 flowText :: FlowName -> Text
 flowText = \case
     EngineerFlow -> "engineer"
     TenXFlow -> "10x"
     ArchitectFlow -> "architect"
     ChiefFlow -> "chief"
+    ReviewFlow -> "review"
 
 {- | Its wire name, unless it is 'defaultFlow', which a line or an encoding
 leaves out so it reads as it did before flows.

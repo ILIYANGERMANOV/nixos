@@ -19,10 +19,23 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Commit (..),
-    Event (Asked, Gapped, HandedBack, Spawned, TaskMoved, Took),
+    Event (
+        Asked,
+        Gapped,
+        HandedBack,
+        SliceAdded,
+        SliceChanged,
+        SliceMoved,
+        Spawned,
+        TaskMoved,
+        Took
+    ),
     Picks (..),
     Said (..),
     Sha (..),
+    Slice (..),
+    SliceEnding (..),
+    SliceMove (..),
     StateName (..),
     TaskState (..),
     Url (..),
@@ -39,6 +52,9 @@ import State.Run.EventGen (
     oneLine,
     run,
     runId,
+    sliceId,
+    sliceOf,
+    titled,
  )
 import State.Run.Gap (
     Gap (..),
@@ -64,7 +80,14 @@ import State.Step.Catalog (outcome)
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
 import State.Step.Review (Outcome (..))
-import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
+import Test.Hspec (
+    Spec,
+    describe,
+    it,
+    runIO,
+    shouldBe,
+    shouldSatisfy,
+ )
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
@@ -109,6 +132,15 @@ spec = describe "State.Protocol.Handback" $ do
         $ stopLine (Event.Stop Event.Replan "no such table")
             `shouldBe` "NEEDS_DECISION plan wrong: no such table"
 
+    it "reads the Brief: line's version, and refuses one that is no v<n>" $
+        map
+            (fmap (.brief) . parseHandback . ("READY done\nBrief: " <>))
+            ["v2", "2", "v0"]
+            `shouldBe` [ Right (Just 2)
+                       , Left (Why "Brief: 2 is no brief version: v<n>, as its brief names it")
+                       , Left (Why "Brief: v0 is no brief version: v<n>, as its brief names it")
+                       ]
+
     it "refuses a Touches line naming no area" $
         parseHandback "READY\nTouches: auth, the parser"
             `shouldBe` Left (NoArea "the parser")
@@ -129,22 +161,58 @@ typing = describe "typeHandback" $ do
                 next
                 (AgentRole role)
                 Nothing
+                (Just s1)
                 message
                 (parsed message)
 
-    it "types an implementer's READY as implement.done at the head, with its areas" $
-        typed atImplement "implementer" "READY built\nTouches: auth"
-            `shouldBe` Right
-                (Typed [stepTook (ImplementDone (Commit sha (Set.singleton Auth)))] Nothing)
+    it
+        "types an implementer's READY as its slice's version done, not implement.done"
+        $ typed atImplement "implementer" "READY built\nBrief: v1"
+            `shouldBe` Right (Typed [slicesEnd 1 BriefDone] Nothing)
 
     it
-        "reads an implementer's hand-back with no Touches line as touching every area"
-        $ typed atImplement "implementer" "READY built"
+        "reads a hand-back with no Brief: line as for the version its worker was briefed at"
+        $ typed atImplementV2 "implementer" "READY built"
+            `shouldBe` Right (Typed [slicesEnd 1 BriefDone] Nothing)
+
+    it
+        "reads a hand-back for an older version as that version's, not the live one's"
+        $ typed atImplementV2 "implementer" "READY built\nBrief: v1"
+            `shouldBe` Right (Typed [slicesEnd 1 BriefDone] Nothing)
+
+    it
+        "reads a Remaining: line, or a question, as handed over unfinished, whatever line 1 says"
+        $ map
+            (fmap (.events) . typed atImplement "implementer")
+            ["READY half of it\nRemaining: the parser", "AWAIT ci https://pr/1"]
+            `shouldBe` replicate 2 (Right [slicesEnd 1 BriefHandedOver])
+
+    it "reads FAILED as the version failed" $
+        (.events) <$> typed atImplement "implementer" "FAILED tests red"
             `shouldBe` Right
-                ( Typed
-                    [stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))]
-                    Nothing
-                )
+                [ Event.WorkerHandedBack (AgentRole "implementer") (oneLine "FAILED tests red")
+                , slicesEnd 1 BriefFailed
+                ]
+
+    it "refuses an implementer's hand-back that names no slice" $
+        typeHandback
+            steps
+            g
+            atImplement
+            (Just sha)
+            next
+            (AgentRole "implementer")
+            Nothing
+            Nothing
+            "READY built"
+            (parsed "READY built")
+            `shouldSatisfy` isLeft
+
+    it
+        "records no implement.done on an implementer's READY while another's slice is still at work (gap 194)"
+        $ (\result -> implementDone `elem` result.events)
+            <$> typed twoImplementing "implementer" "READY built\nBrief: v1"
+            `shouldBe` Right False
 
     it "reads a fixer's hand-back with no Touches line as touching none" $
         typed atFix "fixer" "READY fixed"
@@ -161,6 +229,7 @@ typing = describe "typeHandback" $ do
                 next
                 (AgentRole "fixer")
                 (Just (AgentId "a1"))
+                Nothing
                 "READY fixed"
                 (parsed "READY fixed")
             `shouldBe` Right []
@@ -178,6 +247,7 @@ typing = describe "typeHandback" $ do
                             next
                             (AgentRole "fixer")
                             Nothing
+                            Nothing
                             message
                             (parsed message)
             map ending ["READY fixed", "BLOCKED no access\nmore"]
@@ -192,12 +262,15 @@ typing = describe "typeHandback" $ do
     it "refuses a READY from a role that does not run the step" $
         typed atImplement "fixer" "READY fixed" `shouldSatisfy` isLeft
 
-    it "types a review-lead's report as review.rows at its reviewed head" $
-        typed atReview "review-lead" "| # | Severity | What |\n\nReviewed head: 9f8e7d6"
-            `shouldBe` Right (Typed [stepTook (ReviewRows (Sha "9f8e7d6"))] Nothing)
+    it "types a review-lead's report as re_review.rows at its reviewed head" $
+        typed
+            atReReview
+            "review-lead"
+            "| # | Severity | What |\n\nReviewed head: 9f8e7d6"
+            `shouldBe` Right (Typed [stepTook (ReReviewRows (Sha "9f8e7d6"))] Nothing)
 
     it "refuses a review-lead's report with no reviewed head" $
-        typed atReview "review-lead" "| # | Severity | What |" `shouldSatisfy` isLeft
+        typed atReReview "review-lead" "| # | Severity | What |" `shouldSatisfy` isLeft
 
     it "refuses a line 1 with no token from any other role" $
         typed atImplement "implementer" "built it" `shouldBe` Left NoToken
@@ -233,7 +306,7 @@ typing = describe "typeHandback" $ do
                 )
 
     it "leaves a review-lead's NEEDS_DECISION with no reviewed head to triage alone" $
-        typed atReview "review-lead" "NEEDS_DECISION which rows?"
+        typed atReReview "review-lead" "NEEDS_DECISION which rows?"
             `shouldBe` Right
                 ( Typed
                     [ Event.WorkerHandedBack
@@ -265,10 +338,11 @@ typing = describe "typeHandback" $ do
                     [ Asked
                         ( Asking
                             (Question (QId run 7) Stuck (oneLine "the same test fails"))
-                            implement
+                            slicesAwait
                             (Subagent (AgentRole "implementer"))
                         )
                         mempty
+                    , slicesEnd 1 BriefHandedOver
                     ]
                     Nothing
                 )
@@ -287,7 +361,7 @@ typing = describe "typeHandback" $ do
                     [ Asked
                         ( Asking
                             (Question (QId (runId "c1") 2) Design (oneLine "which store?"))
-                            implement
+                            slicesAwait
                             (ChildRun (runId "c1"))
                         )
                         mempty
@@ -299,7 +373,9 @@ typing = describe "typeHandback" $ do
         typed atImplement "implementer" "BLOCKED no access"
             `shouldBe` Right
                 ( Typed
-                    [Event.WorkerHandedBack (AgentRole "implementer") (oneLine "BLOCKED no access")]
+                    [ Event.WorkerHandedBack (AgentRole "implementer") (oneLine "BLOCKED no access")
+                    , slicesEnd 1 BriefFailed
+                    ]
                     (Just (oneLine "BLOCKED no access"))
                 )
 
@@ -310,10 +386,11 @@ typing = describe "typeHandback" $ do
                     [ Asked
                         ( Asking
                             (Question (QId run 7) Stuck (oneLine "two stores"))
-                            implement
+                            slicesAwait
                             (Subagent (AgentRole "implementer"))
                         )
                         mempty
+                    , slicesEnd 1 BriefHandedOver
                     ]
                     Nothing
                 )
@@ -331,7 +408,7 @@ typing = describe "typeHandback" $ do
                 "implementer"
                 "NEEDS_DECISION stuck: two stores\nGap: tool papercut slow grep\nGap: odd words"
             )
-            `shouldBe` Right ([QId run 7], replicate 2 (GapArea (oneLine "implement")))
+            `shouldBe` Right ([QId run 7], replicate 2 (GapArea (oneLine "implement_slice")))
 
     describe "a child's hand-back at the fan-out" $ do
         let fromChild = typed atFanOut "engineer"
@@ -428,8 +505,31 @@ typing = describe "typeHandback" $ do
   where
     atGather = runAt (fuelSet Balanced : take 2 happyPath)
     findings = "| Concern | Finding | Change | Source | Confidence |"
-    atImplement = runAt (fuelSet Balanced : take 13 happyPath)
-    atReview = runAt (fuelSet Balanced : take 16 happyPath)
+    -- At the slices' await, slice s1's implementer at work.
+    atImplement = runAt (fuelSet Balanced : take 16 happyPath)
+    -- At the slices' await, s1's brief changed while its implementer works on version 1.
+    atImplementV2 =
+        runAt
+            ( fuelSet Balanced
+                : take 16 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
+            )
+    -- At the slices' await, two implementers at work, one per slice of the plan.
+    twoImplementing =
+        runAt
+            ( fuelSet Balanced
+                : take 13 happyPath
+                    <> [ SliceAdded (sliceOf "s1" [])
+                       , SliceAdded (sliceOf "s2" [])
+                       , stepTook SliceDone
+                       , SliceMoved s1 (WorkerSent 1)
+                       , SliceMoved (sliceId "s2") (WorkerSent 1)
+                       ]
+            )
+    s1 = sliceId "s1"
+    slicesEnd version ending = SliceMoved s1 (WorkerEnded version ending)
+    implementDone =
+        stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound])))
+    atReReview = runAt (fixEvents <> [stepTook (FixDone (Commit sha Set.empty))])
     atFix = runAt fixEvents
     -- At the fix, a fixer at work: its span open.
     fixing =
@@ -447,12 +547,12 @@ typing = describe "typeHandback" $ do
             )
     fixEvents =
         fuelSet Balanced
-            : take 16 happyPath
+            : take 20 happyPath
                 <> map
                     (Took mempty)
                     [outcome (ReviewRows sha), outcome (PickLoop (Picks Set.empty Map.empty))]
     atFanOut = tenXAt (plainTask "t1" [] :| []) [Spawned (childOf "c1" "t1")]
-    implement = StateName "implement"
+    slicesAwait = StateName "implementers"
     engineers = StateName "engineers"
     isLeft = either (const True) (const False)
 
@@ -491,7 +591,7 @@ parsed :: Text -> Handback
 parsed = either (error . Text.unpack . refusalText) id . parseHandback
 
 blank :: Maybe Token -> Handback
-blank token = Handback token Nothing Nothing Nothing Nothing []
+blank token = Handback token Nothing Nothing Nothing Nothing Nothing Nothing []
 
 genHandback :: Gen Handback
 genHandback =
@@ -501,6 +601,11 @@ genHandback =
         <*> Gen.maybe genSha
         <*> Gen.maybe genSha
         <*> Gen.maybe (Set.fromList <$> Gen.subsequence [minBound .. maxBound])
+        <*> Gen.maybe (Gen.integral (Range.linear 1 9))
+        <*> Gen.maybe
+            ( Text.unwords
+                <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
+            )
         <*> Gen.list (Range.linear 0 3) genGapLine
 
 -- | A @Gap:@ line of either form: a malformed one's first word is no gap kind.

@@ -41,7 +41,7 @@ refining [ADR 0013](../adr/0013-deterministic-programs-over-instructions.md).
 flowchart BT
   cat["Category and Step: types, steps, flow terms, graph, Fuel, meters"]
   flow["Flow, Role, Table: named flows, the roles that lead them, the step table"]
-  run["Run: the event log, its fold, questions, fan-out"]
+  run["Run: the event log, its fold, questions, the work graph"]
   protocol["Protocol: advice, records, hand-backs, hook replies"]
   cli["Cli: commands, the effect shell, render"]
   cat --> flow
@@ -58,8 +58,8 @@ Paths below are under `programs/agents/kernel/src/`.
 | Layer | Holds | Start reading |
 |---|---|---|
 | `State/Category/`, `State/Step/` | the model: artifact types, typed steps, the `Flow` term, its graph, Fuel, meters; the concrete steps by layer (plan, build, review, ship, gather, fan-out) | [`Flow.hs`][flowhs], [`Catalog.hs`][catalog], [CATEGORY-THEORY](CATEGORY-THEORY.md) |
-| `State/Flow/`, `State/Role.hs`, `State/Table.hs` | the blocks every flow shares, the combinators that glue them, the named flows under `Role/` (engineer, 10x, architect, chief), the roles that lead them, the step table | [`Block.hs`][block], [`Combinator.hs`][combinator], [`Role/`][roles], [FLOWS](FLOWS.md) |
-| `State/Run/` | the log's events, its codec, the fold that turns a log into state, the authority table | [`Fold.hs`][fold], [RUN-LOOP](RUN-LOOP.md) |
+| `State/Flow/`, `State/Role.hs`, `State/Table.hs` | the blocks every flow shares, the combinators that glue them, the named flows under `Role/` (engineer, 10x, architect, review, chief), the roles that lead them, the step table | [`Block.hs`][block], [`Combinator.hs`][combinator], [`Role/`][roles], [FLOWS](FLOWS.md) |
+| `State/Run/` | the log's events, its codec, the fold that turns a log into state, the authority table, the work graph (`Work.hs`) and its kinds under `Work/` (10x tasks, slices, reviewers) | [`Fold.hs`][fold], [RUN-LOOP](RUN-LOOP.md) |
 | `State/Protocol/` | what a run says to its agents: the next action, the record grammar, hand-backs, hooks | [`Advice.hs`][advice] |
 | `State/Cli/` | the command line, the effect shell, the Mermaid render | [`Command.hs`][command] |
 
@@ -166,7 +166,7 @@ and the tools, skills, operations and prose it needs.
 The one list of the harness's decisions. Some ADRs were merged into a
 later one; each merged number keeps its row and links its old text at the
 last commit that had it. Numbers are never reused: the next new ADR is
-0024.
+0025.
 
 | ADR | Decides |
 |---|---|
@@ -183,6 +183,7 @@ last commit that had it. Numbers are never reused: the next new ADR is
 | [0021](../adr/0021-flow-effects.md) | flow effects: Pick, Ask, Focus and Await in a flow's type |
 | [0022][adr0022] | merged into 0014 |
 | [0023](../adr/0023-append-only-event-store-with-rebuilt-projections.md) | an append-only event store with rebuilt projections; total decode |
+| [0024](../adr/0024-work-graph-folded-from-edits.md) | one work graph folded from edits for every kind of work; status a join |
 
 [adr0012]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/docs/adr/0012-engineer-state-machine.md
 [adr0015]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/docs/adr/0015-state-program.md

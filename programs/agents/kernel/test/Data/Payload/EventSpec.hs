@@ -65,6 +65,8 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
+import State.Requirement (Version (..))
+import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -112,6 +114,7 @@ import State.Run.Event (
     InstructionKind (..),
     Judgement (..),
     Label (..),
+    LedFlow (..),
     Need (..),
     Note (..),
     Op (..),
@@ -120,7 +123,8 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo (..),
-    Requirement (..),
+    ReviewTarget (..),
+    RunFlow (..),
     Said (..),
     Session (..),
     Sha (..),
@@ -142,6 +146,7 @@ import State.Run.Event (
     TokenWord (..),
     Url (..),
     Usage (..),
+    VerdictKey (..),
     Waiting (..),
     labelsOf,
     stepTook,
@@ -160,17 +165,19 @@ import State.Run.EventGen (
     genUsage,
     ijson,
     line,
+    listedOf,
     oneLine,
     replacing,
+    requirementId,
     runId,
     runLabels,
     stopgapKey,
-    tasksOf,
     titled,
     unlabelled,
     uri,
     verbatim,
  )
+import State.Run.Feedback (Sentiment (..))
 import State.Run.Gap (
     Closure (..),
     Evidence (..),
@@ -199,6 +206,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -245,7 +253,7 @@ spec = describe "Data.Payload.Event" $ do
                         cover 10 "known" True
                         decodeRow shipped (eventRow decoded) === Known decoded
                     Retired _ -> do
-                        annotate "a kernel that retires no type read a row as retired"
+                        annotate "a row of a type this kernel writes read as retired"
                         failure
                     Unknown u -> do
                         cover 10 "unknown" True
@@ -396,6 +404,59 @@ spec = describe "Data.Payload.Event" $ do
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
             `shouldBe` Unknown (unknownOf (eventRow refused) {Row.schemaVersion = 2})
 
+    describe
+        "a pick's payload, version 2 since its verdicts are keyed by requirement id"
+        $ do
+            it "writes a pick at version 2, scoped or not, and a type with no upcaster at 1" $
+                map
+                    (.schemaVersion)
+                    [ eventRow picked
+                    , eventRow
+                        picked
+                            { event =
+                                Took (scopePath "security") (outcome (PickFinal (Picks Set.empty Map.empty)))
+                            }
+                    , eventRow refused
+                    ]
+                    `shouldBe` [2, 2, 1]
+
+            it
+                "reads a version 1 pick's verdicts by text as legacy ones (PickVerdictsByText)"
+                $ (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow picked)
+                                { Row.schemaVersion = 1
+                                , Row.payload =
+                                    "{\"rows\":[\"A\"],\"verdicts\":[{\"requirement\":\"tests pass\",\"outcome\":\"not_met\"}]}"
+                                }
+                        )
+                    `shouldBe` Right
+                        ( stepTook
+                            ( PickLoop
+                                (Picks (Set.singleton (Label "A")) (Map.singleton (Legacy "tests pass") NotMet))
+                            )
+                        )
+
+            it "reads a pick of a version past 2 as unknown" $
+                decodeRow shipped (eventRow picked) {Row.schemaVersion = 3}
+                    `shouldBe` Unknown (unknownOf (eventRow picked) {Row.schemaVersion = 3})
+
+    it
+        "reads a tier's sweep hit off docs-only, as lines before its refusal hold it, as dropped"
+        $ let tiered = reviewRows {event = stepTook (TierDone (Tiered (Code NotTrivial) noFacts))}
+           in (.event)
+                <$> known
+                    ( decodeRow
+                        shipped
+                        (eventRow tiered)
+                            { Row.payload =
+                                "{\"tier\":\"code\",\"changes_model\":false,\"changes_tests\":false,\"sweep_hit\":true,\"trivial\":false}"
+                            }
+                    )
+                `shouldBe` Right tiered.event
+
     it "reads a row whose type it does not know as unknown" $
         decodeRow shipped (eventRow refused) {Row.eventType = "no_such_event"}
             `shouldBe` Unknown (unknownOf (eventRow refused) {Row.eventType = "no_such_event"})
@@ -496,6 +557,18 @@ spec = describe "Data.Payload.Event" $ do
             )
             `shouldSatisfy` malformed
 
+    it "refuses a started run whose flow and review target disagree" $
+        let started flowKeys =
+                decodeLine
+                    (encodeLine parentRun `replacing` ("\"flow\":\"engineer\"", flowKeys))
+         in map
+                started
+                [ "\"flow\":\"review\""
+                , "\"flow\":\"review\",\"review_pr\":\"https://github.com/o/r/pull/7\",\"review_base\":\"main\""
+                , "\"flow\":\"engineer\",\"review_base\":\"main\""
+                ]
+                `shouldSatisfy` all malformed
+
     it "refuses a red CI result with no failing check" $
         decodeLine
             ( encodeLine reviewRows
@@ -537,7 +610,10 @@ spec = describe "Data.Payload.Event" $ do
     it "refuses picks judging a requirement twice" $
         decodeLine
             ( encodeLine picked
-                `replacing` (metR1, metR1 <> ",{\"requirement\":\"R1\",\"outcome\":\"not_met\"}")
+                `replacing` ( metR1
+                            , metR1
+                                <> ",{\"kind\":\"keyed\",\"requirement\":\"R1\",\"version\":1,\"outcome\":\"not_met\"}"
+                            )
             )
             `shouldSatisfy` malformed
 
@@ -627,7 +703,7 @@ spec = describe "Data.Payload.Event" $ do
             , event =
                 Started
                     Start
-                        { flow = EngineerFlow
+                        { flow = Leads Engineer
                         , notes = "/child"
                         , principal =
                             ByRole (Parent (runId "00010203") (InFan (Tasked (TaskId "t1")))) OwnPr minBound
@@ -752,7 +828,7 @@ eventGoldens :: [NonEmpty Event]
 eventGoldens =
     [ Started
         ( Start
-            EngineerFlow
+            (Leads Engineer)
             "/notes/r7f2"
             (ByUser OwnPr)
             (Set.fromList [minBound ..])
@@ -761,7 +837,7 @@ eventGoldens =
         )
         :| [ Started
                 ( Start
-                    ArchitectFlow
+                    (Leads Architect)
                     "/n"
                     (ByCaller (RoundOn pr))
                     Set.empty
@@ -770,7 +846,7 @@ eventGoldens =
                 )
            , Started
                 ( Start
-                    TenXFlow
+                    (Leads TenX)
                     "/n"
                     (ByRole (Parent parent (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
                     (Set.singleton Await)
@@ -779,7 +855,7 @@ eventGoldens =
                 )
            , Started
                 ( Start
-                    EngineerFlow
+                    (Leads Engineer)
                     "/n"
                     (ByRole (Parent parent (InFan Untasked)) (RoundOn pr) ParentDecided)
                     Set.empty
@@ -788,7 +864,25 @@ eventGoldens =
                 )
            , Started
                 ( Start
-                    ChiefFlow
+                    (Leads Chief)
+                    "/n"
+                    (ByRole (Parent parent Direct) OwnPr ChildConfirms)
+                    Set.empty
+                    (absolutePath "/w")
+                    Nothing
+                )
+           , Started
+                ( Start
+                    (Reviews (ReviewsPr pr))
+                    "/n"
+                    (ByUser OwnPr)
+                    Set.empty
+                    (absolutePath "/w")
+                    (Just (Repo "o" "r"))
+                )
+           , Started
+                ( Start
+                    (Reviews (ReviewsFrom (Branch "main")))
                     "/n"
                     (ByRole (Parent parent Direct) OwnPr ChildConfirms)
                     Set.empty
@@ -799,6 +893,10 @@ eventGoldens =
     , Targeted (OnPr pr)
         :| [Targeted (OnBranch (Branch "feature")), Targeted (OnTicket ticket)]
     , Extended "the plan grew a slice" :| []
+    , FedBack Negative (titled "the button reads Save, not Submit")
+        :| [ FedBack Neutral (titled "the copy is fine")
+           , FedBack Positive (titled "fast and clean")
+           ]
     , Gapped
         ( Gap
             Kernel
@@ -1056,9 +1154,9 @@ outcomeGoldens =
                 ( Picks
                     (Set.fromList [Label "A", Label "B"])
                     ( Map.fromList
-                        [ (Requirement "R1", Met)
-                        , (Requirement "R2", NotMet)
-                        , (Requirement "R3", Unverified)
+                        [ (Keyed (requirementId 1) (Version 1), Met)
+                        , (Keyed (requirementId 2) (Version 2), NotMet)
+                        , (Legacy "the docs build", Unverified)
                         ]
                     )
                 )
@@ -1075,7 +1173,7 @@ outcomeGoldens =
         )
     ,
         ( "tasks"
-        , outcome (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [everyKey])))
+        , outcome (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [everyKey])))
             :| []
         )
     ]
@@ -1124,12 +1222,16 @@ picked =
         { event =
             stepTook
                 ( PickLoop
-                    (Picks (Set.singleton (Label "A")) (Map.singleton (Requirement "R1") Met))
+                    ( Picks
+                        (Set.singleton (Label "A"))
+                        (Map.singleton (Keyed (requirementId 1) (Version 1)) Met)
+                    )
                 )
         }
 
 metR1 :: Text
-metR1 = "{\"requirement\":\"R1\",\"outcome\":\"met\"}"
+metR1 =
+    "{\"kind\":\"keyed\",\"requirement\":\"R1\",\"version\":1,\"outcome\":\"met\"}"
 
 -- | The chief's picks of a route and of a block.
 chiefPicks :: [Envelope]
@@ -1151,7 +1253,7 @@ parentRun =
         { event =
             Started
                 ( Start
-                    EngineerFlow
+                    (Leads Engineer)
                     "notes"
                     ( ByRole
                         (Parent (runId "r7f2") (InFan (Tasked (TaskId "t1"))))

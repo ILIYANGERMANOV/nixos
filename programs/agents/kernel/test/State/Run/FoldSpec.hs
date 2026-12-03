@@ -32,7 +32,14 @@ import Hedgehog (
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
-import State.Category.Flow (Flow (..), Group (..), Name, scopePath, unqualify)
+import State.Category.Flow (
+    Flow (..),
+    Group (..),
+    Name,
+    Runner (..),
+    scopePath,
+    unqualify,
+ )
 import State.Category.FlowGen (
     AnyFlow (..),
     builds,
@@ -43,7 +50,7 @@ import State.Category.FlowGen (
     threeWayGraph,
     threeWayPick,
  )
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), everyArea)
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -63,12 +70,15 @@ import State.Category.Step (
     EventName (..),
     OutcomeName (..),
     StepSet (stepName),
+    spawnedOutcome,
     stateNameText,
  )
 import State.Flow.Block qualified as Block
+import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
+import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -94,6 +104,7 @@ import State.Run.EventGen (
     corrected,
     fuelSet,
     genInstruction,
+    genNonBlank,
     genOneLine,
     genProposal,
     genQuestion,
@@ -104,18 +115,20 @@ import State.Run.EventGen (
     hookLine,
     line,
     lineOf,
+    listedOf,
     logOf,
     oneLine,
     outcomeNames,
+    requirementId,
     run,
     runId,
+    sliceId,
+    sliceOf,
     started,
-    tasksOf,
     titled,
     unlabelled,
     verbatim,
  )
-import State.Run.Fan qualified as Fan
 import State.Run.Fold hiding (Answer (..), Stage (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Tracked (..))
@@ -126,16 +139,19 @@ import State.Run.RunGen (
     childOf,
     commit,
     enoughIn,
+    forkGraph,
     g,
     genAccepted,
     genAcceptedOn,
     happyPath,
+    mergeSha,
     outcomeOf,
     pickOf,
     plainTask,
     refTo,
     refined,
     researchedIn,
+    reviewGraph,
     roundTask,
     scopedIn,
     securityGraph,
@@ -149,6 +165,13 @@ import State.Run.RunGen (
     ticketWritten,
     within,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (TaskWork)
+import State.Run.Work.Task qualified as Task
+import State.Step.Build (
+    Outcome (ImplementDone, SliceDone),
+    Sing (Refactor),
+ )
 import State.Step.Catalog (
     AnyOutcome (..),
     Layer (PickLayer),
@@ -156,8 +179,15 @@ import State.Step.Catalog (
     outcome,
     outcomeEvent,
     termSteps,
+    unrecordedEvents,
  )
-import State.Step.Fan (Outcome (..), Sing (Breakdown, Merge), engineers)
+import State.Step.Fan (
+    Outcome (..),
+    Sing (Breakdown, Merge),
+    engineers,
+    implementers,
+    reviewAgents,
+ )
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
@@ -171,18 +201,28 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Run.Fold" $ do
     it
-        "names every edge of the engineer, 10x, architect and chief flows by exactly one kind of outcome"
+        "names every edge of the engineer, 10x, architect, chief and review flows by exactly one kind of outcome"
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
-        -- child's init. A scope's are named bare. An await goes on by no event, and a researcher
-        -- or review-lead hands back by no edge: wherever the run is.
+        -- child's init. A scope's are named bare. An await and a pure join go on by no event, a
+        -- researcher or review-lead hands back by no edge, wherever the run is, and an
+        -- implementer's done is its slice's, a reviewer's its reviewer's.
         foldr
-            (Set.delete . outcomeEvent)
+            Set.delete
             outcomeNames
-            [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
+            ( map
+                outcomeEvent
+                -- The engineer's own first review is historical: no flow draws it.
+                [ outcome ResearchHandedBack
+                , outcome ReviewCodeHandedBack
+                , outcome (ReviewClean sha)
+                , outcome (ReviewRows sha)
+                ]
+                <> unrecordedEvents
+            )
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
-                | flow <- [g, tenXGraph, architectGraph, chiefGraph]
+                | flow <- [g, tenXGraph, architectGraph, chiefGraph, reviewGraph]
                 , ((place, name), edge) <- Map.toList flow.edges
                 , edge.arrow /= Stay
                 , isNothing (unrecorded flow place)
@@ -190,16 +230,16 @@ spec = describe "State.Run.Fold" $ do
                 ]
 
     describe "the 10x's fan-out" $ do
-        let tenXLog events = logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events)
+        let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)
             tenXRun = replay tenXGraph . tenXLog
             toEngineers =
                 [ Overridden (StateName "breakdown") "the plan is agreed"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 ]
             child = childOf "c1" "t1"
             rePlan =
                 [ Overridden (StateName "breakdown") "re-plan"
-                , stepTook (BreakdownDone engineers (tasksOf (plainTask "t2" [] :| [])))
+                , stepTook (BreakdownDone engineers (listedOf (plainTask "t2" [] :| [])))
                 ]
         it "refuses a child's spawn off the fan-out's await, at its merge" $
             tenXRun
@@ -236,7 +276,8 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right (Just (StateName "merge"))
         it "refuses a task the breakdown lacks" $
             tenXRun (toEngineers <> [Held (refTo "t9") (Url "u")])
-                `shouldBe` Left (FanRefused (Fan.UnknownTask (TaskId "t9")))
+                `shouldBe` Left
+                    (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown (TaskId "t9")))))
         it "takes a stop at the merge once every task is parked" $ do
             let allParked = Stop Blocked "all tasks parked"
             (.stopped)
@@ -247,9 +288,9 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right (Just allParked)
         it "refuses a new breakdown while a child is at work" $
             tenXRun (toEngineers <> [Spawned child] <> rePlan)
-                `shouldBe` Left (FanRefused (Fan.Busy (TaskId "t1" :| [])))
+                `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
         it "starts a fresh fan-out at a new breakdown once every child handed back" $
-            fmap (.id) . Fan.tasksOf . currentFan
+            fmap (.id) . Work.nodesOf Task.kind . currentFan
                 <$> tenXRun
                     ( toEngineers
                         <> [Spawned child, HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))]
@@ -259,7 +300,7 @@ spec = describe "State.Run.Fold" $ do
         it "adds a task mid-run, one the merge then awaits" $ do
             let fix = plainTask "fix" []
                 withFix = toEngineers <> [TaskAdded 1 fix]
-            fmap (.id) . Fan.tasksOf . currentFan <$> tenXRun withFix
+            fmap (.id) . Work.nodesOf Task.kind . currentFan <$> tenXRun withFix
                 `shouldBe` Right [TaskId "t1", TaskId "fix"]
             tenXRun
                 ( withFix
@@ -268,12 +309,12 @@ spec = describe "State.Run.Fold" $ do
                        , stepTook (MergeDone engineers (Url "pr"))
                        ]
                 )
-                `shouldBe` Left (FanRefused (Fan.Unmerged (TaskId "fix" :| [])))
+                `shouldBe` Left (FanRefused (Task.Unmerged (TaskId "fix" :| [])))
         it "refuses an added task under an id the fan-out has" $
             tenXRun (toEngineers <> [TaskAdded 1 (plainTask "t1" [])])
-                `shouldBe` Left (FanRefused (Fan.TaskExists (TaskId "t1")))
+                `shouldBe` Left (FanRefused (Task.Taken (TaskId "t1") 2))
         it "frees every agent at a restart, so its child waits on the run" $
-            fmap (.child.run) . Fan.waiting . currentFan
+            fmap (.child.run) . Work.waiting Task.kind . currentFan
                 <$> tenXRun (toEngineers <> [Spawned child, Restarted])
                 `shouldBe` Right [runId "c1"]
         it
@@ -345,7 +386,7 @@ spec = describe "State.Run.Fold" $ do
         it
             "reopens the fan-out at its merge for a parked task's child resumed or sent an agent, unparked"
             $ map
-                (fmap (\state -> (atName state, (currentFan state).moves)) . tenXRun)
+                (fmap (\state -> (atName state, Work.statuses (currentFan state))) . tenXRun)
                 [ toEngineers
                     <> [ Spawned child
                        , HandedBack (runId "c1") Nothing (Awaits Ci (oneLine "PR #1"))
@@ -393,8 +434,8 @@ spec = describe "State.Run.Fold" $ do
         it
             "keeps the old breakdown's tasks as finished history at a new breakdown, spawning none of them"
             $ ( \state ->
-                    ( map (facts . Fan.asFan) (foldMap (.replaced) (Map.elems state.fans))
-                    , map (.id) (Fan.spawnable [] (currentFan state))
+                    ( map (facts . Work.asWork) (foldMap (.replaced) (Map.elems state.fans))
+                    , map (.id) (Work.ready Task.kind [] (currentFan state))
                     )
               )
                 <$> tenXRun
@@ -418,12 +459,121 @@ spec = describe "State.Run.Fold" $ do
                     , [TaskId "t2"]
                     )
 
+    describe "the slices' await" $ do
+        -- Drafted, two slices drawn, each implementer sent and handed back done.
+        let toImplement =
+                fuelSet Balanced
+                    : take 13 happyPath
+                        <> [ SliceAdded (sliceOf "s1" [])
+                           , SliceAdded (sliceOf "s2" [])
+                           , stepTook SliceDone
+                           ]
+                        <> concatMap handedBack [s1, s2]
+            handedBack slice = [SliceMoved slice (WorkerSent 1), SliceMoved slice (WorkerEnded 1 BriefDone)]
+            merged slice = SliceMoved slice (SliceMerged mergeSha)
+            implementDone = stepTook (ImplementDone (Commit sha everyArea))
+            at events = atName <$> replay g (logOf (started :| events))
+            s1 = sliceId "s1"
+            s2 = sliceId "s2"
+        it "leaves the await and joins at the merge that settles the last live slice" $
+            at (toImplement <> [merged s1, merged s2])
+                `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "leaves the await at the drop that settles the last live slice" $
+            at (toImplement <> [merged s1, SliceDropped s2])
+                `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "stays at the await while another live slice is unmerged" $
+            at (toImplement <> [merged s1])
+                `shouldBe` Right (Just (StateName "implementers"))
+        it "stays at slice for a merge before the slices are drawn" $
+            at (take 15 toImplement <> handedBack s1 <> [merged s1])
+                `shouldBe` Right (Just (StateName "slice"))
+        it "replays an old log's implement.done after the last merge as a no-op" $
+            unseen
+                <$> replay
+                    g
+                    (logOf (started :| toImplement <> [merged s1, merged s2, implementDone]))
+                `shouldBe` unseen <$> replay g (logOf (started :| toImplement <> [merged s1, merged s2]))
+        it
+            "takes an old log's implement.done at the await as a no-op: the run still awaits"
+            $ at (toImplement <> [merged s1, implementDone])
+                `shouldBe` Right (Just (StateName "implementers"))
+
+    describe "an await over span work" $ do
+        -- A fork of span workers straight from the start, joined at collect.
+        let awaiting name =
+                either
+                    (error . show)
+                    id
+                    ( graph
+                        ( Combinator.parallel (Group name (Agents implementer)) Id
+                            :> Do Collect
+                            :> Do Refactor
+                        )
+                    )
+            implementer = AgentRole "implementer"
+            after name events = atName <$> replay (awaiting name) (logOf (started :| events))
+            s1 = sliceId "s1"
+            s2 = sliceId "s2"
+            g1 = GroupId 1
+            g2 = GroupId 2
+            sliced = [SliceAdded (sliceOf "s1" []), SliceAdded (sliceOf "s2" [])]
+            planted =
+                [ ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                , ReviewerPlanted (Grouped 2 (requirementId 2 :| []))
+                ]
+            reviewed reviewer =
+                [ ReviewerMoved reviewer ReviewerSent
+                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord)
+                ]
+        it "stays at the implementers' await while a slice is unsettled" $
+            after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])
+                `shouldBe` Right (Just (StateName "implementers"))
+        it "leaves the implementers' await once every slice settles" $
+            after
+                implementers
+                (sliced <> [SliceMoved s1 (SliceMerged mergeSha), SliceDropped s2])
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "stays at the review agents' await while a reviewer is unsettled" $
+            after reviewAgents (planted <> reviewed g1)
+                `shouldBe` Right (Just (StateName "review_agents"))
+        it "leaves the review agents' await once every reviewer settles" $
+            after reviewAgents (planted <> reviewed g1 <> reviewed g2)
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "leaves another group's await whatever slices and reviewers are open" $
+            after "others" (sliced <> planted)
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "counts a slice its open worker is at work on once" $
+            ( \state ->
+                [ awaitedOpen (awaiting implementers) state place
+                | place <- Set.toList (places (awaiting implementers))
+                , place.name == StateName "implementers"
+                ]
+            )
+                <$> replay
+                    (awaiting implementers)
+                    ( logOf
+                        ( started
+                            :| sliced
+                            <> [ SliceMoved s1 (WorkerSent 1)
+                               , SpanStarted
+                                    ( SpanStart
+                                        implementer
+                                        (Harness "claude-code")
+                                        "Slice: s1\nBrief: v1\n"
+                                        Nothing
+                                        Nothing
+                                    )
+                               ]
+                        )
+                    )
+                `shouldBe` Right [2]
+
     describe "a lead's spans" $ do
         let fixer = AgentRole "fixer"
             explorer = AgentRole "Explore"
             started' role = SpanStarted (SpanStart role (Harness "claude-code") "fix it" Nothing Nothing)
             ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY fixed") unreported
-            afterLog events = replay g (logOf (Started (startOf EngineerFlow (ByUser OwnPr)) :| events))
+            afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
                 map (\worker -> (worker.role, worker.spawnedAt)) . (.workers)
                     <$> afterLog events
@@ -443,15 +593,29 @@ spec = describe "State.Run.Fold" $ do
             open [started' fixer, started' fixer, Voided 1 "lost at a crash"]
                 `shouldBe` Right [(fixer, 2)]
         it "ends by role the oldest span open since the restart, never one before it" $
-            (\state -> returnOf state fixer Nothing NoHandback)
+            (\state -> returnOf state fixer Nothing Nothing NoHandback)
                 <$> afterLog [started' fixer, Restarted, started' fixer]
                 `shouldBe` Right (Just (SpanEnded (SpanId 3) NoHandback unreported))
         it "ends no span by role for a hand-back naming its agent" $
-            (\state -> returnOf state fixer (Just (AgentId "a1")) NoHandback)
+            (\state -> returnOf state fixer (Just (AgentId "a1")) Nothing NoHandback)
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
+        it "ends the span of the slice a hand-back by hand names, not an older one's" $
+            let implementer = AgentRole "implementer"
+                briefed slice =
+                    SpanStarted
+                        ( SpanStart
+                            implementer
+                            (Harness "claude-code")
+                            ("Slice: " <> slice <> "\nBrief: v1\n")
+                            Nothing
+                            Nothing
+                        )
+             in (\state -> returnOf state implementer Nothing (Just (sliceId "s2")) NoHandback)
+                    <$> afterLog [briefed "s1", briefed "s2"]
+                    `shouldBe` Right (Just (SpanEnded (SpanId 2) NoHandback unreported))
         it "ends no span for a role not at work" $
-            (\state -> returnOf state explorer Nothing NoHandback)
+            (\state -> returnOf state explorer Nothing Nothing NoHandback)
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
         it "ends an open span when asked, and none it does not hold" $
@@ -483,7 +647,7 @@ spec = describe "State.Run.Fold" $ do
     describe "a child run's agent" $ do
         let endedAfter events =
                 (.agentEnded)
-                    <$> replay g (logOf (Started (startOf EngineerFlow (ByUser OwnPr)) :| events))
+                    <$> replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
         it "holds the agent that ended with no hand-back" $
             endedAfter [fuelSet Balanced, AgentEnded (AgentId "e1")]
                 `shouldBe` Right (Just (AgentId "e1"))
@@ -495,11 +659,21 @@ spec = describe "State.Run.Fold" $ do
             $ endedAfter [fuelSet Balanced]
                 `shouldBe` Right Nothing
 
+    describe "a fork's children" $ do
+        let joinedAt runner =
+                [ (.fan) . snd <$> childFork (forkGraph runner) place
+                | (place, Graph.Forking _) <- Map.toList (forkGraph runner).groupStates
+                ]
+        it "joins a child run of a flow to its group's await" $
+            joinedAt (ChildRuns ReviewFlow) `shouldBe` [Just "kids"]
+        it "takes no child run at a fork of agents" $
+            joinedAt (Agents (AgentRole "review-lead")) `shouldBe` [Nothing]
+
     describe "two fan-outs in one flow" $ do
-        let twoFansRun events = replay twoFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
+        let twoFansRun events = replay twoFans (logOf (Started (startOf TenX (ByUser OwnPr)) :| events))
             t1 = TaskId "t1"
             firstDone =
-                [ stepTook (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                [ stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
                 ]
@@ -508,7 +682,7 @@ spec = describe "State.Run.Fold" $ do
             atName <$> twoFansRun bothDone `shouldBe` Right (Just (StateName "merge"))
         it "refuses the first fan-out's merge while its task is unmerged" $
             twoFansRun (bothDone <> [stepTook (MergeDone engineers (Url "pr"))])
-                `shouldBe` Left (FanRefused (Fan.Unmerged (t1 :| [])))
+                `shouldBe` Left (FanRefused (Task.Unmerged (t1 :| [])))
         it "credits a task's move at a merge to that merge's fan-out" $
             (.at)
                 <$> twoFansRun
@@ -520,7 +694,7 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right Graph.Exit
         it
             "takes a task's held wake off every fan-out's state, in the fan-out holding the task"
-            $ fmap (.held) . Map.elems . (.fans)
+            $ fmap (.notes.held) . Map.elems . (.fans)
                 <$> twoFansRun
                     ( bothDone
                         <> [ TaskMoved (refTo "t1") (Merged (Url "pr"))
@@ -532,21 +706,27 @@ spec = describe "State.Run.Fold" $ do
 
     describe "a flow with a scoped copy" $ do
         let securityRun events = replay securityGraph (logOf (started :| events))
-            toSecurity = [stepTook (ReviewRows sha), stepTook (PickFinal (Picks Set.empty Map.empty))]
+            picked = Picks Set.empty Map.empty
+            -- An old log's own reviews: each lands at its block's pick.
+            toSecurity =
+                [ stepTook (ReviewRows sha)
+                , stepTook (PickFinal picked)
+                , tookIn securityScope (ReviewRows sha)
+                ]
         it "takes the copy's outcome in its scope, to the copy's next state" $
-            atName <$> securityRun (toSecurity <> [tookIn securityScope (ReviewRows sha)])
+            atName <$> securityRun toSecurity
                 `shouldBe` Right (Just (StateName "security/pick"))
         it
             "records the copy's outcome named bare in the copy's scope, where only the copy takes it"
-            $ (\state -> inScope securityGraph state (stepTook (ReviewRows sha)))
+            $ (\state -> inScope securityGraph state (stepTook (PickFinal picked)))
                 <$> securityRun toSecurity
-                `shouldBe` Right (tookIn securityScope (ReviewRows sha))
+                `shouldBe` Right (tookIn securityScope (PickFinal picked))
         it "records an outcome named bare as named where an edge takes it so" $
-            (\state -> inScope securityGraph state (stepTook (ReviewRows sha)))
-                <$> securityRun []
-                `shouldBe` Right (stepTook (ReviewRows sha))
+            (\state -> inScope securityGraph state (stepTook (PickFinal picked)))
+                <$> securityRun [stepTook (ReviewRows sha)]
+                `shouldBe` Right (stepTook (PickFinal picked))
         it "refuses the copy's outcome named bare: it is the other review's" $
-            securityRun (toSecurity <> [stepTook (ReviewRows sha)]) `shouldSatisfy` \case
+            securityRun (toSecurity <> [stepTook (PickFinal picked)]) `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
 
@@ -587,10 +767,10 @@ spec = describe "State.Run.Fold" $ do
 
     describe "two scoped copies of one fan-out" $ do
         let copiesRun events =
-                replay scopedFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
+                replay scopedFans (logOf (Started (startOf TenX (ByUser OwnPr)) :| events))
             inA = tookIn (scopePath "a")
             settled =
-                [ inA (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [])))
+                [ inA (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
                 , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
                 , TaskMoved (refTo "t1") (Merged (Url "pr"))
@@ -598,7 +778,7 @@ spec = describe "State.Run.Fold" $ do
                 , stepTook (PlanDone "plan.md")
                 ]
         it "starts the second copy with none of the first's tasks" $
-            (\state -> (atName state, map (.id) (Fan.tasksOf (currentFan state))))
+            (\state -> (atName state, map (.id) (Work.nodesOf Task.kind (currentFan state))))
                 <$> copiesRun settled
                 `shouldBe` Right (Just (StateName "b/breakdown"), [])
 
@@ -613,9 +793,7 @@ spec = describe "State.Run.Fold" $ do
             Right state -> do
                 cover 20 "accepted" True
                 cover 5 "reached the end" (state.at == Out)
-                path <-
-                    evalMaybe
-                        (ty g [tookEvent scope took | Took scope took <- events, not (handsBack took)])
+                path <- evalMaybe (ty g (concatMap pathOf events))
                 assert (composes path)
 
     it "records_every_event_as_named_outside_any_scope" . hedgehog $ do
@@ -648,6 +826,28 @@ spec = describe "State.Run.Fold" $ do
         cover 1 "a used-up budget" (any usedUp held)
         for_ held $ \budget -> assert (all (budget.spent <=) budget.allows)
 
+    {- Feedback is logged only: at any reachable state, a refused or stopped
+    run's included, it leaves the run as it was, its line's id seen.
+    -}
+    it "a_feedback_leaves_the_run_state_unchanged" . hedgehog $ do
+        flow <- forAll (Gen.element [g, tenXGraph])
+        events <- forAll (genAcceptedOn [] flow)
+        cut <- forAll (Gen.int (Range.linear 0 (length events)))
+        settled <-
+            forAll
+                ( Gen.element
+                    [ []
+                    , [Refused (Note (RefusalCode "no_edge") "no edge" "state next")]
+                    , [Stopped (Stop Blocked "why")]
+                    ]
+                )
+        let walked = take cut events <> settled
+        state <- evalEither (replay flow (logOf (started :| walked)))
+        feedback <- forAll (FedBack <$> Gen.enumBounded <*> genNonBlank)
+        case append flow state (line (fromIntegral (length walked) + 1) feedback) of
+            Right (Appended after) -> after {seen = state.seen} === state
+            other -> annotateShow other >> failure
+
     -- At the pick, before the fixer runs, so the run can still take the loop's exit.
     it "refuses a re-review past Low's one at the loop pick" $
         replay g (logOf (started :| fuelSet Low : toReview <> reviewRounds [[], []]))
@@ -679,7 +879,7 @@ spec = describe "State.Run.Fold" $ do
                         : toReview
                             <> [ stepTook (ReviewRows sha)
                                , stepTook
-                                    (PickFinal (Picks Set.empty (Map.singleton (Requirement "R1") Unverified)))
+                                    (PickFinal (Picks Set.empty (Map.singleton (Legacy "R1") Unverified)))
                                ]
                     )
                 )
@@ -736,7 +936,7 @@ spec = describe "State.Run.Fold" $ do
                     _ -> False
 
     it "stuck_after_two_same_rounds" . hedgehog $ do
-        -- Up to Max's 5 re-reviews, each a pick of the loop.
+        -- Up to 5 re-reviews, under Max's cap of 8, each a pick of the loop.
         rows <- forAll (Gen.list (Range.linear 1 5) (Gen.subsequence ["A", "B", "C"]))
         state <-
             evalEither
@@ -829,6 +1029,7 @@ spec = describe "State.Run.Fold" $ do
     architectRun
     chiefRequests
     waitingFanOuts
+    taskIds
 
     it "append_is_idempotent_by_id" . hedgehog $ do
         events <- forAll genAccepted
@@ -1178,8 +1379,8 @@ spec = describe "State.Run.Fold" $ do
         atName
             <$> replay
                 g
-                (logOf (started :| fuelSet Balanced : [Overridden (StateName "review") "why"]))
-            `shouldBe` Right (Just (StateName "review"))
+                (logOf (started :| fuelSet Balanced : [Overridden (StateName "fix") "why"]))
+            `shouldBe` Right (Just (StateName "fix"))
 
     it "refuses an override to a state the flow does not have" $
         replay
@@ -1202,12 +1403,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 16 happyPath
+toReview = take 20 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 16 happyPath
+    take 20 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)
@@ -1262,14 +1463,22 @@ genCandidate = do
     noise <- Gen.element (Set.toList outcomeNames)
     at <- Gen.int (Range.linear 0 (length walk))
     names <- Gen.element [walk, take at walk <> [noise] <> drop at walk]
-    events <- traverse took names
+    events <- concat <$> traverse took names
     pure (fuelSet fuel : concatMap handedBackAtOnce events)
   where
     -- Every level's Fuel step takes one edge name: the level is the outcome's data.
     unwalked = Set.insert (outcomeEvent (outcome (LevelSet Balanced))) awaitNames
-    took name =
-        let (scope, bare) = unqualify (stateNameText name.step)
-         in Took scope <$> outcomeOf (EventName (StateName bare) name.outcome)
+    -- A child review run's spawn is its init, which hands back at once.
+    took name
+        | Set.member name childSpawns =
+            pure
+                [ Spawned reviewChild
+                , HandedBack reviewChild.run Nothing (Finished (oneLine "READY"))
+                ]
+        | otherwise =
+            let (scope, bare) = unqualify (stateNameText name.step)
+             in pure . Took scope <$> outcomeOf (EventName (StateName bare) name.outcome)
+    reviewChild = Child (runId "c1") Untasked "c1"
     awaitNames =
         Set.fromList
             [name | ((from, name), _) <- Map.toList g.edges, isJust (unrecorded g from)]
@@ -1278,6 +1487,25 @@ genCandidate = do
             | outcomeEvent spawned == outcomeEvent (outcome ResearchSpawned) ->
                 [event, stepTook ResearchHandedBack]
         _ -> [event]
+
+{- | The events a path walks: each outcome but a researcher's hand-back,
+and a child run's init as its fork's spawn.
+-}
+pathOf :: Event -> [EventName]
+pathOf = \case
+    Took scope took | not (handsBack took) -> [tookEvent scope took]
+    Spawned _ -> Set.toList childSpawns
+    _ -> []
+
+-- | The engineer's forks of child runs, by their spawn: its review's.
+childSpawns :: Set EventName
+childSpawns =
+    Set.fromList
+        [ name
+        | ((from, name), _) <- Map.toList g.edges
+        , isJust (childFork g from)
+        , name.outcome == spawnedOutcome
+        ]
 
 -- | A researcher's hand-back: it closes its fork wherever the run is, by no edge, so a path leaves it out.
 handsBack :: AnyOutcome -> Bool
@@ -1295,34 +1523,34 @@ gatherBudgets = describe "the gather's choice" $ do
         replay g (logged Balanced (spawns 5 <> asks 1 20))
             `shouldSatisfy` isRight
 
-    it "refuses the question past Balanced's 30" $
-        replay g (logged Balanced (asks 1 31))
-            `shouldSatisfy` outOf "Interview questions" 30
+    it "refuses the question past Balanced's 60" $
+        replay g (logged Balanced (asks 1 61))
+            `shouldSatisfy` outOf "Interview questions" 60
 
     it "takes a Stuck question past the questions, as asking whether to go on" $
         replay
             g
             ( logged
                 Balanced
-                (interviewed ([askAt i Fact | i <- [1 .. 30]] <> [askAt 31 Ask.Stuck]))
+                (interviewed ([askAt i Fact | i <- [1 .. 60]] <> [askAt 61 Ask.Stuck]))
             )
             `shouldSatisfy` isRight
 
     it
         "refuses the interview's pick once its questions are used up, as the advice offers it no more"
-        $ replay g (logged Balanced (asks 1 30 <> interviewed []))
-            `shouldSatisfy` outOf "Interview questions" 30
+        $ replay g (logged Balanced (asks 1 60 <> interviewed []))
+            `shouldSatisfy` outOf "Interview questions" 60
 
     it "counts no question asked off the gather" $
         replay
             g
             ( logged
                 Balanced
-                (enoughIn "gather" <> [askAt i Fact | i <- [1 .. 31]])
+                (enoughIn "gather" <> [askAt i Fact | i <- [1 .. 61]])
             )
             `shouldSatisfy` isRight
 
-    for_ [(Low, 1), (Balanced, 5)] $ \(fuel, allowed) ->
+    for_ [(Low, 1), (Balanced, 10)] $ \(fuel, allowed) ->
         it
             ( "spawns "
                 <> show allowed
@@ -1464,26 +1692,26 @@ gatherBudgets = describe "the gather's choice" $ do
             `shouldBe` Right (Just (StateName "gather/researchers"))
 
     it
-        "grants another 5 researchers and 30 questions after extend, keeping the open ones"
+        "grants another 10 researchers and 60 questions after extend, keeping the open ones"
         $ do
-            let extended = spent <> [Extended "the user goes on"] <> asks 31 30 <> spawns 5
+            let extended = spent <> [Extended "the user goes on"] <> asks 61 60 <> spawns 10
             replay
                 g
-                (logged Balanced (extended <> interviewed [askAt 61 Fact]))
-                `shouldSatisfy` outOf "Interview questions" 30
+                (logged Balanced (extended <> interviewed [askAt 121 Fact]))
+                `shouldSatisfy` outOf "Interview questions" 60
             replay g (logged Balanced (extended <> spawns 1))
-                `shouldSatisfy` outOf "Researchers" 5
+                `shouldSatisfy` outOf "Researchers" 10
             atName
                 <$> replay
                     g
-                    (logged Balanced (extended <> replicate 9 handedBack <> [pickEnough]))
+                    (logged Balanced (extended <> replicate 19 handedBack <> [pickEnough]))
                 `shouldBe` Right (Just (StateName "gather/researchers"))
             atName
                 <$> replay
                     g
                     ( logged
                         Balanced
-                        (extended <> replicate 10 handedBack <> enoughIn "gather")
+                        (extended <> replicate 20 handedBack <> enoughIn "gather")
                     )
                 `shouldBe` Right (Just (StateName "plan"))
 
@@ -1492,14 +1720,14 @@ gatherBudgets = describe "the gather's choice" $ do
         $ do
             let adjusted =
                     spent
-                        <> replicate 5 handedBack
+                        <> replicate 10 handedBack
                         <> enoughIn "gather"
                         <> [stepTook (PlanDone "p")]
                         <> map (Took mempty) refined
                         <> [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
             replay
                 g
-                (logged Balanced (adjusted <> asks 31 30 <> spawns 5))
+                (logged Balanced (adjusted <> asks 61 60 <> spawns 10))
                 `shouldSatisfy` isRight
 
     it
@@ -1555,7 +1783,7 @@ gatherBudgets = describe "the gather's choice" $ do
     pickEnough = Took mempty (pickOf "gather" "enough")
     notesDone = tookIn (scopePath "gather") NotesDone
     -- Balanced's researchers and questions, all used.
-    spent = spawns 5 <> asks 1 30
+    spent = spawns 10 <> asks 1 60
     asks from n = interviewed [askAt i Fact | i <- [from .. from + n - 1]]
     askAt n kind =
         Asked
@@ -1626,7 +1854,7 @@ architectRun = describe "the architect's run" $ do
         replay
             architectGraph
             ( logOf
-                (Started (startOf ArchitectFlow (ByUser OwnPr)) :| fuelSet Balanced : events)
+                (Started (startOf Architect (ByUser OwnPr)) :| fuelSet Balanced : events)
             )
 
 {- | The chief's requests: each is picked at the hub, runs inline in its
@@ -1836,26 +2064,25 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
 
     it "refuses a task no fan-out holds" $
         chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
-            `shouldBe` Left (FanRefused (Fan.UnknownTask (TaskId "t9")))
+            `shouldBe` Left
+                (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown (TaskId "t9")))))
 
-    it "gives a task two requests' fan-outs hold to the latest breakdown's" $
-        fmap (.held) . Map.elems . (.fans)
-            <$> replay
-                scopedFans
-                ( logOf
-                    ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
-                        <> [ Suspended (TaskNo 1) (oneLine "a at work")
-                           , Overridden (StateName "b/breakdown") "to b"
-                           ]
-                        <> within "b" [stepTook broken]
-                        <> [Held (refTo "t1") pr]
-                    )
+    it "refuses a task id another request's breakdown holds" $
+        replay
+            scopedFans
+            ( logOf
+                ( Started (startOf Chief (ByUser OwnPr)) :| within "a" [stepTook broken]
+                    <> [ Suspended (TaskNo 1) (oneLine "a at work")
+                       , Overridden (StateName "b/breakdown") "to b"
+                       ]
+                    <> within "b" [stepTook broken]
                 )
-            `shouldBe` Right [[], [(t1, pr)]]
+            )
+            `shouldBe` Left (FanRefused (Task.Taken t1 1))
   where
     t1 = TaskId "t1"
     pr = Url "https://github.com/o/r/pull/1"
-    broken = BreakdownDone engineers (tasksOf (plainTask "t1" [] :| []))
+    broken = BreakdownDone engineers (listedOf (plainTask "t1" [] :| []))
     waiting =
         [ fuelSet Balanced
         , Took mempty (pickOf "route" "10x")
@@ -1863,8 +2090,58 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
         ]
             <> within "10x" [stepTook broken]
             <> [Suspended (TaskNo 1) (oneLine "engineers at work")]
-    childTasks state = [(.id) <$> Fan.childTask fan (runId "c1") | fan <- Map.elems state.fans]
-    mergedIn state = [Fan.merged fan t1 | fan <- Map.elems state.fans]
+    childTasks state = [(.id) <$> Task.childTask fan (runId "c1") | fan <- Map.elems state.fans]
+    mergedIn state = [Task.merged fan t1 | fan <- Map.elems state.fans]
+
+{- | #527: a task id is used once per run. Breakdowns follow one another
+by re-plans, each adding its tasks at the breakdown step.
+-}
+taskIds :: Spec
+taskIds = describe "a run's task ids" $ do
+    it "never_refuses_adds_under_ids_no_breakdown_named" . hedgehog $ do
+        plans <- forAll genPlans
+        evalEither
+            ( replay
+                tenXGraph
+                (logOf (tenXStart :| fuelSet Balanced : foldMap snd (planned plans)))
+            )
+            *> success
+
+    it "refuses_an_add_under_an_id_an_earlier_breakdown_names" . hedgehog $ do
+        plans <- forAll genPlans
+        let breakdowns = planned plans
+        (held, again) <-
+            forAll
+                (Gen.element [(n, task) | (n, events) <- breakdowns, TaskAdded _ task <- events])
+        replay
+            tenXGraph
+            ( logOf
+                ( tenXStart
+                    :| fuelSet Balanced
+                    : foldMap snd breakdowns
+                        <> [Overridden (StateName "breakdown") "re-plan", TaskAdded 0 again]
+                )
+            )
+            === Left (FanRefused (Task.Taken again.id held))
+  where
+    tenXStart = Started (startOf TenX (ByUser OwnPr))
+    -- One to four breakdowns of one to four tasks each, every id fresh.
+    genPlans :: Gen [Int]
+    genPlans = Gen.list (Range.linear 1 4) (Gen.int (Range.linear 1 4))
+    {- Each breakdown's events beside its seq, that of its first add: the
+    start is seq 0 and the Fuel seq 1, then per breakdown its override, its
+    adds and its close. -}
+    planned :: [Int] -> [(Natural, [Event])]
+    planned sizes =
+        [ ( fromIntegral (2 + sum (map (+ 2) (take k sizes)) + 1)
+          , Overridden (StateName "breakdown") "re-plan"
+                : [ TaskAdded 0 (plainTask ("b" <> Text.show k <> "t" <> Text.show i) [])
+                  | i <- [1 .. size]
+                  ]
+                    <> [stepTook (BreakdownDone engineers TasksAdded)]
+          )
+        | (k, size) <- zip [0 :: Int ..] sizes
+        ]
 
 {- | A written plan's way to confirm: its refine passes in order, which Low
 alone may skip, and a plan settled without the user skips at every Fuel,
@@ -1893,20 +2170,23 @@ proposeWalk = describe "the propose block" $ do
             ]
             `shouldBe` [Right (Just (StateName "present")), Right (Just (StateName "confirm"))]
 
-    it "refuses a 6th adjusted plan's correction: five plan rounds, then a stop" $
-        ( atName <$> afterFiveAdjusts []
-        , outOf "Plan rounds" 5 (afterFiveAdjusts adjustedOnce)
-        )
+    it
+        "refuses an 11th adjusted plan's correction at Balanced: ten plan rounds, then a stop"
+        $ ( atName <$> afterTenAdjusts []
+          , outOf "Plan rounds" 10 (afterTenAdjusts adjustedOnce)
+          )
             `shouldBe` (Right (Just (StateName "confirm")), True)
 
-    it "refuses an 11th question until extended, which leaves Plan rounds alone" $ do
-        let questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
-            extended = questioned 10 <> [Extended "the user goes on"] <> questioned 10
-        ( outOf "Questions" 10 (afterFiveAdjusts (questioned 11))
-            , atName <$> afterFiveAdjusts extended
-            , outOf "Plan rounds" 5 (afterFiveAdjusts (extended <> adjustedOnce))
-            )
-            `shouldBe` (True, Right (Just (StateName "confirm")), True)
+    it
+        "refuses a 21st question at Balanced until extended, which leaves Plan rounds alone"
+        $ do
+            let questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
+                extended = questioned 20 <> [Extended "the user goes on"] <> questioned 20
+            ( outOf "Questions" 20 (afterTenAdjusts (questioned 21))
+                , atName <$> afterTenAdjusts extended
+                , outOf "Plan rounds" 10 (afterTenAdjusts (extended <> adjustedOnce))
+                )
+                `shouldBe` (True, Right (Just (StateName "confirm")), True)
 
     it "skips the refine block, straight to present, at Low only" $
         [ atName <$> planned (ByUser OwnPr) fuel [skipOf "refine"]
@@ -1924,14 +2204,14 @@ proposeWalk = describe "the propose block" $ do
                 `shouldBe` Right (Just (StateName "present"))
   where
     toConfirm = take 11 happyPath
-    -- The engineer's run at its 6th confirm, five plans adjusted, then these events.
-    afterFiveAdjusts events =
+    -- The engineer's run at its 11th confirm, ten plans adjusted, then these events.
+    afterTenAdjusts events =
         replay
             g
             ( logOf
                 ( started
                     :| fuelSet Balanced
-                    : concat (replicate 5 (toConfirm <> adjustedOnce)) <> toConfirm <> events
+                    : concat (replicate 10 (toConfirm <> adjustedOnce)) <> toConfirm <> events
                 )
             )
     adjustedOnce = [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
@@ -1942,7 +2222,7 @@ proposeWalk = describe "the propose block" $ do
         replay
             g
             ( logOf
-                ( Started (startOf EngineerFlow principal) :| fuelSet fuel
+                ( Started (startOf Engineer principal) :| fuelSet fuel
                     : take 6 happyPath <> map (Took mempty) outcomes
                 )
             )
@@ -1997,23 +2277,28 @@ tenXRounds = describe "the 10x's rounds" $ do
                 )
 
     it "starts both gather budgets afresh in the next round" $ do
-        let spentAgain = round1 <> spent 31
+        let spentAgain = round1 <> spent 61
         tenXRun spentAgain `shouldSatisfy` isRight
-        tenXRun (spentAgain <> interviewed [askAt 61])
-            `shouldSatisfy` outOf "Interview questions" 30
+        tenXRun (spentAgain <> interviewed [askAt 121])
+            `shouldSatisfy` outOf "Interview questions" 60
 
-    it "respawns the same task in the next round" $
-        atName <$> tenXRun (round1 <> agreed <> [Spawned (childOf "c2" "t1")])
+    it "spawns the next round's task, added under a fresh id" $
+        atName
+            <$> tenXRun (round1 <> agreedOn "t1r2" <> [Spawned (childOf "c2" "t1r2")])
             `shouldBe` Right (Just (StateName "engineers"))
+
+    it "refuses the next round's task under the id of the round before's" $
+        tenXRun (round1 <> agreedOn "t1")
+            `shouldBe` Left (FanRefused (Task.Taken t1 103))
 
     it "refuses to keep an ordinary task's PR" $
         tenXRun (toEngineers (plainTask "t1" []) <> [TaskMoved (refTo "t1") (Kept pr)])
-            `shouldBe` Left (FanRefused (Fan.NotARound t1))
+            `shouldBe` Left (FanRefused (Task.NotARound t1))
 
     it "refuses to keep a PR other than the round's own" $
         tenXRun
             (toEngineers onPr <> [TaskMoved (refTo "t1") (Kept (Url "https://pr/2"))])
-            `shouldBe` Left (FanRefused (Fan.NotItsRound t1 pr))
+            `shouldBe` Left (FanRefused (Task.NotItsRound t1 pr))
 
     it "goes back to the fan-out for a task added at the merge, and spawns it" $ do
         let added = settled (plainTask "t1" []) (Merged pr) <> [TaskAdded 1 (plainTask "fix" [])]
@@ -2029,7 +2314,7 @@ tenXRounds = describe "the 10x's rounds" $ do
                    , TaskMoved (refTo "t1") (Parked "out of scope" Nothing)
                    ]
             )
-            `shouldBe` Left (FanRefused (Fan.TaskMerged t1 pr))
+            `shouldBe` Left (FanRefused (Task.TaskMerged t1 pr))
   where
     pr = Url "https://pr/1"
     t1 = TaskId "t1"
@@ -2038,26 +2323,32 @@ tenXRounds = describe "the 10x's rounds" $ do
         replay
             g
             ( logOf
-                ( Started (startOf EngineerFlow principal) :| fuelSet fuel
+                ( Started (startOf Engineer principal) :| fuelSet fuel
                     : init happyPath <> [stepTook (ReadySkipped pr)]
                 )
             )
     tenXRun events =
         replay
             tenXGraph
-            (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| fuelSet Balanced : events))
-    agreed = spawnedIn "gather" <> [stepTook ResearchHandedBack] <> planned
-    planned =
+            (logOf (Started (startOf TenX (ByUser OwnPr)) :| fuelSet Balanced : events))
+    -- A next round agreed on this task, added at its breakdown.
+    agreedOn task =
+        spawnedIn "gather"
+            <> [stepTook ResearchHandedBack]
+            <> confirmed
+            <> [ TaskAdded 0 (roundTask task "https://pr/1")
+               , stepTook (BreakdownDone engineers TasksAdded)
+               ]
+    planned = confirmed <> [stepTook (BreakdownDone engineers (listedOf (onPr :| [])))]
+    confirmed =
         enoughIn "gather"
             <> [stepTook (PlanDone "p")]
             <> map (Took mempty) refined
-            <> [ stepTook ConfirmConfirmed
-               , stepTook (BreakdownDone engineers (tasksOf (onPr :| [])))
-               ]
+            <> [stepTook ConfirmConfirmed]
     onPr = roundTask "t1" "https://pr/1"
     toEngineers task =
         [ Overridden (StateName "breakdown") "the plan is agreed"
-        , stepTook (BreakdownDone engineers (tasksOf (task :| [])))
+        , stepTook (BreakdownDone engineers (listedOf (task :| [])))
         ]
     settled task moved =
         toEngineers task
@@ -2065,7 +2356,7 @@ tenXRounds = describe "the 10x's rounds" $ do
                , HandedBack (runId "c1") Nothing (Finished (oneLine "READY"))
                , TaskMoved (refTo "t1") moved
                ]
-    -- The first round spends Balanced's 5 researchers and 30 questions, then loops.
+    -- The first round spends Balanced's 10 researchers and 60 questions, then loops.
     round1 =
         spent 1
             <> [stepTook ResearchHandedBack]
@@ -2075,11 +2366,11 @@ tenXRounds = describe "the 10x's rounds" $ do
                , TaskMoved (refTo "t1") (Kept pr)
                , stepTook (MergeNextRound engineers)
                ]
-    -- Balanced's 5 researchers, one handed back before the round ends, and 30 questions.
+    -- Balanced's 10 researchers, all but one handed back before the round ends, and 60 questions.
     spent from =
-        concat (replicate 5 (spawnedIn "gather"))
-            <> replicate 4 (stepTook ResearchHandedBack)
-            <> interviewed (map askAt [from .. from + 29])
+        concat (replicate 10 (spawnedIn "gather"))
+            <> replicate 9 (stepTook ResearchHandedBack)
+            <> interviewed (map askAt [from .. from + 59])
     askAt n =
         Asked
             ( Asking
@@ -2203,7 +2494,7 @@ questions = describe "questions" $ do
         $ replay
             (scopedIn "engineer" engineer)
             ( logOf
-                ( Started (startOf TenXFlow (ByUser OwnPr))
+                ( Started (startOf TenX (ByUser OwnPr))
                     :| [askIn "engineer/gather" Design, RuledOn (q 1) proposal]
                 )
             )
@@ -2220,7 +2511,7 @@ questions = describe "questions" $ do
         replay
             g
             ( logOf
-                ( Started (startOf TenXFlow (ByUser OwnPr))
+                ( Started (startOf TenX (ByUser OwnPr))
                     :| [ask 1 Design, RetaggedSecurity (q 1), RuledOn (q 1) proposal]
                 )
             )
@@ -2504,7 +2795,7 @@ scopedFans =
   where
     fanned =
         Do (Breakdown engineers)
-            :> Combinator.parallel (Group engineers (AgentRole "engineer")) engineer
+            :> Combinator.parallel (Group engineers (ChildRuns EngineerFlow)) engineer
             :> Do (Merge engineers)
 
 {- | A flow with two fan-outs, the second a scoped copy that runs on the
@@ -2518,10 +2809,10 @@ twoFans =
         id
         ( graph
             ( Do (Breakdown engineers)
-                :> Combinator.parallel (Group engineers (AgentRole "engineer")) engineer
+                :> Combinator.parallel (Group engineers (ChildRuns EngineerFlow)) engineer
                 :> Scope
                     "second"
-                    (Combinator.parallel (Group engineers (AgentRole "engineer")) (Do SimplifyPR))
+                    (Combinator.parallel (Group engineers (ChildRuns EngineerFlow)) (Do SimplifyPR))
                 :> Do (Merge engineers)
             )
         )
@@ -2551,7 +2842,7 @@ genReplanning =
                 ( [HandedBack (runId c) Nothing (Finished (oneLine "PR")) | c <- children]
                     <> [ Overridden (StateName "breakdown") "re-plan"
                        , stepTook
-                            (BreakdownDone engineers (tasksOf (plainTask "t1" [] :| [plainTask "t2" []])))
+                            (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [plainTask "t2" []])))
                        ]
                 )
             )
@@ -2576,31 +2867,31 @@ everKept ::
 everKept state =
     ( [ (listed.seq, task, url)
       | (listed, fan) <- each
-      , (task, Merged url) <- Map.toList fan.moves
+      , (task, Merged url) <- Map.toList (Work.statuses fan)
       ]
-    , [(listed.seq, task) | (listed, fan) <- each, task <- Map.keys fan.heads]
+    , [(listed.seq, task) | (listed, fan) <- each, task <- Map.keys fan.notes.heads]
     , Map.fromList
-        [ ((listed.seq, task.id), Fan.tries fan task.id)
+        [ ((listed.seq, task.id), Work.tries Task.kind fan task.id)
         | (listed, fan) <- each
-        , task <- Fan.tasksOf fan
+        , task <- Work.nodesOf Task.kind fan
         ]
-    , [(listed.seq, task, url) | (listed, fan) <- each, (task, url) <- fan.held]
+    , [(listed.seq, task, url) | (listed, fan) <- each, (task, url) <- fan.notes.held]
     )
   where
     each =
         [ (listed, fan)
         | current <- Map.elems state.fans
-        , fan <- map Fan.asFan current.replaced <> [current]
+        , fan <- map Work.asWork current.replaced <> [current]
         , Just listed <- [fan.breakdown]
         ]
 
 -- | A fan-out's tasks, their moves, its held wakes and its children, as a caller sees them.
 facts ::
-    Fan.Fan -> ([TaskId], Map.Map TaskId TaskState, [(TaskId, Url)], [RunId])
+    TaskWork -> ([TaskId], Map.Map TaskId TaskState, [(TaskId, Url)], [RunId])
 facts fan =
-    ( map (.id) (Fan.tasksOf fan)
-    , fan.moves
-    , fan.held
+    ( map (.id) (Work.nodesOf Task.kind fan)
+    , Work.statuses fan
+    , fan.notes.held
     , map (.child.run) fan.children
     )
 
@@ -2645,12 +2936,12 @@ problems :: RunState -> Map.Map Name (NonEmpty (Set Problem))
 problems s = Map.map (fmap (.found)) s.rounds
 
 -- | A run of this flow under this principal, with no ops.
-startOf :: FlowName -> Principal -> Start
-startOf flow principal = Start flow "notes" principal Set.empty (absolutePath "/work") Nothing
+startOf :: LedFlow -> Principal -> Start
+startOf flow principal = Start (Leads flow) "notes" principal Set.empty (absolutePath "/work") Nothing
 
 -- | The chief run a user started, replayed over these lines.
 chief :: [Event] -> Either Fold.Refusal RunState
-chief = replay chiefGraph . logOf . (Started (startOf ChiefFlow (ByUser OwnPr)) :|)
+chief = replay chiefGraph . logOf . (Started (startOf Chief (ByUser OwnPr)) :|)
 
 {- | Up to 60 tries at an ask event on a run of the engineer or the 10x flow,
 one per rung that rules, under the user or a parent, keeping those the fold
@@ -2658,7 +2949,7 @@ accepts: the run state and its log, @started@ first.
 -}
 genAskLog :: Gen (RunState, NonEmpty Event)
 genAskLog = do
-    flow <- Gen.element [EngineerFlow, TenXFlow]
+    flow <- Gen.element [Engineer, TenX]
     principal <-
         Gen.element
             [ ByUser OwnPr
@@ -2728,14 +3019,14 @@ genChain =
     (,)
         <$> Gen.element [Itself, Subagent (AgentRole "implementer")]
         <*> Gen.element
-            [ [rung "e1" EngineerFlow (ByUser OwnPr)]
-            , [rung "x1" TenXFlow (ByUser OwnPr)]
+            [ [rung "e1" Engineer (ByUser OwnPr)]
+            , [rung "x1" TenX (ByUser OwnPr)]
             ,
                 [ rung
                     "e1"
-                    EngineerFlow
+                    Engineer
                     (ByRole (Parent (runId "x1") (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
-                , rung "x1" TenXFlow (ByUser OwnPr)
+                , rung "x1" TenX (ByUser OwnPr)
                 ]
             ]
   where

@@ -39,6 +39,7 @@ import State.Category.Flow (
     Flow (..),
     Group (..),
     Name (..),
+    Runner (..),
     Shape (..),
  )
 import State.Category.Fuel (PerFuel (..), SkipWhen (..))
@@ -46,14 +47,19 @@ import State.Category.Meter (AtCap (..), Limit (..))
 import State.Category.Ty (Summands, Ty, TyOf (..))
 import State.Flow.Combinator (
     ChoiceLoopS,
+    ParallelS,
     SkippableS,
     choiceLoop,
+    parallel,
     skippable,
     skippableBlock,
     upTo,
+    upToByFuel,
  )
-import State.FlowName (FlowName (EngineerFlow), flowText)
+import State.Flow.Role.Review (ReviewRunS, reviewRun)
+import State.FlowName (FlowName (EngineerFlow, ReviewFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
+import State.Step.Fan qualified as Fan
 import State.Step.Gather (GatherStep (..), Sing (..))
 import State.Step.Pick (Over, PickLabels)
 import State.Step.Plan (PlanStep (..), Sing (..), refineName)
@@ -61,8 +67,8 @@ import State.Step.Review (ReviewStep (..), Sing (..))
 import State.Step.Ship (ShipStep (..), Sing (..))
 
 {- | Gather and propose until a plan is confirmed: both flows open with it.
-Five adjusted plans are the cap, then a stop: a plan that never settles
-needs the user.
+'settle' caps the adjusted plans by Fuel, then a stop: a plan that never
+settles needs the user.
 -}
 agree :: Flow AgreeS 'Ctx 'Nothing 'Plan
 agree = Loop "plan" (gather :> propose)
@@ -83,7 +89,7 @@ gather =
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
     -- The questions the user is asked in an interview, by Fuel.
-    questionLimit = UpTo <$> PerFuel 15 30 50
+    questionLimit = upToByFuel 15 60 200
 
 -- | The gathering's loop and pick state.
 gatherName :: Name
@@ -122,9 +128,9 @@ discuss name actions =
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
     -- The researchers a design spawns, by Fuel: the architect's and the chief's discussion.
-    designResearcherLimit = UpTo <$> PerFuel 10 30 60
+    designResearcherLimit = upToByFuel 10 60 200
     -- The design questions the user is asked in a discussion, by Fuel.
-    designQuestionLimit = UpTo <$> PerFuel 50 100 200
+    designQuestionLimit = upToByFuel 50 200 500
 
 type DiscussS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type DiscussS ss bs =
@@ -156,7 +162,7 @@ researchLoop name cap actions = choiceLoop name merged (#research :-> researcher
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.
     -- Run by @flows/steps.nix@'s runner of @research@, which "State.Table" checks.
-    researchers = Group "researchers" (AgentRole "researcher")
+    researchers = Group "researchers" (Agents (AgentRole "researcher"))
 
 type ResearchLoopS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type ResearchLoopS ss bs =
@@ -168,7 +174,7 @@ type MergedS = ScopeS (AwaitS :>> DoS Notes)
 
 -- | The researchers a gathering spawns, by Fuel: one at Low, one per open fact group at Max.
 gatherResearcherLimit :: PerFuel Limit
-gatherResearcherLimit = PerFuel (UpTo 1) (UpTo 5) PerGroup
+gatherResearcherLimit = PerFuel (UpTo 1) (UpTo 10) PerGroup
 
 -- | Write the plan, refine it, then settle it with the user.
 propose :: Flow ProposeS 'Ctx ('Just 'Plan) 'Ctx
@@ -177,14 +183,19 @@ propose = Do PlanS :> refine :> settle
 type ProposeS = DoS PlanS :>> SkippableS 'Plan RefineS :>> SettleS
 
 {- | Present the plan and confirm it, at every level. Questions about it
-present it again, with the answers: ten per plan round, then the user is
-asked whether to go on. A confirmed plan exits; an adjusted one takes the
-user's correction and goes back round, five times at most, then a stop.
+present it again, with the answers, up to a cap per plan round by Fuel;
+then the user is asked whether to go on. A confirmed plan exits; an adjusted
+one takes the user's correction and goes back round, up to a cap by Fuel,
+then a stop.
 -}
 settle :: Flow SettleS 'Plan ('Just 'Plan) 'Ctx
 settle =
-    Loop "questions" (Do Present :> upTo 10 Extend (Step Confirm))
-        :> Case (#confirmed :-> Exit :& #adjusted :-> upTo 5 Stop (Step Adjust) :& End)
+    Loop "questions" (Do Present :> Capped questionLimit Extend (Step Confirm))
+        :> Case
+            (#confirmed :-> Exit :& #adjusted :-> Capped roundLimit Stop (Step Adjust) :& End)
+  where
+    questionLimit = upToByFuel 10 20 50
+    roundLimit = upToByFuel 5 10 30
 
 type SettleS =
     LoopS (DoS Present :>> CappedS (DoS Confirm))
@@ -202,27 +213,46 @@ refine =
 
 type RefineS = DoS SimplifyP :>> DoS StandardsP :>> DoS AlignP
 
-{- | @draft@ opens the draft PR before the first commit. Balanced skips the
-refactor at or below 100 changed lines, Low on a trivial task.
+{- | @draft@ opens the draft PR before the first commit, so each slice's
+branch starts off the PR branch. At @slice@ the lead draws the plan as a
+graph of slices; an implementer builds each, and the group's await is left
+by itself once every live slice is settled: merged or dropped. @implement@
+joins the slices' diffs at once. Balanced skips the refactor at or below
+100 changed lines, Low on a trivial task.
 -}
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
     Do Draft
+        :> Do SliceS
+        :> parallel implementers (Do ImplementSlice)
         :> Do Implement
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
+  where
+    -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
+    implementers = Group Fan.implementers (Agents Fan.implementer)
 
-type BuildS = DoS Draft :>> DoS Implement :>> SkippableS 'Diff (DoS Refactor)
+type BuildS =
+    DoS Draft
+        :>> DoS SliceS
+        :>> ParallelS (DoS ImplementSlice)
+        :>> DoS Implement
+        :>> SkippableS 'Diff (DoS Refactor)
 
-{- | The review flow, one 'Diff' in and one out, so another flow can glue it
-in: whoever does supplies the requirements the diff must meet. A clean
-review exits early; one with rows hands on its findings. A clean review or
-re-review, or a final pick, takes the exit: 'Catch' joins it with the fixed
-diff.
+{- | The review block, one 'Diff' in and one out, so another flow can glue it
+in: whoever does supplies the requirements the diff must meet. It forks a
+child review run (@state init --parent --flow review@), which reviews the
+diff against the parent's requirements, and waits for its hand-back; the
+judged join then hands its findings to pick, which reads the child's
+judgement. A clean child review reaches pick with no rows: pick takes
+@final@.
 -}
 review :: Flow ReviewS 'Diff 'Nothing 'Diff
-review = Catch (Do Review :> fixReReview)
+review = Fork reviews reviewRun :> Await reviews :> Do Judged :> fixReReview
+  where
+    -- Named as the engineer's state was: the await's state is @review@, the fork's @spawn_review@.
+    reviews = Group "review" (ChildRuns ReviewFlow)
 
-type ReviewS = CatchS (DoS Review :>> FixReReviewS)
+type ReviewS = ForkS ReviewRunS :>> AwaitS :>> DoS Judged :>> FixReReviewS
 
 {- | Pick, fix and re-review the fix until a pick is final or a re-review
 clean. Each @pick.loop@ spends a re-review, #351's @n(m)@: once none is
@@ -232,7 +262,7 @@ fixReReview :: Flow FixReReviewS 'Findings 'Nothing 'Diff
 fixReReview =
     Loop
         "fix"
-        (Capped (UpTo <$> PerFuel 1 3 5) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
+        (Capped (upToByFuel 1 6 8) Refuse (Step PickRows) :> Do Fix :> Do ReReview)
 
 type FixReReviewS = LoopS (CappedS (DoS PickRows) :>> DoS Fix :>> DoS ReReview)
 
@@ -261,4 +291,4 @@ its init (@state init --parent@) at the fork is its spawn. An engineer's, or a
 10x's: the child's own init names its flow, as the body is not drawn.
 -}
 delegates :: Group 'PR
-delegates = Group "delegates" (AgentRole (flowText EngineerFlow))
+delegates = Group "delegates" (ChildRuns EngineerFlow)

@@ -55,12 +55,6 @@ let
         file = ./skills/custom/engineer/SKILL.md;
         labels = [ "Low:" ];
       }
-      {
-        file = ./skills/custom/pragmatic-review/references/first-pass.md;
-        labels = [
-          "**Balanced row.**"
-        ];
-      }
     ];
   };
   budget = import ./lib/passes/budget.nix {
@@ -283,6 +277,7 @@ in
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
         chief = ./skills/custom/chief;
+        review = ./skills/custom/pragmatic-review;
         fuel = ./instructions/topics/fuel.md;
         flows = ../../docs/harness/FLOWS.md;
       };

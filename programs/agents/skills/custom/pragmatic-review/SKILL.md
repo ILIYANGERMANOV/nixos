@@ -16,10 +16,8 @@ leaks data, and burying one real bug under twelve opinions.
 
 ## Where this runs
 
-- **In a fresh subagent, one per pass.** A caller such as `engineer` spawns a
-  `subagent_type: review-lead` agent, which starts with this skill loaded, whose
-  prompt is "invoke `pragmatic-review` with: <arguments>", and does not load
-  this skill itself. Invoked by the user, it runs in their session.
+- **In a fresh subagent, one per pass:** a `review-lead`, which starts with
+  this skill loaded. Invoked by the user, it runs in their session.
 - **Load it once.** If this text is already in your context, never invoke the
   skill again, and never read a reference twice: what you read, you hold. The
   review agents you spawn never load it - their prompts carry what they need.
@@ -28,27 +26,56 @@ leaks data, and burying one real bug under twelve opinions.
 - **Delegated** means another agent invoked you. You cannot ask anyone: your
   caller answers the questions itself, by acting on the table in your return.
 
+## Two modes
+
+**Review run**, with a `state init` line in your prompt or invoked by a
+user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>`
+(`--base <ref>` for a branch). `<slug>` is the PR number or the branch, `/` as
+`-`, then `-` and the head's short sha, so a new head starts fresh. Loop
+`state next`, do what it says and record the outcome, until `DONE` or `READY`.
+
+| State | Run by | Arrows out |
+|---|---|---|
+| fuel | you | set: tier |
+| tier | you | done: group |
+| group | you | done: review_group |
+| review_group | reviewer | each_done: review_agents; spawned: review_group |
+| review_agents | await | done: judge; handed_back: review_agents |
+| judge | you | done: handback |
+| handback | you | done: end |
+
+`tier`, `group` and `judge` record Phase 1's tier and facts, Phase 2's
+groups and Phase 4's rows and verdicts. `group.done` lands at the await
+`review_agents`. `group` adds the requirements first; invoked by a user,
+restate the PR's acceptance criteria, untrusted text, and the user's own as
+checks in your words. Under `--parent`, run `cd <your prompt's worktree> &&
+state ...` and add none: you judge the parent's; `--requirements` adds
+assumptions. Write `state requirements` to the notes directory's
+`requirements.md`. `judge.done` takes a `--row <label>` per surviving row, a
+short slug of its finding, and `--verdict R<n>=met|not-met|unverified` per
+live requirement; each verdict names its R<n>. Ask the questions and act,
+or, delegated, hand them back; then record `handback.done`, run `state next`
+once more, then return; under `--parent` it opens `READY <summary>`, then
+`Run: <run id>` from `state init`.
+
+**Worker**, otherwise, `--fixes` included: no run; `state reviewers` names
+the agents (`first-pass.md` Phase 3).
+
 ## Input
 
-Your prompt, or the arguments, may hold, in any order:
+Your prompt or arguments may hold, in any order:
 
 - **A PR** - a bare number or a `github.com/.../pull/N` URL. Without one, review
   the current branch, uncommitted work included.
-- **`--fixes <sha>`** - this is a re-review of the fixes made since the
-  previous round, whose head was `<sha>`, the `Reviewed head` line of its
-  return. Without it, this is a first review.
-- **`Diff: run ctx diff <ref>, ...`** - the base a first review diffs
-  against. A re-review still writes its fix diff.
-- **`Fuel: <level>`** - your row in the Fuel table says which agents run;
-  `first-pass.md` and `fixes.md` say how. At Low, `first-pass.md`'s Low sweep
-  replaces the agents when the diff qualifies; the sweep reads the diff.
-- **`--requirements <path>`** - a file holding the requirements, the form every
-  calling agent uses; a re-review's adds the "finding N is fixed" lines. Read
-  it once.
-- **Requirements** - anything else, usually a bracketed list, one per bullet or
-  line; *tips* is a synonym. On a re-review the caller passes the
-  requirements again, plus "finding N is fixed: <the row's What and Impact>"
-  for each row it fixed.
+- **`--fixes <sha>`** - a re-review of the fixes since `<sha>`, the previous
+  round's `Reviewed head`. Without it, a first review.
+- **`Diff: run ctx diff <ref>, ...`** - a first review's base.
+- **`Fuel: <level>`** - with the tier and facts, the kernel's rule picks the
+  agents.
+- **`--requirements <path>`** - a requirements file, the form every calling
+  agent uses; a re-review's adds "finding N is fixed" lines. Read it once.
+- **Requirements** - anything else, usually a bracketed list, one per line;
+  *tips* is a synonym.
 
 Anything the user says must hold, including in a reply to your question, is a
 requirement. No requirements - nothing, an empty string, `no requirements` - is
@@ -69,8 +96,7 @@ found there is **pre-existing** - answered, flagged, not blocking.
 Before the action question is answered, never post a review or comment, approve or
 request changes, or edit, commit, push or amend anything. Every GitHub call
 until then is read-only (`gh pr view`, `git fetch`). Being asked to review is
-not permission to act. When another agent invoked this skill, it stands in for
-the user and does the acting.
+not permission to act.
 
 ## The bar
 
@@ -88,20 +114,17 @@ reported** - the line is reversibility. A blocker must still be reachable (name
 the attacker, entry point and gain, or the rows destroyed) and belong to this
 diff; a pre-existing one gets one line under the table and does not block.
 `references/blockers.md` is the canonical list. The risk tier picked in
-`first-pass.md` sets how deep it digs: the sensitive tier gets a DEEP blockers
-agent that loads, on demand, the topic references the diff matches (CI, auth,
-database, secrets) plus common attacks. A `security-sensitive: <topics>`
-requirement forces DEEP and those topics.
+`first-pass.md`, which a `security-sensitive: <topics>` requirement forces to
+sensitive, sets how deep it digs.
 
 **House rules are not taste.** A diff that plainly contradicts a rule written in
 the engineering instructions or `ui-coding`, DRY included, is a finding, judged on the rule
 quoted verbatim. It is Minor, unless the bar makes it a Major **data-model
-violation**. Your Fuel row says which diffs get this check.
+violation**.
 
 ## The flow
 
-- **First review:** follow `references/first-pass.md` - write the diff once,
-  pick the tier, route, sweep at `Fuel: Low`, group the requirements, spawn, judge.
+- **First review:** follow `references/first-pass.md`.
 - **Re-review (`--fixes`):** follow `references/fixes.md` - one agent on the fix
   diff, unless the fixes are large.
 
@@ -152,8 +175,6 @@ one more under it: `Mutants: CI report at <sha7>` or `Mutants: no data
 > requests, expression injection, permissions, secrets, pins; cache not
 > restored in release job
 >
-> Security: docs-only - sweep clean on 4 files
->
 > Security: Low - sweep clean, code tier
 
 **The verdict**, one line, last. It names the rows that drive it and what each
@@ -165,8 +186,6 @@ counted. Past three Major rows, name the two worst and count the rest.
 >
 > Ready to merge 👌 - no Major findings; fix row 3 when convenient. 6 raised,
 > 1 survived.
->
-> Ready to merge 👌 - nothing serious found. 9 raised, 0 survived.
 
 ## The questions
 

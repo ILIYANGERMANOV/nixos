@@ -17,13 +17,13 @@ RUN one option below
     state record gather.interview - on to interview
     state record gather.research - on to gather/research, which spawns a researcher in the foreground
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -32,10 +32,10 @@ RUN end your turn
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 
@@ -45,24 +45,24 @@ RUN state record gather/notes.done
   options:
     state record gather/notes.done - on to plan
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == gather/research
 SPAWN researcher background: no
-  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     gather/research.spawned - back to gather, the gather loop's next round
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
@@ -73,13 +73,13 @@ RUN state record interview.asked
   options:
     state record interview.asked - back to gather, the gather loop's next round
   fuel: balanced
-  Researchers: 0 of 5 used, 5 left
-  Interview questions: 0 of 30 used, 30 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Researchers: 0 of 10 used, 10 left
+  Interview questions: 0 of 60 used, 60 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -87,8 +87,8 @@ RUN state record plan.done <path>
   options:
     state record plan.done <path> - on to skip_refine
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: write the plan in the notes directory, as the skill's Propose block says.
@@ -99,43 +99,43 @@ RUN state record skip_refine.run
   options:
     state record skip_refine.run - on to simplify_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 
 == simplify_plan
 SPAWN researcher background: no
-  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at simplify_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     simplify_plan.done - on to standards_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings. Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == standards_plan
 SPAWN researcher background: no
-  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at standards_plan: a step a researcher subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     standards_plan.done - on to align_plan
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: one researcher, naming the plan, the research notes paths and the notes directory. Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
 
 == align_plan
 SPAWN reviewer background: no
-  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer; otherwise never; then state next
+  at align_plan: a step a reviewer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback reviewer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     align_plan.done - on to present
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: one reviewer, naming the plan and the notes directory. Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. Hand back one table, `| Concern | Finding | Change | Source | Confidence |`: Source a `path:line`, or a standard's id, section and URL; Confidence high when read in the source, medium from a partial or secondary source, low when inferred. Escape a pipe inside a cell as `\|`. No row: say "nothing to change, because ...".
@@ -146,9 +146,9 @@ RUN state record present.done
   options:
     state record present.done - on to confirm
   fuel: balanced
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Questions: 0 of 20 used, 20 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or "no change". Never re-send the whole plan. Ask nothing: `confirm` asks.
@@ -161,9 +161,9 @@ ASK Confirm the presented plan: confirmed, or adjusted, or questions?
     state record confirm.confirmed - on to breakdown
     state record confirm.questions - back to present, the questions loop's next round
   fuel: balanced
-  Questions: 0 of 10 used, 10 left
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Questions: 0 of 20 used, 20 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: "Yes, build it (Recommended)" (10x: "Yes, start (Recommended)"), "No, adjust", "Ask questions first". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, "Ask questions first" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.
@@ -174,8 +174,8 @@ RUN state record adjust.done <correction>
   options:
     state record adjust.done <correction> - back to gather, the plan loop's next round
   fuel: balanced
-  Plan rounds: 0 of 5 used, 5 left
-  Rounds: 0 of 9 used, 9 left
+  Plan rounds: 0 of 10 used, 10 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Propose: record what the user wants changed, in their words. The quoted heredoc keeps the shell from expanding them:
@@ -188,21 +188,21 @@ EOF
 If they did not say, ask them first. The next gather and plan are for that correction only.
 
 == breakdown
-RUN state record breakdown.done --tasks <file.json>
+RUN state record breakdown.done
   at breakdown: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record breakdown.done --tasks <file.json> - on to spawn_engineers
+    state record breakdown.done - on to engineers
   fuel: balanced
-  Rounds: 0 of 9 used, 9 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Break the confirmed plan into tasks.
+Break the confirmed plan into tasks: add each with `state task add`.
 
 == engineers
 SPAWN engineer --task t1 background: no
   at engineers: children at work - each runs on its own; do what each unindented line says, then state next
   fuel: balanced
-  Rounds: 0 of 9 used, 9 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 
@@ -210,7 +210,7 @@ SPAWN engineer --task t1 background: no
 HANDBACK AWAIT merge t1 t2
   at merge: a step you run - do the task below, run the option that fits its result, then state next
   fuel: balanced
-  Rounds: 0 of 9 used, 9 left
+  Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
 Merge: the review queue, the merge loop and the final audit, or a next round, as the 10x skill's Merge says.

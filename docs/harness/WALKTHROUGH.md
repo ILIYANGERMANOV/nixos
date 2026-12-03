@@ -110,7 +110,7 @@ one misses:
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: with no recorded line after a spawn, run state record <step>.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback <role>; otherwise never
+  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
 ```
 
 Read: [GUARDRAILS: hooks](GUARDRAILS.md#hooks),
@@ -256,6 +256,11 @@ SPAWN implementer background: yes
 - The lead went back with `state override implement "<why>"`. An override
   is the escape hatch: it moves the run by hand, and the log keeps the
   why. It did this after each of slices 1 to 4.
+- This run predates slices in the kernel (gap 194). Now a `slice` step
+  draws the slices with `state slice add`, `implement_slice` spawns one
+  implementer per ready slice, and the `implementers` await ends by itself
+  at the last `state slice merged`. `implement` is then a join that passes
+  at once. The lead records no `implement.done` and needs no override.
 
 ```json
 {"seq":64,"time":"12:49:48","type":"span_started","data":{"agent_role":"implementer","harness":"claude-code","brief":"..."}}
@@ -334,6 +339,11 @@ state next:  RUN one option below      (picked: state record pick.final)
   `touches`, so the re-review read only the fix, not the whole branch.
 - The re-review found nothing new. The lead recorded `pick.final` with
   no rows, and the run went on to `describe`.
+- This run predates the child review run. Now `spawn_review` starts a
+  child review run (`state init --flow review --parent <run>`), led by a
+  review-lead. Its hand-back ends the `review` await, and the `judged`
+  join passes at once. `pick` then reads the child's verdict for each
+  requirement `R<n>`. No hook records `review.rows`: that event is gone.
 
 ```json
 {"seq":98,"time":"13:41:32","type":"span_started","data":{"agent_role":"review-lead","harness":"claude-code","brief":"..."}}
@@ -383,7 +393,8 @@ Read: [RUN-LOOP: what `state next` prints](RUN-LOOP.md#what-state-next-prints),
 - Source: `state dump 9387cd01`, 127 events up to the describe fixer's
   spawn, and `state show` and `state next` run in the run's worktree.
 - Each event keeps its `seq`, `time`, `type` and `data`, in today's
-  payload shapes. The other columns (`run_id`, `schema_version`,
+  payload shapes. `review.rows` is no event today: it keeps the shape it
+  had. The other columns (`run_id`, `schema_version`,
   `session_id`, `head_sha`, `hook_digest`) are dropped. Times are cut to
   `HH:MM:SS`, all on 2026-11-25.
 - `...` marks a cut value: notes paths, agent ids, long text, full shas.

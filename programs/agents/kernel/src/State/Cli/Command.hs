@@ -10,6 +10,7 @@ module State.Cli.Command (
     Location (..),
     locationOf,
     BriefPart (..),
+    Worked (..),
     InitArgs (..),
     Origin (..),
     defaultFlow,
@@ -28,6 +29,8 @@ module State.Cli.Command (
     resumeInit,
     tenXInitFix,
     architectInitFix,
+    reviewInitFix,
+    untargetedReview,
     chiefInitFix,
     CommandRefusal (..),
     refusedNote,
@@ -51,7 +54,7 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -82,7 +85,14 @@ import State.Category.Flow (
     qualifyText,
     unqualify,
  )
-import State.Category.Fuel (Fuel, choices, parseByName)
+import State.Category.Fuel (
+    Fuel,
+    atFuel,
+    choices,
+    fuelName,
+    parseByName,
+    parseFuel,
+ )
 import State.Category.Graph (
     Cap (..),
     Edge,
@@ -108,6 +118,7 @@ import State.Cli.Query (
     parseSince,
     reportName,
  )
+import State.FlowName (ledOf)
 import State.Protocol.Hook (HookName, hookName, hookPurpose)
 import State.Protocol.Record (
     Args (..),
@@ -116,14 +127,26 @@ import State.Protocol.Record (
     Option (..),
     Recordable (..),
     Recording (..),
-    baseChangeUsage,
     capRecords,
+    depsOf,
     extend,
     extendOption,
     recordCommand,
     recordables,
+    requirementAddUsage,
+    sliceAddUsage,
     spawnChildOption,
     usageOf,
+ )
+import State.Requirement qualified as Requirement
+import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
+import State.Review.Seed (
+    GroupCount (..),
+    TierRefusal (..),
+    Tiered (..),
+    factSwitches,
+    tierChoices,
+    tieredBy,
  )
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
@@ -147,7 +170,7 @@ import State.Run.Ask (
     replyWords,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Codec (areaText, handoverReasonText, reasonText)
+import State.Run.Codec (areaText, handoverReasonText, judgementText, reasonText)
 import State.Run.Codec qualified as Codec
 import State.Run.Epic (EpicMove (..))
 import State.Run.Epic qualified as Epic
@@ -156,16 +179,32 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Child (..),
+    Event (
+        FedBack,
+        RequirementChanged,
+        RequirementDropped,
+        ReviewerDropped,
+        ReviewerMoved,
+        SliceAdded,
+        SliceDropped,
+        TaskDropped
+    ),
     FlowName (..),
     Handover (..),
     Note (..),
     RefusalCode (..),
+    Repo,
+    ReviewerMove (..),
+    RunFlow (..),
     RunId,
     RunLabel,
+    Slice (Slice),
+    SliceId,
+    SliceMove (..),
     SpanId (..),
     StateName (..),
     Stop (..),
-    Task,
+    Task (..),
     TaskId (..),
     TaskNo,
     TaskState (Kept),
@@ -178,7 +217,7 @@ import State.Run.Event (
     runIdText,
     taskNoText,
  )
-import State.Run.Fan qualified as Fan
+import State.Run.Feedback qualified as Feedback
 import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
@@ -187,23 +226,42 @@ import State.Run.Id (
     EventRef,
     eventIdText,
     eventRefText,
+    newSliceId,
     parseEventId,
     parseEventRef,
+    sliceIdText,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
+import State.Run.Work.Slice qualified as Slice
+import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
+    Base,
     Branch (..),
     EpicName,
+    NonBlank,
+    PlanCall (..),
+    ReviewTarget (..),
     Shape (..),
     ShellPath,
+    baseTextForms,
     epicNameText,
+    parseBase,
     parseEpicName,
+    parseNamesOrNone,
+    parseNonBlank,
     parsePrUrl,
     parseRepo,
+    parseSha,
+    planName,
     prUrlRule,
+    shaRule,
     shellPath,
     shellPathRule,
+    topicText,
  )
+import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
 import State.Table (Steps, agentRoles)
 import System.FilePath (dropTrailingPathSeparator, normalise)
@@ -215,8 +273,10 @@ data Command
       its lost notes restored, and binds the caller.
       -}
       InitResume RunId
-    | -- | The hand-back on stdin, from this role, of this child run when it names none.
-      HandbackOf AgentRole (Maybe RunId)
+    | {- | The hand-back on stdin, from this role, of this child run when it
+      names none, and of the node its worker worked.
+      -}
+      HandbackOf AgentRole (Maybe RunId) (Maybe Worked)
     | Next
     | Render Block FlowName
     | Help
@@ -252,6 +312,11 @@ data Command
       Report Report Window
     | -- | One read-only SELECT over the run store, its rows as TSV.
       Sql Text
+    | {- | The locked reviewers a review at this Fuel spawns on a diff of this
+      tier and facts, with this many requirement groups: the kernel's one
+      rule, for a review-lead that runs no review run.
+      -}
+      Reviewers Fuel Tiered GroupCount
 
 {- | The packet as it was after the line of this seq (@--until@): a seq
 counts from 1, as the log's first line is its @started@.
@@ -284,6 +349,8 @@ data RunCommand
       Park Text OneLine
     | StopRun Stop
     | Pending
+    | -- | The live requirements, as the file pragmatic-review reads.
+      ListRequirements
     | -- | A note under its topic, then its text and labels.
       NoteOn Text Text (Set RunLabel)
     | -- | An epic of the run opened, made ready for review or merged.
@@ -295,8 +362,14 @@ path, as typed until the shell reads it.
 data Location path = AtUrl UrlKind Uri | AtPath FileKind path
     deriving stock (Eq, Show, Functor, Foldable, Traversable)
 
--- | What of a role's brief to print: all of it, with a child engineer's task, or one step's section.
-data BriefPart = Whole (Maybe TaskId) | Section StateName
+-- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
+data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
+    deriving stock (Eq, Show)
+
+{- | What of a role's brief to print: all of it, with a child engineer's
+task or an implementer's slice, or one step's section.
+-}
+data BriefPart = Whole (Maybe TaskId) | OfSlice SliceId | Section StateName
     deriving stock (Eq, Show)
 
 {- | A child's flow, when not named, is its parent's fan-out's; a top run's
@@ -304,7 +377,10 @@ is 'defaultFlow'.
 -}
 data InitArgs = InitArgs
     { notes :: ShellPath
-    , flow :: Maybe FlowName
+    , flow :: Maybe RunFlow
+    {- ^ @--flow@, a review run's with its @--pr@ or @--base@: what it
+    reviews.
+    -}
     , origin :: Origin
     , goal :: Maybe Verbatim
     {- ^ The run's goal, word for word, logged as the user's instructed goal;
@@ -388,6 +464,22 @@ tenXInitFix = "state init --notes \"$PWD\" --flow 10x"
 -- | The architect's @state init@ line: its notes hold the research, its ticket the design.
 architectInitFix :: Text
 architectInitFix = "state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect"
+
+{- | The review-lead's @state init@ line: a review of a PR, or of the diff
+from a base with @--base <ref>@.
+-}
+reviewInitFix :: Text
+reviewInitFix =
+    "state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>"
+
+-- | A review run's @state init@ that names nothing to review.
+untargetedReview :: Failure
+untargetedReview =
+    Failure
+        BadInput
+        "--flow review"
+        "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
+        reviewInitFix
 
 -- | The chief's @state init@ line: one run holds every request of the session.
 chiefInitFix :: Text
@@ -524,7 +616,12 @@ commandInfo steps scope =
                     )
                 )
             , sub "handback" "Record a role's hand-back, read from stdin" $
-                (\role child -> HandbackOf <$> knownRole anyRole role <*> traverse runId child)
+                ( \role child worked ->
+                    knownRole anyRole role >>= \known ->
+                        HandbackOf known
+                            <$> traverse runId child
+                            <*> traverse (workedBy known) worked
+                )
                     <$> textArgument "<role>"
                     <*> optional
                         ( textOption
@@ -532,16 +629,26 @@ commandInfo steps scope =
                             "<run>"
                             "the child run handing back, when the hand-back names none"
                         )
+                    <*> optional
+                        ( Left <$> textOption "slice" "<id>" "the slice an implementer worked"
+                            <|> Right
+                                <$> textOption
+                                    "reviewer"
+                                    "<id>"
+                                    "the reviewer a reviewer worked, when its hand-back hook missed it"
+                        )
             , sub
                 "next"
                 "Print the next action, its facts and the step's task"
                 (pure (Right Next))
             , sub "brief" "Print a role's brief, one section, or a child's task" $
-                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> pure part))
+                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> part))
                     <$> textArgument "<role>"
-                    <*> ( Section . StateName
+                    <*> ( Right . Section . StateName
                             <$> textOption "section" "<step>" "only the section of this step"
-                            <|> Whole . fmap TaskId
+                            <|> fmap OfSlice . sliceIdOf
+                                <$> textOption "slice" "<id>" "the slice an implementer works"
+                            <|> Right . Whole . fmap TaskId
                                 <$> optional (textOption "task" "<id>" "the task of the breakdown")
                         )
             , sub
@@ -680,6 +787,77 @@ commandInfo steps scope =
                 "epic"
                 "Open an epic, mark it ready for review, or merged"
                 (Optparse.hsubparser (epicOpen <> epicReady <> epicMerged))
+            , sub
+                "task"
+                "Add a task to the breakdown, change one, or drop one"
+                (Optparse.hsubparser (taskAdd <> taskChange <> taskDrop))
+            , sub
+                "slice"
+                "Add, change or drop a slice; record its worker or its merge"
+                ( Optparse.hsubparser
+                    ( sliceAdd
+                        <> sliceChange
+                        <> sliceDrop
+                        <> sliceMerged
+                        <> sliceMove
+                            "spawned"
+                            "An implementer was sent to the slice, at its live version: when the spawn hook missed it"
+                            WorkerSent
+                        <> sliceMove
+                            "stopped"
+                            "The slice's implementer was stopped: when the stop hook missed it"
+                            (const WorkerStopped)
+                    )
+                )
+            , sub
+                "requirement"
+                "Add, change or drop a requirement, by its id R<n>"
+                (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
+            , sub
+                "requirements"
+                "Print the requirements file pragmatic-review reads"
+                (pure (Right (OnRun ListRequirements)))
+            , freeText
+                "feedback"
+                "Log the user's feedback, its sentiment and words: the run reads it nowhere"
+                ( ( \sentiment text ->
+                        OnRun . Record . Plain
+                            <$> ( FedBack
+                                    <$> parsedOr
+                                        ("--sentiment " <> sentiment)
+                                        ("a sentiment is " <> choices Feedback.sentimentText)
+                                        (parseByName Feedback.sentimentText sentiment)
+                                    <*> parsedOr
+                                        ("text " <> text)
+                                        "feedback is one line, not blank"
+                                        (parseNonBlank text)
+                                )
+                  )
+                    <$> textOption
+                        "sentiment"
+                        (choices Feedback.sentimentText)
+                        "how the user feels about the work"
+                    <*> sentence "<the user's words>"
+                )
+            , sub
+                "reviewer"
+                "Drop a requirement group's reviewer, or record a reviewer's spawn"
+                (Optparse.hsubparser (reviewerDrop <> reviewerSpawned))
+            , sub
+                "reviewers"
+                "Print the locked reviewers a review spawns, by Fuel, tier and facts"
+                ( ( \fuel tier on groups ->
+                        Reviewers
+                            <$> fuelOf fuel
+                            <*> tieredNamed (`elem` on) tier
+                            <*> maybe (Right (GroupCount 0)) (fmap GroupCount . groupsOf) groups
+                  )
+                    <$> textOption "fuel" (choices fuelName) "the review's Fuel"
+                    <*> textOption "tier" tierChoices "the diff's tier, as tier.done takes it"
+                    <*> (concat <$> traverse factSwitch factSwitches)
+                    <*> optional
+                        (textOption "groups" "<n>" "how many requirement groups it draws (default 0)")
+                )
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
                     HandOver
@@ -750,6 +928,7 @@ commandInfo steps scope =
         SignalsReport ->
             "Each refusal, stop, override, void, extension and stuck question (v_signals)"
         GapsReport -> "Each gap: where its fix stands, and who reported it"
+        FeedbackReport -> "Each recorded feedback: its sentiment, words, and where the run stood"
         WaitsReport -> "Per run and step: visits, time, agent time and time with no agent"
     sinceOf raw =
         maybe
@@ -845,12 +1024,182 @@ commandInfo steps scope =
             ("epic " <> raw)
             "an epic's name is ASCII letters, digits and ._-"
             (parseEpicName raw)
-    repoOf raw =
-        parsedOr
-            ("--repo " <> raw)
-            "a repo is <owner>/<name>, as gh names it"
-            (parseRepo raw)
     epicPr raw = parsedOr ("--pr " <> raw) ("the PR is " <> prUrlRule) (parsePrUrl raw)
+    taskAdd =
+        sub
+            "add"
+            "Add a task: at the breakdown step it drafts the plan, past it the task joins the plan"
+            $ ( \raw title base branch fuel edits -> do
+                    taskId <- first (usage raw) (Artifact.newTaskId raw)
+                    task <-
+                        newTask taskId
+                            <$> titleOf title
+                            <*> baseOf base
+                            <*> pure (Branch branch)
+                            <*> fuelOf fuel
+                    edit <- edits
+                    Right (OnRun (Record (AddsTask (edit task))))
+              )
+                <$> textArgument "<id>"
+                <*> sentence "<title>"
+                <*> baseOption
+                <*> branchOption
+                <*> fuelOption
+                <*> taskOptions TakesDefault
+    taskChange =
+        sub "change" "Change a task at any step: each option given replaces its field" $
+            ( \raw title base branch fuel edits ->
+                OnRun . Record . ChangesTask (TaskId raw) . foldr (.) id
+                    <$> sequence
+                        [ setting titleOf (\t task -> task {title = t}) title
+                        , setting baseOf (\b task -> task {base = b}) base
+                        , setting (Right . Branch) (\b task -> task {branch = b}) branch
+                        , setting fuelOf (\f task -> task {Artifact.fuel = f}) fuel
+                        , edits
+                        ]
+            )
+                <$> textArgument "<id>"
+                <*> optional (textOption "title" "<title>" "the task's title, one line")
+                <*> optional baseOption
+                <*> optional branchOption
+                <*> optional fuelOption
+                <*> taskOptions KeepsField
+    taskDrop =
+        sub "drop" "Drop a task no agent works on and no live task builds on" $
+            (\raw -> Right (OnRun (Record (OnTask (TaskId raw) TaskDropped))))
+                <$> textArgument "<id>"
+    sliceAdd =
+        freeText "add" "Add a slice at any step: it joins the plan, last" $
+            ( \raw after brief ->
+                OnRun . Record . Plain . SliceAdded
+                    <$> (Slice <$> sliceIdOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
+            )
+                <$> textArgument "<id>"
+                <*> optional sliceAfter
+                <*> sentence "<brief>"
+    sliceChange =
+        freeText
+            "change"
+            "Change a slice at any step: once a worker was sent, its brief's next version"
+            $ ( \raw after given ->
+                    ( \slice waits brief -> OnRun (Record (ChangesSlice slice (rebriefed waits brief)))
+                    )
+                        <$> sliceIdOf raw
+                        <*> traverse sliceDeps after
+                        <*> traverse (briefOf . Text.unwords) given
+              )
+                <$> textArgument "<id>"
+                <*> optional sliceAfter
+                <*> optional (some (textArgument "<brief>"))
+    -- The slice with each part given in place of its own.
+    rebriefed waits brief (Slice one deps old) =
+        Slice one (fromMaybe deps waits) (fromMaybe old brief)
+    sliceDrop =
+        sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
+            fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
+    sliceMerged =
+        sub "merged" "The slice's branch merged into the PR branch, at this commit" $
+            ( \raw sha ->
+                (\slice merge -> OnRun (Record (MovesSlice slice (const (SliceMerged merge)))))
+                    <$> sliceIdOf raw
+                    <*> parsedOr ("sha " <> sha) shaRule (parseSha sha)
+            )
+                <$> textArgument "<id>"
+                <*> textArgument "<sha>"
+    sliceMove name about move =
+        sub name about $
+            fmap (\slice -> OnRun (Record (MovesSlice slice move))) . sliceIdOf
+                <$> textArgument "<id>"
+    requirementAdd =
+        freeText
+            "add"
+            "Add a requirement at any step, under the next id the run never used"
+            $ ( \source text ->
+                    OnRun . Record . AddsRequirement
+                        <$> ( Requirement.Requirement
+                                <$> parsedOr
+                                    ("--source " <> source)
+                                    ("a source is " <> choices Requirement.sourceText)
+                                    (parseByName Requirement.sourceText source)
+                                <*> requirementTextOf text
+                            )
+              )
+                <$> textOption
+                    "source"
+                    (choices Requirement.sourceText)
+                    "where it comes from: the plan, a decision or a security topic"
+                <*> sentence "<text>"
+    requirementChange =
+        freeText "change" "Change a live requirement's text: its next version" $
+            ( \raw text ->
+                OnRun . Record . Plain
+                    <$> (RequirementChanged <$> requirementIdOf raw <*> requirementTextOf text)
+            )
+                <$> textArgument "<id>"
+                <*> sentence "<text>"
+    requirementDrop =
+        sub "drop" "Drop a live requirement: its id is never used again" $
+            fmap (OnRun . Record . Plain . RequirementDropped) . requirementIdOf
+                <$> textArgument "<id>"
+    reviewerDrop =
+        sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
+            fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
+                <$> textArgument "<id>"
+    reviewerSpawned =
+        sub
+            "spawned"
+            "A worker was sent to the reviewer: when the spawn hook missed it"
+            $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
+                . reviewerIdOf
+                <$> textArgument "<id>"
+    -- Only a reviewer works a reviewer; an implementer works a slice.
+    workedBy role = \case
+        Left raw -> WorkedSlice <$> sliceIdOf raw
+        Right raw
+            | role == Reviewer.kind.worker -> WorkedReviewer <$> reviewerIdOf raw
+            | otherwise ->
+                Left
+                    ( usage
+                        ("--reviewer " <> raw)
+                        ( "only a reviewer's hand-back ends a reviewer: state handback "
+                            <> roleText Reviewer.kind.worker
+                            <> " --reviewer <id>"
+                        )
+                    )
+    reviewerIdOf raw =
+        parsedOr
+            ("reviewer " <> raw)
+            "a reviewer's id is a lane's name or G<n>, as state show lists it"
+            (parseReviewerId raw)
+    requirementIdOf raw =
+        parsedOr
+            ("requirement " <> raw)
+            "a requirement's id is R<n>, as state requirements prints it"
+            (Requirement.parseRequirementId raw)
+    requirementTextOf raw =
+        parsedOr
+            ("text " <> raw)
+            "a requirement is one line, not blank"
+            (parseNonBlank raw)
+    sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
+    sliceDeps raw =
+        first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
+    briefOf raw =
+        parsedOr ("brief " <> raw) "a brief is one line, not blank" (parseNonBlank raw)
+    baseOption =
+        textOption
+            "base"
+            "on_default|on_epic:<name>|on_task:<id>"
+            "what the task's branch starts from"
+    branchOption = textOption "branch" "<branch>" "the task's branch"
+    fuelOption = textOption "fuel" (choices fuelName) "the Fuel its child run takes"
+    titleOf raw =
+        parsedOr ("title " <> raw) "a title is one line, not blank" (parseNonBlank raw)
+    baseOf raw = parsedOr ("--base " <> raw) ("a base is " <> baseTextForms) (parseBase raw)
+    fuelOf = named "fuel" parseFuel
+    factSwitch name = (\on -> [name | on]) <$> Optparse.switch (Optparse.long (Text.unpack name))
+    groupsOf raw =
+        parsedOr ("--groups " <> raw) "a count, from 0" (readMaybe (Text.unpack raw))
     -- A fresh agent reads the handover's words alone: none may be blank.
     said flag =
         parsedOr
@@ -985,6 +1334,136 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                 )
             )
 
+{- | A task @state task add@ adds, its options not given at their defaults:
+no dependency, no QA, light, no security work, its own PR, a plan its child
+confirms, in the run's repo and a worktree of its child's choosing, an
+engineer's flow.
+-}
+newTask :: TaskId -> NonBlank -> Base -> Branch -> Fuel -> Task
+newTask taskId title base branch fuel =
+    Task
+        { id = taskId
+        , title
+        , deps = []
+        , base
+        , branch
+        , fuel
+        , qa = False
+        , heavy = False
+        , security = Set.empty
+        , shape = OwnPr
+        , plan = ChildConfirms
+        , repo = Nothing
+        , worktree = Nothing
+        , flow = defaultFlow
+        }
+
+{- | The options @state task add@ and @state task change@ share: each given
+sets its field, the rest are left as they are. A repo or worktree once set
+is not unset: a task's next breakdown names it afresh.
+-}
+taskOptions :: Absent -> Optparse.Parser (Either Failure (Task -> Task))
+taskOptions absent =
+    fmap (foldr (.) id) . sequence
+        <$> sequenceA
+            [ setting afterOf (\deps task -> task {deps})
+                <$> optional
+                    ( textOption
+                        "after"
+                        "<id>,...|none"
+                        (defaulted "none" "the tasks it waits on to merge")
+                    )
+            , setting (yesNo "--qa") (\qa task -> task {qa})
+                <$> optional (textOption "qa" "yes|no" (defaulted "no" "its child runs QA"))
+            , setting (yesNo "--heavy") (\heavy task -> task {heavy})
+                <$> optional
+                    (textOption "heavy" "yes|no" (defaulted "no" "advisory: the work is heavy"))
+            , setting securityOf (\security task -> task {security})
+                <$> optional
+                    ( textOption
+                        "security"
+                        ("<" <> choices topicText <> ">,...|none")
+                        (defaulted "none" "the security-sensitive work its brief flags")
+                    )
+            , setting shapeOf (\shape task -> task {shape})
+                <$> optional
+                    ( textOption
+                        "shape"
+                        "own_pr|round_on:<url>"
+                        (defaulted "own_pr" "its own PR, or a round on an open one")
+                    )
+            , setting (named "plan" (parseByName planName)) (\plan task -> task {plan})
+                <$> optional
+                    ( textOption
+                        "plan"
+                        (choices planName)
+                        (defaulted "child_confirms" "who settles its plan: its child, or you already")
+                    )
+            , setting repoOf (\repo task -> task {repo = Just repo})
+                <$> optional (textOption "repo" "<owner/name>" "the GitHub repo its work lands in")
+            , setting worktreeOf (\worktree task -> task {Artifact.worktree = Just worktree})
+                <$> optional (textOption "worktree" "<path>" "the worktree its child run starts in")
+            , setting flowNamed (\flow task -> task {Artifact.flow})
+                <$> optional
+                    ( textOption
+                        "flow"
+                        (choices Codec.flowText)
+                        (defaulted "engineer" "the flow its child run follows")
+                    )
+            ]
+  where
+    defaulted value about = case absent of
+        TakesDefault -> about <> " (default " <> value <> ")"
+        KeepsField -> about
+    afterOf raw = first (usage ("--after " <> raw)) (toList <$> depsOf raw)
+    yesNo flag = \case
+        "yes" -> Right True
+        "no" -> Right False
+        raw -> Left (usage (flag <> " " <> raw) "it is yes or no")
+    securityOf raw =
+        parsedOr
+            ("--security " <> raw)
+            ("the topics are " <> choices topicText <> ", comma-separated, or none")
+            ( either
+                (const Nothing)
+                Just
+                (parseNamesOrNone (\t -> maybe (Left t) Right (parseByName topicText t)) raw)
+            )
+    shapeOf raw = case Text.breakOn ":" raw of
+        ("own_pr", "") -> Right OwnPr
+        ("round_on", url) | Just pr <- parsePrUrl (Text.drop 1 url) -> Right (RoundOn pr)
+        _ ->
+            Left
+                ( usage
+                    ("--shape " <> raw)
+                    ("a shape is own_pr or round_on:<" <> prUrlRule <> ">")
+                )
+    worktreeOf raw =
+        parsedOr
+            ("--worktree " <> raw)
+            ("a worktree is " <> Text.pack shellPathRule)
+            (shellPath (Text.unpack raw))
+
+{- | What an option left out does: @add@ gives the field 'newTask''s
+default, @change@ keeps the field as it is, so its help names no default.
+-}
+data Absent = TakesDefault | KeepsField
+
+-- | An option's edit: given, its parse sets the field; absent, the task is as it was.
+setting ::
+    (Text -> Either Failure a) ->
+    (a -> Task -> Task) ->
+    Maybe Text ->
+    Either Failure (Task -> Task)
+setting parse set = maybe (Right id) (fmap set . parse)
+
+repoOf :: Text -> Either Failure Repo
+repoOf raw =
+    parsedOr
+        ("--repo " <> raw)
+        "a repo is <owner>/<name>, as gh names it"
+        (parseRepo raw)
+
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =
     fmap InitResume . runId
@@ -1002,7 +1481,13 @@ initArgs =
         <*> optional
             (textOption "task" "<id>" "the task of the parent's fan-out this child run takes")
         <*> optional
-            (textOption "pr" "<url>" "the open PR a user's run takes another round on")
+            ( textOption
+                "pr"
+                "<url>"
+                "the open PR a user's run takes another round on, or a review run reviews"
+            )
+        <*> optional
+            (textOption "base" "<ref>" "a review run's base: it reviews the diff from it")
         <*> Optparse.switch
             ( Optparse.long "child"
                 <> Optparse.help
@@ -1010,7 +1495,7 @@ initArgs =
             )
         <*> optional (textOption "goal" "<goal>" "the run's goal, word for word")
   where
-    init' notesRaw flowRaw parentRaw taskRaw prRaw child goalRaw = do
+    init' notesRaw flowRaw parentRaw taskRaw prRaw baseRaw child goalRaw = do
         notes <- notesDir notesRaw
         goal <-
             traverse
@@ -1020,9 +1505,27 @@ initArgs =
                     . parseVerbatim
                 )
                 goalRaw
-        flow <- traverse flowNamed flowRaw
+        flowName <- traverse flowNamed flowRaw
+        flow <- case (ledOf <$> flowName, prRaw, baseRaw) of
+            (Just Nothing, Just pr, Nothing) -> Just . Reviews . ReviewsPr <$> roundPr pr
+            (Just Nothing, Nothing, Just base) -> Right (Just (Reviews (ReviewsFrom (Branch base))))
+            (Just Nothing, Just _, Just _) ->
+                Left
+                    ( usage
+                        "--pr with --base"
+                        "a review run reviews a PR or the diff from a base, not both"
+                    )
+            (Just Nothing, Nothing, Nothing) -> Left untargetedReview
+            (_, _, Just _) -> Left (usage "--base" "only a review run, --flow review, takes a base")
+            (Just (Just led), _, Nothing) -> Right (Just (Leads led))
+            (Nothing, _, Nothing) -> Right Nothing
         let mine = if child then FromCaller else FromUser
-        origin <- case (prRaw, parentRaw, taskRaw) of
+            -- A review run's PR is what it reviews, not one it takes a round on.
+            roundOn = case flow of
+                Just (Reviews _) -> Nothing
+                Just (Leads _) -> prRaw
+                Nothing -> prRaw
+        origin <- case (roundOn, parentRaw, taskRaw) of
             _ | child, any isJust [parentRaw, taskRaw] -> Left childWithParent
             (Nothing, Nothing, Nothing) -> Right (mine OwnPr)
             (Just pr, Nothing, Nothing) -> mine . RoundOn <$> roundPr pr
@@ -1151,6 +1654,24 @@ oneLine raw =
         "answers, reasons and questions are one line each"
         (parseOneLine raw)
 
+-- | A tier and its facts as @state reviewers@ takes them, refused as @tier.done@ refuses them.
+tieredNamed :: (Text -> Bool) -> Text -> Either Failure Tiered
+tieredNamed on raw = case tieredBy on raw of
+    Right tiered -> Right tiered
+    Left (NoTier _) -> Left (usage ("no tier " <> raw) ("one of " <> tierChoices))
+    Left TrivialSensitive ->
+        Left
+            ( usage
+                "--trivial on a sensitive diff"
+                "a sensitive diff is never trivial: drop --trivial"
+            )
+    Left SweepOffDocs ->
+        Left
+            ( usage
+                ("--sweep-hit on a " <> raw <> " diff")
+                "only a docs-only diff is swept: drop --sweep-hit"
+            )
+
 named :: Text -> (Text -> Maybe a) -> Text -> Either Failure a
 named what parse raw =
     parsedOr
@@ -1160,6 +1681,9 @@ named what parse raw =
 
 runId :: Text -> Either Failure RunId
 runId = named "run id" parseRunId
+
+sliceIdOf :: Text -> Either Failure SliceId
+sliceIdOf raw = first (usage raw) (newSliceId raw)
 
 -- | A line's seq, as @recorded <seq>@ and the log print it.
 seqOf :: Text -> Either Failure Natural
@@ -1248,6 +1772,10 @@ data CommandRefusal
       OutsideRunTree EventRef RunId
     | -- | A @state sql@ statement not run. Only told, as no run takes it.
       SqlRefused SqlRefusal
+    | {- | A final pick judging these requirements not met while a Re-review
+      is left. The fold takes it, so a log that holds one still replays.
+      -}
+      ReReviewLeft (NonEmpty Requirement.RequirementId)
     deriving stock (Eq, Show)
 
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
@@ -1275,6 +1803,19 @@ explainRefusal g fuel at = \case
             "name a line state dump <run> prints"
     OutsideRunTree ref caller -> outsideRunTree ref caller
     SqlRefused refusal -> sqlRefused refusal
+    ReReviewLeft rids ->
+        let unmet = Text.unwords (map Requirement.requirementIdText (toList rids))
+         in Failure
+                BadInput
+                "pick.final"
+                ( "a Re-review is left and the pick judges "
+                    <> unmet
+                    <> " not met: a Not met requirement is fixed and reviewed again"
+                )
+                ( "state record pick.loop with the same --row and --verdict: a fixer fixes "
+                    <> unmet
+                    <> ", then a re_review checks the fix"
+                )
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
@@ -1425,81 +1966,110 @@ explain g fuel at = \case
                 <> " --basis <an event id it prints>|obvious:<why>"
             )
     FanRefused refusal -> case refusal of
-        Fan.UnknownTask task ->
-            refused
-                "unknown_task"
-                ( "task "
-                    <> Codec.taskIdText task
-                    <> " is not in the breakdown"
-                )
-                "state show"
-        Fan.StillRunning task child ->
-            refused
-                ("a child for task " <> Codec.taskIdText task)
-                ("child " <> runIdText child <> " still runs it")
-                "state next"
-        Fan.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" "state next"
-        Fan.UnknownChild child ->
-            refused
-                ("the hand-back of " <> runIdText child)
-                "no such child was spawned"
-                "state show"
-        Fan.ChildOver child ->
-            refused
-                ("the hand-back of " <> runIdText child)
-                "the child finished or stopped already"
-                "state next"
-        Fan.Unsettled tasks ->
-            refused
-                "the fan-out's end"
-                ("tasks not settled: " <> Text.unwords (map Codec.taskIdText (toList tasks)))
-                "state next"
-        Fan.AtWork task ->
-            refused
-                ("an agent for task " <> Codec.taskIdText task)
-                "one works on it already, until its child hands back"
-                ( "state next, until it hands back | its child died: state stop failed <why> in the child's worktree, then state retry "
-                    <> Codec.taskIdText task
-                    <> " --why <w>"
-                )
-        Fan.StopUntriaged child ->
-            refused
-                ("a retry of child " <> runIdText child)
-                "its stop is not triaged yet"
-                ("state ask --kind <kind> --from " <> runIdText child <> " <question>")
-        Fan.AwaitsUser child ->
-            refused
-                ("a retry of child " <> runIdText child)
-                "its question is open: the retry waits for the answer"
-                "state next"
-        Fan.Busy tasks ->
-            refused
-                "a new breakdown"
-                ( "an agent is at work on tasks: "
-                    <> Text.unwords (map Codec.taskIdText (toList tasks))
-                )
-                ( case Fold.fanAt at of
-                    Just scoped ->
-                        "state override "
-                            <> fanState scoped
-                            <> " <why>, then edit the breakdown in place: state record task add <task.json> | state record task <id> parked <why> | state record task "
-                            <> baseChangeUsage
-                    -- Never met: a breakdown is recorded at its fan-out's breakdown state.
-                    Nothing -> "state next"
-                )
-        Fan.Unmerged tasks ->
+        Task.WorkRefused inner -> case inner of
+            Work.ChildGraph graph -> case graph of
+                Work.Unknown task ->
+                    refused
+                        "unknown_task"
+                        ( "task "
+                            <> Codec.taskIdText task
+                            <> " is not in the breakdown"
+                        )
+                        "state show"
+                Work.Exists task ->
+                    refused
+                        ("task " <> Codec.taskIdText task)
+                        "the fan-out has a task of that id already"
+                        "state show"
+                Work.Dropped task ->
+                    refused
+                        ("task " <> Codec.taskIdText task)
+                        "it was dropped, and a dropped task's id is never used again"
+                        "state show, then name the task by a new id"
+                Work.Cycle ring ->
+                    refused
+                        "task_cycle"
+                        ( "tasks "
+                            <> Text.unwords (map Codec.taskIdText (toList ring))
+                            <> " would build on each other in a cycle, by their bases and dependencies"
+                        )
+                        ("state show, then " <> taskChangeUsage <> " that builds on no task of the cycle")
+                Work.Needed task needing ->
+                    refused
+                        ("dropping task " <> Codec.taskIdText task)
+                        ( "tasks "
+                            <> Text.unwords (map Codec.taskIdText (toList needing))
+                            <> " build on it"
+                        )
+                        ( "state show, then "
+                            <> taskChangeUsage
+                            <> " for each of them, so none builds on it"
+                        )
+            Work.StillRunning task child ->
+                refused
+                    ("a child for task " <> Codec.taskIdText task)
+                    ("child " <> runIdText child <> " still runs it")
+                    "state next"
+            Work.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" "state next"
+            Work.UnknownChild child ->
+                refused
+                    ("the hand-back of " <> runIdText child)
+                    "no such child was spawned"
+                    "state show"
+            Work.ChildOver child ->
+                refused
+                    ("the hand-back of " <> runIdText child)
+                    "the child finished or stopped already"
+                    "state next"
+            Work.AtWork task ->
+                refused
+                    ("an agent for task " <> Codec.taskIdText task)
+                    "one works on it already, until its child hands back"
+                    ( "state next, until it hands back | its child died: state stop failed <why> in the child's worktree, then state retry "
+                        <> Codec.taskIdText task
+                        <> " --why <w>"
+                    )
+            Work.StopUntriaged child ->
+                refused
+                    ("a retry of child " <> runIdText child)
+                    "its stop is not triaged yet"
+                    ("state ask --kind <kind> --from " <> runIdText child <> " <question>")
+            Work.AwaitsUser child ->
+                refused
+                    ("a retry of child " <> runIdText child)
+                    "its question is open: the retry waits for the answer"
+                    "state next"
+            Work.Busy tasks ->
+                refused
+                    "a new breakdown"
+                    ( "an agent is at work on tasks: "
+                        <> Text.unwords (map Codec.taskIdText (toList tasks))
+                    )
+                    ( case Fold.fanAt at of
+                        Just scoped ->
+                            "state override "
+                                <> fanState scoped
+                                <> " <why>, then edit the breakdown in place: "
+                                <> taskAddUsage
+                                <> " | "
+                                <> taskChangeUsage
+                                <> " | state task drop <id> | state record task <id> parked <why>"
+                        -- Never met: a breakdown is recorded at its fan-out's breakdown state.
+                        Nothing -> "state next"
+                    )
+        Task.Unmerged tasks ->
             refused
                 "the round's end"
                 ( "tasks neither merged, kept, delivered nor parked: "
                     <> Text.unwords (map Codec.taskIdText (toList tasks))
                 )
                 "state next"
-        Fan.NotARound task ->
+        Task.NotARound task ->
             refused
                 ("task " <> Codec.taskIdText task <> " kept")
                 "only a round on an existing PR is kept: merge or park it"
                 "state show"
-        Fan.NotItsRound task url ->
+        Task.NotItsRound task url ->
             refused
                 ("task " <> Codec.taskIdText task <> " kept")
                 ("its round is on " <> Codec.urlText url <> ": only that PR is kept")
@@ -1508,12 +2078,22 @@ explain g fuel at = \case
                     <> " "
                     <> Codec.taskStateArgs (Kept url)
                 )
-        Fan.TaskExists task ->
+        Task.NoTaskAdded ->
+            refused
+                "breakdown.done"
+                "no task was added at this breakdown step: the plan would have none"
+                (taskAddUsage <> ", once per task, then state record breakdown.done")
+        Task.Taken task listed ->
             refused
                 ("task " <> Codec.taskIdText task)
-                "the fan-out has a task of that id already"
-                "state show"
-        Fan.TaskMerged task url ->
+                ( "breakdown "
+                    <> tshow listed
+                    <> " of the run names a task "
+                    <> Codec.taskIdText task
+                    <> " already: an id is used once per run, a replaced or dropped task's too"
+                )
+                ("state show, then " <> taskAddUsage <> " under an id no breakdown names")
+        Task.TaskMerged task url ->
             refused
                 "task_merged"
                 ( "task "
@@ -1523,17 +2103,65 @@ explain g fuel at = \case
                     <> ": a merged task moves no more"
                 )
                 "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
-        Fan.TaskCycle ring ->
+    SliceRefused refusal -> sliceRefused refusal
+    NoSlice ->
+        refused
+            "slice.done"
+            "the plan holds no live slice: implement awaits the slices drawn here"
+            sliceAddUsage
+    RequirementRefused refusal -> case refusal of
+        Requirement.Unknown rid ->
             refused
-                "task_cycle"
-                ( "tasks "
-                    <> Text.unwords (map Codec.taskIdText (toList ring))
-                    <> " would build on each other in a cycle, by their bases and dependencies"
-                )
-                ( "state show, then state record task "
-                    <> baseChangeUsage
-                    <> " that builds on no task of the cycle"
-                )
+                (Requirement.requirementIdText rid)
+                "the run has no requirement of this id"
+                "state requirements lists the live ones by id"
+        Requirement.Dropped rid ->
+            refused
+                (Requirement.requirementIdText rid)
+                "it was dropped: a dropped requirement takes no change and no verdict"
+                ("state requirements, then " <> requirementAddUsage <> " for a new one")
+        Requirement.Taken rid ->
+            refused
+                (Requirement.requirementIdText rid)
+                "a requirement of the run has this id already, live or dropped: an id is taken once"
+                "state dump, then state void <the seq of the later requirement_added line> <why>"
+    ReviewerRefused refusal -> reviewerRefused refusal
+    Unjudged missing ->
+        refused
+            "the verdicts recorded"
+            ( "live requirements lack a verdict at their version now: "
+                <> Text.unwords (map Requirement.requirementIdText (toList missing))
+            )
+            ( "state requirements, then one --verdict R<n>=<"
+                <> choices judgementText
+                <> "> each"
+            )
+    Ungroupable refusal -> case refusal of
+        Requirement.NotLive ids ->
+            refused
+                "the requirement groups"
+                ("no live requirement has " <> requirementIds ids <> ": unknown or dropped")
+                regroupFix
+        Requirement.Overlapping ids ->
+            refused
+                "the requirement groups"
+                (requirementIds ids <> " sit in more than one group: each sits in exactly one")
+                regroupFix
+        Requirement.Ungrouped ids ->
+            refused
+                "the requirement groups"
+                (requirementIds ids <> " sit in no group: each live requirement sits in one")
+                regroupFix
+        Requirement.TooManyGroups count cap ->
+            refused
+                "the requirement groups"
+                (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
+                regroupFix
+    SweptAlone ->
+        refused
+            "the requirement groups"
+            "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
+            "state record group.done with no group"
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -1650,6 +2278,178 @@ explain g fuel at = \case
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
     rule qid = "state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
     triage qid = rule qid <> " | state forward " <> qid
+    versionText (Work.Revision n) = "v" <> tshow n
+    reviewer = ("reviewer " <>) . reviewerIdText
+    requirementIds = Text.unwords . map Requirement.requirementIdText . toList
+    -- At @group@ the groups are drawn anew; past it, the run goes back to draw them.
+    regroupFix =
+        "state requirements, then state record group.done <R<n>,... per group>"
+            <> "; past group, state override group <why> first"
+    reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
+    reviewersListed = "state show lists the reviewers"
+    reviewerRefused = \case
+        Reviewer.KeptLocked one ->
+            refused
+                (reviewer one)
+                "locked reviewers cannot be dropped: the kernel's rule seeded it"
+                (reviewersListed <> "; only a group's reviewer, G<n>, is dropped")
+        Reviewer.SpanRefused inner -> case inner of
+            Work.SpanGraph graph -> case graph of
+                Work.Unknown one ->
+                    refused
+                        "unknown_reviewer"
+                        (reviewer one <> " is not in the review's plan")
+                        reviewersListed
+                Work.Exists one ->
+                    refused
+                        (reviewer one)
+                        "the plan has a reviewer of that id already"
+                        reviewersListed
+                Work.Dropped one ->
+                    refused
+                        (reviewer one)
+                        "it was dropped, and a dropped reviewer's id is never used again"
+                        reviewersListed
+                -- A reviewer waits on none, so neither of these is met yet.
+                Work.Cycle ring ->
+                    refused
+                        "reviewer_cycle"
+                        (reviewers ring <> " would wait on each other in a cycle")
+                        reviewersListed
+                Work.Needed one needing ->
+                    refused
+                        ("dropping " <> reviewer one)
+                        (reviewers needing <> " wait on it")
+                        reviewersListed
+            Work.Unsettled open ->
+                refused "the reviewers' end" (reviewers open <> " are not done") "state next"
+            Work.Full cap ->
+                refused
+                    "a new reviewer"
+                    ("the plan holds its cap of " <> tshow cap <> " live reviewers at the run's Fuel")
+                    reviewersListed
+            Work.Unstopped one ->
+                refused
+                    ("dropping " <> reviewer one)
+                    "its worker runs: its stop is recorded first"
+                    ("stop the " <> reviewer one <> ", then drop it")
+            Work.NotLive one v ->
+                refused
+                    ("version " <> versionText v <> " of " <> reviewer one)
+                    "it is not the reviewer's live version"
+                    reviewersListed
+            Work.VersionDone one v ->
+                refused
+                    ("a worker for " <> reviewer one)
+                    ("version " <> versionText v <> " is done")
+                    "state next"
+            Work.OutOfRetries one v ->
+                refused
+                    ("a retry of " <> reviewer one)
+                    ("version " <> versionText v <> " spent its retries at the run's Fuel")
+                    "state next"
+            Work.OutOfSuccessors one v ->
+                refused
+                    ("a successor for " <> reviewer one)
+                    ("version " <> versionText v <> " spent its successors at the run's Fuel")
+                    "state next"
+            Work.NeverSent one v ->
+                refused
+                    ("the hand-back of " <> reviewer one)
+                    ("no worker of version " <> versionText v <> " was sent")
+                    ( "state reviewer spawned "
+                        <> reviewerIdText one
+                        <> ", if its spawn went unrecorded"
+                    )
+    slice = Slice.sliceText
+    slices = Text.unwords . map sliceIdText . toList
+    sliceRefused = \case
+        Work.SpanGraph graph -> case graph of
+            Work.Unknown one ->
+                refused
+                    "unknown_slice"
+                    (slice one <> " is not in the plan")
+                    ("state show, then " <> sliceAddUsage)
+            Work.Exists one ->
+                refused
+                    (slice one)
+                    "the plan has a slice of that id already"
+                    ("state show, then " <> sliceChangeUsage <> " to change it")
+            Work.Dropped one ->
+                refused
+                    (slice one)
+                    "it was dropped, and a dropped slice's id is never used again"
+                    "state show, then name the slice by a new id"
+            Work.Cycle ring ->
+                refused
+                    "slice_cycle"
+                    ("slices " <> slices ring <> " would wait on each other in a cycle")
+                    ( "state show, then "
+                        <> sliceChangeUsage
+                        <> " that waits on no slice of the cycle"
+                    )
+            Work.Needed one needing ->
+                refused
+                    ("dropping " <> slice one)
+                    ("slices " <> slices needing <> " wait on it")
+                    ( "state show, then "
+                        <> sliceChangeUsage
+                        <> " for each of them, so none waits on it"
+                    )
+        Work.Unsettled open ->
+            refused
+                "the slices' end"
+                ("slices not merged: " <> slices open)
+                "state next"
+        Work.Full cap ->
+            refused
+                "a new slice"
+                ("the plan holds its cap of " <> tshow cap <> " live slices at the run's Fuel")
+                "state slice drop <id> for a slice the plan no longer needs, or fold the work into one: state slice change <id> \"<brief>\""
+        Work.Unstopped one ->
+            refused
+                ("dropping " <> slice one)
+                "its implementer runs: its stop is recorded first"
+                ( "stop the implementer, then state slice stopped "
+                    <> sliceIdText one
+                    <> ", then state slice drop "
+                    <> sliceIdText one
+                )
+        Work.NotLive one v ->
+            refused
+                ("version " <> versionText v <> " of " <> slice one)
+                "it is not the slice's live version: its brief changed since"
+                "state show, then brief the implementer at the live version"
+        Work.VersionDone one v ->
+            refused
+                ("a worker for " <> slice one)
+                ("version " <> versionText v <> " is done: a change makes a new one")
+                ( "state slice merged "
+                    <> sliceIdText one
+                    <> " <sha> once merged | state slice change "
+                    <> sliceIdText one
+                    <> " \"<brief>\" for more work"
+                )
+        Work.OutOfRetries one v ->
+            refused
+                ("a retry of " <> slice one)
+                ("version " <> versionText v <> " spent its retries at the run's Fuel")
+                (replan one)
+        Work.OutOfSuccessors one v ->
+            refused
+                ("a successor for " <> slice one)
+                ("version " <> versionText v <> " spent its successors at the run's Fuel")
+                (replan one)
+        Work.NeverSent one v ->
+            refused
+                ("the hand-back of " <> slice one)
+                ("no worker of version " <> versionText v <> " was sent")
+                ("state slice spawned " <> sliceIdText one <> ", if its spawn went unrecorded")
+    replan one =
+        "state slice change "
+            <> sliceIdText one
+            <> " \"<brief>\" to re-plan it, or state slice drop "
+            <> sliceIdText one
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -1685,22 +2485,29 @@ refusalCode =
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of
-                Fan.UnknownTask {} -> "unknown_task"
-                Fan.StillRunning {} -> "still_running"
-                Fan.SpawnedTwice {} -> "spawned_twice"
-                Fan.UnknownChild {} -> "unknown_child"
-                Fan.ChildOver {} -> "child_over"
-                Fan.Unsettled {} -> "unsettled"
-                Fan.AtWork {} -> "at_work"
-                Fan.StopUntriaged {} -> "stop_untriaged"
-                Fan.AwaitsUser {} -> "awaits_user"
-                Fan.Busy {} -> "busy"
-                Fan.Unmerged {} -> "unmerged"
-                Fan.NotARound {} -> "not_a_round"
-                Fan.NotItsRound {} -> "not_its_round"
-                Fan.TaskExists {} -> "task_exists"
-                Fan.TaskMerged {} -> "task_merged"
-                Fan.TaskCycle {} -> "task_cycle"
+                Task.WorkRefused work -> childCode Task.kind.noun work
+                Task.Unmerged {} -> "unmerged"
+                Task.NotARound {} -> "not_a_round"
+                Task.NotItsRound {} -> "not_its_round"
+                Task.TaskMerged {} -> "task_merged"
+                Task.NoTaskAdded -> "no_task_added"
+                Task.Taken {} -> "task_id_taken"
+            SliceRefused inner -> spanCode Slice.kind.noun inner
+            NoSlice -> "no_slice"
+            RequirementRefused inner -> case inner of
+                Requirement.Unknown {} -> "unknown_requirement"
+                Requirement.Dropped {} -> "requirement_dropped"
+                Requirement.Taken {} -> "requirement_id_taken"
+            ReviewerRefused inner -> case inner of
+                Reviewer.KeptLocked {} -> "reviewer_locked"
+                Reviewer.SpanRefused spanned -> spanCode Reviewer.kind.noun spanned
+            Unjudged {} -> "requirement_unjudged"
+            Ungroupable inner -> case inner of
+                Requirement.NotLive {} -> "grouped_not_live"
+                Requirement.Overlapping {} -> "groups_overlap"
+                Requirement.Ungrouped {} -> "requirement_ungrouped"
+                Requirement.TooManyGroups {} -> "too_many_groups"
+            SweptAlone -> "swept_alone"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
@@ -1725,6 +2532,56 @@ refusalCode =
             SqlNotReadOnly -> "sql_not_read_only"
             SqlNotOneStatement -> "sql_not_one_statement"
             SqlError {} -> "sql_error"
+        ReReviewLeft {} -> "re_review_left"
+
+{- | The code of a work graph's refusal: an edit of the plan's names the
+kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.
+-}
+graphCode :: Text -> Work.Refusal i -> Text
+graphCode noun = \case
+    Work.Unknown {} -> "unknown_" <> noun
+    Work.Exists {} -> noun <> "_exists"
+    Work.Cycle {} -> noun <> "_cycle"
+    Work.Dropped {} -> noun <> "_dropped"
+    Work.Needed {} -> noun <> "_needed"
+
+-- | The code of a child-run kind's refusal, as 'graphCode' names its plan's.
+childCode :: Text -> Work.ChildRefusal i -> Text
+childCode noun = \case
+    Work.ChildGraph graph -> graphCode noun graph
+    Work.StillRunning {} -> "still_running"
+    Work.SpawnedTwice {} -> "spawned_twice"
+    Work.UnknownChild {} -> "unknown_child"
+    Work.ChildOver {} -> "child_over"
+    Work.AtWork {} -> "at_work"
+    Work.StopUntriaged {} -> "stop_untriaged"
+    Work.AwaitsUser {} -> "awaits_user"
+    Work.Busy {} -> "busy"
+
+-- | The code of a span kind's refusal, as 'graphCode' names its plan's.
+spanCode :: Text -> Work.SpanRefusal i -> Text
+spanCode noun = \case
+    Work.SpanGraph graph -> graphCode noun graph
+    Work.Unsettled {} -> "unsettled"
+    Work.Full {} -> "plan_full"
+    Work.Unstopped {} -> "unstopped"
+    Work.NotLive {} -> "not_live"
+    Work.VersionDone {} -> "version_done"
+    Work.OutOfRetries {} -> "out_of_retries"
+    Work.OutOfSuccessors {} -> "out_of_successors"
+    Work.NeverSent {} -> "never_sent"
+
+-- | @state task add@ as a fix names it: its required arguments.
+taskAddUsage :: Text
+taskAddUsage = "state task add <id> <title> --base <base> --branch <branch> --fuel <fuel>"
+
+-- | @state task change@ as a fix names it, to build on other tasks.
+taskChangeUsage :: Text
+taskChangeUsage = "state task change <id> --base <base> --after <id>,...|none"
+
+-- | @state slice change@ as a fix names it, to wait on other slices.
+sliceChangeUsage :: Text
+sliceChangeUsage = "state slice change <id> --after <id>,...|none"
 
 -- | Where the run is, by its state's name.
 atText :: Node -> Text
@@ -1739,19 +2596,20 @@ hand-back is listed even with no child open: the name is what the reader lacks.
 At a fork of child runs nothing is recorded: the fix is the child's brief.
 -}
 unknownEvent :: OpenGraph -> RunState -> Text -> Failure
-unknownEvent g state name = case Fold.forkingAt g state of
-    Just _ ->
-        Failure
-            BadInput
-            ("no event " <> name)
-            ( "at "
-                <> atText state.at
-                <> ", run "
-                <> spawnChildOption.command
-                <> ", then "
-                <> spawnChildOption.means
-            )
-            spawnChildOption.command
+unknownEvent g state name = case Fold.forkingFlow g state.at of
+    Just flow ->
+        let spawn = spawnChildOption flow
+         in Failure
+                BadInput
+                ("no event " <> name)
+                ( "at "
+                    <> atText state.at
+                    <> ", run "
+                    <> spawn.command
+                    <> ", then "
+                    <> spawn.means
+                )
+                spawn.command
     Nothing ->
         Failure
             BadInput
@@ -1808,21 +2666,26 @@ closest name events = case (sameStep, events) of
         (step, _) -> [e | e@(event, _) <- events, (step <> ".") `Text.isPrefixOf` event]
 
 {- | The task's latest child, whose stop awaits triage, while a retry is
-left ('Fan.retryLeft'): what @state retry@ triages and retries.
+left ('Work.retryLeft'): what @state retry@ triages and retries.
 -}
 retryOf :: RunState -> TaskId -> Either Failure (Task, Child, Stop)
-retryOf state task = case ( Fan.lookupTask fan task
+retryOf state task = case ( Task.lookupTask fan task
                           , lookup
                                 (Tasked task)
-                                [(Fan.childTaskId child, stopped) | stopped@(child, _) <- Fan.untriaged fan]
+                                [ (Task.childTaskId child, stopped)
+                                | stopped@(child, _) <- Work.untriaged Task.kind fan
+                                ]
                           ) of
     (Nothing, _) -> Left (refused "the breakdown has no such task" "state show")
     (Just _, Nothing) -> Left (refused "no stopped child of it awaits triage" "state next")
     (Just _, Just (child, _))
-        | not (Fan.retryLeft fan task) ->
+        | not (Work.retryLeft Task.kind (Fold.fuelOf state) fan task) ->
             Left
                 ( refused
-                    (tshow (Fan.tries fan task) <> " children tried it, its one retry is spent")
+                    ( tshow (Work.tries Task.kind fan task)
+                        <> " children tried it, "
+                        <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
+                    )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
                     ( "state ask --kind Stuck --from "
                         <> runIdText child.run
@@ -1837,6 +2700,11 @@ retryOf state task = case ( Fan.lookupTask fan task
   where
     fan = Fold.taskFan state task
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
+    retriesSpent :: Natural -> Text
+    retriesSpent = \case
+        0 -> "it gets no retry"
+        1 -> "its one retry is spent"
+        n -> "its " <> tshow n <> " retries are spent"
 
 {- | A question its asker has not open already, and the run has no answer
 to: the same one again would wait twice on one answer, or again on one

@@ -1,14 +1,16 @@
--- | A breakdown and a task file read as the 10x and the chief write them.
+-- | A task, and a legacy breakdown's tasks, read as the log spells them.
 module State.Run.CodecSpec (spec) where
 
+import Data.Aeson (Value, eitherDecodeStrictText)
+import Data.Aeson.Types (Parser, parseEither)
+import Data.Bifunctor (first)
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Run.Codec (
-    decodeBreakdown,
-    decodeTask,
     prStates,
     taskStateArgs,
     taskStateName,
@@ -21,12 +23,13 @@ import State.Run.Event (
     Task (..),
     TaskId (..),
     TaskState (..),
+    Tasks,
     Url (..),
     taskList,
  )
 import State.Run.EventGen (epicNamed, genTaskState, replacing, titled)
-import State.Run.RunGen (breakdownJson, plainTask, roundTask, taskFileJson)
-import State.Step.Artifact (parseNamesOrNone, shellPath)
+import State.Run.RunGen (breakdownJson, plainTask, roundTask, taskJson)
+import State.Step.Artifact (breakdownOf, parseNamesOrNone, shellPath, taskOf)
 import State.Step.Artifact qualified as Artifact (Task (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -66,38 +69,38 @@ spec = describe "State.Run.Codec" $ do
                        ]
 
     it "reads a task file as a breakdown spells each task" $
-        decodeTask (taskFileJson (plainTask "fix" ["t1"]))
+        decodeTask (taskJson (plainTask "fix" ["t1"]))
             `shouldBe` Right (plainTask "fix" ["t1"])
 
     it "reads a task's shape and plan as the log tags them" $
         map
-            (\task -> decodeTask (taskFileJson task) == Right task)
+            (\task -> decodeTask (taskJson task) == Right task)
             [roundTask "t1" "https://pr/1", (plainTask "t1" []) {plan = ParentDecided}]
             `shouldBe` [True, True]
 
     it "reads a task's repo and worktree, each without the other" $
         map
-            (\task -> decodeTask (taskFileJson task) == Right task)
+            (\task -> decodeTask (taskJson task) == Right task)
             [placed, placed {worktree = Nothing}, placed {repo = Nothing}]
             `shouldBe` [True, True, True]
 
     it
         "reads a task's flow, an engineer's where the task names none, as a breakdown older than flows"
-        $ map (fmap (.flow) . decodeTask . taskFileJson) [ledBy10x, plainTask "t1" []]
+        $ map (fmap (.flow) . decodeTask . taskJson) [ledBy10x, plainTask "t1" []]
             `shouldBe` [Right TenXFlow, Right EngineerFlow]
 
     it "reads a task the chief leads by its flow's name" $
         fmap
             (.flow)
-            (decodeTask (taskFileJson ledBy10x `replacing` ("\"10x\"", "\"chief\"")))
+            (decodeTask (taskJson ledBy10x `replacing` ("\"10x\"", "\"chief\"")))
             `shouldBe` Right ChiefFlow
 
     it "refuses a task's flow no role leads" $
-        decodeTask (taskFileJson ledBy10x `replacing` ("\"10x\"", "\"qa\""))
+        decodeTask (taskJson ledBy10x `replacing` ("\"10x\"", "\"qa\""))
             `shouldBe` Left "Error in $: unknown flow \"qa\""
 
     it "refuses a repo not OWNER/REPO of shell-inert characters" $
-        [ decodeTask (taskFileJson placed `replacing` ("\"o/r\"", hostile))
+        [ decodeTask (taskJson placed `replacing` ("\"o/r\"", hostile))
         | hostile <-
             [ "\"o/r/x\""
             , "\"/r\""
@@ -122,7 +125,7 @@ spec = describe "State.Run.Codec" $ do
     it "refuses a worktree not absolute or of characters a shell reads" $ do
         let hostile = ["\"wt\"", "\"/w t\"", "\"/w;x\"", "\"/w$(x)\"", "\"/w`x`\"", "\"/w|x\""]
         map
-            (\raw -> decodeTask (taskFileJson placed `replacing` ("\"/wt\"", raw)))
+            (\raw -> decodeTask (taskJson placed `replacing` ("\"/wt\"", raw)))
             hostile
             `shouldBe` map
                 ( \raw ->
@@ -137,14 +140,14 @@ spec = describe "State.Run.Codec" $ do
         map
             decodeTask
             [ "[]"
-            , taskFileJson (plainTask "fix" [])
+            , taskJson (plainTask "fix" [])
                 `replacing` ("\"fuel\":\"balanced\"", "\"fuel\":\"huge\"")
             ]
             `shouldBe` [ Left "Error in $: parsing task failed, expected Object, but encountered Array"
                        , Left "Error in $: unknown fuel \"huge\""
                        ]
 
-    describe "a comma list or none, as --deps, --blocks and Touches: give it" $ do
+    describe "a comma list or none, as --after, --blocks and Touches: give it" $ do
         let names = parseNamesOrNone (\name -> if name == "bad" then Left name else Right name)
         it "reads_back_each_name_once_however_spaced" . hedgehog $ do
             listed <- forAll (Gen.list (Range.linear 1 6) (Gen.element ["t1", "t2", "t3"]))
@@ -162,12 +165,12 @@ spec = describe "State.Run.Codec" $ do
                     , (plainTask "t2" []) {base = OnTask (TaskId "t1")}
                     , (plainTask "t2" []) {title = titled "Pay by card"}
                     ]
-            map (decodeTask . taskFileJson) tasks `shouldBe` map Right tasks
+            map (decodeTask . taskJson) tasks `shouldBe` map Right tasks
 
         it "refuses a title that is blank or more than one line" $
             map
                 ( \raw ->
-                    decodeTask (taskFileJson (plainTask "t1" []) `replacing` ("\"Task t1\"", raw))
+                    decodeTask (taskJson (plainTask "t1" []) `replacing` ("\"Task t1\"", raw))
                 )
                 ["\"\"", "\" \"", "\"a\\nb\""]
                 `shouldBe` map
@@ -176,7 +179,7 @@ spec = describe "State.Run.Codec" $ do
 
         it "refuses a bare branch name as a base, naming the three forms" $
             decodeTask
-                ( taskFileJson (plainTask "t1" [])
+                ( taskJson (plainTask "t1" [])
                     `replacing` ("{\"kind\":\"on_default\"}", "\"main\"")
                 )
                 `shouldBe` Left
@@ -189,20 +192,17 @@ spec = describe "State.Run.Codec" $ do
             map
                 ( \raw ->
                     decodeTask
-                        (taskFileJson (plainTask "t1" []) `replacing` ("{\"kind\":\"on_default\"}", raw))
+                        (taskJson (plainTask "t1" []) `replacing` ("{\"kind\":\"on_default\"}", raw))
                 )
                 ["{\"kind\":\"on_branch\"}", "{\"kind\":\"on_epic\",\"epic\":\"a b\"}"]
                 `shouldBe` [ Left "Error in $: unknown base \"on_branch\""
                            , Left "Error in $: unknown epic name \"a b\""
                            ]
 
-        it "refuses the ids add and head, which state record task takes as words" $
-            map (decodeTask . taskFileJson . (`plainTask` [])) ["add", "head"]
-                `shouldBe` [ Left
-                                "Error in $: task id \"add\" is taken by state record task add: name the task otherwise"
-                           , Left
-                                "Error in $: task id \"head\" is taken by state record task head: name the task otherwise"
-                           ]
+        it "refuses the id head, which state record task takes as a word" $
+            decodeTask (taskJson (plainTask "head" []))
+                `shouldBe` Left
+                    "Error in $: task id \"head\" is taken by state record task head: name the task otherwise"
 
         it "refuses a breakdown whose task is based on a later task, or on itself" $
             map
@@ -223,3 +223,14 @@ ledBy10x = (plainTask "t1" []) {Artifact.flow = TenXFlow}
 -- | A task whose breakdown names its repo and worktree.
 placed :: Task
 placed = (plainTask "t1" []) {repo = Just (Repo "o" "r"), worktree = shellPath "/wt"}
+
+-- | A legacy breakdown's JSON array of tasks, decoded as the log decodes it.
+decodeBreakdown :: Text -> Either Text Tasks
+decodeBreakdown = decodedBy breakdownOf
+
+-- | One task's JSON, decoded as the log decodes it.
+decodeTask :: Text -> Either Text Task
+decodeTask = decodedBy taskOf
+
+decodedBy :: (Value -> Parser a) -> Text -> Either Text a
+decodedBy parser raw = first Text.pack (eitherDecodeStrictText raw >>= parseEither parser)

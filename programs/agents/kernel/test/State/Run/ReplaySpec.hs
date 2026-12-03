@@ -1,0 +1,179 @@
+{- | In-flight logs, as rows a kernel stored, replay to the same run: what
+@state show@, @state next@ and @state resume@ print of each is pinned. The
+rows are fixed text written once (@state dump@'s JSON Lines), so the test
+reads old bytes through the store's decode path, never a re-encode by this
+kernel.
+-}
+module State.Run.ReplaySpec (spec) where
+
+import Data.Aeson (Value, eitherDecodeStrictText, encode, withObject, (.:))
+import Data.Aeson.Types (Parser, parseEither)
+import Data.ByteString.Lazy qualified as LBS
+import Data.Entity.Event (EventRow (..))
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8)
+import Data.Text.IO qualified as Text
+import Effects.Log (Logged (..), loggedUntil, shipped)
+import State.Category.Graph (OpenGraph)
+import State.Cli.Resume qualified as Resume
+import State.Cli.View (showRun)
+import State.Golden (golden)
+import State.Protocol.Advice (Facts (..), advise)
+import State.Protocol.Printed (printed)
+import State.Review.Reviewer (ReviewerId (GroupId))
+import State.Run.Event (
+    Envelope (..),
+    Event (ReviewerDropped),
+    Picks (..),
+    StateName (..),
+    stepTook,
+ )
+import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
+import State.Run.RunGen (g, loadSteps, reviewGraph, tenXGraph)
+import State.Step.Review (Outcome (PickFinal))
+import State.Table (Steps)
+import Test.Hspec (Spec, describe, it, runIO, shouldBe)
+
+spec :: Spec
+spec = describe "an in-flight log, as stored" $ do
+    steps <- runIO loadSteps
+    {- Written by the kernel of the fan-out ("State.Run.Fan"), never since: a
+    breakdown of six tasks, a stacked one rebased once its base merged, one
+    merged, one in CI with a held wake acted on and one still held, one in
+    review, one in a round and respawned, one parked, one added, then a
+    restart and a resume.
+    -}
+    tenXLog <- runIO (stored "10x-inflight")
+    {- Written before verdicts were keyed by requirement id: an engineer run
+    at its second fix, its two picks at version 1, each judging the
+    requirements by their text, the same row and one not met in both.
+    -}
+    midReview <- runIO (stored "engineer-mid-review")
+    -- The same run on to its third review and a final pick at version 1 too.
+    textVerdicts <- runIO (stored "engineer-text-verdicts")
+    {- The same run cut after its slice's merge and the implement.done that
+    merge logged, before implement was a pure join past the slices' await.
+    -}
+    implemented <- runIO (stored "engineer-implemented")
+    {- A review run cut after its reviewers handed back and the
+    await_reviewers.done the lead recorded, before the reviewers were a fork
+    whose await goes on by itself.
+    -}
+    awaited <- runIO (stored "review-awaited")
+    it
+        "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
+        ( golden
+            "replay/10x-inflight.txt"
+            (views steps tenXGraph (replayed tenXGraph tenXLog))
+        )
+    it
+        "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
+        (golden "replay/engineer-mid-review.txt" (views steps g (replayed g midReview)))
+    it
+        "replays an old engineer run's implement.done after its last merge as a no-op, to skip_refactor"
+        ( golden
+            "replay/engineer-implemented.txt"
+            (views steps g (replayed g implemented))
+        )
+    it
+        "replays an old review run's await_reviewers.done, a retired row, as a no-op, to judge"
+        ( golden
+            "replay/review-awaited.txt"
+            (views steps reviewGraph (replayed reviewGraph awaited))
+        )
+    it
+        "replays an old review run cut while its reviewers run at their await: group.done came before their plants"
+        ( golden
+            "replay/review-spawned.txt"
+            (views steps reviewGraph (replayed reviewGraph (rowsUpTo 10 awaited)))
+        )
+    it
+        "holds an old review run at its await after group.done, before the reviewers it plants"
+        $ nodeName (snd (replayed reviewGraph (rowsUpTo 6 awaited))).at
+            `shouldBe` StateName "review_agents"
+    it
+        "leaves the reviewers' await once the rest hand back, a group's reviewer dropped before its spawn"
+        $ let rows = Text.lines awaited
+              -- Planted both, spawned and handed back blockers alone.
+              (logged, _) = replayed reviewGraph (Text.unlines (take 9 rows <> [rows !! 10]))
+              drop' =
+                (NonEmpty.last logged)
+                    { seq = (NonEmpty.last logged).seq + 1
+                    , event = ReviewerDropped (GroupId 1)
+                    }
+           in nodeName . (.at) <$> replay reviewGraph (logged <> (drop' :| []))
+                `shouldBe` Right (StateName "judge")
+    it
+        "replays an engineer run past its review by text verdicts to describe"
+        ( golden
+            "replay/engineer-text-verdicts.txt"
+            (views steps g (replayed g textVerdicts))
+        )
+    it
+        "takes a new pick with no verdict at that run's third review: it holds no requirement"
+        $ let atPick = Text.unlines (init (Text.lines textVerdicts))
+              (logged, _) = replayed g atPick
+              final =
+                (NonEmpty.last logged)
+                    { seq = fromIntegral (length logged) + 1
+                    , event = stepTook (PickFinal (Picks Set.empty Map.empty))
+                    }
+           in nodeName . (.at) <$> replay g (logged <> (final :| []))
+                `shouldBe` Right (StateName "describe")
+
+-- | The fixture's rows, as @state dump@ printed them.
+stored :: String -> IO Text
+stored name = Text.readFile ("test/golden/replay/" <> name <> ".jsonl")
+
+-- | The fixture's first @n@ rows: the run as it stood at that seq.
+rowsUpTo :: Int -> Text -> Text
+rowsUpTo n = Text.unlines . take n . Text.lines
+
+-- | The run's log, read from the rows as the store reads them, and the run it replays to.
+replayed :: OpenGraph -> Text -> (NonEmpty Envelope, RunState)
+replayed graph rows = case loggedUntil shipped Nothing (map rowOf (Text.lines rows)) of
+    Left unread -> error ("a stored row does not read: " <> show unread)
+    Right Logged {events = []} -> error "the fixture holds no event"
+    Right Logged {events = first : rest} ->
+        (first :| rest, either (error . show) id (replay graph (first :| rest)))
+
+-- | What @state show@, @state next@ and @state resume@ print of the run.
+views :: Steps -> OpenGraph -> (NonEmpty Envelope, RunState) -> Text
+views steps graph (logged, state) =
+    Text.unlines
+        [ "== state show"
+        , showRun steps graph state (fst (unvoided (toList logged)))
+        , "== state next"
+        , printed state (advise steps graph (Facts Nothing Nothing []) state)
+        , "== state resume"
+        , Resume.packet (Resume.Input state logged Map.empty)
+        ]
+
+{- | A row from its @state dump@ line. Its @data@ object is printed again by
+aeson, which keeps every key and value: the event decoder reads the JSON, not
+its spacing or key order.
+-}
+rowOf :: Text -> EventRow
+rowOf line = either (error . ("not a dump line: " <>)) id $ do
+    value <- eitherDecodeStrictText line
+    parseEither parser value
+  where
+    parser :: Value -> Parser EventRow
+    parser = withObject "dump line" $ \o -> do
+        payload <- o .: "data"
+        EventRow
+            <$> o .: "run_id"
+            <*> o .: "seq"
+            <*> o .: "schema_version"
+            <*> o .: "type"
+            <*> o .: "time"
+            <*> o .: "session_id"
+            <*> o .: "head_sha"
+            <*> o .: "hook_digest"
+            <*> pure (decodeUtf8 (LBS.toStrict (encode (payload :: Value))))

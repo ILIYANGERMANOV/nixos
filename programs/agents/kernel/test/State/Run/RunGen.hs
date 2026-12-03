@@ -4,23 +4,30 @@ module State.Run.RunGen (
     tenXGraph,
     architectGraph,
     chiefGraph,
+    reviewGraph,
     ticketUrl,
     ticketWritten,
     userConfirms,
     securityGraph,
     securityScope,
     scopedIn,
+    forkGraph,
     flowGraph,
     tenXAt,
     plainTask,
     roundTask,
     breakdownJson,
-    taskFileJson,
+    taskJson,
+    taskAddArgs,
+    breakdownArgs,
     childOf,
     refTo,
     sha,
+    mergeSha,
     commit,
     happyPath,
+    toSlice,
+    oneSliceMerged,
     refined,
     refinedTranscript,
     researchedIn,
@@ -54,12 +61,14 @@ import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
 import State.Category.Flow (
     Flow (..),
+    Group (..),
     Name (..),
+    Runner,
     ScopePath,
     scopePath,
     unqualify,
  )
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), fuelName)
 import State.Category.Graph (
     Edge (..),
     LoopAt (..),
@@ -68,9 +77,10 @@ import State.Category.Graph (
     Place (..),
     graph,
     outOf,
+    placeName,
  )
 import State.Category.Graph qualified as Graph
-import State.Category.Path (unrecorded)
+import State.Category.Path (awaitDone, landing, unrecorded)
 import State.Category.Step (
     EventName (..),
     OutcomeName (..),
@@ -78,25 +88,31 @@ import State.Category.Step (
  )
 import State.Category.Ty (NotSum, TyOf (..))
 import State.Flow.Block (review)
+import State.Flow.Collect (Sing (Collect))
+import State.Flow.Combinator (parallel)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
+import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (Above (..), Kind (Confirm), QId (..), Question (..))
+import State.Run.Codec (flowText)
 import State.Run.Event
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     fuelSet,
     genOutcomeNamed,
     line,
+    listedOf,
     logOf,
     oneLine,
     run,
     runId,
+    sliceId,
+    sliceOf,
     start,
     started,
-    tasksOf,
     titled,
  )
 import State.Run.Fold (
@@ -104,10 +120,22 @@ import State.Run.Fold (
     Refusal,
     RunState (..),
     append,
+    childFork,
     replay,
  )
-import State.Step.Artifact (taskEncoding)
-import State.Step.Build (Outcome (..))
+import State.Step.Artifact (
+    baseText,
+    branchText,
+    nonBlankText,
+    planName,
+    repoText,
+    shellPathText,
+    taskEncoding,
+    taskIdText,
+    topicText,
+    urlText,
+ )
+import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Catalog (outcome)
 import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (Outcome (..), engineers)
@@ -134,8 +162,21 @@ securityScope = scopePath "security"
 scopedIn :: (NotSum o) => Name -> Flow s 'Ctx 'Nothing o -> OpenGraph
 scopedIn name flow = either (error . show) id (graph (Scope name flow))
 
+{- | A fork of the runner's children straight from the start, at state
+@kids@, joined at collect.
+-}
+forkGraph :: Runner -> OpenGraph
+forkGraph runner =
+    either
+        (error . show)
+        id
+        (graph (parallel (Group "kids" runner) Id :> Do Collect :> Do Refactor))
+
 tenXGraph :: OpenGraph
 tenXGraph = either (error . show) id (graph tenX)
+
+reviewGraph :: OpenGraph
+reviewGraph = either (error . show) id (graph reviewRun)
 
 architectGraph :: OpenGraph
 architectGraph = either (error . show) id (graph architect)
@@ -171,6 +212,7 @@ flowGraph = \case
     TenXFlow -> tenXGraph
     ArchitectFlow -> architectGraph
     ChiefFlow -> chiefGraph
+    ReviewFlow -> reviewGraph
 
 {- | A 10x run, by the user, at its fan-out with these
 tasks, then these events.
@@ -182,11 +224,11 @@ tenXAt tasks events =
         id
         (replay tenXGraph (logOf (Started tenXStart :| toFanOut <> events)))
   where
-    tenXStart = start {Event.flow = TenXFlow}
+    tenXStart = start {Event.flow = Leads TenX}
     toFanOut =
         [ fuelSet Balanced
         , Overridden (StateName "breakdown") "the plan is agreed"
-        , stepTook (BreakdownDone engineers (tasksOf tasks))
+        , stepTook (BreakdownDone engineers (listedOf tasks))
         ]
 
 -- | A task on its own branch off main, Balanced, light, after these tasks.
@@ -217,9 +259,45 @@ roundTask name pr = (plainTask name []) {shape = RoundOn (Url pr)}
 breakdownJson :: [Task] -> Text
 breakdownJson = encoded . list taskEncoding
 
--- | The file the 10x writes for @task add@: a task as the log spells it.
-taskFileJson :: Task -> Text
-taskFileJson = encoded . taskEncoding
+{- | The calls that record an agreed breakdown of these tasks, in this
+order: the override past the plan's agreement, a @state task add@ per task,
+then @breakdown.done@.
+-}
+breakdownArgs :: [Task] -> [[Text]]
+breakdownArgs tasks =
+    ["override", "breakdown", "the", "plan", "is", "agreed"]
+        : map taskAddArgs tasks
+            <> [["record", "breakdown.done"]]
+
+{- | @state task add@'s arguments for this task, every option given, so the
+task it records is this one whole.
+-}
+taskAddArgs :: Task -> [Text]
+taskAddArgs task =
+    ["task", "add", taskIdText task.id, nonBlankText task.title]
+        <> ["--base", baseText task.base, "--branch", branchText task.branch]
+        <> ["--fuel", fuelName task.fuel]
+        <> ["--after", names (map taskIdText task.deps)]
+        <> ["--qa", yesNo task.qa, "--heavy", yesNo task.heavy]
+        <> ["--security", names (map topicText (Set.toList task.security))]
+        <> ["--shape", shapeArg task.shape, "--plan", planName task.plan]
+        <> foldMap (\repo -> ["--repo", repoText repo]) task.repo
+        <> foldMap (\path -> ["--worktree", Text.pack (shellPathText path)]) task.worktree
+        <> ["--flow", flowText task.flow]
+  where
+    names = \case
+        [] -> "none"
+        listed -> Text.intercalate "," listed
+    yesNo = \case
+        True -> "yes"
+        False -> "no"
+    shapeArg = \case
+        OwnPr -> "own_pr"
+        RoundOn url -> "round_on:" <> urlText url
+
+-- | A task as the log spells it.
+taskJson :: Task -> Text
+taskJson = encoded . taskEncoding
 
 encoded :: Encoding -> Text
 encoded = decodeUtf8 . LBS.toStrict . encodingToLazyByteString
@@ -238,25 +316,24 @@ childOf child task = Child (runId child) (Tasked (refTo task)) (Text.unpack chil
 sha :: Sha
 sha = Sha "abc123"
 
+-- | A full commit sha, as a slice's merge records it.
+mergeSha :: Sha
+mergeSha = Sha (Text.replicate 4 "0123456789")
+
 commit :: Commit
 commit = Commit sha Set.empty
 
 -- | An engineer run from its gather to its PR ready: one researcher, the plan confirmed, a clean review.
 happyPath :: [Event]
 happyPath =
-    researchedIn "gather"
-        <> enoughIn "gather"
+    toSlice
+        <> oneSliceMerged
         <> map
             (Took mempty)
-            ( [outcome (PlanDone "plan.md")]
-                <> refined
-                <> [outcome ConfirmConfirmed]
-                <> [ outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))
-                   , outcome (ImplementDone commit)
-                   , runOf "refactor"
-                   , outcome (RefactorDone sha)
-                   , outcome (ReviewClean sha)
-                   ]
+            ( [ runOf "refactor"
+              , outcome (RefactorDone sha)
+              , outcome (ReviewClean sha)
+              ]
                 <> [ outcome (DescribeDone sha)
                    , outcome (VisualDone sha)
                    , outcome (SimplifyPrDone sha)
@@ -264,6 +341,31 @@ happyPath =
                    , outcome (ReadyDone (Url "u"))
                    ]
             )
+
+-- | From the gather to @slice@: one researcher, the plan confirmed, the draft PR open.
+toSlice :: [Event]
+toSlice =
+    researchedIn "gather"
+        <> enoughIn "gather"
+        <> map
+            (Took mempty)
+            ( [outcome (PlanDone "plan.md")]
+                <> refined
+                <> [outcome ConfirmConfirmed]
+                <> [outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))]
+            )
+
+{- | One slice drawn at @slice@, its implementer done and its branch merged:
+from @slice@ past the slices' await, which the merge leaves, and its join.
+-}
+oneSliceMerged :: [Event]
+oneSliceMerged =
+    [ SliceAdded (sliceOf "s1" [])
+    , Took mempty (outcome SliceDone)
+    , SliceMoved (sliceId "s1") (WorkerSent 1)
+    , SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone)
+    , SliceMoved (sliceId "s1") (SliceMerged mergeSha)
+    ]
 
 -- | A plan's refine passes run, then its presentation: from @plan@'s done to @confirm@.
 refined :: [AnyOutcome]
@@ -360,26 +462,54 @@ genAcceptedOn own on = do
     go 0 _ _ = pure []
     go k state n = case state.at of
         -- At a fan-out's await, only the 10x's own events, which this draws none of, move the run.
-        At place -> do
-            took <-
-                Gen.frequency
-                    ( handBack place
-                        : [ (if stays place edge then 5 else 1, tookBy place name)
-                          | isNothing (unrecorded on place)
-                          , (name, edge) <- outOf place on.edges
-                          ]
-                    )
-            case appended state n took of
-                Right (next, m) -> (took <>) <$> go (k - 1) next m
-                Left _ -> go (k - 1) state n
+        At place ->
+            Gen.frequency
+                ( handBack place
+                    : sliced place
+                        <> pastChildRuns place
+                        <> [ (if stays place edge then 5 else 1, tookBy place name)
+                           | isNothing (unrecorded on place)
+                           , (name, edge) <- outOf place on.edges
+                           ]
+                )
+                >>= taken k state n
         Out -> pure []
         Graph.Exit -> pure []
+    taken k state n took = case appended state n took of
+        Right (next, m) -> (took <>) <$> go (k - 1) next m
+        Left _ -> go (k - 1) state n
     {- A researcher in the background may hand back wherever the run is, which
     closes nothing. No span is logged: a span's end names its start's seq, and
     a generated run stays free of seq references, so a property may splice
     lines into it (a stopgap, a turn away) and replay it unchanged.
     -}
     handBack place = (1, pure [Took place.scope (outcome ResearchHandedBack)])
+    {- The engineer's slices, so its run gets past @slice@ and their await:
+    a slice drawn at the one, merged at the other. A second is refused.
+    -}
+    sliced place = case placeName place of
+        StateName "slice" -> [(5, pure [SliceAdded (sliceOf "s1" [])])]
+        StateName "implementers" -> [(5, pure oneMerged)]
+        _ -> []
+    oneMerged = [e | e@(SliceMoved _ _) <- oneSliceMerged]
+    {- Past a fork of child runs, such as the engineer's review: a child's
+    spawn and hand-back would name a run the store lacks, which a property
+    storing the log refuses, so an override moves the run to where the
+    await's done lands.
+    -}
+    pastChildRuns place =
+        [ (5, pure [Overridden (placeName after) "past the child runs"])
+        | Just after <- [childRunsLanding place]
+        ]
+    childRunsLanding place = do
+        (spawn, _) <- childFork on place
+        awaited <- atPlace spawn.to
+        done <- awaitDone on awaited
+        atPlace (landing on done.to)
+    atPlace = \case
+        At place -> Just place
+        Out -> Nothing
+        Graph.Exit -> Nothing
     -- Each line accepted, in order: the run after them and the next seq; none when one is refused or logged already.
     appended ::
         RunState -> Natural -> [Event] -> Either (Maybe Refusal) (RunState, Natural)

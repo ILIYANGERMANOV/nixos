@@ -23,6 +23,7 @@ module State.Category.Graph (
     Clash (..),
     graph,
     places,
+    reachable,
     innermost,
     leaving,
     outOf,
@@ -41,7 +42,6 @@ import Data.Type.Equality ((:~:) (Refl))
 
 -- Flow's 'Exit' is qualified: 'Exit' here is the 'Node'.
 import State.Category.Flow (
-    AgentRole,
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -66,6 +66,7 @@ import State.Category.Flow (
     Joined (..),
     Joins (..),
     Name (..),
+    Runner,
     ScopePath,
     fanEvent,
     nameText,
@@ -162,6 +163,8 @@ data OpenGraph = OpenGraph
     , caps :: Map Metered Cap
     , groupStates :: Map Place GroupAt
     -- ^ The 'Fork' and 'Await' states, by group in its scopes.
+    , joins :: Map Place OutcomeName
+    -- ^ The pure joins ('State.Category.Step.PureJoin'), each by the outcome it goes on by.
     }
     deriving stock (Eq, Show)
 
@@ -188,6 +191,11 @@ data Clash
       NotAwaited Place Name
     | -- | Two states of one name: an event names its state, so one would stand for both.
       SameState StateName
+    | {- | A pure join ('State.Category.Step.PureJoin') entered other than
+      by an 'Await''s done: it goes on at once, so the work before it
+      would go unawaited.
+      -}
+      JoinNotAwaited Place
     deriving stock (Eq, Show)
 
 {- | A whole flow starts from one type and ends in one, so it has one in port
@@ -200,7 +208,7 @@ graph flow = whole =<< part flow
 whole :: (NotSum i, NotSum o) => Part i e o -> Either Clash OpenGraph
 whole p = do
     inPort <- entryOf p
-    let edges = fmap (fmap node) p.edges
+    let edges = fmap (fmap nodeOf) p.edges
         reached = reachable inPort edges
         g =
             OpenGraph
@@ -216,6 +224,7 @@ whole p = do
                         p.loops
                 , caps = Map.filterWithKey (\metered _ -> Set.member metered.place reached) p.caps
                 , groupStates = Map.restrictKeys p.groups reached
+                , joins = Map.restrictKeys p.joins reached
                 }
     case [ name
          | (name, n) <-
@@ -232,6 +241,14 @@ whole p = do
          ] of
         [] -> pure ()
         place : _ -> Left (RefuseWithoutWayOut place)
+    case [ place
+         | place <- Map.keys g.joins
+         , place == inPort
+            || or
+                [notAwait from | ((from, _), edge) <- Map.toList g.edges, edge.to == At place]
+         ] of
+        [] -> pure ()
+        place : _ -> Left (JoinNotAwaited place)
     case [ (place, group)
          | (place, Forking group) <- Map.toList p.groups
          , Set.member place reached
@@ -241,14 +258,21 @@ whole p = do
         (place, group) : _ -> Left (NotAwaited place group.group)
   where
     awaitsOf group = Map.keysSet (Map.filter (== Awaiting group) p.groups)
+    notAwait from = case Map.lookup from p.groups of
+        Just (Awaiting _) -> False
+        Just (Forking _) -> True
+        Nothing -> True
     refuses = \case
         Refuse -> True
         Stop -> False
         Extend -> False
-    node = \case
-        ToState place -> At place
-        ToOut _ -> Out
-        ToExit _ -> Exit
+
+-- | Where an edge goes, as a whole graph draws it.
+nodeOf :: To e o -> Node
+nodeOf = \case
+    ToState place -> At place
+    ToOut _ -> Out
+    ToExit _ -> Exit
 
 {- | Whether a walk from this state reaches the flow's end or exit without
 passing one of these states: they do not post-dominate it.
@@ -305,14 +329,16 @@ data Part i e o = Part
     , caps :: Map Metered Cap
     , groups :: Map Place GroupAt
     -- ^ The 'Fork' and 'Await' states, by group: 'whole' checks each fork is awaited.
+    , joins :: Map Place OutcomeName
+    -- ^ The pure joins: 'whole' checks each is entered by an await's done.
     }
 
 -- | What a state does to its group's children: starts one, or waits for all.
 data GroupAt = Forking GroupOf | Awaiting GroupOf
     deriving stock (Eq, Show)
 
--- | A group in its scopes, and the role that runs each of its children ('Group').
-data GroupOf = GroupOf {group :: Name, runner :: AgentRole}
+-- | A group in its scopes, and what runs each of its children ('Group').
+data GroupOf = GroupOf {group :: Name, runner :: Runner}
     deriving stock (Eq, Show)
 
 part :: Flow s i e o -> Either Clash (Part i e o)
@@ -352,6 +378,7 @@ glue left right = do
             , loops
             , caps = Map.union first.caps second.caps
             , groups = Map.union first.groups second.groups
+            , joins = Map.union first.joins second.joins
             }
   where
     first = within 0 left
@@ -411,6 +438,7 @@ casePart n = \case
                 , loops
                 , caps = Map.union first.caps others.caps
                 , groups = Map.union first.groups others.groups
+                , joins = Map.union first.joins others.joins
                 }
 
 -- | 'Id', 'Into' or 'Exit': no state, each summand of its in passes on to where it enters.
@@ -422,6 +450,7 @@ passing inPorts =
         , loops = Map.empty
         , caps = Map.empty
         , groups = Map.empty
+        , joins = Map.empty
         }
 
 -- | The codiagonal: the body's exit edges, and an in port straight to its exit, go on as its out.
@@ -449,6 +478,7 @@ inScope scope p =
         , loops = Map.mapKeys (scoped scope) moved.loops
         , caps = moved.caps
         , groups = fmap groupIn moved.groups
+        , joins = moved.joins
         }
   where
     groupIn = \case
@@ -473,15 +503,26 @@ stepPart ::
     (StepSet k, Sig s ~ '(i, e, o), KnownTy i, KnownTy o, NotSum i) =>
     Sing s -> Either Clash (Part i e o)
 stepPart s = do
-    edges <- case outcomes s of
-        Continues continue -> Right [edge continue (ToOut Here) (tyVal @o)]
+    (edges, joins) <- case outcomes s of
+        Continues continue -> Right ([edge continue (ToOut Here) (tyVal @o)], Map.empty)
         ExitsOr exit continue ->
-            Right [exitEdge exit, edge continue (ToOut Here) (tyVal @o)]
+            Right ([exitEdge exit, edge continue (ToOut Here) (tyVal @o)], Map.empty)
         exits@(ExitsOneOf continue) ->
-            Right (exitEdges exits <> [edge continue (ToOut Here) (tyVal @o)])
-        branches@Branches -> Right (branchEdges branches)
+            Right (exitEdges exits <> [edge continue (ToOut Here) (tyVal @o)], Map.empty)
+        branches@Branches -> Right (branchEdges branches, Map.empty)
         OpensChildren -> Left (StaysOutside place)
-    Right (oneState place (Map.fromList edges))
+        PureJoin join ->
+            Right ([edge join (ToOut Here) (tyVal @o)], Map.singleton place join)
+        ChildDone done -> Right ([edge done (ToOut Here) (tyVal @o)], Map.empty)
+    Right
+        Part
+            { inPorts = \Here -> ToState place
+            , edges = Map.fromList edges
+            , loops = Map.empty
+            , caps = Map.empty
+            , groups = Map.empty
+            , joins
+            }
   where
     place = rootPlace (stepName s)
     branchEdges ::
@@ -531,14 +572,17 @@ cappedPart limit atCap s = do
                     (Metered (rootPlace (stepName s)) (stepName s))
                     (Cap (SomeMeter s) limit atCap 0)
             , groups = p.groups
+            , joins = p.joins
             }
 
 summandTy :: forall ss l a. (KnownTy a) => Elem ss l a -> TyVal
 summandTy _ = tyVal @a
 
 {- | The body's continue goes back to its in port; its exit is the loop's
-out. A body that caps no step outside its nested loops is refused: a nested
-loop's caps start afresh each time the run enters it, so they bound nothing here.
+out. A body that caps no step outside its nested loops, on a state a round
+reaches from its entry, is refused: a nested loop's caps start afresh each
+time the run enters it, and a step after the body's exit never runs
+(@Exit :> f@), so neither bounds it.
 -}
 closeLoop ::
     (NotSum a) => Name -> Part a ('Just b) a -> Either Clash (Part a 'Nothing b)
@@ -549,11 +593,13 @@ closeLoop name body = do
             body.loops
             (Map.singleton name LoopAt {entry, body = sources body.edges})
     let nested = foldMap (.body) body.loops
+        reached = reachable entry (fmap (fmap nodeOf) body.edges)
+        bounds place = Set.member place reached && Set.notMember place nested
         closed edge = case edge.to of
             ToOut _ -> Edge (ToState entry) edge.arrow (Just name)
             ToExit exit -> Edge (ToOut exit) edge.arrow edge.back
             ToState place -> Edge (ToState place) edge.arrow edge.back
-    if any ((`Set.notMember` nested) . (.place)) (Map.keys body.caps)
+    if any (bounds . (.place)) (Map.keys body.caps)
         then
             pure
                 body {inPorts = \Here -> ToState entry, edges = fmap closed body.edges, loops}
@@ -655,6 +701,7 @@ cappedFork limit atCap group s =
                 (Metered (rootPlace (stepName s)) (stepName s))
                 (Cap (SomeMeter s) limit atCap 0)
         , groups = p.groups
+        , joins = p.joins
         }
   where
     p = forkPart group (stepName s)
@@ -697,6 +744,7 @@ oneState place edges =
         , loops = Map.empty
         , caps = Map.empty
         , groups = Map.empty
+        , joins = Map.empty
         }
 
 -- | The graph's states. Every state has an edge out, so the edges' keys hold them all.
@@ -760,6 +808,7 @@ movePlaces move p =
             fmap (\at -> at {entry = move at.entry, body = Set.map move at.body}) p.loops
         , caps = Map.mapKeys (\metered -> metered {place = move metered.place}) p.caps
         , groups = Map.mapKeys move p.groups
+        , joins = Map.mapKeys move p.joins
         }
   where
     node = \case

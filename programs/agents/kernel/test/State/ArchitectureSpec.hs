@@ -214,6 +214,7 @@ kernelData =
     , "Data.Projection"
     , "Data.Projection.Column"
     , "Data.Projection.Context"
+    , "Data.Projection.Feedback"
     , "Data.Projection.Gaps"
     , "Data.Projection.Questions"
     , "Data.Projection.Registry"

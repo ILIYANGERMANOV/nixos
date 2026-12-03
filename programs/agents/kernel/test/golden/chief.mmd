@@ -29,10 +29,15 @@ stateDiagram-v2
   state "engineer/confirm" as engineer__confirm
   state "engineer/adjust" as engineer__adjust
   state "engineer/draft" as engineer__draft
+  state "engineer/slice" as engineer__slice
+  state "engineer/implement_slice" as engineer__implement_slice
+  state "engineer/implementers" as engineer__implementers
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
+  state "engineer/spawn_review" as engineer__spawn_review
   state "engineer/review" as engineer__review
+  state "engineer/judged" as engineer__judged
   state "engineer/pick" as engineer__pick
   state "engineer/fix" as engineer__fix
   state "engineer/re_review" as engineer__re_review
@@ -92,11 +97,16 @@ stateDiagram-v2
   state "proposing/adjust" as proposing__adjust
   state "building/open_plan" as building__open_plan
   state "building/draft" as building__draft
+  state "building/slice" as building__slice
+  state "building/implement_slice" as building__implement_slice
+  state "building/implementers" as building__implementers
   state "building/implement" as building__implement
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
   state "reviewing/open_branch" as reviewing__open_branch
+  state "reviewing/spawn_review" as reviewing__spawn_review
   state "reviewing/review" as reviewing__review
+  state "reviewing/judged" as reviewing__judged
   state "reviewing/pick" as reviewing__pick
   state "reviewing/fix" as reviewing__fix
   state "reviewing/re_review" as reviewing__re_review
@@ -167,13 +177,20 @@ stateDiagram-v2
   engineer__confirm --> engineer__draft: confirmed
   engineer__confirm --> engineer__present: questions
   engineer__adjust --> engineer__gather: done
-  engineer__draft --> engineer__implement: done
+  engineer__draft --> engineer__slice: done
+  engineer__slice --> engineer__implement_slice: done
+  engineer__implement_slice --> engineer__implementers: each_done
+  engineer__implement_slice --> engineer__implement_slice: spawned
+  engineer__implementers --> engineer__implement: done
+  engineer__implementers --> engineer__implementers: handed_back
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
-  engineer__skip_refactor --> engineer__review: skip
-  engineer__refactor --> engineer__review: done
-  engineer__review --> engineer__describe: clean
-  engineer__review --> engineer__pick: rows
+  engineer__skip_refactor --> engineer__spawn_review: skip
+  engineer__refactor --> engineer__spawn_review: done
+  engineer__spawn_review --> engineer__review: spawned
+  engineer__review --> engineer__judged: done
+  engineer__review --> engineer__review: handed_back
+  engineer__judged --> engineer__pick: done
   engineer__pick --> engineer__describe: final
   engineer__pick --> engineer__fix: loop
   engineer__fix --> engineer__re_review: done
@@ -267,14 +284,21 @@ stateDiagram-v2
   proposing__confirm --> proposing__present: questions
   proposing__adjust --> proposing__plan: done
   building__open_plan --> building__draft: done
-  building__draft --> building__implement: done
+  building__draft --> building__slice: done
+  building__slice --> building__implement_slice: done
+  building__implement_slice --> building__implementers: each_done
+  building__implement_slice --> building__implement_slice: spawned
+  building__implementers --> building__implement: done
+  building__implementers --> building__implementers: handed_back
   building__implement --> building__skip_refactor: done
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip
   building__refactor --> next: done
-  reviewing__open_branch --> reviewing__review: done
-  reviewing__review --> next: clean
-  reviewing__review --> reviewing__pick: rows
+  reviewing__open_branch --> reviewing__spawn_review: done
+  reviewing__spawn_review --> reviewing__review: spawned
+  reviewing__review --> reviewing__judged: done
+  reviewing__review --> reviewing__review: handed_back
+  reviewing__judged --> reviewing__pick: done
   reviewing__pick --> next: final
   reviewing__pick --> reviewing__fix: loop
   reviewing__fix --> reviewing__re_review: done
@@ -304,3 +328,11 @@ stateDiagram-v2
   next --> fuel: request
   delegates --> [*]: done
   delegates --> delegates: handed_back
+  classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+  classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
+  classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
+  class engineer__implement_slice,engineer__implementers,building__implement_slice,building__implementers scheduler
+  class architect__spawn_delegates,architect__delegates,engineer__spawn_review,engineer__review,reviewing__spawn_review,reviewing__review,spawn_delegates,delegates subflow
+  class 10x__spawn_engineers,10x__engineers schedsub
+  class engineer__implement,engineer__judged,building__implement,reviewing__judged join

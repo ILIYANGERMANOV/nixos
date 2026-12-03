@@ -28,7 +28,7 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   the branch and the request's Fuel from the request, and say both in one
   line. Ask once, through `state ask --kind Pick`, only when the request is
   ambiguous, your guess first. Fuel is per request: at `fuel`, record this
-  request's, `state record fuel.set <level>`, Balanced unless the request
+  request's, `state record fuel.set <level>`, Max unless the request
   says otherwise; then the branch, `state record route.<branch>`. A whole
   flow's own `fuel` state (`engineer/fuel`) takes the same level again.
 - **Branches.** Each runs inline in this run: never its skill's own
@@ -53,7 +53,7 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   - `<dir>`: an engineer's notes, `/tmp/engineer-<owner>-<repo>-<branch slug>/`;
     a 10x's run dir, `~/.10x/<yyyy-mm-dd>-<slug>/` after `git init -q`, also its worktree.
   - Fuel: the brief's line under `Branch:` tells the child. An engineer
-    starts at `fuel` and records the `Fuel:` line itself; a 10x runs at Balanced.
+    starts at `fuel` and records the `Fuel:` line itself; a 10x runs at Max.
   - The run ends only once each child finished or stopped; `state tasks`
     lists each with its last event.
   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Run the one
@@ -99,6 +99,8 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   tool). `final` goes to `next`, not to a describe: never `final` with
   chosen rows while a Re-review is left, `loop` them to a fixer instead;
   rows still chosen at `final` go in the result for the user.
+- **Building block.** Run `building/slice` and `building/implement` as
+  `/engineer`'s Slice and Implement say.
 - **Ask through `state ask`.** Never ask the user before
   `state ask`; then do what it, or the next `state next`, prints:
 
@@ -133,12 +135,14 @@ request -> fuel -> route -> branch, inline -> next -> request | done
 - **Writing.** Follow "Writing for people". Each message fits a phone screen
   or two. Separate what you **verified** from what you **inferred**.
 
-**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
-with none, run `state record <step>.spawned`. A worker's hand-back line
+**Hooks are best effort.** After a spawn, if `state next` or `state show`
+does not count that worker as running, run `state record <step>.spawned`
+once; a child run's init records its own spawn. A worker's hand-back line
 lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it), pipe
-the hand-back into `state handback <role>`; otherwise never.
+hand-back arrives, pipe it into `state handback <role>` if you recorded its
+spawn by hand, or if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it);
+otherwise never.
 
 ## States
 
@@ -177,11 +181,16 @@ is no arrow: it leaves a request at its state and turns to another.
 | engineer/present | you | done: engineer/confirm |
 | engineer/confirm | you | adjusted: engineer/adjust; confirmed: engineer/draft; questions: engineer/present |
 | engineer/adjust | you | done: engineer/gather |
-| engineer/draft | you | done: engineer/implement |
-| engineer/implement | implementer | done: engineer/skip_refactor |
-| engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/review |
-| engineer/refactor | refactorer | done: engineer/review |
-| engineer/review | review-lead | clean: engineer/describe; rows: engineer/pick |
+| engineer/draft | you | done: engineer/slice |
+| engineer/slice | you | done: engineer/implement_slice |
+| engineer/implement_slice | implementer | each_done: engineer/implementers; spawned: engineer/implement_slice |
+| engineer/implementers | await | done: engineer/implement; handed_back: engineer/implementers |
+| engineer/implement | join | done: engineer/skip_refactor |
+| engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/spawn_review |
+| engineer/refactor | refactorer | done: engineer/spawn_review |
+| engineer/spawn_review | fan-out | spawned: engineer/review |
+| engineer/review | await | done: engineer/judged; handed_back: engineer/review |
+| engineer/judged | join | done: engineer/pick |
 | engineer/pick | you | final: engineer/describe; loop: engineer/fix |
 | engineer/fix | fixer | done: engineer/re_review |
 | engineer/re_review | review-lead | clean: engineer/describe; rows: engineer/pick |
@@ -241,12 +250,17 @@ is no arrow: it leaves a request at its state and turns to another.
 | proposing/confirm | you | adjusted: proposing/adjust; confirmed: next; questions: proposing/present |
 | proposing/adjust | you | done: proposing/plan |
 | building/open_plan | you | done: building/draft |
-| building/draft | you | done: building/implement |
-| building/implement | implementer | done: building/skip_refactor |
+| building/draft | you | done: building/slice |
+| building/slice | you | done: building/implement_slice |
+| building/implement_slice | implementer | each_done: building/implementers; spawned: building/implement_slice |
+| building/implementers | await | done: building/implement; handed_back: building/implementers |
+| building/implement | join | done: building/skip_refactor |
 | building/skip_refactor | you | run: building/refactor; skip: next |
 | building/refactor | refactorer | done: next |
-| reviewing/open_branch | you | done: reviewing/review |
-| reviewing/review | review-lead | clean: next; rows: reviewing/pick |
+| reviewing/open_branch | you | done: reviewing/spawn_review |
+| reviewing/spawn_review | fan-out | spawned: reviewing/review |
+| reviewing/review | await | done: reviewing/judged; handed_back: reviewing/review |
+| reviewing/judged | join | done: reviewing/pick |
 | reviewing/pick | you | final: next; loop: reviewing/fix |
 | reviewing/fix | fixer | done: reviewing/re_review |
 | reviewing/re_review | review-lead | clean: next; rows: reviewing/pick |

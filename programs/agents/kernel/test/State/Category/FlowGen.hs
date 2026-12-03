@@ -33,7 +33,6 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -42,6 +41,7 @@ import State.Category.Flow (
     Join,
     Joins,
     Name (..),
+    Runner (..),
     ScopePath,
     Shape (..),
     scopePath,
@@ -76,6 +76,7 @@ import State.Flow.Combinator (
     upTo,
  )
 import State.Flow.Triage (Sing (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (AnyOutcome (..), Layer (PickLayer), outcomeEvent)
 import State.Step.Fan (Sing (..), engineers)
@@ -140,7 +141,8 @@ genFlow = do
     AnyFlow plan <- genEndo planKit
     Gen.choice
         [ ( \(AnyFlow diff) (AnyFlow pr) ->
-                AnyFlow (ctx :> Do PlanS :> plan :> Do Implement :> diff :> Do Describe :> pr)
+                AnyFlow
+                    (ctx :> Do PlanS :> plan :> Do ImplementSlice :> diff :> Do Describe :> pr)
           )
             <$> genEndo diffKit
             <*> genEndo prKit
@@ -152,14 +154,14 @@ genFlow = do
                         :> Do PlanS
                         :> plan
                         :> Do (Breakdown engineers)
-                        :> parallel (Group "engineers" (AgentRole "engineer")) engineer
+                        :> parallel (Group "engineers" (ChildRuns EngineerFlow)) engineer
                         :> upTo 9 Stop (Step (Merge engineers))
                     )
                 )
             )
         ]
   where
-    engineer = Do PlanS :> Do Implement :> Do Describe
+    engineer = Do PlanS :> Do ImplementSlice :> Do Describe
 
 {- | A term from @Diff@ to @PR@ that branches: a triage whose two branches go
 on, or a pick of one of two.
@@ -174,7 +176,7 @@ genBranching =
             , inFresh
                 ( ( \(AnyFlow small) (AnyFlow big) ->
                         AnyFlow
-                            (Do Triage :> Case (#small :-> small :& #big :-> Do Implement :> big :& End))
+                            (Do Triage :> Case (#small :-> small :& #big :-> Do ImplementSlice :> big :& End))
                   )
                     <$> genBranching
                     <*> genBranching
@@ -389,6 +391,7 @@ redrawn g =
                 g.loops
         , caps = Map.mapKeys (\metered -> metered {place = ranked metered.place}) g.caps
         , groupStates = Map.mapKeys ranked g.groupStates
+        , joins = Map.mapKeys ranked g.joins
         }
   where
     ranks = Map.fromList (zip (Set.toList (places g)) [0 ..])

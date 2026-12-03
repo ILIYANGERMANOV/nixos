@@ -12,6 +12,7 @@ module State.Flow.Combinator (
     SkippableS,
     nameOf,
     upTo,
+    upToByFuel,
     parallel,
     ParallelS,
     branch,
@@ -126,6 +127,10 @@ type ParallelS f = EachS (ForkS f) :>> AwaitS
 -- | A step capped alike at every level: @n@ spends, then the cap's way on.
 upTo :: Natural -> AtCap -> CapTarget c i e o -> Flow (CappedS c) i e o
 upTo n = Capped (always (UpTo n))
+
+-- | A cap of @low@, @balanced@ and @max@ spends at the Fuel levels, in that order.
+upToByFuel :: Natural -> Natural -> Natural -> PerFuel Limit
+upToByFuel low balanced max' = UpTo <$> PerFuel low balanced max'
 
 -- | A choice's branch: the flow in a scope of the branch's label, its out retyped as 'Result'.
 branch ::

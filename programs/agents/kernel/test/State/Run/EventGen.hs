@@ -1,6 +1,8 @@
 -- | Generators of log lines, and builders of a run's log for the fold's specs.
 module State.Run.EventGen (
     genEnvelope,
+    genTier,
+    genFacts,
     genInstruction,
     genStopgapEvent,
     genStopgapAt,
@@ -32,6 +34,14 @@ module State.Run.EventGen (
     genTaskAt,
     genTaskId,
     genTaskRef,
+    genSliceId,
+    genSlice,
+    genRequirementId,
+    genRequirement,
+    genReviewer,
+    requirementId,
+    sliceId,
+    sliceOf,
     genDepsEdit,
     genSeq,
     titled,
@@ -44,6 +54,7 @@ module State.Run.EventGen (
     genSaid,
     genTaskState,
     tasksOf,
+    listedOf,
     oneLine,
     gapText,
     runId,
@@ -105,6 +116,16 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.Requirement (Version (..))
+import State.Requirement qualified as Requirement
+import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (NotTrivial),
+    noFacts,
+ )
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -130,7 +151,7 @@ import State.Run.Gap (
     parseGapText,
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
-import State.Run.Id (EventRef (..), breaksLine, parseEventId)
+import State.Run.Id (EventRef (..), breaksLine, newSliceId, parseEventId)
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
@@ -149,6 +170,7 @@ import State.Step.Pick qualified as Pick
 import State.Step.Plan (Correction, Outcome (..), parseCorrection)
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import State.Step.Ticket (Outcome (..))
 
@@ -195,6 +217,7 @@ genEvent =
         , Held <$> genTaskRef <*> (Url <$> genText)
         , ActedOn <$> genTaskRef <*> (Url <$> genText)
         , TaskAdded <$> genSeq <*> (Gen.int (Range.linear 1 6) >>= genTaskAt)
+        , TaskChanged <$> genSeq <*> (Gen.int (Range.linear 1 6) >>= genTaskAt)
         , pure Restarted
         , WorkerHandedBack . AgentRole <$> genText <*> genOneLine
         , AgentEnded . AgentId <$> genText
@@ -233,6 +256,7 @@ genEvent =
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
+        , TaskDropped <$> genTaskRef
         , TaskBaseChanged
             <$> genTaskRef
             <*> (Gen.int (Range.linear 1 6) >>= genBaseAt)
@@ -247,6 +271,26 @@ genEvent =
                 )
         , UserNeededDone <$> genSeq <*> Gen.maybe genNonBlank
         , genStopgapEvent
+        , SliceAdded <$> genSlice
+        , SliceChanged <$> genSlice
+        , SliceDropped <$> genSliceId
+        , SliceMoved
+            <$> genSliceId
+            <*> Gen.choice
+                [ WorkerSent <$> genIJsonNatural
+                , pure WorkerStopped
+                , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
+                , SliceMerged <$> genSha
+                ]
+        , RequirementAdded <$> genRequirementId <*> genRequirement
+        , RequirementChanged <$> genRequirementId <*> genNonBlank
+        , RequirementDropped <$> genRequirementId
+        , FedBack <$> Gen.enumBounded <*> genNonBlank
+        , ReviewerPlanted <$> genReviewer
+        , ReviewerDropped . reviewerId <$> genReviewer
+        , ReviewerMoved . reviewerId
+            <$> genReviewer
+            <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
         ]
 
 -- | An instruction of any kind, its words not blank.
@@ -465,6 +509,48 @@ genTaskNo = TaskNo <$> Gen.integral (Range.linear 1 50)
 genTaskId :: Gen TaskId
 genTaskId = TaskId <$> Gen.element ["t1", "t2", "t3", "t4", "t5"]
 
+genSliceId :: Gen SliceId
+genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
+
+-- | A slice waiting on none to a few others, its brief one line.
+genSlice :: Gen Slice
+genSlice =
+    Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
+
+-- | The slice of this id waiting on these, briefed to build it.
+sliceOf :: Text -> [Text] -> Slice
+sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
+
+-- | The slice of this id, which a test spells right.
+sliceId :: Text -> SliceId
+sliceId = either (error . show) id . newSliceId
+
+genRequirementId :: Gen Requirement.RequirementId
+genRequirementId = requirementId <$> Gen.integral (Range.linear 1 50)
+
+-- | A locked reviewer of any lane and depth, or a group of one to three requirements.
+genReviewer :: Gen Reviewer
+genReviewer =
+    Gen.choice
+        [ Locked
+            <$> Gen.choice
+                [Blockers <$> Gen.enumBounded, pure Regressions, pure HouseRules, pure Tests]
+        , Grouped
+            <$> Gen.integral (Range.linear 1 20)
+            <*> Gen.nonEmpty (Range.linear 1 3) genRequirementId
+        ]
+
+-- | A requirement from any source, its text one line.
+genRequirement :: Gen Requirement.Requirement
+genRequirement = Requirement.Requirement <$> Gen.enumBounded <*> genNonBlank
+
+-- | @R<n>@, n from 1.
+requirementId :: Natural -> Requirement.RequirementId
+requirementId n =
+    fromMaybe
+        (error "R<n> from 1 is an id")
+        (Requirement.parseRequirementId ("R" <> Text.pack (show n)))
+
 genTaskRef :: Gen TaskRef
 genTaskRef = TaskRef <$> genTaskId <*> genSeq
 
@@ -589,6 +675,10 @@ genTarget =
 tasksOf :: NonEmpty Task -> Tasks
 tasksOf = either (error . show) id . breakdown
 
+-- | A legacy @breakdown.done@'s tasks, listed in the event itself ('tasksOf').
+listedOf :: NonEmpty Task -> BreakdownTasks
+listedOf = TasksListed . tasksOf
+
 genAsker :: Gen Asker
 genAsker =
     Gen.choice
@@ -625,7 +715,7 @@ genAbove = Gen.choice [pure TheUser, ParentRun <$> genRunId, pure TheCaller]
 genStart :: Gen Start
 genStart =
     Start
-        <$> Gen.enumBounded
+        <$> genRunFlow
         <*> Gen.string (Range.linear 1 30) Gen.unicode
         <*> Gen.choice
             [ ByUser <$> genShape
@@ -642,6 +732,14 @@ genStart =
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+
+genRunFlow :: Gen RunFlow
+genRunFlow =
+    Gen.choice
+        [ Leads <$> Gen.enumBounded
+        , Reviews
+            <$> Gen.choice [ReviewsPr . Url <$> genText, ReviewsFrom . Branch <$> genText]
+        ]
 
 -- | An outcome taking this edge, if the edge is one of the engineer flow's.
 genOutcomeNamed :: EventName -> Maybe (Gen AnyOutcome)
@@ -672,15 +770,23 @@ templates =
     , outcome ConfirmQuestions
     , outcome (AdjustDone (corrected "x"))
     , outcome (DraftDone (DraftPr (Url "") (Branch "") (Branch "")))
+    , outcome SliceDone
+    , outcome ImplementSliceDone
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
     , outcome (ReviewRows (Sha ""))
+    , outcome JudgedDone
     , outcome (PickFinal (Picks Set.empty Map.empty))
     , outcome (PickLoop (Picks Set.empty Map.empty))
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
+    , outcome (TierDone (Tiered (Code NotTrivial) noFacts))
+    , outcome (GroupDone [])
+    , outcome ReviewGroupDone
+    , outcome (JudgeDone (Picks Set.empty Map.empty))
+    , outcome HandBackDone
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
     , outcome (SimplifyPrDone (Sha ""))
@@ -707,7 +813,7 @@ templates =
             [ [ outcome
                     ( BreakdownDone
                         fan
-                        ( tasksOf
+                        ( listedOf
                             ( Task
                                 (TaskId "t1")
                                 (titled "t1")
@@ -727,6 +833,7 @@ templates =
                             )
                         )
                     )
+              , outcome (BreakdownDone fan TasksAdded)
               , outcome (MergeDone fan (Url ""))
               , outcome (MergeNextRound fan)
               ]
@@ -760,16 +867,29 @@ likeIn = \case
         DraftDone _ ->
             DraftDone
                 <$> (DraftPr . Url <$> genText <*> (Branch <$> genText) <*> (Branch <$> genText))
+        SliceDone -> pure SliceDone
+        ImplementSliceDone -> pure ImplementSliceDone
         ImplementDone _ -> ImplementDone <$> genCommit
         RefactorDone _ -> RefactorDone <$> genSha
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha
         ReviewRows _ -> ReviewRows <$> genSha
+        JudgedDone -> pure JudgedDone
         PickFinal _ -> PickFinal <$> genPicks
         PickLoop _ -> PickLoop <$> genPicks
         FixDone _ -> FixDone <$> genCommit
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha
+    ReviewRunLayer -> \case
+        TierDone _ ->
+            fmap TierDone $
+                Tiered <$> genTier <*> genFacts
+        GroupDone _ ->
+            GroupDone
+                <$> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
+        ReviewGroupDone -> pure ReviewGroupDone
+        JudgeDone _ -> JudgeDone <$> genPicks
+        HandBackDone -> pure HandBackDone
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
         VisualDone _ -> VisualDone <$> genSha
@@ -800,7 +920,7 @@ likeIn = \case
         NextDone -> pure NextDone
         NextRequest -> pure NextRequest
     FanLayer -> \case
-        BreakdownDone fan _ -> BreakdownDone fan <$> genTasks
+        BreakdownDone fan _ -> BreakdownDone fan <$> Gen.choice [pure TasksAdded, TasksListed <$> genTasks]
         MergeDone fan _ -> MergeDone fan . Url <$> genText
         MergeNextRound fan -> pure (MergeNextRound fan)
     PickLayer -> \case
@@ -818,8 +938,18 @@ genPicks =
         <*> ( Map.fromList
                 <$> Gen.list
                     (Range.linear 0 2)
-                    ((,) . Requirement <$> Gen.element ["R1", "R2"] <*> Gen.enumBounded)
+                    ((,) <$> genVerdictKey <*> Gen.enumBounded)
             )
+
+-- | Keyed at R1 or R2, v1 or v2, or legacy: a log from before ids holds these.
+genVerdictKey :: Gen VerdictKey
+genVerdictKey =
+    Gen.choice
+        [ Keyed . requirementId
+            <$> Gen.integral (Range.linear 1 2)
+            <*> (Version <$> Gen.integral (Range.linear 1 2))
+        , Legacy <$> Gen.element ["R1", "the docs build"]
+        ]
 
 genCommit :: Gen Commit
 genCommit = Commit <$> genSha <*> genSet Gen.enumBounded
@@ -953,7 +1083,7 @@ run = runId "r7f2"
 start :: Start
 start =
     Start
-        EngineerFlow
+        (Leads Engineer)
         "notes"
         (ByUser OwnPr)
         (Set.fromList [AskUser, Hooks])
@@ -984,3 +1114,15 @@ hookLine digest n event = (line n event) {source = Hook (Digest digest)}
 -- | A log of these events, numbered from 0.
 logOf :: NonEmpty Event -> NonEmpty Envelope
 logOf = NonEmpty.zipWith line (0 :| [1 ..])
+
+-- | Any tier: docs-only, swept clean or hit, or code, trivial or not, or sensitive.
+genTier :: Gen Tier
+genTier =
+    Gen.choice
+        [ DocsOnly <$> Gen.enumBounded <*> Gen.enumBounded
+        , Code <$> Gen.enumBounded
+        , pure Sensitive
+        ]
+
+genFacts :: Gen DiffFacts
+genFacts = DiffFacts <$> Gen.bool <*> Gen.bool

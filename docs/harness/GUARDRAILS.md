@@ -25,7 +25,7 @@ flowchart LR
   kind -->|"Extend"| extend["a Stuck question: go on? then state record extend"]
 ```
 
-Fuel is a run's effort level: `low`, `balanced` (the default) or `max`, set
+Fuel is a run's effort level: `low`, `balanced` or `max` (the default), set
 by `state record fuel.set <level>` at the run's first step. It decides:
 
 - **Skips**: which optional steps run (the `refine` block, `refactor`).
@@ -41,28 +41,45 @@ A cap is a **meter** on one step: what that step's outcomes spend (each
 ([`Limit`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L54)).
 The kernel only counts a `one per group` limit; it refuses nothing there.
 
-The twelve meters:
+The twelve meters, and one cap of the whole run:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
-| Researchers | `research` (gather) | engineer, 10x | 1 | 5 | one per fact group | Extend |
-| Researchers | `research` (design) | architect, chief discussion | 10 | 30 | 60 | Extend |
-| Interview questions | `interview` | engineer, 10x | 15 | 30 | 50 | Extend |
-| Discussion questions | `discuss` | architect, chief discussion | 50 | 100 | 200 | Extend |
-| Reviewers | `review_code` | architect | 2 | 5 | 10 | Extend |
+| Researchers | `research` (gather) | engineer, 10x | 1 | 10 | one per fact group | Extend |
+| Researchers | `research` (design) | architect, chief discussion | 10 | 60 | 200 | Extend |
+| Interview questions | `interview` | engineer, 10x | 15 | 60 | 200 | Extend |
+| Discussion questions | `discuss` | architect, chief discussion | 50 | 200 | 500 | Extend |
+| Reviewers | `review_code` | architect | 2 | 10 | 30 | Extend |
 | Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
-| Questions | `confirm.questions` | engineer, 10x | 10 | 10 | 10 | Extend |
-| Plan rounds | `adjust.done` | engineer, 10x | 5 | 5 | 5 | Stop |
-| Re-reviews | `pick.loop` | engineer | 1 | 3 | 5 | Refuse: only `pick.final` is left |
+| Questions | `confirm.questions` | engineer, 10x | 10 | 20 | 50 | Extend |
+| Plan rounds | `adjust.done` | engineer, 10x | 5 | 10 | 30 | Stop |
+| Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
-| Rounds | `merge.next_round` | 10x | 9 | 9 | 9 | Stop: 10 rounds in all |
-| Requests | `next.request` | chief | 50 | 100 | 200 | Extend |
+| Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
+| Requests | `next.request` | chief | 50 | 200 | 1000 | Extend |
 
 The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
 [`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs) and
 [`Chief.hs`](../../programs/agents/kernel/src/State/Flow/Role/Chief.hs).
 A chief request runs the caps of its own path; the request cap guards
 against a runaway loop, it is not a budget.
+
+The work graph has caps of its own, per plan and per slice or reviewer, not
+per step. `state render fuel` prints them after the meters:
+
+| Cap | Low | Balanced | Max | Past it |
+|---|---|---|---|---|
+| Slices per plan | 8 | 20 | 100 | one more add is refused |
+| Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
+| Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
+| Reviewers per plan | 5 | 8 | 100 | one more add is refused |
+| Retries per reviewer | 1 | 1 | 2 | as for a slice |
+| Successors per reviewer | 1 | 2 | 3 | as for a slice |
+| Requirement groups | 1 | 4 | all | a `group.done` with more groups is refused |
+
+They sit in each kind of work, under
+[`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the
+groups cap in [`Requirement.hs`](../../programs/agents/kernel/src/State/Requirement.hs).
 
 Every cap refuses the spend past it, whatever its mode
 ([`spend`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1285)).
@@ -89,8 +106,8 @@ A higher Fuel never allows less than a lower one
 - The kernel is the one source: each cap and skip is a `PerFuel` value in
   the flow term
   ([`Fuel.hs`](../../programs/agents/kernel/src/State/Category/Fuel.hs)).
-- `state render fuel --flow <flow>` prints the rows that vary by Fuel. Caps
-  equal at every Fuel (plan rounds, CI fixes, 10x rounds) are not in it.
+- `state render fuel --flow <flow>` prints the rows that vary by Fuel. A cap
+  equal at every Fuel, such as CI fixes, is not in it.
 - The agents read the table in
   [`fuel.md`](../../programs/agents/instructions/topics/fuel.md). A Nix
   check fails when a rendered row is not a whole line of it
@@ -190,12 +207,12 @@ Seven state hooks, each `state-hook <name>`
 | Hook | Event | Does | Kernel function | Kind |
 |---|---|---|---|---|
 | `state-resume` | session start | records `session_started` (harness, transcript, source, model), and `Restarted` if agents were lost; prints `state show` and `state next` | `sessionOf`, `restartOf` | best effort |
-| `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather; prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
-| `state-handback` | before a hand-back | records the worker's hand-back | `handbackPlan` | best effort |
+| `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather. An implementer's or reviewer's spawn is sent to its slice or reviewer. A spawn whose child is a run (a review-lead, an engineer, a delegate) opens only a telemetry span: the child's own `state init --parent` records the child. It prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
+| `state-handback` | before a hand-back | records the worker's hand-back. A child run's recorded hand-back settles its parent's await. The child run's lead's own hand-back hook ends the telemetry span its spawn opened | `handbackPlan` | best effort |
 | `state-bind` | after a shell or a spawn | binds the agent to its run after `state init`, and a spawned worker; records `session_started` (trigger `init`) when another session bound the run last | `bindOf` | best effort |
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
-| `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back | `agentsEnded` | best effort |
+| `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -212,6 +229,14 @@ need not remember to record it
 ([ADR 0016](../adr/0016-hooks-drive-the-state-record.md)). Every record a
 hook writes is idempotent: a hook that fires twice records once (see
 [RUN-LOOP](RUN-LOOP.md#the-run-store)).
+
+A missed hook never blocks a run. Each record a hook writes has a lead
+command that writes the same event, and hook plus lead append it once:
+
+- `state slice spawned|stopped` and `state handback implementer --slice <id>`;
+- `state reviewer spawned` and `state handback reviewer --reviewer <id>`;
+- `state handback review-lead --child <run>`, a no-op once the child run
+  is finished.
 
 ## Guards
 

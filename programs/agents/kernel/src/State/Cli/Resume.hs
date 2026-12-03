@@ -98,19 +98,11 @@ import State.Run.Event (
     TokenWord (..),
     artifactsOf,
     placeOf,
+    runFlowName,
     runIdText,
     runLabelText,
     spansOf,
     verbatimText,
- )
-import State.Run.Fan (
-    Breakdown (..),
-    ChildRun (..),
-    Fan (..),
-    asFan,
-    childTaskId,
-    latest,
-    pullRequest,
  )
 import State.Run.Fold (
     Answer (..),
@@ -134,6 +126,16 @@ import State.Run.Gap (
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
+import State.Run.Work (
+    Breakdown (..),
+    ChildRun (..),
+    Work (..),
+    asWork,
+    latest,
+ )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task (TaskWork, childTaskId, pullRequest)
+import State.Run.Work.Task qualified as Task
 import State.Show (jsonText, timeText, tshow)
 import State.Step.Artifact (baseText, epicNameText, nonBlankText)
 import State.Step.Catalog (AnyOutcome (..), Layer (..))
@@ -204,6 +206,7 @@ planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> Nothing
     BuildLayer -> Nothing
     ReviewLayer -> Nothing
+    ReviewRunLayer -> Nothing
     ShipLayer -> Nothing
     TicketLayer -> Nothing
     RequestLayer -> Nothing
@@ -265,7 +268,7 @@ header input =
     [ "resume run "
         <> runIdText input.state.run
         <> " ("
-        <> flowText input.state.start.flow
+        <> flowText (runFlowName input.state.start.flow)
         <> "), "
         <> standingText (standingOf input.state)
         <> " at "
@@ -500,12 +503,12 @@ tasks input =
                 ("  " <>)
                 ( table
                     ( ["id", "status", "at_work", "base", "pr", "head", "child run"]
-                        : map (taskRow fan) (toList listed.tasks)
+                        : map (taskRow fan) (Work.nodesOf Task.kind fan)
                     )
                 )
         | current <- fans input
         , (title, fan) <-
-            map ((replacedTitle,) . asFan) current.replaced <> [(currentTitle, current)]
+            map ((replacedTitle,) . asWork) current.replaced <> [(currentTitle, current)]
         , Just listed <- [fan.breakdown]
         ]
   where
@@ -516,7 +519,7 @@ tasks input =
 took is running until a @task@ event moves it, and planned again once a
 restart leaves it no child run.
 -}
-taskRow :: Fan -> Task -> [Text]
+taskRow :: TaskWork -> Task -> [Text]
 taskRow fan task =
     [ taskIdText task.id
     , status
@@ -524,14 +527,14 @@ taskRow fan task =
     , baseText task.base
     , maybe "-" urlText (pullRequest fan task.id)
     , -- A short sha, as git abbreviates one.
-      maybe "-" (Text.take 7 . shaText) (Map.lookup task.id fan.heads)
+      maybe "-" (Text.take 7 . shaText) (Map.lookup task.id fan.notes.heads)
     , maybe "-" (runIdText . (.child.run)) (lastMaybe children)
     ]
         <> extra
   where
     atWork = task.id `elem` fan.atWork
-    children = [c | c <- fan.children, childTaskId c.child == Tasked task.id]
-    (status, extra) = case (Map.lookup task.id fan.moves, null children && not atWork) of
+    children = Work.childrenOf Task.kind fan task.id
+    (status, extra) = case (Work.statusOf fan task.id, null children && not atWork) of
         (Just moved@(Parked why _), _) -> (taskStateKind moved, ["reason: " <> why])
         (Just moved, _) -> (taskStateKind moved, [])
         (Nothing, True) ->
@@ -549,7 +552,7 @@ heldWakes input =
     held =
         [ taskIdText task <> " " <> urlText url
         | fan <- fans input
-        , (task, url) <- fan.held
+        , (task, url) <- fan.notes.held
         ]
 
 openQuestions :: Input -> [Text]
@@ -866,7 +869,7 @@ kept input = fst (unvoided (toList input.logged))
 here :: Input -> Natural -> Text
 here input = numberedText input.state.run
 
-fans :: Input -> [Fan]
+fans :: Input -> [TaskWork]
 fans input = Map.elems input.state.fans
 
 lastHandover :: Input -> Maybe (Natural, Handover)

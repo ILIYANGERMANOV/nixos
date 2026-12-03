@@ -6,6 +6,8 @@ module State.Step.Artifact (
     DraftPr (..),
     Commit (..),
     Picks (..),
+    VerdictKey (..),
+    verdictKeyText,
     Judgement (..),
     Sha (..),
     lowerHex,
@@ -14,10 +16,10 @@ module State.Step.Artifact (
     Url (..),
     Branch (..),
     Label (..),
-    Requirement (..),
     Check (..),
     TaskId (..),
     parseTaskId,
+    newTaskId,
     parseNamesOrNone,
     Task (..),
     Base (..),
@@ -35,6 +37,9 @@ module State.Step.Artifact (
     breaksLine,
     Shape (..),
     Target (..),
+    ReviewTarget (..),
+    RunFlow (..),
+    runFlowName,
     PlanCall (..),
     Repo (..),
     parseRepo,
@@ -43,6 +48,7 @@ module State.Step.Artifact (
     ShellPath,
     Topic (..),
     Tasks,
+    BreakdownTasks (..),
     BreakdownError (..),
     breakdown,
     taskList,
@@ -68,7 +74,9 @@ module State.Step.Artifact (
     draftData,
     commitData,
     picksData,
+    requirementGroupData,
     tasksData,
+    breakdownTasksData,
     taskEncoding,
     baseData,
     shapeData,
@@ -79,14 +87,14 @@ module State.Step.Artifact (
     draftOf,
     commitOf,
     picksOf,
+    requirementGroupOf,
     breakdownOf,
-    decodeBreakdown,
+    breakdownTasksOf,
     taskOf,
     baseOf,
     shapeOf,
     targetOf,
     planOf,
-    decodeTask,
     distinct,
     keyed,
     named,
@@ -100,7 +108,6 @@ import Control.Monad (foldM)
 import Data.Aeson (
     Object,
     Value (Object, String),
-    eitherDecodeStrictText,
     parseJSON,
     withObject,
     (.:),
@@ -114,8 +121,7 @@ import Data.Aeson.Encoding (
     pair,
     pairs,
  )
-import Data.Aeson.Types (Parser, Series, parseEither)
-import Data.Bifunctor (first)
+import Data.Aeson.Types (Parser, Series)
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
@@ -130,7 +136,21 @@ import Data.Text qualified as Text
 import Data.Text.Lazy qualified as Lazy
 import Data.Text.Lazy.Encoding qualified as Lazy
 import State.Category.Fuel (Area (..), Fuel, fuelName, parseByName, parseFuel)
-import State.FlowName (FlowName, defaultFlow, flowText, namedFlowText)
+import State.FlowName (
+    FlowName (ReviewFlow),
+    LedFlow,
+    defaultFlow,
+    flowText,
+    ledFlow,
+    namedFlowText,
+ )
+import State.Requirement.Id (
+    RequirementId,
+    Version (..),
+    atVersionText,
+    parseRequirementId,
+    requirementIdText,
+ )
 import System.FilePath (isAbsolute)
 
 -- | The draft PR, synced from GitHub.
@@ -144,8 +164,21 @@ data Commit = Commit {head :: Sha, touches :: Set Area}
 {- | The rows to fix, labelled so one finding keeps its label across rounds,
 and the verdict on each requirement.
 -}
-data Picks = Picks {rows :: Set Label, verdicts :: Map Requirement Judgement}
+data Picks = Picks {rows :: Set Label, verdicts :: Map VerdictKey Judgement}
     deriving stock (Eq, Show)
+
+{- | What a verdict judges: a requirement at the version it was judged at,
+or, in a log from before requirements had ids, its text, which no
+requirement of the run's can match.
+-}
+data VerdictKey = Keyed RequirementId Version | Legacy Text
+    deriving stock (Eq, Ord, Show)
+
+-- | As a problem names it: @R1 (v2)@, or the legacy text.
+verdictKeyText :: VerdictKey -> Text
+verdictKeyText = \case
+    Keyed rid version -> atVersionText rid version
+    Legacy text -> text
 
 data Judgement = Met | NotMet | Unverified
     deriving stock (Eq, Show, Enum, Bounded)
@@ -179,9 +212,6 @@ newtype Branch = Branch Text
     deriving stock (Eq, Show)
 
 newtype Label = Label Text
-    deriving stock (Eq, Ord, Show)
-
-newtype Requirement = Requirement Text
     deriving stock (Eq, Ord, Show)
 
 -- | A CI check, by name.
@@ -293,6 +323,23 @@ parseTaskId raw
     | Text.all isSpace raw = Nothing
     | otherwise = Just (TaskId raw)
 
+{- | The id of a task @state task add@ adds, or why it is none: not blank,
+no comma or space, as @--after@ lists ids comma-separated, and neither
+@head@ (@state record task head@ takes its place) nor @none@ (@--after none@).
+The log reads any id but @head@ ('taskOf'), so every id this gives reads back.
+-}
+newTaskId :: Text -> Either Text TaskId
+newTaskId raw
+    | Text.null raw || Text.any (\c -> isSpace c || c == ',') raw =
+        Left "a task id is one word with no comma"
+    | raw `elem` ["head", "none"] =
+        Left
+            ( "the word "
+                <> raw
+                <> " stands for no task id in a command: name the task otherwise"
+            )
+    | otherwise = Right (TaskId raw)
+
 {- | A list a flag or a trailer gives: names comma-separated, as POSIX
 guideline 8 has it, or @none@ for no name. Each name is stripped, then
 parsed; a repeat counts once. So a name @none@ is never alone in a list.
@@ -401,6 +448,23 @@ ticket. A request that names none opens new work.
 data Target = OnPr Url | OnBranch Branch | OnTicket Url
     deriving stock (Eq, Show)
 
+{- | What a review run reviews: a PR, or the worktree's diff from a base
+ref, a branch or a sha.
+-}
+data ReviewTarget = ReviewsPr Url | ReviewsFrom Branch
+    deriving stock (Eq, Show)
+
+{- | The flow a run follows: one its role leads, or the review flow with what
+it reviews, so a review run always has a target and no other run has one.
+-}
+data RunFlow = Leads LedFlow | Reviews ReviewTarget
+    deriving stock (Eq, Show)
+
+runFlowName :: RunFlow -> FlowName
+runFlowName = \case
+    Leads led -> ledFlow led
+    Reviews _ -> ReviewFlow
+
 {- | Who settles the task's plan: its child confirms it with its parent, or
 the parent decided it already, so the child neither simplifies nor confirms it.
 -}
@@ -416,6 +480,13 @@ tasks only, so the dependencies are acyclic by construction. Built by
 'breakdown' alone.
 -}
 newtype Tasks = Tasks (NonEmpty Task)
+    deriving stock (Eq, Show)
+
+{- | What a @breakdown.done@ closes the plan over: the tasks @state task add@
+recorded at the breakdown step, or, in a log from before that command, the
+tasks the event lists itself, which fold as those tasks added in order.
+-}
+data BreakdownTasks = TasksAdded | TasksListed Tasks
     deriving stock (Eq, Show)
 
 data BreakdownError
@@ -518,11 +589,23 @@ picksData picks =
     "rows" .= map (\(Label label) -> label) (Set.toList picks.rows)
         <> pair "verdicts" (list verdictEncoding (Map.toList picks.verdicts))
   where
-    verdictEncoding (Requirement requirement, judgement) =
-        pairs ("requirement" .= requirement <> "outcome" .= judgementName judgement)
+    verdictEncoding (key, judgement) =
+        pairs (keyData key <> "outcome" .= judgementName judgement)
+    keyData = \case
+        Keyed rid (Version version) ->
+            tag "keyed"
+                <> "requirement" .= requirementIdText rid
+                <> "version" .= version
+        Legacy text -> tag "legacy" <> "text" .= text
 
 tasksData :: Tasks -> Series
 tasksData tasks = pair "tasks" (list taskEncoding (taskList tasks))
+
+-- | No key for the tasks added, the legacy @tasks@ list for the tasks listed.
+breakdownTasksData :: BreakdownTasks -> Series
+breakdownTasksData = \case
+    TasksAdded -> mempty
+    TasksListed tasks -> tasksData tasks
 
 taskEncoding :: Task -> Encoding
 taskEncoding task =
@@ -603,22 +686,28 @@ picksOf obj =
             )
   where
     verdictOf verdict =
-        (,) . Requirement
-            <$> verdict .: "requirement"
+        (,)
+            <$> (verdict .: "kind" >>= keyOf verdict)
             <*> (verdict .: "outcome" >>= named "outcome" (parseByName judgementName))
+    keyOf verdict = \case
+        "keyed" ->
+            Keyed
+                <$> (verdict .: "requirement" >>= named "requirement id" parseRequirementId)
+                <*> (Version <$> verdict .: "version")
+        "legacy" -> Legacy <$> verdict .: "text"
+        other -> unknownCase "verdict key" other
 
--- | A breakdown file: the JSON array of tasks @breakdown.done@ logs, each spelt as the log spells it.
-decodeBreakdown :: Text -> Either Text Tasks
-decodeBreakdown = decodeWith breakdownOf
+-- | A requirement group as the log lists it: its ids.
+requirementGroupData :: NonEmpty RequirementId -> [Text]
+requirementGroupData = map requirementIdText . toList
 
--- | A task file for @task add@: one task, as the log spells it.
-decodeTask :: Text -> Either Text Task
-decodeTask = decodeWith taskOf
+-- | A requirement group the log lists: one id at least.
+requirementGroupOf :: [Text] -> Parser (NonEmpty RequirementId)
+requirementGroupOf raw =
+    traverse (named "requirement id" parseRequirementId) raw
+        >>= maybe (fail "a requirement group is empty") pure . NonEmpty.nonEmpty
 
-decodeWith :: (Value -> Parser a) -> Text -> Either Text a
-decodeWith parser raw = first Text.pack (eitherDecodeStrictText raw >>= parseEither parser)
-
--- | A breakdown as the log holds it.
+-- | A breakdown as a legacy @breakdown.done@ lists it.
 breakdownOf :: Value -> Parser Tasks
 breakdownOf value = do
     tasks <- parseJSON value >>= traverse taskOf
@@ -641,13 +730,19 @@ breakdownOf value = do
                 <> base
                 <> ", which is not an earlier task"
 
+{- | A breakdown's tasks: none listed for the tasks added, else the legacy
+list ('BreakdownTasks').
+-}
+breakdownTasksOf :: Object -> Parser BreakdownTasks
+breakdownTasksOf obj = maybe TasksAdded TasksListed <$> (obj .:? "tasks" >>= traverse breakdownOf)
+
 -- | A task as the log holds it.
 taskOf :: Value -> Parser Task
 taskOf = withObject "task" taskFieldsOf
 
 {- | By name, as a field a later breakdown adds is one more line; an optional
-one is omitted when absent. The ids @add@ and @head@ are refused:
-@state record task add|head@ take that word's place.
+one is omitted when absent. The id @head@ is refused: @state record task
+head@ takes that word's place.
 -}
 taskFieldsOf :: Object -> Parser Task
 taskFieldsOf obj = do
@@ -689,7 +784,7 @@ taskFieldsOf obj = do
             }
   where
     taskIdOf raw
-        | raw `elem` ["add", "head"] =
+        | raw == "head" =
             fail
                 ( "task id "
                     <> show raw

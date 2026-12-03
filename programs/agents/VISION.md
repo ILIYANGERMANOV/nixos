@@ -72,7 +72,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
 - **A missed hook never blocks** *(law)*: a hook blocks or gates work only when it provably fires; a best-effort hook that misfires or never fires must not block an agent or strand a run.
   Where a hook is best effort, the instructions say so and name the fallback: the lead records what the hook did not.
   The hook's record and the lead's are the same event, so recording twice equals recording once.
-  Example: with no `recorded` line after a spawn, the lead runs `state record <step>.spawned`. (`.claude/rules/agents-logic-ladder.md`)
+  Example: when `state next` does not count a spawned worker as running, the lead runs `state record <step>.spawned`. (`.claude/rules/agents-logic-ladder.md`)
 - **Handover by design** *(guide)*: a long run moves to a fresh agent through a kernel handover, the only way it outlives a context window.
   Agents record important facts while they work, by design and by process.
   Asked to hand over, an agent fills the last gaps, and the kernel refuses an incomplete handover.
@@ -84,6 +84,8 @@ Unranked, save the first: easy work through tools is the core principle, and the
   The goal: we own the mechanism, agent- and vendor-agnostic and reliable, and it reads the setups repos already have (Claude rules, Cursor rules, `AGENTS.md`).
   Its exact design is open; today the mechanism is Claude Code's native rules.
   Example: this page loads only when an agent reads a harness file (`.claude/rules/agents-vision.md`).
+- **Clear output first** *(guide)*: `state` prints the most informative, easiest-to-understand text, clear even to smaller, cheaper agents; within that, the context stays small.
+  Example: an advice's first line is the action, and each indented line is one fact in words, never a bare code. (`State/Protocol/Advice.hs`)
 - **Three resources** *(guide)*: a flow spends tokens and time to buy quality, and the goal is to measure all three.
   Today we measure the time per step and the tokens per subagent span, cache reads and cache creation among them (OpenTelemetry GenAI's `cache_read` and `cache_creation`); a cache miss is expensive.
   Tokens: the goal is to see where the context went in each step.

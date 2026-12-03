@@ -1,0 +1,110 @@
+{- | A review run's reviewers as nodes of its work graph: each by where it
+comes from. The kernel's rule seeds the locked ones, one per lane, and the
+lead's requirement groups one each. A reviewer's id follows from it: its
+lane's name, or @G<n>@ for group @n@.
+-}
+module State.Review.Reviewer (
+    Reviewer (..),
+    LockedReviewer (..),
+    Depth (..),
+    depthText,
+    Lane (..),
+    laneText,
+    laneOf,
+    lockedText,
+    ReviewerId (..),
+    reviewerId,
+    reviewerIdText,
+    parseReviewerId,
+    originText,
+) where
+
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Read (decimal)
+import Numeric.Natural (Natural)
+import State.Category.Fuel (parseByName)
+import State.Requirement.Id (RequirementId, requirementIdText)
+import State.Show (tshow)
+
+-- | A reviewer node: seeded by the kernel's rule, or one requirement group's.
+data Reviewer
+    = Locked LockedReviewer
+    | -- | Group @n@ and the requirements it reviews.
+      Grouped Natural (NonEmpty RequirementId)
+    deriving stock (Eq, Show)
+
+-- | A reviewer the kernel's rule seeds: it is never dropped.
+data LockedReviewer = Blockers Depth | Regressions | HouseRules | Tests
+    deriving stock (Eq, Show)
+
+-- | How deep the blockers reviewer reads, as pragmatic-review names it.
+data Depth = Standard | Deep
+    deriving stock (Eq, Show, Enum, Bounded)
+
+depthText :: Depth -> Text
+depthText = \case
+    Standard -> "standard"
+    Deep -> "deep"
+
+-- | A locked reviewer's lane: one reviewer per lane, whatever its depth.
+data Lane = BlockersLane | RegressionsLane | HouseRulesLane | TestsLane
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+laneText :: Lane -> Text
+laneText = \case
+    BlockersLane -> "blockers"
+    RegressionsLane -> "regressions"
+    HouseRulesLane -> "house-rules"
+    TestsLane -> "tests"
+
+laneOf :: LockedReviewer -> Lane
+laneOf = \case
+    Blockers _ -> BlockersLane
+    Regressions -> RegressionsLane
+    HouseRules -> HouseRulesLane
+    Tests -> TestsLane
+
+-- | A locked reviewer as the advice names it: its lane, and a deep blockers' depth.
+lockedText :: LockedReviewer -> Text
+lockedText = \case
+    Blockers Deep -> laneText BlockersLane <> " (" <> depthText Deep <> ")"
+    Blockers Standard -> laneText BlockersLane
+    Regressions -> laneText RegressionsLane
+    HouseRules -> laneText HouseRulesLane
+    Tests -> laneText TestsLane
+
+-- | A reviewer's id: a locked one's lane, or a group's number.
+data ReviewerId = LaneId Lane | GroupId Natural
+    deriving stock (Eq, Ord, Show)
+
+reviewerId :: Reviewer -> ReviewerId
+reviewerId = \case
+    Locked locked -> LaneId (laneOf locked)
+    Grouped n _ -> GroupId n
+
+-- | As the log and @state show@ spell it: @blockers@, @G2@.
+reviewerIdText :: ReviewerId -> Text
+reviewerIdText = \case
+    LaneId lane -> laneText lane
+    GroupId n -> "G" <> tshow n
+
+-- | A lane's name, or @G@ and a number from 1 with no leading zero: one id has one spelling.
+parseReviewerId :: Text -> Maybe ReviewerId
+parseReviewerId raw = case (parseByName laneText raw, decimal <$> Text.stripPrefix "G" raw) of
+    (Just lane, _) -> Just (LaneId lane)
+    (Nothing, Just (Right (n, "")))
+        | n > 0, reviewerIdText (GroupId n) == raw -> Just (GroupId n)
+    (Nothing, _) -> Nothing
+
+-- | Where the reviewer comes from, in words: @locked, deep@, @group of R1 R3@.
+originText :: Reviewer -> Text
+originText = \case
+    Locked (Blockers depth) -> "locked, " <> depthText depth
+    Locked Regressions -> "locked"
+    Locked HouseRules -> "locked"
+    Locked Tests -> "locked"
+    Grouped _ requirements ->
+        "group of " <> Text.unwords (map requirementIdText (toList requirements))

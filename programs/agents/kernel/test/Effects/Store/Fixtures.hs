@@ -58,6 +58,7 @@ import State.Run.Event (
         Answered,
         ArtifactLogged,
         Asked,
+        FedBack,
         Forwarded,
         GapMoved,
         Gapped,
@@ -179,6 +180,7 @@ asking events = do
     contextOn state before =
         Gen.choice
             ( [ Noted <$> genText <*> genText <*> genRunLabels
+              , FedBack <$> Gen.enumBounded <*> genNonBlank
               , ArtifactLogged
                     <$> genArtifact
                     <*> Gen.maybe (Gen.element (dangling : artifacts))

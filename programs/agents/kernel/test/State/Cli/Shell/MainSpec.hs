@@ -3,6 +3,7 @@ the log it writes. The e2e specs prove the same over a real repo and binary.
 -}
 module State.Cli.Shell.MainSpec (spec) where
 
+import Control.Monad ((<=<))
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', readIORef)
@@ -42,11 +43,12 @@ import State.Run.Event (
 import State.Run.EventGen (absolutePath, epicNamed)
 import State.Run.Id (numberedText)
 import State.Run.RunGen (
-    breakdownJson,
+    breakdownArgs,
     loadSteps,
     plainTask,
     refinedTranscript,
     roundTask,
+    taskAddArgs,
  )
 import State.Step.Artifact (shellPath)
 import System.FilePath ((</>))
@@ -502,9 +504,13 @@ spec = describe "state over the doubles" $ do
                     recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
 
             it "advises a worker's BLOCKED for triage until the run asks it as its own" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
                 _ <-
-                    succeeded =<< stateIn world "BLOCKED no access\n" ["handback", "implementer"]
+                    succeeded
+                        =<< stateIn
+                            world
+                            "BLOCKED no access\n"
+                            ["handback", "implementer", "--slice", "s1"]
 
                 blocked <- succeeded =<< state world ["next"]
                 asked : _ <-
@@ -544,7 +550,7 @@ spec = describe "state over the doubles" $ do
             it
                 "refuses a hand-back with no token on line 1, its fix piping it again with one"
                 $ \world -> do
-                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                     ran <- stateIn world "Done, all green.\n" ["handback", "implementer"]
 
@@ -555,7 +561,7 @@ spec = describe "state over the doubles" $ do
             it
                 "refuses a Touches line with words after its areas, its fix piping it again with bare names"
                 $ \world -> do
-                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
                     untouched <- loggedEvents world
 
                     ran <-
@@ -608,11 +614,11 @@ spec = describe "state over the doubles" $ do
 
                 moved <-
                     succeeded
-                        =<< state world ["override", "review", "resume", "after", "a", "crash"]
+                        =<< state world ["override", "spawn_review", "resume", "after", "a", "crash"]
 
-                moved `shouldBe` ["recorded 2 overridden -> review", "next: state next"]
+                moved `shouldBe` ["recorded 2 overridden -> spawn_review", "next: state next"]
                 shown <- succeeded =<< state world ["show"]
-                shown `shouldContain` ["step: review"]
+                shown `shouldContain` ["step: spawn_review"]
 
             it "refuses an override to an unknown state, listing the states" $ \world -> do
                 _ <- drive world []
@@ -623,7 +629,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                    ]
                                )
 
@@ -839,7 +845,7 @@ spec = describe "state over the doubles" $ do
                     drive
                         world
                         ( atReview
-                            <> reviewRound "R1" []
+                            <> childRound "R1"
                             <> [Handback "fixer" ready]
                             <> reviewRound "R1" []
                         )
@@ -849,27 +855,31 @@ spec = describe "state over the doubles" $ do
                 take 1 advice
                     `shouldBe` ["ASK Stuck the fix loop repeats R1: go on, change course, or stop?"]
 
-            it "refuses a pick.loop past Balanced's 3 re-reviews, then exits by pick.final" $ \world -> do
+            it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \world -> do
                 let rounds =
                         concat
-                            [reviewRound label [] <> [Handback "fixer" ready] | label <- ["R1", "R2", "R3"]]
+                            [ pass <> [Handback "fixer" ready]
+                            | pass <-
+                                childRound "R1"
+                                    : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
+                            ]
                 _ <- drive world (atReview <> rounds <> [Handback "review-lead" reviewed])
 
                 advice <- succeeded =<< state world ["next"]
-                refused <- state world ["record", "pick.loop", "--row", "R4"]
+                refused <- state world ["record", "pick.loop", "--row", "R7"]
                 exited <- succeeded =<< state world ["record", "pick.final"]
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
-                               , ["  Re-reviews: 3 of 3 used, none left"]
+                               , ["  Re-reviews: 6 of 6 used, none left"]
                                )
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state record: the spend at pick - Re-reviews allows 3 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
+                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                )
                 recorded exited `shouldBe` ["pick.final -> describe"]
@@ -1063,14 +1073,14 @@ spec = describe "state over the doubles" $ do
 
         describe "a question's qid" $ do
             it "numbers the run's own question by the seq of the line that asks it" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                 qid <- askedQId world ["--kind", "Pick", "which", "rows?"]
 
                 ownAsked <$> logged world `shouldReturn` [(qid, qid)]
 
             it "numbers a worker's question the run asks by the seq of its line" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                 qid <-
                     askedQId world ["--kind", "Pick", "--from", "implementer", "which", "rows?"]
@@ -1078,14 +1088,14 @@ spec = describe "state over the doubles" $ do
                 ownAsked <$> logged world `shouldReturn` [(qid, qid)]
 
             it "numbers a worker's stuck hand-back by the seq of the line asking it" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                 _ <-
                     succeeded
                         =<< stateIn
                             world
                             "NEEDS_DECISION stuck: the same test fails\n"
-                            ["handback", "implementer"]
+                            ["handback", "implementer", "--slice", "s1"]
 
                 map (uncurry (==)) . ownAsked <$> logged world `shouldReturn` [True]
 
@@ -1104,7 +1114,7 @@ spec = describe "state over the doubles" $ do
                     map (uncurry (==)) . ownAsked <$> logged world `shouldReturn` [True]
 
             it "refuses a ruling whose basis names no line, logging no ruling" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
                 qid <- askedQId world ["--kind", "Pick", "which", "rows?"]
 
                 ran <-
@@ -1336,7 +1346,7 @@ spec = describe "state over the doubles" $ do
                     take 1 advised `shouldBe` ["RUN one option below"]
                     advised
                         `shouldSatisfy` any ("which spawns a researcher in the foreground" `Text.isInfixOf`)
-                    -- Max's researcher budget: Balanced, the default, caps it.
+                    -- The child runs at its task's Max: one researcher per group, no count.
                     filter ("Researchers: " `Text.isInfixOf`) advised
                         `shouldBe` ["  Researchers: 0 used, one per group"]
 
@@ -1767,7 +1777,8 @@ spec = describe "state over the doubles" $ do
 
                     envelopes <- logged world
 
-                    let breakdownAt = [e.seq | e <- envelopes, eventType e.event == "breakdown.done"]
+                    -- A breakdown is named by its first task's add.
+                    let breakdownAt = [e.seq | e <- envelopes, eventType e.event == "task_added"]
                         refs =
                             [("spawning" :: Text, ref) | Spawning ref <- map (.event) envelopes]
                                 <> [("spawned", ref) | Spawned (Child _ (Tasked ref) _) <- map (.event) envelopes]
@@ -1807,7 +1818,10 @@ spec = describe "state over the doubles" $ do
                                         "state epic open limits --repo <owner/name> --branch <branch>"
                                    ,
                                        ( 0
-                                       , [row <> "open", "next: state record breakdown.done --tasks <file.json>"]
+                                       ,
+                                           [ row <> "open"
+                                           , "next: state task add <id> <title> --base on_epic:limits --branch <branch> --fuel <fuel>, once per task built on it"
+                                           ]
                                        , []
                                        )
                                    , refusedWith "epic_exists" "the run opened epic limits already" "state resume"
@@ -1843,28 +1857,21 @@ spec = describe "state over the doubles" $ do
                 "refuses a breakdown on an epic the run never opened, then takes it once opened"
                 $ \world -> do
                     _ <- startedIn world ["--flow", "10x"]
-                    putFile
-                        world
-                        (notes </> "tasks.json")
-                        (breakdownJson [(plainTask "t1" []) {base = OnEpic (epicNamed "limits")}])
+                    let added = taskAddArgs ((plainTask "t1" []) {base = OnEpic (epicNamed "limits")})
                     _ <-
                         succeeded
                             =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
-                    let breakdown =
-                            state
-                                world
-                                ["record", "breakdown.done", "--tasks", Text.pack (notes </> "tasks.json")]
 
-                    refused <- breakdown
+                    refused <- state world added
                     _ <-
                         succeeded
                             =<< state
                                 world
                                 ["epic", "open", "limits", "--repo", "o/r", "--branch", "epic/limits"]
-                    taken <- breakdown
+                    taken <- traverse (state world) [added, ["record", "breakdown.done"]]
 
-                    (refused.code, take 1 refused.err, taken.code)
-                        `shouldBe` (2, ["state record: unknown_epic - the run never opened epic limits"], 0)
+                    (refused.code, take 1 refused.err, map (.code) taken)
+                        `shouldBe` (2, ["state task: unknown_epic - the run never opened epic limits"], [0, 0])
 
             it "records a task's head as its row, and refuses a short sha" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -1887,7 +1894,7 @@ spec = describe "state over the doubles" $ do
                 "changes a task's base for its brief, and refuses a base closing a cycle or on no epic"
                 $ \world -> do
                     _ <- tenXAtFanOut world
-                    let rebase task base = state world ["record", "task", task, "base", base, "--reason", "restack"]
+                    let rebase task base = state world ["task", "change", task, "--base", base]
 
                     changed <- succeeded =<< rebase "t2" "on_task:t1"
                     brief <- succeeded =<< state world ["brief", "engineer", "--task", "t2"]
@@ -1895,27 +1902,20 @@ spec = describe "state over the doubles" $ do
                         traverse
                             (fmap (\ran -> (ran.code, take 1 ran.err)) . uncurry rebase)
                             [("t1", "on_task:t2"), ("t1", "on_epic:nope"), ("t9", "on_default")]
-                    unreasoned <- state world ["record", "task", "t1", "base", "on_default"]
 
-                    take 1 changed `shouldSatisfy` all ("task_base_changed" `Text.isInfixOf`)
+                    take 1 changed `shouldSatisfy` all ("task_changed" `Text.isInfixOf`)
                     drop 1 changed `shouldBe` ["next: state next"]
                     brief `shouldContain` ["Base: on_task:t1"]
                     refusals
                         `shouldBe` [
                                        ( 2
                                        ,
-                                           [ "state record: task_cycle - tasks t1 t2 would build on each other in a cycle, by their bases and dependencies"
+                                           [ "state task: task_cycle - tasks t1 t2 would build on each other in a cycle, by their bases and dependencies"
                                            ]
                                        )
-                                   , (2, ["state record: unknown_epic - the run never opened epic nope"])
-                                   , (2, ["state record: unknown_task - task t9 is not in the breakdown"])
+                                   , (2, ["state task: unknown_epic - the run never opened epic nope"])
+                                   , (2, ["state task: unknown_task - task t9 is not in the breakdown"])
                                    ]
-                    (unreasoned.code, take 1 unreasoned.err)
-                        `shouldBe` ( 2
-                                   ,
-                                       [ "state record: record task - a base change says why, as --reason <r>: one line"
-                                       ]
-                                   )
 
             it "records a task delivered, its PR left open, as its status" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -2001,12 +2001,12 @@ spec = describe "state over the doubles" $ do
                                    ]
 
             it "briefs a round task with the PR it stays on" $ \world -> do
-                _ <- tenXAtFanOutOf world [roundTask "t1" "https://pr/1"]
+                _ <- tenXAtFanOutOf world [roundTask "t1" prUrl]
 
                 brief <- succeeded =<< state world ["brief", "engineer", "--task", "t1"]
 
                 filter ("Round on PR: " `Text.isPrefixOf`) brief
-                    `shouldBe` ["Round on PR: https://pr/1"]
+                    `shouldBe` ["Round on PR: " <> prUrl]
 
             it "refuses to brief an engineer for a task the breakdown lacks" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -2028,12 +2028,7 @@ spec = describe "state over the doubles" $ do
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
-                    _ <-
-                        drive
-                            world
-                            ( atReview
-                                <> [Commit, Handback "review-lead" reviewed, Record ["pick.loop", "--row", "R1"]]
-                            )
+                    _ <- drive world (atReview <> childRound "R1")
 
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
@@ -2091,6 +2086,37 @@ spec = describe "state over the doubles" $ do
                 ran.code `shouldBe` 2
                 take 1 ran.err `shouldSatisfy` all ("state render: " `Text.isPrefixOf`)
 
+        describe "reviewers" $ do
+            it
+                "prints the locked reviewers of a Fuel, tier, facts and groups, without a run"
+                $ \world -> do
+                    ran <-
+                        traverse
+                            (state world)
+                            [ ["reviewers", "--fuel", "balanced", "--tier", "sensitive", "--changes-model"]
+                            , ["reviewers", "--fuel", "balanced", "--tier", "code", "--groups", "1"]
+                            , ["reviewers", "--fuel", "low", "--tier", "code", "--trivial"]
+                            ]
+
+                    [(r.code, r.out) | r <- ran]
+                        `shouldBe` [ (0, ["locked reviewers: blockers (deep), regressions, house-rules"])
+                                   , (0, ["locked reviewers: blockers"])
+                                   , (0, ["locked reviewers: none - you sweep the diff alone"])
+                                   ]
+
+            it
+                "refuses a tier it does not know, a sensitive one called trivial, or a sweep hit off docs-only, with exit 2"
+                $ \world -> do
+                    ran <-
+                        traverse
+                            (state world)
+                            [ ["reviewers", "--fuel", "max", "--tier", "risky"]
+                            , ["reviewers", "--fuel", "low", "--tier", "sensitive", "--trivial"]
+                            , ["reviewers", "--fuel", "max", "--tier", "code", "--sweep-hit"]
+                            ]
+
+                    map (.code) ran `shouldBe` [2, 2, 2]
+
         describe "usage" $ do
             it "prints help with no command, as help and --help do" $ \world -> do
                 ran <- traverse (state world) [[], ["help"], ["--help"]]
@@ -2138,15 +2164,7 @@ threeLevels world = do
     atWorktree world midWorktree
     mid <-
         startedIn world ["--notes", Text.pack midNotes, "--parent", top, "--task", "t1"]
-    putFile world (midNotes </> "tasks.json") (breakdownJson [plainTask "t1" []])
-    _ <-
-        succeeded
-            =<< state world ["override", "breakdown", "the", "plan", "is", "agreed"]
-    _ <-
-        succeeded
-            =<< state
-                world
-                ["record", "breakdown.done", "--tasks", Text.pack (midNotes </> "tasks.json")]
+    mapM_ (succeeded <=< state world) (breakdownArgs [plainTask "t1" []])
     atWorktree world grandWorktree
     grand <-
         startedIn
@@ -2214,25 +2232,6 @@ grandNotes = "/grand"
 midWorktree = "/mid-work"
 grandWorktree = "/grand-work"
 
--- | A Balanced run to its first Simplify of the PR.
-toSimplifyPr :: [Act]
-toSimplifyPr =
-    Record ["fuel.set", "balanced"]
-        : toImplement
-            <> [ Handback "review-lead" reviewed
-               , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               ]
-
-balancedPath :: [Act]
-balancedPath =
-    toSimplifyPr
-        <> [ Handback "fixer" simplified
-           , Record ["await_ci.green"]
-           , Record ["ready.done", prUrl]
-           ]
-
 balancedTranscript :: [Text]
 balancedTranscript =
     [ "fuel.set -> gather"
@@ -2243,11 +2242,9 @@ balancedTranscript =
     , "gather/notes.done -> plan"
     ]
         <> refinedTranscript
-        <> [ "confirm.confirmed -> draft"
-           , "draft.done -> implement"
-           , "implement.done -> skip_refactor"
-           , "skip_refactor.skip -> review"
-           , "review.rows -> pick"
+        <> ["confirm.confirmed -> draft"]
+        <> oneSliceTranscript
+        <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -2267,9 +2264,10 @@ trivialPath =
                , Record ["confirm.confirmed"]
                , OpenPr
                , Commit
-               , Handback "implementer" ready
-               , Record ["skip_refactor.skip"]
-               , Handback "review-lead" reviewed
+               ]
+            <> oneSlice
+            <> [ Record ["skip_refactor.skip"]
+               , ChildReview [] []
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -2288,17 +2286,16 @@ trivialTranscript =
     , "skip_refine.skip -> present"
     , "present.done -> confirm"
     , "confirm.confirmed -> draft"
-    , "draft.done -> implement"
-    , "implement.done -> skip_refactor"
-    , "skip_refactor.skip -> review"
-    , "review.rows -> pick"
-    , "pick.final -> describe"
-    , "describe.done -> visual"
-    , "visual.done -> simplify_pr"
-    , "simplify_pr.done -> await_ci"
-    , "await_ci.green -> ready"
-    , "ready.done -> out"
     ]
+        <> oneSliceTranscript
+        <> [ "skip_refactor.skip -> spawn_review"
+           , "pick.final -> describe"
+           , "describe.done -> visual"
+           , "visual.done -> simplify_pr"
+           , "simplify_pr.done -> await_ci"
+           , "await_ci.green -> ready"
+           , "ready.done -> out"
+           ]
 
 -- | What next says a Low run's agent may skip, at the refine passes and refactor.
 lowSkips :: [Text]
@@ -2313,11 +2310,13 @@ ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
   where
     (planned, proposed) = splitAt 6 toImplement
 
--- | Balanced, moved to the review by override.
-atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
+{- | The child review run's round: it judges this row, and the lead's
+pick, typing none, takes its judgement: a loop on the row.
+-}
+childRound :: Text -> [Act]
+childRound label = [Commit, ChildReview [] ["--row", label], Record ["pick.loop"]]
 
--- | A review back with its rows, and the lead's picks: a loop on this row.
+-- | A re-review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: Text -> [Text] -> [Act]
 reviewRound label verdicts =
     [ Commit

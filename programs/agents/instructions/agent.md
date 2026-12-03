@@ -13,7 +13,7 @@ Base instructions for every agent.
 ## Fuel
 
 Every brief carries `Fuel: <level>`, and a brief you write passes it on: Low,
-Balanced (the default) or Max, the tokens and time the user will spend. It sets
+Balanced or Max (the default), the tokens and time the user will spend. It sets
 loop budgets and the steps a trivial task may skip. A role that varies by Fuel
 gets the Fuel table.
 

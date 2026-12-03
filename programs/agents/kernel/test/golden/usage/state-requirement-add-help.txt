@@ -1,0 +1,9 @@
+Usage: state requirement add --source plan|decision|security <text>
+
+  Add a requirement at any step, under the next id the run never used
+
+Available options:
+  --source plan|decision|security
+                           where it comes from: the plan, a decision or a
+                           security topic
+  -h,--help                Show this help text

@@ -50,12 +50,12 @@ spec = describe "State.Category.Flow" $ do
         it "a block whose out is not the next block's in" $
             rejected
                 "Couldn't match type: State.Category.Ty.Ctx with: State.Category.Ty.Diff"
-                (Do Implement :> Do Research)
+                (Do ImplementSlice :> Do Research)
 
         it "an optional step that changes the type" $
             rejected
                 "Couldn't match type: State.Category.Ty.Diff with: State.Category.Ty.Plan"
-                (skippable Implement (always Never))
+                (skippable ImplementSlice (always Never))
 
         it "an optional step with an exit" $
             rejected
@@ -72,14 +72,14 @@ spec = describe "State.Category.Flow" $ do
         it "a loop whose body ends at another type than its in" $
             rejected
                 "Couldn't match type: State.Category.Ty.Findings with: State.Category.Ty.Plan"
-                ( Loop "review" (Do Implement :> Do Review) ::
+                ( Loop "review" (Do ImplementSlice :> Do Review) ::
                     Flow _ 'State.Category.Ty.Plan 'Nothing 'State.Category.Ty.Diff
                 )
 
         it "capping a step with no meter" $
             rejectedShown
-                "Could not deduce ‘State.Category.Meter.Meter State.Step.Build.Implement’"
-                (graph (upTo 1 Stop (Step Implement)))
+                "Could not deduce ‘State.Category.Meter.Meter State.Step.Build.ImplementSlice’"
+                (graph (upTo 1 Stop (Step ImplementSlice)))
 
         {- The exit is pinned: left free, nothing asks GHC to reduce the
         clashing 'Join'. 'Ty' is imported qualified, so GHC still prints every
@@ -107,14 +107,16 @@ spec = describe "State.Category.Flow" $ do
             rejected
                 "Couldn't match type: State.Category.Ty.Diff with: State.Category.Ty.Sum"
                 ( Do Fix
-                    :> Case (#small :-> Do Describe :& #big :-> Do Implement :> Do Describe :& End)
+                    :> Case
+                        (#small :-> Do Describe :& #big :-> Do ImplementSlice :> Do Describe :& End)
                 )
 
         it "a case branch under another summand's label" $
             rejected
                 "Couldn't match type ‘\"small\"’ with ‘\"big\"’"
                 ( Do Triage
-                    :> Case (#big :-> Do Describe :& #small :-> Do Implement :> Do Describe :& End)
+                    :> Case
+                        (#big :-> Do Describe :& #small :-> Do ImplementSlice :> Do Describe :& End)
                 )
 
         it "a case missing a summand's branch" $
@@ -136,7 +138,8 @@ spec = describe "State.Category.Flow" $ do
                 ( graph
                     ( Do Triage
                         :> skippableBlock "refactor" (always Never) Id
-                        :> Case (#small :-> Do Describe :& #big :-> Do Implement :> Do Describe :& End)
+                        :> Case
+                            (#small :-> Do Describe :& #big :-> Do ImplementSlice :> Do Describe :& End)
                     )
                 )
 
@@ -148,7 +151,8 @@ spec = describe "State.Category.Flow" $ do
                 "A sum State.Category.Ty.Sum"
                 ( graph
                     ( Catch (Do Triage :> Exit)
-                        :> Case (#small :-> Do Describe :& #big :-> Do Implement :> Do Describe :& End)
+                        :> Case
+                            (#small :-> Do Describe :& #big :-> Do ImplementSlice :> Do Describe :& End)
                     )
                 )
 
