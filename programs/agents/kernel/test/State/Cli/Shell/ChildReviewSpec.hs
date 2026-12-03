@@ -262,6 +262,23 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met NotMet)))
 
+        it "takes a final pick typing R2 not met after a Stuck question at the pick" $ \world -> do
+            atSecondPick "balanced" world
+            asked : _ <- succeeded =<< state world ["ask", "--kind", "Stuck", "go", "on?"]
+            _ <-
+                succeeded
+                    =<< state
+                        world
+                        ["answer", Text.drop (Text.length "asked ") asked, "stop", "the", "loop"]
+
+            picked <-
+                succeeded
+                    =<< state
+                        world
+                        ["record", "pick.final", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+
+            recorded picked `shouldBe` ["pick.final -> describe"]
+
         it "keeps the rows typed, a subset of the child's, with the child's verdicts" $ \world -> do
             engineer <- engineerAtReview world
             _ <-

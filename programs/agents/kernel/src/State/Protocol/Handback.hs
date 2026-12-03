@@ -120,6 +120,7 @@ import State.Run.Fold (
     fanIn,
     forks,
     returnOf,
+    soleReturnOf,
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
 import State.Run.Work (Kind (..))
@@ -403,19 +404,29 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
            , At place <- [state.at]
            , Just fan <- [Fan.fanNamed place.name]
            ] of
-        {- The child's lead returns with its child's end: its span ends too,
-        so a lead whose own hand-back and stop hooks never fired holds no await. -}
-        here : _ ->
-            (\typed -> typed {events = typed.events <> returned})
-                <$> fromChild state (fanIn state.fans here) handback
+        here : _ -> case handback.run of
+            -- Its end is heard already: hearing it again is a goal that holds, and ends no span.
+            Just child | childOver state child -> Right (Typed [] Nothing)
+            _ ->
+                (\typed -> typed {events = typed.events <> leadReturned (fanIn state.fans here)})
+                    <$> fromChild state (fanIn state.fans here) handback
         [] -> do
             typed <- fromWorker steps g state worktreeHead next agent handback
             ended <- sliceEnded state agent slice handback
-            Right typed {events = typed.events <> ended <> returned}
+            Right
+                typed
+                    { events =
+                        typed.events <> ended <> maybeToList (returnOf state agent agentId slice ending)
+                    }
   where
-    returned =
-        maybeToList
-            (returnOf state agent agentId slice (handbackEnding handback.token message))
+    ending = handbackEnding handback.token message
+    {- The child's lead returns with its child's end: its span ends too, so a
+    lead whose own hand-back and stop hooks never fired holds no await. Only
+    while this child is the fan's one running: with two, a lone open span may
+    be the other's lead's. -}
+    leadReturned fan = case Work.running fan of
+        [_] -> maybeToList (soleReturnOf state agent agentId ending)
+        _ -> []
     -- Last, so a question's line keeps the qid counted for it.
     gaps =
         map
@@ -501,9 +512,6 @@ leaves the task to another child or a park, and is this run's to triage.
 fromChild :: RunState -> TaskWork -> Handback -> Either Refusal Typed
 fromChild state fan handback = case handback.run of
     Nothing -> Left (Why "a child's hand-back names its run: add Run: <run id> as line 2")
-    Just child
-        -- Its end is heard already: hearing it again is a goal that holds.
-        | childOver state child -> Right (Typed [] Nothing)
     Just child -> case handback.token of
         Nothing -> Left NoToken
         Just (Ready summary) -> Right (Typed (said (Finished summary) : prMoved summary) Nothing)

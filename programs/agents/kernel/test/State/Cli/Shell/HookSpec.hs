@@ -282,6 +282,48 @@ spec = describe "state-hook over the doubles" $ do
                         shown `shouldContain` ["step: pick"]
 
                 it
+                    "ends no lead's span with a child's hand-back while two leads of its role are at work"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" "a2")
+                        _ <- succeeded =<< hook world "bind" (spawnResultOf "review-lead" "a2")
+                        before' <- logged world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        events <- logged world
+                        [() | SpanEnded {} <- map (.event) (drop (length before') events)]
+                            `shouldBe` []
+
+                it
+                    "ends no other lead's span by the fallback for a child that handed back already"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" "a2")
+                        _ <- succeeded =<< hook world "bind" (spawnResultOf "review-lead" "a2")
+                        before' <- logged world
+
+                        _ <-
+                            succeeded
+                                =<< stateIn
+                                    world
+                                    "READY\nReviewed.\n"
+                                    ["handback", "review-lead", "--child", child]
+
+                        after <- logged world
+                        length after `shouldBe` length before'
+
+                it
                     "takes the lead's fallback for a child that handed back already as done"
                     $ \world -> do
                         engineer <- reviewSpawned world

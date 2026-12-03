@@ -24,6 +24,7 @@ module State.Run.Fold (
     Open (..),
     ledger,
     returnOf,
+    soleReturnOf,
     spanSlice,
     endSpan,
     agentEndedIn,
@@ -1231,6 +1232,19 @@ returnOf state role agent slice ending = case agent of
                 Nothing -> find ofRole state.workers
   where
     ofRole worker = worker.role == role
+
+{- | The span of a fan-out child's lead that returned with its child's end,
+ended so, when it is sure to be that lead's: the one open worker of its
+role. The log links no span to the child run its agent leads, so with two
+at work either may be this child's, and each waits for its own hook. A
+known agent's hook ends its span through its link ('endSpan').
+-}
+soleReturnOf ::
+    RunState -> AgentRole -> Maybe AgentId -> SpanEnding -> Maybe Event
+soleReturnOf state role agent ending = case (agent, filter ((== role) . (.role)) state.workers) of
+    (Just _, _) -> Nothing
+    (Nothing, [worker]) -> Just (SpanEnded (SpanId worker.spawnedAt) ending unreported)
+    (Nothing, _) -> Nothing
 
 -- | The slice the open span's worker works, if its brief names one ('Worker').
 spanSlice :: RunState -> SpanId -> Maybe SliceId
