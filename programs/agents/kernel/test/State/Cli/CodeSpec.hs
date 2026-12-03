@@ -138,6 +138,7 @@ samples =
         , SliceRefused (Work.OutOfRetries slice (Work.Revision 1))
         , SliceRefused (Work.OutOfSuccessors slice (Work.Revision 1))
         , SliceRefused (Work.NeverSent slice (Work.Revision 1))
+        , NoSlice
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted

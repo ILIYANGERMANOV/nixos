@@ -33,7 +33,7 @@ Available commands:
   adjust.done              <correction>
   draft.done               <url> <base> <branch>
   slice.done               no arguments
-  implement.done           [--touches <area>,...|none]
+  implement.done           no arguments
   refactor.done            no arguments
   review.clean             no arguments
   review.rows              no arguments

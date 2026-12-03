@@ -53,6 +53,7 @@ version_done
 out_of_retries
 out_of_successors
 never_sent
+no_slice
 not_at_fan
 not_voidable
 void_breaks

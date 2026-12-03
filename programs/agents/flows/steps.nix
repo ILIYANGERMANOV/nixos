@@ -354,8 +354,8 @@ in
     };
     implement = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`.";
-      task = "Build the slice your prompt names, as the plan says. End your hand-back with your brief's `Brief: v<n>` line: it says which brief you built.";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
+      task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"
         "edit"

@@ -17,7 +17,7 @@ import Options.Applicative qualified as Optparse
 import State.Artifact (uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (scopePath, unqualify)
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Area (..), Fuel (..))
 import State.Category.Graph (Cap (..), Node (..), OpenGraph (..), Place (..))
 import State.Category.Meter (someMeterName)
 import State.Category.Path (unrecorded)
@@ -264,13 +264,17 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Right (Extended "the user goes on")
 
         it "records a commit event at HEAD with its touched areas" $
-            recorded ["implement.done", "--touches", "none"]
-                `shouldBe` Right (stepTook (ImplementDone (Commit sha Set.empty)))
+            recorded ["fix.done", "--touches", "auth"]
+                `shouldBe` Right (stepTook (FixDone (Commit sha (Set.singleton Auth))))
 
-        it "reads an implementer's unstated touches as every area" $
-            recorded ["implement.done"]
-                `shouldBe` Right
-                    (stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound]))))
+        it "records implement at HEAD as touching every area, its slices' merges unread" $
+            ( recorded ["implement.done"]
+            , recorded ["implement.done", "--touches", "none"]
+            )
+                `shouldBe` ( Right
+                                (stepTook (ImplementDone (Commit sha (Set.fromList [minBound .. maxBound]))))
+                           , Left "Invalid option `--touches'"
+                           )
 
         it "leaves an event the table lacks, named as typed, to the run to refuse" $
             case parse ["record", "security/deploy.done", "now"] of

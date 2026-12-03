@@ -383,7 +383,9 @@ sliceBrief steps g state agent slice =
     ( \found ->
         Text.unlines
             ( Slice.briefHead slice version
-                <> [ "Hand back with the line `Brief: v" <> tshow version <> "`."
+                <> [ "Hand back with the line `"
+                        <> Slice.briefLine version
+                        <> "`: it says which brief you built."
                    , ""
                    , nonBlankText found.brief
                    , ""

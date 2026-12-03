@@ -406,8 +406,8 @@ recordables =
                         )
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
-           , -- As a hand-back with no Touches line reads: an implementer may have touched any area.
-             commitAt Implement ImplementDone everyArea
+           , -- Any area: the slices' merges built it, and no worker's Touches line is read for it.
+             atHead Implement (ImplementDone . (`Commit` everyArea))
            , atHead Refactor RefactorDone
            , atHead Review ReviewClean
            , atHead Review ReviewRows

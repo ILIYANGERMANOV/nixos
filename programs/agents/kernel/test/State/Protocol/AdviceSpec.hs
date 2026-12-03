@@ -254,6 +254,7 @@ spec = describe "State.Protocol.Advice" $ do
             (\advice -> (commandsOnly advice.action, advice.at)) (atChief [])
                 `shouldBe` ( offering ["state record fuel.set <low|balanced|max>"]
                            , "at fuel: a step you run - do the task below, run the option that fits its result, then state next"
+                                :| []
                            )
         it "names the target a request may record before its Fuel" $
             (atChief []).prompt `shouldSatisfy` Text.isInfixOf "`target pr <url>`"
@@ -270,7 +271,7 @@ spec = describe "State.Protocol.Advice" $ do
                     ]
         it "names the pick a branch the agent picks" $
             (atChief [fuelSet Balanced]).at
-                `shouldBe` "at route: a branch you pick - take one option below, then state next"
+                `shouldBe` ("at route: a branch you pick - take one option below, then state next" :| [])
         it
             "tells the agent at the pick to guess the branch and ask the user once only when the request is ambiguous"
             $ (atChief [fuelSet Balanced]).prompt
@@ -1150,7 +1151,7 @@ spec = describe "State.Protocol.Advice" $ do
                     Advice
                         first
                         [Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))]
-                        ""
+                        ("" :| [])
                         []
                         []
                         ""
@@ -1187,7 +1188,7 @@ spec = describe "State.Protocol.Advice" $ do
                 Advice
                     (Done (OutputEnd (Just (Url "https://pr/1"))))
                     []
-                    "at the end: the flow is done"
+                    ("at the end: the flow is done" :| [])
                     [commandOption "state record x" ""]
                     ["fuel: balanced"]
                     ""

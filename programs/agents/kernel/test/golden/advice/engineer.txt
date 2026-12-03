@@ -169,9 +169,9 @@ RUN one option below
   at implement: no slice in the plan - add one, or record the step done
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    state record implement.done [--touches <area>,...|none] - on to skip_refactor
+    state record implement.done - on to skip_refactor
   fuel: low
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says. End your hand-back with your brief's `Brief: v<n>` line: it says which brief you built.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
@@ -449,9 +449,9 @@ RUN one option below
   at implement: no slice in the plan - add one, or record the step done
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    state record implement.done [--touches <area>,...|none] - on to skip_refactor
+    state record implement.done - on to skip_refactor
   fuel: balanced
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says. End your hand-back with your brief's `Brief: v<n>` line: it says which brief you built.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
@@ -729,9 +729,9 @@ RUN one option below
   at implement: no slice in the plan - add one, or record the step done
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
-    state record implement.done [--touches <area>,...|none] - on to skip_refactor
+    state record implement.done - on to skip_refactor
   fuel: max
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says. End your hand-back with your brief's `Brief: v<n>` line: it says which brief you built.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN state record skip_refactor.run

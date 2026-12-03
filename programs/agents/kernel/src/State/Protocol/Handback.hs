@@ -121,7 +121,6 @@ import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
 import State.Run.Work (Kind (..))
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
-import State.Show (tshow)
 import State.Step.Artifact (parseNamesOrNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Build qualified as Build
@@ -309,7 +308,7 @@ renderHandback handback =
                 , ("Reviewed head: " <>) . shaText <$> handback.reviewedHead
                 , ("Simplified: " <>) . shaText <$> handback.simplified
                 , ("Touches: " <>) . touchesText <$> handback.touches
-                , ("Brief: v" <>) . tshow <$> handback.brief
+                , Slice.briefLine <$> handback.brief
                 , ("Remaining: " <>) <$> handback.remaining
                 ]
                 <> map (("Gap: " <>) . gapLineText) handback.gaps

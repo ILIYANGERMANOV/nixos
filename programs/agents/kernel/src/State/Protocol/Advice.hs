@@ -331,7 +331,8 @@ and whether the step notifies the user ('deliverPrompt' decides who does).
 data Advice = Advice
     { action :: Action
     , more :: [Action]
-    , at :: Text
+    , at :: NonEmpty Text
+    -- ^ Where the run is, then one line per fact of how to work there.
     , leads :: [Option]
     , facts :: [Text]
     , prompt :: Text
@@ -1596,28 +1597,39 @@ askUserAsText qid =
         <> qidText qid
         <> " <answer>"
 
-{- | Where the run is, in one plain line: the state, and what it means to
-an agent that knows nothing of the kernel.
+{- | Where the run is, in plain lines: the state and what it means to an
+agent that knows nothing of the kernel, then at @implement@ one line per
+fact of how its slices move on.
 -}
-atLine :: Steps -> OpenGraph -> RunState -> Text
+atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
 atLine steps g state = case state.at of
-    At place -> "at " <> stateNameText (placeName place) <> ": " <> meaning place
-    Out -> "at the end: the flow is done"
-    Exit -> "at the end: the flow is done"
+    At place
+        | place.name == stepName Implement -> case slices of
+            [] ->
+                atPlace place "no slice in the plan - add one, or record the step done" :| []
+            _ : _ ->
+                atPlace
+                    place
+                    ( tshow (length (filter merged slices))
+                        <> " of "
+                        <> tshow (length slices)
+                        <> " slices merged"
+                    )
+                    :| [ "the step ends by itself at the last merge"
+                       , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state slice spawned <id>"
+                       , "hand-backs are recorded by the hook, best effort: "
+                            <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
+                       ]
+    At place -> atPlace place (meaning place) :| []
+    Out -> "at the end: the flow is done" :| []
+    Exit -> "at the end: the flow is done" :| []
   where
+    atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
     meaning place
         | isPick place.name =
             "a branch you pick - take one option below, then state next"
         | Just _ <- skipHere place.name =
             "an optional block - take one option below, then state next"
-        | place.name == stepName Implement = case slices of
-            [] -> "no slice in the plan - add one, or record the step done"
-            _ : _ ->
-                tshow (length (filter merged slices))
-                    <> " of "
-                    <> tshow (length slices)
-                    <> " slices merged, and the step ends by itself at the last merge; hand-backs are recorded by the hook, best effort: "
-                    <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
         | otherwise = case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> case (row steps s).runner of
                 Inline ->
@@ -1677,10 +1689,10 @@ option to take, or where the step's outcomes lead, one per line.
 -}
 explained :: Start -> Advice -> [Text]
 explained start advice =
-    advice.at
-        : listed "options:" (runOptions advice.action)
-            <> listed "outcomes:" advice.leads
-            <> callerAnswers
+    NonEmpty.toList advice.at
+        <> listed "options:" (runOptions advice.action)
+        <> listed "outcomes:" advice.leads
+        <> callerAnswers
   where
     -- No parent log records the caller's answer, so the resumed run records it itself.
     callerAnswers =

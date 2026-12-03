@@ -9,6 +9,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
@@ -114,8 +115,9 @@ spec = describe "State.Run.Work.Slice" $ do
                 `shouldBe` Right False
 
     describe "a slice's worker" $ do
-        it "holds a spawn, a stop and a merge recorded again, and nothing before" $
-            map
+        it
+            "holds a spawn or a merge recorded again, and a stop while no worker runs, a never-sent slice's too"
+            $ map
                 ( fmap
                     ( \work ->
                         [ Slice.holds Low (s "s1") move work
@@ -206,7 +208,8 @@ spec = describe "State.Run.Work.Slice" $ do
         "bounded: a slice version's workers never pass 1 + its retries + its successors"
         . hedgehog
         $ do
-            fuel <- forAll (Gen.frequency [(3, pure Low), (1, pure Balanced)])
+            fuel <-
+                forAll (Gen.frequency [(3, pure Low), (1, pure Balanced), (1, pure Max)])
             plan <- forAll genPlan
             -- Mostly unfinished endings, so a version's caps come into reach.
             moves <-
@@ -237,6 +240,31 @@ spec = describe "State.Run.Work.Slice" $ do
                         + atFuel fuel Slice.kind.runsAs.successors
             cover 5 "a version sent its cap of workers" (workers `elem` perVersion)
             filter (> workers) (Map.elems perVersion) === []
+
+    it "bounded: a plan never holds more live slices than its cap"
+        . hedgehog
+        $ do
+            fuel <- forAll (Gen.element [Low, Balanced, Max])
+            let cap = atFuel fuel Slice.kind.runsAs.perPlan
+            -- Past the cap, with drops freeing room for more adds.
+            edits <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 0 (fromIntegral cap + 10))
+                        ( Gen.frequency
+                            [ (6, Add . (`sliceOf` []) . Text.pack . show <$> Gen.int (Range.linear 1 120))
+                            , (1, Drop . sliceId . Text.pack . show <$> Gen.int (Range.linear 1 120))
+                            ]
+                        )
+                    )
+            let added = \case
+                    Add slice -> Slice.added fuel 1 slice
+                    Change slice -> Slice.changed slice
+                    Drop slice -> Slice.dropped slice
+                live =
+                    fromIntegral (length (Work.nodesOf Slice.kind (lenient added Work.empty edits)))
+            cover 5 "the plan holds its cap of slices" (live == cap)
+            Hedgehog.assert (live <= cap)
 
     it "replay: merges joined in any order, or one again, give one status"
         . hedgehog

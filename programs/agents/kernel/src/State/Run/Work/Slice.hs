@@ -28,6 +28,7 @@ module State.Run.Work.Slice (
     liveVersion,
     briefedAt,
     briefHead,
+    briefLine,
     briefSlice,
     briefVersion,
     parseVersion,
@@ -79,9 +80,8 @@ type SliceWork = Work SliceId Slice Merged ()
 newtype Merged = Merged Sha
     deriving stock (Eq, Show)
 
-{- | An implementer per slice, as a span. Its caps by Fuel (Low, Balanced,
-Max): live slices per plan 8, 20, 100; retries of a version 1, 2, 5;
-successors of a version 3, 6, 20.
+{- | An implementer per slice, as a span. Its caps by Fuel: live slices per
+plan, retries of a version and successors of a version.
 -}
 kind :: Kind AsSpan SliceId Slice Merged
 kind =
@@ -203,10 +203,11 @@ line. The spawn and hand-back hooks read them back ('briefSlice',
 'briefVersion') from the spawn's prompt.
 -}
 briefHead :: SliceId -> Natural -> [Text]
-briefHead slice version =
-    [ "Slice: " <> sliceIdText slice
-    , "Brief: v" <> tshow version
-    ]
+briefHead slice version = ["Slice: " <> sliceIdText slice, briefLine version]
+
+-- | The @Brief: v<n>@ line naming this version, in a brief and a hand-back ('parseVersion').
+briefLine :: Natural -> Text
+briefLine version = "Brief: v" <> tshow version
 
 {- | The slice a worker of this role works, by its first @Slice: <id>@
 line ('briefHead'): only the kind's worker works one, so another role's
