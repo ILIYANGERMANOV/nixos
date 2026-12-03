@@ -151,10 +151,9 @@ wait, never record them.
 | spawn_review | fan-out | spawned: review |
 | review | await | done: judged; handed_back: review |
 | judged | join | done: pick |
-| pick | you | final: feedback; loop: fix |
+| pick | you | final: describe; loop: fix |
 | fix | fixer | done: re_review |
-| re_review | review-lead | clean: feedback; rows: pick |
-| feedback | you | again: slice; done: describe |
+| re_review | review-lead | clean: describe; rows: pick |
 | describe | fixer | done: visual |
 | visual | fixer | done: simplify_pr |
 | simplify_pr | fixer | done: await_ci |

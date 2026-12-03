@@ -559,8 +559,6 @@ data Refusal
     | SliceRefused (Work.SpanRefusal SliceId)
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
-    | -- | Live slices not merged at their live version: @feedback.done@ waits on them.
-      SlicesUnmerged (NonEmpty SliceId)
     | RequirementRefused Requirement.Refusal
     | ReviewerRefused Reviewer.Refusal
     | -- | A pick no verdict of which judges these live requirements at their version now.
@@ -1638,12 +1636,11 @@ outcome: it is left by itself once every reviewer is settled ('awaitedOpen').
 -}
 data Reviewing = Partitions [NonEmpty RequirementId] | StillPartitions
 
-{- | @slice@ is done once the plan holds a live slice; @feedback.done@ once
-every live slice is merged at its live version, as an edit since asks
-another round. The slices' await needs no outcome: it is left by itself
-once every live slice is settled ('awaitedOpen').
+{- | @slice@ is done once the plan holds a live slice. The slices' await
+needs no outcome: it is left by itself once every live slice is settled
+('awaitedOpen').
 -}
-data Slicing = Drawn | AllMerged
+data Slicing = Drawn
 
 -- | Why a block may be skipped: a level that skips it, or a round on an existing PR, which keeps it.
 data Skipping = ByLevel Name (PerFuel SkipWhen) | ByShape
@@ -1858,8 +1855,6 @@ slicingOf = \case
     ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
     RefactorDone _ -> Nothing
-    FeedbackAgain -> Nothing
-    FeedbackDone -> Just AllMerged
 
 -- | The slices hold what the outcome needs, or why not.
 sliced :: SliceWork -> Slicing -> Either Refusal ()
@@ -1867,11 +1862,6 @@ sliced slices = \case
     Drawn -> case Work.nodesOf Slice.kind slices of
         [] -> Left NoSlice
         _ : _ -> Right ()
-    AllMerged ->
-        maybe
-            (Right ())
-            (Left . SlicesUnmerged)
-            (NonEmpty.nonEmpty (Work.unsettled Slice.kind slices))
 
 {- | The reviewers a @group.done@ plants in its own write, before it, so the
 reviewers' await it leads to waits on them: at the run's first grouping, the locked set by
@@ -1920,8 +1910,6 @@ built = \case
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
-    FeedbackAgain -> Nothing
-    FeedbackDone -> Nothing
 
 {- | A breakdown, logged at seq @n@, closes its fan-out's drafted plan; a
 legacy one listing its tasks sets them, each under an id no breakdown of

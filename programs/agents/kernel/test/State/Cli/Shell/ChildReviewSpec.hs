@@ -110,7 +110,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
     describe "the engineer's review, with no hook" $ do
         it
-            "spawns a child review whose hand-back moves the engineer to pick, and on to feedback"
+            "spawns a child review whose hand-back moves the engineer to pick, and on to describe"
             $ \world -> do
                 engineer <- engineerAtReview world
                 advised <- succeeded =<< state world ["next"]
@@ -123,15 +123,15 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 events <- loggedEvents world
                 shown <- succeeded =<< state world ["show"]
                 picked <- succeeded =<< state world ["record", "pick.final"]
-                atFeedback <- succeeded =<< state world ["next"]
+                described <- succeeded =<< state world ["next"]
 
                 take 1 advised `shouldBe` ["RUN state brief review-lead"]
                 drop (length events - 2) events `shouldBe` ["spawned", "handed_back"]
                 shown `shouldContain` ["step: pick"]
-                recorded picked `shouldBe` ["pick.final -> feedback"]
+                recorded picked `shouldBe` ["pick.final -> describe"]
                 lastEvent world
                     `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
-                take 1 atFeedback `shouldBe` ["RUN one option below"]
+                take 1 described `shouldBe` ["SPAWN fixer background: yes"]
 
         it "takes the child's rows and verdicts into a pick that types none" $ \world -> do
             engineer <- engineerAtReview world
@@ -182,7 +182,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 
             recorded settled `shouldBe` ["handed_back -> pick"]
             shown `shouldContain` ["step: pick"]
-            recorded picked `shouldBe` ["pick.final -> feedback"]
+            recorded picked `shouldBe` ["pick.final -> describe"]
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
 

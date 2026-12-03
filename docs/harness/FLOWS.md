@@ -71,13 +71,11 @@ stateDiagram-v2
   review --> judged: done
   review --> review: handed_back
   judged --> pick: done
-  pick --> feedback: final
+  pick --> describe: final
   pick --> fix: loop
   fix --> re_review: done
-  re_review --> feedback: clean
+  re_review --> describe: clean
   re_review --> pick: rows
-  feedback --> slice: again
-  feedback --> describe: done
   describe --> visual: done
   visual --> simplify_pr: done
   simplify_pr --> await_ci: done
@@ -413,7 +411,6 @@ stateDiagram-v2
   state "engineer/pick" as engineer__pick
   state "engineer/fix" as engineer__fix
   state "engineer/re_review" as engineer__re_review
-  state "engineer/feedback" as engineer__feedback
   state "engineer/describe" as engineer__describe
   state "engineer/visual" as engineer__visual
   state "engineer/simplify_pr" as engineer__simplify_pr
@@ -476,13 +473,6 @@ stateDiagram-v2
   state "building/implement" as building__implement
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
-  state "building/spawn_review" as building__spawn_review
-  state "building/review" as building__review
-  state "building/judged" as building__judged
-  state "building/pick" as building__pick
-  state "building/fix" as building__fix
-  state "building/re_review" as building__re_review
-  state "building/feedback" as building__feedback
   state "reviewing/open_branch" as reviewing__open_branch
   state "reviewing/spawn_review" as reviewing__spawn_review
   state "reviewing/review" as reviewing__review
@@ -571,13 +561,11 @@ stateDiagram-v2
   engineer__review --> engineer__judged: done
   engineer__review --> engineer__review: handed_back
   engineer__judged --> engineer__pick: done
-  engineer__pick --> engineer__feedback: final
+  engineer__pick --> engineer__describe: final
   engineer__pick --> engineer__fix: loop
   engineer__fix --> engineer__re_review: done
-  engineer__re_review --> engineer__feedback: clean
+  engineer__re_review --> engineer__describe: clean
   engineer__re_review --> engineer__pick: rows
-  engineer__feedback --> engineer__slice: again
-  engineer__feedback --> engineer__describe: done
   engineer__describe --> engineer__visual: done
   engineer__visual --> engineer__simplify_pr: done
   engineer__simplify_pr --> engineer__await_ci: done
@@ -674,19 +662,8 @@ stateDiagram-v2
   building__implementers --> building__implementers: handed_back
   building__implement --> building__skip_refactor: done
   building__skip_refactor --> building__refactor: run
-  building__skip_refactor --> building__spawn_review: skip
-  building__refactor --> building__spawn_review: done
-  building__spawn_review --> building__review: spawned
-  building__review --> building__judged: done
-  building__review --> building__review: handed_back
-  building__judged --> building__pick: done
-  building__pick --> building__feedback: final
-  building__pick --> building__fix: loop
-  building__fix --> building__re_review: done
-  building__re_review --> building__feedback: clean
-  building__re_review --> building__pick: rows
-  building__feedback --> building__slice: again
-  building__feedback --> next: done
+  building__skip_refactor --> next: skip
+  building__refactor --> next: done
   reviewing__open_branch --> reviewing__spawn_review: done
   reviewing__spawn_review --> reviewing__review: spawned
   reviewing__review --> reviewing__judged: done

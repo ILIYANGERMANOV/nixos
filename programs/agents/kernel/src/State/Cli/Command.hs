@@ -2067,14 +2067,6 @@ explain g fuel at = \case
             "slice.done"
             "the plan holds no live slice: implement awaits the slices drawn here"
             sliceAddUsage
-    SlicesUnmerged open ->
-        refused
-            "feedback.done"
-            ( "slices not merged at their live version: "
-                <> Text.unwords (map sliceIdText (toList open))
-                <> ": an edit since asks another round"
-            )
-            "state record feedback.again"
     RequirementRefused refusal -> case refusal of
         Requirement.Unknown rid ->
             refused
@@ -2460,7 +2452,6 @@ refusalCode =
                 Task.Taken {} -> "task_id_taken"
             SliceRefused inner -> spanCode Slice.kind.noun inner
             NoSlice -> "no_slice"
-            SlicesUnmerged {} -> "slices_unmerged"
             RequirementRefused inner -> case inner of
                 Requirement.Unknown {} -> "unknown_requirement"
                 Requirement.Dropped {} -> "requirement_dropped"

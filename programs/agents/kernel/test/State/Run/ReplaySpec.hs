@@ -110,7 +110,7 @@ spec = describe "an in-flight log, as stored" $ do
            in nodeName . (.at) <$> replay reviewGraph (logged <> (drop' :| []))
                 `shouldBe` Right (StateName "judge")
     it
-        "replays an engineer run past its review by text verdicts to feedback"
+        "replays an engineer run past its review by text verdicts to describe"
         ( golden
             "replay/engineer-text-verdicts.txt"
             (views steps g (replayed g textVerdicts))
@@ -125,7 +125,7 @@ spec = describe "an in-flight log, as stored" $ do
                     , event = stepTook (PickFinal (Picks Set.empty Map.empty))
                     }
            in nodeName . (.at) <$> replay g (logged <> (final :| []))
-                `shouldBe` Right (StateName "feedback")
+                `shouldBe` Right (StateName "describe")
 
 -- | The fixture's rows, as @state dump@ printed them.
 stored :: String -> IO Text

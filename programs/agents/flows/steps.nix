@@ -435,16 +435,6 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
-    # Reached from the review's end, or off-edge: a slice edit after implement moves the run here.
-    feedback = {
-      runner = "inline";
-      task = "Build: record `again` if a slice changed since its merge, else `done`.\n  `again` goes back to slice: the edited slices are built, refactored and reviewed by a fresh child review run.\n  `again` spends one Feedback re-entry; past the Fuel cap the user decides whether to go on.\n  `done` goes on to describe.\n  `done` is refused while a live slice is not merged at its live version.";
-      tools = [ "shell" ];
-      skills = [ "engineer" ];
-      prose = leadProse;
-      ops = [ ];
-      flows = [ "engineer" ];
-    };
     judged = {
       runner = "inline";
       task = "Review: the child review run's findings are joined; nothing to record.";
@@ -456,7 +446,7 @@ in
     };
     pick = {
       runner = "inline";
-      task = "Review: `final` goes on to feedback, then describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;

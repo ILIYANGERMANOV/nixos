@@ -162,7 +162,6 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
 Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
 == implementers
@@ -171,7 +170,6 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
@@ -181,7 +179,6 @@ RUN one option below
     state record skip_refactor.run - on to refactor
     state record skip_refactor.skip - on to spawn_review
   fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
   Low: skip it when the task is trivial: state record skip_refactor.skip
 
 == refactor
@@ -190,7 +187,6 @@ SPAWN refactorer background: no
   outcomes:
     refactor.done - on to spawn_review
   fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
@@ -199,7 +195,6 @@ RUN state brief review-lead
   options:
     state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
 
 == review
 RUN end your turn
@@ -207,18 +202,16 @@ RUN end your turn
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
 
 == pick
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to feedback
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
     state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-  Feedback re-entries: 0 of 2 used, 2 left
-Review: `final` goes on to feedback, then describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -227,33 +220,17 @@ SPAWN fixer background: no
     fix.done - on to re_review
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-  Feedback re-entries: 0 of 2 used, 2 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
   at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
   outcomes:
-    re_review.clean - on to feedback
+    re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-  Feedback re-entries: 0 of 2 used, 2 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
-
-== feedback
-RUN one option below
-  at feedback: a step you run - do the task below, run the option that fits its result, then state next
-  options:
-    state record feedback.again - back to slice, the feedback loop's next round
-    state record feedback.done - on to describe
-  fuel: low
-  Feedback re-entries: 0 of 2 used, 2 left
-Build: record `again` if a slice changed since its merge, else `done`.
-  `again` goes back to slice: the edited slices are built, refactored and reviewed by a fresh child review run.
-  `again` spends one Feedback re-entry; past the Fuel cap the user decides whether to go on.
-  `done` goes on to describe.
-  `done` is refused while a live slice is not merged at its live version.
 
 == describe
 SPAWN fixer background: no
@@ -469,7 +446,6 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
 Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
 == implementers
@@ -478,7 +454,6 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
@@ -488,7 +463,6 @@ RUN one option below
     state record skip_refactor.run - on to refactor
     state record skip_refactor.skip - on to spawn_review
   fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
   Balanced: skip it at or below 100 changed lines, else run it
 
 == refactor
@@ -497,7 +471,6 @@ SPAWN refactorer background: no
   outcomes:
     refactor.done - on to spawn_review
   fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
@@ -506,7 +479,6 @@ RUN state brief review-lead
   options:
     state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
 
 == review
 RUN end your turn
@@ -514,18 +486,16 @@ RUN end your turn
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
 
 == pick
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to feedback
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
     state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-  Feedback re-entries: 0 of 5 used, 5 left
-Review: `final` goes on to feedback, then describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -534,33 +504,17 @@ SPAWN fixer background: no
     fix.done - on to re_review
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-  Feedback re-entries: 0 of 5 used, 5 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
   at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
   outcomes:
-    re_review.clean - on to feedback
+    re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-  Feedback re-entries: 0 of 5 used, 5 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
-
-== feedback
-RUN one option below
-  at feedback: a step you run - do the task below, run the option that fits its result, then state next
-  options:
-    state record feedback.again - back to slice, the feedback loop's next round
-    state record feedback.done - on to describe
-  fuel: balanced
-  Feedback re-entries: 0 of 5 used, 5 left
-Build: record `again` if a slice changed since its merge, else `done`.
-  `again` goes back to slice: the edited slices are built, refactored and reviewed by a fresh child review run.
-  `again` spends one Feedback re-entry; past the Fuel cap the user decides whether to go on.
-  `done` goes on to describe.
-  `done` is refused while a live slice is not merged at its live version.
 
 == describe
 SPAWN fixer background: no
@@ -776,7 +730,6 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - one implementer's brief joins the plan; it justifies each --after edge: the merged work it needs
   fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
 Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
 == implementers
@@ -785,7 +738,6 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
@@ -794,7 +746,6 @@ RUN state record skip_refactor.run
   options:
     state record skip_refactor.run - on to refactor
   fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
 
 == refactor
 SPAWN refactorer background: no
@@ -802,7 +753,6 @@ SPAWN refactorer background: no
   outcomes:
     refactor.done - on to spawn_review
   fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
@@ -811,7 +761,6 @@ RUN state brief review-lead
   options:
     state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
   fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
 
 == review
 RUN end your turn
@@ -819,18 +768,16 @@ RUN end your turn
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
 
 == pick
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to feedback
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
     state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: max
   Re-reviews: 0 of 20 used, 20 left
-  Feedback re-entries: 0 of 20 used, 20 left
-Review: `final` goes on to feedback, then describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -839,33 +786,17 @@ SPAWN fixer background: no
     fix.done - on to re_review
   fuel: max
   Re-reviews: 0 of 20 used, 20 left
-  Feedback re-entries: 0 of 20 used, 20 left
 Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
   at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
   outcomes:
-    re_review.clean - on to feedback
+    re_review.clean - on to describe
     re_review.rows - back to pick, the fix loop's next round
   fuel: max
   Re-reviews: 0 of 20 used, 20 left
-  Feedback re-entries: 0 of 20 used, 20 left
 Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
-
-== feedback
-RUN one option below
-  at feedback: a step you run - do the task below, run the option that fits its result, then state next
-  options:
-    state record feedback.again - back to slice, the feedback loop's next round
-    state record feedback.done - on to describe
-  fuel: max
-  Feedback re-entries: 0 of 20 used, 20 left
-Build: record `again` if a slice changed since its merge, else `done`.
-  `again` goes back to slice: the edited slices are built, refactored and reviewed by a fresh child review run.
-  `again` spends one Feedback re-entry; past the Fuel cap the user decides whether to go on.
-  `done` goes on to describe.
-  `done` is refused while a live slice is not merged at its live version.
 
 == describe
 SPAWN fixer background: no

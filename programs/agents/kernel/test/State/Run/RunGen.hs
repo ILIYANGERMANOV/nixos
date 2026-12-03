@@ -70,10 +70,8 @@ import State.Category.Flow (
  )
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Category.Graph (
-    Cap (..),
     Edge (..),
     LoopAt (..),
-    Metered (..),
     Node (..),
     OpenGraph (..),
     Place (..),
@@ -82,7 +80,6 @@ import State.Category.Graph (
     placeName,
  )
 import State.Category.Graph qualified as Graph
-import State.Category.Meter (SomeMeter (..))
 import State.Category.Path (awaitDone, landing, unrecorded)
 import State.Category.Step (
     EventName (..),
@@ -138,7 +135,7 @@ import State.Step.Artifact (
     topicText,
     urlText,
  )
-import State.Step.Build (Outcome (..), Sing (Feedback, Refactor))
+import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Catalog (outcome)
 import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (Outcome (..), engineers)
@@ -336,7 +333,6 @@ happyPath =
             ( [ runOf "refactor"
               , outcome (RefactorDone sha)
               , outcome (ReviewClean sha)
-              , outcome FeedbackDone
               ]
                 <> [ outcome (DescribeDone sha)
                    , outcome (VisualDone sha)
@@ -472,7 +468,6 @@ genAcceptedOn own on = do
                     ( handBack place
                         : sliced place
                             <> pastChildRuns place
-                            <> reEntered place
                             <> [ (if stays place edge then 5 else 1, tookBy place name)
                                | isNothing (unrecorded on place)
                                , (name, edge) <- outOf place on.edges
@@ -497,26 +492,6 @@ genAcceptedOn own on = do
         StateName "implementers" -> [(5, pure oneMerged)]
         _ -> []
     oneMerged = [e | e@(SliceMoved _ _) <- oneSliceMerged]
-    {- The feedback loop's re-entries: the walk reaches @feedback@ by the
-    review's end, too seldom to pass the allowance, so an override stands
-    in for a slice edit, which moves the run there from inside its loop.
-    At @feedback@ the user may extend its budget.
-    -}
-    reEntered place =
-        [ (1, pure [Overridden (placeName metered.place) "a slice edit"])
-        | metered <- feedbacks
-        , metered.place /= place
-        , any
-            (\loop -> all (`Set.member` loop.body) [place, metered.place])
-            (Map.elems on.loops)
-        ]
-            <> [ (1, pure [Extended "the user goes on"])
-               | metered <- feedbacks
-               , metered.place == place
-               ]
-    feedbacks =
-        [ metered | (metered, cap) <- Map.toList on.caps, cap.meter == SomeMeter Feedback
-        ]
     {- Past a fork of child runs, such as the engineer's review: a child's
     spawn and hand-back would name a run the store lacks, which a property
     storing the log refuses, so an override moves the run to where the

@@ -758,7 +758,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|feedback|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                ]
                            )
 
@@ -1366,10 +1366,10 @@ spec = describe "the state binary" $ do
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
-                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to feedback"
+                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                                    ]
                     exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
-                    recorded exited `shouldBe` ["pick.final -> feedback"]
+                    recorded exited `shouldBe` ["pick.final -> describe"]
 
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \repo -> do
                 let rounds =
@@ -1396,7 +1396,7 @@ spec = describe "the state binary" $ do
                                    ]
                                )
                 exited <- succeeded =<< state bin repo ["record", "pick.final"]
-                recorded exited `shouldBe` ["pick.final -> feedback"]
+                recorded exited `shouldBe` ["pick.final -> describe"]
 
         describe "the read side: state report and state sql" $ do
             it "prints each report of a scripted run, a fixed header first" $ \repo -> do
@@ -4392,7 +4392,6 @@ toSimplifyPr =
         : toImplement
             <> [ ChildReview [] ["--row", "B1"]
                , Record ["pick.final"]
-               , Record ["feedback.done"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                ]
@@ -4421,8 +4420,7 @@ balancedTranscript =
         <> ["confirm.confirmed -> draft"]
         <> oneSliceIn ""
         <> [ "skip_refactor.skip -> spawn_review"
-           , "pick.final -> feedback"
-           , "feedback.done -> describe"
+           , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
@@ -4437,7 +4435,6 @@ cleanPath =
         : toImplement
             <> [ ChildReview [] []
                , Record ["pick.final"]
-               , Record ["feedback.done"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                , Handback "fixer" simplified
@@ -4461,8 +4458,7 @@ cleanTranscript =
         <> ["confirm.confirmed -> draft"]
         <> oneSliceIn ""
         <> [ "skip_refactor.skip -> spawn_review"
-           , "pick.final -> feedback"
-           , "feedback.done -> describe"
+           , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
@@ -4486,7 +4482,6 @@ trivialPath =
             <> [ Record ["skip_refactor.skip"]
                , ChildReview [] []
                , Record ["pick.final"]
-               , Record ["feedback.done"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                , Handback "fixer" simplified
@@ -4507,8 +4502,7 @@ trivialTranscript =
     ]
         <> oneSliceIn ""
         <> [ "skip_refactor.skip -> spawn_review"
-           , "pick.final -> feedback"
-           , "feedback.done -> describe"
+           , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
@@ -4535,8 +4529,7 @@ targetedTranscript =
     ]
         <> oneSliceIn "engineer/"
         <> [ "engineer/skip_refactor.skip -> engineer/spawn_review"
-           , "engineer/pick.final -> engineer/feedback"
-           , "engineer/feedback.done -> engineer/describe"
+           , "engineer/pick.final -> engineer/describe"
            , "engineer/describe.done -> engineer/visual"
            , "engineer/visual.done -> engineer/simplify_pr"
            , "engineer/simplify_pr.done -> engineer/await_ci"

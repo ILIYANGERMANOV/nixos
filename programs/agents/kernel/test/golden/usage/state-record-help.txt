@@ -34,8 +34,6 @@ Available commands:
   draft.done               <url> <base> <branch>
   slice.done               no arguments
   refactor.done            no arguments
-  feedback.again           no arguments
-  feedback.done            no arguments
   pick.final               [--row <label>]... [--verdict
                            R<n>=<met|not-met|unverified>]...
   pick.loop                [--row <label>]... [--verdict

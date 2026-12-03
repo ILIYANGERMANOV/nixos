@@ -112,7 +112,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 picked <-
                     succeeded =<< state world ["record", "pick.final", "--verdict", "R1=met"]
                 events <- map (.event) <$> logged world
-                recorded picked `shouldBe` ["pick.final -> feedback"]
+                recorded picked `shouldBe` ["pick.final -> describe"]
                 drop (length events - 1) events
                     `shouldBe` [ stepTook
                                     ( PickFinal
