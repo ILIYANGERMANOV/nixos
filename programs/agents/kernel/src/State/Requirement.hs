@@ -64,8 +64,8 @@ import State.Step.Artifact (
     nonBlankText,
  )
 
--- | Where a requirement comes from: the plan's acceptance criteria, a decision, a security topic, or feedback.
-data Source = Plan | Decision | Security | Feedback
+-- | Where a requirement comes from: the plan's acceptance criteria, a decision or a security topic.
+data Source = Plan | Decision | Security
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | As @--source@ and the log spell it.
@@ -74,7 +74,6 @@ sourceText = \case
     Plan -> "plan"
     Decision -> "decision"
     Security -> "security"
-    Feedback -> "feedback"
 
 -- | What must hold, one line, and where it comes from: a change keeps the source.
 data Requirement = Requirement {source :: Source, text :: NonBlank}

@@ -57,14 +57,10 @@ The twelve meters, and one cap of the whole run:
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
 | Requests | `next.request` | chief | 50 | 200 | 1000 | Extend |
-| Feedback re-entries | `state feedback`, off the edges | engineer | 2 | 5 | 20 | Extend |
 
 The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
 [`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs) and
 [`Chief.hs`](../../programs/agents/kernel/src/State/Flow/Role/Chief.hs).
-Feedback re-entries is no step's meter: the run counts each `state
-feedback`, which moves it back to `slice`
-([`Feedback.hs`](../../programs/agents/kernel/src/State/Run/Feedback.hs)).
 A chief request runs the caps of its own path; the request cap guards
 against a runaway loop, it is not a budget.
 
@@ -95,7 +91,7 @@ only picks what the advice offers at the used-up step
 |---|---|---|---|
 | Refuse | the loop's exits | re-reviews | a review loop has a safe exit: `pick.final` |
 | Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds | going on without a person would waste work |
-| Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions, chief requests, feedback re-entries | more may be fine, but the user decides |
+| Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions, chief requests | more may be fine, but the user decides |
 
 An `extend` grants again every extendable meter that holds the run
 ([`extended`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1266)).

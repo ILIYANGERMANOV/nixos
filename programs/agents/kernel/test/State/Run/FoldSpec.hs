@@ -50,7 +50,7 @@ import State.Category.FlowGen (
     threeWayGraph,
     threeWayPick,
  )
-import State.Category.Fuel (Fuel (..), atFuel, everyArea)
+import State.Category.Fuel (Fuel (..), everyArea)
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -78,7 +78,6 @@ import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
-import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -105,6 +104,7 @@ import State.Run.EventGen (
     corrected,
     fuelSet,
     genInstruction,
+    genNonBlank,
     genOneLine,
     genProposal,
     genQuestion,
@@ -129,7 +129,6 @@ import State.Run.EventGen (
     unlabelled,
     verbatim,
  )
-import State.Run.Feedback qualified as Feedback
 import State.Run.Fold hiding (Answer (..), Stage (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Tracked (..))
@@ -144,10 +143,8 @@ import State.Run.RunGen (
     g,
     genAccepted,
     genAcceptedOn,
-    genFedBack,
     happyPath,
     mergeSha,
-    oneSliceMerged,
     outcomeOf,
     pickOf,
     plainTask,
@@ -156,7 +153,6 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
-    runOf,
     scopedIn,
     securityGraph,
     securityScope,
@@ -167,14 +163,13 @@ import State.Run.RunGen (
     tenXGraph,
     ticketUrl,
     ticketWritten,
-    toSlice,
     within,
  )
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (
-    Outcome (ImplementDone, RefactorDone, SliceDone),
+    Outcome (ImplementDone, SliceDone),
     Sing (Refactor),
  )
 import State.Step.Catalog (
@@ -831,80 +826,27 @@ spec = describe "State.Run.Fold" $ do
         cover 1 "a used-up budget" (any usedUp held)
         for_ held $ \budget -> assert (all (budget.spent <=) budget.allows)
 
-    {- Each extend grants the re-entries afresh, as it grants every budget the
-    user may extend: so no more than the cap between two, and in all no more
-    than the cap and the extensions grant.
+    {- Feedback is logged only: at any reachable state, a refused or stopped
+    run's included, it leaves the run as it was, its line's id seen.
     -}
-    it "never_reenters_past_its_cap_and_extends" . hedgehog $ do
-        events <- forAll genFedBack
-        state <- evalEither (replay g (logOf (started :| events)))
-        let cap = atFuel (fuelOf state) Feedback.reentries
-            spans = reentriesBetweenExtends events
-        cover 10 "re-entered" (any (> 0) spans)
-        cover 1 "re-entered to the cap" (any (>= cap) spans)
-        assert (all (<= cap) spans)
-
-    describe "the user's feedback" $ do
-        let feedback n = FedBack (requirementId n) (titled "make it blue")
-            fedAt fuel at = replay g (logOf (started :| fuelSet fuel : at))
-            atRefactor = toSlice <> oneSliceMerged <> [Took mempty (runOf "refactor")]
-            atReady = toCi <> [stepTook (AwaitCiGreen sha)]
-            -- Back at ready by hand, so the next feedback has work to re-enter.
-            backAtReady = Overridden (StateName "ready") "the work is ready again"
-            requirement n =
-                ( requirementId n
-                , Requirement.Versioned
-                    (Requirement.Version 1)
-                    (Requirement.Requirement Requirement.Feedback (titled "make it blue"))
+    it "a_feedback_leaves_the_run_state_unchanged" . hedgehog $ do
+        flow <- forAll (Gen.element [g, tenXGraph])
+        events <- forAll (genAcceptedOn [] flow)
+        cut <- forAll (Gen.int (Range.linear 0 (length events)))
+        settled <-
+            forAll
+                ( Gen.element
+                    [ []
+                    , [Refused (Note (RefusalCode "no_edge") "no edge" "state next")]
+                    , [Stopped (Stop Blocked "why")]
+                    ]
                 )
-            reentered = fmap (\state -> (atName state, Requirement.live state.requirements))
-        for_
-            [ ("refactor", atRefactor)
-            , ("pick", toReview <> reviewRounds [["A"]])
-            , ("ready", atReady)
-            , ("a finished run", happyPath)
-            ]
-            $ \(name, at) ->
-                it ("goes back to slice from " <> name <> ", the words a feedback requirement") $
-                    reentered (fedAt Balanced (at <> [feedback 1]))
-                        `shouldBe` Right (Just (StateName "slice"), [requirement 1])
-
-        it "is refused at the review's await while its child works" $
-            fedAt
-                Balanced
-                ( atRefactor
-                    <> [ stepTook (RefactorDone sha)
-                       , Spawned (Child (runId "c1") Untasked "c1")
-                       , feedback 1
-                       ]
-                )
-                `shouldBe` Left (FeedbackRefused Feedback.AtAwait)
-
-        it "is refused before implement: nothing to re-enter" $
-            fedAt Balanced (toSlice <> [feedback 1])
-                `shouldBe` Left (FeedbackRefused Feedback.BeforeImplement)
-
-        it "is refused past Low's two re-entries: the user is asked" $
-            fedAt
-                Low
-                (happyPath <> [feedback 1, backAtReady, feedback 2, backAtReady, feedback 3])
-                `shouldBe` Left (FeedbackRefused (Feedback.UsedUp 2))
-
-        it "goes back to slice again once the user extends at the cap" $
-            reentered
-                ( fedAt
-                    Low
-                    ( happyPath
-                        <> [ feedback 1
-                           , backAtReady
-                           , feedback 2
-                           , backAtReady
-                           , Extended "the user goes on"
-                           , feedback 3
-                           ]
-                    )
-                )
-                `shouldBe` Right (Just (StateName "slice"), map requirement [1, 2, 3])
+        let walked = take cut events <> settled
+        state <- evalEither (replay flow (logOf (started :| walked)))
+        feedback <- forAll (FedBack <$> Gen.enumBounded <*> genNonBlank)
+        case append flow state (line (fromIntegral (length walked) + 1) feedback) of
+            Right (Appended after) -> after {seen = state.seen} === state
+            other -> annotateShow other >> failure
 
     -- At the pick, before the fixer runs, so the run can still take the loop's exit.
     it "refuses a re-review past Low's one at the loop pick" $
@@ -1474,16 +1416,6 @@ toCi =
             , outcome (VisualDone sha)
             , outcome (SimplifyPrDone sha)
             ]
-
--- | How many feedback re-entries a log holds before its first extend, between each two and after its last.
-reentriesBetweenExtends :: [Event] -> [Natural]
-reentriesBetweenExtends = go 0
-  where
-    go n = \case
-        [] -> [n]
-        Extended _ : rest -> n : go 0 rest
-        FedBack _ _ : rest -> go (n + 1) rest
-        _ : rest -> go n rest
 
 -- | Fix rounds that pick these rows, as 'pickRounds'.
 reviewRounds :: [[Text]] -> [Event]

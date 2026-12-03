@@ -297,8 +297,3 @@ and CI runs.
   the user runs them.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.
-- The user's feedback, past implement or after ready: `state feedback
-  '<their words>'` adds it as a requirement (rewrite `requirements.md`)
-  and re-enters at slice: `state slice add|change`. Refused at an await.
-  At its cap, `state ask --kind Stuck`; on yes, `state record extend
-  <why>` and retry.

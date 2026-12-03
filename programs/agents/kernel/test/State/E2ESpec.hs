@@ -1658,7 +1658,7 @@ spec = describe "the state binary" $ do
                     , ["requirement", "add", "--source", "security", "Two"]
                     , ["requirement", "change", "R1", "One", "again"]
                     , ["requirement", "drop", "R2"]
-                    , ["requirement", "add", "--source", "feedback", "Three"]
+                    , ["requirement", "add", "--source", "decision", "Three"]
                     ]
                     (succeeded <=< state bin repo)
                 file <- succeeded =<< state bin repo ["requirements"]

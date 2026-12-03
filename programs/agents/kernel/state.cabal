@@ -219,6 +219,7 @@ test-suite state-test
     State.Cli.RouteSpec
     State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
+    State.Cli.Shell.FeedbackSpec
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec

@@ -121,14 +121,6 @@ runs or join:
   researcher, slice, reviewer or child run;
 - a join (`implement`, `judged`) passes at once after its await.
 
-The user's feedback, at any state past `implement`, a finished run's
-included, is `state feedback '<the user's words>'`. It adds a requirement
-of source feedback and moves the run back to `slice` off the edges, so no
-arrow draws it. Slice, implement, refactor, a fresh child review, describe
-and ready follow on the drawn edges. It is refused at the review's await
-while the child works. Its cap is the Fuel table's "Feedback re-entries";
-at the cap the user says whether to go on (`state record extend`).
-
 ## 10x
 
 Many engineers in parallel:

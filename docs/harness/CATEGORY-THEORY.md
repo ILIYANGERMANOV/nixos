@@ -387,9 +387,9 @@ otherwise. Names are the current test names.
 | Series is glue | the graph of `f :> g` holds both sides' edges and loops; a walk goes through `f`, then `g`; either exit is the whole's | `Category/GraphSpec.hs` "graph_of_seq_is_glue_of_graphs" (4 cases) |
 | Deterministic | from a state, an event names at most one edge | `GraphSpec` `graph_has_one_target_per_state_event` |
 | Reachable | every state is reached from the start and reaches the end | `GraphSpec` `every_state_is_reached_from_the_start_and_reaches_the_end` |
-| Bounded | a loop whose body caps no step a round reaches is refused; no run spends past a cap; feedback re-entries, an off-edge move to `slice` under a run-level cap, never pass the cap plus extends | `GraphSpec` "refuses a loop whose body caps no step: nothing bounds it", "refuses a loop whose only cap is past its exit: no round reaches it"; `LawsSpec` `a_loop_that_graphs_caps_a_step_of_its_own_outside_nested_loops`; `Run/FoldSpec.hs` `never_spends_past_a_cap`, `never_reenters_past_its_cap_and_extends` |
+| Bounded | a loop whose body caps no step a round reaches is refused; no run spends past a cap | `GraphSpec` "refuses a loop whose body caps no step: nothing bounds it", "refuses a loop whose only cap is past its exit: no round reaches it"; `LawsSpec` `a_loop_that_graphs_caps_a_step_of_its_own_outside_nested_loops`; `Run/FoldSpec.hs` `never_spends_past_a_cap` |
 | Structured concurrency | a fork with a way out that passes no await is refused | `GraphSpec` "refuses a fork no await follows: its children would outlive the flow" |
-| Fixed targets | an event's target is a function of the graph, except an override and the off-edge moves: a round's `reopened`, back to its fan-out's spawn state, and the user's `feedback`, back to `slice` | by construction in the fold |
+| Fixed targets | an event's target is a function of the graph, except an override and the off-edge move of a round's `reopened`, back to its fan-out's spawn state | by construction in the fold |
 | Prose guard | the blocks the skills paste equal `state render` | `checks.agents` (`kernel/rendered.nix`) |
 
 ### Cap and ty

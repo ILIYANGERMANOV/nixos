@@ -177,6 +177,7 @@ import State.Run.EventGen (
     uri,
     verbatim,
  )
+import State.Run.Feedback (Sentiment (..))
 import State.Run.Gap (
     Closure (..),
     Evidence (..),
@@ -892,7 +893,10 @@ eventGoldens =
     , Targeted (OnPr pr)
         :| [Targeted (OnBranch (Branch "feature")), Targeted (OnTicket ticket)]
     , Extended "the plan grew a slice" :| []
-    , FedBack (requirementId 3) (titled "the button reads Save, not Submit") :| []
+    , FedBack Negative (titled "the button reads Save, not Submit")
+        :| [ FedBack Neutral (titled "the copy is fine")
+           , FedBack Positive (titled "fast and clean")
+           ]
     , Gapped
         ( Gap
             Kernel

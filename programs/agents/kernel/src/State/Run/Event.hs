@@ -146,6 +146,7 @@ import State.Run.Ask (
     Reply (..),
  )
 import State.Run.Epic (EpicMove (..))
+import State.Run.Feedback (Sentiment)
 import State.Run.Gap (Gap, GapMove)
 import State.Run.IJson (IJson)
 import State.Run.Id (
@@ -393,11 +394,8 @@ data Event
       RequirementChanged Requirement.RequirementId NonBlank
     | -- | The requirement leaves the run: a tombstone, its id never used again.
       RequirementDropped Requirement.RequirementId
-    | {- | The user's feedback, word for word, on work past implement (@state
-      feedback@): it joins the requirements under the id the kernel allocated
-      it, its source feedback, and moves the run off its edges back to slice.
-      -}
-      FedBack Requirement.RequirementId NonBlank
+    | -- | The user's feedback, its sentiment and words (@state feedback@): logged only, the fold ignores it.
+      FedBack Sentiment NonBlank
     | {- | A reviewer joins the review's plan: a locked one the kernel's rule
       seeded, or a requirement group's.
       -}
