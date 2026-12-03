@@ -150,7 +150,9 @@ let
     );
 
   # Whether the row is in a flow the role leads.
-  ledBy = table: role: row: lib.any (flow: table.leads.${flow} == role) row.flows;
+  ledBy =
+    table: role: row:
+    lib.any (flow: table.leads.${flow} == role) row.flows;
 
   # Every row as a step: an `offFlow` entry is run by its `role`, in no flow.
   rowsOf =
