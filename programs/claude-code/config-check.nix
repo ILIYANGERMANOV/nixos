@@ -3,7 +3,8 @@
 # the model, and when a size passes its ceiling. A rise in a ceiling is the
 # visible diff that says a change costs every agent more start-up context.
 # It also holds the rendered subagents to their contract: an allowlist of tools
-# with no MCP, only fields that are known, every preload installed, and the
+# with no MCP, only fields that are known (fixtures/ proves an unknown one and a
+# bad cacheTtl fail), every preload installed, and the
 # factory section in the factory's render alone, and every flavor's settings to
 # running the state hooks and the guards through the adapter, and nothing else,
 # and to denying the picker, as every question is text. Every flavor's lead
@@ -85,13 +86,34 @@ pkgs.runCommand "claude-config-check"
         *mcp__*) die "$1" "an MCP tool in its allowlist" ;;
       esac
       [ "$(yq -r '.omitClaudeMd // false' <<<"$fm")" = true ] || die "$1" "keeps CLAUDE.md"
+      # The fields we render, each in the doc's "Supported frontmatter fields":
+      # https://code.claude.com/docs/en/sub-agents
       for field in $(yq -r 'keys | .[]' <<<"$fm"); do
         case "$field" in
           name | description | tools | omitClaudeMd | effort | model | experimental | skills) ;;
           *) die "$1" "unknown field $field" ;;
         esac
       done
+      # The same doc's `experimental` honours `cacheTtl` alone, `5m` or `1h`.
+      experimental=$(yq -o=json -I=0 '.experimental // {}' <<<"$fm")
+      case "$experimental" in
+        '{}' | '{"cacheTtl":"5m"}' | '{"cacheTtl":"1h"}') ;;
+        *) die "$1" "experimental is not one cacheTtl of 5m or 1h: $experimental" ;;
+      esac
     }
+    # Each fixture breaks one rule, so check_agent must reject it for that rule.
+    rejects_agent() {
+      if error=$(check_agent "$1" "$2" 2>&1); then
+        echo "check_agent accepted the fixture $1" >&2
+        exit 1
+      fi
+      case "$error" in
+        *"$3"*) ;;
+        *) echo "check_agent rejected the fixture $1 for another reason: $error" >&2; exit 1 ;;
+      esac
+    }
+    rejects_agent unknown-key ${./fixtures/unknown-key.md} "unknown field maxTurn"
+    rejects_agent cache-ttl-2h ${./fixtures/cache-ttl-2h.md} "experimental is not one cacheTtl"
     ${lib.concatStrings (
       lib.mapAttrsToList (name: source: ''
         check_agent ${name} ${source}
