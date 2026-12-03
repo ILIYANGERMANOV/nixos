@@ -25,6 +25,7 @@ module State.Run.Fold (
     ledger,
     returnOf,
     soleReturnOf,
+    leadsReturned,
     spanSlice,
     endSpan,
     agentEndedIn,
@@ -1240,11 +1241,33 @@ at work either may be this child's, and each waits for its own hook. A
 known agent's hook ends its span through its link ('endSpan').
 -}
 soleReturnOf ::
-    RunState -> AgentRole -> Maybe AgentId -> SpanEnding -> Maybe Event
-soleReturnOf state role agent ending = case (agent, filter ((== role) . (.role)) state.workers) of
+    [Worker] -> AgentRole -> Maybe AgentId -> SpanEnding -> Maybe Event
+soleReturnOf workers role agent ending = case (agent, filter ((== role) . (.role)) workers) of
     (Just _, _) -> Nothing
     (Nothing, [worker]) -> Just (SpanEnded (SpanId worker.spawnedAt) ending unreported)
     (Nothing, _) -> Nothing
+
+{- | The spans of every open worker of a fan-out child's lead role, ended
+so, once each is sure to have returned: the fan, this hand-back heard, has
+no child running and no task at work, and has as many children joined
+since the oldest of those spans opened as there are spans. Each lead starts
+one child, after its own spawn, so then every one returned with its child's
+end, whose hooks never fired. Else none: one may be a lead whose child is
+yet to start or still runs ('soleReturnOf' ends a lone one). A known
+agent's hook ends its span through its link ('endSpan').
+-}
+leadsReturned ::
+    [Worker] -> AgentRole -> Maybe AgentId -> SpanEnding -> TaskWork -> [Event]
+leadsReturned workers role agent ending heard = case (agent, filter ((== role) . (.role)) workers) of
+    (Just _, _) -> []
+    -- The run's workers are oldest first.
+    (Nothing, leads@(oldest : _))
+        | null (Work.running heard)
+        , Set.null heard.atWork
+        , length (filter ((> Stamp oldest.spawnedAt) . (.joinedAt)) heard.children)
+            >= length leads ->
+            [SpanEnded (SpanId lead.spawnedAt) ending unreported | lead <- leads]
+    (Nothing, _) -> []
 
 -- | The slice the open span's worker works, if its brief names one ('Worker').
 spanSlice :: RunState -> SpanId -> Maybe SliceId

@@ -11,6 +11,7 @@ import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Doubles.FileSystem (Disk (..))
 import Hedgehog (forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -32,6 +33,7 @@ import State.Run.Event (
     tookIn,
     verbatimText,
  )
+import State.Run.RunGen (plainTask)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
@@ -324,6 +326,28 @@ spec = describe "state-hook over the doubles" $ do
                         length after `shouldBe` length before'
 
                 it
+                    "logs no gap again by the fallback for a child that handed back already"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
+
+                        _ <-
+                            succeeded
+                                =<< stateIn
+                                    world
+                                    "READY\nReviewed.\nGap: tool papercut the review tool is slow\n"
+                                    ["handback", "review-lead", "--child", child]
+
+                        after <- logged world
+                        length after `shouldBe` length before'
+
+                it
                     "takes the lead's fallback for a child that handed back already as done"
                     $ \world -> do
                         engineer <- reviewSpawned world
@@ -370,6 +394,29 @@ spec = describe "state-hook over the doubles" $ do
                         drop (length events - 2) events
                             `shouldBe` ["handed_back", "span_ended"]
                         shown `shouldContain` ["step: pick"]
+
+            it
+                "ends the await of two engineer leads whose own hooks never fire, once both children handed back"
+                $ \world -> do
+                    tenX <- tenXAtFanOutOf world [plainTask "t1" [], plainTask "t2" []]
+                    for_ ["e1", "e2"] $ \lead -> do
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "engineer" lead)
+                        succeeded =<< hook world "bind" (spawnResultOf "engineer" lead)
+                    first' <- childRun world tenX "/child" "t1"
+                    atWorktree world "/child-work-2"
+                    second' <-
+                        startedIn world ["--notes", "/child-2", "--parent", tenX, "--task", "t2"]
+                    atWorktree world "/work"
+
+                    for_ (zip [first', second'] ["1", "2"]) $ \(child, pr) ->
+                        succeeded
+                            =<< stateIn
+                                world
+                                (encodeUtf8 ("READY https://pr/" <> pr <> "\nRun: " <> child <> "\n"))
+                                ["handback", "engineer", "--child", child]
+
+                    shown <- succeeded =<< state world ["show"]
+                    shown `shouldContain` ["step: merge"]
 
             it "is silent once the drafted PR is merged or closed" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
