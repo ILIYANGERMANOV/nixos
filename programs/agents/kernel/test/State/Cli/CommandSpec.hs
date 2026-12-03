@@ -51,6 +51,14 @@ import State.Protocol.Record (
     recordables,
     usageOf,
  )
+import State.Review.Seed (
+    DiffFacts (..),
+    Sweep (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+    noFacts,
+ )
 import State.Role (drawnDecoders)
 import State.Run.Ask (
     Above (..),
@@ -115,12 +123,18 @@ import State.Run.RunGen (
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
 import State.Run.Work qualified as Work
 import State.Run.Work.Task qualified as Task
-import State.Step.Artifact (Shape (..), Url (..), shellPathText)
+import State.Step.Artifact (
+    ReviewTarget (..),
+    Shape (..),
+    Url (..),
+    shellPathText,
+ )
 import State.Step.Build (Outcome (..))
 import State.Step.Catalog (outcome, outcomeDecoders, outcomeEvent)
 import State.Step.Plan (Outcome (..))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (..))
 import System.Exit (ExitCode (..))
 import Test.Hspec (
     Spec,
@@ -150,6 +164,8 @@ spec = describe "State.Cli.Command" $ do
         recorded argv = case parse ("record" : argv) of
             Right (OnRun (Record (Plain event))) -> Right event
             Right (OnRun (Record (AtHead event))) -> Right (event sha)
+            -- No verdict to key: the run keys one by its requirement.
+            Right (OnRun (Record (Judging [] event))) -> Right (event Map.empty)
             Right _ -> Left "not a record"
             Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
@@ -291,6 +307,42 @@ spec = describe "State.Cli.Command" $ do
                                    , stepTook (PlanDone "/notes/plan.md")
                                    )
                 _ -> expectationFailure "not a recording that names a file"
+
+        it "records a review's tier, each diff fact off unless its switch is given" $
+            map
+                (recorded . ("tier.done" :))
+                [ ["docs-only"]
+                , ["code", "--changes-model"]
+                , ["code", "--changes-tests"]
+                , ["docs-only", "--sweep-hit"]
+                , ["code", "--trivial"]
+                , ["docs-only", "--changes-model", "--changes-tests", "--sweep-hit", "--trivial"]
+                ]
+                `shouldBe` map
+                    (Right . stepTook . TierDone)
+                    [ Tiered (DocsOnly SweepClean NotTrivial) noFacts
+                    , Tiered (Code NotTrivial) noFacts {changesModel = True}
+                    , Tiered (Code NotTrivial) noFacts {changesTests = True}
+                    , Tiered (DocsOnly SweepHit NotTrivial) noFacts
+                    , Tiered (Code Trivial) noFacts
+                    , Tiered (DocsOnly SweepHit Trivial) (DiffFacts True True)
+                    ]
+
+        it "refuses a sensitive diff called trivial: a sensitive diff never is" $
+            recorded ["tier.done", "sensitive", "--trivial"]
+                `shouldBe` Left "record tier.done"
+
+        it "refuses a sweep hit on a code or sensitive diff: only docs-only is swept" $
+            map
+                (recorded . ("tier.done" :))
+                [["code", "--sweep-hit"], ["sensitive", "--sweep-hit"]]
+                `shouldBe` replicate 2 (Left "record tier.done")
+
+        it "refuses a tier that is none of the three, or no tier" $
+            map
+                (recorded . ("tier.done" :))
+                [["risky"], [], ["code", "docs-only"]]
+                `shouldBe` replicate 3 (Left "record tier.done")
 
         it "refuses an option the event does not take" $
             recorded ["implement.done", "--row", "R1"]
@@ -881,6 +933,47 @@ spec = describe "State.Cli.Command" $ do
                 [["--parent", "r1", "--task", "t1"], ["--parent", "r1"], ["--task", "t1"]]
                 `shouldBe` replicate 3 (Just "--pr with --parent")
 
+        it "takes a review run's target: a PR by its URL, or a base ref" $
+            map
+                (fmap reviewsOf . parse . (["init", "--notes", "/n", "--flow", "review"] <>))
+                [["--pr", "https://github.com/o/r/pull/5"], ["--base", "main"]]
+                `shouldBe` [ Right (Just (Just (ReviewsPr (Url "https://github.com/o/r/pull/5"))))
+                           , Right (Just (Just (ReviewsFrom (Branch "main"))))
+                           ]
+
+        it "keeps a review run's PR as its target, not a round on it" $
+            fmap
+                originOf
+                ( parse
+                    [ "init"
+                    , "--notes"
+                    , "/n"
+                    , "--flow"
+                    , "review"
+                    , "--pr"
+                    , "https://github.com/o/r/pull/5"
+                    ]
+                )
+                `shouldBe` Right (Just (FromUser OwnPr))
+
+        it "refuses a review run with no target, or with both" $
+            map
+                (failureWhat . parse . (["init", "--notes", "/n", "--flow", "review"] <>))
+                [[], ["--pr", "https://github.com/o/r/pull/5", "--base", "main"]]
+                `shouldBe` [Just "--flow review", Just "--pr with --base"]
+
+        it "refuses a base on any flow but review" $
+            map
+                (failureWhat . parse . (["init", "--notes", "/n", "--base", "main"] <>))
+                [[], ["--flow", "10x"], ["--flow", "engineer"]]
+                `shouldBe` replicate 3 (Just "--base")
+
+        it "reads --pr on any flow but review as a round, with no review target" $
+            fmap
+                reviewsOf
+                (parse ["init", "--notes", "/n", "--pr", "https://github.com/o/r/pull/5"])
+                `shouldBe` Right (Just Nothing)
+
     describe "argv" $ do
         it "decodes each argument as UTF-8" $
             argvText
@@ -939,7 +1032,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "fixes a re-review past the cap by the loop's exit alone" $
             (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fix
-                `shouldBe` "state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                `shouldBe` "state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
 
         it
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"
@@ -1071,6 +1164,14 @@ spec = describe "State.Cli.Command" $ do
             golden
                 "usage/state-slice-change-help.txt"
                 (helpOf ["slice", "change", "--help"])
+        it "of state requirement" $
+            golden "usage/state-requirement-help.txt" (helpOf ["requirement", "--help"])
+        it "of state requirement add" $
+            golden
+                "usage/state-requirement-add-help.txt"
+                (helpOf ["requirement", "add", "--help"])
+        it "of state reviewers" $
+            golden "usage/state-reviewers-help.txt" (helpOf ["reviewers", "--help"])
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where
@@ -1138,6 +1239,10 @@ spec = describe "State.Cli.Command" $ do
         Right (HandOver handover) -> Right handover
         Right _ -> Left "not a handover"
         Left why -> Left why
+    reviewsOf :: Command -> Maybe (Maybe ReviewTarget)
+    reviewsOf = \case
+        Init args -> Just args.reviews
+        _ -> Nothing
     notesOf :: Command -> Maybe FilePath
     notesOf = \case
         Init args -> Just (shellPathText args.notes)

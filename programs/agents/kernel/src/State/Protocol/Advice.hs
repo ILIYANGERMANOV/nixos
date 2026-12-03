@@ -68,7 +68,7 @@ import State.Category.Flow (
     qualify,
     qualifyEvent,
  )
-import State.Category.Fuel (SkipWhen (..), atFuel, fuelLabel, fuelName)
+import State.Category.Fuel (Fuel, SkipWhen (..), atFuel, fuelLabel, fuelName)
 import State.Category.Fuel qualified as Category
 import State.Category.Graph (
     Arrow (..),
@@ -125,6 +125,19 @@ import State.Protocol.Record (
     sliceAddUsage,
     spawnChildOption,
  )
+import State.Requirement.Id (requirementIdText)
+import State.Review.Reviewer (
+    ReviewerId,
+    reviewerId,
+    reviewerIdText,
+ )
+import State.Review.Seed (
+    GroupCount (..),
+    Tiered (..),
+    lockedNames,
+    lockedReviewers,
+    sweptAlone,
+ )
 import State.Role (
     FlowName (..),
     RoleDef (..),
@@ -168,7 +181,7 @@ import State.Run.Event (
     ChildTask (..),
     DraftPr (..),
     Event (Asked, Forwarded),
-    Requirement (..),
+    ReviewTarget (..),
     RunId,
     RunLabel,
     Said (..),
@@ -227,6 +240,8 @@ import State.Run.Fold (
 import State.Run.Id (sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer (ReviewerWork)
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice (
     Count (..),
     Sending (..),
@@ -239,7 +254,14 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (firstLine, tshow)
-import State.Step.Artifact (shaText)
+import State.Step.Artifact (
+    Label (..),
+    Picks (..),
+    VerdictKey (..),
+    judgementText,
+    shaText,
+    verdictKeyText,
+ )
 import State.Step.Build (Outcome (..), Sing (Draft, Implement, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
@@ -250,6 +272,7 @@ import State.Step.Plan (
     Sing (Confirm, PlanS, Present),
     correctionText,
  )
+import State.Step.ReviewRun (Sing (AwaitReviewers, GroupS, TierS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
@@ -375,7 +398,7 @@ data Action
     deriving stock (Eq, Show)
 
 -- | What a spawned worker takes: a task of the 10x's breakdown, or a slice of the engineer's plan.
-data Assignment = ForTask TaskId | ForSlice SliceId
+data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer ReviewerId
     deriving stock (Eq, Show)
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
@@ -386,6 +409,10 @@ data End
       ArchitectEnd FilePath (Maybe Url) [Url]
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
+    | {- | A review run's judgement, its one hand-back: a verdict per
+      requirement id, then the findings it keeps. None before @judge@.
+      -}
+      ReviewEnd (Maybe Picks)
     deriving stock (Eq, Show)
 
 {- | The one outcome the shell records before advising, when the facts or the
@@ -509,6 +536,8 @@ advise steps g facts state =
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
+            | place.name == stepName AwaitReviewers ->
+                filter (/= action) (reviewersAtOnce (fuelOf state) state.reviewers)
         (Nothing, Nothing, _) -> []
         (Just _, _, _) -> []
     -- Where the step's outcomes lead, for an action at a step that takes none of them itself.
@@ -577,6 +606,11 @@ advise steps g facts state =
             | place.name == stepName Implement ->
                 ( atSlices g place (fuelOf state) askedKinds state.endedUnreported state.slices
                 , promptOf (row steps Implement)
+                )
+        (At place, _)
+            | place.name == stepName AwaitReviewers ->
+                ( atReviewers g place (fuelOf state) state.reviewers
+                , promptOf (row steps AwaitReviewers)
                 )
         (At place, _) | Just (Awaiting _) <- Map.lookup place g.groupStates -> plain (atAwait place)
         (At place, _)
@@ -1100,6 +1134,37 @@ atSlices g place fuel asked unreported work = case slicesAtOnce fuel asked unrep
                     NonEmpty.<| recordOutcomes g place Implement
                 )
 
+{- | At @await_reviewers@: send a worker to each reviewer that takes one,
+all at once ('reviewersAtOnce'); else end the turn while one runs; once
+every reviewer is done, on. A reviewer spent and not done leaves only by a
+drop, which a locked one refuses: the lead stops the run then.
+-}
+atReviewers :: OpenGraph -> Place -> Category.Fuel -> ReviewerWork -> Action
+atReviewers g place fuel work = case reviewersAtOnce fuel work of
+    first : _ -> first
+    [] -> case (Work.busy Reviewer.kind work, Work.unsettled Reviewer.kind work) of
+        (_ : _, _) ->
+            Run
+                ( one
+                    "wait for each reviewer"
+                    "you spawned them in the foreground: each hand-back is recorded as it returns, then state next"
+                )
+        ([], _ : _) ->
+            Run
+                ( commandOption
+                    "state reviewer drop <id>"
+                    "a spent group's reviewer leaves the plan; a locked one never does, so stop the run"
+                    :| []
+                )
+        ([], []) -> Run (recordOutcomes g place AwaitReviewers)
+
+-- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
+reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
+reviewersAtOnce fuel work =
+    [ Spawn Reviewer.kind.worker (Just (ForReviewer (reviewerId reviewer)))
+    | reviewer <- Reviewer.sendable fuel work
+    ]
+
 {- | What the lead does at once at @implement@, in the plan's order: pipe
 in the hand-back of each slice whose worker ended with none recorded
 (@unreported@, 'State.Run.Fold.endedUnreported'), merge each finished
@@ -1230,6 +1295,7 @@ endOf facts state = case state.start.flow of
     EngineerFlow -> output
     TenXFlow -> output
     ChiefFlow -> output
+    ReviewFlow -> ReviewEnd state.judgement
   where
     output =
         OutputEnd
@@ -1241,6 +1307,18 @@ endRefs = \case
     ArchitectEnd notes ticket prs ->
         Text.pack notes : map urlText (maybeToList ticket <> prs)
     OutputEnd url -> maybeToList (urlText <$> url)
+    ReviewEnd Nothing -> []
+    ReviewEnd (Just picks) ->
+        [ verdictText key <> "=" <> judgementText judgement
+        | (key, judgement) <- Map.toList picks.verdicts
+        ]
+            <> case Set.toList picks.rows of
+                [] -> ["findings: none"]
+                rows -> ["findings: " <> Text.intercalate ", " [label | Label label <- rows]]
+  where
+    verdictText = \case
+        Keyed rid _ -> requirementIdText rid
+        Legacy text -> text
 
 {- | The url of what the run's flow ends in, when the run keeps one: a PR's,
 a ticket's, or a request's, the url recorded last. No step records a url for
@@ -1290,7 +1368,7 @@ stuckText found =
   where
     problemText = \case
         Row (Event.Label label) -> label
-        Unmet (Requirement requirement) -> "not met: " <> requirement
+        Unmet key -> "not met: " <> verdictKeyText key
         Failing (Event.Check check) -> "failing: " <> check
 
 factLines :: OpenGraph -> Facts -> RunState -> [Text]
@@ -1437,6 +1515,17 @@ heldBy start workers advice = case workers of
             <> " \"<why>\" for a lost one"
         ]
 
+{- | Whether a spawn may run in the background where the interface can. A
+reviewer runs in the foreground: its review-lead is often a subagent, and a
+subagent's background children die at its hand-back.
+-}
+inBackground :: Maybe Assignment -> Bool
+inBackground = \case
+    Just (ForReviewer _) -> False
+    Just (ForTask _) -> True
+    Just (ForSlice _) -> True
+    Nothing -> True
+
 -- | A worker as the advice names it: by its span, as a span knows no agent id.
 workerName :: Worker -> Text
 workerName worker = "span " <> tshow worker.spawnedAt
@@ -1451,7 +1540,7 @@ deliver start = \case
             <> role
             <> foldMap assignmentArg task
             <> " background: "
-            <> if has Event.Background then "yes" else "no"
+            <> if has Event.Background && inBackground task then "yes" else "no"
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
         "RUN state rule "
@@ -1502,6 +1591,7 @@ deliver start = \case
     assignmentArg = \case
         ForTask task -> " --task " <> taskIdText task
         ForSlice slice -> " --slice " <> sliceIdText slice
+        ForReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
     awaiting waiting refs =
         (if has Event.Await then "" else "HANDBACK ")
@@ -1620,6 +1710,21 @@ atLine steps g state = case state.at of
                        , "hand-backs are recorded by the hook, best effort: "
                             <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
                        ]
+    At place
+        | place.name == stepName TierS ->
+            atPlace place (meaning place) :| foldMap reviewsLine state.start.reviews
+        | place.name == stepName GroupS ->
+            atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
+        | place.name == stepName AwaitReviewers ->
+            atPlace place (meaning place)
+                :| [ "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
+                   , "each reviewer's brief holds, after the shared block, the line "
+                        <> Reviewer.briefPrefix
+                        <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
+                   , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"
+                   , "hand-backs are recorded by the hook, best effort: "
+                        <> missedHandback id (roleText Reviewer.kind.worker <> " --reviewer <id>")
+                   ]
     At place -> atPlace place (meaning place) :| []
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []
@@ -1661,6 +1766,33 @@ atLine steps g state = case state.at of
     slices = Work.nodesOf Slice.kind state.slices
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+-- | What a review run reviews, in words.
+reviewsLine :: ReviewTarget -> [Text]
+reviewsLine = \case
+    ReviewsPr pr -> ["it reviews the PR " <> urlText pr]
+    ReviewsFrom (Branch base) -> ["it reviews the diff from " <> base <> " to HEAD"]
+
+{- | The locked reviewers the kernel seeds at @group@, by its one rule
+("State.Review.Seed"): those any grouping gets, then those only a run with
+no requirement group gets. A diff swept alone takes no group at all.
+-}
+seededLines :: Fuel -> Maybe Tiered -> [Text]
+seededLines fuel = \case
+    Nothing -> ["no tier recorded: the locked reviewers follow from tier.done"]
+    Just tiered
+        | sweptAlone fuel tiered.tier ->
+            [ "a trivial diff at Low is swept alone: record group.done with no group; no reviewer runs and you judge every requirement"
+            ]
+    Just tiered ->
+        ("locked reviewers the kernel seeds, never dropped: " <> lockedNames grouped)
+            : [ "with no requirement group, also " <> lockedNames alone
+              | let alone = filter (`notElem` grouped) (seeded 0)
+              , not (null alone)
+              ]
+      where
+        seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
+        grouped = seeded 1
 
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code

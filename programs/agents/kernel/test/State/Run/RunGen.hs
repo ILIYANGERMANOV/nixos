@@ -4,6 +4,7 @@ module State.Run.RunGen (
     tenXGraph,
     architectGraph,
     chiefGraph,
+    reviewGraph,
     ticketUrl,
     ticketWritten,
     userConfirms,
@@ -87,6 +88,7 @@ import State.Flow.Block (review)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
+import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (Above (..), Kind (Confirm), QId (..), Question (..))
@@ -157,6 +159,9 @@ scopedIn name flow = either (error . show) id (graph (Scope name flow))
 tenXGraph :: OpenGraph
 tenXGraph = either (error . show) id (graph tenX)
 
+reviewGraph :: OpenGraph
+reviewGraph = either (error . show) id (graph reviewRun)
+
 architectGraph :: OpenGraph
 architectGraph = either (error . show) id (graph architect)
 
@@ -191,6 +196,7 @@ flowGraph = \case
     TenXFlow -> tenXGraph
     ArchitectFlow -> architectGraph
     ChiefFlow -> chiefGraph
+    ReviewFlow -> reviewGraph
 
 {- | A 10x run, by the user, at its fan-out with these
 tasks, then these events.

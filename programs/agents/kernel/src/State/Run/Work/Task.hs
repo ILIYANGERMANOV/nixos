@@ -147,8 +147,8 @@ data Adding = AtBreakdown | PastBreakdown
 data Joins = StartsPlan | JoinsPlan
 
 data Refusal
-    = -- | A refusal any kind of work makes.
-      WorkRefused (Work.Refusal TaskId)
+    = -- | A refusal a kind of work whose worker is a child run makes.
+      WorkRefused (Work.ChildRefusal TaskId)
     | -- | The round is not over while these tasks are neither merged, kept, delivered nor parked.
       Unmerged (NonEmpty TaskId)
     | -- | Only a round on an existing PR is kept: any other PR is merged or parked.
@@ -232,7 +232,7 @@ closed plan, or with none, it starts a fresh plan at @n@, drafted until
 added :: Adding -> Natural -> Task -> TaskWork -> Either Refusal TaskWork
 added adding n task work = first WorkRefused $ case joins adding work of
     StartsPlan -> drafted <$> Work.replace kind n (task :| []) work
-    JoinsPlan -> Work.edit kind (Add n task) work
+    JoinsPlan -> first Work.ChildGraph (Work.edit kind (Add n task) work)
   where
     drafted fresh = fresh {notes = fresh.notes {draft = Drafting}}
 
@@ -268,13 +268,13 @@ unnamed fans task = case mapMaybe (\fan -> Work.namedBy kind fan task) fans of
 task the plan lacks, a dependency or base it lacks, or a cycle.
 -}
 changed :: Task -> TaskWork -> Either Refusal TaskWork
-changed task = first WorkRefused . Work.edit kind (Change task)
+changed task = first (WorkRefused . Work.ChildGraph) . Work.edit kind (Change task)
 
 {- | The task leaves the plan, its id never used again: refused while an
 agent works on it or a live task builds on it.
 -}
 dropped :: TaskId -> TaskWork -> Either Refusal TaskWork
-dropped task = first WorkRefused . Work.edit kind (Drop task)
+dropped task = first WorkRefused . Work.dropChild kind task
 
 {- | The task builds on another base from here on, and on other
 dependencies when the edit sets them. Its base and dependencies may name
@@ -282,7 +282,7 @@ any task of the breakdown, later ones too, so long as no task comes to
 build on itself: a cycle is refused, so the breakdown stays acyclic.
 -}
 rebased :: TaskId -> Base -> DepsEdit -> TaskWork -> Either Refusal TaskWork
-rebased task base edit work = first WorkRefused $ do
+rebased task base edit work = first (WorkRefused . Work.ChildGraph) $ do
     found <- Work.known kind task work
     Work.edit kind (Change found {base, deps = depsAfter edit found.deps}) work
 
@@ -336,7 +336,7 @@ moved stamp task state work = case Work.statusOf work task of
             Round url -> do
                 first WorkRefused (Work.idle kind task work)
                 first
-                    WorkRefused
+                    (WorkRefused . Work.ChildGraph)
                     ( Work.edit
                         kind
                         (Change found {shape = RoundOn url})
@@ -415,14 +415,14 @@ rounds work task = case Work.revisionOf work task of
     Revision n -> fromIntegral n
 
 known :: TaskId -> TaskWork -> Either Refusal Task
-known task = first WorkRefused . Work.known kind task
+known task = first (WorkRefused . Work.ChildGraph) . Work.known kind task
 
 -- | The task of this id, by its identity: the fan-out's breakdown names it.
 taskRef :: TaskWork -> TaskId -> Either Refusal TaskRef
 taskRef work task = case (work.breakdown, lookupTask work task) of
     (Just listed, Just _) -> Right (TaskRef task listed.seq)
-    (Just _, Nothing) -> Left (WorkRefused (Work.Unknown task))
-    (Nothing, _) -> Left (WorkRefused (Work.Unknown task))
+    (Just _, Nothing) -> Left (WorkRefused (Work.ChildGraph (Work.Unknown task)))
+    (Nothing, _) -> Left (WorkRefused (Work.ChildGraph (Work.Unknown task)))
 
 -- | The breakdown's live task of this id.
 lookupTask :: TaskWork -> TaskId -> Maybe Task

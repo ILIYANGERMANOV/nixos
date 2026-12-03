@@ -1,6 +1,5 @@
 module State.Run.Work.TaskSpec (spec) where
 
-import Data.Bifunctor qualified as Bifunctor
 import Data.Either (fromRight, isLeft, isRight)
 import Data.Foldable (for_, toList)
 import Data.Graph (graphFromEdges, topSort)
@@ -32,6 +31,7 @@ import State.Run.EventGen (
  )
 import State.Run.RunGen (plainTask)
 import State.Run.Work (
+    ChildRefusal (..),
     ChildRun (..),
     Refusal (..),
     Stamp (..),
@@ -234,8 +234,8 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` [Right (Just (runId "c1")), Right Nothing]
 
     it "settles a parked task, so the fan-out may leave" $
-        (applied [moved 2 t1 (Parked "out of scope" Nothing)] >>= leave)
-            `shouldBe` Right ()
+        (unsettled <$> applied [moved 2 t1 (Parked "out of scope" Nothing)])
+            `shouldBe` Right []
 
     it "runs a parked task again once an agent or a child takes it" $
         map
@@ -274,18 +274,18 @@ spec = describe "State.Run.Work.Task" $ do
             `shouldBe` replicate 2 (Right 2)
 
     it "does not leave while a child runs on a task already in review" $
-        ( applied
-            [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Awaits Ci (oneLine "PR #1"))
-            , moved 3 t1 (InReview (Url "pr"))
-            ]
-            >>= leave
+        ( unsettled
+            <$> applied
+                [ spawned 2 [] (childFor "c1" t1)
+                , handedBack (runId "c1") (Awaits Ci (oneLine "PR #1"))
+                , moved 3 t1 (InReview (Url "pr"))
+                ]
         )
-            `shouldBe` Left (WorkRefused (Unsettled (t1 :| [])))
+            `shouldBe` Right [t1]
 
     it "does not settle a task whose PR is in CI" $
-        (applied [moved 2 t1 (InCi (Url "pr"))] >>= leave)
-            `shouldBe` Left (WorkRefused (Unsettled (t1 :| [])))
+        (unsettled <$> applied [moved 2 t1 (InCi (Url "pr"))])
+            `shouldBe` Right [t1]
 
     it "refuses a second child for a task whose child runs" $
         applied [spawned 2 [] (childFor "c1" t1), spawned 3 [] (childFor "c2" t1)]
@@ -305,7 +305,7 @@ spec = describe "State.Run.Work.Task" $ do
 
     it "refuses a task the breakdown lacks" $
         applied [held (TaskId "t9") (Url "u")]
-            `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+            `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
 
     it "spawns a task only once its dependency merged, not while it is in review" $ do
         let reviewed =
@@ -348,7 +348,7 @@ spec = describe "State.Run.Work.Task" $ do
             `shouldBe` Right [t1]
 
     it "leaves the fan-out with its tasks idle in review" $
-        (applied [moved 2 t1 (InReview (Url "pr"))] >>= leave) `shouldBe` Right ()
+        (unsettled <$> applied [moved 2 t1 (InReview (Url "pr"))]) `shouldBe` Right []
 
     it "spawns no task whose dependency is parked: it never merges" $
         map (.id) . spawnable [] <$> moved 2 t1 (Parked "out of scope" Nothing) twoTasks
@@ -376,19 +376,20 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` Right []
 
         it "keeps the fan-out open until it settles" $
-            ( moved 2 t1 (Merged (Url "pr")) oneTask
-                >>= added PastBreakdown 1 (plainTask "fix" [])
-                >>= leave
+            ( unsettled
+                <$> ( moved 2 t1 (Merged (Url "pr")) oneTask
+                        >>= added PastBreakdown 1 (plainTask "fix" [])
+                    )
             )
-                `shouldBe` Left (WorkRefused (Unsettled (TaskId "fix" :| [])))
+                `shouldBe` Right [TaskId "fix"]
 
         it "is refused under an id the fan-out has" $
             added PastBreakdown 1 (plainTask "t1" []) oneTask
-                `shouldBe` Left (WorkRefused (Exists t1))
+                `shouldBe` Left (WorkRefused (ChildGraph (Exists t1)))
 
         it "is refused depending on a task the fan-out lacks" $
             added PastBreakdown 1 (plainTask "fix" ["t9"]) oneTask
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
 
         it "is refused based on a task the fan-out lacks" $
             added
@@ -396,7 +397,7 @@ spec = describe "State.Run.Work.Task" $ do
                 1
                 (plainTask "fix" []) {Artifact.base = OnTask (TaskId "t9")}
                 oneTask
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
 
         it "joins the breakdown's seq, or with none starts one at its own" $
             map
@@ -407,9 +408,9 @@ spec = describe "State.Run.Work.Task" $ do
     describe "a delivered task" $ do
         let delivered = moved 2 t1 (Delivered (Url "pr")) twoTasks
         it "is settled, so the fan-out may leave and its round end" $
-            ( delivered >>= moved 3 t2 (Delivered (Url "pr2")) >>= \fan -> (,) <$> leave fan <*> closed fan
+            ( delivered >>= moved 3 t2 (Delivered (Url "pr2")) >>= \fan -> (unsettled fan,) <$> closed fan
             )
-                `shouldBe` Right ((), ())
+                `shouldBe` Right ([], ())
         it "is not merged: its dependents are not spawned" $
             map (.id) . spawnable [] <$> delivered `shouldBe` Right []
         it "awaits no merge" $
@@ -423,7 +424,7 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` Right [OnDefault, OnTask t1]
         it "is refused on a task the breakdown lacks" $
             rebased (TaskId "t9") OnDefault DepsKept twoTasks
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
         it "may name a later task of the breakdown" $
             map (.base) . listedTasks <$> rebased t1 (OnTask t2) DepsKept independent
                 `shouldBe` Right [OnTask t2, OnDefault]
@@ -440,13 +441,13 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` Right [t1, t2]
         it "is refused naming a dependency the breakdown lacks, before any cycle" $
             rebased t1 (OnTask t1) (DepsSet (Set.fromList [TaskId "t9"])) twoTasks
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
         it "is refused basing the task on itself, a cycle" $
             rebased t1 (OnTask t1) DepsKept twoTasks
-                `shouldBe` Left (WorkRefused (Cycle (t1 :| [])))
+                `shouldBe` Left (WorkRefused (ChildGraph (Cycle (t1 :| []))))
         it "is refused making the task depend on itself, a cycle" $
             rebased t1 OnDefault (DepsSet (Set.fromList [t1])) twoTasks
-                `shouldBe` Left (WorkRefused (Cycle (t1 :| [])))
+                `shouldBe` Left (WorkRefused (ChildGraph (Cycle (t1 :| []))))
         it "is refused closing a cycle through another task, naming both" $
             -- t2 depends on t1: t1 on t2's branch would build on itself.
             cycleOf (rebased t1 (OnTask t2) DepsKept twoTasks)
@@ -718,7 +719,7 @@ edited n = \case
 -- | The tasks of the cycle a base change was refused for, in any order.
 cycleOf :: Either Task.Refusal TaskWork -> Maybe (Set.Set TaskId)
 cycleOf = \case
-    Left (WorkRefused (Cycle ring)) -> Just (Set.fromList (toList ring))
+    Left (WorkRefused (ChildGraph (Cycle ring))) -> Just (Set.fromList (toList ring))
     _ -> Nothing
 
 isCycle :: Task.Refusal -> Bool
@@ -819,8 +820,9 @@ spawnable = Work.ready kind
 settled :: TaskWork -> TaskId -> Bool
 settled = Work.settledAt kind
 
-leave :: TaskWork -> Either Task.Refusal ()
-leave = Bifunctor.first WorkRefused . Work.leave kind
+-- | The tasks the fan-out's await still waits on.
+unsettled :: TaskWork -> [TaskId]
+unsettled = Work.unsettled kind
 
 listedTasks :: TaskWork -> [Task]
 listedTasks = Work.nodesOf kind

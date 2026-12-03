@@ -20,6 +20,7 @@ module State.Protocol.Record (
     spawnChildOption,
     capRecords,
     sliceAddUsage,
+    requirementAddUsage,
     Args (..),
     option,
     options,
@@ -30,7 +31,8 @@ import Data.Aeson.Key qualified as Key
 import Data.Bifunctor qualified as Bifunctor
 import Data.Char (ord)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Map.Strict qualified as Map
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -61,6 +63,9 @@ import State.Category.Graph (
 import State.Category.Meter (AtCap (..))
 import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
 import State.Protocol.Handback (parseTouches, refusalText)
+import State.Requirement (RequirementId)
+import State.Requirement qualified as Requirement
+import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
@@ -73,10 +78,10 @@ import State.Run.Event (
     DraftPr (..),
     Event (..),
     Instruction (..),
+    Judgement,
     Label (..),
     Need (..),
     Picks (..),
-    Requirement (..),
     RunId,
     Sha,
     Slice,
@@ -88,6 +93,7 @@ import State.Run.Event (
     TaskRef,
     TaskState (..),
     Url (..),
+    VerdictKey,
     parseRunId,
     parseVerbatim,
     tookIn,
@@ -123,6 +129,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (..), parseCorrection)
 import State.Step.Request (Outcome (..), Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
+import State.Step.ReviewRun (Outcome (..), Sing (..))
 import State.Step.Ship (Outcome (..), Sing (..))
 import State.Step.Ticket (Outcome (..), Sing (..))
 
@@ -169,6 +176,12 @@ data Recording
       already logs nothing ('State.Run.Work.Slice.holds').
       -}
       MovesSlice SliceId (Natural -> SliceMove)
+    | -- | The requirement joins the run under the id the shell allocates off the run ('Requirement.nextId').
+      AddsRequirement Requirement.Requirement
+    | {- | Verdicts by requirement id: the shell keys each at its live
+      requirement's version now, refusing an id unknown or dropped.
+      -}
+      Judging [(RequirementId, Judgement)] (Map VerdictKey Judgement -> Event)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -238,6 +251,12 @@ spawnChildOption =
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
+
+requirementAddUsage :: Text
+requirementAddUsage =
+    "state requirement add --source "
+        <> choices Requirement.sourceText
+        <> " \"<text>\""
 
 {- | What the run may record at a used-up budget of the step at this state:
 the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
@@ -417,6 +436,11 @@ recordables =
              commitAt Fix FixDone Set.empty
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
+           , tier
+           , grouping
+           , nothing AwaitReviewersDone
+           , picks Judge JudgeDone
+           , nothing HandBackDone
            , atHead Describe DescribeDone
            , atHead Visual VisualDone
            , atHead SimplifyPR SimplifyPrDone
@@ -537,26 +561,48 @@ recordables =
         (builtEvent s done)
         ""
         [ Flag "row" "<label>" Repeated
-        , Flag "verdict" ("<requirement>=<" <> choices judgementText <> ">") Repeated
+        , Flag "verdict" ("R<n>=<" <> choices judgementText <> ">") Repeated
         ]
         $ \a -> case a.positional of
             [] ->
-                Plain
-                    . tookIn a.scope
-                    . done
-                    . Picks (Set.fromList (map Label (options "row" a)))
-                    . Map.fromList
+                ( \verdicts ->
+                    Judging
+                        verdicts
+                        (tookIn a.scope . done . Picks (Set.fromList (map Label (options "row" a))))
+                )
                     <$> traverse verdict (options "verdict" a)
             _ -> Left "rows and verdicts are options"
+    tier =
+        outcome
+            (builtEvent TierS TierDone)
+            ("<" <> tierChoices <> ">")
+            [Flag switch "" Switch | switch <- factSwitches]
+            $ \a -> case a.positional of
+                [raw] -> case tieredBy (`switched` a) raw of
+                    Right tiered -> Right (Plain (tookIn a.scope (TierDone tiered)))
+                    Left (NoTier _) -> Left ("no tier " <> raw)
+                    Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
+                    Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
+                _ -> Left ("one tier: " <> tierChoices)
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
-    verdict raw = case Text.breakOnEnd "=" raw of
+    -- Each argument one group, its ids by commas; no argument, no group.
+    grouping =
+        outcome (builtEvent GroupS GroupDone) "[R<n>,... ...]" [] $ \a ->
+            Plain . tookIn a.scope . GroupDone <$> traverse requirementGroup a.positional
+    requirementGroup raw =
+        traverse
+            (known "requirement id" Requirement.parseRequirementId)
+            (Text.splitOn "," raw)
+            >>= maybe (Left "a requirement group names one id at least") Right
+                . NonEmpty.nonEmpty
+    verdict raw = case Text.breakOn "=" raw of
         (requirement, judgement)
-            | Just r <- Text.stripSuffix "=" requirement
-            , not (Text.null r) ->
-                (Requirement r,) <$> known "verdict" (parseByName judgementText) judgement
-        _ -> Left (raw <> " is not <requirement>=<verdict>")
+            | Just rid <- Requirement.parseRequirementId requirement
+            , Just j <- Text.stripPrefix "=" judgement ->
+                (rid,) <$> known "verdict" (parseByName judgementText) j
+        _ -> Left (raw <> " is not R<n>=<verdict>")
     known :: Text -> (Text -> Maybe a) -> Text -> Either Text a
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 

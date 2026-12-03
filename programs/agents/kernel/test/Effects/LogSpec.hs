@@ -476,6 +476,7 @@ started run =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , reviews = Nothing
                 }
         )
 
@@ -493,6 +494,7 @@ childOf parent run =
                 , interface = Set.empty
                 , worktree = absolutePath "/work"
                 , repo = Nothing
+                , reviews = Nothing
                 }
         )
 

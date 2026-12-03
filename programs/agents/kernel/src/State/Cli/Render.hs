@@ -55,10 +55,12 @@ import State.Protocol.Handback (
     tokenWordText,
     tokenWords,
  )
+import State.Requirement qualified as Requirement
 import State.Role (FlowName (..), RoleDef (..), Rung (..), role, roleText)
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
@@ -120,6 +122,9 @@ fuel skips g =
                | (name, limit) <- workCaps
                , varies limit
                ]
+            <> [ "Requirement groups"
+                    : map (groupsCell . (`atFuel` Requirement.requirementGroups)) levels
+               ]
             <> [ "Skippable when trivial" : map skippable levels
                , "Refactor"
                     : map
@@ -153,10 +158,18 @@ fuel skips g =
             ]
 
 {- | Every work kind's caps per Fuel, named as the Fuel table's rows: the
-engineer's slices, then the 10x's tasks. One alike at every level is no row.
+engineer's slices, a review's reviewers, then the 10x's tasks. One alike at
+every level is no row.
 -}
 workCaps :: [(Text, PerFuel Natural)]
-workCaps = Work.spanCaps Slice.kind <> Work.caps Task.kind
+workCaps =
+    Work.spanCaps Slice.kind <> Work.spanCaps Reviewer.kind <> Work.caps Task.kind
+
+-- | How many requirement groups a review draws at a level: Max's no cap is all.
+groupsCell :: Limit -> Text
+groupsCell = \case
+    UpTo most -> "up to " <> tshow most
+    PerGroup -> "all"
 
 {- | A meter's cell: what the level allows, and for researchers and
 re-reviews how deep each goes.

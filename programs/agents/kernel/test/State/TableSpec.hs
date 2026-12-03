@@ -64,14 +64,14 @@ spec = describe "State.Table" $ do
         reparse (KeyMap.insert "fix" (dropField "lead" (rowNamed "fix")) rows)
             `shouldBe` ["fix: a step run by fixer needs a lead"]
 
-    it "refuses a row in a flow no role leads" $
+    it "refuses a row in no flow" $
         reparse
             ( KeyMap.insert
                 "fix"
                 (setValue "flows" (Array (pure (String "qa"))) (rowNamed "fix"))
                 rows
             )
-            `shouldBe` ["fix: flows names qa, which no role leads"]
+            `shouldBe` ["fix: flows names qa, which is no flow"]
 
     it "refuses a row run by a role that leads a flow" $
         reparse (KeyMap.insert "fix" (setField "runner" "10x" (rowNamed "fix")) rows)

@@ -7,7 +7,11 @@
 # must have one. Like lib/role.nix, anything unknown or missing throws.
 { pkgs, lib }:
 let
-  table = load (import ./steps.nix);
+  # The leads of the flows ride on the table, so a smaller table in
+  # lib/derive.nix's checks keeps them.
+  table = load (import ./steps.nix) // {
+    inherit leads;
+  };
 
   profile = [
     "tools"
@@ -22,12 +26,16 @@ let
   ]
   ++ profile;
   offFlowFields = [ "role" ] ++ profile;
-  flowNames = [
-    "engineer"
-    "10x"
-    "architect"
-    "chief"
-  ];
+  # Each flow by its wire name, and the role that leads it, as the kernel's
+  # `State.Role` has them: a lead is named after its flow, but the review-lead.
+  leads = {
+    engineer = "engineer";
+    "10x" = "10x";
+    architect = "architect";
+    chief = "chief";
+    review = "review-lead";
+  };
+  flowNames = lib.attrNames leads;
 
   # The fields a step must have: a role's step adds `lead`.
   stepShape = step: stepFields ++ lib.optional (step.runner or null != "inline") "lead";

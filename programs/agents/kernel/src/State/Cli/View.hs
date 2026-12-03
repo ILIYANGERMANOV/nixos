@@ -3,6 +3,7 @@ brief@; and the texts that need no run: a role's brief and how work begins.
 -}
 module State.Cli.View (
     showRun,
+    reviewerLines,
     labelled,
     section,
     pendingLines,
@@ -126,6 +127,7 @@ import State.Run.Gap (
 import State.Run.Id (SliceId, eventRefText, numberedText)
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
@@ -167,6 +169,7 @@ showRun steps g state kept =
             <> [ "refused: " <> note.message <> "; fix: " <> note.fix
                | Just note <- [state.refused]
                ]
+            <> section "reviewers:" (reviewerLines state)
             <> section "pending:" (pendingLines state)
             <> section "rulings:" (map rulingLine state.rulings)
             <> section "answered:" (map answerLine state.answers)
@@ -184,6 +187,13 @@ showRun steps g state kept =
         InFan (Tasked task) -> ["task: " <> taskIdText task]
         InFan Untasked -> ["untasked: the parent handed on its request whole"]
         Direct -> []
+
+-- | Each live reviewer of the run, as 'Reviewer.reviewerLine' tells it: none before one is planted.
+reviewerLines :: RunState -> [Text]
+reviewerLines state =
+    map
+        (Reviewer.reviewerLine state.reviewers)
+        (Work.nodesOf Reviewer.kind state.reviewers)
 
 {- | A gap by its seq, typed, with where it was met, who saw it, its
 evidence and where its fix stands.
@@ -393,7 +403,9 @@ sliceBrief steps g state agent slice =
             )
             <> stepBrief steps g state.at agent
     )
-        <$> Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices)
+        <$> Bifunctor.first
+            (Fold.SliceRefused . Work.SpanGraph)
+            (Work.known Slice.kind slice state.slices)
   where
     version = Slice.liveVersion state.slices slice
 

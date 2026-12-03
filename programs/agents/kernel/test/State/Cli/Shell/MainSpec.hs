@@ -869,7 +869,7 @@ spec = describe "state over the doubles" $ do
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -877,7 +877,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                )
                 recorded exited `shouldBe` ["pick.final -> describe"]
@@ -2089,6 +2089,37 @@ spec = describe "state over the doubles" $ do
                 ran.code `shouldBe` 2
                 take 1 ran.err `shouldSatisfy` all ("state render: " `Text.isPrefixOf`)
 
+        describe "reviewers" $ do
+            it
+                "prints the locked reviewers of a Fuel, tier, facts and groups, without a run"
+                $ \world -> do
+                    ran <-
+                        traverse
+                            (state world)
+                            [ ["reviewers", "--fuel", "balanced", "--tier", "sensitive", "--changes-model"]
+                            , ["reviewers", "--fuel", "balanced", "--tier", "code", "--groups", "1"]
+                            , ["reviewers", "--fuel", "low", "--tier", "code", "--trivial"]
+                            ]
+
+                    [(r.code, r.out) | r <- ran]
+                        `shouldBe` [ (0, ["locked reviewers: blockers (deep), regressions, house-rules"])
+                                   , (0, ["locked reviewers: blockers"])
+                                   , (0, ["locked reviewers: none - you sweep the diff alone"])
+                                   ]
+
+            it
+                "refuses a tier it does not know, a sensitive one called trivial, or a sweep hit off docs-only, with exit 2"
+                $ \world -> do
+                    ran <-
+                        traverse
+                            (state world)
+                            [ ["reviewers", "--fuel", "max", "--tier", "risky"]
+                            , ["reviewers", "--fuel", "low", "--tier", "sensitive", "--trivial"]
+                            , ["reviewers", "--fuel", "max", "--tier", "code", "--sweep-hit"]
+                            ]
+
+                    map (.code) ran `shouldBe` [2, 2, 2]
+
         describe "usage" $ do
             it "prints help with no command, as help and --help do" $ \world -> do
                 ran <- traverse (state world) [[], ["help"], ["--help"]]
@@ -2302,10 +2333,6 @@ ranProposal :: [Act]
 ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
   where
     (planned, proposed) = splitAt 6 toImplement
-
--- | Balanced, moved to the review by override.
-atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
 
 -- | A review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: Text -> [Text] -> [Act]

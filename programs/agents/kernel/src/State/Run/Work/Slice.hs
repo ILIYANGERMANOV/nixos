@@ -39,6 +39,7 @@ module State.Run.Work.Slice (
     standing,
 ) where
 
+import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe, mapMaybe)
@@ -65,9 +66,9 @@ import State.Run.Work (
     Ending (..),
     Kind (..),
     Life (..),
-    Refusal,
     Revision (..),
     Settling (..),
+    SpanRefusal (SpanGraph),
     Stamp (..),
     Work,
  )
@@ -91,7 +92,7 @@ kind =
         , runsAs =
             AsSpan
                 { successors = PerFuel {low = 3, balanced = 6, max = 20}
-                , perPlan = PerFuel {low = 8, balanced = 20, max = 100}
+                , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
                 }
         , key = (.id)
         , after = (.deps)
@@ -114,20 +115,20 @@ sliceText = ((kind.noun <> " ") <>) . sliceIdText
 plan has or had, naming a slice it lacks, or past the plan's cap at this Fuel.
 -}
 added ::
-    Fuel -> Natural -> Slice -> SliceWork -> Either (Refusal SliceId) SliceWork
+    Fuel -> Natural -> Slice -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
 added = Work.grow kind
 
 {- | The slice of its id is this one from here on, at any step: refused for a
 slice the plan lacks, a dependency it lacks, or a cycle.
 -}
-changed :: Slice -> SliceWork -> Either (Refusal SliceId) SliceWork
-changed = Work.edit kind . Change
+changed :: Slice -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
+changed slice = first SpanGraph . Work.edit kind (Change slice)
 
 {- | The slice leaves the plan, its id never used again: refused while its
 worker runs unstopped, or a live slice waits on it.
 -}
-dropped :: SliceId -> SliceWork -> Either (Refusal SliceId) SliceWork
-dropped = Work.edit kind . Drop
+dropped :: SliceId -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
+dropped = Work.dropSpan kind
 
 {- | A worker sent to the slice or stopped ('Work.sent', 'Work.halt'), or the
 slice merged at its live version, this write's stamp deciding over an
@@ -139,15 +140,15 @@ moved ::
     SliceId ->
     SliceMove ->
     SliceWork ->
-    Either (Refusal SliceId) SliceWork
+    Either (SpanRefusal SliceId) SliceWork
 moved fuel stamp slice move work = case move of
     WorkerSent version -> Work.sent kind fuel slice (Revision version) work
-    WorkerStopped -> Work.halt kind slice work
+    WorkerStopped -> first SpanGraph (Work.halt kind slice work)
     WorkerEnded version ending ->
         Work.ended kind slice (Revision version) (endingOf ending) work
     SliceMerged sha ->
         Work.record stamp slice (Work.versionOf work slice) (Merged sha) work
-            <$ Work.known kind slice work
+            <$ first SpanGraph (Work.known kind slice work)
 
 {- | The move holds already on a live slice, so recording it again logs
 nothing: a worker's move leaves the slice's work as it is ('moved'), or
@@ -209,34 +210,20 @@ briefHead slice version = ["Slice: " <> sliceIdText slice, briefLine version]
 briefLine :: Natural -> Text
 briefLine version = "Brief: v" <> tshow version
 
-{- | The slice a worker of this role works, by its first @Slice: <id>@
-line ('briefHead'): only the kind's worker works one, so another role's
-prompt quoting the line names none.
--}
+-- | The slice a worker of this role works, by its first @Slice: <id>@ line ('briefHead').
 briefSlice :: AgentRole -> Text -> Maybe SliceId
-briefSlice role brief
-    | role == kind.worker =
-        listToMaybe
-            (mapMaybe (either (const Nothing) Just . newSliceId) (linesAfter "Slice:" brief))
-    | otherwise = Nothing
+briefSlice =
+    Work.briefNode kind "Slice:" (either (const Nothing) Just . newSliceId)
 
 -- | The version a prompt's @Brief: v<n>@ line names, its first such line ('briefHead').
 briefVersion :: Text -> Maybe Natural
-briefVersion = listToMaybe . mapMaybe parseVersion . linesAfter "Brief:"
+briefVersion = listToMaybe . mapMaybe parseVersion . Work.linesAfter "Brief:"
 
 -- | A brief version as a @Brief:@ line spells it: @v@ and a number from 1.
 parseVersion :: Text -> Maybe Natural
 parseVersion raw = case Text.Read.decimal <$> Text.stripPrefix "v" (Text.strip raw) of
     Just (Right (version, "")) | version > 0 -> Just version
     _ -> Nothing
-
--- | What follows the prefix on each line that opens with it, stripped.
-linesAfter :: Text -> Text -> [Text]
-linesAfter prefix text =
-    [ Text.strip rest
-    | line <- Text.lines text
-    , Just rest <- [Text.stripPrefix prefix (Text.strip line)]
-    ]
 
 {- | Where a live slice stands, as the lead acts on it at @implement@. Its
 brief's live version is 'liveVersion'.

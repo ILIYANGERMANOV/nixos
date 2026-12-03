@@ -205,6 +205,7 @@ planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> Nothing
     BuildLayer -> Nothing
     ReviewLayer -> Nothing
+    ReviewRunLayer -> Nothing
     ShipLayer -> Nothing
     TicketLayer -> Nothing
     RequestLayer -> Nothing

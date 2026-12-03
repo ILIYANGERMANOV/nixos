@@ -2,8 +2,8 @@
 
 Which skill to run: [README, Where to start](README.md#where-to-start).
 This page draws each flow: [Engineer](#engineer), [10x](#10x),
-[Architect](#architect), [The chief routes requests](#the-chief-routes-requests)
-and [Chief](#chief).
+[Architect](#architect), [Review](#review),
+[The chief routes requests](#the-chief-routes-requests) and [Chief](#chief).
 
 A flow is the path one run walks: a state machine. Its states are steps
 (plan, implement, review, ...); its arrows are the outcomes a step can end
@@ -190,6 +190,39 @@ stateDiagram-v2
   review__reviewers --> review__reviewers: handed_back
   delegates --> [*]: done
   delegates --> delegates: handed_back
+
+```
+
+## Review
+
+One review of a PR, or of the diff from a base, led by the review-lead:
+
+1. Set the Fuel.
+2. **Tier** the diff and record its facts: the kernel seeds the locked
+   reviewers from them by one rule.
+3. **Group** the requirements, one reviewer per group.
+4. **Await** the reviewers.
+5. **Judge** their findings, a verdict per requirement.
+6. **Hand back** once.
+
+Source: [`Review.hs`](../../programs/agents/kernel/src/State/Flow/Role/Review.hs),
+the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs).
+A review-lead spawned as a worker runs no review run: `state reviewers`
+prints the same rule's set for it.
+[`pragmatic-review`](../../programs/agents/skills/custom/pragmatic-review/SKILL.md)
+says when it leads a run.
+
+```mermaid
+
+stateDiagram-v2
+  direction TB
+  [*] --> fuel
+  fuel --> tier: set
+  tier --> group: done
+  group --> await_reviewers: done
+  await_reviewers --> judge: done
+  judge --> handback: done
+  handback --> [*]: done
 
 ```
 
@@ -641,7 +674,7 @@ stateDiagram-v2
 
 ## Keeping this page true
 
-The four state diagrams above are checked, not trusted. The Nix check
+The five state diagrams above are checked, not trusted. The Nix check
 `rendered` ([`kernel/rendered.nix`](../../programs/agents/kernel/rendered.nix), part of
 `checks.<system>.agents`) runs `state render mermaid --flow <flow>` for each
 flow and fails when this page does not hold the output exactly, as a whole

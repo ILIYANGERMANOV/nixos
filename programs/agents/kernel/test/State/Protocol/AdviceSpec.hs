@@ -47,6 +47,7 @@ import State.Run.Fold (
     RunState (..),
     Triaging (..),
     Worker (..),
+    WorkerNode (..),
     replay,
  )
 import State.Run.RunGen (
@@ -189,6 +190,7 @@ spec = describe "State.Protocol.Advice" $ do
                                             Set.empty
                                             (absolutePath "/work")
                                             Nothing
+                                            Nothing
                                         )
                                         :| [fuelSet Max, Took mempty (pickOf "route" "engineer")]
                                     )
@@ -219,6 +221,7 @@ spec = describe "State.Protocol.Advice" $ do
                                     (ByUser OwnPr)
                                     Set.empty
                                     (absolutePath "/work")
+                                    Nothing
                                     Nothing
                                 )
                                 :| events
@@ -455,7 +458,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ]
                 `shouldBe` [ []
                            ,
-                               [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                               [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                                ]
                            ]
 
@@ -469,7 +472,7 @@ spec = describe "State.Protocol.Advice" $ do
                         (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
                     )
                 )
-                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                            ]
 
         it "stuck_is_asked_once_a_round" . hedgehog $ do
@@ -697,8 +700,8 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
         commandsOnly (advise steps securityGraph noFacts atSecurityPick).action
             `shouldBe` offering
-                [ "state record security/pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
-                , "state record security/pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                [ "state record security/pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                , "state record security/pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                 ]
 
     describe "due" $ do
@@ -1183,7 +1186,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` ["STOP rounds review", "HANDBACK BLOCKED out of rounds: review"]
 
     describe "heldBy" $ do
-        let fixer = [Worker (AgentRole "fixer") 7 Nothing]
+        let fixer = [Worker (AgentRole "fixer") 7 OnNoNode]
             finished =
                 Advice
                     (Done (OutputEnd (Just (Url "https://pr/1"))))
@@ -1197,7 +1200,7 @@ spec = describe "State.Protocol.Advice" $ do
             "holds a hand-back to a parent while a worker is at work, naming it in house format"
             $ heldBy child fixer finished
                 `shouldBe` finished
-                    { action = AwaitWorker (Worker (AgentRole "fixer") 7 Nothing)
+                    { action = AwaitWorker (Worker (AgentRole "fixer") 7 OnNoNode)
                     , leads = []
                     , facts =
                         [ "state handback: fixer span 7 is still at work - its hand-back is not recorded"
@@ -1213,7 +1216,7 @@ spec = describe "State.Protocol.Advice" $ do
               ]
                 `shouldBe` [finished, finished, finished {action = Spawn (AgentRole "fixer") Nothing}]
         it "awaits the worker by its role and span" $
-            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7 Nothing))
+            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7 OnNoNode))
                 `shouldBe` "AWAIT worker fixer span 7"
 
     describe "ownAsk" $ do

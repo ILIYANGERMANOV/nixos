@@ -82,9 +82,9 @@ spec = describe "State.Role" $ do
                 SomeFlow flow -> graph flow `shouldSatisfy` isRight
 
         it
-            "keeps the engineer's and the 10x's flows ending in a PR, the architect's in its child engineers' PRs, the chief's in a request's result"
+            "keeps the engineer's and the 10x's flows ending in a PR, the architect's in its child engineers' PRs, the chief's in a request's result, the review's in findings"
             $ map (flowOut . (.flow) . role) [minBound .. maxBound]
-                `shouldBe` [PR, PR, List PR, Result]
+                `shouldBe` [PR, PR, List PR, Result, Findings]
 
     describe "Effects"
         $ it

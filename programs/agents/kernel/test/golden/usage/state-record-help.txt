@@ -38,12 +38,19 @@ Available commands:
   review.clean             no arguments
   review.rows              no arguments
   pick.final               [--row <label>]... [--verdict
-                           <requirement>=<met|not-met|unverified>]...
+                           R<n>=<met|not-met|unverified>]...
   pick.loop                [--row <label>]... [--verdict
-                           <requirement>=<met|not-met|unverified>]...
+                           R<n>=<met|not-met|unverified>]...
   fix.done                 [--touches <area>,...|none]
   re_review.clean          no arguments
   re_review.rows           no arguments
+  tier.done                <docs-only|code|sensitive> [--changes-model]
+                           [--changes-tests] [--sweep-hit] [--trivial]
+  group.done               [R<n>,... ...]
+  await_reviewers.done     no arguments
+  judge.done               [--row <label>]... [--verdict
+                           R<n>=<met|not-met|unverified>]...
+  handback.done            no arguments
   describe.done            no arguments
   visual.done              no arguments
   simplify_pr.done         no arguments

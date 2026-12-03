@@ -63,7 +63,7 @@ module State.Run.Event (
     Url (..),
     Branch (..),
     Label (..),
-    Requirement (..),
+    VerdictKey (..),
     Check (..),
     StateName (..),
     TaskId (..),
@@ -75,6 +75,7 @@ module State.Run.Event (
     NonBlank,
     Shape (..),
     Target (..),
+    ReviewTarget (..),
     PlanCall (..),
     Repo (..),
     Topic (..),
@@ -95,6 +96,7 @@ module State.Run.Event (
     Slice (..),
     SliceMove (..),
     SliceEnding (..),
+    ReviewerMove (..),
     Instruction (..),
     InstructionKind (..),
     Verbatim,
@@ -123,6 +125,8 @@ import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
+import State.Requirement qualified as Requirement
+import State.Review.Reviewer (Reviewer, ReviewerId)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
     Above,
@@ -172,7 +176,7 @@ import State.Step.Artifact (
     Picks (..),
     PlanCall (..),
     Repo (..),
-    Requirement (..),
+    ReviewTarget (..),
     Sha (..),
     Shape (..),
     Target (..),
@@ -180,6 +184,7 @@ import State.Step.Artifact (
     Tasks,
     Topic (..),
     Url (..),
+    VerdictKey (..),
     breakdown,
     builtOn,
     taskList,
@@ -374,6 +379,24 @@ data Event
       SliceDropped SliceId
     | -- | A worker sent to the slice or stopped, or the slice merged.
       SliceMoved SliceId SliceMove
+    | {- | A requirement joins the run under the id the kernel allocated it
+      (@state requirement add@), at its first version.
+      -}
+      RequirementAdded Requirement.RequirementId Requirement.Requirement
+    | -- | A live requirement's text from here on, its next version (@state requirement change@).
+      RequirementChanged Requirement.RequirementId NonBlank
+    | -- | The requirement leaves the run: a tombstone, its id never used again.
+      RequirementDropped Requirement.RequirementId
+    | {- | A reviewer joins the review's plan: a locked one the kernel's rule
+      seeded, or a requirement group's.
+      -}
+      ReviewerPlanted Reviewer
+    | -- | A group's reviewer leaves the plan: a tombstone, its id never used again.
+      ReviewerDropped ReviewerId
+    | {- | The lead recorded a reviewer's worker by hand (@state reviewer
+      spawned@, @state handback reviewer --reviewer@): a hook missed it.
+      -}
+      ReviewerMoved ReviewerId ReviewerMove
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -400,6 +423,10 @@ data Start = Start
     -- ^ The git top of the directory @init@ ran in.
     , repo :: Maybe Repo
     -- ^ The worktree's GitHub repo, when its @origin@ names one.
+    , reviews :: Maybe ReviewTarget
+    {- ^ What a review run reviews: given for the review flow alone, as
+    @state init@ and the log's reader hold.
+    -}
     }
     deriving stock (Eq, Show)
 
@@ -560,6 +587,16 @@ data SliceMove
       SliceMerged Sha
     deriving stock (Eq, Show)
 
+{- | What happened to a reviewer's worker: no version, as a reviewer's
+brief never changes.
+-}
+data ReviewerMove
+    = -- | A worker was sent to the reviewer.
+      ReviewerSent
+    | -- | The reviewer's worker handed back, its line 1 opening with this token.
+      ReviewerHandedBack TokenWord
+    deriving stock (Eq, Show)
+
 -- | How a slice's worker handed back its brief's version.
 data SliceEnding
     = -- | @READY@: the version is done, its branch ready to merge.
@@ -669,6 +706,12 @@ labelsOf = \case
     SliceChanged {} -> mempty
     SliceDropped {} -> mempty
     SliceMoved {} -> mempty
+    RequirementAdded {} -> mempty
+    RequirementChanged {} -> mempty
+    RequirementDropped {} -> mempty
+    ReviewerPlanted {} -> mempty
+    ReviewerDropped {} -> mempty
+    ReviewerMoved {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

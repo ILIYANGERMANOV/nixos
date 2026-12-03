@@ -1366,7 +1366,7 @@ spec = describe "the state binary" $ do
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
-                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                                    ]
                     exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
                     recorded exited `shouldBe` ["pick.final -> describe"]
@@ -1381,7 +1381,7 @@ spec = describe "the state binary" $ do
                 advice <- succeeded =<< state bin repo ["next"]
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -1390,7 +1390,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                )
                 exited <- succeeded =<< state bin repo ["record", "pick.final"]
@@ -1647,6 +1647,37 @@ spec = describe "the state binary" $ do
                     `shouldBe` "stop the implementer, then state slice stopped s1, then state slice drop s1"
                 followed bin fix repo ["slice", "stopped", "s1"]
                 followed bin fix repo ["slice", "drop", "s1"]
+
+        describe "a run's requirements" $
+            it "stores each edit at schema version 1 and prints the live ones by id" $ \repo -> do
+                _ <- startedRun bin repo
+                for_
+                    [ ["requirement", "add", "--source", "plan", "One"]
+                    , ["requirement", "add", "--source", "security", "Two"]
+                    , ["requirement", "change", "R1", "One", "again"]
+                    , ["requirement", "drop", "R2"]
+                    , ["requirement", "add", "--source", "feedback", "Three"]
+                    ]
+                    (succeeded <=< state bin repo)
+                file <- succeeded =<< state bin repo ["requirements"]
+                rows <- dumped bin repo
+                ( file
+                    , [ (kind, column "schema_version" row)
+                      | row <- rows
+                      , Just (String kind) <- [column "type" row]
+                      , "requirement_" `Text.isPrefixOf` kind
+                      ]
+                    )
+                    `shouldBe` ( ["- R1 (v2): One again", "- R3 (v1): Three"]
+                               , map
+                                    (,Just (Number 1))
+                                    [ "requirement_added"
+                                    , "requirement_added"
+                                    , "requirement_changed"
+                                    , "requirement_dropped"
+                                    , "requirement_added"
+                                    ]
+                               )
 
         describe "the 10x" $ do
             it

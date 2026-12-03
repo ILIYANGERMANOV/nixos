@@ -102,6 +102,7 @@ import State.Cli.Command (
     RunCommand (..),
     Until (..),
     Usage (..),
+    Worked (..),
     answeredQid,
     anyEvent,
     architectInitFix,
@@ -124,9 +125,11 @@ import State.Cli.Command (
     refusedNote,
     resumeInit,
     retryOf,
+    reviewInitFix,
     sqlRefused,
     tenXInitFix,
     unknownEvent,
+    untargetedReview,
  )
 import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
@@ -201,6 +204,7 @@ import State.Protocol.Handback (
     Typed (..),
     areaNames,
     handbackEnding,
+    handbackWord,
     parseHandback,
     refusalText,
     typeDirectHandback,
@@ -253,6 +257,9 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
+import State.Requirement qualified as Requirement
+import State.Review.Reviewer (ReviewerId, reviewerIdText)
+import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), SomeFlow (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -295,6 +302,7 @@ import State.Run.Event (
     Note (..),
     RefusalCode (..),
     Repo,
+    ReviewerMove (..),
     RunId,
     RunLabel,
     Session (..),
@@ -345,11 +353,13 @@ import State.Run.Place (
  )
 import State.Run.Place qualified as Place
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
+    ReviewTarget,
     Shape (..),
     epicNameText,
     shellPathText,
@@ -723,8 +733,25 @@ wantAt steps name call want bound linked = case want of
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
-endingOf message =
-    handbackEnding (either (const Nothing) (.token) (parseHandback message)) message
+endingOf message = handbackEnding (tokenOf message) message
+
+-- | The token a hand-back of this text opens line 1 with, if any.
+tokenOf :: Text -> Maybe Handback.Token
+tokenOf message = either (const Nothing) (.token) (parseHandback message)
+
+{- | A reviewer's hand-back the lead pipes in when the hook missed it: it
+ends that reviewer's worker by its token, a findings table with none as
+@READY@ ('handbackWord'). One the hook or the lead recorded already logs
+nothing.
+-}
+reviewerHandback :: RunState -> ReviewerId -> Text -> Plan
+reviewerHandback state reviewer message
+    | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers =
+        reviewerAlready reviewer move
+    | otherwise =
+        Plan [ReviewerMoved reviewer move] (\_ new -> printed (recordedLines new))
+  where
+    move = ReviewerHandedBack (handbackWord (tokenOf message))
 
 -- | The span ended with a hand-back in this log.
 endedWithHandback :: [Envelope] -> SpanId -> Bool
@@ -1422,6 +1449,13 @@ execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Text)
 execute steps = \case
     Help -> pure (Right (help steps))
     Render block flow -> pure (Right (rendered steps block flow))
+    Reviewers fuel tiered groups ->
+        pure
+            ( Right
+                ( "locked reviewers: "
+                    <> lockedNames (lockedReviewers fuel tiered.tier tiered.facts groups)
+                )
+            )
     Init args ->
         inWorktree $ \top ->
             scopeRuns top args >>= \case
@@ -1456,7 +1490,7 @@ execute steps = \case
                     let (new, _, out) = adviceOf steps facts told top stamp run
                      in (eventsOnly new, Right out)
                 )
-    HandbackOf role child slice -> do
+    HandbackOf role child worked -> do
         input <- Console.readStdin
         case decodeUtf8' input of
             Left _ ->
@@ -1466,13 +1500,8 @@ execute steps = \case
                 fmap (.text) . orNoRun
                     <$> appendingOn
                         ( \stamp run ->
-                            ending
-                                again
-                                []
-                                stamp
-                                run
-                                ( unlogged
-                                    ( handbackPlan
+                            let workerHandback slice =
+                                    handbackPlan
                                         steps
                                         stamp.head
                                         run.g
@@ -1483,8 +1512,17 @@ execute steps = \case
                                         child
                                         slice
                                         message
+                             in ending
+                                    again
+                                    []
+                                    stamp
+                                    run
+                                    ( unlogged $ case worked of
+                                        Just (WorkedReviewer reviewer) ->
+                                            Right (reviewerHandback run.state reviewer message)
+                                        Just (WorkedSlice slice) -> workerHandback (Just slice)
+                                        Nothing -> workerHandback Nothing
                                     )
-                                )
                         )
     OnRun command -> do
         -- Read before the lock, as GitHub is: the file the command names, and the run's files.
@@ -1533,6 +1571,8 @@ execute steps = \case
             MovesTask _ _ -> Nothing
             ChangesSlice _ _ -> Nothing
             MovesSlice _ _ -> Nothing
+            AddsRequirement _ -> Nothing
+            Judging _ _ -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
         ShowRun -> Nothing
@@ -1547,6 +1587,7 @@ execute steps = \case
         Park _ _ -> Nothing
         StopRun _ -> Nothing
         Pending -> Nothing
+        ListRequirements -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
 
@@ -2061,7 +2102,9 @@ tasks = do
                 ( Right
                     ( Text.unlines
                         ( ("notes " <> Text.pack state.start.notes)
-                            : concatMap (View.cardLines time) requests <> lines'
+                            : concatMap (View.cardLines time) requests
+                                <> map ("reviewer " <>) (View.reviewerLines state)
+                                <> lines'
                         )
                     )
                 )
@@ -2219,14 +2262,18 @@ epicMoved after epic move =
         ids -> Text.unwords ids
 
 {- | What a recording prints: a task's head as its row, @task t4 head
-<sha>@; any other, a line per event it wrote. Then the command to run next.
+<sha>@; a requirement's edit, where the requirement stands after it, then
+a line per event it wrote; any other, a line per event it wrote. Then the
+command to run next.
 -}
-recordedAs :: Recording -> [Written] -> Output
-recordedAs recording written = case recording of
+recordedAs :: RunState -> Recording -> [Written] -> Output
+recordedAs after recording written = case recording of
     HeadOf task sha ->
         printed
             ("task " <> taskIdText task <> " head " <> Codec.shaText sha <> "\n" <> nextLine)
-    Plain _ -> recorded written
+    Plain _ -> requirementsEdited after written <> recorded written
+    AddsRequirement _ -> requirementsEdited after written <> recorded written
+    Judging _ _ -> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
     Filing _ -> recorded written
@@ -2240,24 +2287,44 @@ recordedAs recording written = case recording of
     ChangesSlice _ _ -> recorded written
     MovesSlice _ _ -> recorded written
 
+{- | Each requirement these lines edit, as it stands after them: @R1 (v2):
+<text>@ or @R1 dropped@, so the lead learns the id an add took.
+-}
+requirementsEdited :: RunState -> [Written] -> Output
+requirementsEdited after written =
+    printed
+        ( foldMap
+            (foldMap (<> "\n") . Requirement.statusLine after.requirements)
+            ( concat
+                [ [rid | RequirementAdded rid _ <- [event]]
+                    <> [rid | RequirementChanged rid _ <- [event]]
+                    <> [rid | RequirementDropped rid <- [event]]
+                | event <- map (.envelope.event) written
+                ]
+            )
+        )
+
 -- | What every write that prints no advice of its own says to run next.
 nextLine :: Text
 nextLine = "next: state next\n"
 
 -- | A slice's move that holds already, recorded by the hook and the lead both: it logs nothing.
 sliceAlready :: SliceId -> SliceMove -> Plan
-sliceAlready slice move =
-    Plan
-        []
-        ( \_ _ ->
-            printed
-                ( Slice.sliceText slice
-                    <> " "
-                    <> sliceMoveText move
-                    <> " already: nothing written\n"
-                    <> nextLine
-                )
-        )
+sliceAlready slice move = heldAlready (Slice.sliceText slice <> " " <> sliceMoveText move)
+
+-- | A move, spelled so, that holds already: nothing is logged, and the lead runs @state next@.
+heldAlready :: Text -> Plan
+heldAlready move =
+    Plan [] (\_ _ -> printed (move <> " already: nothing written\n" <> nextLine))
+
+-- | A reviewer's move that holds already, recorded by a hook and the lead both: it logs nothing.
+reviewerAlready :: ReviewerId -> ReviewerMove -> Plan
+reviewerAlready reviewer move =
+    heldAlready ("reviewer " <> reviewerIdText reviewer <> " " <> moveText)
+  where
+    moveText = case move of
+        ReviewerSent -> "spawned"
+        ReviewerHandedBack word -> "handed back " <> Codec.tokenWordName word
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -2306,6 +2373,20 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
         | let moved = move (Slice.liveVersion state.slices slice)
         , Slice.holds (Fold.fuelOf state) slice moved state.slices ->
             Right (sliceAlready slice moved)
+    Record (Plain (ReviewerMoved reviewer move))
+        | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers ->
+            Right (reviewerAlready reviewer move)
+    -- A requirement's edit whose goal holds, so it leaves the requirements as they are: logged never.
+    Record (Plain (RequirementChanged rid text))
+        | Requirement.changed rid text state.requirements == Right state.requirements ->
+            Right
+                ( heldAlready
+                    ("requirement " <> Requirement.requirementIdText rid <> " at this text")
+                )
+    Record (Plain (RequirementDropped rid))
+        | Requirement.dropped rid state.requirements == Right state.requirements ->
+            Right
+                (heldAlready ("requirement " <> Requirement.requirementIdText rid <> " dropped"))
     Record recording -> do
         case unstoredEvidence of
             ref : _ -> Left (Refusing (UnknownEvent ref))
@@ -2321,8 +2402,9 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                 ( registered
                     <> [event]
                     <> toList (Fold.implementedBy g state n worktreeHead event)
+                    <> Fold.plantedBy g state n event
                 )
-                (\_ written -> printed unread <> recordedAs recording written)
+                (\after written -> printed unread <> recordedAs after recording written)
             )
     NoteOn topic text labels ->
         Right
@@ -2442,6 +2524,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             )
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
+    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown state.requirements)))
     Brief role (Whole task) -> case brief steps g state role task of
         Left unknown ->
             Left
@@ -2527,6 +2610,8 @@ fileRead recording file = case recording of
     MovesTask _ _ -> ([], "")
     ChangesSlice _ _ -> ([], "")
     MovesSlice _ _ -> ([], "")
+    AddsRequirement _ -> ([], "")
+    Judging _ _ -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2627,9 +2712,26 @@ namedEvent g state worktreeHead n = \case
     ChangesSlice slice edit ->
         SliceChanged . edit
             <$> refusedAs
-                (Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices))
+                ( Bifunctor.first
+                    (Fold.SliceRefused . Work.SpanGraph)
+                    (Work.known Slice.kind slice state.slices)
+                )
     MovesSlice slice move ->
         Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
+    AddsRequirement requirement ->
+        Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
+    Judging verdicts event ->
+        event . Map.fromList
+            <$> traverse
+                ( \(rid, judgement) ->
+                    (,judgement)
+                        <$> refusedAs
+                            ( Bifunctor.first
+                                Fold.RequirementRefused
+                                (Requirement.verdictKey rid state.requirements)
+                            )
+                )
+                verdicts
   where
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state
@@ -3299,7 +3401,7 @@ initRun here args = do
     repo <- originRepoHere
     case (,) <$> topPath here <*> began of
         Left failure -> pure (Left failure)
-        Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld worktree inThese of
+        Right (worktree, Begin {principal, flow, fuel, reviews}) -> case notesHeld worktree inThese of
             Left failure -> pure (Left failure)
             -- A retry after the parent's spawned failed records it now.
             Right (Just run) -> do
@@ -3317,6 +3419,7 @@ initRun here args = do
                             , interface = interfaceOf principal
                             , worktree
                             , repo
+                            , reviews
                             }
                     -- The goal is the user's first instruction. The run starts at
                     -- its root's Fuel step: a Fuel given takes it at once.
@@ -3617,13 +3720,18 @@ spawnedIn parent child task worktree =
     source = Hook (digestOf [runIdText parent, runIdText child])
 
 -- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
-data Begin = Begin {principal :: Principal, flow :: FlowName, fuel :: Maybe Fuel}
+data Begin = Begin
+    { principal :: Principal
+    , flow :: FlowName
+    , fuel :: Maybe Fuel
+    , reviews :: Maybe ReviewTarget
+    }
 
 {- | Who starts the run, and its flow: a child runs its task's flow, at its
 task's Fuel, the task read from the parent's log.
 -}
 startOf :: (Shell es) => InitArgs -> Eff es (Either Failure Begin)
-startOf args = case args.origin of
+startOf args = fmap (>>= reviewing args.reviews) $ case args.origin of
     FromUser shape -> pure (Right (atFixedFuel (ByUser shape)))
     FromCaller shape -> pure (Right (atFixedFuel (ByCaller shape)))
     FromParent parent ->
@@ -3634,7 +3742,24 @@ startOf args = case args.origin of
   where
     atFixedFuel principal =
         let flow = fromMaybe defaultFlow args.flow
-         in Begin principal flow (fixedFuel flow)
+         in Begin principal flow (fixedFuel flow) Nothing
+
+{- | A review run reviews what its init names, and no other run reviews: a
+child takes its flow from its task, so only here are the two known together.
+-}
+reviewing :: Maybe ReviewTarget -> Begin -> Either Failure Begin
+reviewing target begin = case (begin.flow, target) of
+    (ReviewFlow, Just _) -> Right (Begin begin.principal begin.flow begin.fuel target)
+    (ReviewFlow, Nothing) -> Left untargetedReview
+    (_, Nothing) -> Right begin
+    (flow, Just _) ->
+        Left
+            ( Failure
+                BadInput
+                ("--flow " <> Codec.flowText flow)
+                "only a review run reviews a PR or a base"
+                initLineFix
+            )
 
 -- | The parent run must have started.
 parentStarts :: (Log :> es) => Parent -> Eff es (Either Failure ())
@@ -3664,7 +3789,7 @@ childStart parent named g state = case parent.link of
     InFan (Tasked taskId) -> do
         task <- childTask g taskId state
         flow <- childFlow named task
-        Right (Begin (ByRole parent task.shape task.plan) flow (Just task.fuel))
+        Right (Begin (ByRole parent task.shape task.plan) flow (Just task.fuel) Nothing)
     InFan Untasked -> taskless
     Direct -> taskless
   where
@@ -3682,7 +3807,8 @@ childStart parent named g state = case parent.link of
         (Nothing, Nothing) -> untasked Direct ChildConfirms
     untasked link plan =
         let flow = fromMaybe defaultFlow named
-         in Right (Begin (ByRole (Parent parent.run link) OwnPr plan) flow (fixedFuel flow))
+         in Right
+                (Begin (ByRole (Parent parent.run link) OwnPr plan) flow (fixedFuel flow) Nothing)
 
 {- | The parent's task the child runs: one of the parent's requests, in focus
 or waiting, must have it in its breakdown.
@@ -3694,7 +3820,11 @@ childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolde
         Failure
             BadInput
             ("--task " <> taskIdText taskId)
-            (explainIn g state (Fold.FanRefused (Task.WorkRefused (Work.Unknown taskId)))).why
+            ( explainIn
+                g
+                state
+                (Fold.FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown taskId))))
+            ).why
             initLineFix
 
 -- | The task's flow; a @--flow@ named must be that one.
@@ -3800,6 +3930,7 @@ rendered steps block flow = case block of
         TenXFlow -> tenXInitFix <> "\n"
         ArchitectFlow -> architectInitFix <> "\n"
         ChiefFlow -> chiefInitFix <> "\n"
+        ReviewFlow -> reviewInitFix <> "\n"
   where
     g = graphOf flow
 

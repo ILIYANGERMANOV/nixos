@@ -43,7 +43,13 @@ import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
-import Data.Payload.Upcast (Upcasts (..), typeOf)
+import Data.Payload.Upcast (
+    Upcasts (..),
+    shipped,
+    typeOf,
+    upcastFrom,
+    versionOf,
+ )
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -71,7 +77,19 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
-import State.Role (drawnDecoders, flowText)
+import State.Requirement qualified as Requirement
+import State.Review.Reviewer (
+    Depth,
+    Lane (..),
+    LockedReviewer (..),
+    Reviewer (..),
+    ReviewerId (..),
+    depthText,
+    parseReviewerId,
+    reviewerId,
+    reviewerIdText,
+ )
+import State.Role (FlowName (ReviewFlow), drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -125,6 +143,8 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo,
+    ReviewTarget (..),
+    ReviewerMove (..),
     RunId,
     RunLabel,
     Said (..),
@@ -204,7 +224,7 @@ eventRow e =
     EventRow
         { runId = Field.encode Field.runId e.run
         , seq = fromIntegral e.seq
-        , schemaVersion = fromIntegral schemaVersion
+        , schemaVersion = versionOf shipped (eventType e.event)
         , eventType = eventType e.event
         , time = Field.encode Field.time e.ts
         , sessionId = Field.encode Field.session <$> e.session
@@ -272,7 +292,6 @@ decodeRow upcasts row
         maybe unknown Retired $ do
             digest <- hookDigest
             pure RetiredEvent {eventType = kind, payload = row.payload, digest}
-    | row.schemaVersion /= fromIntegral schemaVersion = unknown
     | otherwise = maybe unknown Known $ do
         run <- Field.decode Field.runId row.runId
         n <- Field.natural row.seq
@@ -280,7 +299,11 @@ decodeRow upcasts row
         session <- traverse (Field.decode Field.session) row.sessionId
         sha <- traverse (Field.decode Field.sha) row.headSha
         source <- maybe Cli Hook <$> hookDigest
-        event <- either (const Nothing) Just (decodePayload kind row.payload)
+        event <-
+            either
+                (const Nothing)
+                Just
+                (decodePayload upcasts kind row.schemaVersion row.payload)
         pure Envelope {source, seq = n, ts, run, head = sha, session, event}
   where
     kind = typeOf upcasts row.eventType
@@ -313,25 +336,24 @@ dumpLine row =
             <> "hook_digest" .= row.hookDigest
             <> pair "data" (unsafeToEncoding (Text.encodeUtf8Builder row.payload))
 
-{- | The payload version every event type has in the store, from 1: a
-change of one type's shape bumps that type's.
--}
-schemaVersion :: Int
-schemaVersion = 1
-
 -- | An event's payload, the store's @data@: one JSON object, its keys by type.
 payloadText :: Event -> Text
 payloadText =
     Lazy.toStrict . Lazy.decodeUtf8 . encodingToLazyByteString . pairs . eventData
 
-{- | The event of this type whose payload this is, or why it does not read.
-A key no case names is ignored (RFC 7493 s4.2, Must-Ignore).
+{- | The event of this type whose payload, at this version, this is, read
+at the type's version today; or why it does not read. A key no case names
+is ignored (RFC 7493 s4.2, Must-Ignore).
 -}
-decodePayload :: Text -> Text -> Either Text Event
-decodePayload kind raw =
+decodePayload :: Upcasts -> Text -> Int64 -> Text -> Either Text Event
+decodePayload upcasts kind version raw =
     first
         Text.pack
-        (eitherDecodeStrictText raw >>= parseEither (withObject "data" (eventOf kind)))
+        (eitherDecodeStrictText raw >>= parseEither (withObject "data" upcastThenRead))
+  where
+    upcastThenRead obj = case upcastFrom upcasts kind version obj of
+        Just today -> eventOf kind today
+        Nothing -> fail ("no version " <> show version <> " of " <> show kind)
 
 eventData :: Event -> Series
 eventData = \case
@@ -340,6 +362,7 @@ eventData = \case
             <> "notes_dir" .= start.notes
             <> "worktree" .= absPathText start.worktree
             <> repoData start.repo
+            <> foldMap reviewsData start.reviews
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
     Targeted target -> targetData target
@@ -454,6 +477,19 @@ eventData = \case
             WorkerEnded version ending ->
                 "version" .= version <> "ending" .= sliceEndingText ending
             SliceMerged sha -> "head_sha" .= Field.encode Field.sha sha
+    RequirementAdded rid requirement ->
+        requirementIdData rid
+            <> "source" .= Requirement.sourceText requirement.source
+            <> "text" .= Artifact.nonBlankText requirement.text
+    RequirementChanged rid text ->
+        requirementIdData rid <> "text" .= Artifact.nonBlankText text
+    RequirementDropped rid -> requirementIdData rid
+    ReviewerPlanted reviewer -> reviewerData reviewer
+    ReviewerDropped reviewer -> reviewerIdData reviewer
+    ReviewerMoved reviewer move ->
+        reviewerIdData reviewer <> case move of
+            ReviewerSent -> mempty
+            ReviewerHandedBack word -> "handback_token" .= tokenWordName word
   where
     qidData qid = "qid" .= qidText qid
 
@@ -607,6 +643,26 @@ eventOf kind obj = case kind of
             <*> ( SliceMerged
                     <$> (obj .: "head_sha" >>= named "head sha" (Field.decode Field.sha))
                 )
+    "requirement_added" ->
+        RequirementAdded
+            <$> requirementIdAt obj
+            <*> ( Requirement.Requirement
+                    <$> ( obj .: "source"
+                            >>= named "requirement source" (parseByName Requirement.sourceText)
+                        )
+                    <*> nonBlankAt "text"
+                )
+    "requirement_changed" -> RequirementChanged <$> requirementIdAt obj <*> nonBlankAt "text"
+    "requirement_dropped" -> RequirementDropped <$> requirementIdAt obj
+    "reviewer_planted" -> ReviewerPlanted <$> reviewerOf obj
+    "reviewer_dropped" -> ReviewerDropped <$> reviewerIdAt obj
+    "reviewer_spawned" -> ReviewerMoved <$> reviewerIdAt obj <*> pure ReviewerSent
+    "reviewer_handed_back" ->
+        ReviewerMoved
+            <$> reviewerIdAt obj
+            <*> ( ReviewerHandedBack
+                    <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
+                )
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -726,6 +782,45 @@ sliceOf obj =
         <*> (obj .: "deps" >>= traverse sliceIdNamed)
         <*> (obj .: "brief" >>= named "non-blank line" Artifact.parseNonBlank)
 
+requirementIdData :: Requirement.RequirementId -> Series
+requirementIdData rid = "requirement" .= Requirement.requirementIdText rid
+
+requirementIdAt :: Object -> Parser Requirement.RequirementId
+requirementIdAt obj =
+    obj .: "requirement" >>= named "requirement id" Requirement.parseRequirementId
+
+{- | A reviewer, flat: its id under @reviewer@, a blockers reviewer's depth,
+a group's requirements. The id says which: a lane's is locked.
+-}
+reviewerData :: Reviewer -> Series
+reviewerData reviewer =
+    reviewerIdData (reviewerId reviewer) <> case reviewer of
+        Locked (Blockers depth) -> "depth" .= depthText depth
+        Locked Regressions -> mempty
+        Locked HouseRules -> mempty
+        Locked Tests -> mempty
+        Grouped _ requirements ->
+            "requirements" .= Artifact.requirementGroupData requirements
+
+reviewerOf :: Object -> Parser Reviewer
+reviewerOf obj =
+    reviewerIdAt obj >>= \case
+        LaneId BlockersLane -> Locked . Blockers <$> (obj .: "depth" >>= depthNamed)
+        LaneId RegressionsLane -> pure (Locked Regressions)
+        LaneId HouseRulesLane -> pure (Locked HouseRules)
+        LaneId TestsLane -> pure (Locked Tests)
+        GroupId n ->
+            Grouped n <$> (obj .: "requirements" >>= Artifact.requirementGroupOf)
+  where
+    depthNamed :: Text -> Parser Depth
+    depthNamed = named "reviewer depth" (parseByName depthText)
+
+reviewerIdData :: ReviewerId -> Series
+reviewerIdData reviewer = "reviewer" .= reviewerIdText reviewer
+
+reviewerIdAt :: Object -> Parser ReviewerId
+reviewerIdAt obj = obj .: "reviewer" >>= named "reviewer id" parseReviewerId
+
 sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed
 
@@ -820,16 +915,35 @@ taskStateOf = tagged "task state" $ \obj -> \case
     prUrlOf obj = Url <$> obj .: "pr_url"
 
 startOf :: Object -> Parser Start
-startOf obj =
-    Start
-        <$> (obj .: "flow" >>= named "flow" (parseByName flowText))
-        <*> obj .: "notes_dir"
+startOf obj = do
+    flow <- obj .: "flow" >>= named "flow" (parseByName flowText)
+    Start flow
+        <$> obj .: "notes_dir"
         <*> (obj .: "principal" >>= principalOf)
         <*> ( Set.fromList
                 <$> (obj .: "interface" >>= traverse (named "operation" (parseByName opText)))
             )
         <*> (obj .: "worktree" >>= pathOf)
         <*> repoOf obj
+        <*> reviewsOf (flow == ReviewFlow) obj
+
+-- | What a review run reviews: its PR's url, or the base its diff is from.
+reviewsData :: ReviewTarget -> Series
+reviewsData = \case
+    ReviewsPr (Url url) -> "review_pr" .= url
+    ReviewsFrom (Branch base) -> "review_base" .= base
+
+-- | A review run's one target; any other run has none.
+reviewsOf :: Bool -> Object -> Parser (Maybe ReviewTarget)
+reviewsOf review obj = do
+    pr <- obj .:? "review_pr"
+    base <- obj .:? "review_base"
+    case (review, pr, base) of
+        (True, Just url, Nothing) -> pure (Just (ReviewsPr (Url url)))
+        (True, Nothing, Just ref) -> pure (Just (ReviewsFrom (Branch ref)))
+        (True, _, _) -> fail "a review run reviews one PR or one base"
+        (False, Nothing, Nothing) -> pure Nothing
+        (False, _, _) -> fail "only a review run reviews a PR or a base"
 
 -- | An absolute, normalised path, as 'absPath' takes it.
 pathOf :: Text -> Parser AbsPath

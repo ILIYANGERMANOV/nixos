@@ -26,7 +26,6 @@ still_running
 spawned_twice
 unknown_child
 child_over
-unsettled
 at_work
 stop_untriaged
 awaits_user
@@ -46,6 +45,7 @@ slice_exists
 slice_cycle
 slice_dropped
 slice_needed
+unsettled
 plan_full
 unstopped
 not_live
@@ -54,6 +54,19 @@ out_of_retries
 out_of_successors
 never_sent
 no_slice
+unknown_requirement
+requirement_dropped
+requirement_id_taken
+reviewer_locked
+unknown_reviewer
+reviewer_exists
+reviewer_dropped
+requirement_unjudged
+grouped_not_live
+groups_overlap
+requirement_ungrouped
+too_many_groups
+swept_alone
 not_at_fan
 not_voidable
 void_breaks

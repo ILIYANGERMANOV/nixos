@@ -70,6 +70,7 @@ import State.Category.Ty (KnownTy (..), NotSum, TyOf (..), TyVal)
 import State.Flow.Role.Architect (architect)
 import State.Flow.Role.Chief (chief, discussion)
 import State.Flow.Role.Engineer (engineer)
+import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
 import State.FlowName (FlowName (..), defaultFlow, flowText)
 import State.Step.Catalog (
@@ -136,13 +137,32 @@ role flowName = case flowName of
             (AgentRole (flowText flowName))
             (SomeFlow (Handle AskHandler (Handle AwaitHandler chief)))
             Lead
+    ReviewFlow ->
+        RoleDef
+            (AgentRole "review-lead")
+            (SomeFlow (Handle AskHandler (Handle AwaitHandler reviewRun)))
+            Lead
 
 roles :: [RoleDef]
 roles = map role [minBound .. maxBound]
 
--- | The flow a role leads; a worker leads none.
+{- | The flow a role leads once spawned; a worker leads none. A spawned
+review-lead is still the engineer's or the architect's worker: it leads a
+review run only by its own @state init --flow review@, until a flow spawns
+review runs (#548's t5).
+-}
 leads :: AgentRole -> Maybe FlowName
-leads agent = find (\flowName -> (role flowName).name == agent) [minBound .. maxBound]
+leads agent =
+    find
+        (\flowName -> spawnedLeading flowName && (role flowName).name == agent)
+        [minBound .. maxBound]
+  where
+    spawnedLeading = \case
+        EngineerFlow -> True
+        TenXFlow -> True
+        ArchitectFlow -> True
+        ChiefFlow -> True
+        ReviewFlow -> False
 
 {- | The flow a scope runs inline: a scope named after a flow's wire name,
 @Scope "10x" tenX@, runs that flow. The chief's @discussion@ runs as the
@@ -152,7 +172,15 @@ of their own.
 scopeFlow :: Name -> Maybe FlowName
 scopeFlow = \case
     scope | scope == discussion -> Just ArchitectFlow
-    Name scope -> parseByName flowText scope
+    Name scope -> parseByName flowText scope >>= inline
+  where
+    -- The architect's @review@ scope forks review-leads: no review flow runs inline there.
+    inline = \case
+        ReviewFlow -> Nothing
+        EngineerFlow -> Just EngineerFlow
+        TenXFlow -> Just TenXFlow
+        ArchitectFlow -> Just ArchitectFlow
+        ChiefFlow -> Just ChiefFlow
 
 -- | The flow running at this state: the innermost scope around it that runs one, else the run's own.
 flowAt :: FlowName -> StateName -> FlowName

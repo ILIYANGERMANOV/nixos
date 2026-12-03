@@ -34,6 +34,12 @@ Available commands:
   task                     Add a task to the breakdown, change one, or drop one
   slice                    Add, change or drop a slice; record its worker or its
                            merge
+  requirement              Add, change or drop a requirement, by its id R<n>
+  requirements             Print the requirements file pragmatic-review reads
+  reviewer                 Drop a requirement group's reviewer, or record a
+                           reviewer's spawn
+  reviewers                Print the locked reviewers a review spawns, by Fuel,
+                           tier and facts
   handover                 Hand the run over to a fresh agent
   resume                   Print the packet a fresh agent resumes the run from
   gap                      Move a gap on: a fix proposed, fixed, or won't fix

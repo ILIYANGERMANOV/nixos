@@ -47,6 +47,7 @@ import State.Run.Work (
     Life (..),
     Refusal (..),
     Revision (..),
+    SpanRefusal (..),
     Stamp (..),
  )
 import State.Run.Work qualified as Work
@@ -83,13 +84,16 @@ spec = describe "State.Run.Work.Slice" $ do
                 , [add "s1" [], Slice.dropped (s "s1"), add "s1" []]
                 , [add "s2" ["s1"]]
                 ]
-                `shouldBe` [Left (Exists (s "s1")), Left (Dropped (s "s1")), Left (Unknown (s "s1"))]
+                `shouldBe` [ Left (SpanGraph (Exists (s "s1")))
+                           , Left (SpanGraph (Dropped (s "s1")))
+                           , Left (SpanGraph (Unknown (s "s1")))
+                           ]
         it "refuses a change that would make slices wait on each other" $
             ringOf (planned [add "s1" [], add "s2" ["s1"], change "s1" ["s2"]])
                 `shouldBe` Left [s "s1", s "s2"]
         it "refuses to drop a slice a live slice waits on" $
             planned [add "s1" [], add "s2" ["s1"], Slice.dropped (s "s1")]
-                `shouldBe` Left (Needed (s "s1") (s "s2" :| []))
+                `shouldBe` Left (SpanGraph (Needed (s "s1") (s "s2" :| [])))
         it "refuses a slice past its cap of live slices at each Fuel" $
             map
                 ( \(fuel, cap) ->
@@ -296,7 +300,7 @@ spec = describe "State.Run.Work.Slice" $ do
     merged n (slice, sha') = fromRight' . Slice.moved Low (Stamp n) (s slice) (SliceMerged sha')
     ringOf = either (Left . sortedRing) Right
     sortedRing = \case
-        Cycle ring -> NonEmpty.toList (NonEmpty.sort ring)
+        SpanGraph (Cycle ring) -> NonEmpty.toList (NonEmpty.sort ring)
         other -> error (show other)
     spawn = SliceMoved (s "s1") (WorkerSent 1)
 
@@ -373,7 +377,7 @@ genMove = do
         ]
 
 -- | The move as the slice's events take it, a worker sent and ended at the version the lead would name.
-movedBy :: Fuel -> Move -> SliceWork -> Either (Refusal SliceId) SliceWork
+movedBy :: Fuel -> Move -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
 movedBy fuel move work = case move of
     Send slice -> Slice.moved fuel (Stamp 9) (sliceId slice) (sent work (sliceId slice)) work
     HandBack slice ending ->
@@ -426,7 +430,7 @@ genEdit = do
     Gen.element
         [Add (sliceOf slice deps), Change (sliceOf slice deps), Drop (sliceId slice)]
 
-edited :: Edit -> SliceWork -> Either (Refusal SliceId) SliceWork
+edited :: Edit -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
 edited = \case
     Add slice -> Slice.added Low 1 slice
     Change slice -> Slice.changed slice

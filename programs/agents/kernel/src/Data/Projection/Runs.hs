@@ -52,7 +52,6 @@ import State.Run.Event (
     DraftPr (..),
     Envelope (..),
     Label (..),
-    Requirement (..),
     RunId,
     Stop (..),
     placeOf,
@@ -69,6 +68,7 @@ import State.Run.Fold (
     recordedPr,
     standingOf,
  )
+import State.Step.Artifact (verdictKeyText)
 
 projection :: Projection
 projection =
@@ -161,7 +161,7 @@ problemKindName = \case
 problemOf :: Problem -> (ProblemKind, Text)
 problemOf = \case
     Row (Label label) -> (RowProblem, label)
-    Unmet (Requirement requirement) -> (UnmetProblem, requirement)
+    Unmet key -> (UnmetProblem, verdictKeyText key)
     Failing (Check check) -> (FailingProblem, check)
 
 runStateRow :: NonEmpty (Envelope, RunState) -> RunStateRow
