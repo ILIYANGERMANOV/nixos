@@ -94,7 +94,7 @@ kind. Each kind is a case of [`Action`][action], printed by
 the options or outcomes, the Fuel, the meters and the step's task.
 
 A run that has a caller cannot talk to the user: a child run of a 10x or
-a chief, an engineer's child review run, or a run a spawning agent started. Wherever a top-level run would
+an architect, an engineer's child review run, or a run a spawning agent started. Wherever a top-level run would
 print `ASK`, `AWAIT`, `STOP` or `DONE`, such a run prints `HANDBACK` and
 the hand-back token its caller reads: `READY`, `NEEDS_DECISION <Kind>`,
 `AWAIT`, `BLOCKED` or `FAILED` ([`TokenWord`][tokenword], [`upTo`][upto]).
@@ -148,7 +148,7 @@ indexes each run's first event. `blobs` holds file content by sha256
 | No two events share a number | each write is `BEGIN IMMEDIATE`: read, decide, append under one lock; a misnumbered batch throws | [`Events.hs`][events] |
 | Append-only | triggers abort every UPDATE and DELETE on the three tables. A line logged in error gets a `Voided` reversal line; replay drops both | [`appendOnly`][appendonly], [`unvoided`][unvoided] |
 | Hook records are idempotent | a hook can fire twice; its record is keyed on a hash of the run, agent and message (`hook_digest`), and a second copy is a no-op | [`Source`][source], [`append`][append] |
-| Parent and child runs | the first event of a run adds its `runs` row with its parent, in the same transaction; a 10x's engineers, a chief's or an architect's delegates and an engineer's review run are children | [`Events.hs`][events] |
+| Parent and child runs | the first event of a run adds its `runs` row with its parent, in the same transaction; a 10x's engineers, an architect's delegates and an engineer's review run are children | [`Events.hs`][events] |
 | The envelope is columns | `seq`, `time` (UTC, 3 fraction digits), `session_id`, `head_sha` and `hook_digest` are columns; `data` is the payload, one JSON object | [`Codec.hs`][codec] |
 | Every line stays readable | each event type has its own `schema_version`. A line this binary cannot read decodes to `Unknown`: dump reads it, while append refuses, naming its seq and type | [`Codec.hs`][codec] |
 | Schema migrations | `PRAGMA user_version` counts the migrations applied | [`Migration.hs`][migration] |
@@ -266,7 +266,7 @@ from the same state.
   goal, or a written plan is not registered. A subagent's caller then spawns a fresh one; for a top-level
   lead, the user runs `/<role> resume <run>` in a fresh session, whose
   first command is `state init --resume <run>`.
-- **A child run.** A 10x or chief wakes a child that waits with `RESUME
+- **A child run.** A 10x or an architect wakes a child that waits with `RESUME
   <child>`; the parent's log records `Resumed`.
 
 What the agent remembers is a convenience; what the log says is the truth.

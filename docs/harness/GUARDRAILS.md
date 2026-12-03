@@ -41,14 +41,14 @@ A cap is a **meter** on one step: what that step's outcomes spend (each
 ([`Limit`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L54)).
 The kernel only counts a `one per group` limit; it refuses nothing there.
 
-The twelve meters, and one cap of the whole run:
+The eleven meters, and one cap of the whole run:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
 | Researchers | `research` (gather) | engineer, 10x | 1 | 10 | one per fact group | Extend |
-| Researchers | `research` (design) | architect, chief discussion | 10 | 60 | 200 | Extend |
+| Researchers | `research` (design) | architect | 10 | 60 | 200 | Extend |
 | Interview questions | `interview` | engineer, 10x | 15 | 60 | 200 | Extend |
-| Discussion questions | `discuss` | architect, chief discussion | 50 | 200 | 500 | Extend |
+| Discussion questions | `discuss` | architect | 50 | 200 | 500 | Extend |
 | Reviewers | `review_code` | architect | 2 | 10 | 30 | Extend |
 | Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
 | Questions | `confirm.questions` | engineer, 10x | 10 | 20 | 50 | Extend |
@@ -56,13 +56,9 @@ The twelve meters, and one cap of the whole run:
 | Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
-| Requests | `next.request` | chief | 50 | 200 | 1000 | Extend |
 
-The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
-[`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs) and
-[`Chief.hs`](../../programs/agents/kernel/src/State/Flow/Role/Chief.hs).
-A chief request runs the caps of its own path; the request cap guards
-against a runaway loop, it is not a budget.
+The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs) and
+[`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs).
 
 The work graph has caps of its own, per plan and per slice or reviewer, not
 per step. `state render fuel` prints them after the meters:
@@ -91,7 +87,7 @@ only picks what the advice offers at the used-up step
 |---|---|---|---|
 | Refuse | the loop's exits | re-reviews | a review loop has a safe exit: `pick.final` |
 | Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds | going on without a person would waste work |
-| Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions, chief requests | more may be fine, but the user decides |
+| Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions | more may be fine, but the user decides |
 
 An `extend` grants again every extendable meter that holds the run
 ([`extended`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1266)).
@@ -151,12 +147,9 @@ progress. It is kernel code, not a hook
 | Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |
 
 A question's **kind**, and the rung of the asking run, decide who may answer
-it. The rungs: workers (subagents), leads (engineer, architect, chief), the
+it. The rungs: workers (subagents), leads (engineer, architect), the
 orchestrator (10x), the user
 ([`Rung`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Role.hs#L85)).
-The rung is per state: a chief asks as the orchestrator inside its `10x`
-route, and as the architect inside its `discussion`
-([`rungAt`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Role.hs#L157)).
 The table is
 [`authority`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L131).
 The rule test: the answer is lower-impact, mostly obvious and reversible

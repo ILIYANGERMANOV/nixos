@@ -15,7 +15,7 @@ implementation. Each plan decision is one too, met only when the diff
 follows it. A `Security-sensitive:` line adds `security-sensitive: <topics>`.
 `requirements.md` in the notes directory is `state requirements`, then the
 out-of-scope list as assumptions, in your words, so a deliberately skipped
-edge case is not raised. A later review through `/chief` gets this file.
+edge case is not raised.
 
 ## Each round
 

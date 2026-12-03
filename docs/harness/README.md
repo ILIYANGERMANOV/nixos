@@ -117,7 +117,6 @@ them:
 | You want | Run |
 |---|---|
 | One task to a ready PR, or an existing PR finished. **Start here.** | `/engineer <task>` |
-| Many requests in one session, a discussion, a direct fix | `/chief <prompt>` |
 | An epic: many PRs, built in parallel | `/10x-engineer` (factory only) |
 | A design talk on abstraction levels, ending in an issue, a doc or a child engineer | `/architect` |
 | The app driven in a headless browser, the proof posted on the PR | `/qa <PR>` |

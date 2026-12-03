@@ -112,7 +112,7 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
 - **Begin.** `SubagentStart` tells a lead role its run starts at the
   `state init` line in its prompt, and a worker role its `state brief`.
   `UserPromptExpansion` of a typed lead skill (`/engineer`,
-  `/10x-engineer`, `/architect` or `/chief`), and `PreToolUse` on `Skill`
+  `/10x-engineer` or `/architect`), and `PreToolUse` on `Skill`
   naming one, tell it to begin with `state` and mark it a lead. The typed
   expansion's `command_args` are stashed as the run's goal, logged when its
   `state init` binds; `resume <run>` never is.
