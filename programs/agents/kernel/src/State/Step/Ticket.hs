@@ -1,8 +1,9 @@
 {-# LANGUAGE TypeData #-}
 
 {- | The architect's talk actions, each picked at its discussion any number
-of times: explain at a level, review code by a review-lead, write or edit the issue, write a doc, or brief one child
-engineer, which the user confirms before it starts.
+of times: explain at a level, review code by a review-lead, write or edit
+the issue, write a doc, or brief one child engineer, which the user confirms
+before it starts.
 -}
 module State.Step.Ticket (
     TicketStep (..),
