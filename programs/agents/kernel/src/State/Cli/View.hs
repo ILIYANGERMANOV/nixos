@@ -123,7 +123,7 @@ import State.Run.Gap (
     gapTextText,
     severityText,
  )
-import State.Run.Id (SliceId, eventRefText, numberedText, sliceIdText)
+import State.Run.Id (SliceId, eventRefText, numberedText)
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
@@ -382,13 +382,13 @@ sliceBrief ::
 sliceBrief steps g state agent slice =
     ( \found ->
         Text.unlines
-            [ "Slice: " <> sliceIdText slice
-            , "Brief: v" <> tshow version
-            , "Hand back with the line `Brief: v" <> tshow version <> "`."
-            , ""
-            , nonBlankText found.brief
-            , ""
-            ]
+            ( Slice.briefHead slice version
+                <> [ "Hand back with the line `Brief: v" <> tshow version <> "`."
+                   , ""
+                   , nonBlankText found.brief
+                   , ""
+                   ]
+            )
             <> stepBrief steps g state.at agent
     )
         <$> Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices)

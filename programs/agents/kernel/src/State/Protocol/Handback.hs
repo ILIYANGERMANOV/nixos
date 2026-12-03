@@ -40,7 +40,6 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Read qualified as Text.Read
 import Numeric.Natural (Natural)
 import State.Category.Flow (ScopePath)
 import State.Category.Fuel (Area, parseByName)
@@ -230,9 +229,9 @@ parseHandback message = do
 
 -- | A @Brief:@ line's version: @v@ and a number from 1, as the brief names it.
 parseBrief :: Text -> Either Refusal Natural
-parseBrief raw = case Text.Read.decimal <$> Text.stripPrefix "v" (Text.strip raw) of
-    Just (Right (version, "")) | version > 0 -> Right version
-    _ ->
+parseBrief raw = case Slice.parseVersion raw of
+    Just version -> Right version
+    Nothing ->
         Left
             ( Why
                 ( "Brief: "
@@ -405,7 +404,7 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
                         typed.events
                             <> ended
                             <> maybeToList
-                                (returnOf state agent agentId (handbackEnding handback.token message))
+                                (returnOf state agent agentId slice (handbackEnding handback.token message))
                     }
   where
     -- Last, so a question's line keeps the qid counted for it.

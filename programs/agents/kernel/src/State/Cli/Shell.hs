@@ -241,6 +241,8 @@ import State.Protocol.Hook (
     restartOf,
     sessionOf,
     silent,
+    sliceSentSource,
+    sliceStoppedSource,
     spanEndedSource,
     spanOfCall,
     spanStartOf,
@@ -736,20 +738,49 @@ open ('Fold.endSpan'): what was recorded, or why not.
 endLinked ::
     (Shell es) =>
     Maybe SessionId -> SpanEnding -> Event.Usage -> SpanLink -> Eff es Text
-endLinked session spanEnding usage link =
+endLinked = endLinkedWith (\_ _ -> [])
+
+{- | 'endLinked', with what else its end records in the same write, given
+the run as the span ends: nothing for a span that ended already.
+-}
+endLinkedWith ::
+    (Shell es) =>
+    (RunState -> SpanLink -> [(Source, Event)]) ->
+    Maybe SessionId ->
+    SpanEnding ->
+    Event.Usage ->
+    SpanLink ->
+    Eff es Text
+endLinkedWith also session spanEnding usage link =
     either (aboutRun link.run . failureText "span") (.text) <$> onLog end link.run
   where
     end stamp run =
-        record
-            (Stamp stamp.ts stamp.head session)
-            run
-            [spanEndedSource link.run link.spanId]
-            ( Right
-                ( Plan
-                    (maybeToList (Fold.endSpan run.state link.spanId spanEnding usage))
-                    (\_ written -> printed (aboutRun link.run (recordedLines written)))
+        let more = case Fold.endSpan run.state link.spanId spanEnding usage of
+                Just ended -> (spanEndedSource link.run link.spanId, ended) : also run.state link
+                Nothing -> []
+         in record
+                (Stamp stamp.ts stamp.head session)
+                run
+                (map fst more)
+                ( Right
+                    ( Plan
+                        (map snd more)
+                        (\_ written -> printed (aboutRun link.run (recordedLines written)))
+                    )
                 )
-            )
+
+{- | A slice's worker stopped with its span, as @state slice stopped@
+records it: none when the span works no slice of the plan, so a brief
+naming another never keeps its span open, or a stop the lead recorded
+holds already ('Slice.holds').
+-}
+sliceHalted :: RunState -> SpanLink -> [(Source, Event)]
+sliceHalted state link =
+    [ (sliceStoppedSource link.run link.spanId, SliceMoved slice WorkerStopped)
+    | Just slice <- [Fold.spanSlice state link.spanId]
+    , not (Slice.holds slice WorkerStopped state.slices)
+    , Right _ <- [Work.known Slice.kind slice state.slices]
+    ]
 
 -- | The span a slot's agent is linked to, if any.
 slotSpan :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe SpanLink)
@@ -895,7 +926,11 @@ refuses or does not read.
 agentsEnded ::
     (Shell es) => Steps -> BS.ByteString -> Call -> End -> Eff es Text
 agentsEnded steps input call = \case
-    StopsAgent agent -> stopped (const True) agent
+    -- The lead stopped it: a slice's worker it was is stopped too.
+    StopsAgent agent ->
+        (<>)
+            <$> spanStopped sliceHalted call.session (const True) agent
+            <*> agentEnded steps call.session (const True) agent
     Stops key running usage -> do
         own <- case key of
             AgentKey agent ->
@@ -915,7 +950,7 @@ agentsEnded steps input call = \case
   where
     stopped under agent =
         (<>)
-            <$> spanStopped call.session under agent
+            <$> spanStopped (\_ _ -> []) call.session under agent
             <*> agentEnded steps call.session under agent
     -- A foreground agent stops before its spawner's hook links its span: its stop waits for it.
     ownStop agent usage =
@@ -929,15 +964,19 @@ agentsEnded steps input call = \case
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
 
 {- | The agent's span ended with no hand-back, when it is linked to one in a
-run this takes and still open. Seen from another agent's hook, its tokens are
-unknown.
+run this takes and still open, with what else its end records
+('endLinkedWith'). Seen from another agent's hook, its tokens are unknown.
 -}
 spanStopped ::
     (Shell es) =>
-    Maybe SessionId -> (RunId -> Bool) -> AgentId -> Eff es Text
-spanStopped session under agent =
+    (RunState -> SpanLink -> [(Source, Event)]) ->
+    Maybe SessionId ->
+    (RunId -> Bool) ->
+    AgentId ->
+    Eff es Text
+spanStopped also session under agent =
     (slotSpan =<< slotFor session (AgentKey agent)) >>= \case
-        Just link | under link.run -> endLinked session NoHandback Event.unreported link
+        Just link | under link.run -> endLinkedWith also session NoHandback Event.unreported link
         _ -> pure ""
 
 -- | The subagents with a slot in the session's bindings.
@@ -1173,8 +1212,11 @@ runAnswer steps call found want = case want of
                     | Just role <- [spawned]
                     , event <- spawnedAt steps run.g run.state.at role
                     ]
-             in case commit stamp run (opening <> spanStarted run parent spawn) of
-                    -- A refused opening (a budget used up) still records its span: the agent runs either way.
+             in case commit
+                    stamp
+                    run
+                    (opening <> spanStarted run parent spawn <> sliceSent run spawn) of
+                    -- A refused opening (a budget used up) or slice's worker still records its span: the agent runs either way.
                     Left refusal ->
                         ( either
                             (const [])
@@ -1211,6 +1253,10 @@ runAnswer steps call found want = case want of
         runPr >>= \pr -> onHook pr $ \stamp run ->
             let sources = hookSources run.state.run agent role message
                 said = either (failureText "handback") (.text)
+                -- An implementer's slice is the one its span's brief names.
+                slice = case linked of
+                    Just link | link.run == run.state.run -> Fold.spanSlice run.state link.spanId
+                    _ -> Nothing
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
                     [ (spanEndedSource run.state.run link.spanId, end)
@@ -1229,7 +1275,7 @@ runAnswer steps call found want = case want of
              in case ( loggedAlready run.logged sources
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
-                       Fold.returnOf run.state role agent.agentId (endingOf message)
+                       Fold.returnOf run.state role agent.agentId Nothing (endingOf message)
                      ) of
                     (True, _, _) -> ([], "")
                     (False, True, _) ->
@@ -1245,7 +1291,7 @@ runAnswer steps call found want = case want of
                                 role
                                 agent.agentId
                                 Nothing
-                                Nothing
+                                slice
                                 message
                             )
                     -- A worker beside the advice returns, its report its spawner's alone: silent.
@@ -1253,6 +1299,22 @@ runAnswer steps call found want = case want of
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
   where
+    {- An implementer briefed for a slice is its worker sent, at the version
+    its brief names, as @state slice spawned@ records it: a spawn the lead
+    recorded too holds already ('Slice.holds'), so it logs once.
+    -}
+    sliceSent run spawn =
+        [ (sliceSentSource run.state.run started.toolCall, SliceMoved slice sent)
+        | Just started <- [spawn]
+        , Just slice <- [Slice.briefSlice started.role started.brief]
+        , let sent =
+                WorkerSent
+                    ( fromMaybe
+                        (Slice.liveVersion run.state.slices slice)
+                        (Slice.briefVersion started.brief)
+                    )
+        , not (Slice.holds slice sent run.state.slices)
+        ]
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
@@ -2181,6 +2243,22 @@ recordedAs recording written = case recording of
 nextLine :: Text
 nextLine = "next: state next\n"
 
+-- | A slice's move that holds already, recorded by the hook and the lead both: it logs nothing.
+sliceAlready :: SliceId -> SliceMove -> Plan
+sliceAlready slice move =
+    Plan
+        []
+        ( \_ _ ->
+            printed
+                ( "slice "
+                    <> sliceIdText slice
+                    <> " "
+                    <> sliceMoveText move
+                    <> " already: nothing written\n"
+                    <> nextLine
+                )
+        )
+
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
 sliceMoveText = \case
@@ -2226,20 +2304,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
     -- A worker's spawn or stop, or a merge, recorded by the hook and the lead both: logged once.
     Record (MovesSlice slice move)
         | Slice.holds slice (move (Slice.liveVersion state.slices slice)) state.slices ->
-            Right
-                ( Plan
-                    []
-                    ( \_ _ ->
-                        printed
-                            ( "slice "
-                                <> sliceIdText slice
-                                <> " "
-                                <> sliceMoveText (move (Slice.liveVersion state.slices slice))
-                                <> " already: nothing written\n"
-                                <> nextLine
-                            )
-                    )
-                )
+            Right (sliceAlready slice (move (Slice.liveVersion state.slices slice)))
     Record recording -> do
         case unstoredEvidence of
             ref : _ -> Left (Refusing (UnknownEvent ref))
@@ -2621,14 +2686,19 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                 <> "\n"
             | defaults <- take 1 [Gap.draft text | Gap.Malformed text <- parsed.gaps]
             ]
-    Right
-        ( Plan
-            typed.events
-            ( \_ new ->
-                printed
-                    (recordedLines new <> foldMap triage typed.untriaged <> Text.concat untyped)
-            )
-        )
+    -- The hook and the lead both record one hand-back: the second finds its slice's end held.
+    Right $ case [ (slice', move)
+                 | SliceMoved slice' move <- typed.events
+                 , Slice.holds slice' move state.slices
+                 ] of
+        (held, move) : _ -> sliceAlready held move
+        [] ->
+            Plan
+                typed.events
+                ( \_ new ->
+                    printed
+                        (recordedLines new <> foldMap triage typed.untriaged <> Text.concat untyped)
+                )
   where
     unread :: Text -> Text -> Failure
     unread fix why = Failure BadInput "the hand-back" why fix

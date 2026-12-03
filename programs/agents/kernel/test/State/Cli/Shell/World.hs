@@ -56,6 +56,7 @@ module State.Cli.Shell.World (
     handedBack,
     spawned,
     spawnedAs,
+    spawnedSlice,
     agentStarted,
     stateCall,
     editCall,
@@ -78,7 +79,6 @@ module State.Cli.Shell.World (
     toImplement,
     toSliceStep,
     atImplement,
-    atRefactor,
     oneSlice,
     oneSliceTranscript,
     refinePasses,
@@ -594,14 +594,28 @@ spawned role = spawnedAs role "a1"
 
 -- | The lead spawns a subagent of this role that will be this agent, by the call 'spawnCall' names.
 spawnedAs :: Text -> Text -> LBS.ByteString
-spawnedAs role agent =
+spawnedAs role agent = spawnedWith role agent ("Work as the " <> role <> ".")
+
+-- | The lead spawns implementer @a1@ with its brief for this slice at v1, as @state brief@ prints it.
+spawnedSlice :: Text -> LBS.ByteString
+spawnedSlice slice =
+    spawnedWith
+        "implementer"
+        "a1"
+        ( "Slice: "
+            <> slice
+            <> "\nBrief: v1\nHand back with the line `Brief: v1`.\n\nBuild it.\n"
+        )
+
+-- | The lead spawns a subagent of this role and id with this prompt.
+spawnedWith :: Text -> Text -> Text -> LBS.ByteString
+spawnedWith role agent prompt =
     hookEvent
         Null
         [ "event" .= String "beforeTool"
         , "tool" .= String "delegate"
         , "call" .= spawnCall agent
-        , "input"
-            .= object ["subagent_type" .= role, "prompt" .= ("Work as the " <> role <> ".")]
+        , "input" .= object ["subagent_type" .= role, "prompt" .= prompt]
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
@@ -798,10 +812,6 @@ simplified sha = "READY\nSimplified: " <> sha <> "\n"
 -- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
 toImplement = atImplement <> built
-
--- | 'toImplement', then moved to @refactor@, which @next@ skips at Balanced for a small diff.
-atRefactor :: [Act]
-atRefactor = toImplement <> [Override "refactor"]
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past @implement@.
 oneSlice :: [Act]

@@ -17,14 +17,20 @@ import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
 import State.Run.Event (
+    AgentRole (..),
     Event (..),
     FlowName (..),
+    Harness (..),
     Principal (..),
     Shape (..),
     Slice (..),
     SliceEnding (..),
     SliceMove (..),
+    SpanEnding (..),
+    SpanId (..),
+    SpanStart (..),
     Start (..),
+    unreported,
  )
 import State.Run.EventGen (
     absolutePath,
@@ -166,6 +172,10 @@ sliceScenes =
         "implement, S1 and S3 running"
         Max
         (toImplement <> [sent "S1" 1, sent "S3" 1])
+    , Scene
+        "implement, S1's worker ended with no hand-back recorded, S3 running"
+        Max
+        (endedSilently (toImplement <> [sent "S1" 1, sent "S3" 1, spanFor "S1"]))
     ]
   where
     fourDrawn =
@@ -179,6 +189,23 @@ sliceScenes =
     sentDone slice = [sent slice 1, SliceMoved (sliceId slice) (WorkerEnded 1 BriefDone)]
     failed slice = SliceMoved (sliceId slice) (WorkerEnded 1 BriefFailed)
     merged slice = SliceMoved (sliceId slice) (SliceMerged mergeSha)
+    spanFor slice =
+        SpanStarted
+            ( SpanStart
+                (AgentRole "implementer")
+                (Harness "claude-code")
+                ("Slice: " <> slice <> "\nBrief: v1\n\nBuild it.\n")
+                Nothing
+                Nothing
+            )
+    -- The span the events end with ends with no hand-back: its seq follows the start, the Fuel and 'toSlice'.
+    endedSilently events =
+        events
+            <> [ SpanEnded
+                    (SpanId (fromIntegral (1 + length toSlice + length events)))
+                    NoHandback
+                    unreported
+               ]
 
 noFacts :: Facts
 noFacts = Facts Nothing Nothing []

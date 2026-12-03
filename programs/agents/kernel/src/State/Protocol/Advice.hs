@@ -504,7 +504,9 @@ advise steps g facts state =
         (Nothing, Just here, _) -> alsoAtFan here facts.ended state action
         (Nothing, Nothing, At place)
             | place.name == stepName Implement ->
-                filter (/= action) (slicesAtOnce (fuelOf state) askedKinds state.slices)
+                filter
+                    (/= action)
+                    (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
         (Nothing, Nothing, _) -> []
         (Just _, _, _) -> []
     -- Where the step's outcomes lead, for an action at a step that takes none of them itself.
@@ -571,7 +573,7 @@ advise steps g facts state =
                 (atSlicing g place state.slices, promptOf (row steps SliceS))
         (At place, _)
             | place.name == stepName Implement ->
-                ( atSlices g place (fuelOf state) askedKinds state.slices
+                ( atSlices g place (fuelOf state) askedKinds state.endedUnreported state.slices
                 , promptOf (row steps Implement)
                 )
         (At place, _) | Just (Awaiting _) <- Map.lookup place g.groupStates -> plain (atAwait place)
@@ -1064,8 +1066,14 @@ brief or a drop moves it. With none left, the step ended already, unless
 the run moved here by hand.
 -}
 atSlices ::
-    OpenGraph -> Place -> Category.Fuel -> [Ask.Kind] -> SliceWork -> Action
-atSlices g place fuel asked work = case slicesAtOnce fuel asked work of
+    OpenGraph ->
+    Place ->
+    Category.Fuel ->
+    [Ask.Kind] ->
+    Set SliceId ->
+    SliceWork ->
+    Action
+atSlices g place fuel asked unreported work = case slicesAtOnce fuel asked unreported work of
     first : _ -> first
     [] -> case (Work.busy Slice.kind work, Work.unsettled Slice.kind work) of
         (_ : _, _) ->
@@ -1090,13 +1098,24 @@ atSlices g place fuel asked work = case slicesAtOnce fuel asked work of
                     NonEmpty.<| recordOutcomes g place Implement
                 )
 
-{- | What the lead does at once at @implement@, in the plan's order: merge
-each finished slice, send a worker to each slice that takes one, then ask
-the user about a spent slice, once at this step.
+{- | What the lead does at once at @implement@, in the plan's order: pipe
+in the hand-back of each slice whose worker ended with none recorded
+(@unreported@, 'State.Run.Fold.endedUnreported'), merge each finished
+slice, send a worker to each slice that takes one, then ask the user about
+a spent slice, once at this step.
 -}
-slicesAtOnce :: Category.Fuel -> [Ask.Kind] -> SliceWork -> [Action]
-slicesAtOnce fuel asked work =
-    [merge slice.id | (slice, Built) <- standings]
+slicesAtOnce ::
+    Category.Fuel -> [Ask.Kind] -> Set SliceId -> SliceWork -> [Action]
+slicesAtOnce fuel asked unreported work =
+    [ Run
+        ( one
+            (pipeHandback slice.id)
+            (sliceText slice.id <> "'s worker ended with no hand-back recorded: pipe it in")
+        )
+    | (slice, standing) <- standings
+    , handbackMissing unreported slice.id standing
+    ]
+        <> [merge slice.id | (slice, Built) <- standings]
         <> [ Spawn Slice.kind.worker (Just (ForSlice slice.id))
            | (slice, Sendable _) <- standings
            ]
@@ -1123,18 +1142,44 @@ slicesAtOnce fuel asked work =
                 "its implementer is done: merge its branch into the PR branch, then record the merge commit"
             )
 
+{- | Whether the slice's worker ended with no hand-back recorded while the
+run still counts it running: a stop or a hand-back recorded since ends its
+attempt, so the flag clears.
+-}
+handbackMissing :: Set SliceId -> SliceId -> Standing -> Bool
+handbackMissing unreported slice = \case
+    RunsLive -> Set.member slice unreported
+    RunsStale -> Set.member slice unreported
+    MergedAt _ -> False
+    Built -> False
+    Waits _ -> False
+    Sendable _ -> False
+    Spent _ -> False
+
+-- | The command that pipes a slice's worker's hand-back in by hand.
+pipeHandback :: SliceId -> Text
+pipeHandback slice =
+    "state handback "
+        <> roleText Slice.kind.worker
+        <> " --slice "
+        <> sliceIdText slice
+
 {- | A slice as the lead reads it: at @slice@ (@drawing@), what it waits
 on; past it, where it stands, in words. A version shows only once a change
 made one past the first.
 -}
-sliceLine :: Category.Fuel -> Bool -> SliceWork -> Slice -> Text
-sliceLine fuel drawing work slice =
-    sliceText slice.id <> ": " <> case (drawing, Slice.standing fuel work slice) of
+sliceLine :: Category.Fuel -> Bool -> Set SliceId -> SliceWork -> Slice -> Text
+sliceLine fuel drawing unreported work slice =
+    sliceText slice.id <> ": " <> case (drawing, standing) of
         (True, _) -> case NonEmpty.nonEmpty slice.deps of
             Nothing -> "starts at once"
             Just deps -> "waits on " <> andList deps <> " to merge"
         (False, MergedAt sha) -> "merged at " <> Text.take 7 (shaText sha)
         (False, Built) -> "done" <> briefed <> "; merge its branch into the PR branch"
+        (False, _)
+            | handbackMissing unreported slice.id standing ->
+                "its worker ended with no hand-back recorded: pipe it in with "
+                    <> pipeHandback slice.id
         (False, RunsLive) -> "running" <> briefed
         (False, RunsStale) ->
             "running; its brief changed while running, so its worker must hand back for brief "
@@ -1154,6 +1199,7 @@ sliceLine fuel drawing work slice =
         (False, Spent spent) ->
             capSpentText spent <> "; ask the user, then change its brief or drop it"
   where
+    standing = Slice.standing fuel work slice
     live = Slice.liveVersion work slice.id
     version = "v" <> tshow live
     briefed = if live > 1 then " at brief " <> version else ""
@@ -1266,7 +1312,12 @@ factLines g facts state =
            | fan <- Map.elems state.fans
            , task <- Work.nodesOf Task.kind fan
            ]
-        <> [ sliceLine (fuelOf state) (atState (stepName SliceS)) state.slices slice
+        <> [ sliceLine
+                (fuelOf state)
+                (atState (stepName SliceS))
+                state.endedUnreported
+                state.slices
+                slice
            | atState (stepName SliceS)
                 || atState (stepName Implement)
                 || not (Work.settled Slice.kind state.slices)

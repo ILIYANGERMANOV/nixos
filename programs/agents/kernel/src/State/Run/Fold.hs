@@ -23,6 +23,7 @@ module State.Run.Fold (
     Open (..),
     ledger,
     returnOf,
+    spanSlice,
     endSpan,
     agentEndedIn,
     forkingAt,
@@ -213,7 +214,7 @@ import State.Run.Event (
     Shape (..),
     SliceId,
     SliceMove (..),
-    SpanEnding,
+    SpanEnding (..),
     SpanId (..),
     Start (..),
     StateName (..),
@@ -320,6 +321,11 @@ data RunState = RunState
     -- ^ Each fan-out's tasks and child runs, by its name in its scopes: none before its breakdown.
     , slices :: SliceWork
     -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
+    , endedUnreported :: Set SliceId
+    {- ^ The slices whose worker's span ended with no hand-back, and no
+    worker or move of the slice recorded since: @state next@ asks the lead
+    to pipe the hand-back in.
+    -}
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
     , latest :: Maybe Url
@@ -380,10 +386,11 @@ since it was named: then the user confirms its plan after all.
 data OnTarget = OnTarget {target :: Target, designAsked :: Bool}
     deriving stock (Eq, Show)
 
-{- | A worker at work: its role, and the seq of the @span_started@ that
-opened it, its span's id ('SpanId').
+{- | A worker at work: its role, the seq of the @span_started@ that
+opened it, its span's id ('SpanId'), and the slice its brief names, an
+implementer's ('Slice.briefSlice').
 -}
-data Worker = Worker {role :: AgentRole, spawnedAt :: Natural}
+data Worker = Worker {role :: AgentRole, spawnedAt :: Natural, slice :: Maybe SliceId}
     deriving stock (Eq, Show)
 
 -- | A child of the run: a child run of its fan-out, or a span.
@@ -638,6 +645,7 @@ begin g envelope = case runStart envelope.event of
                 , agentEnded = Nothing
                 , fans = Map.empty
                 , slices = Work.empty
+                , endedUnreported = Set.empty
                 , ticket = Nothing
                 , latest = Nothing
                 , onTarget = Nothing
@@ -871,9 +879,24 @@ applyEvent g state n = \case
     -- A gap's fix may land after its run stopped or finished: taken in any state.
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
     SpanStarted start ->
-        going (Right state {workers = state.workers <> [Worker start.role n]})
-    SpanEnded ended _ _ -> going $ case break (isSpan ended) state.workers of
-        (before, _ : after) -> Right state {workers = before <> after}
+        let slice = Slice.briefSlice start.role start.brief
+         in going
+                ( Right
+                    state
+                        { workers = state.workers <> [Worker start.role n slice]
+                        , endedUnreported = foldr Set.delete state.endedUnreported slice
+                        }
+                )
+    SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
+        (before, worker : after) ->
+            Right
+                state
+                    { workers = before <> after
+                    , endedUnreported = case (ending, worker.slice) of
+                        (NoHandback, Just slice) -> Set.insert slice state.endedUnreported
+                        (NoHandback, Nothing) -> state.endedUnreported
+                        (WithHandback _ _, _) -> state.endedUnreported
+                    }
         (_, []) -> Left (SpanNotOpen ended)
     EpicMoved epic move ->
         going
@@ -909,7 +932,11 @@ applyEvent g state n = \case
     SliceAdded slice -> going (inSlices (Slice.added (fuelOf state) n slice))
     SliceChanged slice -> going (inSlices (Slice.changed slice))
     SliceDropped slice -> going (inSlices (Slice.dropped slice))
-    SliceMoved slice move -> going (inSlices (Slice.moved (fuelOf state) (Stamp n) slice move))
+    SliceMoved slice move ->
+        going
+            ( (\moved -> moved {endedUnreported = Set.delete slice moved.endedUnreported})
+                <$> inSlices (Slice.moved (fuelOf state) (Stamp n) slice move)
+            )
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -1006,16 +1033,30 @@ agentEndedIn state child agent =
 
 {- | The span of a worker of this role that returned, ended so, when one is
 at work: the oldest of the role, as a hand-back piped in by hand names no
-agent id. A hand-back by a known agent ends none here: the hook ends its
-span through its link ('endSpan'), and ending the oldest of its role too
-would end another worker's span.
+agent id; of the slice it names, if any works it. A hand-back by a known
+agent ends none here: the hook ends its span through its link ('endSpan'),
+and ending the oldest of its role too would end another worker's span.
 -}
-returnOf :: RunState -> AgentRole -> Maybe AgentId -> SpanEnding -> Maybe Event
-returnOf state role agent ending = case agent of
+returnOf ::
+    RunState ->
+    AgentRole ->
+    Maybe AgentId ->
+    Maybe SliceId ->
+    SpanEnding ->
+    Maybe Event
+returnOf state role agent slice ending = case agent of
     Just _ -> Nothing
     Nothing ->
         (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported)
-            <$> find ((== role) . (.role)) state.workers
+            <$> ( find (\worker -> ofRole worker && worker.slice == slice) state.workers
+                    <|> find ofRole state.workers
+                )
+  where
+    ofRole worker = worker.role == role
+
+-- | The slice the open span's worker works, if its brief names one ('Worker').
+spanSlice :: RunState -> SpanId -> Maybe SliceId
+spanSlice state span' = (.slice) =<< find (isSpan span') state.workers
 
 {- | The event ending this span so, when it is open: none for one that
 ended already, never started or was lost to a restart. Every writer of a

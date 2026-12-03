@@ -173,15 +173,15 @@ spec = describe "state-hook over the doubles" $ do
 
         describe "handback" $ do
             it "records a hand-back seen twice once, telling what it recorded as context" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : atRefactor)
-                _ <- hook world "spawn" (spawned "refactorer")
-                _ <- hook world "bind" (spawnResult "refactorer")
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                _ <- hook world "spawn" (spawnedSlice "s1")
+                _ <- hook world "bind" (spawnResult "implementer")
                 before' <- logged world
                 run <- runOf world
 
-                first <- hook world "handback" (handedBack "refactorer")
+                first <- hook world "handback" (handedBack "implementer")
                 once <- logged world
-                again <- hook world "handback" (handedBack "refactorer")
+                again <- hook world "handback" (handedBack "implementer")
                 twice <- logged world
 
                 first.code `shouldBe` 0
@@ -189,7 +189,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 26 refactor.done -> review\nstate: recorded 27 span_ended -> review\n"
+                            <> ": state: recorded 21 slice_handed_back -> implement\nstate: recorded 22 span_ended -> implement\n"
                         )
                 first.out `shouldSatisfy` not . any (Text.isInfixOf "updatedInput")
                 length once `shouldSatisfy` (> length before')
@@ -434,22 +434,22 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "leaves an unbound worker's hand-back unrecorded until its spawner's hook binds it, then records it once"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : atRefactor)
-                    _ <- hook world "spawn" (spawned "refactorer")
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                    _ <- hook world "spawn" (spawnedSlice "s1")
                     before' <- logged world
 
-                    early <- hook world "handback" (handedBack "refactorer")
+                    early <- hook world "handback" (handedBack "implementer")
                     unbound <- logged world
-                    bound <- hook world "bind" (spawnResult "refactorer")
+                    bound <- hook world "bind" (spawnResult "implementer")
                     once <- logged world
-                    again <- hook world "bind" (spawnResult "refactorer")
+                    again <- hook world "bind" (spawnResult "implementer")
                     twice <- logged world
 
                     (early.code, early.out, length unbound) `shouldBe` (0, [], length before')
                     contextOf bound
                         `shouldSatisfy` maybe
                             False
-                            ( "state: recorded 26 refactor.done -> review\nstate: recorded 27 span_ended -> review"
+                            ( "state: recorded 21 slice_handed_back -> implement\nstate: recorded 22 span_ended -> implement"
                                 `Text.isInfixOf`
                             )
                     (length once, length twice) `shouldBe` (length before' + 2, length once)
@@ -499,20 +499,20 @@ spec = describe "state-hook over the doubles" $ do
                 (goals, left) `shouldBe` ([], Nothing)
 
             it "records a worker's hand-back made after its spawner's hook bound it" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : atRefactor)
-                _ <- hook world "spawn" (spawned "refactorer")
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+                _ <- hook world "spawn" (spawnedSlice "s1")
                 run <- runOf world
 
-                bound <- hook world "bind" (spawnResult "refactorer")
-                back <- hook world "handback" (handedBack "refactorer")
+                bound <- hook world "bind" (spawnResult "implementer")
+                back <- hook world "handback" (handedBack "implementer")
 
                 contextOf bound
-                    `shouldBe` Just ("run " <> run <> ": state: refactorer a1 works in this run\n")
+                    `shouldBe` Just ("run " <> run <> ": state: implementer a1 works in this run\n")
                 contextOf back
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 26 refactor.done -> review\nstate: recorded 27 span_ended -> review\n"
+                            <> ": state: recorded 21 slice_handed_back -> implement\nstate: recorded 22 span_ended -> implement\n"
                         )
 
             it "binds no subagent no flow knows, whose hand-back stays its own" $ \world -> do

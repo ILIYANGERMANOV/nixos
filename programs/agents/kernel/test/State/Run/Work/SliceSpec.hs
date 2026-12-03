@@ -12,6 +12,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Run.Event (
+    AgentRole (..),
     Envelope (..),
     Event (SliceAdded, SliceMoved, Started),
     Sha (..),
@@ -24,6 +25,7 @@ import State.Run.Event (
 import State.Run.EventGen (
     fuelSet,
     genSha,
+    genSliceId,
     line,
     logOf,
     sliceId,
@@ -50,6 +52,20 @@ import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "State.Run.Work.Slice" $ do
+    describe "an implementer's brief head" $ do
+        it "reads back the slice and version it prints, anywhere in a prompt" $ hedgehog $ do
+            slice <- forAll genSliceId
+            version <- forAll (Gen.integral (Range.linear 1 50))
+            above <- forAll (Gen.element ["", "Spawned for the plan.\n"])
+            let prompt = above <> Text.unlines (Slice.briefHead slice version) <> "\nBuild it.\n"
+            Slice.briefSlice Slice.kind.worker prompt === Just slice
+            Slice.briefVersion prompt === Just version
+        it "names no slice for another role, or a prompt with no Slice: line" $
+            ( Slice.briefSlice (AgentRole "refactorer") "Slice: s1\nBrief: v1\n"
+            , Slice.briefSlice Slice.kind.worker "Build it.\nBrief: v1\n"
+            , Slice.briefVersion "Slice: s1\nBrief: two\n"
+            )
+                `shouldBe` (Nothing, Nothing, Nothing)
     describe "the plan" $ do
         it "takes slices in the order added, each waiting on the ones it names" $
             map (\slice -> (slice.id, slice.deps)) . Work.nodesOf Slice.kind

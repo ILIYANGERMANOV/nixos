@@ -15,6 +15,7 @@ import Test.Hspec (
     shouldBe,
     shouldContain,
     shouldNotContain,
+    shouldReturn,
  )
 
 spec :: Spec
@@ -137,7 +138,96 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             map (.code) refused `shouldBe` [2, 2, 2]
             map (any ("fix: " `Text.isPrefixOf`) . (.err)) refused
                 `shouldBe` [True, True, True]
+
+    describe "the hooks and the lead recording one move" $ do
+        it "log a spawn once, the hook's first or the lead's" $ \world -> do
+            _ <- drive world drawnOnly
+            _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")
+            again <- succeeded =<< state world ["slice", "spawned", "s1"]
+            hookFirst <- count "slice_spawned" world
+
+            again
+                `shouldBe` ["slice s1 spawned v1 already: nothing written", "next: state next"]
+            hookFirst `shouldBe` 1
+
+        it "log a spawn once, the lead's first" $ \world -> do
+            _ <- drive world (drawnOnly <> [Slicing ["spawned", "s1"]])
+            _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")
+
+            (,) <$> count "slice_spawned" world <*> count "span_started" world
+                `shouldReturn` (1, 1)
+
+        it "log a hand-back once, the hook's first" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< hook world "handback" (handedBack "implementer")
+            piped <- handBack world "s1" "READY\nDone.\n"
+
+            piped
+                `shouldBe` ["slice s1 handed back v1 done already: nothing written", "next: state next"]
+            count "slice_handed_back" world `shouldReturn` 1
+
+        it "log a hand-back once, the lead's first, the hook ending its span" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- handBack world "s1" "READY\nDone.\n"
+            _ <- succeeded =<< hook world "handback" (handedBack "implementer")
+
+            (,) <$> count "slice_handed_back" world <*> count "span_ended" world
+                `shouldReturn` (1, 1)
+
+        it "log a stop once, the hook's first" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< hook world "stop" (stopCall "a1")
+            again <- succeeded =<< state world ["slice", "stopped", "s1"]
+
+            again
+                `shouldBe` ["slice s1 stopped already: nothing written", "next: state next"]
+            (,) <$> count "slice_stopped" world <*> count "span_ended" world
+                `shouldReturn` (1, 1)
+
+        it "log a stop once, the lead's first" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< state world ["slice", "stopped", "s1"]
+            _ <- succeeded =<< hook world "stop" (stopCall "a1")
+
+            (,) <$> count "slice_stopped" world <*> count "span_ended" world
+                `shouldReturn` (1, 1)
+
+    describe "a worker that ended with no hand-back recorded" $ do
+        it "is flagged by next until its hand-back is piped in" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< hook world "stop" (agentStop "implementer" "a1" [])
+            flagged <- succeeded =<< state world ["next"]
+            _ <- handBack world "s1" "READY\nDone.\n"
+            piped <- succeeded =<< state world ["next"]
+
+            take 1 flagged `shouldBe` ["RUN state handback implementer --slice s1"]
+            flagged
+                `shouldContain` [ "  slice s1: its worker ended with no hand-back recorded: pipe it in with state handback implementer --slice s1"
+                                ]
+            take 1 piped `shouldBe` ["RUN state slice merged s1 <sha>"]
+            filter ("no hand-back recorded" `Text.isInfixOf`) piped `shouldBe` []
+
+        it "is not flagged once its stop is recorded" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< hook world "stop" (stopCall "a1")
+            said <- succeeded =<< state world ["next"]
+
+            filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
   where
+    -- Slice s1 drawn and the run at implement, no worker sent.
+    drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]
+    -- The spawn hook sends s1's implementer a1, its spawner's hook binding it.
+    sentByHook world = do
+        _ <- succeeded =<< hook world "spawn" (spawnedSlice "s1")
+        _ <- succeeded =<< hook world "bind" (spawnResult "implementer")
+        pure ()
+    count kind world = length . filter (== kind) <$> loggedEvents world
     spawnOf slice = "SPAWN implementer --slice " <> slice <> " background: yes"
     sentDoneMerged slice = [Slicing ["spawned", slice], SliceHandback slice ready, Merged slice]
     handBack world slice report =

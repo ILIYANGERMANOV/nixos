@@ -26,6 +26,10 @@ module State.Run.Work.Slice (
     holds,
     liveVersion,
     briefedAt,
+    briefHead,
+    briefSlice,
+    briefVersion,
+    parseVersion,
     Standing (..),
     Sending (..),
     Spent (..),
@@ -35,7 +39,10 @@ module State.Run.Work.Slice (
 
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (listToMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Read qualified as Text.Read
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel, PerFuel (..), atFuel)
@@ -47,6 +54,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
  )
+import State.Run.Id (newSliceId, sliceIdText)
 import State.Run.Work (
     AsSpan (..),
     Attempt (..),
@@ -62,6 +70,7 @@ import State.Run.Work (
     Work,
  )
 import State.Run.Work qualified as Work
+import State.Show (tshow)
 
 type SliceWork = Work SliceId Slice Merged ()
 
@@ -176,6 +185,46 @@ briefedAt work slice =
          ] of
         version : _ -> version
         [] -> liveVersion work slice
+
+{- | The lines an implementer's brief opens with: the slice it works and
+the version of the slice's brief, which its hand-back names on a @Brief:@
+line. The spawn and hand-back hooks read them back ('briefSlice',
+'briefVersion') from the spawn's prompt.
+-}
+briefHead :: SliceId -> Natural -> [Text]
+briefHead slice version =
+    [ "Slice: " <> sliceIdText slice
+    , "Brief: v" <> tshow version
+    ]
+
+{- | The slice a worker of this role works, by its first @Slice: <id>@
+line ('briefHead'): only the kind's worker works one, so another role's
+prompt quoting the line names none.
+-}
+briefSlice :: AgentRole -> Text -> Maybe SliceId
+briefSlice role brief
+    | role == kind.worker =
+        listToMaybe
+            (mapMaybe (either (const Nothing) Just . newSliceId) (linesAfter "Slice:" brief))
+    | otherwise = Nothing
+
+-- | The version a prompt's @Brief: v<n>@ line names, its first such line ('briefHead').
+briefVersion :: Text -> Maybe Natural
+briefVersion = listToMaybe . mapMaybe parseVersion . linesAfter "Brief:"
+
+-- | A brief version as a @Brief:@ line spells it: @v@ and a number from 1.
+parseVersion :: Text -> Maybe Natural
+parseVersion raw = case Text.Read.decimal <$> Text.stripPrefix "v" (Text.strip raw) of
+    Just (Right (version, "")) | version > 0 -> Just version
+    _ -> Nothing
+
+-- | What follows the prefix on each line that opens with it, stripped.
+linesAfter :: Text -> Text -> [Text]
+linesAfter prefix text =
+    [ Text.strip rest
+    | line <- Text.lines text
+    , Just rest <- [Text.stripPrefix prefix (Text.strip line)]
+    ]
 
 {- | Where a live slice stands, as the lead acts on it at @implement@. Its
 brief's live version is 'liveVersion'.

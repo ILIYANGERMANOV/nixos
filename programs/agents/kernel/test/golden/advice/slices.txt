@@ -86,3 +86,15 @@ RUN end your turn
   slice S4: waits on S2 and S3
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says.
 
+== implement, S1's worker ended with no hand-back recorded, S3 running
+RUN state handback implementer --slice S1
+  at implement: 0 of 4 slices merged, and the step ends by itself at the last merge; hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback implementer --slice <id>; otherwise never
+  options:
+    state handback implementer --slice S1 - slice S1's worker ended with no hand-back recorded: pipe it in
+  fuel: max
+  slice S1: its worker ended with no hand-back recorded: pipe it in with state handback implementer --slice S1
+  slice S2: waits on S1
+  slice S3: running
+  slice S4: waits on S2 and S3
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says.
+

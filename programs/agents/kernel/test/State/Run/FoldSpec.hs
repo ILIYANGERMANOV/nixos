@@ -489,15 +489,29 @@ spec = describe "State.Run.Fold" $ do
             open [started' fixer, started' fixer, Voided 1 "lost at a crash"]
                 `shouldBe` Right [(fixer, 2)]
         it "ends by role the oldest span open since the restart, never one before it" $
-            (\state -> returnOf state fixer Nothing NoHandback)
+            (\state -> returnOf state fixer Nothing Nothing NoHandback)
                 <$> afterLog [started' fixer, Restarted, started' fixer]
                 `shouldBe` Right (Just (SpanEnded (SpanId 3) NoHandback unreported))
         it "ends no span by role for a hand-back naming its agent" $
-            (\state -> returnOf state fixer (Just (AgentId "a1")) NoHandback)
+            (\state -> returnOf state fixer (Just (AgentId "a1")) Nothing NoHandback)
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
+        it "ends the span of the slice a hand-back by hand names, not an older one's" $
+            let implementer = AgentRole "implementer"
+                briefed slice =
+                    SpanStarted
+                        ( SpanStart
+                            implementer
+                            (Harness "claude-code")
+                            ("Slice: " <> slice <> "\nBrief: v1\n")
+                            Nothing
+                            Nothing
+                        )
+             in (\state -> returnOf state implementer Nothing (Just (sliceId "s2")) NoHandback)
+                    <$> afterLog [briefed "s1", briefed "s2"]
+                    `shouldBe` Right (Just (SpanEnded (SpanId 2) NoHandback unreported))
         it "ends no span for a role not at work" $
-            (\state -> returnOf state explorer Nothing NoHandback)
+            (\state -> returnOf state explorer Nothing Nothing NoHandback)
                 <$> afterLog [started' fixer]
                 `shouldBe` Right Nothing
         it "ends an open span when asked, and none it does not hold" $

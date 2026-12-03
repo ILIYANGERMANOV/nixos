@@ -2758,21 +2758,58 @@ spec = describe "the state binary" $ do
                 said `shouldSatisfy` mentions "step: gather"
 
             it "record a hand-back seen twice once, appending what they recorded" $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atRefactor)
-                _ <- succeeded =<< hook hookBin repo "spawn" (spawned repo "refactorer")
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
                 _ <-
                     succeeded
-                        =<< hook hookBin repo "bind" (spawnResult repo Null "refactorer" "a1")
+                        =<< hook
+                            hookBin
+                            repo
+                            "spawn"
+                            (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                _ <-
+                    succeeded
+                        =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
                 before <- logLines bin repo
-                first <-
-                    succeeded =<< hook hookBin repo "handback" (handedBack repo "refactorer")
+                first <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
                 once <- logLines bin repo
-                again <-
-                    succeeded =<< hook hookBin repo "handback" (handedBack repo "refactorer")
+                again <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
                 twice <- logLines bin repo
                 first `shouldSatisfy` mentions "state: recorded"
                 once `shouldSatisfy` (> before)
                 (again, twice) `shouldBe` ([], once)
+
+            it
+                "and the lead recording one slice's spawn and hand-back log each once"
+                $ \repo -> do
+                    -- The lead records s1's spawn as it draws it ('atImplement').
+                    _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
+                    drove <- length <$> loggedTypes bin repo
+                    brief <- succeeded =<< state bin repo ["brief", "implementer", "--slice", "s1"]
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "spawn"
+                                (spawnedWith repo "implementer" "i1" (Text.unlines brief))
+                    _ <-
+                        succeeded
+                            =<< hook hookBin repo "bind" (spawnResult repo Null "implementer" "i1")
+                    _ <- succeeded =<< hook hookBin repo "handback" (implementerBack repo)
+                    piped <-
+                        succeeded
+                            =<< stateIn
+                                bin
+                                repo
+                                (Text.unpack (ready ""))
+                                ["handback", "implementer", "--slice", "s1"]
+                    types <- loggedTypes bin repo
+                    (piped, drop drove types, length (filter (== "slice_spawned") types))
+                        `shouldBe` ( ["slice s1 handed back v1 done already: nothing written", "next: state next"]
+                                   , ["span_started", "slice_handed_back", "span_ended"]
+                                   , 1
+                                   )
 
             it "are silent off the branch the draft PR bound the run to" $ \repo -> do
                 _ <- drive bin repo (Record ["fuel.set", "balanced"] : atImplement)
@@ -3497,6 +3534,10 @@ sessionFrom source repo =
 handedBack :: Repo -> Text -> String
 handedBack repo role = reportedBack repo role (ready "")
 
+-- | Implementer @i1@ hands back @READY@: its id apart from @a1@, a researcher the drives spawn.
+implementerBack :: Repo -> String
+implementerBack repo = reportedBy repo (worker "i1" "implementer") (ready "")
+
 -- | A subagent of this role hands back this message.
 reportedBack :: Repo -> Text -> Text -> String
 reportedBack repo role = reportedBy repo (worker "a1" role)
@@ -3556,6 +3597,20 @@ worker agentId role = object ["id" .= agentId, "role" .= role]
 -- | The lead spawns a subagent @a1@ of this role.
 spawned :: Repo -> Text -> String
 spawned repo role = spawnedAs repo Null role "a1"
+
+-- | The lead spawns a subagent of this role that will be this child, with this prompt.
+spawnedWith :: Repo -> Text -> Text -> Text -> String
+spawnedWith repo role child prompt =
+    hookEvent
+        repo
+        Null
+        [ "event" .= String "beforeTool"
+        , "tool" .= String "delegate"
+        , "call" .= spawnCall child
+        , "input" .= object ["subagent_type" .= role, "prompt" .= prompt]
+        , "history" .= ([] :: [Text])
+        , "usage" .= Null
+        ]
 
 {- | This agent (the lead: @Null@) spawns a subagent of this role that will
 be this child, by the call 'spawnCall' names.
@@ -4214,10 +4269,6 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
-
--- | 'toImplement', then moved to @refactor@, which @next@ skips at Balanced for a small diff.
-atRefactor :: [Act]
-atRefactor = toImplement <> [Override "refactor"]
 
 -- | From the start to @implement@: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
