@@ -24,6 +24,7 @@ module State.Protocol.Handback (
     handbackEnding,
     handbackWord,
     typeDirectHandback,
+    childOver,
 ) where
 
 import Control.Applicative ((<|>))
@@ -122,6 +123,7 @@ import State.Run.Fold (
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
 import State.Run.Work (Kind (..))
+import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
 import State.Step.Artifact (parseNamesOrNone)
@@ -401,19 +403,19 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
            , At place <- [state.at]
            , Just fan <- [Fan.fanNamed place.name]
            ] of
-        here : _ -> fromChild state (fanIn state.fans here) handback
+        {- The child's lead returns with its child's end: its span ends too,
+        so a lead whose own hand-back and stop hooks never fired holds no await. -}
+        here : _ ->
+            (\typed -> typed {events = typed.events <> returned})
+                <$> fromChild state (fanIn state.fans here) handback
         [] -> do
             typed <- fromWorker steps g state worktreeHead next agent handback
             ended <- sliceEnded state agent slice handback
-            Right
-                typed
-                    { events =
-                        typed.events
-                            <> ended
-                            <> maybeToList
-                                (returnOf state agent agentId slice (handbackEnding handback.token message))
-                    }
+            Right typed {events = typed.events <> ended <> returned}
   where
+    returned =
+        maybeToList
+            (returnOf state agent agentId slice (handbackEnding handback.token message))
     -- Last, so a question's line keeps the qid counted for it.
     gaps =
         map
@@ -499,6 +501,9 @@ leaves the task to another child or a park, and is this run's to triage.
 fromChild :: RunState -> TaskWork -> Handback -> Either Refusal Typed
 fromChild state fan handback = case handback.run of
     Nothing -> Left (Why "a child's hand-back names its run: add Run: <run id> as line 2")
+    Just child
+        -- Its end is heard already: hearing it again is a goal that holds.
+        | childOver state child -> Right (Typed [] Nothing)
     Just child -> case handback.token of
         Nothing -> Left NoToken
         Just (Ready summary) -> Right (Typed (said (Finished summary) : prMoved summary) Nothing)
@@ -527,6 +532,13 @@ fromChild state fan handback = case handback.run of
                 Typed [said (Ended stop)] . Just
                     <$> Bifunctor.first Why (oneLine (tokenLine token))
             Nothing -> Left (Why ("line 1 is no stop: " <> tokenLine token))
+
+-- | A child of a fan-out that finished or stopped: its end is heard, it hands back nothing more.
+childOver :: RunState -> RunId -> Bool
+childOver state child =
+    any
+        (notElem child . map (.child.run) . Work.running . fanIn state.fans)
+        (childFan state child)
 
 {- | The step a worker's hand-back closes: the one forked, as a worker of a
 group hands back wherever the run is, before its bind too (structured

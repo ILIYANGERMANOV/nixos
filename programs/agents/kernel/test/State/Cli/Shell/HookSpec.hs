@@ -22,11 +22,13 @@ import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
     Branch (..),
     Envelope (..),
-    Event (Instructed, SessionStarted),
+    Event (Instructed, SessionStarted, SpanEnded),
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
     Session (..),
+    SpanEnding (WithHandback),
+    TokenWord (ReadyWord),
     tookIn,
     verbatimText,
  )
@@ -258,6 +260,73 @@ spec = describe "state-hook over the doubles" $ do
                         said.code `shouldBe` 0
                         drop (length events - 3) events
                             `shouldBe` ["spawned", "handed_back", "span_ended"]
+                        shown `shouldContain` ["step: pick"]
+
+                it
+                    "ends its lead's span with the child's hand-back, when the lead's own hooks never fire"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        events <- logged world
+                        shown <- succeeded =<< state world ["show"]
+                        map (.event) (drop (length events - 1) events)
+                            `shouldSatisfy` \case
+                                [SpanEnded _ (WithHandback ReadyWord _) _] -> True
+                                _ -> False
+                        shown `shouldContain` ["step: pick"]
+
+                it
+                    "takes the lead's fallback for a child that handed back already as done"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
+
+                        settled <-
+                            stateIn
+                                world
+                                "READY\nReviewed.\n"
+                                ["handback", "review-lead", "--child", child]
+
+                        after <- logged world
+                        (settled.code, take 1 settled.out)
+                            `shouldBe` (0, ["child " <> child <> " handed back already: nothing written"])
+                        length after `shouldBe` length before'
+
+                it
+                    "ends its lead's span by the lead's fallback, for a child whose own never came"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childJudged
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        atWorktree world "/work"
+
+                        _ <-
+                            succeeded
+                                =<< stateIn
+                                    world
+                                    "READY\nReviewed.\n"
+                                    ["handback", "review-lead", "--child", child]
+
+                        events <- loggedEvents world
+                        shown <- succeeded =<< state world ["show"]
+                        drop (length events - 2) events
+                            `shouldBe` ["handed_back", "span_ended"]
                         shown `shouldContain` ["step: pick"]
 
             it "is silent once the drafted PR is merged or closed" $ \world -> do

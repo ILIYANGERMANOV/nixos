@@ -2981,6 +2981,12 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                  , Slice.holds (Fold.fuelOf state) slice' move state.slices
                  ] of
         (held, move) : _ -> sliceAlready held move
+        -- The child's own hand-back or stop came first: the lead's fallback finds it held.
+        []
+            | null typed.events
+            , Just over <- run
+            , Handback.childOver state over ->
+                heldAlready ("child " <> runIdText over <> " handed back")
         [] ->
             Plan
                 typed.events
