@@ -335,10 +335,11 @@ data RunState = RunState
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
-    , grouping :: [Reviewer]
-    {- ^ The reviewers the last @group.done@ plants ('planting'): the
-    reviewers' await holds until each is planted. This kernel writes them
-    before the outcome, in its write; an older one wrote them after it.
+    , grouping :: [Either Lane (NonEmpty RequirementId)]
+    {- ^ What the reviewers the last @group.done@ plants ('planting') stand
+    for ('seatOf'): the reviewers' await holds until each is planted. This
+    kernel writes them before the outcome, in its write; an older one wrote
+    them after it.
     -}
     , tiered :: Maybe Tiered
     -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
@@ -1487,7 +1488,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , tiered = effect.tierSet <|> state.tiered
                 , grouping = case effect.reviewing of
                     Just (Partitions groups) ->
-                        [reviewer | ReviewerPlanted reviewer <- planting state groups]
+                        [seatOf reviewer | ReviewerPlanted reviewer <- planting state groups]
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement = effect.picked <|> state.judgement
@@ -2114,7 +2115,7 @@ may leave before that group's new plant (a known gap: old logs only).
 -}
 unplanted :: RunState -> Natural
 unplanted state =
-    genericLength (filter (`notElem` standing) (map seatOf state.grouping))
+    genericLength (filter (`notElem` standing) state.grouping)
   where
     standing =
         [ seatOf reviewer
