@@ -24,7 +24,7 @@ RUN one option below
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
-Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.
@@ -53,11 +53,11 @@ RUN state record architect/notes.done
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record architect/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     architect/research.spawned - back to architect, the architect loop's next round
   fuel: low
@@ -78,7 +78,7 @@ RUN one option below
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
-Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 
 == explain
 RUN state record explain.done
@@ -94,7 +94,7 @@ Explain: answer at the level the question needs, as the skill says, and note eac
 
 == review/review_code
 SPAWN review-lead background: no
-  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record review/review_code.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record review/review_code.spawned once; after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     review/review_code.spawned - back to architect, the architect loop's next round
   fuel: low
@@ -193,7 +193,7 @@ RUN one option below
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
-Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.
@@ -222,11 +222,11 @@ RUN state record architect/notes.done
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record architect/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     architect/research.spawned - back to architect, the architect loop's next round
   fuel: balanced
@@ -247,7 +247,7 @@ RUN one option below
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
-Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 
 == explain
 RUN state record explain.done
@@ -263,7 +263,7 @@ Explain: answer at the level the question needs, as the skill says, and note eac
 
 == review/review_code
 SPAWN review-lead background: no
-  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record review/review_code.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record review/review_code.spawned once; after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     review/review_code.spawned - back to architect, the architect loop's next round
   fuel: balanced
@@ -362,7 +362,7 @@ RUN one option below
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
-Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.
 Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.
@@ -391,11 +391,11 @@ RUN state record architect/notes.done
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
-Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record architect/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next
+  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record architect/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     architect/research.spawned - back to architect, the architect loop's next round
   fuel: max
@@ -416,7 +416,7 @@ RUN one option below
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
-Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher's hand-back. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
+Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.
 
 == explain
 RUN state record explain.done
@@ -432,7 +432,7 @@ Explain: answer at the level the question needs, as the skill says, and note eac
 
 == review/review_code
 SPAWN review-lead background: no
-  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record review/review_code.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
+  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record review/review_code.spawned once; after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
   outcomes:
     review/review_code.spawned - back to architect, the architect loop's next round
   fuel: max

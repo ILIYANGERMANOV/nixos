@@ -24,6 +24,7 @@ module State.Protocol.Handback (
     handbackEnding,
     handbackWord,
     typeDirectHandback,
+    childOver,
 ) where
 
 import Control.Applicative ((<|>))
@@ -122,6 +123,7 @@ import State.Run.Fold (
  )
 import State.Run.Gap (GapArea (..), GapLine, gapLineText, lineGap, parseGapLine)
 import State.Run.Work (Kind (..))
+import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
 import State.Step.Artifact (parseNamesOrNone)
@@ -395,25 +397,25 @@ typeHandback ::
     Handback ->
     Either Refusal Typed
 typeHandback steps g state worktreeHead next agent agentId slice message handback =
-    (\typed -> typed {events = typed.events <> gaps}) <$> case [fan | Just child <- [handback.run], Just fan <- [childFan state child]]
+    case [fan | Just child <- [handback.run], Just fan <- [childFan state child]]
         <> [ ScopedFan place.scope fan
            | Just _ <- [leads agent]
            , At place <- [state.at]
            , Just fan <- [Fan.fanNamed place.name]
            ] of
-        here : _ -> fromChild state (fanIn state.fans here) handback
+        here : _ -> case handback.run of
+            -- Its end is heard already: hearing it again is a goal that holds, and writes nothing.
+            Just child | childOver state child -> Right (Typed [] Nothing)
+            _ ->
+                closed [] <$> fromChild state (fanIn state.fans here) handback
         [] -> do
             typed <- fromWorker steps g state worktreeHead next agent handback
             ended <- sliceEnded state agent slice handback
             Right
-                typed
-                    { events =
-                        typed.events
-                            <> ended
-                            <> maybeToList
-                                (returnOf state agent agentId slice (handbackEnding handback.token message))
-                    }
+                (closed (ended <> maybeToList (returnOf state agent agentId slice ending)) typed)
   where
+    closed more typed = typed {events = typed.events <> more <> gaps}
+    ending = handbackEnding handback.token message
     -- Last, so a question's line keeps the qid counted for it.
     gaps =
         map
@@ -527,6 +529,13 @@ fromChild state fan handback = case handback.run of
                 Typed [said (Ended stop)] . Just
                     <$> Bifunctor.first Why (oneLine (tokenLine token))
             Nothing -> Left (Why ("line 1 is no stop: " <> tokenLine token))
+
+-- | A child of a fan-out that finished or stopped: its end is heard, it hands back nothing more.
+childOver :: RunState -> RunId -> Bool
+childOver state child =
+    any
+        (notElem child . map (.child.run) . Work.running . fanIn state.fans)
+        (childFan state child)
 
 {- | The step a worker's hand-back closes: the one forked, as a worker of a
 group hands back wherever the run is, before its bind too (structured

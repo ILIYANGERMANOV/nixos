@@ -317,6 +317,28 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
             (recorded waiting, take 1 next)
                 `shouldBe` (["next.done -> delegates"], ["DONE"])
 
+        it
+            "ends the chief's await once the child hands back, its lead spawned by the hook and its stop hook missed"
+            $ \world -> do
+                chief <- delegating world
+                _ <- succeeded =<< hook world "spawn" (spawnedAs "engineer" "e1")
+                _ <- succeeded =<< hook world "bind" (spawnResultOf "engineer" "e1")
+                child <- untaskedChild world chief
+                atWorktree world "/work"
+                _ <- succeeded =<< state world ["record", "next.done"]
+                held <- succeeded =<< state world ["show"]
+
+                _ <-
+                    succeeded
+                        =<< stateIn
+                            world
+                            ("READY https://github.com/o/r/pull/1\nRun: " <> encodeUtf8 child)
+                            ["handback", "engineer", "--child", child]
+                next <- succeeded =<< state world ["next"]
+
+                (filter ("step:" `Text.isPrefixOf`) held, take 1 next)
+                    `shouldBe` (["step: delegates"], ["DONE"])
+
         it "holds the chief's end until the child's agent stops with no hand-back" $ \world -> do
             chief <- delegating world
             child <- untaskedChild world chief

@@ -74,11 +74,13 @@ module State.Cli.Shell.World (
     leadInitRan,
     typedSkill,
     agentStop,
+    agentStopUsing,
     leadStop,
     stopCall,
     Act (..),
     drive,
     driveOut,
+    driveOn,
     recorded,
     ready,
     reviewed,
@@ -825,17 +827,21 @@ typedSkill skill args =
 
 -- | A subagent of this role and id stops, these agents running in the session.
 agentStop :: Text -> Text -> [Text] -> LBS.ByteString
-agentStop role agent = stopOf (object ["id" .= agent, "role" .= role])
+agentStop role agent = agentStopUsing role agent Null
+
+-- | 'agentStop', having used these tokens (@Null@: unknown).
+agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
+agentStopUsing role agent = stopOf (object ["id" .= agent, "role" .= role])
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null
+leadStop = stopOf Null Null
 
-stopOf :: Value -> [Text] -> LBS.ByteString
-stopOf agent running =
+stopOf :: Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage running =
     hookEvent
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= Null]
+        ["event" .= String "agentStop", "running" .= running, "usage" .= usage]
 
 -- | The lead's call stopping the agent of this id, done.
 stopCall :: Text -> LBS.ByteString
@@ -885,9 +891,12 @@ drive world acts = recorded . concat <$> driveOut world acts
 driveOut :: IORef World -> [Act] -> IO [[Text]]
 driveOut world acts = do
     _ <- startedRun world
-    first <- next
-    rest <- traverse (\act -> (<>) <$> perform act <*> next) acts
-    pure (first : rest)
+    first <- succeeded =<< state world ["next"]
+    (first :) <$> driveOn world acts
+
+-- | As 'driveOut' on the run started already: each act's whole output with its @next@.
+driveOn :: IORef World -> [Act] -> IO [[Text]]
+driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
   where
     next = succeeded =<< state world ["next"]
     perform = \case

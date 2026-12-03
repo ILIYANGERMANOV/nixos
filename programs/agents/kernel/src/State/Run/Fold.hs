@@ -52,6 +52,7 @@ module State.Run.Fold (
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
+    unmetWithReReviewLeft,
     Append (..),
     Answering (..),
     handle,
@@ -90,6 +91,8 @@ module State.Run.Fold (
     recordedPr,
     forks,
     awaitedOpen,
+    awaitedBy,
+    leadsChildRuns,
     childRunsAwaited,
     ScopedFan (..),
     fanAt,
@@ -246,7 +249,7 @@ import State.Run.Event (
     Url,
     Usage,
     Verbatim,
-    VerdictKey,
+    VerdictKey (..),
     eventId,
     runFlowName,
     taskNoText,
@@ -469,7 +472,7 @@ data Open = Open {child :: ChildId, role :: AgentRole}
     deriving stock (Eq, Show)
 
 {- | The run's open children, agents first, each oldest first: what a group's
-'State.Category.Flow.Await' waits on, those of its role. An agent's entry
+'State.Category.Flow.Await' waits on, those its runner awaits ('awaitedBy'). An agent's entry
 opens at its spawn and closes when it ends ('SpanEnded'). A child
 run's is its task book's: running ('Work.running'), on a task not settled,
 as parking a task settles even a lost child. Derived, not stored: the task
@@ -2202,18 +2205,42 @@ spend g state recorded = case state.at of
         Right (if spent == 0 then meters else Map.insert metered spent meters)
 
 {- | At a group's 'State.Category.Flow.Await', the 'ledger''s open children
-of its role, and the work nodes the group waits on not yet settled with no
-worker at work on them, or not yet planted ('unworked'): the state is left
-only at none (an AND-join). None elsewhere.
+its runner awaits ('awaitedBy'), and the work nodes the group waits on not
+yet settled with no worker at work on them, or not yet planted
+('unworked'): the state is left only at none (an AND-join). None elsewhere.
 -}
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
-        genericLength
-            (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
+        genericLength (filter (awaitedBy group.runner) (ledger g state))
             + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0
+
+{- | Whether a group of this runner waits on the open child: a fork of
+agents on their spans; a fork of child runs on the runs alone, as each
+lead's hooks may never fire. A child yet to start holds the await too: an
+untasked child's init is what moves its run from the fork to the await,
+and a tasked child's task is 'unworked' until it runs.
+-}
+awaitedBy :: Runner -> Open -> Bool
+awaitedBy runner open =
+    open.role == Role.runnerRole runner && case (runner, open.child) of
+        (Agents _, SpanChild _) -> True
+        (Agents _, RunChild _) -> False
+        (ChildRuns _, RunChild _) -> True
+        (ChildRuns _, SpanChild _) -> False
+
+{- | Whether the role leads the child runs of a fork of the graph: its
+spans are telemetry, so a run's hand-back waits on none of them.
+-}
+leadsChildRuns :: OpenGraph -> AgentRole -> Bool
+leadsChildRuns g role =
+    or
+        [ Role.runnerRole group.runner == role
+        | Awaiting group <- Map.elems g.groupStates
+        , ChildRuns _ <- [group.runner]
+        ]
 
 {- | At an await of child runs this role leads, the child runs still open,
 oldest first: the role's hand-back there is a child run's lead's, which no
@@ -2322,10 +2349,16 @@ budgets g state =
 -- | The budgets at the run's state that a question spends.
 spentByAsk :: OpenGraph -> RunState -> [Budget]
 spentByAsk g state =
+    filter
+        (\budget -> spentBy budget.cap.meter RecordedAsk > 0)
+        (budgetsHere g state)
+
+-- | The budgets of the run's state itself, of the 'budgets' that hold it.
+budgetsHere :: OpenGraph -> RunState -> [Budget]
+budgetsHere g state =
     [ budget
     | (metered, budget) <- Map.toList (budgets g state)
     , At metered.place == state.at
-    , spentBy budget.cap.meter RecordedAsk > 0
     ]
 
 -- | The ledger after a move: a meter's spend lasts while the run stays in the innermost loop around its step's state.
@@ -2768,6 +2801,25 @@ judgedBy = \case
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
 
+{- | The requirements a @pick.final@ judges not met while a Re-review is
+left: the engineer's "Not met always" sends each to @pick.loop@, which a
+fixer fixes and a @re_review@ checks. None for another event, once the
+Re-reviews are used up (the final fixer fixes it), or once the stuck guard
+asked here, which ends the loop early. The shell refuses such a pick; the
+fold takes it, so a log that recorded one still replays.
+-}
+unmetWithReReviewLeft :: OpenGraph -> RunState -> Event -> [RequirementId]
+unmetWithReReviewLeft g state event =
+    [ rid
+    | reReviewLeft
+    , not (askedStuck state.askedHere)
+    , Just (_, AnyOutcome ReviewLayer (SomeOutcome PickRows _ (PickFinal picks))) <-
+        [outcomeOf event]
+    , (Keyed rid _, NotMet) <- Map.toList picks.verdicts
+    ]
+  where
+    reReviewLeft = not (all usedUp (budgetsHere g state))
+
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> Set VerdictKey -> Either Refusal ()
 total requirements judged =
@@ -2831,7 +2883,7 @@ something outside the run: a stuck CI loop never claims @await_ci.green@.
 stuckExits :: OpenGraph -> RunState -> Place -> [(EventName, Edge Node)]
 stuckExits g state place = case innermost g place of
     Just loop
-        | Ask.Stuck `elem` map (.kind) state.askedHere
+        | askedStuck state.askedHere
             && loop.entry /= place
             && not (awaits loop.entry) ->
             [ (event, edge)
@@ -2847,6 +2899,10 @@ stuckExits g state place = case innermost g place of
     awaits entry = case stepNamed entry.name of
         Just (AnyStep _ (SomeStep s)) -> stepAwaits s
         Nothing -> False
+
+-- | A Stuck question was asked here: the loop around it may end early.
+askedStuck :: [Question] -> Bool
+askedStuck = elem Ask.Stuck . map (.kind)
 
 {- | Only the last two rounds, and only in a row, as #351 decided. It misses
 rows alternating A, B, A, B on purpose: no two rounds in a row share a row, and

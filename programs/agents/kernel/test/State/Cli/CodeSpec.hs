@@ -96,6 +96,7 @@ samples =
            , SqlRefused SqlNotReadOnly
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
+           , ReReviewLeft (requirementId 2 :| [])
            ]
   where
     folds =

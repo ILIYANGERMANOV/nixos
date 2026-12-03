@@ -2504,6 +2504,14 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                 Bifunctor.first
                     (Refusing . FoldRefused)
                     (Fold.reviewHolds parents state n event)
+        {- Only a pick the fold takes: the fold refuses, and logs, one
+        lacking a verdict. -}
+        case ( Fold.reviewHolds reviewed state n event
+             , Fold.unmetWithReReviewLeft g state event
+             ) of
+            (Right (), rid : more) -> Left (Refusing (ReReviewLeft (rid :| more)))
+            (Right (), []) -> Right ()
+            (Left _, _) -> Right ()
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @group.done@ plants,
@@ -2981,6 +2989,12 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                  , Slice.holds (Fold.fuelOf state) slice' move state.slices
                  ] of
         (held, move) : _ -> sliceAlready held move
+        -- The child's own hand-back or stop came first: the lead's fallback finds it held.
+        []
+            | null typed.events
+            , Just over <- run
+            , Handback.childOver state over ->
+                heldAlready ("child " <> runIdText over <> " handed back")
         [] ->
             Plan
                 typed.events
@@ -3075,7 +3089,11 @@ settledAdvice steps facts stamp run =
     , unsynced
     , Advice.heldBy
         settled.state.start
-        (Hook.atWork steps settled.state)
+        -- A child run's lead holds the run by its child run alone: its span is telemetry.
+        ( filter
+            (not . Fold.leadsChildRuns settled.g . (.role))
+            (Hook.atWork steps settled.state)
+        )
         (advise steps settled.g facts settled.state)
     )
   where

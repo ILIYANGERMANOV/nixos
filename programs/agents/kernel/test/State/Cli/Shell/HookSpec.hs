@@ -4,13 +4,15 @@ binary.
 -}
 module State.Cli.Shell.HookSpec (spec) where
 
-import Data.Aeson (Value (..), decodeStrictText)
+import Control.Monad (void)
+import Data.Aeson (Value (..), decodeStrictText, object, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Doubles.FileSystem (Disk (..))
 import Hedgehog (forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -22,14 +24,16 @@ import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
     Branch (..),
     Envelope (..),
-    Event (Instructed, SessionStarted),
+    Event (Instructed, SessionStarted, SpanEnded),
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
     Session (..),
+    Usage (..),
     tookIn,
     verbatimText,
  )
+import State.Run.RunGen (plainTask)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
@@ -218,7 +222,7 @@ spec = describe "state-hook over the doubles" $ do
 
             describe "the engineer's child review run" $ do
                 it
-                    "moves the engineer to pick at its lead's hand-back, once the child handed back"
+                    "keeps the engineer at pick past its lead's hand-back, once the child handed back"
                     $ \world -> do
                         engineer <- reviewSpawned world
                         _ <-
@@ -227,16 +231,29 @@ spec = describe "state-hook over the doubles" $ do
                                 engineer
                                 ["R1,R2"]
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
 
                         said <-
                             hook world "handback" (handedBackBy "review-lead" "a1" "READY\nReviewed.\n")
 
-                        events <- loggedEvents world
+                        after <- logged world
                         shown <- succeeded =<< state world ["show"]
-                        said.code `shouldBe` 0
-                        drop (length events - 3) events
-                            `shouldBe` ["spawned", "handed_back", "span_ended"]
+                        (said.code, length after) `shouldBe` (0, length before')
                         shown `shouldContain` ["step: pick"]
+
+                it "waits at the review's await on the child run alone, not its lead's span too" $ \world -> do
+                    engineer <- reviewSpawned world
+                    _ <-
+                        childJudged
+                            world
+                            engineer
+                            ["R1,R2"]
+                            ["--verdict", "R1=met", "--verdict", "R2=met"]
+                    atWorktree world "/work"
+
+                    advice <- succeeded =<< state world ["next"]
+
+                    advice `shouldSatisfy` any ("until the 1 open hand back" `Text.isInfixOf`)
 
                 it
                     "settles the review's await at its lead's hand-back, for a child whose own never came"
@@ -259,6 +276,243 @@ spec = describe "state-hook over the doubles" $ do
                         drop (length events - 3) events
                             `shouldBe` ["spawned", "handed_back", "span_ended"]
                         shown `shouldContain` ["step: pick"]
+
+                it
+                    "leaves its lead's span open at the child's hand-back, and moves on, when the lead's own hooks never fire"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        before' <- logged world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        events <- logged world
+                        shown <- succeeded =<< state world ["show"]
+                        [() | SpanEnded {} <- map (.event) (drop (length before') events)]
+                            `shouldBe` []
+                        shown `shouldContain` ["step: pick"]
+
+                it
+                    "ends its lead's span with the lead's usage at its own stop hook, after the child handed back"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        _ <-
+                            succeeded
+                                =<< hook
+                                    world
+                                    "stop"
+                                    (agentStopUsing "review-lead" "a1" (object ["input_tokens" .= (1200 :: Int)]) [])
+
+                        events <- logged world
+                        [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events]
+                            `shouldBe` [Just 1200]
+
+                it
+                    "ends the await, and no lead's span, with a child's hand-back while two leads of its role are at work"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" "a2")
+                        _ <- succeeded =<< hook world "bind" (spawnResultOf "review-lead" "a2")
+                        before' <- logged world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        events <- logged world
+                        shown <- succeeded =<< state world ["show"]
+                        [() | SpanEnded {} <- map (.event) (drop (length before') events)]
+                            `shouldBe` []
+                        shown `shouldContain` ["step: pick"]
+
+                it "hands a finished run back READY past a review-lead span left open" $ \world -> do
+                    _ <- startedIn world ["--child"]
+                    _ <- driveOn world (Record ["fuel.set", "balanced"] : toImplement)
+                    for_ ["a1", "a2"] $ \lead -> do
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" lead)
+                        succeeded =<< hook world "bind" (spawnResultOf "review-lead" lead)
+                    _ <-
+                        driveOn
+                            world
+                            [ ChildReview [] []
+                            , Record ["pick.final"]
+                            , Handback "fixer" ready
+                            , Handback "fixer" ready
+                            , Handback "fixer" simplified
+                            , Record ["await_ci.green"]
+                            , Record ["ready.done", prUrl]
+                            ]
+
+                    done <- succeeded =<< state world ["next"]
+                    take 1 done `shouldBe` ["HANDBACK READY " <> prUrl]
+
+                it
+                    "ends no other lead's span by the fallback for a child that handed back already"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" "a2")
+                        _ <- succeeded =<< hook world "bind" (spawnResultOf "review-lead" "a2")
+                        before' <- logged world
+
+                        _ <-
+                            succeeded
+                                =<< stateIn
+                                    world
+                                    "READY\nReviewed.\n"
+                                    ["handback", "review-lead", "--child", child]
+
+                        after <- logged world
+                        length after `shouldBe` length before'
+
+                it
+                    "logs no gap again by the fallback for a child that handed back already"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
+
+                        _ <-
+                            succeeded
+                                =<< stateIn
+                                    world
+                                    "READY\nReviewed.\nGap: tool papercut the review tool is slow\n"
+                                    ["handback", "review-lead", "--child", child]
+
+                        after <- logged world
+                        length after `shouldBe` length before'
+
+                it
+                    "takes the lead's fallback for a child that handed back already as done"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
+
+                        settled <-
+                            stateIn
+                                world
+                                "READY\nReviewed.\n"
+                                ["handback", "review-lead", "--child", child]
+
+                        after <- logged world
+                        (settled.code, take 1 settled.out)
+                            `shouldBe` (0, ["child " <> child <> " handed back already: nothing written"])
+                        length after `shouldBe` length before'
+
+                it
+                    "settles the child by the lead's fallback, its span left open, for a child whose own never came"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        child <-
+                            childJudged
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        atWorktree world "/work"
+
+                        _ <-
+                            succeeded
+                                =<< stateIn
+                                    world
+                                    "READY\nReviewed.\n"
+                                    ["handback", "review-lead", "--child", child]
+
+                        events <- loggedEvents world
+                        shown <- succeeded =<< state world ["show"]
+                        drop (length events - 2) events
+                            `shouldBe` ["spawned", "handed_back"]
+                        shown `shouldContain` ["step: pick"]
+
+            describe "two engineer leads of a 10x, spawned by the hook" $ do
+                it
+                    "ends the await once both children handed back, never while one runs, when neither lead's hooks fire"
+                    $ \world -> do
+                        tenX <- twoLeadsSpawned world
+                        first' <- childOf world tenX "t1"
+                        second' <- childOf world tenX "t2"
+
+                        handedUp world first' "1"
+                        between <- succeeded =<< state world ["show"]
+                        handedUp world second' "2"
+                        after <- succeeded =<< state world ["show"]
+
+                        between `shouldContain` ["step: engineers"]
+                        after `shouldContain` ["step: merge"]
+
+                it "holds the await while a spawned lead's child is yet to start" $ \world -> do
+                    tenX <- twoLeadsSpawned world
+                    first' <- childOf world tenX "t1"
+                    handedUp world first' "1"
+
+                    gap <- succeeded =<< state world ["show"]
+                    second' <- childOf world tenX "t2"
+                    handedUp world second' "2"
+                    after <- succeeded =<< state world ["show"]
+
+                    gap `shouldContain` ["step: engineers"]
+                    after `shouldContain` ["step: merge"]
+
+                it "ends the await when one lead's stop hook fired and the other's missed" $ \world -> do
+                    tenX <- twoLeadsSpawned world
+                    first' <- childOf world tenX "t1"
+                    second' <- childOf world tenX "t2"
+                    handedUp world first' "1"
+
+                    _ <- succeeded =<< hook world "stop" (agentStop "engineer" "e1" [])
+                    between <- succeeded =<< state world ["show"]
+                    handedUp world second' "2"
+                    after <- succeeded =<< state world ["show"]
+
+                    between `shouldContain` ["step: engineers"]
+                    after `shouldContain` ["step: merge"]
+
+                it
+                    "writes nothing for a repeated fallback while the other lead's child runs, then ends the await"
+                    $ \world -> do
+                        tenX <- twoLeadsSpawned world
+                        first' <- childOf world tenX "t1"
+                        second' <- childOf world tenX "t2"
+                        handedUp world first' "1"
+                        before' <- logged world
+
+                        handedUp world first' "1"
+                        again <- logged world
+                        between <- succeeded =<< state world ["show"]
+                        handedUp world second' "2"
+                        after <- succeeded =<< state world ["show"]
+
+                        length again `shouldBe` length before'
+                        between `shouldContain` ["step: engineers"]
+                        after `shouldContain` ["step: merge"]
 
             it "is silent once the drafted PR is merged or closed" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
@@ -1033,6 +1287,33 @@ reviewSpawned world = do
     _ <- succeeded =<< hook world "spawn" (spawned "review-lead")
     _ <- succeeded =<< hook world "bind" (spawnResult "review-lead")
     runOf world
+
+-- | A 10x run at its fan-out of tasks t1 and t2, its engineer leads e1 and e2 spawned and bound by the hooks; its id.
+twoLeadsSpawned :: IORef World -> IO Text
+twoLeadsSpawned world = do
+    tenX <- tenXAtFanOutOf world [plainTask "t1" [], plainTask "t2" []]
+    for_ ["e1", "e2"] $ \lead -> do
+        _ <- succeeded =<< hook world "spawn" (spawnedAs "engineer" lead)
+        succeeded =<< hook world "bind" (spawnResultOf "engineer" lead)
+    pure tenX
+
+-- | The 10x's child for this task, started in a worktree of its own; later calls run in the 10x's. Its id.
+childOf :: IORef World -> Text -> Text -> IO Text
+childOf world tenX task = do
+    atWorktree world ("/child-work-" <> Text.unpack task)
+    child <-
+        startedIn world ["--notes", "/child-" <> task, "--parent", tenX, "--task", task]
+    atWorktree world "/work"
+    pure child
+
+-- | The lead's fallback for its child, piped with no hook: the child's READY with this PR number.
+handedUp :: IORef World -> Text -> Text -> IO ()
+handedUp world child pr =
+    void . succeeded
+        =<< stateIn
+            world
+            (encodeUtf8 ("READY https://pr/" <> pr <> "\nRun: " <> child <> "\n"))
+            ["handback", "engineer", "--child", child]
 
 -- | Later calls run in this directory, in whichever worktree holds it.
 inDir :: IORef World -> FilePath -> IO ()

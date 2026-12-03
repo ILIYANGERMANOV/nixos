@@ -31,6 +31,8 @@ module State.Protocol.Advice (
     childBudget,
     pickInto,
     missedHandback,
+    missedSpawn,
+    missedStepSpawn,
 ) where
 
 import Control.Applicative ((<|>))
@@ -205,7 +207,6 @@ import State.Run.Event qualified as Event
 import State.Run.Fold (
     Answer (..),
     Budget (..),
-    Open (..),
     Pending (..),
     Problem (..),
     RunState (..),
@@ -217,6 +218,7 @@ import State.Run.Fold (
     Worker (..),
     askedAt,
     askingChildren,
+    awaitedBy,
     awaitedOpen,
     budgets,
     childFlowAt,
@@ -831,9 +833,7 @@ childBudget g state event =
             owed
             budget
             (eventText <$> pickInto g state.at metered.place)
-            ( genericLength
-                (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
-            )
+            (genericLength (filter (awaitedBy group.runner) (ledger g state)))
         | Event.Took _ (AnyOutcome _ some) <- [event]
         , (metered, budget) <- shownBudgets g state
         , Just owed <- [owedBy budget.cap.meter (RecordedOutcome some)]
@@ -1741,7 +1741,8 @@ atLine steps g state = case state.at of
                         <> " slices merged"
                     )
                     :| [ "the await ends by itself once every live slice is merged or dropped"
-                       , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state slice spawned <id>"
+                       , "spawns are recorded by the hook, best effort: "
+                            <> missedSpawn id "state slice spawned <id>"
                        , "hand-backs are recorded by the hook, best effort: "
                             <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
                        ]
@@ -1763,7 +1764,8 @@ atLine steps g state = case state.at of
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
-                   , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"
+                   , "spawns are recorded by the hook, best effort: "
+                        <> missedSpawn id "state reviewer spawned <id>"
                    , "hand-backs are recorded by the hook, best effort: "
                         <> missedHandback id (roleText Reviewer.kind.worker <> " --reviewer <id>")
                    ]
@@ -1795,8 +1797,8 @@ atLine steps g state = case state.at of
     -}
     hooked role = \case
         Just spawned ->
-            "its spawn and hand-back are recorded by the hooks, best effort: with no recorded line after the spawn, run state record "
-                <> eventText spawned
+            "its spawn and hand-back are recorded by the hooks, best effort: "
+                <> missedSpawn id ("state record " <> eventText spawned)
                 <> "; "
                 <> missedHandback id (roleText role)
         Nothing ->
@@ -1847,21 +1849,44 @@ seededLines fuel = \case
         seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
         grouped = seeded 1
 
+{- | How to record a worker's missed spawn by hand, through @code@ as
+'missedHandback'. A spawn hook prints no line of its own (it logs a span),
+so the sign it fired is the advice counting the worker. A spawn recorded
+by hand opens no span, so the advice may count it no more after: it is
+recorded once.
+-}
+missedSpawn :: (Text -> Text) -> Text -> Text
+missedSpawn code command =
+    "after a spawn, if "
+        <> nextOrShow code
+        <> " does not count that worker as running, run "
+        <> code command
+        <> " once"
+
+-- | 'missedSpawn' for any step's spawn, where a child run's own init records it.
+missedStepSpawn :: (Text -> Text) -> Text
+missedStepSpawn code =
+    missedSpawn code "state record <step>.spawned"
+        <> "; a child run's init records its own spawn"
+
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code
-span ('State.Cli.Render.hooksRule').
+span ('State.Cli.Render.hooksRule'). A spawn recorded by hand links no
+agent to its span, so no hook records that worker's hand-back.
 -}
 missedHandback :: (Text -> Text) -> Text -> Text
 missedHandback code role =
-    "after a worker's hand-back arrives, if "
-        <> code "state next"
-        <> " or "
-        <> code "state show"
+    "after a worker's hand-back arrives, pipe it into "
+        <> code ("state handback " <> role)
+        <> " if you recorded its spawn by hand, or if "
+        <> nextOrShow code
         <> " still counts that worker as running (a "
         <> code "SPAWN"
-        <> " still advised, or an await still waiting on it), pipe the hand-back into "
-        <> code ("state handback " <> role)
-        <> "; otherwise never"
+        <> " still advised, or an await still waiting on it); otherwise never"
+
+-- | The commands whose advice counts a worker as running, each through @code@.
+nextOrShow :: (Text -> Text) -> Text
+nextOrShow code = code "state next" <> " or " <> code "state show"
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text
