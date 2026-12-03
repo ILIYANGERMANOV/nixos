@@ -35,7 +35,9 @@ stateDiagram-v2
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
+  state "engineer/spawn_review" as engineer__spawn_review
   state "engineer/review" as engineer__review
+  state "engineer/judged" as engineer__judged
   state "engineer/pick" as engineer__pick
   state "engineer/fix" as engineer__fix
   state "engineer/re_review" as engineer__re_review
@@ -102,7 +104,9 @@ stateDiagram-v2
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
   state "reviewing/open_branch" as reviewing__open_branch
+  state "reviewing/spawn_review" as reviewing__spawn_review
   state "reviewing/review" as reviewing__review
+  state "reviewing/judged" as reviewing__judged
   state "reviewing/pick" as reviewing__pick
   state "reviewing/fix" as reviewing__fix
   state "reviewing/re_review" as reviewing__re_review
@@ -181,10 +185,12 @@ stateDiagram-v2
   engineer__implementers --> engineer__implementers: handed_back
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
-  engineer__skip_refactor --> engineer__review: skip
-  engineer__refactor --> engineer__review: done
-  engineer__review --> engineer__describe: clean
-  engineer__review --> engineer__pick: rows
+  engineer__skip_refactor --> engineer__spawn_review: skip
+  engineer__refactor --> engineer__spawn_review: done
+  engineer__spawn_review --> engineer__review: spawned
+  engineer__review --> engineer__judged: done
+  engineer__review --> engineer__review: handed_back
+  engineer__judged --> engineer__pick: done
   engineer__pick --> engineer__describe: final
   engineer__pick --> engineer__fix: loop
   engineer__fix --> engineer__re_review: done
@@ -288,9 +294,11 @@ stateDiagram-v2
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip
   building__refactor --> next: done
-  reviewing__open_branch --> reviewing__review: done
-  reviewing__review --> next: clean
-  reviewing__review --> reviewing__pick: rows
+  reviewing__open_branch --> reviewing__spawn_review: done
+  reviewing__spawn_review --> reviewing__review: spawned
+  reviewing__review --> reviewing__judged: done
+  reviewing__review --> reviewing__review: handed_back
+  reviewing__judged --> reviewing__pick: done
   reviewing__pick --> next: final
   reviewing__pick --> reviewing__fix: loop
   reviewing__fix --> reviewing__re_review: done

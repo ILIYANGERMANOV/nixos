@@ -775,6 +775,7 @@ templates =
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
     , outcome (ReviewRows (Sha ""))
+    , outcome JudgedDone
     , outcome (PickFinal (Picks Set.empty Map.empty))
     , outcome (PickLoop (Picks Set.empty Map.empty))
     , outcome (FixDone (Commit (Sha "") Set.empty))
@@ -872,6 +873,7 @@ likeIn = \case
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha
         ReviewRows _ -> ReviewRows <$> genSha
+        JudgedDone -> pure JudgedDone
         PickFinal _ -> PickFinal <$> genPicks
         PickLoop _ -> PickLoop <$> genPicks
         FixDone _ -> FixDone <$> genCommit

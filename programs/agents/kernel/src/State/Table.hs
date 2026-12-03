@@ -44,7 +44,12 @@ import State.Role (
     flowText,
     leads,
  )
-import State.Step.Catalog (AnyStep (..), allSteps, outcomeDecoders)
+import State.Step.Catalog (
+    AnyStep (..),
+    allSteps,
+    historicalSteps,
+    outcomeDecoders,
+ )
 
 -- | A row for every step of the layers and no other. Only 'parseSteps' builds one.
 newtype Steps = Steps (Map StateName Row)
@@ -110,7 +115,11 @@ catalogProblems = namingProblems stepNames readers declared
     readers = map fst (outcomeDecoders <> drawnDecoders)
     declared =
         Set.fromList
-            (concat [stepEvents s | AnyStep _ (SomeStep s) <- allSteps <> drawnSteps])
+            ( concat
+                [ stepEvents s
+                | AnyStep _ (SomeStep s) <- allSteps <> drawnSteps <> historicalSteps
+                ]
+            )
 
 {- | Every way these names clash or miss an outcome: the steps' names, the
 event each outcome reader reads, and the events the steps declare.

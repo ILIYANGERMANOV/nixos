@@ -177,7 +177,7 @@ RUN one option below
   at skip_refactor: an optional block - take one option below, then state next
   options:
     state record skip_refactor.run - on to refactor
-    state record skip_refactor.skip - on to review
+    state record skip_refactor.skip - on to spawn_review
   fuel: low
   Low: skip it when the task is trivial: state record skip_refactor.skip
 
@@ -185,18 +185,23 @@ RUN one option below
 SPAWN refactorer background: no
   at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback refactorer; otherwise never; then state next
   outcomes:
-    refactor.done - on to review
+    refactor.done - on to spawn_review
   fuel: low
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
-== review
-SPAWN review-lead background: no
-  at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
-  outcomes:
-    review.clean - on to describe
-    review.rows - on to pick
+== spawn_review
+RUN state brief engineer
+  at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
   fuel: low
-Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-review` on the branch against the requirements file.
+
+== review
+RUN end your turn
+  at review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: low
 
 == pick
 RUN one option below
@@ -206,7 +211,7 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -456,7 +461,7 @@ RUN one option below
   at skip_refactor: an optional block - take one option below, then state next
   options:
     state record skip_refactor.run - on to refactor
-    state record skip_refactor.skip - on to review
+    state record skip_refactor.skip - on to spawn_review
   fuel: balanced
   Balanced: skip it at or below 100 changed lines, else run it
 
@@ -464,18 +469,23 @@ RUN one option below
 SPAWN refactorer background: no
   at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback refactorer; otherwise never; then state next
   outcomes:
-    refactor.done - on to review
+    refactor.done - on to spawn_review
   fuel: balanced
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
-== review
-SPAWN review-lead background: no
-  at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
-  outcomes:
-    review.clean - on to describe
-    review.rows - on to pick
+== spawn_review
+RUN state brief engineer
+  at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
   fuel: balanced
-Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-review` on the branch against the requirements file.
+
+== review
+RUN end your turn
+  at review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
 
 == pick
 RUN one option below
@@ -485,7 +495,7 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -741,18 +751,23 @@ RUN state record skip_refactor.run
 SPAWN refactorer background: no
   at refactor: a step a refactorer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback refactorer; otherwise never; then state next
   outcomes:
-    refactor.done - on to review
+    refactor.done - on to spawn_review
   fuel: max
 Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
-== review
-SPAWN review-lead background: no
-  at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next
-  outcomes:
-    review.clean - on to describe
-    review.rows - on to pick
+== spawn_review
+RUN state brief engineer
+  at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    state brief engineer - fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on
   fuel: max
-Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-review` on the branch against the requirements file.
+
+== review
+RUN end your turn
+  at review: children at work - each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: max
 
 == pick
 RUN one option below
@@ -762,7 +777,7 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: max
   Re-reviews: 0 of 20 used, 20 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no

@@ -308,7 +308,7 @@ import State.Run.Event (
     InstructionKind (GoalInstruction),
     NonBlank,
     Note (..),
-    Picks,
+    Picks (..),
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -1537,39 +1537,43 @@ execute steps = \case
                         )
     OnRun command ->
         -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
-        reviewingHere >>= \case
-            Left failure -> pure (Left failure)
-            Right reviewing -> do
-                -- And the file the command names, and the run's files.
-                file <- traverse readAt (fileOf command)
-                unknown <- Monad.filterM unstored (evidenceOf command)
-                again <- rereadable
-                handingBack
-                    steps
-                    ( \stamp run ->
-                        ending
-                            again
-                            (readBytes (toList file))
-                            stamp
-                            run
-                            ( planOf
-                                steps
-                                stamp.head
-                                file
-                                unknown
-                                reviewing
-                                run.g
-                                run.state
-                                (keptLines run)
-                                (nextAsk run)
-                                command
-                            )
-                    )
-                    <&> \case
-                        -- With no run, nothing says where the run is: every event is named.
-                        NoRun | RecordUnknown name <- command -> Left (anyEvent name)
-                        NoRun -> Left noRun
-                        Ran result -> result
+        (\reviewing judged -> (,) <$> reviewing <*> judged)
+            <$> reviewingHere
+            <*> childJudgedHere command
+            >>= \case
+                Left failure -> pure (Left failure)
+                Right (reviewing, judged) -> do
+                    -- And the file the command names, and the run's files.
+                    file <- traverse readAt (fileOf command)
+                    unknown <- Monad.filterM unstored (evidenceOf command)
+                    again <- rereadable
+                    handingBack
+                        steps
+                        ( \stamp run ->
+                            ending
+                                again
+                                (readBytes (toList file))
+                                stamp
+                                run
+                                ( planOf
+                                    steps
+                                    stamp.head
+                                    file
+                                    unknown
+                                    reviewing
+                                    judged
+                                    run.g
+                                    run.state
+                                    (keptLines run)
+                                    (nextAsk run)
+                                    command
+                                )
+                        )
+                        <&> \case
+                            -- With no run, nothing says where the run is: every event is named.
+                            NoRun | RecordUnknown name <- command -> Left (anyEvent name)
+                            NoRun -> Left noRun
+                            Ran result -> result
   where
     fileOf = \case
         Record recording -> case recording of
@@ -1589,6 +1593,7 @@ execute steps = \case
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
+            Picking {} -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
         ShowRun -> Nothing
@@ -1629,6 +1634,19 @@ reviewingHere =
                 Just (Right _) -> pure (Right OwnLog)
                 Just (Left _) -> pure (Right OwnLog)
                 Nothing -> pure (Right OwnLog)
+
+{- | For a pick, the judgement of the latest child review run of the run
+here ('childJudgement'), read without the lock as 'reviewingHere' reads; for
+any other command, none is read.
+-}
+childJudgedHere ::
+    (Git :> es, Log :> es) => RunCommand -> Eff es (Either Failure (Maybe Picks))
+childJudgedHere = \case
+    Record (Picking {}) ->
+        (worktreeHere >>= either (const (pure Nothing)) runAt) >>= \case
+            Nothing -> pure (Right Nothing)
+            Just run -> childJudgement run
+    _ -> pure (Right Nothing)
 
 -- | The requirements the run's review is checked against, where it keeps them.
 reviewRequirements :: RequirementsAt Requirements -> RunState -> Requirements
@@ -2352,6 +2370,7 @@ recordedAs after recording written = case recording of
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
     Judging _ _ -> recorded written
+    Picking {} -> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
     Filing _ -> recorded written
@@ -2423,6 +2442,8 @@ planOf ::
     [EventRef] ->
     -- | Where the run keeps the requirements its review is checked against.
     RequirementsAt Requirements ->
+    -- | For a pick, the latest child review run's judgement.
+    Maybe Picks ->
     OpenGraph ->
     RunState ->
     -- | The run's log, voided lines left out.
@@ -2430,7 +2451,7 @@ planOf ::
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file unstoredEvidence reviewing g state kept next = \case
+planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept next = \case
     -- A review run under a parent reviews the parent's requirements: it edits none of its own.
     Record (AddsRequirement _) | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementChanged _ _))
@@ -2481,7 +2502,8 @@ planOf steps worktreeHead file unstoredEvidence reviewing g state kept next = \c
             -- The event's seq: the next, after the file's registration.
             QId _ first = next
             n = first + genericLength registered
-        event <- unlogged (recordedEvent g state reviewed worktreeHead n recording)
+        event <-
+            unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
         -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
         case reviewing of
             OwnLog -> Right ()
@@ -2715,6 +2737,7 @@ fileRead recording file = case recording of
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
+    Picking {} -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2761,12 +2784,15 @@ recordedEvent ::
     RunState ->
     -- | The requirements the run's review is checked against, which a verdict judges.
     Requirements ->
+    -- | For a pick, the latest child review run's judgement.
+    Maybe Picks ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-recordedEvent g state reviewed worktreeHead n recording =
-    Fold.inScope g state <$> namedEvent g state reviewed worktreeHead n recording
+recordedEvent g state reviewed judged worktreeHead n recording =
+    Fold.inScope g state
+        <$> namedEvent g state reviewed judged worktreeHead n recording
 
 {- | The event a recording names, from HEAD;
 a gap met at the step the run is at, by the role its flow runs; and from
@@ -2777,11 +2803,12 @@ namedEvent ::
     OpenGraph ->
     RunState ->
     Requirements ->
+    Maybe Picks ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-namedEvent g state reviewed worktreeHead n = \case
+namedEvent g state reviewed judged worktreeHead n = \case
     Plain event -> Right event
     Filing gap ->
         Right
@@ -2826,8 +2853,15 @@ namedEvent g state reviewed worktreeHead n = \case
         Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
-    Judging verdicts event ->
-        event . Map.fromList
+    Judging verdicts event -> event <$> keyed verdicts
+    Picking rows verdicts event ->
+        event <$> case (childPick, Set.null rows && null verdicts) of
+            (Just picks, True) -> childPicked picks
+            (Just _, False) -> Picks rows <$> keyed verdicts
+            (Nothing, _) -> Picks rows <$> keyed verdicts
+  where
+    keyed verdicts =
+        Map.fromList
             <$> traverse
                 ( \(rid, judgement) ->
                     (,judgement)
@@ -2838,7 +2872,20 @@ namedEvent g state reviewed worktreeHead n = \case
                             )
                 )
                 verdicts
-  where
+    -- Right after its child review run, a pick with none typed is the child's judgement.
+    childPick = if Fold.inFirstRound g state then judged else Nothing
+    childPicked picks = case Requirement.judgedAgainst reviewed picks of
+        Right found -> Picks found.rows <$> keyed (Map.toList found.verdicts)
+        Left unjudged ->
+            Left
+                ( Failure
+                    BadInput
+                    "the child review's judgement"
+                    ( "it has no verdict on "
+                        <> Text.intercalate ", " (map Requirement.requirementIdText (toList unjudged))
+                    )
+                    "record the pick with a --verdict R<n>=<met|not-met|unverified> for each requirement, and its --row labels"
+                )
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state
     refusedAs :: Either Fold.Refusal a -> Either Failure a

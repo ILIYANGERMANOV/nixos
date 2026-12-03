@@ -56,7 +56,8 @@ import State.Flow.Combinator (
     upTo,
     upToByFuel,
  )
-import State.FlowName (FlowName (EngineerFlow))
+import State.Flow.Role.Review (ReviewRunS, reviewRun)
+import State.FlowName (FlowName (EngineerFlow, ReviewFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan qualified as Fan
 import State.Step.Gather (GatherStep (..), Sing (..))
@@ -237,16 +238,21 @@ type BuildS =
         :>> DoS Implement
         :>> SkippableS 'Diff (DoS Refactor)
 
-{- | The review flow, one 'Diff' in and one out, so another flow can glue it
-in: whoever does supplies the requirements the diff must meet. A clean
-review exits early; one with rows hands on its findings. A clean review or
-re-review, or a final pick, takes the exit: 'Catch' joins it with the fixed
-diff.
+{- | The review block, one 'Diff' in and one out, so another flow can glue it
+in: whoever does supplies the requirements the diff must meet. It forks a
+child review run (@state init --parent --flow review@), which reviews the
+diff against the parent's requirements, and waits for its hand-back; the
+judged join then hands its findings to pick, which reads the child's
+judgement. A clean child review reaches pick with no rows: pick takes
+@final@.
 -}
 review :: Flow ReviewS 'Diff 'Nothing 'Diff
-review = Catch (Do Review :> fixReReview)
+review = Fork reviews reviewRun :> Await reviews :> Do Judged :> fixReReview
+  where
+    -- Named as the engineer's state was: the await's state is @review@, the fork's @spawn_review@.
+    reviews = Group "review" (ChildRuns ReviewFlow)
 
-type ReviewS = CatchS (DoS Review :>> FixReReviewS)
+type ReviewS = ForkS ReviewRunS :>> AwaitS :>> DoS Judged :>> FixReReviewS
 
 {- | Pick, fix and re-review the fix until a pick is final or a re-review
 clean. Each @pick.loop@ spends a re-review, #351's @n(m)@: once none is

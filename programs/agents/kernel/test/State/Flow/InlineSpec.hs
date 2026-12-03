@@ -156,6 +156,7 @@ plan names in its event: the fold keys the plan on the log's own seq.
 recorded :: [Text] -> Step
 recorded argv steps state = case parseCommand steps argv of
     Right (_, Right (OnRun (Record recording)))
-        | Right event <- recordedEvent inline state state.requirements Nothing 0 recording ->
+        | Right event <-
+            recordedEvent inline state state.requirements Nothing Nothing 0 recording ->
             event
     _ -> error ("not a recording of this test: " <> show argv)

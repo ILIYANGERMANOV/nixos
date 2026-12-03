@@ -118,7 +118,7 @@ recordedIn steps state argv = case parseCommand steps argv of
         either
             (const Nothing)
             Just
-            (recordedEvent tenXGraph state state.requirements Nothing 99 recording)
+            (recordedEvent tenXGraph state state.requirements Nothing Nothing 99 recording)
     _ -> Nothing
 
 {- | A recording naming the task, and the event it writes given the seq of

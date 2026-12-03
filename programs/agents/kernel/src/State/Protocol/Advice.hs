@@ -219,7 +219,7 @@ import State.Run.Fold (
     askingChildren,
     awaitedOpen,
     budgets,
-    childFork,
+    childFlowAt,
     correction,
     currentFan,
     fanIn,
@@ -646,8 +646,8 @@ advise steps g facts state =
                 plain (extendOrGo place budget)
         (At place, _) -> case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s) <> told s)
-            Nothing -> plain . Run $ case childFork g place of
-                Just _ -> spawnChildOption :| []
+            Nothing -> plain . Run $ case childFlowAt g place of
+                Just flow -> spawnChildOption flow :| []
                 Nothing ->
                     one
                         ("state record the " <> stateNameText (placeName place) <> " state's outcome")

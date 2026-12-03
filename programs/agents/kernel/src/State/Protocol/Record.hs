@@ -42,7 +42,7 @@ import Numeric (showHex)
 import Numeric.Natural (Natural)
 import State.Artifact (FileKind, parseUri, uriRule)
 import State.Artifact qualified as Artifact
-import State.Category.Flow (ScopePath, nameText, unqualify)
+import State.Category.Flow (ScopePath, nameText, roleText, unqualify)
 import State.Category.Fuel (
     choices,
     fuelName,
@@ -62,11 +62,13 @@ import State.Category.Graph (
 import State.Category.Meter (AtCap (..))
 import State.Category.Path (landing)
 import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
+import State.FlowName (FlowName (..))
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
 import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
 import State.Role (drawnOutcomes)
+import State.Role qualified as Role
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
 import State.Run.Codec qualified as Codec
@@ -182,6 +184,11 @@ data Recording
       requirement's version now, refusing an id unknown or dropped.
       -}
       Judging [(RequirementId, Judgement)] (Map VerdictKey Judgement -> Event)
+    | {- | A pick's rows and verdicts, the verdicts keyed as 'Judging''s;
+      with none typed in the review's first round, the child review run's
+      judgement instead.
+      -}
+      Picking (Set Label) [(RequirementId, Judgement)] (Picks -> Event)
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -238,15 +245,27 @@ extendOption =
         (Text.unwords ["state record", extend.name, usageOf extend])
         "when the user goes on: the used-up budgets here start afresh"
 
-{- | At a fork of child runs (the chief's delegate): the brief to fill in
-and spawn the child with. Nothing is recorded here: the child's init moves
+{- | At a fork of child runs of the flow (the chief's delegate, the
+engineer's review): the brief to fill in and spawn the child with, by the
+role that leads the flow. Nothing is recorded here: the child's init moves
 the run on.
 -}
-spawnChildOption :: Option
-spawnChildOption =
+spawnChildOption :: FlowName -> Option
+spawnChildOption flow =
     commandOption
-        "state brief engineer"
-        "fill it in and spawn an engineer with it (state brief 10x: a 10x); record nothing - the child's state init --parent moves this run on"
+        ("state brief " <> roleText (Role.role flow).name)
+        ( "fill it in and spawn "
+            <> spawned
+            <> "; record nothing - the child's state init --parent moves this run on"
+        )
+  where
+    spawned = case flow of
+        -- The chief's delegate may be a 10x.
+        EngineerFlow -> "an engineer with it (state brief 10x: a 10x)"
+        TenXFlow -> "a 10x with it"
+        ReviewFlow -> "a review-lead with it"
+        ArchitectFlow -> "an architect with it"
+        ChiefFlow -> "a chief with it"
 
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
@@ -428,17 +447,18 @@ recordables =
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
            , atHead Refactor RefactorDone
-           , atHead Review ReviewClean
-           , atHead Review ReviewRows
-           , picks PickRows PickFinal
-           , picks PickRows PickLoop
+           , picks PickRows PickFinal Picking
+           , picks PickRows PickLoop Picking
            , -- A fixer's hand-back with no Touches line touches no area.
              commitAt Fix FixDone Set.empty
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
            , tier
            , grouping
-           , picks Judge JudgeDone
+           , picks
+                Judge
+                JudgeDone
+                (\rows verdicts done -> Judging verdicts (done . Picks rows))
            , nothing HandBackDone
            , atHead Describe DescribeDone
            , atHead Visual VisualDone
@@ -556,7 +576,7 @@ recordables =
                     (Bifunctor.first refusalText . parseTouches)
                     (option "touches" a)
         _ -> Left "no arguments: the head is HEAD"
-    picks s done = outcome
+    picks s done judging = outcome
         (builtEvent s done)
         ""
         [ Flag "row" "<label>" Repeated
@@ -565,9 +585,10 @@ recordables =
         $ \a -> case a.positional of
             [] ->
                 ( \verdicts ->
-                    Judging
+                    judging
+                        (Set.fromList (map Label (options "row" a)))
                         verdicts
-                        (tookIn a.scope . done . Picks (Set.fromList (map Label (options "row" a))))
+                        (tookIn a.scope . done)
                 )
                     <$> traverse verdict (options "verdict" a)
             _ -> Left "rows and verdicts are options"

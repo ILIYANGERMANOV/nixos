@@ -29,6 +29,8 @@ module State.Run.Fold (
     agentEndedIn,
     forkingAt,
     childFork,
+    childFlowAt,
+    inFirstRound,
     childFan,
     Holder (..),
     taskHolder,
@@ -100,7 +102,7 @@ import Control.Monad (foldM, void)
 import Data.Bifunctor qualified as Bifunctor
 import Data.Foldable (for_, maximumBy, toList, traverse_)
 import Data.Functor ((<&>))
-import Data.List (find, genericLength, isSuffixOf, partition)
+import Data.List (find, genericLength, isSuffixOf, partition, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -161,6 +163,7 @@ import State.Category.Step (
     SomeOutcome (..),
     SomeStep (..),
     StepSet (stepName),
+    exitEvent,
     stateNameText,
     stepAwaits,
  )
@@ -275,7 +278,11 @@ import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Request (Outcome (..), RequestStep)
 import State.Step.Request qualified as Request
-import State.Step.Review (Outcome (..), ReviewStep)
+import State.Step.Review (
+    Outcome (..),
+    ReviewStep (Review),
+    Sing (PickRows, Review),
+ )
 import State.Step.ReviewRun (Outcome (..), ReviewRunStep)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
@@ -923,6 +930,8 @@ applyEvent g state n = \case
     Gapped gap -> going (Right state {gaps = state.gaps <> [(n, Tracked gap Gap.Open)]})
     -- A step moved: an agent works the run again.
     Took scope (AnyOutcome PickLayer some) -> going (working <$> handle PickHandler g state (Picked n scope some))
+    Took scope outcome@(AnyOutcome ReviewLayer (SomeOutcome Review _ inline)) ->
+        going (working <$> reviewedInline g n state (tookEvent scope outcome) inline)
     Took scope outcome@(AnyOutcome _ (SomeOutcome s _ _))
         | stepAwaits s ->
             going (working <$> handle AwaitHandler g state (Settles n scope outcome))
@@ -1282,6 +1291,32 @@ movedOn g n edge state =
         , askedHere = []
         }
 
+{- | An old run's own first review ('State.Step.Review.Review'), logged
+where the review block's fork of a child review run now stands: it moves
+the run on as that child would have, by the fork, its await and the
+judged join, to pick. A clean one goes on by pick's @final@ too, the
+block's exit, where the clean review went.
+-}
+reviewedInline ::
+    OpenGraph ->
+    Natural ->
+    RunState ->
+    EventName ->
+    Outcome Review l ->
+    Either Refusal RunState
+reviewedInline g n state name inline = case forkingAt g state of
+    Nothing -> Left (NoEdge state.at name)
+    Just (spawned, _) ->
+        let atPick = joined g n (movedOn g n spawned state)
+            final = EventName (nodeName atPick.at) (exitEvent PickRows).outcome
+         in case inline of
+                ReviewRows _ -> Right atPick
+                ReviewClean _ ->
+                    maybe
+                        (Left (NoEdge atPick.at name))
+                        (\(_, edge) -> Right (movedOn g n edge atPick))
+                        (edgeHere g atPick final)
+
 {- | An untasked child's @init@: the run is at the 'State.Category.Flow.Fork'
 of a group of child runs ('forkingAt'), and goes on by its @spawned@. The
 child is kept in the fan-out of the group's 'State.Category.Flow.Await',
@@ -1328,6 +1363,15 @@ childFork g place = case Map.lookup place g.groupStates of
                     , other == group
                     , StateName name <- [awaited.name]
                     ]
+        Agents _ -> Nothing
+    Just (Awaiting _) -> Nothing
+    Nothing -> Nothing
+
+-- | The flow of the child runs a 'State.Category.Flow.Fork' at the place starts, if it starts runs.
+childFlowAt :: OpenGraph -> Place -> Maybe FlowName
+childFlowAt g place = case Map.lookup place g.groupStates of
+    Just (Forking group) -> case group.runner of
+        ChildRuns flow -> Just flow
         Agents _ -> Nothing
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing
@@ -2619,6 +2663,21 @@ enter g n back from to current = Map.mapMaybeWithKey around g.loops
         (True, Just done) | inside loop from && not (restarts loop) -> Just done
         (True, _) -> Just (firstRound n)
 
+{- | No back-arrow has brought the run round to its state again: it is in
+the first round of the innermost loop around it, or in no loop. A review's
+first pick is, right after its child review run.
+-}
+inFirstRound :: OpenGraph -> RunState -> Bool
+inFirstRound g state = case state.at of
+    At place ->
+        case sortOn
+            (Set.size . (.body) . snd)
+            (filter (Set.member place . (.body) . snd) (Map.toList g.loops)) of
+            (name, _) : _ -> maybe True ((== 1) . length) (Map.lookup name state.rounds)
+            [] -> True
+    Out -> True
+    Exit -> True
+
 -- | A loop's rounds from its first, opened by the line of this seq.
 firstRound :: Natural -> NonEmpty Round
 firstRound n = Round n Set.empty :| []
@@ -2637,6 +2696,7 @@ judgedBy = \case
     PickLoop picks -> Just (Map.keysSet picks.verdicts)
     ReviewClean _ -> Nothing
     ReviewRows _ -> Nothing
+    JudgedDone -> Nothing
     FixDone _ -> Nothing
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
@@ -2656,6 +2716,7 @@ reviewProblems = \case
     PickLoop picks -> picked picks
     ReviewClean _ -> Set.empty
     ReviewRows _ -> Set.empty
+    JudgedDone -> Set.empty
     FixDone _ -> Set.empty
     ReReviewClean _ -> Set.empty
     ReReviewRows _ -> Set.empty

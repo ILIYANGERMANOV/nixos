@@ -13,6 +13,7 @@ module State.Step.Catalog (
     outcomeDecoders,
     AnyStep (..),
     allSteps,
+    historicalSteps,
     unrecordedEvents,
     termSteps,
     termSkips,
@@ -82,7 +83,7 @@ import State.Step.Gather (GatherStep)
 import State.Step.Pick (PickStep, pickOutcomes)
 import State.Step.Plan (PlanStep)
 import State.Step.Request (RequestStep)
-import State.Step.Review (ReviewStep)
+import State.Step.Review (ReviewStep, Sing (Review))
 import State.Step.ReviewRun (ReviewRunStep)
 import State.Step.Ship (ShipStep)
 import State.Step.Ticket (TicketStep)
@@ -195,6 +196,13 @@ allSteps :: [AnyStep]
 allSteps = concatMap stepsOf layers
   where
     stepsOf (SomeLayer l) = map (AnyStep l) layerSteps
+
+{- | The steps no flow draws any more, whose outcomes old logs still hold:
+their readers stay (ADR 0023), so each old line decodes, and the fold
+replays it. No layer lists them, so none has a row or a state.
+-}
+historicalSteps :: [AnyStep]
+historicalSteps = [AnyStep ReviewLayer (SomeStep Review)]
 
 {- | The step outcomes no lead records: a forked child's done, which its
 worker's hand-back carries, and a pure join's, which passes at once.

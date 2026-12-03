@@ -208,7 +208,14 @@ spec = describe "State.Run.Fold" $ do
         foldr
             Set.delete
             outcomeNames
-            ( map outcomeEvent [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
+            ( map
+                outcomeEvent
+                -- The engineer's own first review is historical: no flow draws it.
+                [ outcome ResearchHandedBack
+                , outcome ReviewCodeHandedBack
+                , outcome (ReviewClean sha)
+                , outcome (ReviewRows sha)
+                ]
                 <> unrecordedEvents
             )
             `shouldBe` Set.fromList
