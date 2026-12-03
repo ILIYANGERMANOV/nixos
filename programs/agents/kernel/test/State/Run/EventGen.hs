@@ -770,9 +770,9 @@ templates =
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
     , outcome (TierDone (Tiered Code noFacts))
-    , outcome GroupDone
+    , outcome (GroupDone [])
     , outcome AwaitReviewersDone
-    , outcome JudgeDone
+    , outcome (JudgeDone (Picks Set.empty Map.empty))
     , outcome HandBackDone
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
@@ -871,9 +871,11 @@ likeIn = \case
                 Tiered
                     <$> Gen.enumBounded
                     <*> (DiffFacts <$> Gen.bool <*> Gen.bool <*> Gen.bool <*> Gen.bool)
-        GroupDone -> pure GroupDone
+        GroupDone _ ->
+            GroupDone
+                <$> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
         AwaitReviewersDone -> pure AwaitReviewersDone
-        JudgeDone -> pure JudgeDone
+        JudgeDone _ -> JudgeDone <$> genPicks
         HandBackDone -> pure HandBackDone
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha

@@ -1185,7 +1185,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` ["STOP rounds review", "HANDBACK BLOCKED out of rounds: review"]
 
     describe "heldBy" $ do
-        let fixer = [Worker (AgentRole "fixer") 7 Nothing]
+        let fixer = [Worker (AgentRole "fixer") 7 Nothing Nothing]
             finished =
                 Advice
                     (Done (OutputEnd (Just (Url "https://pr/1"))))
@@ -1199,7 +1199,7 @@ spec = describe "State.Protocol.Advice" $ do
             "holds a hand-back to a parent while a worker is at work, naming it in house format"
             $ heldBy child fixer finished
                 `shouldBe` finished
-                    { action = AwaitWorker (Worker (AgentRole "fixer") 7 Nothing)
+                    { action = AwaitWorker (Worker (AgentRole "fixer") 7 Nothing Nothing)
                     , leads = []
                     , facts =
                         [ "state handback: fixer span 7 is still at work - its hand-back is not recorded"
@@ -1215,7 +1215,7 @@ spec = describe "State.Protocol.Advice" $ do
               ]
                 `shouldBe` [finished, finished, finished {action = Spawn (AgentRole "fixer") Nothing}]
         it "awaits the worker by its role and span" $
-            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7 Nothing))
+            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7 Nothing Nothing))
                 `shouldBe` "AWAIT worker fixer span 7"
 
     describe "ownAsk" $ do

@@ -5,8 +5,9 @@ a text change as the next version, a drop as a tombstone, and the file
 module State.RequirementSpec (spec) where
 
 import Control.Monad (foldM)
-import Data.Either (fromRight)
-import Data.List (nub)
+import Data.Either (fromRight, isRight)
+import Data.Foldable (toList)
+import Data.List (genericLength, nub, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -14,6 +15,8 @@ import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Category.Fuel (monotone)
+import State.Category.Meter (Limit (..), limitAtMost)
 import State.Requirement (
     Refusal (..),
     Requirement (..),
@@ -177,8 +180,44 @@ spec = describe "requirements" $ do
                 cover 10 "a stale verdict" (not (null stale))
                 Requirement.totality requirements (Set.fromList (current <> stale <> legacy))
                     === [rid | (rid, _) <- live, rid `notElem` judged]
+
+        it
+            "partition: groups are accepted iff each live requirement sits in exactly one, no other id in any, within the cap"
+            . hedgehog
+            $ do
+                requirements <- lenient <$> forAll (Gen.list (Range.linear 0 12) genEdit)
+                let live = map fst (Requirement.live requirements)
+                groups <-
+                    forAll
+                        ( Gen.choice
+                            [ Gen.shuffle live >>= chunks
+                            , Gen.list
+                                (Range.linear 0 4)
+                                (Gen.nonEmpty (Range.linear 1 3) (r <$> Gen.integral (Range.linear 1 14)))
+                            ]
+                        )
+                cap <-
+                    forAll (Gen.choice [UpTo <$> Gen.integral (Range.linear 0 5), pure PerGroup])
+                let exact = sort (concatMap toList groups) == live
+                    fits = case cap of
+                        UpTo most -> genericLength groups <= most
+                        PerGroup -> True
+                cover 10 "a partition within the cap" (exact && fits)
+                cover 5 "a partition past the cap" (exact && not fits)
+                cover 10 "no partition" (not exact)
+                isRight (Requirement.partition cap requirements groups) === (exact && fits)
+
+        it "the requirement-groups cap allows each Fuel level at least the one below" $
+            monotone limitAtMost Requirement.requirementGroups `shouldBe` True
   where
     r = requirementId
+    -- The ids split, in order, into non-empty groups of any size.
+    chunks = \case
+        [] -> pure []
+        rid : rest -> do
+            n <- Gen.int (Range.linear 0 (length rest))
+            let (more, after) = splitAt n rest
+            ((rid :| more) :) <$> chunks after
 
 -- | An edit as @state requirement@ takes it: an add takes the next id.
 data Edit = Add Requirement | Change RequirementId NonBlank | Drop RequirementId

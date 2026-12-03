@@ -125,7 +125,13 @@ import State.Protocol.Record (
     sliceAddUsage,
     spawnChildOption,
  )
-import State.Review.Reviewer (lockedText)
+import State.Requirement.Id (requirementIdText)
+import State.Review.Reviewer (
+    ReviewerId,
+    lockedText,
+    reviewerId,
+    reviewerIdText,
+ )
 import State.Review.Seed (GroupCount (..), Tiered (..), lockedReviewers)
 import State.Role (
     FlowName (..),
@@ -229,6 +235,8 @@ import State.Run.Fold (
 import State.Run.Id (sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer (ReviewerWork)
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice (
     Count (..),
     Sending (..),
@@ -241,7 +249,14 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (firstLine, tshow)
-import State.Step.Artifact (shaText, verdictKeyText)
+import State.Step.Artifact (
+    Label (..),
+    Picks (..),
+    VerdictKey (..),
+    judgementText,
+    shaText,
+    verdictKeyText,
+ )
 import State.Step.Build (Outcome (..), Sing (Draft, Implement, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
@@ -252,7 +267,7 @@ import State.Step.Plan (
     Sing (Confirm, PlanS, Present),
     correctionText,
  )
-import State.Step.ReviewRun (Sing (GroupS, TierS))
+import State.Step.ReviewRun (Sing (AwaitReviewers, GroupS, TierS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
@@ -378,7 +393,7 @@ data Action
     deriving stock (Eq, Show)
 
 -- | What a spawned worker takes: a task of the 10x's breakdown, or a slice of the engineer's plan.
-data Assignment = ForTask TaskId | ForSlice SliceId
+data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer ReviewerId
     deriving stock (Eq, Show)
 
 -- | What a run names at its end, by its flow: 'endRefs' renders it.
@@ -389,6 +404,10 @@ data End
       ArchitectEnd FilePath (Maybe Url) [Url]
     | -- | The url of what the run's flow ends in, when the run keeps one.
       OutputEnd (Maybe Url)
+    | {- | A review run's judgement, its one hand-back: a verdict per
+      requirement id, then the findings it keeps. None before @judge@.
+      -}
+      ReviewEnd (Maybe Picks)
     deriving stock (Eq, Show)
 
 {- | The one outcome the shell records before advising, when the facts or the
@@ -512,6 +531,8 @@ advise steps g facts state =
                 filter
                     (/= action)
                     (slicesAtOnce (fuelOf state) askedKinds state.endedUnreported state.slices)
+            | place.name == stepName AwaitReviewers ->
+                filter (/= action) (reviewersAtOnce (fuelOf state) state.reviewers)
         (Nothing, Nothing, _) -> []
         (Just _, _, _) -> []
     -- Where the step's outcomes lead, for an action at a step that takes none of them itself.
@@ -580,6 +601,11 @@ advise steps g facts state =
             | place.name == stepName Implement ->
                 ( atSlices g place (fuelOf state) askedKinds state.endedUnreported state.slices
                 , promptOf (row steps Implement)
+                )
+        (At place, _)
+            | place.name == stepName AwaitReviewers ->
+                ( atReviewers g place (fuelOf state) state.reviewers
+                , promptOf (row steps AwaitReviewers)
                 )
         (At place, _) | Just (Awaiting _) <- Map.lookup place g.groupStates -> plain (atAwait place)
         (At place, _)
@@ -1103,6 +1129,37 @@ atSlices g place fuel asked unreported work = case slicesAtOnce fuel asked unrep
                     NonEmpty.<| recordOutcomes g place Implement
                 )
 
+{- | At @await_reviewers@: send a worker to each reviewer that takes one,
+all at once ('reviewersAtOnce'); else end the turn while one runs; once
+every reviewer is done, on. A reviewer spent and not done leaves only by a
+drop, which a locked one refuses: the lead stops the run then.
+-}
+atReviewers :: OpenGraph -> Place -> Category.Fuel -> ReviewerWork -> Action
+atReviewers g place fuel work = case reviewersAtOnce fuel work of
+    first : _ -> first
+    [] -> case (Work.busy Reviewer.kind work, Work.unsettled Reviewer.kind work) of
+        (_ : _, _) ->
+            Run
+                ( one
+                    "end your turn"
+                    "until a running reviewer hands back: its hand-back is recorded, then state next"
+                )
+        ([], _ : _) ->
+            Run
+                ( commandOption
+                    "state reviewer drop <id>"
+                    "a spent group's reviewer leaves the plan; a locked one never does, so stop the run"
+                    :| []
+                )
+        ([], []) -> Run (recordOutcomes g place AwaitReviewers)
+
+-- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
+reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
+reviewersAtOnce fuel work =
+    [ Spawn Reviewer.kind.worker (Just (ForReviewer (reviewerId reviewer)))
+    | reviewer <- Reviewer.sendable fuel work
+    ]
+
 {- | What the lead does at once at @implement@, in the plan's order: pipe
 in the hand-back of each slice whose worker ended with none recorded
 (@unreported@, 'State.Run.Fold.endedUnreported'), merge each finished
@@ -1233,7 +1290,7 @@ endOf facts state = case state.start.flow of
     EngineerFlow -> output
     TenXFlow -> output
     ChiefFlow -> output
-    ReviewFlow -> output
+    ReviewFlow -> ReviewEnd state.judgement
   where
     output =
         OutputEnd
@@ -1245,6 +1302,18 @@ endRefs = \case
     ArchitectEnd notes ticket prs ->
         Text.pack notes : map urlText (maybeToList ticket <> prs)
     OutputEnd url -> maybeToList (urlText <$> url)
+    ReviewEnd Nothing -> []
+    ReviewEnd (Just picks) ->
+        [ verdictText key <> "=" <> judgementText judgement
+        | (key, judgement) <- Map.toList picks.verdicts
+        ]
+            <> case Set.toList picks.rows of
+                [] -> ["findings: none"]
+                rows -> ["findings: " <> Text.intercalate ", " [label | Label label <- rows]]
+  where
+    verdictText = \case
+        Keyed rid _ -> requirementIdText rid
+        Legacy text -> text
 
 {- | The url of what the run's flow ends in, when the run keeps one: a PR's,
 a ticket's, or a request's, the url recorded last. No step records a url for
@@ -1506,6 +1575,7 @@ deliver start = \case
     assignmentArg = \case
         ForTask task -> " --task " <> taskIdText task
         ForSlice slice -> " --slice " <> sliceIdText slice
+        ForReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
     awaiting waiting refs =
         (if has Event.Await then "" else "HANDBACK ")
@@ -1629,6 +1699,12 @@ atLine steps g state = case state.at of
             atPlace place (meaning place) :| foldMap reviewsLine state.start.reviews
         | place.name == stepName GroupS ->
             atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
+        | place.name == stepName AwaitReviewers ->
+            atPlace place (meaning place)
+                :| [ "each reviewer's brief opens with the line "
+                        <> Reviewer.briefPrefix
+                        <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
+                   ]
     At place -> atPlace place (meaning place) :| []
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []

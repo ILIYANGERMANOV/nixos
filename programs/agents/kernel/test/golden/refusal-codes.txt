@@ -63,6 +63,10 @@ unknown_reviewer
 reviewer_exists
 reviewer_dropped
 requirement_unjudged
+grouped_not_live
+groups_overlap
+requirement_ungrouped
+too_many_groups
 not_at_fan
 not_voidable
 void_breaks

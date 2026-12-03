@@ -25,16 +25,25 @@ module State.Requirement (
     dropped,
     verdictKey,
     totality,
+    requirementGroups,
+    GroupingRefusal (..),
+    partition,
     markdown,
     statusLine,
 ) where
 
+import Data.Foldable (toList)
 import Data.Functor ((<&>))
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Numeric.Natural (Natural)
+import State.Category.Fuel (PerFuel (..))
+import State.Category.Meter (Limit (..), allowed)
 import State.Requirement.Id (
     RequirementId,
     Version (..),
@@ -148,6 +157,51 @@ totality requirements judged =
     | (rid, versioned) <- live requirements
     , Set.notMember (Keyed rid versioned.version) judged
     ]
+
+{- | How many requirement groups a review draws at most, by Fuel: Max's
+"all" is no cap, a group per requirement at most.
+-}
+requirementGroups :: PerFuel Limit
+requirementGroups = PerFuel {low = UpTo 1, balanced = UpTo 4, max = PerGroup}
+
+-- | Why requirement groups are refused.
+data GroupingRefusal
+    = -- | Ids no live requirement has: unknown or dropped.
+      NotLive (NonEmpty RequirementId)
+    | -- | Ids in more than one group, or twice in one.
+      Overlapping (NonEmpty RequirementId)
+    | -- | Live requirements in no group.
+      Ungrouped (NonEmpty RequirementId)
+    | -- | More groups than the cap: the count, then the cap.
+      TooManyGroups Natural Natural
+    deriving stock (Eq, Show)
+
+{- | The groups partition the live requirements, within the cap: each live
+requirement in exactly one group, every id in a group live. No live
+requirement and no group is a partition.
+-}
+partition ::
+    Limit -> Requirements -> [NonEmpty RequirementId] -> Either GroupingRefusal ()
+partition cap requirements groups =
+    case ( NonEmpty.nonEmpty
+            [rid | rid <- Set.toAscList (Set.fromList grouped), Set.notMember rid alive]
+         , NonEmpty.nonEmpty
+            ( Map.keys
+                (Map.filter (> (1 :: Int)) (Map.fromListWith (+) [(rid, 1) | rid <- grouped]))
+            )
+         , NonEmpty.nonEmpty (Set.toAscList (Set.difference alive (Set.fromList grouped)))
+         , allowed cap
+         ) of
+        (Just unknown, _, _, _) -> Left (NotLive unknown)
+        (Nothing, Just twice, _, _) -> Left (Overlapping twice)
+        (Nothing, Nothing, Just left, _) -> Left (Ungrouped left)
+        (Nothing, Nothing, Nothing, Just most)
+            | count > most -> Left (TooManyGroups count most)
+        (Nothing, Nothing, Nothing, _) -> Right ()
+  where
+    grouped = concatMap toList groups
+    alive = Set.fromList (map fst (live requirements))
+    count = fromIntegral (length groups)
 
 liveAt :: RequirementId -> Requirements -> Either Refusal Versioned
 liveAt rid (Requirements entries) = case Map.lookup rid entries of

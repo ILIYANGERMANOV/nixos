@@ -55,6 +55,171 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                        )
         loggedEvents world `shouldReturn` []
 
+    describe "the walk from group to the hand-back" $ do
+        it
+            "plants the locked set and a reviewer per group, spawns, awaits, judges, hands back"
+            $ \world -> do
+                atGroup world
+                _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
+                planted <- loggedEvents world
+                advised <- succeeded =<< state world ["next"]
+                locked <- state world ["reviewer", "drop", "blockers"]
+                listed <- reviewerLines world
+                spawnReviewer world "a1" "blockers"
+                spawnReviewer world "a2" "G1"
+                running <- reviewerLines world
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nNo blockers.\n")
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nR2 unmet.\n")
+                done <- reviewerLines world
+                awaited <- succeeded =<< state world ["next"]
+                _ <- succeeded =<< state world ["record", "await_reviewers.done"]
+                partial <- state world ["record", "judge.done", "--verdict", "R1=met"]
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            [ "record"
+                            , "judge.done"
+                            , "--row"
+                            , "B1"
+                            , "--verdict"
+                            , "R1=met"
+                            , "--verdict"
+                            , "R2=not-met"
+                            ]
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                ended <- succeeded =<< state world ["next"]
+
+                drop (length planted - 3) planted
+                    `shouldBe` ["group.done", "reviewer_planted", "reviewer_planted"]
+                filter ("SPAWN " `Text.isPrefixOf`) advised
+                    `shouldBe` [ "SPAWN reviewer --reviewer blockers background: yes"
+                               , "SPAWN reviewer --reviewer G1 background: yes"
+                               ]
+                (locked.code, take 1 locked.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state reviewer: reviewer blockers - locked reviewers cannot be dropped: the kernel's rule seeded it"
+                                   ]
+                               )
+                listed
+                    `shouldBe` [ "reviewer blockers (locked, standard): planned"
+                               , "reviewer G1 (group of R1 R2): planned"
+                               ]
+                running
+                    `shouldBe` [ "reviewer blockers (locked, standard): running"
+                               , "reviewer G1 (group of R1 R2): running"
+                               ]
+                done
+                    `shouldBe` [ "reviewer blockers (locked, standard): done"
+                               , "reviewer G1 (group of R1 R2): done"
+                               ]
+                take 1 awaited `shouldBe` ["RUN state record await_reviewers.done"]
+                (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
+                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
+
+        it "with no requirement group, plants the regressions reviewer too" $ \world -> do
+            _ <- atTier world ["--pr", prUrl]
+            _ <- succeeded =<< state world ["record", "tier.done", "code"]
+            _ <- succeeded =<< state world ["record", "group.done"]
+            listed <- reviewerLines world
+            listed
+                `shouldBe` [ "reviewer blockers (locked, standard): planned"
+                           , "reviewer regressions (locked): planned"
+                           ]
+
+        it "refuses groups that leave a live requirement out, or overlap" $ \world -> do
+            atGroup world
+            refused <-
+                traverse
+                    (state world)
+                    [ ["record", "group.done", "R1"]
+                    , ["record", "group.done", "R1,R2", "R2"]
+                    , ["record", "group.done", "R1,R2,R3"]
+                    ]
+            map (.code) refused `shouldBe` [2, 2, 2]
+            map (any ("fix: state requirements" `Text.isPrefixOf`) . (.err)) refused
+                `shouldBe` [True, True, True]
+
+        it "refuses more groups than the Fuel's cap" $ \world -> do
+            _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+            _ <- succeeded =<< state world ["record", "fuel.set", "low"]
+            _ <- succeeded =<< state world ["record", "tier.done", "code"]
+            addRequirements world
+            refused <- state world ["record", "group.done", "R1", "R2"]
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the requirement groups - 2 groups, past the cap of 1 at the run's Fuel"
+                               ]
+                           )
+
+        it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
+            atGroup world
+            _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
+            spawnReviewer world "a1" "blockers"
+            spawnReviewer world "a2" "G1"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
+            _ <- succeeded =<< state world ["record", "await_reviewers.done"]
+            _ <-
+                succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
+            refused <-
+                state
+                    world
+                    [ "record"
+                    , "judge.done"
+                    , "--verdict"
+                    , "R1=met"
+                    , "--verdict"
+                    , "R2=met"
+                    , "--verdict"
+                    , "R3=met"
+                    ]
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: the requirement groups - R3 sit in no group: each live requirement sits in one"
+                               ]
+                           )
+
+-- | A Balanced review of a PR at @group@, its code tier seeding blockers, with requirements R1 and R2.
+atGroup :: IORef World -> IO ()
+atGroup world = do
+    _ <- atTier world ["--pr", prUrl]
+    _ <- succeeded =<< state world ["record", "tier.done", "code"]
+    addRequirements world
+
+addRequirements :: IORef World -> IO ()
+addRequirements world = do
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
+    pure ()
+
+-- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
+spawnReviewer :: IORef World -> Text -> Text -> IO ()
+spawnReviewer world agent reviewer = do
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "spawn"
+                (spawnedWith "reviewer" agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+    _ <- succeeded =<< hook world "bind" (spawnResultOf "reviewer" agent)
+    pure ()
+
+reviewerLines :: IORef World -> IO [Text]
+reviewerLines world =
+    filter ("reviewer " `Text.isPrefixOf`) <$> (succeeded =<< state world ["tasks"])
+
 -- | A review run of this target past its Fuel, at Balanced; @state next@'s advice at tier.
 atTier :: IORef World -> [Text] -> IO [Text]
 atTier world target = do

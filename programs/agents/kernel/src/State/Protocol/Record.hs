@@ -31,6 +31,7 @@ import Data.Aeson.Key qualified as Key
 import Data.Bifunctor qualified as Bifunctor
 import Data.Char (ord)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
@@ -436,9 +437,9 @@ recordables =
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
            , tier
-           , nothing GroupDone
+           , grouping
            , nothing AwaitReviewersDone
-           , nothing JudgeDone
+           , picks Judge JudgeDone
            , nothing HandBackDone
            , atHead Describe DescribeDone
            , atHead Visual VisualDone
@@ -595,6 +596,16 @@ recordables =
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
+    -- Each argument one group, its ids by commas; no argument, no group.
+    grouping =
+        outcome (builtEvent GroupS GroupDone) "[R<n>,... ...]" [] $ \a ->
+            Plain . tookIn a.scope . GroupDone <$> traverse requirementGroup a.positional
+    requirementGroup raw =
+        traverse
+            (known "requirement id" Requirement.parseRequirementId)
+            (Text.splitOn "," raw)
+            >>= maybe (Left "a requirement group names one id at least") Right
+                . NonEmpty.nonEmpty
     verdict raw = case Text.breakOn "=" raw of
         (requirement, judgement)
             | Just rid <- Requirement.parseRequirementId requirement

@@ -12,10 +12,14 @@ by Fuel: a skill reads its row for what, its text how.
 | Slices per plan | up to 8 | up to 20 | up to 100 |
 | Retries per slice | up to 1 | up to 2 | up to 5 |
 | Successors per slice | up to 3 | up to 6 | up to 20 |
+| Reviewers per plan | up to 5 | up to 8 | up to 100 |
+| Retries per reviewer | up to 1 | up to 1 | up to 2 |
+| Successors per reviewer | up to 1 | up to 2 | up to 3 |
+| Requirement groups | up to 1 | up to 4 | all |
 | Skippable when trivial | `refine`, `refactor` | none | none |
 | Refactor | unless trivial, quick: items 1-3, no `tests.md` | above about 100 changed lines | always |
 | Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
-| Review agents | the Low sweep, else as Balanced | blockers; house rules, tests where they apply; up to 2 requirement groups | all, one per group |
+| Review agents | the Low sweep, else as Balanced | blockers; house rules, tests where they apply; up to 4 requirement groups | all, one per group |
 | Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 20 |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |

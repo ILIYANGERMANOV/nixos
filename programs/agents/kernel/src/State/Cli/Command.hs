@@ -137,7 +137,7 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (reviewerIdText)
+import State.Review.Reviewer (parseReviewerId, reviewerIdText)
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -172,6 +172,7 @@ import State.Run.Event (
     Event (
         RequirementChanged,
         RequirementDropped,
+        ReviewerDropped,
         SliceAdded,
         SliceDropped,
         TaskDropped
@@ -784,6 +785,10 @@ commandInfo steps scope =
                 "requirements"
                 "Print the requirements file pragmatic-review reads"
                 (pure (Right (OnRun ListRequirements)))
+            , sub
+                "reviewer"
+                "Drop a requirement group's reviewer; a locked one is never dropped"
+                (Optparse.hsubparser reviewerDrop)
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
                     HandOver
@@ -1066,6 +1071,15 @@ commandInfo steps scope =
         sub "drop" "Drop a live requirement: its id is never used again" $
             fmap (OnRun . Record . Plain . RequirementDropped) . requirementIdOf
                 <$> textArgument "<id>"
+    reviewerDrop =
+        sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
+            fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
+                <$> textArgument "<id>"
+    reviewerIdOf raw =
+        parsedOr
+            ("reviewer " <> raw)
+            "a reviewer's id is a lane's name or G<n>, as state show lists it"
+            (parseReviewerId raw)
     requirementIdOf raw =
         parsedOr
             ("requirement " <> raw)
@@ -1999,6 +2013,27 @@ explain g fuel at = \case
                 <> choices judgementText
                 <> "> each"
             )
+    Ungroupable refusal -> case refusal of
+        Requirement.NotLive ids ->
+            refused
+                "the requirement groups"
+                ("no live requirement has " <> requirementIds ids <> ": unknown or dropped")
+                regroupFix
+        Requirement.Overlapping ids ->
+            refused
+                "the requirement groups"
+                (requirementIds ids <> " sit in more than one group: each sits in exactly one")
+                regroupFix
+        Requirement.Ungrouped ids ->
+            refused
+                "the requirement groups"
+                (requirementIds ids <> " sit in no group: each live requirement sits in one")
+                regroupFix
+        Requirement.TooManyGroups count cap ->
+            refused
+                "the requirement groups"
+                (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
+                regroupFix
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -2117,6 +2152,11 @@ explain g fuel at = \case
     triage qid = rule qid <> " | state forward " <> qid
     versionText (Work.Revision n) = "v" <> tshow n
     reviewer = ("reviewer " <>) . reviewerIdText
+    requirementIds = Text.unwords . map Requirement.requirementIdText . toList
+    -- At @group@ the groups are drawn anew; past it, the run goes back to draw them.
+    regroupFix =
+        "state requirements, then state record group.done <R<n>,... per group>"
+            <> "; past group, state override group <why> first"
     reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
     reviewersListed = "state show lists the reviewers"
     reviewerRefused = \case
@@ -2332,6 +2372,11 @@ refusalCode =
                 Reviewer.KeptLocked {} -> "reviewer_locked"
                 Reviewer.SpanRefused spanned -> spanCode Reviewer.kind.noun spanned
             Unjudged {} -> "requirement_unjudged"
+            Ungroupable inner -> case inner of
+                Requirement.NotLive {} -> "grouped_not_live"
+                Requirement.Overlapping {} -> "groups_overlap"
+                Requirement.Ungrouped {} -> "requirement_ungrouped"
+                Requirement.TooManyGroups {} -> "too_many_groups"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"

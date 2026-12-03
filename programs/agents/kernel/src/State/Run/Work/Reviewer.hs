@@ -19,6 +19,12 @@ module State.Run.Work.Reviewer (
     dropped,
     seeding,
     regrouped,
+    briefPrefix,
+    briefLine,
+    briefReviewer,
+    sent,
+    ended,
+    sendable,
     Lifecycle (..),
     lifecycle,
     reviewerLine,
@@ -26,8 +32,10 @@ module State.Run.Work.Reviewer (
 
 import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Maybe (isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Void (Void, absurd)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
@@ -39,10 +47,16 @@ import State.Review.Reviewer (
     ReviewerId (..),
     laneOf,
     originText,
+    parseReviewerId,
     reviewerId,
     reviewerIdText,
  )
-import State.Run.Event (ChildTask (..), Event (..))
+import State.Run.Event (
+    ChildTask (..),
+    Event (ReviewerDropped, ReviewerPlanted),
+    SpanEnding (..),
+    TokenWord (..),
+ )
 import State.Run.Work (
     AsSpan (..),
     Attempt (..),
@@ -130,6 +144,75 @@ regrouped groups work =
   where
     next = 1 + maximum (0 : [n | GroupId n <- Set.toList (Set.union live work.dropped)])
     live = Set.fromList (map reviewerId (Work.nodesOf kind work))
+
+{- | The line a reviewer's brief opens with, naming the reviewer it works:
+the spawn hook reads it back ('briefReviewer').
+-}
+briefLine :: ReviewerId -> Text
+briefLine reviewer = briefPrefix <> " " <> reviewerIdText reviewer
+
+briefPrefix :: Text
+briefPrefix = "Reviewer:"
+
+{- | The reviewer a worker of this role works, by its first @Reviewer: <id>@
+line ('briefLine'): only the kind's worker works one.
+-}
+briefReviewer :: AgentRole -> Text -> Maybe ReviewerId
+briefReviewer role brief
+    | role == kind.worker =
+        listToMaybe
+            [ reviewer
+            | line <- Text.lines brief
+            , Just rest <- [Text.stripPrefix briefPrefix (Text.strip line)]
+            , Just reviewer <- [parseReviewerId (Text.strip rest)]
+            ]
+    | otherwise = Nothing
+
+{- | A worker's span started on the reviewer its brief names: its next
+attempt, refused once its retries or successors are spent. A brief naming
+no reviewer of the plan moves none: a review-lead working as another
+run's worker spawns reviewers the run never planted.
+-}
+sent :: Fuel -> ReviewerId -> ReviewerWork -> Either Refusal ReviewerWork
+sent fuel reviewer work = case Work.lookupNode kind work reviewer of
+    Just _ ->
+        first
+            SpanRefused
+            (Work.sent kind fuel reviewer (Work.versionOf work reviewer) work)
+    Nothing -> Right work
+
+{- | A reviewer's worker's span ended: @READY@ does the reviewer, @FAILED@
+or @BLOCKED@ or no hand-back fails it, so a retry may follow, and a
+question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
+moves none.
+-}
+ended :: ReviewerId -> SpanEnding -> ReviewerWork -> Either Refusal ReviewerWork
+ended reviewer ending work = case Work.lookupNode kind work reviewer of
+    Just _ ->
+        first
+            SpanRefused
+            (Work.ended kind reviewer (Work.versionOf work reviewer) (endingOf ending) work)
+    Nothing -> Right work
+  where
+    endingOf = \case
+        WithHandback ReadyWord _ -> Completed
+        WithHandback FailedWord _ -> Failed
+        WithHandback BlockedWord _ -> Failed
+        WithHandback NeedsDecisionWord _ -> HandedOver
+        WithHandback AwaitWord _ -> HandedOver
+        NoHandback -> Failed
+
+{- | The reviewers to send a worker to now, in the plan's order: none of
+its workers runs, none completed it, and its retries and successors are
+not spent at this Fuel.
+-}
+sendable :: Fuel -> ReviewerWork -> [Reviewer]
+sendable fuel work =
+    [ reviewer
+    | reviewer <- Work.ready kind [] work
+    , let this = reviewerId reviewer
+    , isNothing (Work.closed kind fuel work this (Work.versionOf work this))
+    ]
 
 -- | Where a reviewer stands, in order.
 data Lifecycle

@@ -2351,6 +2351,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                 ( registered
                     <> [event]
                     <> toList (Fold.implementedBy g state n worktreeHead event)
+                    <> Fold.plantedBy g state n event
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
             )

@@ -163,6 +163,10 @@ samples =
         , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists reviewer)))
         , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped reviewer)))
         , Unjudged (requirement :| [])
+        , Ungroupable (Requirement.NotLive (requirement :| []))
+        , Ungroupable (Requirement.Overlapping (requirement :| []))
+        , Ungroupable (Requirement.Ungrouped (requirement :| []))
+        , Ungroupable (Requirement.TooManyGroups 2 1)
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted

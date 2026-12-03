@@ -161,7 +161,7 @@ let
         task = "Review: read the diff (`gh pr diff <url>` for a PR, `git diff <base>...HEAD` for a base) and judge its tier and facts as `references/first-pass.md` says. Record `tier.done <docs-only|code|sensitive>`, adding `--changes-model` when it changes the data model, `--changes-tests` when it changes tests or a mutant survived, `--sweep-hit` when the docs-only sweep hit, and `--trivial` when Low's sweep finds it trivial.";
       };
       group = reviewStep {
-        task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done`. The kernel seeds the locked reviewers this step names: never drop one.";
+        task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
       };
       await_reviewers = reviewStep {
         task = "Review: spawn one `reviewer` per locked reviewer and per requirement group, as pragmatic-review's spawn phase says. Record `await_reviewers.done` once each handed back.";

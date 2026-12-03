@@ -54,6 +54,8 @@ module State.Cli.Shell.World (
     asSession,
     transcriptFile,
     handedBack,
+    handedBackBy,
+    spawnedWith,
     spawned,
     spawnedAs,
     spawnedSlice,
@@ -579,13 +581,17 @@ transcriptFile = "/home/u/.claude/projects/p/s1.jsonl"
 
 -- | A subagent of this role hands back @READY@.
 handedBack :: Text -> LBS.ByteString
-handedBack role =
+handedBack role = handedBackBy role "a1" "READY\nDone.\n"
+
+-- | A subagent of this role and id hands back this report.
+handedBackBy :: Text -> Text -> Text -> LBS.ByteString
+handedBackBy role agent report =
     hookEvent
-        (object ["id" .= String "a1", "role" .= role])
+        (object ["id" .= agent, "role" .= role])
         [ "event" .= String "beforeTool"
         , "tool" .= String "handback"
         , "call" .= Null
-        , "input" .= object ["message" .= String "READY\nDone.\n"]
+        , "input" .= object ["message" .= report]
         , "history" .= ([] :: [Text])
         , "usage" .= Null
         ]
