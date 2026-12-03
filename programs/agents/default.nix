@@ -255,7 +255,7 @@ in
     }
     {
       name = "roles";
-      path = builtins.deepSeq roles roleLib.check;
+      path = builtins.deepSeq roles (roleLib.check ./roles);
     }
     {
       name = "flows";

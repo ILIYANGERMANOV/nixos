@@ -44,7 +44,8 @@ paths:
 - `passes/budget.nix` - the agnostic size budget (`agents-frontend.md`).
 - `role.nix` - `mkRole` throws on any unknown field, capability, operation,
   tier, effort or cache: a backend's format may ignore a misspelled field, and a dropped
-  tool list would widen a role.
+  tool list would widen a role. `partsOf` lists how a `role.md` text breaks
+  the role shape (`agents-roles.md`); its check runs it over every role.
 - `derive.nix` - derived roles, stage A (#351 section 8): a role's
   capabilities, skills, operations and prose are the union of its rows in
   `flows/steps.nix`, its `steps` and `offFlow` work; `engineer` and `review-lead` preload only the prose

@@ -28,6 +28,30 @@ paths:
   the 10x audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
   `checker`; the QA executor `qa-runner`.
 
+### The shape of a role.md
+
+Every `role.md` has one shape, so a small model finds each part in the same
+place. `checks.agents` fails a role that breaks it.
+
+- `# <Title>`, then one role sentence: what the role is ("You fix what your
+  brief names and nothing else.").
+- Then the parts, once each and in order. `partsOf` in `lib/role.nix` holds
+  the heading list, the one source: Task (what to do and why), Where to look
+  (inputs and files), Example, Steps, Output (what the hand-back holds).
+- No other `##` heading: put more detail under a `###` inside a part. Lines in
+  a code fence or an `<example>` block do not count as headings.
+- `## Example` holds at least one `<example>`...`</example>` block, concrete
+  and taken from the role's real work. Two or more sit inside one
+  `<examples>`, and each shows a different case (Anthropic prompting
+  guidance: relevant, diverse, tagged).
+- A role that wraps a preloaded skill (`engineer`, `refactorer`,
+  `researcher`, `review-lead`) gives one-line Steps and Output that point at
+  that skill.
+- Preloads are never restated in a `role.md`: they are the derived record.
+- Optional, last: `## Read when needed`, for files loaded lazily, one level
+  deep. One bullet each: "Read `<file>` when <trigger>." A lazy file over 100
+  lines opens with a table of contents (written rule, not checked).
+
 ### Adding a role
 
 Add `roles/<name>/{role.nix,role.md}`, a row of `flows/steps.nix` it runs

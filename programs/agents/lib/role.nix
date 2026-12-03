@@ -100,6 +100,102 @@ let
     else
       record;
 
+  # The parts every role.md holds after its `# <Title>` line and role sentence:
+  # exactly these `##` headings, once each, in this order, as markdownlint
+  # MD043 (required-headings). `## Read when needed` may follow them, last.
+  # Fixed names and order are easy to check and easy for a small model to find.
+  parts = [
+    "Task"
+    "Where to look"
+    "Example"
+    "Steps"
+    "Output"
+  ];
+  lazy = "Read when needed";
+
+  # The ways a role.md text breaks the shape, [] when it holds it. Lines in a
+  # code fence or an <example> block are not the role's own headings, as
+  # CommonMark 0.31.2 (4.5, 4.6) would not read them as this file's sections.
+  partsOf =
+    text:
+    let
+      lines = lib.splitString "\n" text;
+      scan = lib.foldl' scanLine {
+        fence = null;
+        example = false;
+        examples = false;
+        section = null;
+        headings = [ ];
+        sentence = false;
+        found = 0;
+        bare = 0;
+      } (lib.tail lines);
+      inherit (scan) headings;
+      known = parts ++ [ lazy ];
+      missing = lib.subtractLists headings parts;
+      unknown = lib.filter (heading: !lib.elem heading known) headings;
+      twice = lib.unique (lib.filter (heading: lib.count (h: h == heading) headings > 1) headings);
+      exact = headings == parts || headings == known;
+    in
+    lib.optional (builtins.match "# .+" (lib.head lines) == null) "no `# <Title>` first line"
+    ++ lib.optional (!scan.sentence) "no role sentence before `## Task`"
+    ++ map (part: "missing `## ${part}`") missing
+    ++ map (heading: "unknown heading `## ${heading}`") unknown
+    ++ map (heading: "`## ${heading}` twice") twice
+    ++ lib.optional (
+      missing == [ ] && unknown == [ ] && twice == [ ] && !exact
+    ) "parts out of order, `## ${lazy}` last"
+    ++ lib.optional (
+      lib.elem "Example" headings && scan.found == 0
+    ) "`## Example` holds no <example> block"
+    ++ lib.optional (
+      scan.found > 1 && scan.bare > 0
+    ) "two or more <example> blocks outside one <examples>"
+    ++ lib.optional (scan.fence != null) "an unclosed code fence"
+    ++ lib.optional scan.example "an unclosed <example>";
+
+  # One line of partsOf's scan. A fence closes on a run of its own character at
+  # least as long; an <example> on the line holding `</example>`.
+  scanLine =
+    s: line:
+    let
+      opens = builtins.match " {0,3}(`{3,}|~{3,}).*" line;
+      closes = builtins.match " {0,3}(`+|~+)[[:space:]]*" line;
+      heading = builtins.match "## (.+)" line;
+      trimmed = lib.trim line;
+      inExample = s.section == "Example";
+    in
+    if s.fence != null then
+      s
+      // {
+        fence = if closes != null && lib.hasPrefix s.fence (lib.head closes) then null else s.fence;
+      }
+    else if opens != null then
+      s // { fence = lib.head opens; }
+    else if s.example then
+      s // { example = !lib.hasInfix "</example>" line; }
+    else if lib.hasPrefix "<examples>" trimmed then
+      s // { examples = true; }
+    else if lib.hasPrefix "</examples>" trimmed then
+      s // { examples = false; }
+    else if lib.hasPrefix "<example>" trimmed then
+      s
+      // {
+        example = !lib.hasInfix "</example>" line;
+        found = s.found + (if inExample then 1 else 0);
+        bare = s.bare + (if inExample && !s.examples then 1 else 0);
+      }
+    else if heading != null then
+      s
+      // {
+        section = lib.trim (lib.head heading);
+        headings = s.headings ++ [ (lib.trim (lib.head heading)) ];
+      }
+    else if s.section == null && trimmed != "" then
+      s // { sentence = true; }
+    else
+      s;
+
   # Role name -> its role.nix.
   discover =
     dir:
@@ -107,10 +203,22 @@ let
       lib.filterAttrs (name: type: type == "directory" && name != "shared") (builtins.readDir dir)
     );
 
-  # Each way to break a record is refused, and discovery finds the one role in a
-  # fixture that also holds shared/ and a plain file.
+  # Each way to break a record or a role.md is refused, discovery finds the one
+  # role in a fixture that also holds shared/ and a plain file, and every role in
+  # `dir` holds the shape.
   check =
+    dir:
     let
+      offShape = lib.filterAttrs (_: found: found != [ ]) (
+        lib.mapAttrs (_: file: partsOf (builtins.readFile (dirOf file + "/role.md"))) (discover dir)
+      );
+      shaped = body: "# Title\n\nYou do one thing.\n\n" + body;
+      task = "## Task\n\nDo it.\n\n## Where to look\n\nThe brief.\n\n";
+      tail = "## Steps\n\n1. Act.\n\n## Output\n\n`DONE`.\n";
+      example = "<example>\nIn, out.\n</example>\n\n";
+      validText = shaped (task + "## Example\n\n" + example + tail);
+      problems = text: partsOf text != [ ];
+      lists = problem: text: lib.elem problem (partsOf text);
       valid = {
         name = "valid";
         description = "A valid role.";
@@ -151,11 +259,67 @@ let
     assert lib.assertMsg (
       discover ./fixtures/roles == { alpha = ./fixtures/roles/alpha/role.nix; }
     ) "discover did not find exactly the role folders";
+    assert lib.assertMsg (offShape == { })
+      "role.md off the shape: ${
+        lib.concatStringsSep "; " (
+          lib.mapAttrsToList (name: found: "${name}: ${lib.concatStringsSep ", " found}") offShape
+        )
+      }";
+    assert lib.assertMsg (
+      partsOf validText == [ ]
+    ) "partsOf refused a valid role: ${toString (partsOf validText)}";
+    assert lib.assertMsg (lists "missing `## Example`" (
+      shaped (task + tail)
+    )) "partsOf did not list a missing `## Example`";
+    assert lib.assertMsg (problems (
+      lib.removePrefix "# Title\n" validText
+    )) "partsOf accepted no title";
+    assert lib.assertMsg (problems (
+      "# Title\n\n" + task + "## Example\n\n" + example + tail
+    )) "partsOf accepted no role sentence";
+    assert lib.assertMsg (lists "unknown heading `## Notes`" (
+      validText + "\n## Notes\n\nMore.\n"
+    )) "partsOf accepted an unknown heading";
+    assert lib.assertMsg (lists "`## Steps` twice" (
+      validText + "\n## Steps\n\nAgain.\n"
+    )) "partsOf accepted a part twice";
+    assert lib.assertMsg (problems (
+      shaped ("## Where to look\n\nThe brief.\n\n## Task\n\nDo it.\n\n## Example\n\n" + example + tail)
+    )) "partsOf accepted parts out of order";
+    assert lib.assertMsg (
+      partsOf (validText + "\n## Read when needed\n\n- Read `x.md` when y.\n") == [ ]
+    ) "partsOf refused `## Read when needed` last";
+    assert lib.assertMsg (problems (
+      shaped (
+        task + "## Example\n\n" + example + "## Read when needed\n\n- Read `x.md` when y.\n\n" + tail
+      )
+    )) "partsOf accepted `## Read when needed` before the last part";
+    assert lib.assertMsg (lists "`## Example` holds no <example> block" (
+      shaped (task + "## Example\n\nNone here.\n\n" + tail)
+    )) "partsOf accepted an `## Example` with no <example>";
+    assert lib.assertMsg (lists "two or more <example> blocks outside one <examples>" (
+      shaped (task + "## Example\n\n" + example + example + tail)
+    )) "partsOf accepted two bare <example> blocks";
+    assert lib.assertMsg (
+      partsOf (
+        shaped (task + "## Example\n\n<examples>\n" + example + example + "</examples>\n\n" + tail)
+      ) == [ ]
+    ) "partsOf refused two <example> blocks inside <examples>";
+    assert lib.assertMsg (
+      partsOf (validText + "\n```markdown\n## Notes\n```\n") == [ ]
+    ) "partsOf read a heading inside a code fence";
+    assert lib.assertMsg (
+      partsOf (shaped (task + "## Example\n\n<example>\n## Notes\n</example>\n\n" + tail)) == [ ]
+    ) "partsOf read a heading inside an <example>";
+    assert lib.assertMsg (lists "missing `## Example`" (
+      shaped (task + "~~~\n## Example\n<example>x</example>\n~~~\n\n" + tail)
+    )) "partsOf took a fenced `## Example` as the part";
     pkgs.writeText "role-check" "";
 in
 {
   inherit
     mkRole
+    partsOf
     discover
     check
     capabilities
