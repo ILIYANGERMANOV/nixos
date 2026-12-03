@@ -2265,10 +2265,12 @@ KERNEL_STEP = re.compile(r"^## ([a-z][a-z_]*)\s*$", re.MULTILINE)
 def job_key(kind: str, brief: str, commands: list[str]) -> str:
     """What an agent was started for: `<role> <step>` for a subagent whose brief
     holds a kernel step, else its role; `main /<first command>` for a lead, else `main`."""
-    match kind:
-        case "main":
-            return " ".join(["main", *(f"/{c}" for c in commands[:1])])
-        case role:
+    match kind, commands:
+        case "main", [first, *_]:
+            return f"main /{first}"
+        case "main", []:
+            return "main"
+        case role, _:
             step = KERNEL_STEP.search(brief)
             return role if step is None else f"{role} {step[1]}"
 
