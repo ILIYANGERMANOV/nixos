@@ -3,7 +3,15 @@ in pure code, then append to the log and print. Every decision is the
 kernel's; this module moves data between them and the effects, whose IO
 interpreters 'runShellIO' runs.
 -}
-module State.Cli.Shell (Shell, main, hook, runArgvIO, storeDurability, recordedEvent) where
+module State.Cli.Shell (
+    Shell,
+    main,
+    hook,
+    runArgvIO,
+    storeDurability,
+    recordedEvent,
+    childJudgement,
+) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException)
@@ -256,6 +264,7 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
+import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
@@ -299,6 +308,7 @@ import State.Run.Event (
     InstructionKind (GoalInstruction),
     NonBlank,
     Note (..),
+    Picks,
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
@@ -336,6 +346,7 @@ import State.Run.Event qualified as Event
 import State.Run.Fold (
     Append (..),
     Pending (asking, waits),
+    RequirementsAt (..),
     RunState (..),
     Waits (..),
     askedAt,
@@ -1524,36 +1535,41 @@ execute steps = \case
                                         Nothing -> workerHandback Nothing
                                     )
                         )
-    OnRun command -> do
-        -- Read before the lock, as GitHub is: the file the command names, and the run's files.
-        file <- traverse readAt (fileOf command)
-        unknown <- Monad.filterM unstored (evidenceOf command)
-        again <- rereadable
-        handingBack
-            steps
-            ( \stamp run ->
-                ending
-                    again
-                    (readBytes (toList file))
-                    stamp
-                    run
-                    ( planOf
-                        steps
-                        stamp.head
-                        file
-                        unknown
-                        run.g
-                        run.state
-                        (keptLines run)
-                        (nextAsk run)
-                        command
+    OnRun command ->
+        -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
+        reviewingHere >>= \case
+            Left failure -> pure (Left failure)
+            Right reviewing -> do
+                -- And the file the command names, and the run's files.
+                file <- traverse readAt (fileOf command)
+                unknown <- Monad.filterM unstored (evidenceOf command)
+                again <- rereadable
+                handingBack
+                    steps
+                    ( \stamp run ->
+                        ending
+                            again
+                            (readBytes (toList file))
+                            stamp
+                            run
+                            ( planOf
+                                steps
+                                stamp.head
+                                file
+                                unknown
+                                reviewing
+                                run.g
+                                run.state
+                                (keptLines run)
+                                (nextAsk run)
+                                command
+                            )
                     )
-            )
-            <&> \case
-                -- With no run, nothing says where the run is: every event is named.
-                NoRun | RecordUnknown name <- command -> Left (anyEvent name)
-                NoRun -> Left noRun
-                Ran result -> result
+                    <&> \case
+                        -- With no run, nothing says where the run is: every event is named.
+                        NoRun | RecordUnknown name <- command -> Left (anyEvent name)
+                        NoRun -> Left noRun
+                        Ran result -> result
   where
     fileOf = \case
         Record recording -> case recording of
@@ -1590,6 +1606,64 @@ execute steps = \case
         ListRequirements -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
+
+{- | Where the run here keeps the requirements its review is checked
+against ('Fold.requirementsAt'), a parent's read from the parent's log. Read
+without the lock: a parent's edit after the read is seen by the next
+command. With no run here none is read, and the command says there is none.
+-}
+reviewingHere ::
+    (Git :> es, Log :> es) => Eff es (Either Failure (RequirementsAt Requirements))
+reviewingHere =
+    (worktreeHere >>= either (const (pure Nothing)) runAt) >>= \case
+        Nothing -> pure (Right OwnLog)
+        Just run ->
+            Log.firstEvent run >>= \case
+                Just (Right first)
+                    | Just start <- Fold.runStart first.event ->
+                        sequenceA
+                            <$> traverse
+                                (fmap (fmap (.requirements)) . replayedRun)
+                                (Fold.requirementsAt start)
+                -- A log that does not start reads no further: the command refuses it.
+                Just (Right _) -> pure (Right OwnLog)
+                Just (Left _) -> pure (Right OwnLog)
+                Nothing -> pure (Right OwnLog)
+
+-- | The requirements the run's review is checked against, where it keeps them.
+reviewRequirements :: RequirementsAt Requirements -> RunState -> Requirements
+reviewRequirements at state = case at of
+    OwnLog -> state.requirements
+    ParentLog parents -> parents
+
+{- | The judgement the parent's latest child review run recorded at
+@judge@, read from the child's log: none with no child review, or before
+the latest one judged.
+-}
+childJudgement :: (Log :> es) => RunId -> Eff es (Either Failure (Maybe Picks))
+childJudgement parent = do
+    -- The store lists a run's children oldest first.
+    oldestFirst <- Monad.filterM reviews =<< Log.children parent
+    case reverse oldestFirst of
+        [] -> pure (Right Nothing)
+        latest : _ -> fmap (.judgement) <$> replayedRun latest
+  where
+    reviews child =
+        Log.firstEvent child <&> \case
+            Just (Right first) -> maybe False (isReview . (.flow)) (Fold.runStart first.event)
+            Just (Left _) -> False
+            Nothing -> False
+    isReview = \case
+        Reviews _ -> True
+        Leads _ -> False
+
+-- | The run's log replayed, read without the lock.
+replayedRun :: (Log :> es) => RunId -> Eff es (Either Failure RunState)
+replayedRun run =
+    Log.readUntil run Nothing <&> \case
+        Left unread -> Left (unreadRefusal run unread)
+        Right Log.Logged {events = []} -> Left (noSuchRun run)
+        Right Log.Logged {events = first : rest} -> snd <$> replayed run (first :| rest)
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -2347,6 +2421,8 @@ planOf ::
     Maybe Sha ->
     Maybe (AbsPath, Contents) ->
     [EventRef] ->
+    -- | Where the run keeps the requirements its review is checked against.
+    RequirementsAt Requirements ->
     OpenGraph ->
     RunState ->
     -- | The run's log, voided lines left out.
@@ -2354,7 +2430,13 @@ planOf ::
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file unstoredEvidence g state kept next = \case
+planOf steps worktreeHead file unstoredEvidence reviewing g state kept next = \case
+    -- A review run under a parent reviews the parent's requirements: it edits none of its own.
+    Record (AddsRequirement _) | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    Record (Plain (RequirementChanged _ _))
+        | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    Record (Plain (RequirementDropped _))
+        | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -2399,7 +2481,14 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             -- The event's seq: the next, after the file's registration.
             QId _ first = next
             n = first + genericLength registered
-        event <- unlogged (recordedEvent g state worktreeHead n recording)
+        event <- unlogged (recordedEvent g state reviewed worktreeHead n recording)
+        -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
+        case reviewing of
+            OwnLog -> Right ()
+            ParentLog parents ->
+                Bifunctor.first
+                    (Refusing . FoldRefused)
+                    (Fold.reviewHolds parents state n event)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @group.done@ plants,
@@ -2531,7 +2620,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             )
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
-    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown state.requirements)))
+    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
     Brief role (Whole task) -> case brief steps g state role task of
         Left unknown ->
             Left
@@ -2560,6 +2649,13 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                 )
         Right text -> Right (Plan [] (\_ _ -> printed text))
   where
+    reviewed = reviewRequirements reviewing state
+    parentsRequirements =
+        Failure
+            BadInput
+            "a requirement's edit"
+            "a review run under a parent run reviews the parent's requirements: it keeps none of its own"
+            "state requirement add|change|drop in the parent run's worktree"
     sectionsText = \case
         [] -> "the role runs no step"
         names ->
@@ -2663,12 +2759,14 @@ names, placed in the scope the run is in.
 recordedEvent ::
     OpenGraph ->
     RunState ->
+    -- | The requirements the run's review is checked against, which a verdict judges.
+    Requirements ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-recordedEvent g state worktreeHead n recording =
-    Fold.inScope g state <$> namedEvent g state worktreeHead n recording
+recordedEvent g state reviewed worktreeHead n recording =
+    Fold.inScope g state <$> namedEvent g state reviewed worktreeHead n recording
 
 {- | The event a recording names, from HEAD;
 a gap met at the step the run is at, by the role its flow runs; and from
@@ -2678,11 +2776,12 @@ refused as its event would be.
 namedEvent ::
     OpenGraph ->
     RunState ->
+    Requirements ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-namedEvent g state worktreeHead n = \case
+namedEvent g state reviewed worktreeHead n = \case
     Plain event -> Right event
     Filing gap ->
         Right
@@ -2735,7 +2834,7 @@ namedEvent g state worktreeHead n = \case
                         <$> refusedAs
                             ( Bifunctor.first
                                 Fold.RequirementRefused
-                                (Requirement.verdictKey rid state.requirements)
+                                (Requirement.verdictKey rid reviewed)
                             )
                 )
                 verdicts

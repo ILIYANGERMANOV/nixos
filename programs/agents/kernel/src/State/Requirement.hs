@@ -25,6 +25,8 @@ module State.Requirement (
     dropped,
     verdictKey,
     totality,
+    Judged (..),
+    judgedAgainst,
     requirementGroups,
     GroupingRefusal (..),
     partition,
@@ -53,7 +55,14 @@ import State.Requirement.Id (
     parseRequirementId,
     requirementIdText,
  )
-import State.Step.Artifact (NonBlank, VerdictKey (Keyed), nonBlankText)
+import State.Step.Artifact (
+    Judgement,
+    Label,
+    NonBlank,
+    Picks (..),
+    VerdictKey (Keyed),
+    nonBlankText,
+ )
 
 -- | Where a requirement comes from: the plan's acceptance criteria, a decision, a security topic, or feedback.
 data Source = Plan | Decision | Security | Feedback
@@ -161,6 +170,32 @@ totality requirements judged =
     | (rid, versioned) <- live requirements
     , Set.notMember (Keyed rid versioned.version) judged
     ]
+
+{- | A review's judgement read against the requirements it reviewed: the
+findings it keeps, as rows, and its verdict on each live requirement.
+-}
+data Judged = Judged {rows :: Set Label, verdicts :: Map RequirementId Judgement}
+    deriving stock (Eq, Show)
+
+{- | The judgement, when its verdicts judge every live requirement at its
+version now; else the live ones they do not ('totality'). A verdict on a
+dropped requirement, at an older version or by legacy text judges none.
+-}
+judgedAgainst :: Requirements -> Picks -> Either (NonEmpty RequirementId) Judged
+judgedAgainst requirements picks =
+    case NonEmpty.nonEmpty (totality requirements (Map.keysSet picks.verdicts)) of
+        Just unjudged -> Left unjudged
+        Nothing ->
+            Right
+                ( Judged
+                    picks.rows
+                    ( Map.fromList
+                        [ (rid, judgement)
+                        | (rid, versioned) <- live requirements
+                        , Just judgement <- [Map.lookup (Keyed rid versioned.version) picks.verdicts]
+                        ]
+                    )
+                )
 
 {- | How many requirement groups a review draws at most, by Fuel: Max's
 "all" is no cap, a group per requirement at most.

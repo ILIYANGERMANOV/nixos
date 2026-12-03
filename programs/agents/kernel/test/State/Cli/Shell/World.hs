@@ -10,6 +10,7 @@ module State.Cli.Shell.World (
     newWorld,
     state,
     stateIn,
+    inWorld,
     hook,
     succeeded,
     askedQId,
@@ -223,6 +224,30 @@ run ::
     (forall es. (Shell.Shell es) => Eff es ExitCode) ->
     IO Ran
 run world input program = atomicModifyIORef' world $ \w ->
+    let ((code, streams), after) = withDoubles input program w
+     in ( after
+        , Ran
+            (exitNumber code)
+            (Text.lines (decodeUtf8Lenient streams.stdout))
+            (Text.lines streams.stderr)
+            streams.stdout
+        )
+  where
+    exitNumber = \case
+        ExitSuccess -> 0
+        ExitFailure n -> n
+
+-- | A shell program run in the world, as a call runs it but for its streams: what it returns.
+inWorld :: IORef World -> (forall es. (Shell.Shell es) => Eff es a) -> IO a
+inWorld world program = atomicModifyIORef' world $ \w ->
+    let ((a, _), after) = withDoubles "" program w in (after, a)
+
+withDoubles ::
+    ByteString ->
+    (forall es. (Shell.Shell es) => Eff es a) ->
+    World ->
+    ((a, Streams), World)
+withDoubles input program w =
     let ((opened, disk), streams) =
             runPureEff
                 . runClockFixed w.clock
@@ -238,18 +263,8 @@ run world input program = atomicModifyIORef' world $ \w ->
                 . runRandomFixed w.entropy
                 $ program
         -- The double opens no file, so it refuses none.
-        ((code, entropy), runs) = either (error . show) id opened
-     in ( w {entropy, runs, disk}
-        , Ran
-            (exitNumber code)
-            (Text.lines (decodeUtf8Lenient streams.stdout))
-            (Text.lines streams.stderr)
-            streams.stdout
-        )
-  where
-    exitNumber = \case
-        ExitSuccess -> 0
-        ExitFailure n -> n
+        ((a, entropy), runs) = either (error . show) id opened
+     in ((a, streams), w {entropy, runs, disk})
 
 worktreeOf :: World -> Worktree
 worktreeOf w =

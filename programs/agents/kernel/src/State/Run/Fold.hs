@@ -46,6 +46,9 @@ module State.Run.Fold (
     Triaging (..),
     triaging,
     Refusal (..),
+    RequirementsAt (..),
+    requirementsAt,
+    reviewHolds,
     Append (..),
     Answering (..),
     handle,
@@ -1468,8 +1471,10 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     maybe (Right ()) (skipped state scope) effect.skip
     epicsOf effect.bases state
     traverse_ (sliced state.slices) effect.slicing
-    traverse_ (total state.requirements) effect.judged
-    traverse_ (reviewed state) effect.reviewing
+    case requirementsAt state.start of
+        OwnLog -> heldAgainst state.requirements state effect
+        -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
+        ParentLog _ -> Right ()
     case (edge.to == At from, awaitedOpen g state from) of
         (False, open) | open > 0 -> Left (StillOpen open)
         _ -> Right ()
@@ -1642,6 +1647,39 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , picked = Nothing
             }
 
+{- | Where a run keeps the requirements its review is checked against: its
+own log, or, for a review run started under a parent run, the parent's,
+which the review reads rather than copies. A run of another flow keeps its
+own.
+-}
+data RequirementsAt a = OwnLog | ParentLog a
+    deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+-- | Where the run this start begins keeps its review's requirements: a review run under a parent, in the parent's log.
+requirementsAt :: Start -> RequirementsAt RunId
+requirementsAt start = case start.flow of
+    Reviews _ -> case start.principal of
+        ByRole parent _ _ -> ParentLog parent.run
+        ByUser _ -> OwnLog
+        ByCaller _ -> OwnLog
+    Leads _ -> OwnLog
+
+{- | The outcome this event records, at seq @n@, holds against these
+requirements: its groups partition them, its verdicts judge each. The fold
+checks a run's own ('walked'); the shell, which reads the parent's log,
+checks a review run's under a parent with this before it writes.
+-}
+reviewHolds :: Requirements -> RunState -> Natural -> Event -> Either Refusal ()
+reviewHolds requirements state n event = case outcomeOf event of
+    Just (scope, outcome) -> heldAgainst requirements state (effects n scope outcome)
+    Nothing -> Right ()
+
+-- | What the outcome needs of the requirements it is checked against: a pick's or a judge's totality, a review's groups.
+heldAgainst :: Requirements -> RunState -> Effect -> Either Refusal ()
+heldAgainst requirements state effect = do
+    traverse_ (total requirements) effect.judged
+    traverse_ (reviewed requirements state) effect.reviewing
+
 -- | The tier and facts a @tier@ records.
 tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
 tieredBy = \case
@@ -1675,8 +1713,8 @@ cap at the run's Fuel. A diff swept alone
 ('sweptAlone') takes no group: the lead judges each requirement itself, as
 the judge's totality still asks.
 -}
-reviewed :: RunState -> Reviewing -> Either Refusal ()
-reviewed state = \case
+reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
+reviewed requirements state = \case
     Partitions groups -> partitioned groups
     StillPartitions ->
         partitioned
@@ -1690,7 +1728,7 @@ reviewed state = \case
                 Ungroupable
                 ( Requirement.partition
                     (atFuel (fuelOf state) Requirement.requirementGroups)
-                    state.requirements
+                    requirements
                     groups
                 )
     alone = any (sweptAlone (fuelOf state) . (.tier)) state.tiered
