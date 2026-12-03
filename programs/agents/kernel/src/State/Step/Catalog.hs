@@ -13,6 +13,7 @@ module State.Step.Catalog (
     outcomeDecoders,
     AnyStep (..),
     allSteps,
+    unrecordedEvents,
     termSteps,
     termSkips,
     flowOutcomes,
@@ -194,6 +195,26 @@ allSteps :: [AnyStep]
 allSteps = concatMap stepsOf layers
   where
     stepsOf (SomeLayer l) = map (AnyStep l) layerSteps
+
+{- | The step outcomes no lead records: a forked child's done, which its
+worker's hand-back carries, and a pure join's, which passes at once.
+-}
+unrecordedEvents :: [EventName]
+unrecordedEvents =
+    [ EventName (stepName s) name
+    | AnyStep _ (SomeStep s) <- allSteps
+    , name <- unrecorded (outcomes s)
+    ]
+  where
+    unrecorded :: Step.Outcomes e o -> [Step.OutcomeName]
+    unrecorded = \case
+        Step.ChildDone done -> [done]
+        Step.PureJoin join -> [join]
+        Step.Continues _ -> []
+        Step.ExitsOr _ _ -> []
+        Step.ExitsOneOf _ -> []
+        Step.Branches -> []
+        Step.OpensChildren -> []
 
 {- | The pick and skip steps of a term: a flow names its own, with its
 labels, so no layer lists them. In the term's order; a fork's child is

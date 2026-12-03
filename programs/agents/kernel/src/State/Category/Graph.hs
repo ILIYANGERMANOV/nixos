@@ -509,6 +509,7 @@ stepPart s = do
         OpensChildren -> Left (StaysOutside place)
         PureJoin join ->
             Right ([edge join (ToOut Here) (tyVal @o)], Map.singleton place join)
+        ChildDone done -> Right ([edge done (ToOut Here) (tyVal @o)], Map.empty)
     Right
         Part
             { inPorts = \Here -> ToState place

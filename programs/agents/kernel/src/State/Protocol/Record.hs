@@ -323,7 +323,9 @@ usageOf r =
         Switch -> "[--" <> flag.name <> "]"
     given flag = "--" <> flag.name <> " " <> flag.value
 
--- | Every event a lead records by hand, in the order a run meets them.
+{- | Every event a lead records by hand, in the order a run meets them: each
+step's outcome but 'State.Step.Catalog.unrecordedEvents'.
+-}
 recordables :: [Recordable]
 recordables =
     [ atRoot
@@ -424,8 +426,7 @@ recordables =
                         )
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
-           , -- No implement_slice.done or implement.done: a forked child's done and a pure join's, which no one records.
-             atHead Refactor RefactorDone
+           , atHead Refactor RefactorDone
            , atHead Review ReviewClean
            , atHead Review ReviewRows
            , picks PickRows PickFinal
@@ -435,8 +436,7 @@ recordables =
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
            , tier
-           , -- No review_group.done: a forked child's done, which a reviewer's span carries.
-             grouping
+           , grouping
            , picks Judge JudgeDone
            , nothing HandBackDone
            , atHead Describe DescribeDone

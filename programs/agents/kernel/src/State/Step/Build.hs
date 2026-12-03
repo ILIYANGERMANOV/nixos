@@ -79,7 +79,7 @@ instance StepSet BuildStep where
     outcomes = \case
         Draft -> Continues (OutcomeName "done")
         SliceS -> Continues (OutcomeName "done")
-        ImplementSlice -> Continues (OutcomeName "done")
+        ImplementSlice -> ChildDone (OutcomeName "done")
         Implement -> PureJoin (OutcomeName "done")
         Refactor -> Continues (OutcomeName "done")
 

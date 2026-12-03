@@ -93,7 +93,7 @@ instance StepSet ReviewRunStep where
     outcomes = \case
         TierS -> Continues (OutcomeName "done")
         GroupS -> Continues (OutcomeName "done")
-        ReviewGroup -> Continues (OutcomeName "done")
+        ReviewGroup -> ChildDone (OutcomeName "done")
         Judge -> Continues (OutcomeName "done")
         HandBack -> Continues (OutcomeName "done")
 

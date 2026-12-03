@@ -129,8 +129,12 @@ import State.Step.Artifact (
     Url (..),
     shellPathText,
  )
-import State.Step.Build (Outcome (..))
-import State.Step.Catalog (outcome, outcomeDecoders, outcomeEvent)
+import State.Step.Catalog (
+    outcome,
+    outcomeDecoders,
+    outcomeEvent,
+    unrecordedEvents,
+ )
 import State.Step.Plan (Outcome (..))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
@@ -222,14 +226,14 @@ spec = describe "State.Cli.Command" $ do
             "records every outcome a step or a flow declares, but a forked child's and a pure join's"
             $ [ eventText event
               | event <- map fst (outcomeDecoders <> drawnDecoders)
-              , event `notElem` unrecordable
+              , event `notElem` unrecordedEvents
               , eventText event `notElem` map (.name) recordables
               ]
                 `shouldBe` []
 
         it "records no forked child's or pure join's outcome: no one does" $
             [ name
-            | name <- map (eventText . outcomeEvent) unrecordableOutcomes
+            | name <- map eventText unrecordedEvents
             , name `elem` map (.name) recordables
             ]
                 `shouldBe` []
@@ -1175,13 +1179,6 @@ spec = describe "State.Cli.Command" $ do
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where
-    -- A forked child's done, which its worker's hand-back carries as its span's, and a pure join's, which passes at once.
-    unrecordableOutcomes =
-        [ outcome ImplementSliceDone
-        , outcome (ImplementDone (Commit sha Set.empty))
-        , outcome ReviewGroupDone
-        ]
-    unrecordable = map outcomeEvent unrecordableOutcomes
     -- At the gather, past the root's Fuel; then with a researcher open, at the refine block's skip, at simplify_plan, at confirm and at the fix loop's pick, past the happy path's first steps.
     fueled = [fuelSet Balanced]
     researched = fueled <> take 2 happyPath

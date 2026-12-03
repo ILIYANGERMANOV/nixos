@@ -159,7 +159,7 @@ import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (
-    Outcome (ImplementDone, ImplementSliceDone, SliceDone),
+    Outcome (ImplementDone, SliceDone),
     Sing (Refactor),
  )
 import State.Step.Catalog (
@@ -169,6 +169,7 @@ import State.Step.Catalog (
     outcome,
     outcomeEvent,
     termSteps,
+    unrecordedEvents,
  )
 import State.Step.Fan (
     Outcome (..),
@@ -182,7 +183,6 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
-import State.Step.ReviewRun (Outcome (ReviewGroupDone))
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -198,14 +198,11 @@ spec = describe "State.Run.Fold" $ do
         -- researcher or review-lead hands back by no edge, wherever the run is, and an
         -- implementer's done is its slice's, a reviewer's its reviewer's.
         foldr
-            (Set.delete . outcomeEvent)
+            Set.delete
             outcomeNames
-            [ outcome ResearchHandedBack
-            , outcome ReviewCodeHandedBack
-            , outcome ImplementSliceDone
-            , outcome (ImplementDone (Commit sha everyArea))
-            , outcome ReviewGroupDone
-            ]
+            ( map outcomeEvent [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
+                <> unrecordedEvents
+            )
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
                 | flow <- [g, tenXGraph, architectGraph, chiefGraph, reviewGraph]
