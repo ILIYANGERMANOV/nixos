@@ -303,7 +303,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     Source (..),
-    SpanEnding (NoHandback),
+    SpanEnding (NoHandback, WithHandback),
     SpanId (..),
     Start (..),
     Task (..),
@@ -725,6 +725,12 @@ wantAt steps name call want bound linked = case want of
 endingOf :: Text -> SpanEnding
 endingOf message =
     handbackEnding (either (const Nothing) (.token) (parseHandback message)) message
+
+-- | The span ended with a hand-back in this log.
+endedWithHandback :: [Envelope] -> SpanId -> Bool
+endedWithHandback logged span' =
+    or
+        [ended == span' | SpanEnded ended (WithHandback _ _) _ <- map (.event) logged]
 
 {- | Ends the span so, logged once ('spanEndedSource') and only while it is
 open ('Fold.endSpan'): what was recorded, or why not.
@@ -1263,7 +1269,11 @@ runAnswer steps call found want = case want of
                         ( Right
                             plan {events = plan.events <> map snd ended, say = childrenTold run.g plan.say}
                         )
-             in case ( loggedAlready run.logged sources
+                -- The lead piped this hand-back in first, ending the span with it: the hook's is held.
+                pipedFirst = case linked of
+                    Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
+                    _ -> False
+             in case ( loggedAlready run.logged sources || pipedFirst
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
                        Fold.returnOf run.state role agent.agentId Nothing (endingOf message)

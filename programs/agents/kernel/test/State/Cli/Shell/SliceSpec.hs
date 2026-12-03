@@ -167,12 +167,15 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                 `shouldBe` ["slice s1 handed back v1 done already: nothing written", "next: state next"]
             count "slice_handed_back" world `shouldReturn` 1
 
-        it "log a hand-back once, the lead's first, the hook ending its span" $ \world -> do
+        it "log a hand-back once, the lead's first: the hook's is held, no refusal" $ \world -> do
             _ <- drive world drawnOnly
             sentByHook world
             _ <- handBack world "s1" "READY\nDone.\n"
-            _ <- succeeded =<< hook world "handback" (handedBack "implementer")
+            piped <- loggedEvents world
+            late <- hook world "handback" (handedBack "implementer")
+            held <- loggedEvents world
 
+            (late.code, late.out, late.err, held) `shouldBe` (0, [], [], piped)
             (,) <$> count "slice_handed_back" world <*> count "span_ended" world
                 `shouldReturn` (1, 1)
 
