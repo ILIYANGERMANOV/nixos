@@ -29,6 +29,8 @@ from guard_harness import (
     shell_event,
     tool_event,
 )
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 GUARD = os.environ["READ_GUARD"]
 SOURCE = Path(__file__).with_name("read-guard.py")
@@ -292,6 +294,43 @@ BASH_CASES: list[Case[str]] = [
     ),
 ]
 
+# Shell prints of a tracked file, each to the screen at the top level.
+TRACKED_PRINTS: list[tuple[str, str]] = [
+    ("sed -n prints a tracked file", "sed -n 1,5p small-a"),
+    ("sed --quiet prints a tracked file", "sed --quiet -e 1p small-a"),
+    ("head prints a tracked file", "head small-a"),
+    ("head -c prints a tracked file", "head -c 10 small-a"),
+    ("tail prints a tracked file", "tail -n 5 small-a"),
+    ("a cd moves where a print looks", "cd sub && head small-c"),
+    ("a tracked file beside an untracked one is printed", "head small-b small-a"),
+    ("sed -nf takes the next word as its script", "sed -nf x.sed small-a"),
+    ("a tracked print is blocked whatever its size", "tail -n 1 huge"),
+]
+
+PRINT_CASES: list[Case[str]] = [
+    *((BLOCKED, name, command) for name, command in TRACKED_PRINTS),
+    (BLOCKED, "a print in a bare substitution is blocked", "echo $(head small-a)"),
+    (ALLOWED, "sed without -n is allowed", "sed 's/a/b/' small-a"),
+    (ALLOWED, "sed --in-place is allowed", "sed -n --in-place 1p small-a"),
+    (ALLOWED, "sed -i with a suffix is allowed", "sed -n -i.bak 1p small-a"),
+    (ALLOWED, "sed -ni edits in place", "sed -ni p small-a"),
+    (ALLOWED, "sed's script word is no input file", "sed -n small-a small-b"),
+    (ALLOWED, "a sed -f script file is no input", "sed -n -f script.sed small-b"),
+    (ALLOWED, "a sed --file script is no input", "sed -n --file script.sed small-b"),
+    (ALLOWED, "a print of an untracked file is allowed", "head small-b"),
+    (ALLOWED, "an untracked log is allowed", "tail -n 50 build.log"),
+    (ALLOWED, "a file outside any repository is allowed", "head $HOME/notes.md"),
+    (ALLOWED, "tail -f is left to wait-guard", "tail -f small-a"),
+    (ALLOWED, "a piped print is allowed", "sed -n 1,5p small-a | rg x"),
+    (ALLOWED, "a redirected print is allowed", "head small-a > out"),
+    (ALLOWED, "a quoted substitution of a print is allowed", 'x="$(head small-a)"'),
+    (
+        ALLOWED,
+        "an untracked file named like a glob of a tracked one is allowed",
+        "head 'a[*]b'",
+    ),
+]
+
 READ_CASES: list[Case[tuple[str, ToolInput]]] = [
     (BLOCKED, "a whole Read of a large file is blocked", ("$DIR/huge", {})),
     (BLOCKED, "a relative Read resolves against cwd", ("huge", {})),
@@ -353,9 +392,48 @@ class Project:
         )
 
 
-@guard_cases(BASH_CASES)
+@guard_cases(BASH_CASES + PRINT_CASES)
 def test_shell_call(project: Project, want: Decision, given: str) -> None:
     assert decision(project.shell(given)) == want
+
+
+@settings(deadline=None)  # Each example runs the guard.
+@given(
+    st.sampled_from([command for _, command in TRACKED_PRINTS]),
+    st.sampled_from(["| cat", "> out", "2>&1 | rg x"]),
+)
+def test_a_print_sent_elsewhere_is_allowed(
+    project: Project, command: str, away: str
+) -> None:
+    assert decision(project.shell(f"{command} {away}")) == ALLOWED
+
+
+@pytest.mark.parametrize(
+    ("command", "fix"),
+    [
+        ("sed -n 3,7p small-a", "small-a offset=3 limit=5"),
+        ("sed -n -e 4p small-a", "small-a offset=4 limit=1"),
+        ("sed -n 7,3p small-a", "small-a offset=7 limit=1"),
+        ("sed -n /x/p small-a", "small-a"),
+        ("sed -n -f x.sed small-a", "small-a"),
+        ("head small-a", "small-a offset=1 limit=10"),
+        ("head -n 20 small-a", "small-a offset=1 limit=20"),
+        ("head -n20 small-a", "small-a offset=1 limit=20"),
+        ("head -20 small-a", "small-a offset=1 limit=20"),
+        ("head --lines=20 small-a", "small-a offset=1 limit=20"),
+        ("head -n -5 small-a", "small-a"),
+        ("head -c 10 small-a", "small-a"),
+        ("tail -n 5 small-a", "small-a"),
+        ("cd sub && head -n 2 small-c", "sub/small-c offset=1 limit=2"),
+    ],
+)
+def test_a_print_deny_names_the_read_to_make(
+    project: Project, command: str, fix: str
+) -> None:
+    told = reason(project.shell(command))
+
+    assert "Read tool" in told
+    assert told.endswith(f"\nfix: Read {project.root}/{fix}")
 
 
 @guard_cases(READ_CASES)
@@ -440,11 +518,22 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
         "skills-store/big-skill/references/huge-ref.md",
     )
     sized(1, root, "small-a", "small-b", "sub/small-c", "sub/small-d")
+    sized(1, root, "script.sed", "axb", "a*b", "build.log")
+    sized(1, home, "notes.md")
     (root / "admin/CLAUDE.md").symlink_to("hm_CLAUDE.md")
     skills = home / ".claude/skills"
     skills.mkdir(parents=True)
     (skills / "big-skill").symlink_to(root / "skills-store/big-skill")
-    commit(root, "big-a", "small-a", "huge", "repo-docs")
+    commit(
+        root,
+        "big-a",
+        "small-a",
+        "sub/small-c",
+        "huge",
+        "repo-docs",
+        "script.sed",
+        "axb",
+    )
     locked = root / "locked"
     locked.mkdir(mode=0o000)
     yield Project(home, root)
