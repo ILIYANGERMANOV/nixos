@@ -2087,15 +2087,21 @@ def research_overlaps(session: Session) -> Iterator[set[str]]:
 
 # --- Rendering ---------------------------------------------------------------
 #
-# The report is an index then sections. Each index row holds a section's line
-# range, so an agent reads only the sections it needs with `sed -n 'A,Bp'`.
+# The report is a head (title, legend, summary, index) then sections. The
+# legend gives the head's Read limit and each index row a section's Read offset
+# and limit, so an agent reads only what it needs with the Read tool.
 # Tables are `|`-separated rows under one header row; no markdown padding.
 
-LEGEND = (
-    "Read a section by its index range: sed -n 'A,Bp'. Tokens: input/cache read/"
-    f"cache write/output. Effective weighs {WEIGHTS}."
-)
-INDEX_HEADER = ["section", "lines", "headline"]
+
+def legend(head_limit: int) -> str:
+    return (
+        f"Read this head with limit {head_limit}, a section with its index row's"
+        " offset and limit. Tokens: input/cache read/cache write/output."
+        f" Effective weighs {WEIGHTS}."
+    )
+
+
+INDEX_HEADER = ["section", "offset", "limit", "headline"]
 NONE = "none"
 
 
@@ -2141,29 +2147,25 @@ def render(
         failures(calls),
         *([compare(sessions, split)] if split else []),
     ]
-    head = [
-        f"# Session report ({scope})",
-        LEGEND,
-        "",
-        "## summary",
-        *summary(sessions),
-        "",
-    ]
-    return "\n".join([*head, *indexed(sections, len(head))]).rstrip("\n") + "\n"
+    rest = ["", "## summary", *summary(sessions), ""]
+    above = 2 + len(rest)  # the title and the legend come first, one line each
+    index, blocks = indexed(sections, above)
+    head = [f"# Session report ({scope})", legend(above + len(index)), *rest, *index]
+    return "\n".join([*head, *blocks]).rstrip("\n") + "\n"
 
 
-def indexed(sections: list[Section], offset: int) -> list[str]:
-    """The index then every section, after `offset` lines of report head."""
-    # 1-based: the index heading, its header, one row per section and a blank line.
-    start = offset + len(sections) + 4
+def indexed(sections: list[Section], above: int) -> tuple[list[str], list[str]]:
+    """The index and the sections after it, below `above` lines of report head."""
+    # The index is its heading, its header, one row per section and a blank line.
+    start = above + len(sections) + 4  # 1-based, as Read's offset
     rows: list[list[str]] = []
     blocks: list[str] = []
     for s in sections:
         block = [f"## {s.slug}", *s.body]
-        rows.append([s.slug, f"{start}-{start + len(block) - 1}", s.headline])
+        rows.append([s.slug, str(start), str(len(block)), s.headline])
         blocks += [*block, ""]
         start += len(block) + 1
-    return ["## index", *table(INDEX_HEADER, rows), "", *blocks]
+    return ["## index", *table(INDEX_HEADER, rows), ""], blocks
 
 
 def summary(sessions: list[Session]) -> list[str]:

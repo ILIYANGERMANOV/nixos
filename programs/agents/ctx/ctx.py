@@ -59,7 +59,7 @@ Folder files (ancestor: delta only)
         for name, text in MEANINGS.items()
     )
     + """\
-Read     index first, then: sed -n '<first>,<last>p' "$d/diff"
+Read     index first, then "$d/diff" with Read offset <first>, limit <last>-<first>+1
 Exit     0 ok (cached reruns too)  2 bad usage or ref  1 git or disk failure
 Errors go to stderr with a fix: line. Same inputs give the same folder.
 """
@@ -409,7 +409,7 @@ def manifest(folder: Path, target: Range, *, cached: bool) -> str:
             describe(target),
             f"{count} files, +{added} -{deleted}, cached: {'yes' if cached else 'no'}",
             *rows,
-            "read: index, then sed -n '<first>,<last>p' diff per file",
+            "read: index, then diff per file with Read offset <first>, limit <last>-<first>+1",
             "",
         ]
     )

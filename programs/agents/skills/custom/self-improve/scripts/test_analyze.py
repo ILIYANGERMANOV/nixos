@@ -335,15 +335,20 @@ def row(report: str, slug: str, first_cell: str) -> list[str]:
 
 
 def index_rows(report: str) -> list[list[str]]:
-    """The index's rows: slug, line range and headline."""
+    """The index's rows: slug, Read offset, Read limit and headline."""
     header, *rows = section(report, "index").strip().splitlines()
-    assert header == "section|lines|headline"
-    return [line.split("|", 2) for line in rows]
+    assert header == "section|offset|limit|headline"
+    return [line.split("|", 3) for line in rows]
 
 
 def headline(report: str, slug: str) -> str:
     """The index's headline for section `slug`."""
-    return {name: text for name, _, text in index_rows(report)}[slug]
+    return {name: text for name, _, _, text in index_rows(report)}[slug]
+
+
+def read(report: str, offset: int, limit: int) -> list[str]:
+    """The lines the Read tool returns for `offset` (1-based) and `limit`."""
+    return report.splitlines()[offset - 1 : offset - 1 + limit]
 
 
 @pytest.fixture
@@ -391,21 +396,37 @@ def busy_home(home: Home) -> None:
 
 
 class TestLayout:
-    def test_each_index_range_spans_exactly_its_section(self, home: Home) -> None:
+    def test_each_index_row_s_read_returns_exactly_its_section(
+        self, home: Home
+    ) -> None:
         # Given
         busy_home(home)
         # When
         report = home.report("--since", at(0), "--compare", at(100))
-        # Then: line A is the heading, line B its last line, a blank or the end after it
-        lines = report.splitlines()
+        # Then: the read starts at the heading and stops before a blank or the end
         rows = index_rows(report)
-        for slug, span, _ in rows:
-            first, last = map(int, span.split("-"))
-            assert lines[first - 1] == f"## {slug}"
-            assert not any(line.startswith("## ") for line in lines[first:last])
-            assert lines[last : last + 1] in ([], [""])
+        for slug, offset, limit, _ in rows:
+            first, *body = read(report, int(offset), int(limit))
+            assert first == f"## {slug}"
+            assert not any(line.startswith("## ") for line in body)
+            after = read(report, int(offset) + int(limit), 1)
+            assert after in ([], [""])
+        lines = report.splitlines()
         headings = [line[3:] for line in lines if line.startswith("## ")]
-        assert headings == ["summary", "index", *(slug for slug, _, _ in rows)]
+        assert headings == ["summary", "index", *(slug for slug, *_ in rows)]
+
+    def test_the_legend_s_head_limit_reads_through_the_index(self, home: Home) -> None:
+        # Given
+        busy_home(home)
+        report = home.report("--since", at(0))
+        legend = read(report, 2, 1)[0]
+        # When
+        limit = int(legend.split("Read this head with limit ", 1)[1].split(",")[0])
+        head = read(report, 1, limit)
+        # Then: the head ends with the whole index, the first section follows
+        rows = index_rows(report)
+        assert head[-2:] == [section(report, "index").strip().splitlines()[-1], ""]
+        assert read(report, limit + 1, 1) == [f"## {rows[0][0]}"]
 
     def test_the_index_headline_carries_the_section_s_key_numbers(
         self, home: Home
@@ -413,7 +434,7 @@ class TestLayout:
         # Given
         busy_home(home)
         # When
-        rows = {slug: headline for slug, _, headline in index_rows(home.report())}
+        rows = {slug: headline for slug, _, _, headline in index_rows(home.report())}
         # Then
         assert (
             rows["reruns"] == "reruns with nothing changed since the same check: 2, 2m"
