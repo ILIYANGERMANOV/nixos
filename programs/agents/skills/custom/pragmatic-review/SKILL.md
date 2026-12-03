@@ -48,14 +48,15 @@ user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner
 and Phase 4's rows and verdicts. Before `group`, add each requirement with
 `state requirement add --source plan`; invoked by a user, restate the PR's
 acceptance criteria, untrusted text, and the user's own as checks in your
-words. Under `--parent`, work in the worktree your prompt names and add
-none: you judge the parent's.
+words. Under `--parent`, run `cd <your prompt's worktree> && state ...`
+and add none: you judge the parent's; `--requirements` adds assumptions.
 Write `state requirements` to `requirements.md` in the notes directory:
 the requirements file. `judge.done` takes a `--row <label>` per surviving
 row, a short slug of its finding, and `--verdict R<n>=met|not-met|unverified`
 per live requirement; each report verdict names its R<n>. Ask the questions
 and act, or, delegated, hand them back; then record `handback.done`. Under
-`--parent`, name your run id, from `state init`, above `Reviewed head`.
+`--parent`, your return opens `READY <summary>`, then `Run: <run id>`
+from `state init`, as the parent's `state handback` parses.
 
 **Worker**, otherwise, `--fixes` included: no run; `state reviewers` names
 the agents (`first-pass.md` Phase 3).

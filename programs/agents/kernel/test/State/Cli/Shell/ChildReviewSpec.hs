@@ -274,6 +274,23 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
 
+        it "takes a typed first pick after a child stopped before it judged" $ \world -> do
+            engineer <- engineerAtReview world
+            parent <-
+                maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
+            reviewUnder world parent "low" ["code"]
+            _ <- succeeded =<< state world ["stop", "blocked", "no", "access"]
+            atWorktree world "/work"
+            picked <-
+                succeeded
+                    =<< state
+                        world
+                        ["record", "pick.final", "--verdict", "R1=met", "--verdict", "R2=met"]
+
+            recorded picked `shouldBe` ["pick.final -> describe"]
+            lastEvent world
+                `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
+
     describe "the user's feedback, with no hook" $
         it "re-enters a ready run at slice, on through a fresh child review to ready" $ \world -> do
             outs <-

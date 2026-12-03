@@ -58,7 +58,8 @@ reentry ::
 reentry g flow fuel spent at = case runFlowName flow of
     EngineerFlow -> case (named (stepName SliceS), named (stepName Implement)) of
         ([slice], [implement]) -> slice <$ (reentersFrom implement >> underCap)
-        _ -> Left NotEngineer
+        -- A bug, not a refusal: the engineer flow draws one slice and one implement.
+        _ -> error "the engineer graph draws no single slice and implement"
     TenXFlow -> Left NotEngineer
     ArchitectFlow -> Left NotEngineer
     ChiefFlow -> Left NotEngineer

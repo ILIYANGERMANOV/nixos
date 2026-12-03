@@ -19,14 +19,17 @@ edge case is not raised. A later review through `/chief` gets this file.
 ## Each round
 
 At `spawn_review`, the review-lead's prompt is `state brief review-lead`,
-filled in. Its `state init --parent` line starts a child review run, which
-reviews your requirements and records its rows and verdicts.
+filled in. Its `state init --parent` line starts a child review run and
+records your spawn: record none. The child reviews your requirements and
+records its rows and verdicts.
 
 - **Its own worktree.** A worktree holds one live run, yours. Before the
   spawn, add a detached one at the PR head:
   `git -C <wt> worktree add --detach <path> <head>`. The prompt names
-  `<path>`: the review-lead runs its `state init` there. Remove it after the
-  hand-back: `git -C <wt> worktree remove <path>`.
+  `<path>`: the review-lead runs each `state` as `cd <path> && state ...`.
+  Remove it after the hand-back: `git -C <wt> worktree remove <path>`.
+- **`--requirements <file>`**, your `requirements.md`, goes in the prompt
+  too: its assumptions reach the child. Its ids stay your run's.
 - **`<dir>`** is a fresh notes dir per child run, never yours or an earlier
   child's: a finished run's dir starts no other run.
   `/tmp/review-<owner>-<repo>-<PR>-<head short sha>/` fits, plus `-2` for a
@@ -46,7 +49,9 @@ Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Its
 requirements are a copy with a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
 changes a skill gets your Fuel row's Skill dry run in round 1: a fresh
-`subagent_type: reviewer` agent walks the skill on a toy task.
+`subagent_type: reviewer` agent walks the skill on a toy task. The first
+pick refuses rows the child did not find: the dry run's go in the fixer's
+brief.
 
 ## Picking rows
 
@@ -62,11 +67,12 @@ verdict, `--verdict R<n>=met|not-met|unverified`, or the pick is refused.
 
 **At every pick**, every surviving house-rule row is fixed, or the reason for
 leaving it goes in the PR body. When your Fuel row fixes only blockers
-(security, irreversible damage, broken code), every other row goes in
-`## Follow-ups`, or in `Known gaps`, with why, when ruled won't-fix. A Not
-met verdict never does: `Not met always` below. `pick.loop` sends the chosen
-rows to a fixer, then a `re_review`. `pick.final`, with no row chosen or no
-Re-review left, goes on to describe, the final fixer.
+(security, irreversible damage, broken code), the first pick's `--row`
+keeps only those. Every other row goes in `## Follow-ups`, or in `Known
+gaps`, with why, when ruled won't-fix. A Not met verdict never does:
+`Not met always` below. `pick.loop` sends the chosen rows to a fixer,
+then a `re_review`. `pick.final`, with no row chosen or no Re-review left,
+goes on to describe, the final fixer.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard
