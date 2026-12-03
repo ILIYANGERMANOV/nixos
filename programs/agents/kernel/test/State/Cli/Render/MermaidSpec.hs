@@ -106,8 +106,8 @@ classedOnceAmongOwn rendered = all (`elem` states) classed && nub classed == cla
         [ state
         | line <- rendered
         , let (from, arrow) = Text.breakOn " --> " line
-        , not (Text.null arrow)
-        , state <- [Text.strip from, Text.takeWhile (/= ':') (Text.drop 5 arrow)]
+        , Just to <- [Text.stripPrefix " --> " arrow]
+        , state <- [Text.strip from, Text.takeWhile (/= ':') to]
         ]
 
 render :: (NotSum i, NotSum o) => Flow s i e o -> Text
