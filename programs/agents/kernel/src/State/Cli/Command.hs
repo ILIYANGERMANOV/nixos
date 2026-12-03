@@ -29,6 +29,7 @@ module State.Cli.Command (
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
+    untargetedReview,
     chiefInitFix,
     CommandRefusal (..),
     refusedNote,
@@ -444,6 +445,15 @@ from a base with @--base <ref>@.
 reviewInitFix :: Text
 reviewInitFix =
     "state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>"
+
+-- | A review run's @state init@ that names nothing to review.
+untargetedReview :: Failure
+untargetedReview =
+    Failure
+        BadInput
+        "--flow review"
+        "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
+        reviewInitFix
 
 -- | The chief's @state init@ line: one run holds every request of the session.
 chiefInitFix :: Text
@@ -1397,12 +1407,7 @@ initArgs =
                         "--pr with --base"
                         "a review run reviews a PR or the diff from a base, not both"
                     )
-            (Just ReviewFlow, Nothing, Nothing) ->
-                Left
-                    ( usage
-                        "--flow review"
-                        "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
-                    )
+            (Just ReviewFlow, Nothing, Nothing) -> Left untargetedReview
             (_, _, Just _) -> Left (usage "--base" "only a review run, --flow review, takes a base")
             (_, _, Nothing) -> Right Nothing
         let mine = if child then FromCaller else FromUser

@@ -66,5 +66,6 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   block ${flows} "mermaid --flow 10x"
   block ${flows} "mermaid --flow architect"
   block ${flows} "mermaid --flow chief"
+  block ${flows} "mermaid --flow review"
   touch "$out"
 ''

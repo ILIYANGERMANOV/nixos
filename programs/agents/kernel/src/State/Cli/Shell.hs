@@ -128,6 +128,7 @@ import State.Cli.Command (
     sqlRefused,
     tenXInitFix,
     unknownEvent,
+    untargetedReview,
  )
 import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
@@ -3697,14 +3698,7 @@ child takes its flow from its task, so only here are the two known together.
 reviewing :: Maybe ReviewTarget -> Begin -> Either Failure Begin
 reviewing target begin = case (begin.flow, target) of
     (ReviewFlow, Just _) -> Right (Begin begin.principal begin.flow begin.fuel target)
-    (ReviewFlow, Nothing) ->
-        Left
-            ( Failure
-                BadInput
-                "--flow review"
-                "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
-                reviewInitFix
-            )
+    (ReviewFlow, Nothing) -> Left untargetedReview
     (_, Nothing) -> Right begin
     (flow, Just _) ->
         Left
