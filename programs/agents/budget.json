@@ -1,6 +1,6 @@
 {
   "checker": 1750,
-  "engineer": 9740,
+  "engineer": 9800,
   "fixer": 5425,
   "implementer": 5975,
   "instructions": 7035,
@@ -8,6 +8,6 @@
   "refactorer": 7900,
   "repo-instructions": 1825,
   "researcher": 6300,
-  "review-lead": 13100,
+  "review-lead": 13165,
   "reviewer": 8900
 }

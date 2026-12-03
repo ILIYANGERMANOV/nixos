@@ -100,9 +100,13 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Protocol.Advice" $ do
     steps <- runIO loadSteps
-    let next facts state = commandsOnly (advise steps (flowGraph state.start.flow) facts state).action
+    let next facts state =
+            commandsOnly
+                (advise steps (flowGraph (runFlowName state.start.flow)) facts state).action
         explainedAt state =
-            explained state.start (advise steps (flowGraph state.start.flow) noFacts state)
+            explained
+                state.start
+                (advise steps (flowGraph (runFlowName state.start.flow)) noFacts state)
 
     it "advice_is_equal_under_any_principal_of_one_task_shape_up_to_delivery"
         . hedgehog
@@ -184,12 +188,11 @@ spec = describe "State.Protocol.Advice" $ do
                                 ( logOf
                                     ( Started
                                         ( Event.Start
-                                            ChiefFlow
+                                            (Leads Chief)
                                             "notes"
                                             (ByUser OwnPr)
                                             Set.empty
                                             (absolutePath "/work")
-                                            Nothing
                                             Nothing
                                         )
                                         :| [fuelSet Max, Took mempty (pickOf "route" "engineer")]
@@ -216,12 +219,11 @@ spec = describe "State.Protocol.Advice" $ do
                         ( logOf
                             ( Started
                                 ( Event.Start
-                                    ChiefFlow
+                                    (Leads Chief)
                                     "notes"
                                     (ByUser OwnPr)
                                     Set.empty
                                     (absolutePath "/work")
-                                    Nothing
                                     Nothing
                                 )
                                 :| events
@@ -422,12 +424,26 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` choosing
 
     it "names where a spawned step's outcomes lead, for the hook records them" $
-        explainedAt (runAt (knobs Balanced <> take 20 happyPath))
-            `shouldBe` [ "at review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
-                       , "outcomes:"
-                       , "  review.clean - on to describe"
-                       , "  review.rows - on to pick"
+        explainedAt
+            ( runAt
+                ( knobs Balanced
+                    <> take 20 happyPath
+                    <> [ stepTook (ReviewRows sha)
+                       , stepTook (PickLoop (Picks Set.empty Map.empty))
+                       , stepTook (FixDone commit)
                        ]
+                )
+            )
+            `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
+                       , "outcomes:"
+                       , "  re_review.clean - on to describe"
+                       , "  re_review.rows - back to pick, the fix loop's next round"
+                       ]
+
+    it
+        "advises spawning the child review run at the review fork, its init moving the run on"
+        $ next noFacts (runAt (knobs Balanced <> take 20 happyPath))
+            `shouldSatisfy` offers (== ["state brief review-lead"])
 
     describe "pick" $ do
         it "offers pick.loop while a re-review is left" $
@@ -614,7 +630,7 @@ spec = describe "State.Protocol.Advice" $ do
                     either (error . show) id
                         . replay chiefGraph
                         . logOf
-                        . (Started start {Event.flow = ChiefFlow} :|)
+                        . (Started start {Event.flow = Leads Chief} :|)
             map
                 (replanned' chiefGraph . chiefAt)
                 [adjusted, adjusted <> confirmed <> [stepTook NextRequest] <> request]
@@ -1321,7 +1337,7 @@ spec = describe "State.Protocol.Advice" $ do
         either
             (error . show)
             id
-            (replay tenXGraph (logOf (Started start {Event.flow = TenXFlow} :| events)))
+            (replay tenXGraph (logOf (Started start {Event.flow = Leads TenX} :| events)))
     -- As init starts a 10x: at Balanced, given.
     tenXStarted = tenXRun [fuelSet Balanced]
     gathering = StateName "gather"
@@ -1419,7 +1435,7 @@ architectOf events =
         id
         ( replay
             architectGraph
-            (logOf (Started start {Event.flow = ArchitectFlow} :| events))
+            (logOf (Started start {Event.flow = Leads Architect} :| events))
         )
 
 -- | The notes file an architect run of 'start' names at its end.

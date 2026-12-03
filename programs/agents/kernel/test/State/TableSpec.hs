@@ -7,6 +7,7 @@ import Data.Either (fromLeft)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
+import State.Category.Flow (Runner (..))
 import State.Category.Graph (
     GroupAt (..),
     GroupOf (..),
@@ -48,7 +49,7 @@ spec = describe "State.Table" $ do
           , Just (Forking group) <- [Map.lookup metered.place g.groupStates]
           , Just (AnyStep _ (SomeStep s)) <- [stepNamed metered.step]
           , Agent runner _ <- [(row steps s).runner]
-          , runner /= group.runner
+          , Agents runner /= group.runner
           ]
             `shouldBe` []
 

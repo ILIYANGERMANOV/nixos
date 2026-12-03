@@ -65,10 +65,12 @@ stateDiagram-v2
   implementers --> implementers: handed_back
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
-  skip_refactor --> review: skip
-  refactor --> review: done
-  review --> describe: clean
-  review --> pick: rows
+  skip_refactor --> spawn_review: skip
+  refactor --> spawn_review: done
+  spawn_review --> review: spawned
+  review --> judged: done
+  review --> review: handed_back
+  judged --> pick: done
   pick --> describe: final
   pick --> fix: loop
   fix --> re_review: done
@@ -86,8 +88,16 @@ stateDiagram-v2
 ```
 
 Read it as: each box is a state, each arrow is labelled with the outcome
-the run records to take it (`state record review.rows`). `skip_refine`
+the run records to take it (`state record pick.loop`). `skip_refine`
 and `skip_refactor` are where Fuel decides (see [Fuel skips](#where-fuel-skips-a-step)).
+
+The user's feedback, at any state past `implement`, a finished run's
+included, is `state feedback '<the user's words>'`. It adds a requirement
+of source feedback and moves the run back to `slice` off the edges, so no
+arrow draws it. Slice, implement, refactor, a fresh child review, describe
+and ready follow on the drawn edges. It is refused at the review's await
+while the child works. Its cap is the Fuel table's "Feedback re-entries";
+at the cap the user says whether to go on (`state record extend`).
 
 ## 10x
 
@@ -314,11 +324,11 @@ Source: [`blocks` in `Chief.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d
 | `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one requirement group |
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
-| `review-lead` | `review`, `re_review` | one review pass (a re-review reads only the fix) |
+| `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run |
 | `fixer` | `fix`, `describe`, `visual`, `simplify_pr`, `fix_pr` | fixes rows, writes the PR text and its visuals, fixes red CI |
-| await | `*/researchers`, `implementers`, `review_agents`, `engineers`, `delegates` | waits for every worker or child to hand back |
-| join | `implement` | passes at once after its await: no one records it |
-| fan-out | `spawn_engineers`, `spawn_delegates` | starts one child run per task |
+| await | `*/researchers`, `implementers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child to hand back |
+| join | `implement`, `judged` | passes at once after its await: no one records it |
+| fan-out | `spawn_engineers`, `spawn_delegates`, `spawn_review` | starts one child run per task, or one child review run |
 
 The lead is the agent that ran the flow's skill (`/engineer`,
 `/10x-engineer`, `/architect`, `/chief`); every other runner is a subagent
@@ -403,7 +413,9 @@ stateDiagram-v2
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
+  state "engineer/spawn_review" as engineer__spawn_review
   state "engineer/review" as engineer__review
+  state "engineer/judged" as engineer__judged
   state "engineer/pick" as engineer__pick
   state "engineer/fix" as engineer__fix
   state "engineer/re_review" as engineer__re_review
@@ -470,7 +482,9 @@ stateDiagram-v2
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
   state "reviewing/open_branch" as reviewing__open_branch
+  state "reviewing/spawn_review" as reviewing__spawn_review
   state "reviewing/review" as reviewing__review
+  state "reviewing/judged" as reviewing__judged
   state "reviewing/pick" as reviewing__pick
   state "reviewing/fix" as reviewing__fix
   state "reviewing/re_review" as reviewing__re_review
@@ -549,10 +563,12 @@ stateDiagram-v2
   engineer__implementers --> engineer__implementers: handed_back
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
-  engineer__skip_refactor --> engineer__review: skip
-  engineer__refactor --> engineer__review: done
-  engineer__review --> engineer__describe: clean
-  engineer__review --> engineer__pick: rows
+  engineer__skip_refactor --> engineer__spawn_review: skip
+  engineer__refactor --> engineer__spawn_review: done
+  engineer__spawn_review --> engineer__review: spawned
+  engineer__review --> engineer__judged: done
+  engineer__review --> engineer__review: handed_back
+  engineer__judged --> engineer__pick: done
   engineer__pick --> engineer__describe: final
   engineer__pick --> engineer__fix: loop
   engineer__fix --> engineer__re_review: done
@@ -656,9 +672,11 @@ stateDiagram-v2
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip
   building__refactor --> next: done
-  reviewing__open_branch --> reviewing__review: done
-  reviewing__review --> next: clean
-  reviewing__review --> reviewing__pick: rows
+  reviewing__open_branch --> reviewing__spawn_review: done
+  reviewing__spawn_review --> reviewing__review: spawned
+  reviewing__review --> reviewing__judged: done
+  reviewing__review --> reviewing__review: handed_back
+  reviewing__judged --> reviewing__pick: done
   reviewing__pick --> next: final
   reviewing__pick --> reviewing__fix: loop
   reviewing__fix --> reviewing__re_review: done

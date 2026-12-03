@@ -108,6 +108,7 @@ library
     State.Run.Codec
     State.Run.Epic
     State.Run.Event
+    State.Run.Feedback
     State.Run.Fold
     State.Run.Gap
     State.Run.Id
@@ -216,6 +217,7 @@ test-suite state-test
     State.Cli.RenderSpec
     State.Cli.ResumeSpec
     State.Cli.RouteSpec
+    State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec

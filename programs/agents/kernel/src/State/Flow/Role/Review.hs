@@ -7,7 +7,7 @@ the engineer's own review is the 'Diff' block of "State.Flow.Block".
 -}
 module State.Flow.Role.Review (reviewRun, ReviewRunS) where
 
-import State.Category.Flow (Flow (..), Group (..), Shape (..))
+import State.Category.Flow (Flow (..), Group (..), Runner (..), Shape (..))
 import State.Category.Ty (TyOf (..))
 import State.Flow.Combinator (ParallelS, parallel)
 import State.Step.Fan qualified as Fan
@@ -24,7 +24,7 @@ reviewRun =
         :> Do HandBack
   where
     -- The run's reviewers: the await waits on them too ('Fan.awaitedNamed').
-    reviewers = Group Fan.reviewAgents Fan.reviewer
+    reviewers = Group Fan.reviewAgents (Agents Fan.reviewer)
 
 type ReviewRunS =
     DoS Fuel

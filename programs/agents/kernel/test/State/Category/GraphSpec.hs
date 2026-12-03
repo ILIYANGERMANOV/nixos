@@ -13,6 +13,7 @@ import State.Category.Flow (
     CapTarget (..),
     Flow (..),
     Group (..),
+    Runner (..),
     Shape (..),
     branchesWith,
     qualifyEvent,
@@ -58,6 +59,7 @@ import State.Category.Ty (NotSum, TyOf (..))
 import State.Flow.Collect (Sing (Collect), implementers)
 import State.Flow.Combinator (choiceLoop, parallel, upTo)
 import State.Flow.Triage (Sing (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan (Sing (..))
 import State.Step.Gather (GatherStep (..), Sing (..))
@@ -140,6 +142,10 @@ spec = describe "State.Category.Graph" $ do
         "refuses a loop whose only cap is a nested loop's: it starts afresh each time"
         $ graph (Loop "outer" (Do AwaitCi :> Loop "ci" (Do AwaitCi :> fixCapped)))
             `shouldBe` Left (Unbounded "outer")
+
+    it "refuses a loop whose only cap is past its exit: no round reaches it" $
+        graph (Loop "ci" (Do AwaitCi :> Flow.Exit :> fixCapped))
+            `shouldBe` Left (Unbounded "ci")
 
     it
         "refuses a Refuse cap on a step whose every outcome stays in its loop: past the cap nothing is left to record"
@@ -290,14 +296,14 @@ arrows = \case
 
 -- | The 10x's engineers, each a child run from a task's context to its PR.
 engineerGroup :: Group 'PR
-engineerGroup = Group "engineers" (AgentRole "engineer")
+engineerGroup = Group "engineers" (ChildRuns EngineerFlow)
 
 -- | Researchers forked one at a time, three at most: a fork of one step.
 researchers :: Flow (CappedS (ForkS (DoS Research))) 'Ctx 'Nothing 'Ctx
 researchers = upTo 3 Extend (ForkOf researcherGroup Research)
 
 researcherGroup :: Group 'Ctx
-researcherGroup = Group "researchers" (AgentRole "researcher")
+researcherGroup = Group "researchers" (Agents (AgentRole "researcher"))
 
 engineerChild ::
     Flow (DoS PlanS :>> DoS ImplementSlice :>> DoS Describe) 'Ctx 'Nothing 'PR

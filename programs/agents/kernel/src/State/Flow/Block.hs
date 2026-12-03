@@ -39,6 +39,7 @@ import State.Category.Flow (
     Flow (..),
     Group (..),
     Name (..),
+    Runner (..),
     Shape (..),
  )
 import State.Category.Fuel (PerFuel (..), SkipWhen (..))
@@ -55,7 +56,8 @@ import State.Flow.Combinator (
     upTo,
     upToByFuel,
  )
-import State.FlowName (FlowName (EngineerFlow), flowText)
+import State.Flow.Role.Review (ReviewRunS, reviewRun)
+import State.FlowName (FlowName (EngineerFlow, ReviewFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Fan qualified as Fan
 import State.Step.Gather (GatherStep (..), Sing (..))
@@ -160,7 +162,7 @@ researchLoop name cap actions = choiceLoop name merged (#research :-> researcher
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.
     -- Run by @flows/steps.nix@'s runner of @research@, which "State.Table" checks.
-    researchers = Group "researchers" (AgentRole "researcher")
+    researchers = Group "researchers" (Agents (AgentRole "researcher"))
 
 type ResearchLoopS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type ResearchLoopS ss bs =
@@ -227,7 +229,7 @@ build =
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
   where
     -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
-    implementers = Group Fan.implementers Fan.implementer
+    implementers = Group Fan.implementers (Agents Fan.implementer)
 
 type BuildS =
     DoS Draft
@@ -236,16 +238,21 @@ type BuildS =
         :>> DoS Implement
         :>> SkippableS 'Diff (DoS Refactor)
 
-{- | The review flow, one 'Diff' in and one out, so another flow can glue it
-in: whoever does supplies the requirements the diff must meet. A clean
-review exits early; one with rows hands on its findings. A clean review or
-re-review, or a final pick, takes the exit: 'Catch' joins it with the fixed
-diff.
+{- | The review block, one 'Diff' in and one out, so another flow can glue it
+in: whoever does supplies the requirements the diff must meet. It forks a
+child review run (@state init --parent --flow review@), which reviews the
+diff against the parent's requirements, and waits for its hand-back; the
+judged join then hands its findings to pick, which reads the child's
+judgement. A clean child review reaches pick with no rows: pick takes
+@final@.
 -}
 review :: Flow ReviewS 'Diff 'Nothing 'Diff
-review = Catch (Do Review :> fixReReview)
+review = Fork reviews reviewRun :> Await reviews :> Do Judged :> fixReReview
+  where
+    -- Named as the engineer's state was: the await's state is @review@, the fork's @spawn_review@.
+    reviews = Group "review" (ChildRuns ReviewFlow)
 
-type ReviewS = CatchS (DoS Review :>> FixReReviewS)
+type ReviewS = ForkS ReviewRunS :>> AwaitS :>> DoS Judged :>> FixReReviewS
 
 {- | Pick, fix and re-review the fix until a pick is final or a re-review
 clean. Each @pick.loop@ spends a re-review, #351's @n(m)@: once none is
@@ -284,4 +291,4 @@ its init (@state init --parent@) at the fork is its spawn. An engineer's, or a
 10x's: the child's own init names its flow, as the body is not drawn.
 -}
 delegates :: Group 'PR
-delegates = Group "delegates" (AgentRole (flowText EngineerFlow))
+delegates = Group "delegates" (ChildRuns EngineerFlow)

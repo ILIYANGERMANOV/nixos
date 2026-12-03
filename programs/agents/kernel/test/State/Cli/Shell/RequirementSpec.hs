@@ -157,10 +157,24 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
             (ran.code, take 1 ran.err)
                 `shouldBe` (2, ["state record: record pick.final - tests pass=met is not R<n>=<verdict>"])
 
--- | At the review's pick, with these requirements added from the plan, R1 on.
+{- | At the review's second pick, past a child review that judged none, a
+fix and a re-review: its verdicts are the lead's, the first pick's the
+child's. With these requirements added from the plan, R1 on.
+-}
 atPick :: IORef World -> [Text] -> IO ()
 atPick world texts = do
-    _ <- drive world (atReview <> [Commit, Handback "review-lead" reviewed])
+    _ <-
+        drive
+            world
+            ( atReview
+                <> [ Commit
+                   , ChildReview [] ["--row", "B1"]
+                   , Record ["pick.loop"]
+                   , Handback "fixer" ready
+                   , Commit
+                   , Handback "review-lead" reviewed
+                   ]
+            )
     mapM_ (\text -> requirement world ["add", "--source", "plan", text]) texts
 
 {- | A refused @state record pick.final@: its exit code and stderr, once

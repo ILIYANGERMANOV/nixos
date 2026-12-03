@@ -117,7 +117,7 @@ Extra structure, one constructor each:
 | `Exit`, `Catch` | raise into the exit; `Catch` post-composes the codiagonal `[id, id] : b + b -> b`. `Exit` raises one type; a sum `b` is raised only by a step's labelled exits, and `Catch` passes each summand on as the out's summand of its label | leave early; go on from the exit as if it were the out |
 | `Loop` | Elgot-shaped: a body `a -> a + b` (out `a` goes round, exit `b` leaves) gives `a -> b`, like Elgot's `f†`. `b` may be a sum, routed by label to a `Case` after the loop. Fixpoint law tested: `Loop n f = Catch (f :> Loop n f)`, with a sum exit too | run the body until it exits, one of several ways |
 | `Each` | map over a list, `a -> b` to `List a -> List b` | the body once per item, in order |
-| `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]) | start child runs, then wait for all, results in fork order |
+| `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]). `Fork :: Group b -> Flow f c 'Nothing b -> Flow (ForkS f) a 'Nothing a`: the body's input `c` is free, as a child run starts from its own init. A group's `Runner` is `Agents AgentRole \| ChildRuns FlowName` | start child runs, then wait for all, results in fork order. The engineer's review forks one child review run (`ChildRuns ReviewFlow`) and awaits it |
 | `Capped` | a meter: a limit per Fuel level, then `AtCap = Refuse \| Stop \| Extend` ([Meter.hs][meter]) | at most this many spends, then refuse, stop or ask the user |
 | `Scope` | the scope path is the free monoid on names; `qualify` is its action on state names (CWM VII.4) | one flow placed twice gets distinct state names |
 | `Handle` | removes one effect from the term's grade | says who answers a pick, a question, a focus wait or an await |
@@ -138,13 +138,12 @@ machine.
 
 ```mermaid
 flowchart LR
-  Review["review"] -->|"review.rows"| Pick["pick"]
-  Pick -->|"pick.loop"| Fix["fix"]
+  Pick["pick"] -->|"pick.loop"| Fix["fix"]
   Fix -->|"fix.done"| ReReview["re_review"]
   ReReview -->|"re_review.clean"| Describe["describe"]
 ```
 
-An engineer run that reviews, fixes once and re-reviews. Names are from
+An engineer run that picks rows, fixes once and re-reviews. Names are from
 [engineer.mmd][golden-engineer].
 
 - **Objects.** The nodes of `graph F` ([Graph.hs][graph]): each state's
@@ -386,9 +385,9 @@ otherwise. Names are the current test names.
 | Series is glue | the graph of `f :> g` holds both sides' edges and loops; a walk goes through `f`, then `g`; either exit is the whole's | `Category/GraphSpec.hs` "graph_of_seq_is_glue_of_graphs" (4 cases) |
 | Deterministic | from a state, an event names at most one edge | `GraphSpec` `graph_has_one_target_per_state_event` |
 | Reachable | every state is reached from the start and reaches the end | `GraphSpec` `every_state_is_reached_from_the_start_and_reaches_the_end` |
-| Bounded | a loop whose body caps no step is refused; no run spends past a cap | `GraphSpec` "refuses a loop whose body caps no step: nothing bounds it"; `Run/FoldSpec.hs` `never_spends_past_a_cap` |
+| Bounded | a loop whose body caps no step a round reaches is refused; no run spends past a cap; feedback re-entries, an off-edge move to `slice` under a run-level cap, never pass the cap plus extends | `GraphSpec` "refuses a loop whose body caps no step: nothing bounds it", "refuses a loop whose only cap is past its exit: no round reaches it"; `LawsSpec` `a_loop_that_graphs_caps_a_step_of_its_own_outside_nested_loops`; `Run/FoldSpec.hs` `never_spends_past_a_cap`, `never_reenters_past_its_cap_and_extends` |
 | Structured concurrency | a fork with a way out that passes no await is refused | `GraphSpec` "refuses a fork no await follows: its children would outlive the flow" |
-| Fixed targets | an event's target is a function of the graph, except an override | by construction in the fold |
+| Fixed targets | an event's target is a function of the graph, except an override and the off-edge moves: a round's `reopened`, back to its fan-out's spawn state, and the user's `feedback`, back to `slice` | by construction in the fold |
 | Prose guard | the blocks the skills paste equal `state render` | `checks.agents` (`kernel/rendered.nix`) |
 
 ### Cap and ty

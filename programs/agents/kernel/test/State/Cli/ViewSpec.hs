@@ -4,14 +4,17 @@ import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
+import State.Category.Flow (Runner (..))
 import State.Category.Fuel (Fuel (Balanced))
 import State.Cli.Render qualified as Render
 import State.Cli.View (beginText, brief, briefOf, briefSection, showRun)
+import State.FlowName (FlowName (ReviewFlow))
 import State.Protocol.Handback (tokenWords)
 import State.Protocol.Hook (Begin (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..), Event (Gapped, Noted), StateName (..))
 import State.Run.EventGen (bareGap, fuelSet, logOf, runLabels, started)
-import State.Run.RunGen (g, happyPath, loadSteps, runAt)
+import State.Run.Fold (replay)
+import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt)
 import State.Table (agentRoles)
 import Test.Hspec (
     Spec,
@@ -20,6 +23,7 @@ import Test.Hspec (
     it,
     runIO,
     shouldBe,
+    shouldNotBe,
     shouldSatisfy,
  )
 
@@ -132,6 +136,21 @@ spec = describe "the texts that need no run" $ do
             $ beginText steps Nothing SpawnedLead `shouldSatisfy` \text -> all (`Text.isInfixOf` text) ["`state init` line", "`state next`"]
 
         it
+            "tells a worker at a fork of child runs of the flow its role leads its run starts as a lead's"
+            $ beginText
+                steps
+                (atKids (ChildRuns ReviewFlow))
+                (SpawnedWorker (AgentRole "review-lead"))
+                `shouldBe` beginText steps Nothing SpawnedLead
+
+        it "tells a worker at a fork of agents of its role no lead's start" $
+            beginText
+                steps
+                (atKids (Agents (AgentRole "review-lead")))
+                (SpawnedWorker (AgentRole "review-lead"))
+                `shouldNotBe` beginText steps Nothing SpawnedLead
+
+        it
             "tells a lead skill it begins with state init, then state next, typed or called alike"
             $ do
                 beginText steps Nothing (TypedSkill EngineerSkill Nothing)
@@ -141,3 +160,9 @@ spec = describe "the texts that need no run" $ do
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)
     atReview = runAt (fuelSet Balanced : take 20 happyPath)
+    -- The run just started, at the @kids@ fork of 'forkGraph'.
+    atKids runner =
+        Just
+            ( forkGraph runner
+            , either (error . show) id (replay (forkGraph runner) (logOf (started :| [])))
+            )

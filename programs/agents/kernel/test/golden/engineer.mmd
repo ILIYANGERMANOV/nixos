@@ -32,10 +32,12 @@ stateDiagram-v2
   implementers --> implementers: handed_back
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
-  skip_refactor --> review: skip
-  refactor --> review: done
-  review --> describe: clean
-  review --> pick: rows
+  skip_refactor --> spawn_review: skip
+  refactor --> spawn_review: done
+  spawn_review --> review: spawned
+  review --> judged: done
+  review --> review: handed_back
+  judged --> pick: done
   pick --> describe: final
   pick --> fix: loop
   fix --> re_review: done

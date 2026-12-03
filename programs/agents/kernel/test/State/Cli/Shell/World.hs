@@ -10,11 +10,13 @@ module State.Cli.Shell.World (
     newWorld,
     state,
     stateIn,
+    inWorld,
     hook,
     succeeded,
     askedQId,
     startedRun,
     startedIn,
+    addRequirements,
     putFile,
     putBytes,
     removeFile,
@@ -22,6 +24,8 @@ module State.Cli.Shell.World (
     tenXAtFanOutOf,
     tenXAtFanOutBy,
     childRun,
+    childReview,
+    childJudged,
     delegating,
     untaskedChild,
     atWorktree,
@@ -80,6 +84,8 @@ module State.Cli.Shell.World (
     reviewed,
     simplified,
     toImplement,
+    toSimplifyPr,
+    balancedPath,
     atReview,
     toSliceStep,
     atImplement,
@@ -99,6 +105,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -223,6 +230,30 @@ run ::
     (forall es. (Shell.Shell es) => Eff es ExitCode) ->
     IO Ran
 run world input program = atomicModifyIORef' world $ \w ->
+    let ((code, streams), after) = withDoubles input program w
+     in ( after
+        , Ran
+            (exitNumber code)
+            (Text.lines (decodeUtf8Lenient streams.stdout))
+            (Text.lines streams.stderr)
+            streams.stdout
+        )
+  where
+    exitNumber = \case
+        ExitSuccess -> 0
+        ExitFailure n -> n
+
+-- | A shell program run in the world, as a call runs it but for its streams: what it returns.
+inWorld :: IORef World -> (forall es. (Shell.Shell es) => Eff es a) -> IO a
+inWorld world program = atomicModifyIORef' world $ \w ->
+    let ((a, _), after) = withDoubles "" program w in (after, a)
+
+withDoubles ::
+    ByteString ->
+    (forall es. (Shell.Shell es) => Eff es a) ->
+    World ->
+    ((a, Streams), World)
+withDoubles input program w =
     let ((opened, disk), streams) =
             runPureEff
                 . runClockFixed w.clock
@@ -238,18 +269,8 @@ run world input program = atomicModifyIORef' world $ \w ->
                 . runRandomFixed w.entropy
                 $ program
         -- The double opens no file, so it refuses none.
-        ((code, entropy), runs) = either (error . show) id opened
-     in ( w {entropy, runs, disk}
-        , Ran
-            (exitNumber code)
-            (Text.lines (decodeUtf8Lenient streams.stdout))
-            (Text.lines streams.stderr)
-            streams.stdout
-        )
-  where
-    exitNumber = \case
-        ExitSuccess -> 0
-        ExitFailure n -> n
+        ((a, entropy), runs) = either (error . show) id opened
+     in ((a, streams), w {entropy, runs, disk})
 
 worktreeOf :: World -> Worktree
 worktreeOf w =
@@ -305,6 +326,13 @@ startedIn world argv =
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
             other -> fail ("not started: " <> show other)
 
+-- | Requirements R1 and R2, @One@ and @Two@, added to the run here.
+addRequirements :: IORef World -> IO ()
+addRequirements world = do
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
+    pure ()
+
 notes :: FilePath
 notes = "/notes"
 
@@ -350,6 +378,76 @@ childRun :: IORef World -> Text -> FilePath -> Text -> IO Text
 childRun world parent dir task = do
     atWorktree world childWorktree
     startedIn world ["--notes", Text.pack dir, "--parent", parent, "--task", task]
+
+{- | A child review run of this run, at its review fork, of the PR, with
+no hook, judged with these @judge.done@ arguments ('childJudged'), then
+handed back by the child's lead, which settles the parent's await. Later calls run in the
+parent's worktree again. The child's id.
+-}
+childReview :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childReview world parent groups judgement = do
+    child <- childJudged world parent groups judgement
+    -- The child's @state next@ past its hand_back is what hands it back.
+    mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
+    atWorktree world "/work"
+    pure child
+
+{- | A child review run of this run, of the PR, with no hook: started in
+'childWorktree', where later calls run, at Low on a code tier, these
+requirement groups recorded, each reviewer it plants sent and handed back
+by the lead's records, then judged with these @judge.done@ arguments. The
+child's id.
+-}
+childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childJudged world parent groups judgement = do
+    atWorktree world childWorktree
+    -- A finished run's notes dir starts no other: a later child takes the next one free.
+    taken <- (.disk.dirs) <$> readIORef world
+    let fresh =
+            fromMaybe
+                "/review"
+                ( find
+                    (`Set.notMember` taken)
+                    ("/review" : ["/review-" <> show n | n <- [2 :: Int ..]])
+                )
+    child <-
+        startedIn
+            world
+            [ "--notes"
+            , Text.pack fresh
+            , "--parent"
+            , parent
+            , "--flow"
+            , "review"
+            , "--pr"
+            , prUrl
+            ]
+    mapM_
+        (succeeded <=< state world)
+        [ ["record", "fuel.set", "low"]
+        , ["record", "tier.done", "code"]
+        , ["record", "group.done"] <> groups
+        ]
+    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
+    mapM_
+        (\reviewer -> succeeded =<< state world ["reviewer", "spawned", reviewer])
+        reviewers
+    mapM_
+        ( \reviewer ->
+            succeeded
+                =<< stateIn
+                    world
+                    "READY\nReviewed.\n"
+                    ["handback", "reviewer", "--reviewer", reviewer]
+        )
+        reviewers
+    _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
+    pure child
+  where
+    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+    plantedReviewers = concatMap $ \line -> case Text.words line of
+        "reviewer" : reviewer : _ -> [reviewer]
+        _ -> []
 
 -- | A chief run whose first request is routed to a child run: at the fork that hands it on.
 delegating :: IORef World -> IO Text
@@ -770,6 +868,12 @@ data Act
       SliceHandback Text (Text -> Text)
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged Text
+    | {- | A child review run of the run, with no hook: its requirement
+      groups, then its judge's rows and verdicts ('childReview').
+      -}
+      ChildReview [Text] [Text]
+    | -- | The user's feedback, these words: @state feedback@.
+      Feedback [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -808,6 +912,10 @@ driveOut world acts = do
         Merged slice -> do
             Sha sha <- headOf . (.commits) <$> readIORef world
             succeeded =<< state world ["slice", "merged", slice, sha]
+        ChildReview groups judgement -> do
+            parent <- runOf world
+            [] <$ childReview world parent groups judgement
+        Feedback said -> succeeded =<< state world ("feedback" : said)
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -821,13 +929,32 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | Balanced, moved to the review by override.
+-- | Balanced, moved to the review's fork by override.
 atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
+atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
 -- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
 toImplement = atImplement <> built
+
+-- | A Balanced run to its first Simplify of the PR.
+toSimplifyPr :: [Act]
+toSimplifyPr =
+    Record ["fuel.set", "balanced"]
+        : toImplement
+            <> [ ChildReview [] []
+               , Record ["pick.final"]
+               , Handback "fixer" ready
+               , Handback "fixer" ready
+               ]
+
+balancedPath :: [Act]
+balancedPath =
+    toSimplifyPr
+        <> [ Handback "fixer" simplified
+           , Record ["await_ci.green"]
+           , Record ["ready.done", prUrl]
+           ]
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]

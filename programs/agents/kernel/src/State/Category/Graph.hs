@@ -23,6 +23,7 @@ module State.Category.Graph (
     Clash (..),
     graph,
     places,
+    reachable,
     innermost,
     leaving,
     outOf,
@@ -41,7 +42,6 @@ import Data.Type.Equality ((:~:) (Refl))
 
 -- Flow's 'Exit' is qualified: 'Exit' here is the 'Node'.
 import State.Category.Flow (
-    AgentRole,
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -66,6 +66,7 @@ import State.Category.Flow (
     Joined (..),
     Joins (..),
     Name (..),
+    Runner,
     ScopePath,
     fanEvent,
     nameText,
@@ -207,7 +208,7 @@ graph flow = whole =<< part flow
 whole :: (NotSum i, NotSum o) => Part i e o -> Either Clash OpenGraph
 whole p = do
     inPort <- entryOf p
-    let edges = fmap (fmap node) p.edges
+    let edges = fmap (fmap nodeOf) p.edges
         reached = reachable inPort edges
         g =
             OpenGraph
@@ -265,10 +266,13 @@ whole p = do
         Refuse -> True
         Stop -> False
         Extend -> False
-    node = \case
-        ToState place -> At place
-        ToOut _ -> Out
-        ToExit _ -> Exit
+
+-- | Where an edge goes, as a whole graph draws it.
+nodeOf :: To e o -> Node
+nodeOf = \case
+    ToState place -> At place
+    ToOut _ -> Out
+    ToExit _ -> Exit
 
 {- | Whether a walk from this state reaches the flow's end or exit without
 passing one of these states: they do not post-dominate it.
@@ -333,8 +337,8 @@ data Part i e o = Part
 data GroupAt = Forking GroupOf | Awaiting GroupOf
     deriving stock (Eq, Show)
 
--- | A group in its scopes, and the role that runs each of its children ('Group').
-data GroupOf = GroupOf {group :: Name, runner :: AgentRole}
+-- | A group in its scopes, and what runs each of its children ('Group').
+data GroupOf = GroupOf {group :: Name, runner :: Runner}
     deriving stock (Eq, Show)
 
 part :: Flow s i e o -> Either Clash (Part i e o)
@@ -575,8 +579,10 @@ summandTy :: forall ss l a. (KnownTy a) => Elem ss l a -> TyVal
 summandTy _ = tyVal @a
 
 {- | The body's continue goes back to its in port; its exit is the loop's
-out. A body that caps no step outside its nested loops is refused: a nested
-loop's caps start afresh each time the run enters it, so they bound nothing here.
+out. A body that caps no step outside its nested loops, on a state a round
+reaches from its entry, is refused: a nested loop's caps start afresh each
+time the run enters it, and a step after the body's exit never runs
+(@Exit :> f@), so neither bounds it.
 -}
 closeLoop ::
     (NotSum a) => Name -> Part a ('Just b) a -> Either Clash (Part a 'Nothing b)
@@ -587,11 +593,13 @@ closeLoop name body = do
             body.loops
             (Map.singleton name LoopAt {entry, body = sources body.edges})
     let nested = foldMap (.body) body.loops
+        reached = reachable entry (fmap (fmap nodeOf) body.edges)
+        bounds place = Set.member place reached && Set.notMember place nested
         closed edge = case edge.to of
             ToOut _ -> Edge (ToState entry) edge.arrow (Just name)
             ToExit exit -> Edge (ToOut exit) edge.arrow edge.back
             ToState place -> Edge (ToState place) edge.arrow edge.back
-    if any ((`Set.notMember` nested) . (.place)) (Map.keys body.caps)
+    if any (bounds . (.place)) (Map.keys body.caps)
         then
             pure
                 body {inPorts = \Here -> ToState entry, edges = fmap closed body.edges, loops}

@@ -28,7 +28,7 @@ import State.Run.EventGen (
     stopgapKey,
     titled,
  )
-import State.Run.Fold (RunState, replay)
+import State.Run.Fold (RunState (..), replay)
 import State.Run.RunGen (childOf, loadSteps, plainTask, taskAddArgs, tenXGraph)
 import State.Run.Stopgap (StopgapAt (..))
 import State.Step.Artifact qualified as Artifact (Task (..))
@@ -109,7 +109,7 @@ replayed events =
     either
         (error . show)
         id
-        (replay tenXGraph (logOf (Started start {Event.flow = TenXFlow} :| events)))
+        (replay tenXGraph (logOf (Started start {Event.flow = Leads TenX} :| events)))
 
 -- | The event @state <argv>@ records; none when refused.
 recordedIn :: Steps -> RunState -> [Text] -> Maybe Event
@@ -118,7 +118,7 @@ recordedIn steps state argv = case parseCommand steps argv of
         either
             (const Nothing)
             Just
-            (recordedEvent tenXGraph state Nothing 99 recording)
+            (recordedEvent tenXGraph state state.requirements Nothing Nothing 99 recording)
     _ -> Nothing
 
 {- | A recording naming the task, and the event it writes given the seq of

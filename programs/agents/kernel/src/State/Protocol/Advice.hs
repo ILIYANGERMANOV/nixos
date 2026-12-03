@@ -107,6 +107,7 @@ import State.Category.Step (
  )
 import State.Category.Ty (KnownTy (..), TyOf (..), TyVal)
 import State.Flow.Block (gatherName)
+import State.FlowName (LedFlow (..))
 import State.Protocol.Handback (
     Need (Asks),
     Token (NeedsDecision),
@@ -140,7 +141,6 @@ import State.Review.Seed (
     sweptAlone,
  )
 import State.Role (
-    FlowName (..),
     RoleDef (..),
     SkipHere (..),
     fuelTakes,
@@ -183,6 +183,7 @@ import State.Run.Event (
     DraftPr (..),
     Event (Asked, Forwarded),
     ReviewTarget (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     Said (..),
@@ -196,6 +197,7 @@ import State.Run.Event (
     Url (..),
     Waiting (..),
     roleText,
+    runFlowName,
     runIdText,
     taskNoText,
  )
@@ -217,7 +219,7 @@ import State.Run.Fold (
     askingChildren,
     awaitedOpen,
     budgets,
-    childFork,
+    childFlowAt,
     correction,
     currentFan,
     fanIn,
@@ -644,8 +646,8 @@ advise steps g facts state =
                 plain (extendOrGo place budget)
         (At place, _) -> case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s) <> told s)
-            Nothing -> plain . Run $ case childFork g place of
-                Just _ -> spawnChildOption :| []
+            Nothing -> plain . Run $ case childFlowAt g place of
+                Just flow -> spawnChildOption flow :| []
                 Nothing ->
                     one
                         ("state record the " <> stateNameText (placeName place) <> " state's outcome")
@@ -716,7 +718,7 @@ advise steps g facts state =
                 :| []
             )
     targetFirst place
-        | targetsAt state.start.flow place =
+        | targetsAt (runFlowName state.start.flow) place =
             "\nA request on existing work names its target first, before its Fuel: `target pr <url>`, `target branch <name>` or `target ticket <url>`."
         | otherwise = ""
     {- Fuel is an input: the level a caller gave, or one an earlier request
@@ -829,7 +831,9 @@ childBudget g state event =
             owed
             budget
             (eventText <$> pickInto g state.at metered.place)
-            (genericLength (filter ((== group.runner) . (.role)) (ledger g state)))
+            ( genericLength
+                (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
+            )
         | Event.Took _ (AnyOutcome _ some) <- [event]
         , (metered, budget) <- shownBudgets g state
         , Just owed <- [owedBy budget.cap.meter (RecordedOutcome some)]
@@ -1315,19 +1319,23 @@ child engineers' PRs: by the run's flow, not its output. Any other run names its
 -}
 endOf :: Facts -> RunState -> End
 endOf facts state = case state.start.flow of
-    ArchitectFlow ->
+    Leads Architect ->
         ArchitectEnd
             (state.start.notes </> "notes.md")
             state.ticket
             (foldMap Task.finishedPrs state.fans)
-    EngineerFlow -> output
-    TenXFlow -> output
-    ChiefFlow -> output
-    ReviewFlow -> ReviewEnd state.judgement
+    Leads Engineer -> output
+    Leads TenX -> output
+    Leads Chief -> output
+    Reviews _ -> ReviewEnd state.judgement
   where
     output =
         OutputEnd
-            (outputUrl (Role.flowOut (Role.role state.start.flow).flow) facts state)
+            ( outputUrl
+                (Role.flowOut (Role.role (runFlowName state.start.flow)).flow)
+                facts
+                state
+            )
 
 -- | The words an 'End' names, in order.
 endRefs :: End -> [Text]
@@ -1685,7 +1693,7 @@ ownAsk state qid how kind text labels =
         <$> Ask.route
             how
             state.start.principal
-            (Role.rungAt state.start.flow (askedAt state))
+            (Role.rungAt (runFlowName state.start.flow) (askedAt state))
             question
   where
     question = Question qid kind text
@@ -1739,7 +1747,7 @@ atLine steps g state = case state.at of
                        ]
     At place
         | place.name == stepName TierS ->
-            atPlace place (meaning place) :| foldMap reviewsLine state.start.reviews
+            atPlace place (meaning place) :| reviewsLines state.start.flow
         | place.name == stepName GroupS ->
             atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
         | place.name == reviewersAwait ->
@@ -1812,10 +1820,11 @@ implementersRunning state =
     length (filter ((== Slice.kind.worker) . (.role)) state.workers)
 
 -- | What a review run reviews, in words.
-reviewsLine :: ReviewTarget -> [Text]
-reviewsLine = \case
-    ReviewsPr pr -> ["it reviews the PR " <> urlText pr]
-    ReviewsFrom (Branch base) -> ["it reviews the diff from " <> base <> " to HEAD"]
+reviewsLines :: RunFlow -> [Text]
+reviewsLines = \case
+    Reviews (ReviewsPr pr) -> ["it reviews the PR " <> urlText pr]
+    Reviews (ReviewsFrom (Branch base)) -> ["it reviews the diff from " <> base <> " to HEAD"]
+    Leads _ -> []
 
 {- | The locked reviewers the kernel seeds at @group@, by its one rule
 ("State.Review.Seed"): those any grouping gets, then those only a run with

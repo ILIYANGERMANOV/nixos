@@ -14,17 +14,17 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (eqT)
-import Hedgehog (Gen, forAll, (===))
+import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import State.Category.Effect (Handler (..))
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
     Flow (..),
     Group (..),
     Name (..),
+    Runner (..),
     Shape (..),
     branchesWith,
     nameText,
@@ -79,6 +79,7 @@ import State.Category.Ty (NotSum, TyOf (..))
 import State.Cli.Render (workCaps)
 import State.Flow.Combinator (choice, choiceLoop, nameOf, parallel, upTo)
 import State.Flow.Triage (Sing (..), TriageStep (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Role (RoleDef (..), SomeFlow (..), roles)
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (termSkips)
@@ -210,6 +211,23 @@ spec = describe "laws" $ do
             let loop = Loop "review" body
             (bisimilar <$> graph loop <*> graph (Catch (Scope copy body :> loop)))
                 === Right []
+
+        -- Bounded: a nested loop's caps start afresh each time the run enters it, so they bound nothing here.
+        it "a_loop_that_graphs_caps_a_step_of_its_own_outside_nested_loops" . hedgehog $ do
+            AnyFlow body <- forAll (Gen.choice [genBody, genExitFirst])
+            case graph (Loop "outer" body) of
+                Left _ -> cover 5 "refused" True
+                Right g -> do
+                    let nested = foldMap (.body) (Map.delete "outer" g.loops)
+                        outer = foldMap (.body) (Map.lookup "outer" g.loops)
+                        own =
+                            [ metered
+                            | metered <- Map.keys g.caps
+                            , Set.member metered.place outer
+                            , Set.notMember metered.place nested
+                            ]
+                    cover 5 "graphs with a nested loop" (not (Set.null nested))
+                    assert (not (null own))
 
         it "a_sum_exiting_loop_walks_as_its_body_unrolled_once" . hedgehog $ do
             (AnyFlow f, AnyFlow g) <- forAll genSorted
@@ -393,7 +411,7 @@ sorts = upTo 3 Stop (Step Sort)
 
 -- | The group 'parallel' forks its children into, in the laws.
 engineers :: Group 'Diff
-engineers = Group "engineers" (AgentRole "engineer")
+engineers = Group "engineers" (ChildRuns EngineerFlow)
 
 -- | A capped fix of a PR: what bounds a choice loop over PRs.
 fixCapped :: Flow (CappedS (DoS FixPR)) 'PR 'Nothing 'PR
@@ -438,6 +456,13 @@ genBody =
             <*> Gen.element diffKit.exiting
             <*> genEndo diffKit
         ]
+
+-- | A loop body whose way round, if any, comes after its exit: its caps, if any, sit in nested loops.
+genExitFirst :: Gen (AnyFlow 'Diff ('Just 'Diff) 'Diff)
+genExitFirst =
+    (\f g -> series f (series (AnyFlow Flow.Exit) g))
+        <$> genEndo diffKit
+        <*> genEndo diffKit
 
 {- | The pairs of states, one per graph, that a run reaches together from
 the in ports but that differ: in name, in the events that leave them, or in

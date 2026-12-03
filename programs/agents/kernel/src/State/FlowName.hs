@@ -4,12 +4,17 @@ with each flow's definition.
 -}
 module State.FlowName (
     FlowName (..),
+    LedFlow (..),
+    ledFlow,
+    ledOf,
+    defaultLed,
     defaultFlow,
     flowText,
     namedFlowText,
     fixedFuel,
 ) where
 
+import Data.List (find)
 import Data.Text (Text)
 import State.Category.Fuel (Fuel (Balanced))
 
@@ -31,9 +36,30 @@ that leads it: the review-lead leads @review@ ("State.Role").
 data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ChiefFlow | ReviewFlow
     deriving stock (Eq, Show, Enum, Bounded)
 
+{- | A flow its role leads: every flow but the review flow, whose run
+reviews a target instead ("State.Step.Artifact" 'RunFlow').
+-}
+data LedFlow = Engineer | TenX | Architect | Chief
+    deriving stock (Eq, Show, Enum, Bounded)
+
+ledFlow :: LedFlow -> FlowName
+ledFlow = \case
+    Engineer -> EngineerFlow
+    TenX -> TenXFlow
+    Architect -> ArchitectFlow
+    Chief -> ChiefFlow
+
+-- | The led flow a name is, unless it names the review flow: 'ledFlow' inverted.
+ledOf :: FlowName -> Maybe LedFlow
+ledOf name = find ((== name) . ledFlow) [minBound .. maxBound]
+
 -- | The flow a run, or a breakdown's task, follows when none is named.
+defaultLed :: LedFlow
+defaultLed = Engineer
+
+-- | 'defaultLed', named.
 defaultFlow :: FlowName
-defaultFlow = EngineerFlow
+defaultFlow = ledFlow defaultLed
 
 -- | Its wire name: @--flow@'s and the step table's.
 flowText :: FlowName -> Text

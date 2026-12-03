@@ -33,7 +33,6 @@ import Hedgehog (Gen)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -42,6 +41,7 @@ import State.Category.Flow (
     Join,
     Joins,
     Name (..),
+    Runner (..),
     ScopePath,
     Shape (..),
     scopePath,
@@ -76,6 +76,7 @@ import State.Flow.Combinator (
     upTo,
  )
 import State.Flow.Triage (Sing (..))
+import State.FlowName (FlowName (EngineerFlow))
 import State.Step.Build (BuildStep (..), Sing (..))
 import State.Step.Catalog (AnyOutcome (..), Layer (PickLayer), outcomeEvent)
 import State.Step.Fan (Sing (..), engineers)
@@ -153,7 +154,7 @@ genFlow = do
                         :> Do PlanS
                         :> plan
                         :> Do (Breakdown engineers)
-                        :> parallel (Group "engineers" (AgentRole "engineer")) engineer
+                        :> parallel (Group "engineers" (ChildRuns EngineerFlow)) engineer
                         :> upTo 9 Stop (Step (Merge engineers))
                     )
                 )

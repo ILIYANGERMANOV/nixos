@@ -216,6 +216,50 @@ spec = describe "state-hook over the doubles" $ do
                 after <- logged world
                 (said.code, said.out, length after) `shouldBe` (0, [], length before')
 
+            describe "the engineer's child review run" $ do
+                it
+                    "moves the engineer to pick at its lead's hand-back, once the child handed back"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+
+                        said <-
+                            hook world "handback" (handedBackBy "review-lead" "a1" "READY\nReviewed.\n")
+
+                        events <- loggedEvents world
+                        shown <- succeeded =<< state world ["show"]
+                        said.code `shouldBe` 0
+                        drop (length events - 3) events
+                            `shouldBe` ["spawned", "handed_back", "span_ended"]
+                        shown `shouldContain` ["step: pick"]
+
+                it
+                    "settles the review's await at its lead's hand-back, for a child whose own never came"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <-
+                            childJudged
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        atWorktree world "/work"
+
+                        said <-
+                            hook world "handback" (handedBackBy "review-lead" "a1" "READY\nReviewed.\n")
+
+                        events <- loggedEvents world
+                        shown <- succeeded =<< state world ["show"]
+                        said.code `shouldBe` 0
+                        drop (length events - 3) events
+                            `shouldBe` ["spawned", "handed_back", "span_ended"]
+                        shown `shouldContain` ["step: pick"]
+
             it "is silent once the drafted PR is merged or closed" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 _ <- hook world "bind" (spawnResult "implementer")
@@ -978,6 +1022,17 @@ directChildAt world parent = do
     addWorktree world childWorktree
     inDir world childWorktree
     startedIn world ["--notes", "/child", "--parent", parent]
+
+{- | A Balanced engineer run holding requirements R1 and R2, whose review
+fork's review-lead @a1@ the spawn and bind hooks saw; its id.
+-}
+reviewSpawned :: IORef World -> IO Text
+reviewSpawned world = do
+    _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
+    addRequirements world
+    _ <- succeeded =<< hook world "spawn" (spawned "review-lead")
+    _ <- succeeded =<< hook world "bind" (spawnResult "review-lead")
+    runOf world
 
 -- | Later calls run in this directory, in whichever worktree holds it.
 inDir :: IORef World -> FilePath -> IO ()

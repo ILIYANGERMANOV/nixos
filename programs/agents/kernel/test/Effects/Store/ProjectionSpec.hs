@@ -1171,7 +1171,7 @@ tenXRun =
     NonEmpty.zipWith
         (\n (source, event) -> (line n event) {source})
         (1 :| [2 ..])
-        ( (Cli, Started start {Started.flow = TenXFlow})
+        ( (Cli, Started start {Started.flow = Event.Leads Event.TenX})
             :| map
                 (Cli,)
                 [ fuelSet Balanced

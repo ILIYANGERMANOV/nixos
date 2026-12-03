@@ -12,7 +12,7 @@ RUN one option below
   at skip_refactor: an optional block - take one option below, then state next
   options:
     state record skip_refactor.run - on to refactor
-    state record skip_refactor.skip - on to review
+    state record skip_refactor.skip - on to spawn_review
   fuel: balanced
   Balanced: skip it at or below 100 changed lines, else run it
 

@@ -29,6 +29,9 @@ module State.Run.Fold (
     agentEndedIn,
     forkingAt,
     childFork,
+    childFlowAt,
+    forkingFlow,
+    inFirstRound,
     childFan,
     Holder (..),
     taskHolder,
@@ -46,6 +49,9 @@ module State.Run.Fold (
     Triaging (..),
     triaging,
     Refusal (..),
+    RequirementsAt (..),
+    requirementsAt,
+    reviewHolds,
     Append (..),
     Answering (..),
     handle,
@@ -84,6 +90,7 @@ module State.Run.Fold (
     recordedPr,
     forks,
     awaitedOpen,
+    childRunsAwaited,
     ScopedFan (..),
     fanAt,
     fanIn,
@@ -97,7 +104,7 @@ import Control.Monad (foldM, void)
 import Data.Bifunctor qualified as Bifunctor
 import Data.Foldable (for_, maximumBy, toList, traverse_)
 import Data.Functor ((<&>))
-import Data.List (find, genericLength, isSuffixOf, partition)
+import Data.List (find, genericLength, isSuffixOf, partition, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -112,6 +119,7 @@ import State.Category.Effect (Eff (..), Handler (..))
 import State.Category.Flow (
     FanEvent (..),
     Name (..),
+    Runner (..),
     ScopePath,
     fanEvent,
     nameText,
@@ -157,10 +165,11 @@ import State.Category.Step (
     SomeOutcome (..),
     SomeStep (..),
     StepSet (stepName),
+    exitEvent,
     stateNameText,
     stepAwaits,
  )
-import State.FlowName (FlowName (..))
+import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
@@ -213,9 +222,11 @@ import State.Run.Event (
     Judgement (..),
     Label,
     Need,
+    NonBlank,
     Note,
     Picks (..),
     PlanCall (ParentDecided),
+    RunFlow (..),
     RunId,
     Said (Ended),
     Shape (..),
@@ -237,11 +248,13 @@ import State.Run.Event (
     Verbatim,
     VerdictKey,
     eventId,
+    runFlowName,
     taskNoText,
     tookEvent,
     unreported,
  )
 import State.Run.Event qualified as Event
+import State.Run.Feedback qualified as Feedback
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
@@ -269,7 +282,11 @@ import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Request (Outcome (..), RequestStep)
 import State.Step.Request qualified as Request
-import State.Step.Review (Outcome (..), ReviewStep)
+import State.Step.Review (
+    Outcome (..),
+    ReviewStep (Review),
+    Sing (PickRows, Review),
+ )
 import State.Step.ReviewRun (Outcome (..), ReviewRunStep)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
@@ -333,6 +350,8 @@ data RunState = RunState
     -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
     , requirements :: Requirements
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
+    , feedbacks :: Natural
+    -- ^ The user's feedback re-entries since the run started or an extend granted them afresh.
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
     , grouping :: [Either Lane (NonEmpty RequirementId)]
@@ -460,7 +479,7 @@ ledger :: OpenGraph -> RunState -> [Open]
 ledger g state =
     [ Open (SpanChild (SpanId worker.spawnedAt)) worker.role | worker <- state.workers
     ]
-        <> [ Open (RunChild childRun.child.run) group.runner
+        <> [ Open (RunChild childRun.child.run) (Role.runnerRole group.runner)
            | (scoped, fan) <- Map.toList state.fans
            , (place, Awaiting group) <- Map.toList g.groupStates
            , place.scope == scoped.scope
@@ -544,6 +563,8 @@ data Refusal
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
     | SliceRefused (Work.SpanRefusal SliceId)
+    | -- | The user's feedback, refused where the run is.
+      FeedbackRefused Feedback.Refusal
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
     | RequirementRefused Requirement.Refusal
@@ -702,6 +723,7 @@ begin g envelope = case runStart envelope.event of
                 , fans = Map.empty
                 , slices = Work.empty
                 , requirements = Requirement.empty
+                , feedbacks = 0
                 , reviewers = Work.empty
                 , grouping = []
                 , tiered = Nothing
@@ -775,6 +797,7 @@ runStart = \case
     RequirementAdded _ _ -> Nothing
     RequirementChanged _ _ -> Nothing
     RequirementDropped _ -> Nothing
+    FedBack _ _ -> Nothing
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
@@ -835,6 +858,7 @@ outcomeOf = \case
     RequirementAdded _ _ -> Nothing
     RequirementChanged _ _ -> Nothing
     RequirementDropped _ -> Nothing
+    FedBack _ _ -> Nothing
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
@@ -917,6 +941,8 @@ applyEvent g state n = \case
     Gapped gap -> going (Right state {gaps = state.gaps <> [(n, Tracked gap Gap.Open)]})
     -- A step moved: an agent works the run again.
     Took scope (AnyOutcome PickLayer some) -> going (working <$> handle PickHandler g state (Picked n scope some))
+    Took scope outcome@(AnyOutcome ReviewLayer (SomeOutcome Review _ inline)) ->
+        going (working <$> reviewedInline g n state (tookEvent scope outcome) inline)
     Took scope outcome@(AnyOutcome _ (SomeOutcome s _ _))
         | stepAwaits s ->
             going (working <$> handle AwaitHandler g state (Settles n scope outcome))
@@ -1075,6 +1101,7 @@ applyEvent g state n = \case
     RequirementAdded rid requirement -> going (inRequirements (Requirement.added rid requirement))
     RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
     RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
+    FedBack rid text -> going (fedBack g n state rid text)
     -- A reviewer's event is taken at any step: the review flow plants them.
     ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
@@ -1144,7 +1171,7 @@ recorded is not its own.
 targeted :: RunState -> Target -> Either Refusal RunState
 targeted state target = case state.at of
     At place
-        | targetsAt state.start.flow place ->
+        | targetsAt (runFlowName state.start.flow) place ->
             Right
                 state
                     { onTarget = Just (OnTarget target False)
@@ -1276,6 +1303,32 @@ movedOn g n edge state =
         , askedHere = []
         }
 
+{- | An old run's own first review ('State.Step.Review.Review'), logged
+where the review block's fork of a child review run now stands: it moves
+the run on as that child would have, by the fork, its await and the
+judged join, to pick. A clean one goes on by pick's @final@ too, the
+block's exit, where the clean review went.
+-}
+reviewedInline ::
+    OpenGraph ->
+    Natural ->
+    RunState ->
+    EventName ->
+    Outcome Review l ->
+    Either Refusal RunState
+reviewedInline g n state name inline = case forkingAt g state of
+    Nothing -> Left (NoEdge state.at name)
+    Just (spawned, _) ->
+        let atPick = joined g n (movedOn g n spawned state)
+            final = EventName (nodeName atPick.at) (exitEvent PickRows).outcome
+         in case inline of
+                ReviewRows _ -> Right atPick
+                ReviewClean _ ->
+                    maybe
+                        (Left (NoEdge atPick.at name))
+                        (\(_, edge) -> Right (movedOn g n edge atPick))
+                        (edgeHere g atPick final)
+
 {- | An untasked child's @init@: the run is at the 'State.Category.Flow.Fork'
 of a group of child runs ('forkingAt'), and goes on by its @spawned@. The
 child is kept in the fan-out of the group's 'State.Category.Flow.Await',
@@ -1305,23 +1358,40 @@ forkingAt g state = case state.at of
     Out -> Nothing
     Exit -> Nothing
 
-{- | A 'State.Category.Flow.Fork' of child runs, its group's runner leading
-a flow: the @spawned@ edge on, which the child's init takes, and the fan-out
-of the group's 'State.Category.Flow.Await' the child joins. A fork of
-agents, the researchers, is none.
+{- | A 'State.Category.Flow.Fork' of child runs ('ChildRuns'): the
+@spawned@ edge on, which the child's init takes, and the fan-out of the
+group's 'State.Category.Flow.Await' the child joins. A fork of agents, the
+researchers, is none.
 -}
 childFork :: OpenGraph -> Place -> Maybe (Edge Node, ScopedFan)
-childFork g place = case Map.lookup place g.groupStates of
-    Just (Forking group) -> do
-        _ <- Role.leads group.runner
-        edge <- step g place (fanEvent Spawns (placeName place))
-        (edge,)
-            <$> listToMaybe
-                [ ScopedFan awaited.scope (Name name)
-                | (awaited, Awaiting other) <- Map.toList g.groupStates
-                , other == group
-                , StateName name <- [awaited.name]
-                ]
+childFork g place = do
+    (group, _) <- childRunsAt g place
+    edge <- step g place (fanEvent Spawns (placeName place))
+    (edge,)
+        <$> listToMaybe
+            [ ScopedFan awaited.scope (Name name)
+            | (awaited, Awaiting other) <- Map.toList g.groupStates
+            , other == group
+            , StateName name <- [awaited.name]
+            ]
+
+-- | The flow of the child runs a 'State.Category.Flow.Fork' at the place starts, if it starts runs.
+childFlowAt :: OpenGraph -> Place -> Maybe FlowName
+childFlowAt g place = snd <$> childRunsAt g place
+
+-- | 'childFlowAt' at a node: none off a state.
+forkingFlow :: OpenGraph -> Node -> Maybe FlowName
+forkingFlow g = \case
+    At place -> childFlowAt g place
+    Out -> Nothing
+    Exit -> Nothing
+
+-- | The group a 'State.Category.Flow.Fork' at the place starts, and its flow, when it starts child runs.
+childRunsAt :: OpenGraph -> Place -> Maybe (GroupOf, FlowName)
+childRunsAt g place = case Map.lookup place g.groupStates of
+    Just (Forking group) -> case group.runner of
+        ChildRuns flow -> Just (group, flow)
+        Agents _ -> Nothing
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing
 
@@ -1464,8 +1534,10 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     maybe (Right ()) (skipped state scope) effect.skip
     epicsOf effect.bases state
     traverse_ (sliced state.slices) effect.slicing
-    traverse_ (total state.requirements) effect.judged
-    traverse_ (reviewed state) effect.reviewing
+    case requirementsAt state.start of
+        OwnLog -> heldAgainst state.requirements state effect
+        -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
+        ParentLog _ -> Right ()
     case (edge.to == At from, awaitedOpen g state from) of
         (False, open) | open > 0 -> Left (StillOpen open)
         _ -> Right ()
@@ -1638,6 +1710,39 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , picked = Nothing
             }
 
+{- | Where a run keeps the requirements its review is checked against: its
+own log, or, for a review run started under a parent run, the parent's,
+which the review reads rather than copies. A run of another flow keeps its
+own.
+-}
+data RequirementsAt a = OwnLog | ParentLog a
+    deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+-- | Where the run this start begins keeps its review's requirements: a review run under a parent, in the parent's log.
+requirementsAt :: Start -> RequirementsAt RunId
+requirementsAt start = case start.flow of
+    Reviews _ -> case start.principal of
+        ByRole parent _ _ -> ParentLog parent.run
+        ByUser _ -> OwnLog
+        ByCaller _ -> OwnLog
+    Leads _ -> OwnLog
+
+{- | The outcome this event records, at seq @n@, holds against these
+requirements: its groups partition them, its verdicts judge each. The fold
+checks a run's own ('walked'); the shell, which reads the parent's log,
+checks a review run's under a parent with this before it writes.
+-}
+reviewHolds :: Requirements -> RunState -> Natural -> Event -> Either Refusal ()
+reviewHolds requirements state n event = case outcomeOf event of
+    Just (scope, outcome) -> heldAgainst requirements state (effects n scope outcome)
+    Nothing -> Right ()
+
+-- | What the outcome needs of the requirements it is checked against: a pick's or a judge's totality, a review's groups.
+heldAgainst :: Requirements -> RunState -> Effect -> Either Refusal ()
+heldAgainst requirements state effect = do
+    traverse_ (total requirements) effect.judged
+    traverse_ (reviewed requirements state) effect.reviewing
+
 -- | The tier and facts a @tier@ records.
 tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
 tieredBy = \case
@@ -1671,8 +1776,8 @@ cap at the run's Fuel. A diff swept alone
 ('sweptAlone') takes no group: the lead judges each requirement itself, as
 the judge's totality still asks.
 -}
-reviewed :: RunState -> Reviewing -> Either Refusal ()
-reviewed state = \case
+reviewed :: Requirements -> RunState -> Reviewing -> Either Refusal ()
+reviewed requirements state = \case
     Partitions groups -> partitioned groups
     StillPartitions ->
         partitioned
@@ -1686,7 +1791,7 @@ reviewed state = \case
                 Ungroupable
                 ( Requirement.partition
                     (atFuel (fuelOf state) Requirement.requirementGroups)
-                    state.requirements
+                    requirements
                     groups
                 )
     alone = any (sweptAlone (fuelOf state) . (.tier)) state.tiered
@@ -1935,6 +2040,34 @@ reopened g n scoped state = case state.at of
     Out -> Right state
     Exit -> Right state
 
+{- | The user's feedback, a requirement of source feedback under this id,
+sends the run back to slice off its edges, as 'reopened' does a fan-out:
+from a state past implement, a finished run's included, under its Fuel's
+cap of re-entries ('Feedback.reentry').
+-}
+fedBack ::
+    OpenGraph ->
+    Natural ->
+    RunState ->
+    RequirementId ->
+    NonBlank ->
+    Either Refusal RunState
+fedBack g n state rid text = do
+    slice <-
+        Bifunctor.first
+            FeedbackRefused
+            (Feedback.reentry g state.start.flow (fuelOf state) state.feedbacks state.at)
+    requirements <-
+        Bifunctor.first
+            RequirementRefused
+            ( Requirement.added
+                rid
+                (Requirement.Requirement Requirement.Feedback text)
+                state.requirements
+            )
+    Right
+        (movedTo g n state {requirements, feedbacks = state.feedbacks + 1} (At slice))
+
 {- | A fan-out inside the scopes it sits in: two scoped copies of one
 fan-out are two, each with its own tasks and children.
 -}
@@ -2011,20 +2144,22 @@ asked g state asking
         (ChildRun _, _) -> False
 
 {- | An @extend@ grants again every budget the user may extend that holds
-the run: their meters start afresh, and the run may ask whether to go on
-once more. The other questions asked here stay asked: a Confirm answered
+the run, its feedback re-entries once used up among them: their meters
+start afresh, and the run may ask whether to go on once more. The other questions asked here stay asked: a Confirm answered
 at the cap is not asked again after the extend it led to.
 -}
 extended :: OpenGraph -> RunState -> Either Refusal RunState
-extended g state = case extendable g state of
-    [] -> Left NothingToExtend
-    regranted ->
+extended g state = case (extendable g state, feedbackUsedUp) of
+    ([], False) -> Left NothingToExtend
+    (regranted, _) ->
         Right
             state
                 { meters = foldr Map.delete state.meters regranted
                 , askedHere = filter (not . goesOn . (.kind)) state.askedHere
+                , feedbacks = if feedbackUsedUp then 0 else state.feedbacks
                 }
   where
+    feedbackUsedUp = Feedback.usedUp (fuelOf state) state.feedbacks
     goesOn = \case
         Ask.Stuck -> True
         Ask.Fact -> False
@@ -2074,10 +2209,29 @@ only at none (an AND-join). None elsewhere.
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
-        genericLength (filter ((== group.runner) . (.role)) (ledger g state))
+        genericLength
+            (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
             + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0
+
+{- | At an await of child runs this role leads, the child runs still open,
+oldest first: the role's hand-back there is a child run's lead's, which no
+step of this run's takes. None off such an await.
+-}
+childRunsAwaited :: OpenGraph -> RunState -> AgentRole -> Maybe [RunId]
+childRunsAwaited g state role = case state.at of
+    At place -> case Map.lookup place g.groupStates of
+        Just (Awaiting group) -> case group.runner of
+            ChildRuns _
+                | Role.runnerRole group.runner == role ->
+                    Just [run | Open (RunChild run) runs <- ledger g state, runs == role]
+            ChildRuns _ -> Nothing
+            Agents _ -> Nothing
+        Just (Forking _) -> Nothing
+        Nothing -> Nothing
+    Out -> Nothing
+    Exit -> Nothing
 
 {- | The awaited work's live nodes not settled with no worker at work on
 them, as the 'ledger' counts those: a fan-out's tasks with no child
@@ -2201,7 +2355,7 @@ ruledOn :: RunState -> QId -> Proposal -> Either Refusal RunState
 ruledOn state qid proposal = do
     asking <- forTriage qid state.pending
     knownBasis state.run state.seen qid proposal.basis
-    let rung = Role.rungAt state.start.flow asking.step
+    let rung = Role.rungAt (runFlowName state.start.flow) asking.step
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> Ask.rule rung asking.question.kind asking.question proposal
         ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
@@ -2250,7 +2404,7 @@ triaging state asking = case asking.from of
     Subagent _ -> RulesOrForwards
     Itself -> RulesOrForwards
   where
-    rung = Role.rungAt state.start.flow asking.step
+    rung = Role.rungAt (runFlowName state.start.flow) asking.step
 
 forwarded :: RunState -> QId -> Above -> Either Refusal RunState
 forwarded state qid to = do
@@ -2259,7 +2413,7 @@ forwarded state qid to = do
         ( Bifunctor.first
             NotAllowed
             ( Ask.pass
-                (Role.rungAt state.start.flow asking.step)
+                (Role.rungAt (runFlowName state.start.flow) asking.step)
                 asking.question.kind
                 asking.question
             )
@@ -2427,12 +2581,12 @@ handles 'FocusE' ("State.Flow.Role.Chief").
 -}
 focusable :: RunState -> Either Refusal ()
 focusable state = case (state.start.flow, over state) of
-    (ChiefFlow, False) -> Right ()
-    (ChiefFlow, True) -> Left NoFocus
-    (EngineerFlow, _) -> Left NoFocus
-    (TenXFlow, _) -> Left NoFocus
-    (ArchitectFlow, _) -> Left NoFocus
-    (ReviewFlow, _) -> Left NoFocus
+    (Leads Chief, False) -> Right ()
+    (Leads Chief, True) -> Left NoFocus
+    (Leads Engineer, _) -> Left NoFocus
+    (Leads TenX, _) -> Left NoFocus
+    (Leads Architect, _) -> Left NoFocus
+    (Reviews _, _) -> Left NoFocus
 
 {- | The request in focus waits where it stands, its own open questions
 waiting apart, a forwarded one parked: a new request opens.
@@ -2576,6 +2730,21 @@ enter g n back from to current = Map.mapMaybeWithKey around g.loops
         (True, Just done) | inside loop from && not (restarts loop) -> Just done
         (True, _) -> Just (firstRound n)
 
+{- | No back-arrow has brought the run round to its state again: it is in
+the first round of the innermost loop around it, or in no loop. A review's
+first pick is, right after its child review run.
+-}
+inFirstRound :: OpenGraph -> RunState -> Bool
+inFirstRound g state = case state.at of
+    At place ->
+        case sortOn
+            (Set.size . (.body) . snd)
+            (filter (Set.member place . (.body) . snd) (Map.toList g.loops)) of
+            (name, _) : _ -> maybe True ((== 1) . length) (Map.lookup name state.rounds)
+            [] -> True
+    Out -> True
+    Exit -> True
+
 -- | A loop's rounds from its first, opened by the line of this seq.
 firstRound :: Natural -> NonEmpty Round
 firstRound n = Round n Set.empty :| []
@@ -2594,6 +2763,7 @@ judgedBy = \case
     PickLoop picks -> Just (Map.keysSet picks.verdicts)
     ReviewClean _ -> Nothing
     ReviewRows _ -> Nothing
+    JudgedDone -> Nothing
     FixDone _ -> Nothing
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
@@ -2613,6 +2783,7 @@ reviewProblems = \case
     PickLoop picks -> picked picks
     ReviewClean _ -> Set.empty
     ReviewRows _ -> Set.empty
+    JudgedDone -> Set.empty
     FixDone _ -> Set.empty
     ReReviewClean _ -> Set.empty
     ReReviewRows _ -> Set.empty

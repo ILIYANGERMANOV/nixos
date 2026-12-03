@@ -38,6 +38,8 @@ module State.Step.Artifact (
     Shape (..),
     Target (..),
     ReviewTarget (..),
+    RunFlow (..),
+    runFlowName,
     PlanCall (..),
     Repo (..),
     parseRepo,
@@ -134,7 +136,14 @@ import Data.Text qualified as Text
 import Data.Text.Lazy qualified as Lazy
 import Data.Text.Lazy.Encoding qualified as Lazy
 import State.Category.Fuel (Area (..), Fuel, fuelName, parseByName, parseFuel)
-import State.FlowName (FlowName, defaultFlow, flowText, namedFlowText)
+import State.FlowName (
+    FlowName (ReviewFlow),
+    LedFlow,
+    defaultFlow,
+    flowText,
+    ledFlow,
+    namedFlowText,
+ )
 import State.Requirement.Id (
     RequirementId,
     Version (..),
@@ -444,6 +453,17 @@ ref, a branch or a sha.
 -}
 data ReviewTarget = ReviewsPr Url | ReviewsFrom Branch
     deriving stock (Eq, Show)
+
+{- | The flow a run follows: one its role leads, or the review flow with what
+it reviews, so a review run always has a target and no other run has one.
+-}
+data RunFlow = Leads LedFlow | Reviews ReviewTarget
+    deriving stock (Eq, Show)
+
+runFlowName :: RunFlow -> FlowName
+runFlowName = \case
+    Leads led -> ledFlow led
+    Reviews _ -> ReviewFlow
 
 {- | Who settles the task's plan: its child confirms it with its parent, or
 the parent decided it already, so the child neither simplifies nor confirms it.

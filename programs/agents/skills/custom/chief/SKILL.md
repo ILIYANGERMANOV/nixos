@@ -184,9 +184,11 @@ is no arrow: it leaves a request at its state and turns to another.
 | engineer/implement_slice | implementer | each_done: engineer/implementers; spawned: engineer/implement_slice |
 | engineer/implementers | await | done: engineer/implement; handed_back: engineer/implementers |
 | engineer/implement | join | done: engineer/skip_refactor |
-| engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/review |
-| engineer/refactor | refactorer | done: engineer/review |
-| engineer/review | review-lead | clean: engineer/describe; rows: engineer/pick |
+| engineer/skip_refactor | you | run: engineer/refactor; skip: engineer/spawn_review |
+| engineer/refactor | refactorer | done: engineer/spawn_review |
+| engineer/spawn_review | fan-out | spawned: engineer/review |
+| engineer/review | await | done: engineer/judged; handed_back: engineer/review |
+| engineer/judged | join | done: engineer/pick |
 | engineer/pick | you | final: engineer/describe; loop: engineer/fix |
 | engineer/fix | fixer | done: engineer/re_review |
 | engineer/re_review | review-lead | clean: engineer/describe; rows: engineer/pick |
@@ -253,8 +255,10 @@ is no arrow: it leaves a request at its state and turns to another.
 | building/implement | join | done: building/skip_refactor |
 | building/skip_refactor | you | run: building/refactor; skip: next |
 | building/refactor | refactorer | done: next |
-| reviewing/open_branch | you | done: reviewing/review |
-| reviewing/review | review-lead | clean: next; rows: reviewing/pick |
+| reviewing/open_branch | you | done: reviewing/spawn_review |
+| reviewing/spawn_review | fan-out | spawned: reviewing/review |
+| reviewing/review | await | done: reviewing/judged; handed_back: reviewing/review |
+| reviewing/judged | join | done: reviewing/pick |
 | reviewing/pick | you | final: next; loop: reviewing/fix |
 | reviewing/fix | fixer | done: reviewing/re_review |
 | reviewing/re_review | review-lead | clean: next; rows: reviewing/pick |

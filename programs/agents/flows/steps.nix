@@ -435,23 +435,18 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
-    review = {
-      runner = "review-lead";
-      lead = "Review: one review-lead, briefed with `state brief review-lead`.";
-      task = "Run `pragmatic-review` on the branch against the requirements file.";
-      # Its Low sweep reads the Fuel table; it spawns the `reviewer`s.
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ "pragmatic-review" ];
-      prose = engProse;
-      ops = [ "spawn:reviewer" ];
+    judged = {
+      runner = "inline";
+      task = "Review: the child review run's findings are joined; nothing to record.";
+      tools = [ ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ ];
       flows = [ "engineer" ];
     };
     pick = {
       runner = "inline";
-      task = "Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one has no rows, so `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;

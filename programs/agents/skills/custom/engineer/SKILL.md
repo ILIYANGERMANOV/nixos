@@ -146,9 +146,11 @@ wait, never record them.
 | implement_slice | implementer | each_done: implementers; spawned: implement_slice |
 | implementers | await | done: implement; handed_back: implementers |
 | implement | join | done: skip_refactor |
-| skip_refactor | you | run: refactor; skip: review |
-| refactor | refactorer | done: review |
-| review | review-lead | clean: describe; rows: pick |
+| skip_refactor | you | run: refactor; skip: spawn_review |
+| refactor | refactorer | done: spawn_review |
+| spawn_review | fan-out | spawned: review |
+| review | await | done: judged; handed_back: review |
+| judged | join | done: pick |
 | pick | you | final: describe; loop: fix |
 | fix | fixer | done: re_review |
 | re_review | review-lead | clean: describe; rows: pick |
@@ -262,14 +264,10 @@ reports to the plan's line.
 the bigger refactors past the diff, are one `Scope` question with their scope
 and payoff: in this PR, a follow-up, or drop.
 
-### Review: review, pick, fix, re_review
+### Review: spawn_review, review, judged, pick, fix, re_review
 
-As `${CLAUDE_SKILL_DIR}/references/review.md` says: requirements, then a
-fresh review-lead: `clean` goes on to describe, `rows` to `pick`. There you
-choose rows (a `--row` per
-chosen row, its `--verdict`s). `pick.loop` sends them to a fixer, then a
-fresh `re_review`, and spends one Re-review; `pick.final` goes on to
-describe, the final fixer.
+As `${CLAUDE_SKILL_DIR}/references/review.md` says: requirements, a child
+review run, then the fix loop until `pick.final`.
 
 ### Describe: describe, visual, simplify_pr
 
@@ -299,3 +297,8 @@ and CI runs.
   the user runs them.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.
+- The user's feedback, past implement or after ready: `state feedback
+  '<their words>'` adds it as a requirement (rewrite `requirements.md`)
+  and re-enters at slice: `state slice add|change`. Refused at an await.
+  At its cap, `state ask --kind Stuck`; on yes, `state record extend
+  <why>` and retry.

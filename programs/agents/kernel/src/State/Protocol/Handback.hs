@@ -666,9 +666,10 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Build.Draft -> inline s
             Build.SliceS -> inline s
         ReviewLayer -> case s of
-            Review.Review ->
-                reported
-                    (took . ReviewRows =<< required "Reviewed head: <sha>" handback.reviewedHead)
+            -- Historical: no flow draws it, so no worker hands it back.
+            Review.Review -> inline s
+            -- The child review run's hand-back settles the review await, then this join passes.
+            Review.Judged -> inline s
             Review.Fix -> tokened (took . FixDone =<< commit Set.empty)
             Review.PickRows -> inline s
             Review.ReReview ->

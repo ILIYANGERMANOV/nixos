@@ -14,7 +14,7 @@ import Data.Projection.Spans qualified as Spans
 import Data.Projection.Tasks qualified as Tasks
 import Data.Projection.Views (views)
 import State.Role (graphOf)
-import State.Run.Event (Envelope (..), Start (..))
+import State.Run.Event (Envelope (..), Start (..), runFlowName)
 import State.Run.Fold (RunState, runStart, trace)
 
 groups :: [(Projection, NonEmpty (Envelope, RunState) -> [Insert])]
@@ -36,6 +36,6 @@ under the flow its first line starts: none for a log the fold refuses.
 rows :: NonEmpty Envelope -> [Insert]
 rows logged@(first :| _) = case runStart first.event of
     Nothing -> []
-    Just start -> case trace (graphOf start.flow) logged of
+    Just start -> case trace (graphOf (runFlowName start.flow)) logged of
         Left _ -> []
         Right lines' -> concatMap (\(_, rowsOf) -> rowsOf lines') groups

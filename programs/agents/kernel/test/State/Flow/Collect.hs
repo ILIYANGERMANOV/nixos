@@ -12,7 +12,7 @@ module State.Flow.Collect (
     implementers,
 ) where
 
-import State.Category.Flow (Group (..))
+import State.Category.Flow (Group (..), Runner (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Step.Fan qualified as Fan
@@ -46,7 +46,7 @@ instance StepSet CollectStep where
 
 -- | A group of diffs: what a 'Collect' joins after its await.
 implementers :: Group 'Diff
-implementers = Group Fan.implementers Fan.implementer
+implementers = Group Fan.implementers (Agents Fan.implementer)
 
 deriving stock instance Show (Sing (s :: CollectStep))
 deriving stock instance Show (Outcome (s :: CollectStep) l)

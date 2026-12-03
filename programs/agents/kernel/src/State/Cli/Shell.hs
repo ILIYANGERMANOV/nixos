@@ -3,7 +3,15 @@ in pure code, then append to the log and print. Every decision is the
 kernel's; this module moves data between them and the effects, whose IO
 interpreters 'runShellIO' runs.
 -}
-module State.Cli.Shell (Shell, main, hook, runArgvIO, storeDurability, recordedEvent) where
+module State.Cli.Shell (
+    Shell,
+    main,
+    hook,
+    runArgvIO,
+    storeDurability,
+    recordedEvent,
+    childJudgement,
+) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException)
@@ -108,7 +116,6 @@ import State.Cli.Command (
     architectInitFix,
     argvText,
     chiefInitFix,
-    defaultFlow,
     explain,
     explainRefusal,
     failureText,
@@ -156,7 +163,7 @@ import State.Cli.View (
     taskBrief,
  )
 import State.Cli.View qualified as View
-import State.FlowName (fixedFuel)
+import State.FlowName (defaultLed, fixedFuel, ledOf)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
@@ -257,6 +264,7 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
+import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
@@ -298,11 +306,14 @@ import State.Run.Event (
     Handover,
     Instruction (..),
     InstructionKind (GoalInstruction),
+    Label (..),
     NonBlank,
     Note (..),
+    Picks (..),
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     Session (..),
@@ -325,6 +336,7 @@ import State.Run.Event (
     parseVerbatim,
     placeOf,
     roleText,
+    runFlowName,
     runIdText,
     spansOf,
     stepTook,
@@ -335,6 +347,7 @@ import State.Run.Event qualified as Event
 import State.Run.Fold (
     Append (..),
     Pending (asking, waits),
+    RequirementsAt (..),
     RunState (..),
     Waits (..),
     askedAt,
@@ -359,7 +372,6 @@ import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
-    ReviewTarget,
     Shape (..),
     epicNameText,
     shellPathText,
@@ -673,11 +685,7 @@ targetAt dir =
     toplevelAt dir
         >>= traverse (\top -> Target top <$> (maybe (pure Nothing) parentOf =<< runAt top))
   where
-    parentOf run =
-        Log.firstEvent run <&> \case
-            Just (Right started) -> Fold.runStart started.event >>= parentRun . (.principal)
-            Just (Left _) -> Nothing
-            Nothing -> Nothing
+    parentOf run = (>>= parentRun . (.principal)) <$> startedAs run
 
 -- | The run that started a run, if a run did.
 parentRun :: Principal -> Maybe RunId
@@ -685,6 +693,14 @@ parentRun = \case
     ByRole parent _ _ -> Just parent.run
     ByUser _ -> Nothing
     ByCaller _ -> Nothing
+
+-- | How the run started, by its log's first line: none for a run the store lacks, or whose first line this state cannot read or is no start.
+startedAs :: (Log :> es) => RunId -> Eff es (Maybe Start)
+startedAs run =
+    Log.firstEvent run <&> \case
+        Just (Right first) -> Fold.runStart first.event
+        Just (Left _) -> Nothing
+        Nothing -> Nothing
 
 -- | What a want says at the run its caller is bound to ("State.Protocol.Binding"), or where it waits ('delivery').
 wantAnswer ::
@@ -1300,30 +1316,36 @@ runAnswer steps call found want = case want of
                 pipedFirst = case linked of
                     Just link | link.run == run.state.run -> endedWithHandback (keptLines run) link.spanId
                     _ -> False
+                handedBackOf child =
+                    either
+                        (\failure -> ([], failureText "handback" failure))
+                        (fmap said . told)
+                        ( handbackPlan
+                            steps
+                            stamp.head
+                            run.g
+                            run.state
+                            (nextAsk run)
+                            role
+                            agent.agentId
+                            child
+                            slice
+                            message
+                        )
              in case ( loggedAlready run.logged sources || pipedFirst
+                     , Fold.childRunsAwaited run.g run.state role
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
                        Fold.returnOf run.state role agent.agentId Nothing (endingOf message)
                      ) of
-                    (True, _, _) -> ([], "")
-                    (False, True, _) ->
-                        either
-                            (\failure -> ([], failureText "handback" failure))
-                            (fmap said . told)
-                            ( handbackPlan
-                                steps
-                                stamp.head
-                                run.g
-                                run.state
-                                (nextAsk run)
-                                role
-                                agent.agentId
-                                Nothing
-                                slice
-                                message
-                            )
+                    (True, _, _, _) -> ([], "")
+                    {- A child run's lead, at the await of its run: its hand-back ends its span,
+                    and settles the child first when the child's own never came. -}
+                    (False, Just (child : _), _, _) -> handedBackOf (Just child)
+                    (False, Just [], _, _) -> said <$> told (Plan [] (\_ _ -> mempty))
+                    (False, Nothing, True, _) -> handedBackOf Nothing
                     -- A worker beside the advice returns, its report its spawner's alone: silent.
-                    (False, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
+                    (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
   where
@@ -1524,36 +1546,45 @@ execute steps = \case
                                         Nothing -> workerHandback Nothing
                                     )
                         )
-    OnRun command -> do
-        -- Read before the lock, as GitHub is: the file the command names, and the run's files.
-        file <- traverse readAt (fileOf command)
-        unknown <- Monad.filterM unstored (evidenceOf command)
-        again <- rereadable
-        handingBack
-            steps
-            ( \stamp run ->
-                ending
-                    again
-                    (readBytes (toList file))
-                    stamp
-                    run
-                    ( planOf
+    OnRun command ->
+        -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
+        liftA2 (,)
+            <$> reviewingHere
+            <*> childJudgedHere command
+            >>= \case
+                Left failure -> pure (Left failure)
+                Right (reviewing, judged) -> do
+                    -- And the file the command names, and the run's files.
+                    file <- traverse readAt (fileOf command)
+                    unknown <- Monad.filterM unstored (evidenceOf command)
+                    again <- rereadable
+                    handingBack
                         steps
-                        stamp.head
-                        file
-                        unknown
-                        run.g
-                        run.state
-                        (keptLines run)
-                        (nextAsk run)
-                        command
-                    )
-            )
-            <&> \case
-                -- With no run, nothing says where the run is: every event is named.
-                NoRun | RecordUnknown name <- command -> Left (anyEvent name)
-                NoRun -> Left noRun
-                Ran result -> result
+                        ( \stamp run ->
+                            ending
+                                again
+                                (readBytes (toList file))
+                                stamp
+                                run
+                                ( planOf
+                                    steps
+                                    stamp.head
+                                    file
+                                    unknown
+                                    reviewing
+                                    judged
+                                    run.g
+                                    run.state
+                                    (keptLines run)
+                                    (nextAsk run)
+                                    command
+                                )
+                        )
+                        <&> \case
+                            -- With no run, nothing says where the run is: every event is named.
+                            NoRun | RecordUnknown name <- command -> Left (anyEvent name)
+                            NoRun -> Left noRun
+                            Ran result -> result
   where
     fileOf = \case
         Record recording -> case recording of
@@ -1573,6 +1604,7 @@ execute steps = \case
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
             Judging _ _ -> Nothing
+            Picking {} -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
         ShowRun -> Nothing
@@ -1588,8 +1620,70 @@ execute steps = \case
         StopRun _ -> Nothing
         Pending -> Nothing
         ListRequirements -> Nothing
+        Feedback _ -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
+
+{- | Where the run here keeps the requirements its review is checked
+against ('Fold.requirementsAt'), a parent's read from the parent's log. Read
+without the lock: a parent's edit after the read is seen by the next
+command. With no run here none is read, and the command says there is none.
+-}
+reviewingHere ::
+    (Git :> es, Log :> es) => Eff es (Either Failure (RequirementsAt Requirements))
+reviewingHere =
+    (runHere >>= maybe (pure Nothing) startedAs) >>= \case
+        Just start ->
+            sequenceA
+                <$> traverse
+                    (fmap (fmap (.requirements)) . replayedRun)
+                    (Fold.requirementsAt start)
+        -- No run here, or a log that does not start, reads no further: the command refuses it.
+        Nothing -> pure (Right OwnLog)
+
+{- | For a pick, the judgement of the latest child review run of the run
+here ('childJudgement'), read without the lock as 'reviewingHere' reads; for
+any other command, none is read.
+-}
+childJudgedHere ::
+    (Git :> es, Log :> es) => RunCommand -> Eff es (Either Failure (Maybe Picks))
+childJudgedHere = \case
+    Record (Picking {}) ->
+        runHere >>= \case
+            Nothing -> pure (Right Nothing)
+            Just run -> childJudgement run
+    _ -> pure (Right Nothing)
+
+-- | The requirements the run's review is checked against, where it keeps them.
+reviewRequirements :: RequirementsAt Requirements -> RunState -> Requirements
+reviewRequirements at state = case at of
+    OwnLog -> state.requirements
+    ParentLog parents -> parents
+
+{- | The judgement the parent's latest child review run recorded at
+@judge@, read from the child's log: none with no child review, or before
+the latest one judged.
+-}
+childJudgement :: (Log :> es) => RunId -> Eff es (Either Failure (Maybe Picks))
+childJudgement parent = do
+    -- The store lists a run's children oldest first.
+    oldestFirst <- Monad.filterM reviews =<< Log.children parent
+    case reverse oldestFirst of
+        [] -> pure (Right Nothing)
+        latest : _ -> fmap (.judgement) <$> replayedRun latest
+  where
+    reviews child = maybe False (isReview . (.flow)) <$> startedAs child
+    isReview = \case
+        Reviews _ -> True
+        Leads _ -> False
+
+-- | The run's log replayed, read without the lock.
+replayedRun :: (Log :> es) => RunId -> Eff es (Either Failure RunState)
+replayedRun run =
+    Log.readUntil run Nothing <&> \case
+        Left unread -> Left (unreadRefusal run unread)
+        Right Log.Logged {events = []} -> Left (noSuchRun run)
+        Right Log.Logged {events = first : rest} -> snd <$> replayed run (first :| rest)
 
 -- | The lines a gap's evidence names: each must be stored, in any run.
 evidenceOf :: RunCommand -> [EventRef]
@@ -1660,14 +1754,8 @@ the store lacks, or whose first line this state cannot read, is its own root.
 -}
 rootRun :: (Log :> es) => RunId -> Eff es RunId
 rootRun run =
-    Log.firstEvent run >>= \case
-        Just (Right first) ->
-            maybe
-                (pure run)
-                rootRun
-                (Fold.runStart first.event >>= parentRun . (.principal))
-        Just (Left _) -> pure run
-        Nothing -> pure run
+    startedAs run
+        >>= maybe (pure run) rootRun . (>>= parentRun . (.principal))
 
 {- | The event for the line @ref@ names, appended to that line's run under
 its lock, whichever run the worktree holds: refused there and logged as
@@ -2121,7 +2209,11 @@ tasks = do
                 child
     childText start since child =
         let at = stateNameText (askedAt child) <> ", last event " <> since <> " ago"
-            line = "child " <> runIdText child.run <> " " <> Codec.flowText child.start.flow
+            line =
+                "child "
+                    <> runIdText child.run
+                    <> " "
+                    <> Codec.flowText (runFlowName child.start.flow)
          in case (Fold.over child, child.agentEnded) of
                 (True, _) -> line <> " over at " <> at
                 (False, Nothing) -> line <> " at " <> at
@@ -2135,7 +2227,7 @@ tasks = do
                             ( Advice.resumeFresh
                                 child.run
                                 "stopped, no hand-back"
-                                (Role.role child.start.flow).name
+                                (Role.role (runFlowName child.start.flow)).name
                                 ("from its notes " <> Text.pack child.start.notes)
                             )
 
@@ -2194,11 +2286,7 @@ resumePacket named k =
                                 notesDirOf
                                 [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
   where
-    notesDirOf child =
-        Log.firstEvent child <&> \case
-            Just (Right first) -> (child,) . (.notes) <$> Fold.runStart first.event
-            Just (Left _) -> Nothing
-            Nothing -> Nothing
+    notesDirOf child = fmap ((child,) . (.notes)) <$> startedAs child
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))
@@ -2274,6 +2362,7 @@ recordedAs after recording written = case recording of
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
     Judging _ _ -> recorded written
+    Picking {} -> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
     Filing _ -> recorded written
@@ -2297,6 +2386,7 @@ requirementsEdited after written =
             (foldMap (<> "\n") . Requirement.statusLine after.requirements)
             ( concat
                 [ [rid | RequirementAdded rid _ <- [event]]
+                    <> [rid | FedBack rid _ <- [event]]
                     <> [rid | RequirementChanged rid _ <- [event]]
                     <> [rid | RequirementDropped rid <- [event]]
                 | event <- map (.envelope.event) written
@@ -2343,6 +2433,10 @@ planOf ::
     Maybe Sha ->
     Maybe (AbsPath, Contents) ->
     [EventRef] ->
+    -- | Where the run keeps the requirements its review is checked against.
+    RequirementsAt Requirements ->
+    -- | For a pick, the latest child review run's judgement.
+    Maybe Picks ->
     OpenGraph ->
     RunState ->
     -- | The run's log, voided lines left out.
@@ -2350,7 +2444,13 @@ planOf ::
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file unstoredEvidence g state kept next = \case
+planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept next = \case
+    -- A review run under a parent reviews the parent's requirements: it edits none of its own.
+    Record (AddsRequirement _) | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    Record (Plain (RequirementChanged _ _))
+        | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
+    Record (Plain (RequirementDropped _))
+        | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     -- The same merge again: its goal holds, so nothing is logged and voiding the merge undoes it.
     Record (MovesTask task moved)
         | Fold.holdsAlready state task moved ->
@@ -2395,7 +2495,15 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             -- The event's seq: the next, after the file's registration.
             QId _ first = next
             n = first + genericLength registered
-        event <- unlogged (recordedEvent g state worktreeHead n recording)
+        event <-
+            unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
+        -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
+        case reviewing of
+            OwnLog -> Right ()
+            ParentLog parents ->
+                Bifunctor.first
+                    (Refusing . FoldRefused)
+                    (Fold.reviewHolds parents state n event)
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @group.done@ plants,
@@ -2527,7 +2635,13 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             )
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
-    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown state.requirements)))
+    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
+    Feedback text ->
+        Right
+            ( Plan
+                [FedBack (Requirement.nextId state.requirements) text]
+                (\after written -> requirementsEdited after written <> recorded written)
+            )
     Brief role (Whole task) -> case brief steps g state role task of
         Left unknown ->
             Left
@@ -2556,6 +2670,13 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                 )
         Right text -> Right (Plan [] (\_ _ -> printed text))
   where
+    reviewed = reviewRequirements reviewing state
+    parentsRequirements =
+        Failure
+            BadInput
+            "a requirement's edit"
+            "a review run under a parent run reviews the parent's requirements: it keeps none of its own"
+            "state requirement add|change|drop in the parent run's worktree"
     sectionsText = \case
         [] -> "the role runs no step"
         names ->
@@ -2615,6 +2736,7 @@ fileRead recording file = case recording of
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
     Judging _ _ -> ([], "")
+    Picking {} -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2659,12 +2781,17 @@ names, placed in the scope the run is in.
 recordedEvent ::
     OpenGraph ->
     RunState ->
+    -- | The requirements the run's review is checked against, which a verdict judges.
+    Requirements ->
+    -- | For a pick, the latest child review run's judgement.
+    Maybe Picks ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-recordedEvent g state worktreeHead n recording =
-    Fold.inScope g state <$> namedEvent g state worktreeHead n recording
+recordedEvent g state reviewed judged worktreeHead n recording =
+    Fold.inScope g state
+        <$> namedEvent g state reviewed judged worktreeHead n recording
 
 {- | The event a recording names, from HEAD;
 a gap met at the step the run is at, by the role its flow runs; and from
@@ -2674,18 +2801,20 @@ refused as its event would be.
 namedEvent ::
     OpenGraph ->
     RunState ->
+    Requirements ->
+    Maybe Picks ->
     Maybe Sha ->
     Natural ->
     Recording ->
     Either Failure Event
-namedEvent g state worktreeHead n = \case
+namedEvent g state reviewed judged worktreeHead n = \case
     Plain event -> Right event
     Filing gap ->
         Right
             ( Gapped
                 ( Gap.filed
                     (GapArea (Ask.flattened (stateNameText (askedAt state))))
-                    (Role.role state.start.flow).name
+                    (Role.role (runFlowName state.start.flow)).name
                     gap
                 )
             )
@@ -2723,19 +2852,73 @@ namedEvent g state worktreeHead n = \case
         Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
-    Judging verdicts event ->
-        event . Map.fromList
+    Judging verdicts event -> event <$> keyed verdicts
+    Picking rows verdicts event ->
+        event <$> case childPick of
+            Just picks -> childPicked picks rows verdicts
+            Nothing -> Picks rows <$> keyed verdicts
+  where
+    keyed verdicts =
+        Map.fromList
             <$> traverse
                 ( \(rid, judgement) ->
                     (,judgement)
                         <$> refusedAs
                             ( Bifunctor.first
                                 Fold.RequirementRefused
-                                (Requirement.verdictKey rid state.requirements)
+                                (Requirement.verdictKey rid reviewed)
                             )
                 )
                 verdicts
-  where
+    {- Right after its child review run, the pick's verdicts are the child's:
+    a typed one may only repeat it. Its rows are the child's, or the subset
+    typed. -}
+    childPick = if Fold.inFirstRound g state then judged else Nothing
+    childPicked picks rows verdicts = do
+        found <- Bifunctor.first unjudgedBy (Requirement.judgedAgainst reviewed picks)
+        _ <- keyed verdicts
+        case ( [ (rid, typed, theirs)
+               | (rid, typed) <- verdicts
+               , Just theirs <- [Map.lookup rid found.verdicts]
+               , typed /= theirs
+               ]
+             , Set.toList (rows `Set.difference` found.rows)
+             ) of
+            (overruled : _, _) -> Left (overrules overruled)
+            ([], unfound : _) -> Left (unfoundRow found.rows unfound)
+            ([], []) ->
+                Picks (if Set.null rows then found.rows else rows)
+                    <$> keyed (Map.toList found.verdicts)
+    childRefusal = Failure BadInput "the child review's judgement"
+    unjudgedBy unjudged =
+        childRefusal
+            ( "it has no verdict on "
+                <> Text.intercalate ", " (map Requirement.requirementIdText (toList unjudged))
+            )
+            "state requirement drop R<n> for each, or state feedback \"<the user's words>\" for a fresh child review that judges them"
+    overrules (rid, typed, theirs) =
+        childRefusal
+            ( "it judged "
+                <> Requirement.requirementIdText rid
+                <> " "
+                <> Codec.judgementText theirs
+                <> ", not "
+                <> Codec.judgementText typed
+                <> ": the first pick's verdicts are the child's"
+            )
+            "record the pick with no --verdict"
+    unfoundRow theirs (Label label) =
+        childRefusal
+            ( "it found no row "
+                <> label
+                <> ": the first pick keeps a subset of the child's rows"
+            )
+            ( "--row only for the child's rows ("
+                <> case Set.toList theirs of
+                    [] -> "none"
+                    labels -> Text.unwords [l | Label l <- labels]
+                <> "), or no --row to keep them all"
+            )
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state
     refusedAs :: Either Fold.Refusal a -> Either Failure a
@@ -3106,7 +3289,14 @@ upOf run new text = case run.state.start.principal of
     -- Its caller holds no run to record the hand-back in: the agent reads it from the reply.
     ByCaller _ -> Nothing
     ByRole parent _ _ ->
-        Just (Up parent run.state.run (Role.role run.state.start.flow).name once text)
+        Just
+            ( Up
+                parent
+                run.state.run
+                (Role.role (runFlowName run.state.start.flow)).name
+                once
+                text
+            )
   where
     once =
         maybe
@@ -3349,6 +3539,10 @@ else the run it placed there last, which ended.
 runAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 runAt top = liveAt top >>= maybe (Log.lastAt top) (pure . Just)
 
+-- | The run of the worktree here ('runAt'): none in no worktree.
+runHere :: (Git :> es, Log :> es) => Eff es (Maybe RunId)
+runHere = worktreeHere >>= either (const (pure Nothing)) runAt
+
 -- | The live run the store places at this worktree's top ('heldIn'), read without the lock.
 liveAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 liveAt top = fmap (.run) . listToMaybe . heldIn <$> (logsOf =<< Log.activeAt top)
@@ -3377,7 +3571,7 @@ replayed :: RunId -> NonEmpty Envelope -> Either Failure (OpenGraph, RunState)
 replayed run logged@(first :| _) = case Fold.runStart first.event of
     Nothing -> Left (unreplayed run notStarted)
     Just start ->
-        let current = graphOf start.flow
+        let current = graphOf (runFlowName start.flow)
          in case replay current logged of
                 Right state -> Right (current, state)
                 -- Balanced, the Fuel until recorded: only what and why are read.
@@ -3404,7 +3598,7 @@ initRun here args = do
     repo <- originRepoHere
     case (,) <$> topPath here <*> began of
         Left failure -> pure (Left failure)
-        Right (worktree, Begin {principal, flow, fuel, reviews}) -> case notesHeld worktree inThese of
+        Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld worktree inThese of
             Left failure -> pure (Left failure)
             -- A retry after the parent's spawned failed records it now.
             Right (Just run) -> do
@@ -3422,7 +3616,6 @@ initRun here args = do
                             , interface = interfaceOf principal
                             , worktree
                             , repo
-                            , reviews
                             }
                     -- The goal is the user's first instruction. The run starts at
                     -- its root's Fuel step: a Fuel given takes it at once.
@@ -3616,10 +3809,10 @@ scopeRuns here args = case args.origin of
                 either (const False) inScope
                     <$> onLog (\_ loaded -> ([], Right loaded.state)) run
   where
-    wanted = fromMaybe defaultFlow args.flow
+    wanted = runFlowName (namedOrDefault args.flow)
     inScope state =
-        wanted /= state.start.flow
-            && Role.flowAt state.start.flow (askedAt state) == wanted
+        let current = runFlowName state.start.flow
+         in wanted /= current && Role.flowAt current (askedAt state) == wanted
 
 {- | @state move@: the worktree's run moves to the worktree the directory is
 in, as a run started in the wrong worktree must. Its notes stay, so the
@@ -3725,16 +3918,15 @@ spawnedIn parent child task worktree =
 -- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
 data Begin = Begin
     { principal :: Principal
-    , flow :: FlowName
+    , flow :: RunFlow
     , fuel :: Maybe Fuel
-    , reviews :: Maybe ReviewTarget
     }
 
 {- | Who starts the run, and its flow: a child runs its task's flow, at its
 task's Fuel, the task read from the parent's log.
 -}
 startOf :: (Shell es) => InitArgs -> Eff es (Either Failure Begin)
-startOf args = fmap (>>= reviewing args.reviews) $ case args.origin of
+startOf args = case args.origin of
     FromUser shape -> pure (Right (atFixedFuel (ByUser shape)))
     FromCaller shape -> pure (Right (atFixedFuel (ByCaller shape)))
     FromParent parent ->
@@ -3743,26 +3935,15 @@ startOf args = fmap (>>= reviewing args.reviews) $ case args.origin of
             Right () ->
                 onLog (\_ run -> ([], childStart parent args.flow run.g run.state)) parent.run
   where
-    atFixedFuel principal =
-        let flow = fromMaybe defaultFlow args.flow
-         in Begin principal flow (fixedFuel flow) Nothing
+    atFixedFuel principal = atItsFuel principal (namedOrDefault args.flow)
 
-{- | A review run reviews what its init names, and no other run reviews: a
-child takes its flow from its task, so only here are the two known together.
--}
-reviewing :: Maybe ReviewTarget -> Begin -> Either Failure Begin
-reviewing target begin = case (begin.flow, target) of
-    (ReviewFlow, Just _) -> Right (Begin begin.principal begin.flow begin.fuel target)
-    (ReviewFlow, Nothing) -> Left untargetedReview
-    (_, Nothing) -> Right begin
-    (flow, Just _) ->
-        Left
-            ( Failure
-                BadInput
-                ("--flow " <> Codec.flowText flow)
-                "only a review run reviews a PR or a base"
-                initLineFix
-            )
+-- | The flow an init names, else the default one.
+namedOrDefault :: Maybe RunFlow -> RunFlow
+namedOrDefault = fromMaybe (Leads defaultLed)
+
+-- | A run that settles its own Fuel, unless its flow fixes one.
+atItsFuel :: Principal -> RunFlow -> Begin
+atItsFuel principal flow = Begin principal flow (fixedFuel (runFlowName flow))
 
 -- | The parent run must have started.
 parentStarts :: (Log :> es) => Parent -> Eff es (Either Failure ())
@@ -3787,12 +3968,12 @@ default) and settles its own Fuel; a direct child its plan too, as a user's
 run does.
 -}
 childStart ::
-    Parent -> Maybe FlowName -> OpenGraph -> RunState -> Either Failure Begin
+    Parent -> Maybe RunFlow -> OpenGraph -> RunState -> Either Failure Begin
 childStart parent named g state = case parent.link of
     InFan (Tasked taskId) -> do
         task <- childTask g taskId state
         flow <- childFlow named task
-        Right (Begin (ByRole parent task.shape task.plan) flow (Just task.fuel) Nothing)
+        Right (Begin (ByRole parent task.shape task.plan) flow (Just task.fuel))
     InFan Untasked -> taskless
     Direct -> taskless
   where
@@ -3809,9 +3990,11 @@ childStart parent named g state = case parent.link of
                 )
         (Nothing, Nothing) -> untasked Direct ChildConfirms
     untasked link plan =
-        let flow = fromMaybe defaultFlow named
-         in Right
-                (Begin (ByRole (Parent parent.run link) OwnPr plan) flow (fixedFuel flow) Nothing)
+        Right
+            ( atItsFuel
+                (ByRole (Parent parent.run link) OwnPr plan)
+                (namedOrDefault named)
+            )
 
 {- | The parent's task the child runs: one of the parent's requests, in focus
 or waiting, must have it in its breakdown.
@@ -3830,17 +4013,19 @@ childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolde
             ).why
             initLineFix
 
--- | The task's flow; a @--flow@ named must be that one.
-childFlow :: Maybe FlowName -> Task -> Either Failure FlowName
+{- | The task's flow; a @--flow@ named must be that one, and a review
+task's names what it reviews.
+-}
+childFlow :: Maybe RunFlow -> Task -> Either Failure RunFlow
 childFlow named task = case named of
-    Nothing -> Right task.flow
+    Nothing -> maybe (Left untargetedReview) (Right . Leads) (ledOf task.flow)
     Just asked
-        | asked == task.flow -> Right asked
+        | runFlowName asked == task.flow -> Right asked
         | otherwise ->
             Left
                 ( Failure
                     BadInput
-                    ("--flow " <> Codec.flowText asked)
+                    ("--flow " <> Codec.flowText (runFlowName asked))
                     ( "task "
                         <> taskIdText task.id
                         <> " runs the "

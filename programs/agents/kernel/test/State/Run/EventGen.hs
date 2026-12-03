@@ -285,6 +285,7 @@ genEvent =
         , RequirementAdded <$> genRequirementId <*> genRequirement
         , RequirementChanged <$> genRequirementId <*> genNonBlank
         , RequirementDropped <$> genRequirementId
+        , FedBack <$> genRequirementId <*> genNonBlank
         , ReviewerPlanted <$> genReviewer
         , ReviewerDropped . reviewerId <$> genReviewer
         , ReviewerMoved . reviewerId
@@ -712,10 +713,10 @@ genAbove :: Gen Above
 genAbove = Gen.choice [pure TheUser, ParentRun <$> genRunId, pure TheCaller]
 
 genStart :: Gen Start
-genStart = do
-    flow <- Gen.enumBounded
-    Start flow
-        <$> Gen.string (Range.linear 1 30) Gen.unicode
+genStart =
+    Start
+        <$> genRunFlow
+        <*> Gen.string (Range.linear 1 30) Gen.unicode
         <*> Gen.choice
             [ ByUser <$> genShape
             , ByRole
@@ -731,15 +732,14 @@ genStart = do
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
-        <*> case flow of
-            ReviewFlow ->
-                Just
-                    <$> Gen.choice
-                        [ReviewsPr . Url <$> genText, ReviewsFrom . Branch <$> genText]
-            EngineerFlow -> pure Nothing
-            TenXFlow -> pure Nothing
-            ArchitectFlow -> pure Nothing
-            ChiefFlow -> pure Nothing
+
+genRunFlow :: Gen RunFlow
+genRunFlow =
+    Gen.choice
+        [ Leads <$> Gen.enumBounded
+        , Reviews
+            <$> Gen.choice [ReviewsPr . Url <$> genText, ReviewsFrom . Branch <$> genText]
+        ]
 
 -- | An outcome taking this edge, if the edge is one of the engineer flow's.
 genOutcomeNamed :: EventName -> Maybe (Gen AnyOutcome)
@@ -776,6 +776,7 @@ templates =
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
     , outcome (ReviewRows (Sha ""))
+    , outcome JudgedDone
     , outcome (PickFinal (Picks Set.empty Map.empty))
     , outcome (PickLoop (Picks Set.empty Map.empty))
     , outcome (FixDone (Commit (Sha "") Set.empty))
@@ -873,6 +874,7 @@ likeIn = \case
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha
         ReviewRows _ -> ReviewRows <$> genSha
+        JudgedDone -> pure JudgedDone
         PickFinal _ -> PickFinal <$> genPicks
         PickLoop _ -> PickLoop <$> genPicks
         FixDone _ -> FixDone <$> genCommit
@@ -1081,12 +1083,11 @@ run = runId "r7f2"
 start :: Start
 start =
     Start
-        EngineerFlow
+        (Leads Engineer)
         "notes"
         (ByUser OwnPr)
         (Set.fromList [AskUser, Hooks])
         (absolutePath "/work")
-        Nothing
         Nothing
 
 started :: Event
