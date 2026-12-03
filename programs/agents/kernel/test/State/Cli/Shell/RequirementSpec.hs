@@ -120,7 +120,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
             refusedPick world ["refused"] ["--verdict", "R2=not-met"]
                 `shouldReturn` ( 2
                                ,
-                                   [ "state record: the pick - live requirements lack a verdict at their version now: R1 R3"
+                                   [ "state record: the verdicts recorded - live requirements lack a verdict at their version now: R1 R3"
                                    , "fix: state requirements, then one --verdict R<n>=<met|not-met|unverified> each"
                                    ]
                                )

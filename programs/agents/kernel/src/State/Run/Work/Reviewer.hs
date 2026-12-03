@@ -33,6 +33,7 @@ module State.Run.Work.Reviewer (
 ) where
 
 import Data.Bifunctor (first)
+import Data.List (genericLength)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
@@ -41,8 +42,11 @@ import Data.Void (Void, absurd)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel, PerFuel (..))
+import State.Category.Meter (Limit (..))
+import State.Requirement qualified as Requirement
 import State.Requirement.Id (RequirementId)
 import State.Review.Reviewer (
+    Lane,
     LockedReviewer,
     Reviewer (..),
     ReviewerId (..),
@@ -73,8 +77,7 @@ import State.Run.Work qualified as Work
 type ReviewerWork = Work ReviewerId Reviewer Void ()
 
 {- | A reviewer per node, as a span. Its caps by Fuel: live reviewers per
-plan, the four locked lanes and the requirement-groups cap (1, 4, all),
-Max's "all" as the slices' Max; retries and successors of a version.
+plan ('reviewersAt'); retries and successors of a version.
 -}
 kind :: Kind AsSpan ReviewerId Reviewer Void
 kind =
@@ -84,7 +87,7 @@ kind =
         , runsAs =
             AsSpan
                 { successors = PerFuel {low = 1, balanced = 2, max = 3}
-                , perPlan = PerFuel {low = 5, balanced = 8, max = 100}
+                , perPlan = reviewersAt <$> Requirement.requirementGroups
                 }
         , key = reviewerId
         , after = const []
@@ -98,6 +101,16 @@ kind =
         , seed = []
         , retries = PerFuel {low = 1, balanced = 1, max = 2}
         }
+
+{- | The live reviewers a plan holds at a requirement-groups cap: a locked
+reviewer per lane and one per group. Max's "all" is a group per
+requirement, a count no cap knows ahead: its plan holds 100, as a plan of
+slices does at Max.
+-}
+reviewersAt :: Limit -> Natural
+reviewersAt = \case
+    UpTo groups -> genericLength [minBound .. maxBound :: Lane] + groups
+    PerGroup -> 100
 
 -- | Why a reviewer's event is refused.
 data Refusal

@@ -1146,8 +1146,8 @@ atReviewers g place fuel work = case reviewersAtOnce fuel work of
         (_ : _, _) ->
             Run
                 ( one
-                    "end your turn"
-                    "until a running reviewer hands back: its hand-back is recorded, then state next"
+                    "wait for each reviewer"
+                    "you spawned them in one message, in the foreground: each hand-back is recorded as it returns, then state next"
                 )
         ([], _ : _) ->
             Run
@@ -1515,6 +1515,17 @@ heldBy start workers advice = case workers of
             <> " \"<why>\" for a lost one"
         ]
 
+{- | Whether a spawn may run in the background where the interface can. A
+reviewer runs in the foreground: its review-lead is often a subagent, and a
+subagent's background children die at its hand-back.
+-}
+inBackground :: Maybe Assignment -> Bool
+inBackground = \case
+    Just (ForReviewer _) -> False
+    Just (ForTask _) -> True
+    Just (ForSlice _) -> True
+    Nothing -> True
+
 -- | A worker as the advice names it: by its span, as a span knows no agent id.
 workerName :: Worker -> Text
 workerName worker = "span " <> tshow worker.spawnedAt
@@ -1529,7 +1540,7 @@ deliver start = \case
             <> role
             <> foldMap assignmentArg task
             <> " background: "
-            <> if has Event.Background then "yes" else "no"
+            <> if has Event.Background && inBackground task then "yes" else "no"
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
         "RUN state rule "
@@ -1706,7 +1717,8 @@ atLine steps g state = case state.at of
             atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
         | place.name == stepName AwaitReviewers ->
             atPlace place (meaning place)
-                :| [ "each reviewer's brief opens with the line "
+                :| [ "spawn every reviewer SPAWN names in one message, each in the foreground, and wait for each: a background child dies when you hand back"
+                   , "each reviewer's brief opens with the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
                    , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"

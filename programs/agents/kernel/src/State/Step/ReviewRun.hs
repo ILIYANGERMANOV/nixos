@@ -132,8 +132,8 @@ tierOf :: Object -> Parser (Outcome TierS 'Continued)
 tierOf o =
     fmap TierDone $
         Tiered
-            <$> ( tierNamed
-                    <$> (bool NotTrivial Trivial <$> o .: "trivial")
+            <$> ( tierNamed . bool NotTrivial Trivial
+                    <$> o .: "trivial"
                     <*> o .: "tier"
                     >>= maybe (fail "no such tier") pure
                 )

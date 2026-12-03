@@ -69,6 +69,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 spawnReviewer world "a1" "blockers"
                 spawnReviewer world "a2" "G1"
                 running <- reviewerLines world
+                busy <- succeeded =<< state world ["next"]
                 _ <-
                     succeeded
                         =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nNo blockers.\n")
@@ -97,9 +98,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
 
                 drop (length planted - 3) planted
                     `shouldBe` ["group.done", "reviewer_planted", "reviewer_planted"]
+                take 1 busy `shouldBe` ["RUN wait for each reviewer"]
                 filter ("SPAWN " `Text.isPrefixOf`) advised
-                    `shouldBe` [ "SPAWN reviewer --reviewer blockers background: yes"
-                               , "SPAWN reviewer --reviewer G1 background: yes"
+                    `shouldBe` [ "SPAWN reviewer --reviewer blockers background: no"
+                               , "SPAWN reviewer --reviewer G1 background: no"
                                ]
                 (locked.code, take 1 locked.err)
                     `shouldBe` ( 2
