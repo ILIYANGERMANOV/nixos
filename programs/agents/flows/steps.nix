@@ -158,7 +158,7 @@ let
     in
     {
       tier = reviewStep {
-        task = "Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>`, adding `--changes-model` when types, a schema or a piece of state change, `--changes-tests` when tests change or a mutant survived, `--sweep-hit` when the docs-only sweep hit, and `--trivial` when Low's sweep finds it trivial, never on a sensitive diff.";
+        task = "Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
       };
       group = reviewStep {
         task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
