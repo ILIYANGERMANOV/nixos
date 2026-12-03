@@ -198,6 +198,61 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             (,) <$> count "slice_stopped" world <*> count "span_ended" world
                 `shouldReturn` (1, 1)
 
+    describe "the lead's records when a hook misses" $ do
+        it
+            "walks three slices from the spawns past the slices' await and its join, with no hook firing and no override"
+            $ \world -> do
+                outs <-
+                    driveOut
+                        world
+                        ( atSliceStep
+                            <> [ Slicing ["add", "S1", "Build", "one"]
+                               , Slicing ["add", "S2", "Build", "two"]
+                               , Slicing ["add", "S3", "--after", "S1", "Build", "on", "one"]
+                               , Record ["slice.done"]
+                               , Slicing ["spawned", "S1"]
+                               , Slicing ["spawned", "S2"]
+                               , SliceHandback "S1" ready
+                               , Merged "S1"
+                               , Slicing ["spawned", "S3"]
+                               , SliceHandback "S2" ready
+                               , Merged "S2"
+                               , SliceHandback "S3" ready
+                               , Merged "S3"
+                               ]
+                        )
+                events <- loggedEvents world
+
+                recorded (concat (drop (length atSliceStep + 1) outs))
+                    `shouldBe` [ "slice_added -> slice"
+                               , "slice_added -> slice"
+                               , "slice_added -> slice"
+                               , "slice.done -> implementers"
+                               , "slice_spawned -> implementers"
+                               , "slice_spawned -> implementers"
+                               , "slice_handed_back -> implementers"
+                               , "slice_merged -> implementers"
+                               , "slice_spawned -> implementers"
+                               , "slice_handed_back -> implementers"
+                               , "slice_merged -> implementers"
+                               , "slice_handed_back -> implementers"
+                               , "slice_merged -> skip_refactor"
+                               , "skip_refactor.skip -> review"
+                               ]
+                filter (`elem` ["overridden", "implement.done"]) events `shouldBe` []
+
+        it
+            "merges a slice whose hand-back was never recorded, leaving the slices' await"
+            $ \world -> do
+                _ <- drive world (drawnOnly <> [Slicing ["spawned", "s1"]])
+                merged <-
+                    succeeded =<< state world ["slice", "merged", "s1", Text.replicate 40 "a"]
+                said <- succeeded =<< state world ["next"]
+
+                recorded (merged <> said)
+                    `shouldBe` ["slice_merged -> skip_refactor", "skip_refactor.skip -> review"]
+                count "slice_handed_back" world `shouldReturn` 0
+
     describe "a worker that ended with no hand-back recorded" $ do
         it "is flagged by next until its hand-back is piped in" $ \world -> do
             _ <- drive world drawnOnly
