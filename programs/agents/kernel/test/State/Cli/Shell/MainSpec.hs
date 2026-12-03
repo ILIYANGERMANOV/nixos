@@ -1346,7 +1346,7 @@ spec = describe "state over the doubles" $ do
                     take 1 advised `shouldBe` ["RUN one option below"]
                     advised
                         `shouldSatisfy` any ("which spawns a researcher in the foreground" `Text.isInfixOf`)
-                    -- Max's researcher budget: Balanced, the default, caps it.
+                    -- The child runs at its task's Max: one researcher per group, no count.
                     filter ("Researchers: " `Text.isInfixOf`) advised
                         `shouldBe` ["  Researchers: 0 used, one per group"]
 
