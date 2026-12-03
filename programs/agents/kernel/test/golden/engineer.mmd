@@ -24,7 +24,8 @@ stateDiagram-v2
   confirm --> draft: confirmed
   confirm --> present: questions
   adjust --> gather: done
-  draft --> implement: done
+  draft --> slice: done
+  slice --> implement: done
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> review: skip

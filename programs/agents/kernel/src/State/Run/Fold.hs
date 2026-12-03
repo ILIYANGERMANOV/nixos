@@ -87,6 +87,7 @@ module State.Run.Fold (
     fanIn,
     currentFan,
     inScope,
+    implementedBy,
 ) where
 
 import Control.Applicative ((<|>))
@@ -116,7 +117,13 @@ import State.Category.Flow (
     qualifyText,
     scopeNames,
  )
-import State.Category.Fuel (Fuel (..), PerFuel, SkipWhen (..), atFuel)
+import State.Category.Fuel (
+    Fuel (..),
+    PerFuel,
+    SkipWhen (..),
+    atFuel,
+    everyArea,
+ )
 import State.Category.Graph (
     Arrow (..),
     Cap (..),
@@ -185,6 +192,7 @@ import State.Run.Event (
     Check,
     Child (..),
     ChildTask (..),
+    Commit (..),
     DraftPr,
     Envelope (..),
     EpicName,
@@ -201,8 +209,10 @@ import State.Run.Event (
     Requirement,
     RunId,
     Said (Ended),
+    Sha,
     Shape (..),
     SliceId,
+    SliceMove (..),
     SpanEnding,
     SpanId (..),
     Start (..),
@@ -235,6 +245,7 @@ import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
+import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (
     FanStep,
     Outcome (..),
@@ -1477,6 +1488,34 @@ sliced slices = \case
         [] -> Left NoSlice
         _ : _ -> Right ()
     AllMerged -> Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
+
+{- | The @implement.done@ a slice's merge or drop logs in its own write
+(10x ruling on 94770b4c:51): at @implement@, the one that leaves every live
+slice settled exits the slices' await by itself, so the log holds the
+event the path takes. Its commit is the merge's, or HEAD for a drop; its
+areas any, as an implementer's hand-back with no @Touches:@ line reads.
+None for any other event, elsewhere, or with a slice still unsettled.
+-}
+implementedBy ::
+    OpenGraph -> RunState -> Natural -> Maybe Sha -> Event -> Maybe Event
+implementedBy g state n worktreeHead event = do
+    sha <- case event of
+        SliceMoved _ move -> case move of
+            SliceMerged merged -> Just merged
+            WorkerSent _ -> Nothing
+            WorkerStopped -> Nothing
+            WorkerEnded _ _ -> Nothing
+        SliceDropped _ -> worktreeHead
+        _ -> Nothing
+    after <- either (const Nothing) Just (applyEvent g state n event)
+    place <- case after.at of
+        At place -> Just place
+        Out -> Nothing
+        Exit -> Nothing
+    let done = Catalog.outcome (ImplementDone (Commit sha everyArea))
+    _ <- edgeHere g after (tookEvent place.scope done)
+    either (const Nothing) Just (sliced after.slices AllMerged)
+    Just (Took place.scope done)
 
 -- | The draft PR a draft names.
 built :: Outcome (s :: BuildStep) l -> Maybe DraftPr

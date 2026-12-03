@@ -82,7 +82,7 @@ spec = describe "state-hook over the doubles" $ do
                 contextOf said `shouldSatisfy` maybe False ("session_started" `Text.isInfixOf`)
 
             it "is silent off the branch the draft PR bound the run to" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 modifyIORef' world (\w -> w {branch = Just (Branch "other")})
 
                 said <- succeeded =<< hook world "resume" sessionStart
@@ -173,15 +173,15 @@ spec = describe "state-hook over the doubles" $ do
 
         describe "handback" $ do
             it "records a hand-back seen twice once, telling what it recorded as context" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
-                _ <- hook world "spawn" (spawned "implementer")
-                _ <- hook world "bind" (spawnResult "implementer")
+                _ <- drive world (Record ["fuel.set", "balanced"] : atRefactor)
+                _ <- hook world "spawn" (spawned "refactorer")
+                _ <- hook world "bind" (spawnResult "refactorer")
                 before' <- logged world
                 run <- runOf world
 
-                first <- hook world "handback" (handedBack "implementer")
+                first <- hook world "handback" (handedBack "refactorer")
                 once <- logged world
-                again <- hook world "handback" (handedBack "implementer")
+                again <- hook world "handback" (handedBack "refactorer")
                 twice <- logged world
 
                 first.code `shouldBe` 0
@@ -189,7 +189,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 18 implement.done -> skip_refactor\nstate: recorded 19 span_ended -> skip_refactor\n"
+                            <> ": state: recorded 26 refactor.done -> review\nstate: recorded 27 span_ended -> review\n"
                         )
                 first.out `shouldSatisfy` not . any (Text.isInfixOf "updatedInput")
                 length once `shouldSatisfy` (> length before')
@@ -208,7 +208,7 @@ spec = describe "state-hook over the doubles" $ do
                         `shouldSatisfy` maybe False ("simplify_plan.done -> standards_plan" `Text.isInfixOf`)
 
             it "leaves a child run's hand-back in the lead's worktree be" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 before' <- logged world
 
                 said <- hook world "handback" (handedBack "engineer")
@@ -217,7 +217,7 @@ spec = describe "state-hook over the doubles" $ do
                 (said.code, said.out, length after) `shouldBe` (0, [], length before')
 
             it "is silent once the drafted PR is merged or closed" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 _ <- hook world "bind" (spawnResult "implementer")
                 before' <- logged world
 
@@ -434,22 +434,22 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "leaves an unbound worker's hand-back unrecorded until its spawner's hook binds it, then records it once"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
-                    _ <- hook world "spawn" (spawned "implementer")
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atRefactor)
+                    _ <- hook world "spawn" (spawned "refactorer")
                     before' <- logged world
 
-                    early <- hook world "handback" (handedBack "implementer")
+                    early <- hook world "handback" (handedBack "refactorer")
                     unbound <- logged world
-                    bound <- hook world "bind" (spawnResult "implementer")
+                    bound <- hook world "bind" (spawnResult "refactorer")
                     once <- logged world
-                    again <- hook world "bind" (spawnResult "implementer")
+                    again <- hook world "bind" (spawnResult "refactorer")
                     twice <- logged world
 
                     (early.code, early.out, length unbound) `shouldBe` (0, [], length before')
                     contextOf bound
                         `shouldSatisfy` maybe
                             False
-                            ( "state: recorded 18 implement.done -> skip_refactor\nstate: recorded 19 span_ended -> skip_refactor"
+                            ( "state: recorded 26 refactor.done -> review\nstate: recorded 27 span_ended -> review"
                                 `Text.isInfixOf`
                             )
                     (length once, length twice) `shouldBe` (length before' + 2, length once)
@@ -499,24 +499,24 @@ spec = describe "state-hook over the doubles" $ do
                 (goals, left) `shouldBe` ([], Nothing)
 
             it "records a worker's hand-back made after its spawner's hook bound it" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
-                _ <- hook world "spawn" (spawned "implementer")
+                _ <- drive world (Record ["fuel.set", "balanced"] : atRefactor)
+                _ <- hook world "spawn" (spawned "refactorer")
                 run <- runOf world
 
-                bound <- hook world "bind" (spawnResult "implementer")
-                back <- hook world "handback" (handedBack "implementer")
+                bound <- hook world "bind" (spawnResult "refactorer")
+                back <- hook world "handback" (handedBack "refactorer")
 
                 contextOf bound
-                    `shouldBe` Just ("run " <> run <> ": state: implementer a1 works in this run\n")
+                    `shouldBe` Just ("run " <> run <> ": state: refactorer a1 works in this run\n")
                 contextOf back
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 18 implement.done -> skip_refactor\nstate: recorded 19 span_ended -> skip_refactor\n"
+                            <> ": state: recorded 26 refactor.done -> review\nstate: recorded 27 span_ended -> review\n"
                         )
 
             it "binds no subagent no flow knows, whose hand-back stays its own" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
 
                 said <- hook world "bind" (spawnResult "Explore")
 
@@ -537,7 +537,7 @@ spec = describe "state-hook over the doubles" $ do
                     ((,) <$> logged world <*> loggedIn world "/notes2") `shouldReturn` before'
 
             it "names the run when it removes a stashed hand-back that is no step's" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 run <- runOf world
                 let stash = bindings <> "/handback-a1.json"
                 putFile world stash "{}"
@@ -559,7 +559,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "names the run a bound worker's hand-back failed at, on a log line it does not read"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                     run <- runOf world
                     _ <- hook world "bind" (spawnResult "implementer")
                     editLog world appendUnread
@@ -570,7 +570,7 @@ spec = describe "state-hook over the doubles" $ do
                         `shouldSatisfy` maybe False (("run " <> run <> ": ") `Text.isPrefixOf`)
 
             it "names the run a bound worker's hand-back failed at, on a disk failure" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 run <- runOf world
                 _ <- hook world "bind" (spawnResult "implementer")
                 storeDown world
@@ -581,7 +581,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldSatisfy` maybe False (("run " <> run <> ": state hook handback: ") `Text.isPrefixOf`)
 
             it "names the spawner's run a stashed hand-back failed at, on a disk failure" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 run <- runOf world
                 _ <- hook world "handback" (handedBack "implementer")
                 storeDown world
@@ -592,7 +592,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldSatisfy` maybe False (("run " <> run <> ": state hook bind: ") `Text.isInfixOf`)
 
             it "names a bound spawner's run when it binds its worker" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 run <- runOf world
                 putFile
                     world
@@ -607,7 +607,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "binds no worker for a spawner bound to a run whose worktree was removed since, and stays silent"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                     run <- runOf world
                     putFile
                         world
@@ -622,7 +622,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "tells a git that cannot start as context naming the run, never as a removed worktree"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                     run <- runOf world
                     _ <- hook world "bind" (spawnResult "implementer")
                     modifyIORef' world (\w -> w {gitOnPath = False})
@@ -635,7 +635,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "records nothing and stays silent for a worker bound to a run whose worktree was removed since"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                     run <- runOf world
                     putFile
                         world
@@ -911,7 +911,7 @@ spec = describe "state-hook over the doubles" $ do
                     loggedEventsIn world "/child" `shouldReturn` over
 
             it "records nothing for a plain worker's stop" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : init toImplement)
+                _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 _ <- hook world "bind" (spawnResult "implementer")
                 before' <- logRows world
 

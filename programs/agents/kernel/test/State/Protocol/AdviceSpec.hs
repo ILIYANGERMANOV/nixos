@@ -749,7 +749,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ due
                     withPr {pr = Just (PullRequest draftPr IsReady)}
                     (runUnder userRound (knobs Balanced <> take n happyPath))
-              | n <- [12, 21]
+              | n <- [12, 26]
               ]
                 `shouldBe` [Just (stepTook (DraftDone draftPr)), Just (stepTook (ReadySkipped prUrl))]
 

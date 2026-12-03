@@ -27,7 +27,8 @@ spec = describe "State.Cli.Render" $ do
             rows
                 `shouldContain` [ "| confirm | you | adjusted: adjust; confirmed: draft; questions: present |"
                                 , "| adjust | you | done: gather |"
-                                , "| draft | you | done: implement |"
+                                , "| draft | you | done: slice |"
+                                , "| slice | you | done: implement |"
                                 ]
 
         it "names a route's hub as the lead's own, each pick going into its branch" $

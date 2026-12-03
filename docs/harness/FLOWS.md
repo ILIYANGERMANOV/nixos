@@ -57,7 +57,8 @@ stateDiagram-v2
   confirm --> draft: confirmed
   confirm --> present: questions
   adjust --> gather: done
-  draft --> implement: done
+  draft --> slice: done
+  slice --> implement: done
   implement --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> review: skip
@@ -354,6 +355,7 @@ stateDiagram-v2
   state "engineer/confirm" as engineer__confirm
   state "engineer/adjust" as engineer__adjust
   state "engineer/draft" as engineer__draft
+  state "engineer/slice" as engineer__slice
   state "engineer/implement" as engineer__implement
   state "engineer/skip_refactor" as engineer__skip_refactor
   state "engineer/refactor" as engineer__refactor
@@ -417,6 +419,7 @@ stateDiagram-v2
   state "proposing/adjust" as proposing__adjust
   state "building/open_plan" as building__open_plan
   state "building/draft" as building__draft
+  state "building/slice" as building__slice
   state "building/implement" as building__implement
   state "building/skip_refactor" as building__skip_refactor
   state "building/refactor" as building__refactor
@@ -492,7 +495,8 @@ stateDiagram-v2
   engineer__confirm --> engineer__draft: confirmed
   engineer__confirm --> engineer__present: questions
   engineer__adjust --> engineer__gather: done
-  engineer__draft --> engineer__implement: done
+  engineer__draft --> engineer__slice: done
+  engineer__slice --> engineer__implement: done
   engineer__implement --> engineer__skip_refactor: done
   engineer__skip_refactor --> engineer__refactor: run
   engineer__skip_refactor --> engineer__review: skip
@@ -592,7 +596,8 @@ stateDiagram-v2
   proposing__confirm --> proposing__present: questions
   proposing__adjust --> proposing__plan: done
   building__open_plan --> building__draft: done
-  building__draft --> building__implement: done
+  building__draft --> building__slice: done
+  building__slice --> building__implement: done
   building__implement --> building__skip_refactor: done
   building__skip_refactor --> building__refactor: run
   building__skip_refactor --> next: skip

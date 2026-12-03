@@ -504,9 +504,13 @@ spec = describe "state over the doubles" $ do
                     recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
 
             it "advises a worker's BLOCKED for triage until the run asks it as its own" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
                 _ <-
-                    succeeded =<< stateIn world "BLOCKED no access\n" ["handback", "implementer"]
+                    succeeded
+                        =<< stateIn
+                            world
+                            "BLOCKED no access\n"
+                            ["handback", "implementer", "--slice", "s1"]
 
                 blocked <- succeeded =<< state world ["next"]
                 asked : _ <-
@@ -546,7 +550,7 @@ spec = describe "state over the doubles" $ do
             it
                 "refuses a hand-back with no token on line 1, its fix piping it again with one"
                 $ \world -> do
-                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                     ran <- stateIn world "Done, all green.\n" ["handback", "implementer"]
 
@@ -557,7 +561,7 @@ spec = describe "state over the doubles" $ do
             it
                 "refuses a Touches line with words after its areas, its fix piping it again with bare names"
                 $ \world -> do
-                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
                     untouched <- loggedEvents world
 
                     ran <-
@@ -625,7 +629,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                    ]
                                )
 
@@ -1067,14 +1071,14 @@ spec = describe "state over the doubles" $ do
 
         describe "a question's qid" $ do
             it "numbers the run's own question by the seq of the line that asks it" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                 qid <- askedQId world ["--kind", "Pick", "which", "rows?"]
 
                 ownAsked <$> logged world `shouldReturn` [(qid, qid)]
 
             it "numbers a worker's question the run asks by the seq of its line" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                 qid <-
                     askedQId world ["--kind", "Pick", "--from", "implementer", "which", "rows?"]
@@ -1082,14 +1086,14 @@ spec = describe "state over the doubles" $ do
                 ownAsked <$> logged world `shouldReturn` [(qid, qid)]
 
             it "numbers a worker's stuck hand-back by the seq of the line asking it" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
 
                 _ <-
                     succeeded
                         =<< stateIn
                             world
                             "NEEDS_DECISION stuck: the same test fails\n"
-                            ["handback", "implementer"]
+                            ["handback", "implementer", "--slice", "s1"]
 
                 map (uncurry (==)) . ownAsked <$> logged world `shouldReturn` [True]
 
@@ -1108,7 +1112,7 @@ spec = describe "state over the doubles" $ do
                     map (uncurry (==)) . ownAsked <$> logged world `shouldReturn` [True]
 
             it "refuses a ruling whose basis names no line, logging no ruling" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> init toImplement)
+                _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
                 qid <- askedQId world ["--kind", "Pick", "which", "rows?"]
 
                 ran <-
@@ -2229,10 +2233,9 @@ balancedTranscript =
     , "gather/notes.done -> plan"
     ]
         <> refinedTranscript
-        <> [ "confirm.confirmed -> draft"
-           , "draft.done -> implement"
-           , "implement.done -> skip_refactor"
-           , "skip_refactor.skip -> review"
+        <> ["confirm.confirmed -> draft"]
+        <> oneSliceTranscript
+        <> [ "skip_refactor.skip -> review"
            , "review.rows -> pick"
            , "pick.final -> describe"
            , "describe.done -> visual"
@@ -2253,8 +2256,9 @@ trivialPath =
                , Record ["confirm.confirmed"]
                , OpenPr
                , Commit
-               , Handback "implementer" ready
-               , Record ["skip_refactor.skip"]
+               ]
+            <> oneSlice
+            <> [ Record ["skip_refactor.skip"]
                , Handback "review-lead" reviewed
                , Record ["pick.final"]
                , Handback "fixer" ready
@@ -2274,17 +2278,17 @@ trivialTranscript =
     , "skip_refine.skip -> present"
     , "present.done -> confirm"
     , "confirm.confirmed -> draft"
-    , "draft.done -> implement"
-    , "implement.done -> skip_refactor"
-    , "skip_refactor.skip -> review"
-    , "review.rows -> pick"
-    , "pick.final -> describe"
-    , "describe.done -> visual"
-    , "visual.done -> simplify_pr"
-    , "simplify_pr.done -> await_ci"
-    , "await_ci.green -> ready"
-    , "ready.done -> out"
     ]
+        <> oneSliceTranscript
+        <> [ "skip_refactor.skip -> review"
+           , "review.rows -> pick"
+           , "pick.final -> describe"
+           , "describe.done -> visual"
+           , "visual.done -> simplify_pr"
+           , "simplify_pr.done -> await_ci"
+           , "await_ci.green -> ready"
+           , "ready.done -> out"
+           ]
 
 -- | What next says a Low run's agent may skip, at the refine passes and refactor.
 lowSkips :: [Text]

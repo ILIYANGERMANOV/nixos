@@ -2247,19 +2247,15 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
         let (registered, unread) = fileRead recording file
             -- The event's seq: the next, after the file's registration.
             QId _ first = next
-        event <-
-            unlogged
-                ( recordedEvent
-                    g
-                    state
-                    worktreeHead
-                    (first + genericLength registered)
-                    recording
-                )
-        -- The file registered first, then the outcome that names it.
+            n = first + genericLength registered
+        event <- unlogged (recordedEvent g state worktreeHead n recording)
+        -- The file registered first, then the outcome that names it, then the await it ends.
         Right
             ( Plan
-                (registered <> [event])
+                ( registered
+                    <> [event]
+                    <> toList (Fold.implementedBy g state n worktreeHead event)
+                )
                 (\_ written -> printed unread <> recordedAs recording written)
             )
     NoteOn topic text labels ->

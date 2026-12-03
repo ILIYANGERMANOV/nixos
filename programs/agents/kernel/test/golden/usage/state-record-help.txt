@@ -32,6 +32,7 @@ Available commands:
   confirm.questions        no arguments
   adjust.done              <correction>
   draft.done               <url> <base> <branch>
+  slice.done               no arguments
   implement.done           [--touches <area>,...|none]
   refactor.done            no arguments
   review.clean             no arguments

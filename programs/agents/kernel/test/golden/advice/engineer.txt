@@ -152,9 +152,17 @@ If they did not say, ask them first. The next gather and plan are for that corre
 RUN state record draft.done <url> <base> <branch>
   at draft: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record draft.done <url> <base> <branch> - on to implement
+    state record draft.done <url> <base> <branch> - on to slice
   fuel: low
 Build: branch from origin/<base>, or keep the worktree's task branch; an empty commit `Draft: <task> (plan only)`, push, and the draft PR against <base> (`gh pr create --draft --base <base>`) with the plan as its body.
+
+== slice
+RUN state record slice.done
+  at slice: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record slice.done - on to implement
+  fuel: low
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
 == implement
 SPAWN implementer background: no
@@ -162,7 +170,7 @@ SPAWN implementer background: no
   outcomes:
     implement.done - on to skip_refactor
   fuel: low
-Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice. Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
@@ -423,9 +431,17 @@ If they did not say, ask them first. The next gather and plan are for that corre
 RUN state record draft.done <url> <base> <branch>
   at draft: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record draft.done <url> <base> <branch> - on to implement
+    state record draft.done <url> <base> <branch> - on to slice
   fuel: balanced
 Build: branch from origin/<base>, or keep the worktree's task branch; an empty commit `Draft: <task> (plan only)`, push, and the draft PR against <base> (`gh pr create --draft --base <base>`) with the plan as its body.
+
+== slice
+RUN state record slice.done
+  at slice: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record slice.done - on to implement
+  fuel: balanced
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
 == implement
 SPAWN implementer background: no
@@ -433,7 +449,7 @@ SPAWN implementer background: no
   outcomes:
     implement.done - on to skip_refactor
   fuel: balanced
-Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice. Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
@@ -694,9 +710,17 @@ If they did not say, ask them first. The next gather and plan are for that corre
 RUN state record draft.done <url> <base> <branch>
   at draft: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record draft.done <url> <base> <branch> - on to implement
+    state record draft.done <url> <base> <branch> - on to slice
   fuel: max
 Build: branch from origin/<base>, or keep the worktree's task branch; an empty commit `Draft: <task> (plan only)`, push, and the draft PR against <base> (`gh pr create --draft --base <base>`) with the plan as its body.
+
+== slice
+RUN state record slice.done
+  at slice: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record slice.done - on to implement
+  fuel: max
+Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] "<brief>"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.
 
 == implement
 SPAWN implementer background: no
@@ -704,7 +728,7 @@ SPAWN implementer background: no
   outcomes:
     implement.done - on to skip_refactor
   fuel: max
-Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice. Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN state record skip_refactor.run

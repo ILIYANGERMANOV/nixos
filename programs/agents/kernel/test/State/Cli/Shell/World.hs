@@ -76,6 +76,10 @@ module State.Cli.Shell.World (
     reviewed,
     simplified,
     toImplement,
+    atImplement,
+    atRefactor,
+    oneSlice,
+    oneSliceTranscript,
     refinePasses,
     gathered,
 ) where
@@ -733,6 +737,12 @@ data Act
     | Override Text
     | -- | The lead writes its plan to the notes dir and records @plan.done@.
       Planned
+    | -- | @state slice@ with these arguments.
+      Slicing [Text]
+    | -- | This slice's implementer's hand-back on stdin, given the worktree's HEAD.
+      SliceHandback Text (Text -> Text)
+    | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
+      Merged Text
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -760,6 +770,17 @@ driveOut world acts = do
         Planned -> do
             putFile world plan "the plan"
             succeeded =<< state world ["record", "plan.done", Text.pack plan]
+        Slicing argv -> succeeded =<< state world ("slice" : argv)
+        SliceHandback slice report -> do
+            Sha sha <- headOf . (.commits) <$> readIORef world
+            succeeded
+                =<< stateIn
+                    world
+                    (encodeUtf8 (report sha))
+                    ["handback", "implementer", "--slice", slice]
+        Merged slice -> do
+            Sha sha <- headOf . (.commits) <$> readIORef world
+            succeeded =<< state world ["slice", "merged", slice, sha]
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -773,9 +794,45 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | From the start to the draft PR and a first commit on it.
+-- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
-toImplement =
+toImplement = atImplement <> built
+
+-- | 'toImplement', then moved to @refactor@, which @next@ skips at Balanced for a small diff.
+atRefactor :: [Act]
+atRefactor = toImplement <> [Override "refactor"]
+
+-- | One slice drawn, its implementer sent, done and merged: from @slice@ past @implement@.
+oneSlice :: [Act]
+oneSlice = drawn <> built
+
+-- | 'oneSlice''s path, from the draft PR's done, the merge ending @implement@ by itself.
+oneSliceTranscript :: [Text]
+oneSliceTranscript =
+    [ "draft.done -> slice"
+    , "slice_added -> slice"
+    , "slice.done -> implement"
+    , "slice_spawned -> implement"
+    , "slice_handed_back -> implement"
+    , "slice_merged -> implement"
+    , "implement.done -> skip_refactor"
+    ]
+
+-- | Slice s1 drawn and its implementer sent: from @slice@ to @implement@.
+drawn :: [Act]
+drawn =
+    [ Slicing ["add", "s1", "Build", "it"]
+    , Record ["slice.done"]
+    , Slicing ["spawned", "s1"]
+    ]
+
+-- | Slice s1's implementer done and its branch merged.
+built :: [Act]
+built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | From the start to @implement@: the draft PR, a first commit, one slice drawn and its implementer sent.
+atImplement :: [Act]
+atImplement =
     [ Record ["gather.research"]
     , Record ["gather/research.spawned"]
     , Handback "researcher" ready
@@ -783,11 +840,8 @@ toImplement =
         <> gathered
         <> [Planned]
         <> refinePasses
-        <> [ Record ["confirm.confirmed"]
-           , OpenPr
-           , Commit
-           , Handback "implementer" ready
-           ]
+        <> [Record ["confirm.confirmed"], OpenPr, Commit]
+        <> drawn
 
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]

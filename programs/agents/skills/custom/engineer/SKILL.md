@@ -141,7 +141,8 @@ every child handed back: wait there, never record it.
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: draft; questions: present |
 | adjust | you | done: gather |
-| draft | you | done: implement |
+| draft | you | done: slice |
+| slice | you | done: implement |
 | implement | implementer | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: review |
 | refactor | refactorer | done: review |

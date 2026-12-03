@@ -40,7 +40,13 @@ import Numeric.Natural (Natural)
 import State.Artifact (FileKind, parseUri, uriRule)
 import State.Artifact qualified as Artifact
 import State.Category.Flow (ScopePath, nameText, unqualify)
-import State.Category.Fuel (choices, fuelName, parseByName, parseFuel)
+import State.Category.Fuel (
+    choices,
+    everyArea,
+    fuelName,
+    parseByName,
+    parseFuel,
+ )
 import State.Category.Graph (
     Arrow (..),
     Edge (..),
@@ -396,7 +402,7 @@ recordables =
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
            , -- As a hand-back with no Touches line reads: an implementer may have touched any area.
-             commitAt Implement ImplementDone (Set.fromList [minBound .. maxBound])
+             commitAt Implement ImplementDone everyArea
            , atHead Refactor RefactorDone
            , atHead Review ReviewClean
            , atHead Review ReviewRows
