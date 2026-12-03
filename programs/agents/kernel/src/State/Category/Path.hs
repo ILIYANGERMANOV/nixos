@@ -5,6 +5,7 @@ module State.Category.Path (
     step,
     awaitDone,
     forkPasses,
+    joinPasses,
     unrecorded,
     ty,
 ) where
@@ -49,14 +50,24 @@ forkPasses g place = case Map.lookup place g.groupStates of
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing
 
--- | The edge a state goes on by with no event recording it: an await's done, a parallel's fork's.
+{- | The edge a pure join ('State.Category.Step.PureJoin') goes on by at
+once: right after its group's await, it has no work of its own, so no
+event records it. 'Nothing' at any other state.
+-}
+joinPasses :: OpenGraph -> Place -> Maybe (Edge Node)
+joinPasses g place =
+    step g place . EventName (placeName place) =<< Map.lookup place g.joins
+
+{- | The edge a state goes on by with no event recording it: an await's
+done, a parallel's fork's, a pure join's.
+-}
 unrecorded :: OpenGraph -> Place -> Maybe (Edge Node)
-unrecorded g place = awaitDone g place <|> forkPasses g place
+unrecorded g place = awaitDone g place <|> forkPasses g place <|> joinPasses g place
 
 {- | @ty@ on the path the events walk from the in port: each
 outcome to its edge of @Cap@, a child's hand-back at an await to the
-identity, which a path of @Cap@ leaves out. An event past an await or a
-parallel's fork walks its 'unrecorded' edge first. 'Nothing' when an event is not an edge where the path
+identity, which a path of @Cap@ leaves out. An event past an await, a
+parallel's fork or a pure join walks its 'unrecorded' edge first. 'Nothing' when an event is not an edge where the path
 has got to. Not a functor: it always walks from the in port, so a walk from
 mid-flow has no @ty@. It keeps the empty walk and prefixes.
 -}

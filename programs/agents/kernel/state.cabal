@@ -230,6 +230,7 @@ test-suite state-test
     State.E2ESpec
     State.Flow.Attend
     State.Flow.BlockSpec
+    State.Flow.Collect
     State.Flow.CombinatorSpec
     State.Flow.InlineSpec
     State.Flow.Role.ChiefSpec

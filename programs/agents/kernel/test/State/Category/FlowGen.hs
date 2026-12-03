@@ -389,6 +389,7 @@ redrawn g =
                 g.loops
         , caps = Map.mapKeys (\metered -> metered {place = ranked metered.place}) g.caps
         , groupStates = Map.mapKeys ranked g.groupStates
+        , joins = Map.mapKeys ranked g.joins
         }
   where
     ranks = Map.fromList (zip (Set.toList (places g)) [0 ..])

@@ -152,9 +152,9 @@ import State.Category.Meter (
     owedBy,
     spentBy,
  )
-import State.Category.Path (awaitDone, forkPasses, step)
+import State.Category.Path (awaitDone, forkPasses, joinPasses, step)
 import State.Category.Step (
-    EventName,
+    EventName (..),
     Outcome,
     SomeOutcome (..),
     SomeStep (..),
@@ -1225,7 +1225,9 @@ triagedBy role untriaged = case break ((== role) . fst) untriaged of
 {- | Moves along the outcome's edge, after the outcome spends its step's
 meter and its problems join the rounds it ends. A forked child's hand-back
 (@research.handed_back@) is taken anywhere, before its bind too, and
-changes nothing: its agent's return closes its entry in the 'ledger'.
+changes nothing: its agent's return closes its entry in the 'ledger'. So
+does a pure join's outcome, logged before the step was a pure join: the
+run never stands at one, it passed it ('joined').
 -}
 took ::
     OpenGraph ->
@@ -1237,12 +1239,18 @@ took ::
 took g state n scope outcome@(AnyOutcome _ some)
     | any (\cap -> owedBy cap.meter (RecordedOutcome some) == Just Closes) g.caps =
         Right state
+    | isJoin (tookEvent scope outcome) = Right state
     | otherwise = walked g state n scope outcome
+  where
+    isJoin event =
+        or
+            [ EventName (placeName place) join == event | (place, join) <- Map.toList g.joins
+            ]
 
 {- | A group's 'State.Category.Flow.Await' goes on by itself once every
 child handed back (an AND-join): no one records its @done@, as the
 run's ledger already holds the fact. A parallel's fork state goes on at once
-('forkPasses'). At any other state, the run stays.
+('forkPasses'), as does a pure join ('joinPasses'). At any other state, the run stays.
 -}
 joined :: OpenGraph -> Natural -> RunState -> RunState
 joined g n state = case state.at of
@@ -1251,6 +1259,7 @@ joined g n state = case state.at of
         , awaitedOpen g state place == 0 ->
             joined g n (movedOn g n edge state)
         | Just edge <- forkPasses g place -> joined g n (movedOn g n edge state)
+        | Just edge <- joinPasses g place -> joined g n (movedOn g n edge state)
     At _ -> state
     Out -> state
     Exit -> state

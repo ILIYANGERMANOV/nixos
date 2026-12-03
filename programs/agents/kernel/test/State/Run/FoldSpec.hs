@@ -466,6 +466,28 @@ spec = describe "State.Run.Fold" $ do
                     Left (SliceRefused _) -> True
                     _ -> False
 
+    describe "a pure join" $ do
+        -- The engineer's graph with implement drawn as a pure join.
+        let joining =
+                g
+                    { joins =
+                        Map.fromList
+                            [ (place, OutcomeName "done")
+                            | place <- Set.toList (places g)
+                            , placeName place == StateName "implement"
+                            ]
+                    }
+            toJoin =
+                fuelSet Balanced
+                    : take 13 happyPath
+                        <> [SliceAdded (sliceOf "s1" []), stepTook SliceDone]
+            after events = replay joining (logOf (started :| events))
+        it "goes on past a pure join with no event" $
+            atName <$> after toJoin `shouldBe` Right (Just (StateName "skip_refactor"))
+        it "takes a pure join's event, logged before the step was one, as a no-op" $
+            unseen <$> after (toJoin <> [stepTook (ImplementDone (Commit sha everyArea))])
+                `shouldBe` unseen <$> after toJoin
+
     describe "a lead's spans" $ do
         let fixer = AgentRole "fixer"
             explorer = AgentRole "Explore"

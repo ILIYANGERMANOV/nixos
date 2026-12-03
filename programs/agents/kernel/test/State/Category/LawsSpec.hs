@@ -496,6 +496,7 @@ unscoped scope g =
                 ]
         , caps = Map.mapKeys (\metered -> metered {place = place metered.place}) g.caps
         , groupStates = Map.mapKeys place (fmap renameGroup g.groupStates)
+        , joins = Map.mapKeys place g.joins
         }
   where
     renameGroup = \case

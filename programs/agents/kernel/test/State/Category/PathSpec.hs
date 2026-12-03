@@ -5,11 +5,20 @@ import Data.List (isPrefixOf)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
-import Hedgehog (Gen, assert, evalMaybe, failure, forAll, (===))
+import Hedgehog (Gen, assert, evalEither, evalMaybe, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (Flow (..))
-import State.Category.FlowGen (composes, genFlow, genWalk, graphOf, pathTo)
+import State.Category.FlowGen (
+    AnyFlow (..),
+    composes,
+    diffKit,
+    genEndo,
+    genFlow,
+    genWalk,
+    graphOf,
+    pathTo,
+ )
 import State.Category.Fuel (SkipWhen (..), always)
 import State.Category.Graph (
     Arrow (..),
@@ -28,7 +37,8 @@ import State.Category.Step (
     StateName (..),
  )
 import State.Category.Ty (TyOf (..), TyVal)
-import State.Flow.Combinator (skippable)
+import State.Flow.Collect (Sing (Collect), implementers)
+import State.Flow.Combinator (parallel, skippable)
 import State.Step.Build (Sing (..))
 import State.Step.Review (Sing (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldNotBe)
@@ -63,6 +73,18 @@ spec = describe "State.Category.Path" $ do
         whole <- evalMaybe (ty g walk)
         front <- evalMaybe (ty g (take n walk))
         assert (front `isPrefixOf` whole)
+
+    {- A pure join has no work of its own: right after its await it goes on
+    at once, so a walk is the same path with its event or without.
+    -}
+    it "a_pure_join_after_its_await_is_walked_with_or_without_its_event" . hedgehog $ do
+        AnyFlow after <- forAll (genEndo diffKit)
+        g <- evalEither (graph (parallel implementers Id :> Do Collect :> after))
+        walk <- forAll (genWalk g)
+        let collected = EventName (StateName "collect") (OutcomeName "done")
+        assert (collected `elem` walk)
+        unwalked <- evalMaybe (ty g (filter (/= collected) walk))
+        ty g walk === Just unwalked
 
     it "takes a skip to where running the skipped step goes" $ do
         let built = graph (skippable Refactor (always Skippable) :> Do Review)
