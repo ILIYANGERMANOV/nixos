@@ -257,9 +257,10 @@ SPAWN implementer background: yes
   is the escape hatch: it moves the run by hand, and the log keeps the
   why. It did this after each of slices 1 to 4.
 - This run predates slices in the kernel (gap 194). Now a `slice` step
-  draws the slices with `state slice add`, `implement` spawns one
-  implementer per ready slice, and the step ends by itself at the last
-  `state slice merged`. No override is needed.
+  draws the slices with `state slice add`, `implement_slice` spawns one
+  implementer per ready slice, and `implement` ends by itself at the last
+  `state slice merged`. The lead records no `implement.done` and needs no
+  override.
 
 ```json
 {"seq":64,"time":"12:49:48","type":"span_started","data":{"agent_role":"implementer","harness":"claude-code","brief":"..."}}

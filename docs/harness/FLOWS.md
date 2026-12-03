@@ -311,12 +311,13 @@ Source: [`blocks` in `Chief.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d
 |---|---|---|
 | lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `pick`, `await_ci`, `ready`, `breakdown`, `merge`, `route`, `next`, ... | decides, asks the user, records outcomes |
 | `researcher` | `research`, `simplify_plan`, `standards_plan` | finds facts; reports where a plan could be simpler or follow a standard |
-| `reviewer` | `align_plan` | reports where a plan breaks the engineering instructions |
-| `implementer` | `implement` | builds one slice of the plan |
+| `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one requirement group |
+| `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `review`, `re_review` | one review pass (a re-review reads only the fix) |
 | `fixer` | `fix`, `describe`, `visual`, `simplify_pr`, `fix_pr` | fixes rows, writes the PR text and its visuals, fixes red CI |
-| await | `*/researchers`, `engineers`, `delegates` | waits for every worker or child to hand back |
+| await | `*/researchers`, `implementers`, `review_agents`, `engineers`, `delegates` | waits for every worker or child to hand back |
+| join | `implement` | passes at once after its await: no one records it |
 | fan-out | `spawn_engineers`, `spawn_delegates` | starts one child run per task |
 
 The lead is the agent that ran the flow's skill (`/engineer`,
