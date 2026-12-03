@@ -97,6 +97,7 @@ library
     State.Protocol.Handback
     State.Protocol.Hook
     State.Protocol.Record
+    State.Requirement
     State.Role
     State.Run.Ask
     State.Run.Card
@@ -213,6 +214,7 @@ test-suite state-test
     State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
+    State.Cli.Shell.RequirementSpec
     State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
@@ -233,6 +235,7 @@ test-suite state-test
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
     State.Protocol.Printed
+    State.RequirementSpec
     State.RoleSpec
     State.Run.AskSpec
     State.Run.CardSpec

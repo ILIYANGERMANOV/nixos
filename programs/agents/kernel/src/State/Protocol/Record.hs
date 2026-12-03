@@ -20,6 +20,7 @@ module State.Protocol.Record (
     spawnChildOption,
     capRecords,
     sliceAddUsage,
+    requirementAddUsage,
     Args (..),
     option,
     options,
@@ -61,6 +62,7 @@ import State.Category.Graph (
 import State.Category.Meter (AtCap (..))
 import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
 import State.Protocol.Handback (parseTouches, refusalText)
+import State.Requirement qualified as Requirement
 import State.Role (drawnOutcomes)
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
@@ -169,6 +171,8 @@ data Recording
       already logs nothing ('State.Run.Work.Slice.holds').
       -}
       MovesSlice SliceId (Natural -> SliceMove)
+    | -- | The requirement joins the run under the id the shell allocates off the run ('Requirement.nextId').
+      AddsRequirement Requirement.Requirement
 
 {- | The @state record@ line for an event, its arguments' usage after it. An
 event inside a scope is named so, @security/review.rows@, and takes its step's arguments.
@@ -238,6 +242,12 @@ spawnChildOption =
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
+
+requirementAddUsage :: Text
+requirementAddUsage =
+    "state requirement add --source "
+        <> choices Requirement.sourceText
+        <> " \"<text>\""
 
 {- | What the run may record at a used-up budget of the step at this state:
 the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,

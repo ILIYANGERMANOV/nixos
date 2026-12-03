@@ -160,6 +160,8 @@ import State.Category.Step (
     stepAwaits,
  )
 import State.FlowName (FlowName (..))
+import State.Requirement (Requirements)
+import State.Requirement qualified as Requirement
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -321,6 +323,8 @@ data RunState = RunState
     -- ^ Each fan-out's tasks and child runs, by its name in its scopes: none before its breakdown.
     , slices :: SliceWork
     -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
+    , requirements :: Requirements
+    -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
     , endedUnreported :: Set SliceId
     {- ^ The slices whose worker's span ended with no hand-back, and no
     worker or move of the slice recorded since: @state next@ asks the lead
@@ -498,6 +502,7 @@ data Refusal
     | SliceRefused (Work.Refusal SliceId)
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
+    | RequirementRefused Requirement.Refusal
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -645,6 +650,7 @@ begin g envelope = case runStart envelope.event of
                 , agentEnded = Nothing
                 , fans = Map.empty
                 , slices = Work.empty
+                , requirements = Requirement.empty
                 , endedUnreported = Set.empty
                 , ticket = Nothing
                 , latest = Nothing
@@ -711,6 +717,9 @@ runStart = \case
     SliceChanged _ -> Nothing
     SliceDropped _ -> Nothing
     SliceMoved _ _ -> Nothing
+    RequirementAdded _ _ -> Nothing
+    RequirementChanged _ _ -> Nothing
+    RequirementDropped _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -937,10 +946,17 @@ applyEvent g state n = \case
             ( (\moved -> moved {endedUnreported = Set.delete slice moved.endedUnreported})
                 <$> inSlices (Slice.moved (fuelOf state) (Stamp n) slice move)
             )
+    -- A requirement's event is taken at any step, as a slice's is.
+    RequirementAdded rid requirement -> going (inRequirements (Requirement.added rid requirement))
+    RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
+    RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
     working after = after {agentEnded = Nothing}
+    inRequirements change =
+        (\requirements -> state {requirements})
+            <$> Bifunctor.first RequirementRefused (change state.requirements)
     inSlices change =
         (\slices -> state {slices})
             <$> Bifunctor.first SliceRefused (change state.slices)
@@ -1596,6 +1612,9 @@ implementedBy g state n worktreeHead event = do
         StopgapUnset _ _ -> Nothing
         SliceAdded _ -> Nothing
         SliceChanged _ -> Nothing
+        RequirementAdded _ _ -> Nothing
+        RequirementChanged _ _ -> Nothing
+        RequirementDropped _ -> Nothing
     after <- either (const Nothing) Just (applyEvent g state n event)
     place <- case after.at of
         At place -> Just place

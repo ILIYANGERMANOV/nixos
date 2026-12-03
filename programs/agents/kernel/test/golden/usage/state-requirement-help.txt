@@ -1,0 +1,12 @@
+Usage: state requirement COMMAND
+
+  Add, change or drop a requirement, by its id R<n>
+
+Available options:
+  -h,--help                Show this help text
+
+Available commands:
+  add                      Add a requirement at any step, under the next id the
+                           run never used
+  change                   Change a live requirement's text: its next version
+  drop                     Drop a live requirement: its id is never used again

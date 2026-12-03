@@ -71,6 +71,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
+import State.Requirement qualified as Requirement
 import State.Role (drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
@@ -454,6 +455,13 @@ eventData = \case
             WorkerEnded version ending ->
                 "version" .= version <> "ending" .= sliceEndingText ending
             SliceMerged sha -> "head_sha" .= Field.encode Field.sha sha
+    RequirementAdded rid requirement ->
+        requirementIdData rid
+            <> "source" .= Requirement.sourceText requirement.source
+            <> "text" .= Artifact.nonBlankText requirement.text
+    RequirementChanged rid text ->
+        requirementIdData rid <> "text" .= Artifact.nonBlankText text
+    RequirementDropped rid -> requirementIdData rid
   where
     qidData qid = "qid" .= qidText qid
 
@@ -607,6 +615,17 @@ eventOf kind obj = case kind of
             <*> ( SliceMerged
                     <$> (obj .: "head_sha" >>= named "head sha" (Field.decode Field.sha))
                 )
+    "requirement_added" ->
+        RequirementAdded
+            <$> requirementIdAt obj
+            <*> ( Requirement.Requirement
+                    <$> ( obj .: "source"
+                            >>= named "requirement source" (parseByName Requirement.sourceText)
+                        )
+                    <*> nonBlankAt "text"
+                )
+    "requirement_changed" -> RequirementChanged <$> requirementIdAt obj <*> nonBlankAt "text"
+    "requirement_dropped" -> RequirementDropped <$> requirementIdAt obj
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -725,6 +744,13 @@ sliceOf obj =
         <$> sliceIdAt obj
         <*> (obj .: "deps" >>= traverse sliceIdNamed)
         <*> (obj .: "brief" >>= named "non-blank line" Artifact.parseNonBlank)
+
+requirementIdData :: Requirement.RequirementId -> Series
+requirementIdData rid = "requirement" .= Requirement.requirementIdText rid
+
+requirementIdAt :: Object -> Parser Requirement.RequirementId
+requirementIdAt obj =
+    obj .: "requirement" >>= named "requirement id" Requirement.parseRequirementId
 
 sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed

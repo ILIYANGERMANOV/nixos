@@ -253,6 +253,7 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
+import State.Requirement qualified as Requirement
 import State.Role (RoleDef (..), SomeFlow (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -1533,6 +1534,7 @@ execute steps = \case
             MovesTask _ _ -> Nothing
             ChangesSlice _ _ -> Nothing
             MovesSlice _ _ -> Nothing
+            AddsRequirement _ -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
         ShowRun -> Nothing
@@ -1547,6 +1549,7 @@ execute steps = \case
         Park _ _ -> Nothing
         StopRun _ -> Nothing
         Pending -> Nothing
+        ListRequirements -> Nothing
         NoteOn {} -> Nothing
         MoveEpic _ _ -> Nothing
 
@@ -2219,14 +2222,17 @@ epicMoved after epic move =
         ids -> Text.unwords ids
 
 {- | What a recording prints: a task's head as its row, @task t4 head
-<sha>@; any other, a line per event it wrote. Then the command to run next.
+<sha>@; a requirement's edit, where the requirement stands after it, then
+a line per event it wrote; any other, a line per event it wrote. Then the
+command to run next.
 -}
-recordedAs :: Recording -> [Written] -> Output
-recordedAs recording written = case recording of
+recordedAs :: RunState -> Recording -> [Written] -> Output
+recordedAs after recording written = case recording of
     HeadOf task sha ->
         printed
             ("task " <> taskIdText task <> " head " <> Codec.shaText sha <> "\n" <> nextLine)
-    Plain _ -> recorded written
+    Plain _ -> requirementsEdited after written <> recorded written
+    AddsRequirement _ -> requirementsEdited after written <> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
     Filing _ -> recorded written
@@ -2239,6 +2245,23 @@ recordedAs recording written = case recording of
     MovesTask _ _ -> recorded written
     ChangesSlice _ _ -> recorded written
     MovesSlice _ _ -> recorded written
+
+{- | Each requirement these lines edit, as it stands after them: @R1 (v2):
+<text>@ or @R1 dropped@, so the lead learns the id an add took.
+-}
+requirementsEdited :: RunState -> [Written] -> Output
+requirementsEdited after written =
+    printed
+        ( foldMap
+            (foldMap (<> "\n") . Requirement.statusLine after.requirements)
+            ( concat
+                [ [rid | RequirementAdded rid _ <- [event]]
+                    <> [rid | RequirementChanged rid _ <- [event]]
+                    <> [rid | RequirementDropped rid <- [event]]
+                | event <- map (.envelope.event) written
+                ]
+            )
+        )
 
 -- | What every write that prints no advice of its own says to run next.
 nextLine :: Text
@@ -2322,7 +2345,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                     <> [event]
                     <> toList (Fold.implementedBy g state n worktreeHead event)
                 )
-                (\_ written -> printed unread <> recordedAs recording written)
+                (\after written -> printed unread <> recordedAs after recording written)
             )
     NoteOn topic text labels ->
         Right
@@ -2442,6 +2465,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
             )
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
+    ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown state.requirements)))
     Brief role (Whole task) -> case brief steps g state role task of
         Left unknown ->
             Left
@@ -2527,6 +2551,7 @@ fileRead recording file = case recording of
     MovesTask _ _ -> ([], "")
     ChangesSlice _ _ -> ([], "")
     MovesSlice _ _ -> ([], "")
+    AddsRequirement _ -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2630,6 +2655,8 @@ namedEvent g state worktreeHead n = \case
                 (Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices))
     MovesSlice slice move ->
         Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
+    AddsRequirement requirement ->
+        Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
   where
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state

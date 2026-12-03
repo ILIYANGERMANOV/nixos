@@ -1648,6 +1648,37 @@ spec = describe "the state binary" $ do
                 followed bin fix repo ["slice", "stopped", "s1"]
                 followed bin fix repo ["slice", "drop", "s1"]
 
+        describe "a run's requirements" $
+            it "stores each edit at schema version 1 and prints the live ones by id" $ \repo -> do
+                _ <- startedRun bin repo
+                for_
+                    [ ["requirement", "add", "--source", "plan", "One"]
+                    , ["requirement", "add", "--source", "security", "Two"]
+                    , ["requirement", "change", "R1", "One", "again"]
+                    , ["requirement", "drop", "R2"]
+                    , ["requirement", "add", "--source", "feedback", "Three"]
+                    ]
+                    (succeeded <=< state bin repo)
+                file <- succeeded =<< state bin repo ["requirements"]
+                rows <- dumped bin repo
+                ( file
+                    , [ (kind, column "schema_version" row)
+                      | row <- rows
+                      , Just (String kind) <- [column "type" row]
+                      , "requirement_" `Text.isPrefixOf` kind
+                      ]
+                    )
+                    `shouldBe` ( ["- R1 (v2): One again", "- R3 (v1): Three"]
+                               , map
+                                    (,Just (Number 1))
+                                    [ "requirement_added"
+                                    , "requirement_added"
+                                    , "requirement_changed"
+                                    , "requirement_dropped"
+                                    , "requirement_added"
+                                    ]
+                               )
+
         describe "the 10x" $ do
             it
                 "rules one child's question, forwards the other's Security question, and resumes both"

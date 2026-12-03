@@ -123,6 +123,7 @@ import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
+import State.Requirement qualified as Requirement
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
     Above,
@@ -374,6 +375,14 @@ data Event
       SliceDropped SliceId
     | -- | A worker sent to the slice or stopped, or the slice merged.
       SliceMoved SliceId SliceMove
+    | {- | A requirement joins the run under the id the kernel allocated it
+      (@state requirement add@), at its first version.
+      -}
+      RequirementAdded Requirement.RequirementId Requirement.Requirement
+    | -- | A live requirement's text from here on, its next version (@state requirement change@).
+      RequirementChanged Requirement.RequirementId NonBlank
+    | -- | The requirement leaves the run: a tombstone, its id never used again.
+      RequirementDropped Requirement.RequirementId
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -669,6 +678,9 @@ labelsOf = \case
     SliceChanged {} -> mempty
     SliceDropped {} -> mempty
     SliceMoved {} -> mempty
+    RequirementAdded {} -> mempty
+    RequirementChanged {} -> mempty
+    RequirementDropped {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

@@ -1071,6 +1071,12 @@ spec = describe "State.Cli.Command" $ do
             golden
                 "usage/state-slice-change-help.txt"
                 (helpOf ["slice", "change", "--help"])
+        it "of state requirement" $
+            golden "usage/state-requirement-help.txt" (helpOf ["requirement", "--help"])
+        it "of state requirement add" $
+            golden
+                "usage/state-requirement-add-help.txt"
+                (helpOf ["requirement", "add", "--help"])
         it "of an unknown hook" $
             golden "usage/state-hook-bad.txt" (usageError "state-hook" (parseHook ["bad"]))
   where

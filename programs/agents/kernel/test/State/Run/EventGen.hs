@@ -34,6 +34,9 @@ module State.Run.EventGen (
     genTaskRef,
     genSliceId,
     genSlice,
+    genRequirementId,
+    genRequirement,
+    requirementId,
     sliceId,
     sliceOf,
     genDepsEdit,
@@ -110,6 +113,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.Requirement qualified as Requirement
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -265,6 +269,9 @@ genEvent =
                 , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
                 , SliceMerged <$> genSha
                 ]
+        , RequirementAdded <$> genRequirementId <*> genRequirement
+        , RequirementChanged <$> genRequirementId <*> genNonBlank
+        , RequirementDropped <$> genRequirementId
         ]
 
 -- | An instruction of any kind, its words not blank.
@@ -498,6 +505,20 @@ sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " 
 -- | The slice of this id, which a test spells right.
 sliceId :: Text -> SliceId
 sliceId = either (error . show) id . newSliceId
+
+genRequirementId :: Gen Requirement.RequirementId
+genRequirementId = requirementId <$> Gen.integral (Range.linear 1 50)
+
+-- | A requirement from any source, its text one line.
+genRequirement :: Gen Requirement.Requirement
+genRequirement = Requirement.Requirement <$> Gen.enumBounded <*> genNonBlank
+
+-- | @R<n>@, n from 1.
+requirementId :: Natural -> Requirement.RequirementId
+requirementId n =
+    fromMaybe
+        (error "R<n> from 1 is an id")
+        (Requirement.parseRequirementId ("R" <> Text.pack (show n)))
 
 genTaskRef :: Gen TaskRef
 genTaskRef = TaskRef <$> genTaskId <*> genSeq

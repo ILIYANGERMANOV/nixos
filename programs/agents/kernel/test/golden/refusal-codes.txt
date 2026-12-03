@@ -54,6 +54,10 @@ out_of_retries
 out_of_successors
 never_sent
 no_slice
+unknown_requirement
+requirement_dropped
+requirement_unchanged
+requirement_id_taken
 not_at_fan
 not_voidable
 void_breaks

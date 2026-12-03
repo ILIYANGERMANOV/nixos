@@ -129,10 +129,12 @@ import State.Protocol.Record (
     extendOption,
     recordCommand,
     recordables,
+    requirementAddUsage,
     sliceAddUsage,
     spawnChildOption,
     usageOf,
  )
+import State.Requirement qualified as Requirement
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -164,7 +166,13 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Child (..),
-    Event (SliceAdded, SliceDropped, TaskDropped),
+    Event (
+        RequirementChanged,
+        RequirementDropped,
+        SliceAdded,
+        SliceDropped,
+        TaskDropped
+    ),
     FlowName (..),
     Handover (..),
     Note (..),
@@ -315,6 +323,8 @@ data RunCommand
       Park Text OneLine
     | StopRun Stop
     | Pending
+    | -- | The live requirements, as the file pragmatic-review reads.
+      ListRequirements
     | -- | A note under its topic, then its text and labels.
       NoteOn Text Text (Set RunLabel)
     | -- | An epic of the run opened, made ready for review or merged.
@@ -743,6 +753,14 @@ commandInfo steps scope =
                             (const WorkerStopped)
                     )
                 )
+            , sub
+                "requirement"
+                "Add, change or drop a requirement, by its id R<n>"
+                (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
+            , sub
+                "requirements"
+                "Print the requirements file pragmatic-review reads"
+                (pure (Right (OnRun ListRequirements)))
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
                     HandOver
@@ -994,6 +1012,47 @@ commandInfo steps scope =
         sub name about $
             fmap (\slice -> OnRun (Record (MovesSlice slice move))) . sliceIdOf
                 <$> textArgument "<id>"
+    requirementAdd =
+        freeText
+            "add"
+            "Add a requirement at any step, under the next id the run never used"
+            $ ( \source text ->
+                    OnRun . Record . AddsRequirement
+                        <$> ( Requirement.Requirement
+                                <$> parsedOr
+                                    ("--source " <> source)
+                                    ("a source is " <> choices Requirement.sourceText)
+                                    (parseByName Requirement.sourceText source)
+                                <*> requirementTextOf text
+                            )
+              )
+                <$> textOption
+                    "source"
+                    (choices Requirement.sourceText)
+                    "where it comes from: the plan, a decision, a security topic or feedback"
+                <*> sentence "<text>"
+    requirementChange =
+        freeText "change" "Change a live requirement's text: its next version" $
+            ( \raw text ->
+                OnRun . Record . Plain
+                    <$> (RequirementChanged <$> requirementIdOf raw <*> requirementTextOf text)
+            )
+                <$> textArgument "<id>"
+                <*> sentence "<text>"
+    requirementDrop =
+        sub "drop" "Drop a live requirement: its id is never used again" $
+            fmap (OnRun . Record . Plain . RequirementDropped) . requirementIdOf
+                <$> textArgument "<id>"
+    requirementIdOf raw =
+        parsedOr
+            ("requirement " <> raw)
+            "a requirement's id is R<n>, as state requirements prints it"
+            (Requirement.parseRequirementId raw)
+    requirementTextOf raw =
+        parsedOr
+            ("text " <> raw)
+            "a requirement is one line, not blank"
+            (parseNonBlank raw)
     sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
     sliceDeps raw =
         first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
@@ -1872,6 +1931,27 @@ explain g fuel at = \case
             "slice.done"
             "the plan holds no live slice: implement awaits the slices drawn here"
             sliceAddUsage
+    RequirementRefused refusal -> case refusal of
+        Requirement.Unknown rid ->
+            refused
+                (Requirement.requirementIdText rid)
+                "the run has no requirement of this id"
+                "state requirements lists the live ones by id"
+        Requirement.Dropped rid ->
+            refused
+                (Requirement.requirementIdText rid)
+                "it was dropped, and a dropped requirement changes no more"
+                ("state requirements, then " <> requirementAddUsage <> " for a new one")
+        Requirement.Unchanged rid ->
+            refused
+                (Requirement.requirementIdText rid)
+                "its text is this one already: a change is a new text"
+                "state requirements prints its text now"
+        Requirement.Taken rid ->
+            refused
+                (Requirement.requirementIdText rid)
+                "a requirement of the run has this id already, live or dropped: an id is taken once"
+                "state dump, then state void <the seq of the later requirement_added line> <why>"
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -2140,6 +2220,11 @@ refusalCode =
                 Task.Taken {} -> "task_id_taken"
             SliceRefused inner -> workCode Slice.kind.noun inner
             NoSlice -> "no_slice"
+            RequirementRefused inner -> case inner of
+                Requirement.Unknown {} -> "unknown_requirement"
+                Requirement.Dropped {} -> "requirement_dropped"
+                Requirement.Unchanged {} -> "requirement_unchanged"
+                Requirement.Taken {} -> "requirement_id_taken"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
