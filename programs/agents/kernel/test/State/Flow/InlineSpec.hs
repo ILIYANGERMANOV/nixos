@@ -22,9 +22,11 @@ import State.Protocol.Advice (
     advise,
  )
 import State.Protocol.Record (Option (..))
-import State.Role (AgentRole (..), FlowName (TenXFlow))
+import State.Role (AgentRole (..))
 import State.Run.Event (
     Event (..),
+    LedFlow (..),
+    RunFlow (..),
     Said (Finished),
     Task (..),
     TaskId (..),
@@ -137,7 +139,7 @@ walk steps = go []
     go events = \case
         [] -> replayed events
         next : rest -> replayed events >>= \state -> go (events <> [next steps state]) rest
-    replayed events = replay inline (logOf (Started start {Event.flow = TenXFlow} :| events))
+    replayed events = replay inline (logOf (Started start {Event.flow = Leads TenX} :| events))
 
 -- | An event the shell or a hook appends as it is: no name to resolve.
 logged :: Event -> Step

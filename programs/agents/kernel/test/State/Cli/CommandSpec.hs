@@ -81,8 +81,10 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (..),
     Label (..),
+    LedFlow (..),
     Need (..),
     Picks (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     SpanId (..),
@@ -939,10 +941,10 @@ spec = describe "State.Cli.Command" $ do
 
         it "takes a review run's target: a PR by its URL, or a base ref" $
             map
-                (fmap reviewsOf . parse . (["init", "--notes", "/n", "--flow", "review"] <>))
+                (fmap flowOf . parse . (["init", "--notes", "/n", "--flow", "review"] <>))
                 [["--pr", "https://github.com/o/r/pull/5"], ["--base", "main"]]
-                `shouldBe` [ Right (Just (Just (ReviewsPr (Url "https://github.com/o/r/pull/5"))))
-                           , Right (Just (Just (ReviewsFrom (Branch "main"))))
+                `shouldBe` [ Right (Just (Just (Reviews (ReviewsPr (Url "https://github.com/o/r/pull/5")))))
+                           , Right (Just (Just (Reviews (ReviewsFrom (Branch "main")))))
                            ]
 
         it "keeps a review run's PR as its target, not a round on it" $
@@ -974,9 +976,18 @@ spec = describe "State.Cli.Command" $ do
 
         it "reads --pr on any flow but review as a round, with no review target" $
             fmap
-                reviewsOf
-                (parse ["init", "--notes", "/n", "--pr", "https://github.com/o/r/pull/5"])
-                `shouldBe` Right (Just Nothing)
+                flowOf
+                ( parse
+                    [ "init"
+                    , "--notes"
+                    , "/n"
+                    , "--flow"
+                    , "10x"
+                    , "--pr"
+                    , "https://github.com/o/r/pull/5"
+                    ]
+                )
+                `shouldBe` Right (Just (Just (Leads TenX)))
 
     describe "argv" $ do
         it "decodes each argument as UTF-8" $
@@ -1243,9 +1254,9 @@ spec = describe "State.Cli.Command" $ do
         Right (HandOver handover) -> Right handover
         Right _ -> Left "not a handover"
         Left why -> Left why
-    reviewsOf :: Command -> Maybe (Maybe ReviewTarget)
-    reviewsOf = \case
-        Init args -> Just args.reviews
+    flowOf :: Command -> Maybe (Maybe RunFlow)
+    flowOf = \case
+        Init args -> Just args.flow
         _ -> Nothing
     notesOf :: Command -> Maybe FilePath
     notesOf = \case

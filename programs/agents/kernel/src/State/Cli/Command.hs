@@ -118,6 +118,7 @@ import State.Cli.Query (
     parseSince,
     reportName,
  )
+import State.FlowName (ledOf)
 import State.Protocol.Hook (HookName, hookName, hookPurpose)
 import State.Protocol.Record (
     Args (..),
@@ -193,6 +194,7 @@ import State.Run.Event (
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     Slice (Slice),
@@ -373,14 +375,15 @@ is 'defaultFlow'.
 -}
 data InitArgs = InitArgs
     { notes :: ShellPath
-    , flow :: Maybe FlowName
+    , flow :: Maybe RunFlow
+    {- ^ @--flow@, a review run's with its @--pr@ or @--base@: what it
+    reviews.
+    -}
     , origin :: Origin
     , goal :: Maybe Verbatim
     {- ^ The run's goal, word for word, logged as the user's instructed goal;
     a resumed run keeps the one it started with.
     -}
-    , reviews :: Maybe ReviewTarget
-    -- ^ What a review run reviews: @--flow review@'s @--pr@ or @--base@.
     }
 
 {- | Who starts the run: the user, on a PR of its own or a round on the one
@@ -1477,22 +1480,26 @@ initArgs =
                     . parseVerbatim
                 )
                 goalRaw
-        flow <- traverse flowNamed flowRaw
-        reviews <- case (flow, prRaw, baseRaw) of
-            (Just ReviewFlow, Just pr, Nothing) -> Just . ReviewsPr <$> roundPr pr
-            (Just ReviewFlow, Nothing, Just base) -> Right (Just (ReviewsFrom (Branch base)))
-            (Just ReviewFlow, Just _, Just _) ->
+        flowName <- traverse flowNamed flowRaw
+        flow <- case (ledOf <$> flowName, prRaw, baseRaw) of
+            (Just Nothing, Just pr, Nothing) -> Just . Reviews . ReviewsPr <$> roundPr pr
+            (Just Nothing, Nothing, Just base) -> Right (Just (Reviews (ReviewsFrom (Branch base))))
+            (Just Nothing, Just _, Just _) ->
                 Left
                     ( usage
                         "--pr with --base"
                         "a review run reviews a PR or the diff from a base, not both"
                     )
-            (Just ReviewFlow, Nothing, Nothing) -> Left untargetedReview
+            (Just Nothing, Nothing, Nothing) -> Left untargetedReview
             (_, _, Just _) -> Left (usage "--base" "only a review run, --flow review, takes a base")
-            (_, _, Nothing) -> Right Nothing
+            (Just (Just led), _, Nothing) -> Right (Just (Leads led))
+            (Nothing, _, Nothing) -> Right Nothing
         let mine = if child then FromCaller else FromUser
             -- A review run's PR is what it reviews, not one it takes a round on.
-            roundOn = maybe prRaw (const Nothing) reviews
+            roundOn = case flow of
+                Just (Reviews _) -> Nothing
+                Just (Leads _) -> prRaw
+                Nothing -> prRaw
         origin <- case (roundOn, parentRaw, taskRaw) of
             _ | child, any isJust [parentRaw, taskRaw] -> Left childWithParent
             (Nothing, Nothing, Nothing) -> Right (mine OwnPr)
@@ -1508,7 +1515,7 @@ initArgs =
                         "--task without --parent"
                         "a child run names its parent's run, and its task at a fan-out"
                     )
-        Right (Init InitArgs {notes, flow, origin, goal, reviews})
+        Right (Init InitArgs {notes, flow, origin, goal})
     childWithParent =
         usage
             "--child with --parent"

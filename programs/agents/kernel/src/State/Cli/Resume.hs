@@ -98,6 +98,7 @@ import State.Run.Event (
     TokenWord (..),
     artifactsOf,
     placeOf,
+    runFlowName,
     runIdText,
     runLabelText,
     spansOf,
@@ -267,7 +268,7 @@ header input =
     [ "resume run "
         <> runIdText input.state.run
         <> " ("
-        <> flowText input.state.start.flow
+        <> flowText (runFlowName input.state.start.flow)
         <> "), "
         <> standingText (standingOf input.state)
         <> " at "

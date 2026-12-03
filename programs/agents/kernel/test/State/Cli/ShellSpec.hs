@@ -109,7 +109,7 @@ replayed events =
     either
         (error . show)
         id
-        (replay tenXGraph (logOf (Started start {Event.flow = TenXFlow} :| events)))
+        (replay tenXGraph (logOf (Started start {Event.flow = Leads TenX} :| events)))
 
 -- | The event @state <argv>@ records; none when refused.
 recordedIn :: Steps -> RunState -> [Text] -> Maybe Event

@@ -114,6 +114,7 @@ import State.Run.Event (
     InstructionKind (..),
     Judgement (..),
     Label (..),
+    LedFlow (..),
     Need (..),
     Note (..),
     Op (..),
@@ -122,6 +123,8 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo (..),
+    ReviewTarget (..),
+    RunFlow (..),
     Said (..),
     Session (..),
     Sha (..),
@@ -553,6 +556,18 @@ spec = describe "Data.Payload.Event" $ do
             )
             `shouldSatisfy` malformed
 
+    it "refuses a started run whose flow and review target disagree" $
+        let started flowKeys =
+                decodeLine
+                    (encodeLine parentRun `replacing` ("\"flow\":\"engineer\"", flowKeys))
+         in map
+                started
+                [ "\"flow\":\"review\""
+                , "\"flow\":\"review\",\"review_pr\":\"https://github.com/o/r/pull/7\",\"review_base\":\"main\""
+                , "\"flow\":\"engineer\",\"review_base\":\"main\""
+                ]
+                `shouldSatisfy` all malformed
+
     it "refuses a red CI result with no failing check" $
         decodeLine
             ( encodeLine reviewRows
@@ -687,14 +702,13 @@ spec = describe "Data.Payload.Event" $ do
             , event =
                 Started
                     Start
-                        { flow = EngineerFlow
+                        { flow = Leads Engineer
                         , notes = "/child"
                         , principal =
                             ByRole (Parent (runId "00010203") (InFan (Tasked (TaskId "t1")))) OwnPr minBound
                         , interface = Set.empty
                         , worktree = absolutePath "/work"
                         , repo = Nothing
-                        , reviews = Nothing
                         }
             }
 
@@ -813,52 +827,65 @@ eventGoldens :: [NonEmpty Event]
 eventGoldens =
     [ Started
         ( Start
-            EngineerFlow
+            (Leads Engineer)
             "/notes/r7f2"
             (ByUser OwnPr)
             (Set.fromList [minBound ..])
             (absolutePath "/work/r7f2")
             (Just (Repo "o" "r"))
-            Nothing
         )
         :| [ Started
                 ( Start
-                    ArchitectFlow
+                    (Leads Architect)
                     "/n"
                     (ByCaller (RoundOn pr))
                     Set.empty
                     (absolutePath "/w")
                     Nothing
-                    Nothing
                 )
            , Started
                 ( Start
-                    TenXFlow
+                    (Leads TenX)
                     "/n"
                     (ByRole (Parent parent (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
                     (Set.singleton Await)
                     (absolutePath "/w")
                     Nothing
-                    Nothing
                 )
            , Started
                 ( Start
-                    EngineerFlow
+                    (Leads Engineer)
                     "/n"
                     (ByRole (Parent parent (InFan Untasked)) (RoundOn pr) ParentDecided)
                     Set.empty
                     (absolutePath "/w")
                     Nothing
-                    Nothing
                 )
            , Started
                 ( Start
-                    ChiefFlow
+                    (Leads Chief)
                     "/n"
                     (ByRole (Parent parent Direct) OwnPr ChildConfirms)
                     Set.empty
                     (absolutePath "/w")
                     Nothing
+                )
+           , Started
+                ( Start
+                    (Reviews (ReviewsPr pr))
+                    "/n"
+                    (ByUser OwnPr)
+                    Set.empty
+                    (absolutePath "/w")
+                    (Just (Repo "o" "r"))
+                )
+           , Started
+                ( Start
+                    (Reviews (ReviewsFrom (Branch "main")))
+                    "/n"
+                    (ByRole (Parent parent Direct) OwnPr ChildConfirms)
+                    Set.empty
+                    (absolutePath "/w")
                     Nothing
                 )
            ]
@@ -1221,7 +1248,7 @@ parentRun =
         { event =
             Started
                 ( Start
-                    EngineerFlow
+                    (Leads Engineer)
                     "notes"
                     ( ByRole
                         (Parent (runId "r7f2") (InFan (Tasked (TaskId "t1"))))
@@ -1230,7 +1257,6 @@ parentRun =
                     )
                     mempty
                     (absolutePath "/work")
-                    Nothing
                     Nothing
                 )
         }

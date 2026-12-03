@@ -97,6 +97,7 @@ import State.Run.Event (
     TaskId,
     labelsOf,
     roleText,
+    runFlowName,
     runIdText,
     runLabelText,
     taskNoText,
@@ -151,7 +152,12 @@ events. The lines are the run's log, voided ones left out.
 showRun :: Steps -> OpenGraph -> RunState -> [Envelope] -> Text
 showRun steps g state kept =
     Text.unlines $
-        ["run: " <> runIdText state.run <> " (" <> flowText state.start.flow <> ")"]
+        [ "run: "
+            <> runIdText state.run
+            <> " ("
+            <> flowText (runFlowName state.start.flow)
+            <> ")"
+        ]
             <> concat [linkLine parent.link | ByRole parent _ _ <- [state.start.principal]]
             <> ["step: " <> stateNameText (askedAt state)]
             <> factLines g (Facts Nothing Nothing []) state

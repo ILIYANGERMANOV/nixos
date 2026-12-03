@@ -27,9 +27,10 @@ import State.Review.Seed (
 import State.Run.Event (
     AgentRole (..),
     Event (..),
-    FlowName (..),
     Harness (..),
+    LedFlow (..),
     Principal (..),
+    RunFlow (..),
     Shape (..),
     Slice (..),
     SliceEnding (..),
@@ -110,13 +111,12 @@ spec = describe "the advice at every state" $ do
                 ( logOf
                     ( Started
                         ( Start
-                            ReviewFlow
+                            (Reviews (ReviewsFrom (Branch "main")))
                             "notes"
                             (ByUser OwnPr)
                             Set.empty
                             (absolutePath "/work")
                             Nothing
-                            (Just (ReviewsFrom (Branch "main")))
                         )
                         :| [ fuelSet Balanced
                            , Took
@@ -137,12 +137,11 @@ spec = describe "the advice at every state" $ do
                 ( logOf
                     ( Started
                         ( Start
-                            ArchitectFlow
+                            (Leads Architect)
                             "notes"
                             (ByUser OwnPr)
                             Set.empty
                             (absolutePath "/work")
-                            Nothing
                             Nothing
                         )
                         :| [fuelSet fuel]

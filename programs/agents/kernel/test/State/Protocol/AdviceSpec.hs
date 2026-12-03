@@ -100,9 +100,13 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Protocol.Advice" $ do
     steps <- runIO loadSteps
-    let next facts state = commandsOnly (advise steps (flowGraph state.start.flow) facts state).action
+    let next facts state =
+            commandsOnly
+                (advise steps (flowGraph (runFlowName state.start.flow)) facts state).action
         explainedAt state =
-            explained state.start (advise steps (flowGraph state.start.flow) noFacts state)
+            explained
+                state.start
+                (advise steps (flowGraph (runFlowName state.start.flow)) noFacts state)
 
     it "advice_is_equal_under_any_principal_of_one_task_shape_up_to_delivery"
         . hedgehog
@@ -184,12 +188,11 @@ spec = describe "State.Protocol.Advice" $ do
                                 ( logOf
                                     ( Started
                                         ( Event.Start
-                                            ChiefFlow
+                                            (Leads Chief)
                                             "notes"
                                             (ByUser OwnPr)
                                             Set.empty
                                             (absolutePath "/work")
-                                            Nothing
                                             Nothing
                                         )
                                         :| [fuelSet Max, Took mempty (pickOf "route" "engineer")]
@@ -216,12 +219,11 @@ spec = describe "State.Protocol.Advice" $ do
                         ( logOf
                             ( Started
                                 ( Event.Start
-                                    ChiefFlow
+                                    (Leads Chief)
                                     "notes"
                                     (ByUser OwnPr)
                                     Set.empty
                                     (absolutePath "/work")
-                                    Nothing
                                     Nothing
                                 )
                                 :| events
@@ -614,7 +616,7 @@ spec = describe "State.Protocol.Advice" $ do
                     either (error . show) id
                         . replay chiefGraph
                         . logOf
-                        . (Started start {Event.flow = ChiefFlow} :|)
+                        . (Started start {Event.flow = Leads Chief} :|)
             map
                 (replanned' chiefGraph . chiefAt)
                 [adjusted, adjusted <> confirmed <> [stepTook NextRequest] <> request]
@@ -1321,7 +1323,7 @@ spec = describe "State.Protocol.Advice" $ do
         either
             (error . show)
             id
-            (replay tenXGraph (logOf (Started start {Event.flow = TenXFlow} :| events)))
+            (replay tenXGraph (logOf (Started start {Event.flow = Leads TenX} :| events)))
     -- As init starts a 10x: at Balanced, given.
     tenXStarted = tenXRun [fuelSet Balanced]
     gathering = StateName "gather"
@@ -1419,7 +1421,7 @@ architectOf events =
         id
         ( replay
             architectGraph
-            (logOf (Started start {Event.flow = ArchitectFlow} :| events))
+            (logOf (Started start {Event.flow = Leads Architect} :| events))
         )
 
 -- | The notes file an architect run of 'start' names at its end.

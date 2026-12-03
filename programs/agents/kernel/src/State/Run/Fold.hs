@@ -160,7 +160,7 @@ import State.Category.Step (
     stateNameText,
     stepAwaits,
  )
-import State.FlowName (FlowName (..))
+import State.FlowName (FlowName (..), LedFlow (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
@@ -216,6 +216,7 @@ import State.Run.Event (
     Note,
     Picks (..),
     PlanCall (ParentDecided),
+    RunFlow (..),
     RunId,
     Said (Ended),
     Shape (..),
@@ -237,6 +238,7 @@ import State.Run.Event (
     Verbatim,
     VerdictKey,
     eventId,
+    runFlowName,
     taskNoText,
     tookEvent,
     unreported,
@@ -1144,7 +1146,7 @@ recorded is not its own.
 targeted :: RunState -> Target -> Either Refusal RunState
 targeted state target = case state.at of
     At place
-        | targetsAt state.start.flow place ->
+        | targetsAt (runFlowName state.start.flow) place ->
             Right
                 state
                     { onTarget = Just (OnTarget target False)
@@ -2201,7 +2203,7 @@ ruledOn :: RunState -> QId -> Proposal -> Either Refusal RunState
 ruledOn state qid proposal = do
     asking <- forTriage qid state.pending
     knownBasis state.run state.seen qid proposal.basis
-    let rung = Role.rungAt state.start.flow asking.step
+    let rung = Role.rungAt (runFlowName state.start.flow) asking.step
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> Ask.rule rung asking.question.kind asking.question proposal
         ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
@@ -2250,7 +2252,7 @@ triaging state asking = case asking.from of
     Subagent _ -> RulesOrForwards
     Itself -> RulesOrForwards
   where
-    rung = Role.rungAt state.start.flow asking.step
+    rung = Role.rungAt (runFlowName state.start.flow) asking.step
 
 forwarded :: RunState -> QId -> Above -> Either Refusal RunState
 forwarded state qid to = do
@@ -2259,7 +2261,7 @@ forwarded state qid to = do
         ( Bifunctor.first
             NotAllowed
             ( Ask.pass
-                (Role.rungAt state.start.flow asking.step)
+                (Role.rungAt (runFlowName state.start.flow) asking.step)
                 asking.question.kind
                 asking.question
             )
@@ -2427,12 +2429,12 @@ handles 'FocusE' ("State.Flow.Role.Chief").
 -}
 focusable :: RunState -> Either Refusal ()
 focusable state = case (state.start.flow, over state) of
-    (ChiefFlow, False) -> Right ()
-    (ChiefFlow, True) -> Left NoFocus
-    (EngineerFlow, _) -> Left NoFocus
-    (TenXFlow, _) -> Left NoFocus
-    (ArchitectFlow, _) -> Left NoFocus
-    (ReviewFlow, _) -> Left NoFocus
+    (Leads Chief, False) -> Right ()
+    (Leads Chief, True) -> Left NoFocus
+    (Leads Engineer, _) -> Left NoFocus
+    (Leads TenX, _) -> Left NoFocus
+    (Leads Architect, _) -> Left NoFocus
+    (Reviews _, _) -> Left NoFocus
 
 {- | The request in focus waits where it stands, its own open questions
 waiting apart, a forwarded one parked: a new request opens.

@@ -213,7 +213,7 @@ spec = describe "State.Run.Fold" $ do
                 ]
 
     describe "the 10x's fan-out" $ do
-        let tenXLog events = logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events)
+        let tenXLog events = logOf (Started (startOf TenX (ByUser OwnPr)) :| events)
             tenXRun = replay tenXGraph . tenXLog
             toEngineers =
                 [ Overridden (StateName "breakdown") "the plan is agreed"
@@ -553,7 +553,7 @@ spec = describe "State.Run.Fold" $ do
             explorer = AgentRole "Explore"
             started' role = SpanStarted (SpanStart role (Harness "claude-code") "fix it" Nothing Nothing)
             ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY fixed") unreported
-            afterLog events = replay g (logOf (Started (startOf EngineerFlow (ByUser OwnPr)) :| events))
+            afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
                 map (\worker -> (worker.role, worker.spawnedAt)) . (.workers)
                     <$> afterLog events
@@ -627,7 +627,7 @@ spec = describe "State.Run.Fold" $ do
     describe "a child run's agent" $ do
         let endedAfter events =
                 (.agentEnded)
-                    <$> replay g (logOf (Started (startOf EngineerFlow (ByUser OwnPr)) :| events))
+                    <$> replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
         it "holds the agent that ended with no hand-back" $
             endedAfter [fuelSet Balanced, AgentEnded (AgentId "e1")]
                 `shouldBe` Right (Just (AgentId "e1"))
@@ -640,7 +640,7 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right Nothing
 
     describe "two fan-outs in one flow" $ do
-        let twoFansRun events = replay twoFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
+        let twoFansRun events = replay twoFans (logOf (Started (startOf TenX (ByUser OwnPr)) :| events))
             t1 = TaskId "t1"
             firstDone =
                 [ stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
@@ -731,7 +731,7 @@ spec = describe "State.Run.Fold" $ do
 
     describe "two scoped copies of one fan-out" $ do
         let copiesRun events =
-                replay scopedFans (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| events))
+                replay scopedFans (logOf (Started (startOf TenX (ByUser OwnPr)) :| events))
             inA = tookIn (scopePath "a")
             settled =
                 [ inA (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
@@ -1771,7 +1771,7 @@ architectRun = describe "the architect's run" $ do
         replay
             architectGraph
             ( logOf
-                (Started (startOf ArchitectFlow (ByUser OwnPr)) :| fuelSet Balanced : events)
+                (Started (startOf Architect (ByUser OwnPr)) :| fuelSet Balanced : events)
             )
 
 {- | The chief's requests: each is picked at the hub, runs inline in its
@@ -1988,7 +1988,7 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
         replay
             scopedFans
             ( logOf
-                ( Started (startOf ChiefFlow (ByUser OwnPr)) :| within "a" [stepTook broken]
+                ( Started (startOf Chief (ByUser OwnPr)) :| within "a" [stepTook broken]
                     <> [ Suspended (TaskNo 1) (oneLine "a at work")
                        , Overridden (StateName "b/breakdown") "to b"
                        ]
@@ -2041,7 +2041,7 @@ taskIds = describe "a run's task ids" $ do
             )
             === Left (FanRefused (Task.Taken again.id held))
   where
-    tenXStart = Started (startOf TenXFlow (ByUser OwnPr))
+    tenXStart = Started (startOf TenX (ByUser OwnPr))
     -- One to four breakdowns of one to four tasks each, every id fresh.
     genPlans :: Gen [Int]
     genPlans = Gen.list (Range.linear 1 4) (Gen.int (Range.linear 1 4))
@@ -2139,7 +2139,7 @@ proposeWalk = describe "the propose block" $ do
         replay
             g
             ( logOf
-                ( Started (startOf EngineerFlow principal) :| fuelSet fuel
+                ( Started (startOf Engineer principal) :| fuelSet fuel
                     : take 6 happyPath <> map (Took mempty) outcomes
                 )
             )
@@ -2240,14 +2240,14 @@ tenXRounds = describe "the 10x's rounds" $ do
         replay
             g
             ( logOf
-                ( Started (startOf EngineerFlow principal) :| fuelSet fuel
+                ( Started (startOf Engineer principal) :| fuelSet fuel
                     : init happyPath <> [stepTook (ReadySkipped pr)]
                 )
             )
     tenXRun events =
         replay
             tenXGraph
-            (logOf (Started (startOf TenXFlow (ByUser OwnPr)) :| fuelSet Balanced : events))
+            (logOf (Started (startOf TenX (ByUser OwnPr)) :| fuelSet Balanced : events))
     -- A next round agreed on this task, added at its breakdown.
     agreedOn task =
         spawnedIn "gather"
@@ -2411,7 +2411,7 @@ questions = describe "questions" $ do
         $ replay
             (scopedIn "engineer" engineer)
             ( logOf
-                ( Started (startOf TenXFlow (ByUser OwnPr))
+                ( Started (startOf TenX (ByUser OwnPr))
                     :| [askIn "engineer/gather" Design, RuledOn (q 1) proposal]
                 )
             )
@@ -2428,7 +2428,7 @@ questions = describe "questions" $ do
         replay
             g
             ( logOf
-                ( Started (startOf TenXFlow (ByUser OwnPr))
+                ( Started (startOf TenX (ByUser OwnPr))
                     :| [ask 1 Design, RetaggedSecurity (q 1), RuledOn (q 1) proposal]
                 )
             )
@@ -2853,12 +2853,12 @@ problems :: RunState -> Map.Map Name (NonEmpty (Set Problem))
 problems s = Map.map (fmap (.found)) s.rounds
 
 -- | A run of this flow under this principal, with no ops.
-startOf :: FlowName -> Principal -> Start
-startOf flow principal = Start flow "notes" principal Set.empty (absolutePath "/work") Nothing Nothing
+startOf :: LedFlow -> Principal -> Start
+startOf flow principal = Start (Leads flow) "notes" principal Set.empty (absolutePath "/work") Nothing
 
 -- | The chief run a user started, replayed over these lines.
 chief :: [Event] -> Either Fold.Refusal RunState
-chief = replay chiefGraph . logOf . (Started (startOf ChiefFlow (ByUser OwnPr)) :|)
+chief = replay chiefGraph . logOf . (Started (startOf Chief (ByUser OwnPr)) :|)
 
 {- | Up to 60 tries at an ask event on a run of the engineer or the 10x flow,
 one per rung that rules, under the user or a parent, keeping those the fold
@@ -2866,7 +2866,7 @@ accepts: the run state and its log, @started@ first.
 -}
 genAskLog :: Gen (RunState, NonEmpty Event)
 genAskLog = do
-    flow <- Gen.element [EngineerFlow, TenXFlow]
+    flow <- Gen.element [Engineer, TenX]
     principal <-
         Gen.element
             [ ByUser OwnPr
@@ -2936,14 +2936,14 @@ genChain =
     (,)
         <$> Gen.element [Itself, Subagent (AgentRole "implementer")]
         <*> Gen.element
-            [ [rung "e1" EngineerFlow (ByUser OwnPr)]
-            , [rung "x1" TenXFlow (ByUser OwnPr)]
+            [ [rung "e1" Engineer (ByUser OwnPr)]
+            , [rung "x1" TenX (ByUser OwnPr)]
             ,
                 [ rung
                     "e1"
-                    EngineerFlow
+                    Engineer
                     (ByRole (Parent (runId "x1") (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
-                , rung "x1" TenXFlow (ByUser OwnPr)
+                , rung "x1" TenX (ByUser OwnPr)
                 ]
             ]
   where

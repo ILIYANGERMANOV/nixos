@@ -38,6 +38,7 @@ module State.Run.Event (
     Usage (..),
     unreported,
     FlowName (..),
+    LedFlow (..),
     Principal (..),
     Parent (..),
     Link (..),
@@ -76,6 +77,8 @@ module State.Run.Event (
     Shape (..),
     Target (..),
     ReviewTarget (..),
+    RunFlow (..),
+    runFlowName,
     PlanCall (..),
     Repo (..),
     Topic (..),
@@ -125,6 +128,7 @@ import State.Artifact (AbsPath, Artifact, Uri)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
+import State.FlowName (LedFlow (..))
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Reviewer, ReviewerId)
 import State.Role (AgentRole (..), FlowName (..), roleText)
@@ -177,6 +181,7 @@ import State.Step.Artifact (
     PlanCall (..),
     Repo (..),
     ReviewTarget (..),
+    RunFlow (..),
     Sha (..),
     Shape (..),
     Target (..),
@@ -187,6 +192,7 @@ import State.Step.Artifact (
     VerdictKey (..),
     breakdown,
     builtOn,
+    runFlowName,
     taskList,
     tasksInOrder,
  )
@@ -415,7 +421,7 @@ tookEvent scope = qualifyEvent scope . outcomeEvent
 by the flow: a flow does not branch on who runs it (law Principal-blind).
 -}
 data Start = Start
-    { flow :: FlowName
+    { flow :: RunFlow
     , notes :: FilePath
     , principal :: Principal
     , interface :: Set Op
@@ -423,10 +429,6 @@ data Start = Start
     -- ^ The git top of the directory @init@ ran in.
     , repo :: Maybe Repo
     -- ^ The worktree's GitHub repo, when its @origin@ names one.
-    , reviews :: Maybe ReviewTarget
-    {- ^ What a review run reviews: given for the review flow alone, as
-    @state init@ and the log's reader hold.
-    -}
     }
     deriving stock (Eq, Show)
 

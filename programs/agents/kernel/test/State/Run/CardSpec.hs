@@ -34,12 +34,11 @@ spec = do
                     logOf
                         ( Started
                             ( Start
-                                ChiefFlow
+                                (Leads Chief)
                                 "notes"
                                 (ByUser OwnPr)
                                 Set.empty
                                 (absolutePath "/work")
-                                Nothing
                                 Nothing
                             )
                             :| [ Asked (asked 1 Design) mempty

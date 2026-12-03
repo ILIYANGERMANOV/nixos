@@ -108,7 +108,6 @@ import State.Cli.Command (
     architectInitFix,
     argvText,
     chiefInitFix,
-    defaultFlow,
     explain,
     explainRefusal,
     failureText,
@@ -156,7 +155,7 @@ import State.Cli.View (
     taskBrief,
  )
 import State.Cli.View qualified as View
-import State.FlowName (fixedFuel)
+import State.FlowName (defaultLed, fixedFuel, ledOf)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
@@ -303,6 +302,7 @@ import State.Run.Event (
     RefusalCode (..),
     Repo,
     ReviewerMove (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     Session (..),
@@ -325,6 +325,7 @@ import State.Run.Event (
     parseVerbatim,
     placeOf,
     roleText,
+    runFlowName,
     runIdText,
     spansOf,
     stepTook,
@@ -359,7 +360,6 @@ import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Artifact (
     PlanCall (ChildConfirms, ParentDecided),
-    ReviewTarget,
     Shape (..),
     epicNameText,
     shellPathText,
@@ -2121,7 +2121,11 @@ tasks = do
                 child
     childText start since child =
         let at = stateNameText (askedAt child) <> ", last event " <> since <> " ago"
-            line = "child " <> runIdText child.run <> " " <> Codec.flowText child.start.flow
+            line =
+                "child "
+                    <> runIdText child.run
+                    <> " "
+                    <> Codec.flowText (runFlowName child.start.flow)
          in case (Fold.over child, child.agentEnded) of
                 (True, _) -> line <> " over at " <> at
                 (False, Nothing) -> line <> " at " <> at
@@ -2135,7 +2139,7 @@ tasks = do
                             ( Advice.resumeFresh
                                 child.run
                                 "stopped, no hand-back"
-                                (Role.role child.start.flow).name
+                                (Role.role (runFlowName child.start.flow)).name
                                 ("from its notes " <> Text.pack child.start.notes)
                             )
 
@@ -2685,7 +2689,7 @@ namedEvent g state worktreeHead n = \case
             ( Gapped
                 ( Gap.filed
                     (GapArea (Ask.flattened (stateNameText (askedAt state))))
-                    (Role.role state.start.flow).name
+                    (Role.role (runFlowName state.start.flow)).name
                     gap
                 )
             )
@@ -3106,7 +3110,14 @@ upOf run new text = case run.state.start.principal of
     -- Its caller holds no run to record the hand-back in: the agent reads it from the reply.
     ByCaller _ -> Nothing
     ByRole parent _ _ ->
-        Just (Up parent run.state.run (Role.role run.state.start.flow).name once text)
+        Just
+            ( Up
+                parent
+                run.state.run
+                (Role.role (runFlowName run.state.start.flow)).name
+                once
+                text
+            )
   where
     once =
         maybe
@@ -3377,7 +3388,7 @@ replayed :: RunId -> NonEmpty Envelope -> Either Failure (OpenGraph, RunState)
 replayed run logged@(first :| _) = case Fold.runStart first.event of
     Nothing -> Left (unreplayed run notStarted)
     Just start ->
-        let current = graphOf start.flow
+        let current = graphOf (runFlowName start.flow)
          in case replay current logged of
                 Right state -> Right (current, state)
                 -- Balanced, the Fuel until recorded: only what and why are read.
@@ -3404,7 +3415,7 @@ initRun here args = do
     repo <- originRepoHere
     case (,) <$> topPath here <*> began of
         Left failure -> pure (Left failure)
-        Right (worktree, Begin {principal, flow, fuel, reviews}) -> case notesHeld worktree inThese of
+        Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld worktree inThese of
             Left failure -> pure (Left failure)
             -- A retry after the parent's spawned failed records it now.
             Right (Just run) -> do
@@ -3422,7 +3433,6 @@ initRun here args = do
                             , interface = interfaceOf principal
                             , worktree
                             , repo
-                            , reviews
                             }
                     -- The goal is the user's first instruction. The run starts at
                     -- its root's Fuel step: a Fuel given takes it at once.
@@ -3616,10 +3626,10 @@ scopeRuns here args = case args.origin of
                 either (const False) inScope
                     <$> onLog (\_ loaded -> ([], Right loaded.state)) run
   where
-    wanted = fromMaybe defaultFlow args.flow
+    wanted = runFlowName (namedOrDefault args.flow)
     inScope state =
-        wanted /= state.start.flow
-            && Role.flowAt state.start.flow (askedAt state) == wanted
+        let current = runFlowName state.start.flow
+         in wanted /= current && Role.flowAt current (askedAt state) == wanted
 
 {- | @state move@: the worktree's run moves to the worktree the directory is
 in, as a run started in the wrong worktree must. Its notes stay, so the
@@ -3725,16 +3735,15 @@ spawnedIn parent child task worktree =
 -- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
 data Begin = Begin
     { principal :: Principal
-    , flow :: FlowName
+    , flow :: RunFlow
     , fuel :: Maybe Fuel
-    , reviews :: Maybe ReviewTarget
     }
 
 {- | Who starts the run, and its flow: a child runs its task's flow, at its
 task's Fuel, the task read from the parent's log.
 -}
 startOf :: (Shell es) => InitArgs -> Eff es (Either Failure Begin)
-startOf args = fmap (>>= reviewing args.reviews) $ case args.origin of
+startOf args = case args.origin of
     FromUser shape -> pure (Right (atFixedFuel (ByUser shape)))
     FromCaller shape -> pure (Right (atFixedFuel (ByCaller shape)))
     FromParent parent ->
@@ -3743,26 +3752,15 @@ startOf args = fmap (>>= reviewing args.reviews) $ case args.origin of
             Right () ->
                 onLog (\_ run -> ([], childStart parent args.flow run.g run.state)) parent.run
   where
-    atFixedFuel principal =
-        let flow = fromMaybe defaultFlow args.flow
-         in Begin principal flow (fixedFuel flow) Nothing
+    atFixedFuel principal = atItsFuel principal (namedOrDefault args.flow)
 
-{- | A review run reviews what its init names, and no other run reviews: a
-child takes its flow from its task, so only here are the two known together.
--}
-reviewing :: Maybe ReviewTarget -> Begin -> Either Failure Begin
-reviewing target begin = case (begin.flow, target) of
-    (ReviewFlow, Just _) -> Right (Begin begin.principal begin.flow begin.fuel target)
-    (ReviewFlow, Nothing) -> Left untargetedReview
-    (_, Nothing) -> Right begin
-    (flow, Just _) ->
-        Left
-            ( Failure
-                BadInput
-                ("--flow " <> Codec.flowText flow)
-                "only a review run reviews a PR or a base"
-                initLineFix
-            )
+-- | The flow an init names, else the default one.
+namedOrDefault :: Maybe RunFlow -> RunFlow
+namedOrDefault = fromMaybe (Leads defaultLed)
+
+-- | A run that settles its own Fuel, unless its flow fixes one.
+atItsFuel :: Principal -> RunFlow -> Begin
+atItsFuel principal flow = Begin principal flow (fixedFuel (runFlowName flow))
 
 -- | The parent run must have started.
 parentStarts :: (Log :> es) => Parent -> Eff es (Either Failure ())
@@ -3787,12 +3785,12 @@ default) and settles its own Fuel; a direct child its plan too, as a user's
 run does.
 -}
 childStart ::
-    Parent -> Maybe FlowName -> OpenGraph -> RunState -> Either Failure Begin
+    Parent -> Maybe RunFlow -> OpenGraph -> RunState -> Either Failure Begin
 childStart parent named g state = case parent.link of
     InFan (Tasked taskId) -> do
         task <- childTask g taskId state
         flow <- childFlow named task
-        Right (Begin (ByRole parent task.shape task.plan) flow (Just task.fuel) Nothing)
+        Right (Begin (ByRole parent task.shape task.plan) flow (Just task.fuel))
     InFan Untasked -> taskless
     Direct -> taskless
   where
@@ -3809,9 +3807,11 @@ childStart parent named g state = case parent.link of
                 )
         (Nothing, Nothing) -> untasked Direct ChildConfirms
     untasked link plan =
-        let flow = fromMaybe defaultFlow named
-         in Right
-                (Begin (ByRole (Parent parent.run link) OwnPr plan) flow (fixedFuel flow) Nothing)
+        Right
+            ( atItsFuel
+                (ByRole (Parent parent.run link) OwnPr plan)
+                (namedOrDefault named)
+            )
 
 {- | The parent's task the child runs: one of the parent's requests, in focus
 or waiting, must have it in its breakdown.
@@ -3830,17 +3830,19 @@ childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolde
             ).why
             initLineFix
 
--- | The task's flow; a @--flow@ named must be that one.
-childFlow :: Maybe FlowName -> Task -> Either Failure FlowName
+{- | The task's flow; a @--flow@ named must be that one, and a review
+task's names what it reviews.
+-}
+childFlow :: Maybe RunFlow -> Task -> Either Failure RunFlow
 childFlow named task = case named of
-    Nothing -> Right task.flow
+    Nothing -> maybe (Left untargetedReview) (Right . Leads) (ledOf task.flow)
     Just asked
-        | asked == task.flow -> Right asked
+        | runFlowName asked == task.flow -> Right asked
         | otherwise ->
             Left
                 ( Failure
                     BadInput
-                    ("--flow " <> Codec.flowText asked)
+                    ("--flow " <> Codec.flowText (runFlowName asked))
                     ( "task "
                         <> taskIdText task.id
                         <> " runs the "

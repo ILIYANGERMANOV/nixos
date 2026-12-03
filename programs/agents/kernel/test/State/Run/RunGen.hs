@@ -208,7 +208,7 @@ tenXAt tasks events =
         id
         (replay tenXGraph (logOf (Started tenXStart :| toFanOut <> events)))
   where
-    tenXStart = start {Event.flow = TenXFlow}
+    tenXStart = start {Event.flow = Leads TenX}
     toFanOut =
         [ fuelSet Balanced
         , Overridden (StateName "breakdown") "the plan is agreed"

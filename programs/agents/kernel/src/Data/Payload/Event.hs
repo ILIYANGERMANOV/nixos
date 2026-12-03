@@ -77,6 +77,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
+import State.FlowName (ledOf)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (
     Depth,
@@ -89,7 +90,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
-import State.Role (FlowName (ReviewFlow), drawnDecoders, flowText)
+import State.Role (FlowName, drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -145,6 +146,7 @@ import State.Run.Event (
     Repo,
     ReviewTarget (..),
     ReviewerMove (..),
+    RunFlow (..),
     RunId,
     RunLabel,
     Said (..),
@@ -169,6 +171,7 @@ import State.Run.Event (
     parseRunLabel,
     parseTaskNo,
     parseVerbatim,
+    runFlowName,
     runIdText,
     runLabelText,
     taskNoText,
@@ -245,7 +248,7 @@ runRow e = case e of
             RunRow
                 { id = Field.encode Field.runId e.run
                 , parentRunId = Field.encode Field.runId <$> parentOf start.principal
-                , flow = flowText start.flow
+                , flow = flowText (runFlowName start.flow)
                 , notesDir = Text.pack start.notes
                 , createdAt = Field.encode Field.time e.ts
                 }
@@ -358,11 +361,11 @@ decodePayload upcasts kind version raw =
 eventData :: Event -> Series
 eventData = \case
     Started start ->
-        "flow" .= flowText start.flow
+        "flow" .= flowText (runFlowName start.flow)
             <> "notes_dir" .= start.notes
             <> "worktree" .= absPathText start.worktree
             <> repoData start.repo
-            <> foldMap reviewsData start.reviews
+            <> reviewsData start.flow
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
     Targeted target -> targetData target
@@ -916,7 +919,7 @@ taskStateOf = tagged "task state" $ \obj -> \case
 
 startOf :: Object -> Parser Start
 startOf obj = do
-    flow <- obj .: "flow" >>= named "flow" (parseByName flowText)
+    flow <- obj .: "flow" >>= named "flow" (parseByName flowText) >>= runFlowOf obj
     Start flow
         <$> obj .: "notes_dir"
         <*> (obj .: "principal" >>= principalOf)
@@ -925,25 +928,28 @@ startOf obj = do
             )
         <*> (obj .: "worktree" >>= pathOf)
         <*> repoOf obj
-        <*> reviewsOf (flow == ReviewFlow) obj
 
--- | What a review run reviews: its PR's url, or the base its diff is from.
-reviewsData :: ReviewTarget -> Series
+{- | What a review run reviews: its PR's url, or the base its diff is from.
+Flat keys beside @flow@ admit exactly the valid runs, so the wire needs no
+nesting.
+-}
+reviewsData :: RunFlow -> Series
 reviewsData = \case
-    ReviewsPr (Url url) -> "review_pr" .= url
-    ReviewsFrom (Branch base) -> "review_base" .= base
+    Leads _ -> mempty
+    Reviews (ReviewsPr (Url url)) -> "review_pr" .= url
+    Reviews (ReviewsFrom (Branch base)) -> "review_base" .= base
 
 -- | A review run's one target; any other run has none.
-reviewsOf :: Bool -> Object -> Parser (Maybe ReviewTarget)
-reviewsOf review obj = do
+runFlowOf :: Object -> FlowName -> Parser RunFlow
+runFlowOf obj name = do
     pr <- obj .:? "review_pr"
     base <- obj .:? "review_base"
-    case (review, pr, base) of
-        (True, Just url, Nothing) -> pure (Just (ReviewsPr (Url url)))
-        (True, Nothing, Just ref) -> pure (Just (ReviewsFrom (Branch ref)))
-        (True, _, _) -> fail "a review run reviews one PR or one base"
-        (False, Nothing, Nothing) -> pure Nothing
-        (False, _, _) -> fail "only a review run reviews a PR or a base"
+    case (ledOf name, pr, base) of
+        (Nothing, Just url, Nothing) -> pure (Reviews (ReviewsPr (Url url)))
+        (Nothing, Nothing, Just ref) -> pure (Reviews (ReviewsFrom (Branch ref)))
+        (Nothing, _, _) -> fail "a review run reviews one PR or one base"
+        (Just led, Nothing, Nothing) -> pure (Leads led)
+        (Just _, _, _) -> fail "only a review run reviews a PR or a base"
 
 -- | An absolute, normalised path, as 'absPath' takes it.
 pathOf :: Text -> Parser AbsPath
