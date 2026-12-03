@@ -20,7 +20,16 @@ import State.Run.Event (
     SliceMove (..),
     Source (..),
  )
-import State.Run.EventGen (fuelSet, genSha, line, logOf, sliceId, start, titled)
+import State.Run.EventGen (
+    fuelSet,
+    genSha,
+    line,
+    logOf,
+    sliceId,
+    sliceOf,
+    start,
+    titled,
+ )
 import State.Run.Fold (RunState (..), replay)
 import State.Run.Id (Digest (..))
 import State.Run.RunGen (g)
@@ -201,9 +210,6 @@ ids = ["s1", "s2", "s3"]
 
 sha :: Sha
 sha = Sha (Text.replicate 4 "0123456789")
-
-sliceOf :: Text -> [Text] -> Slice
-sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
 
 fromRight' :: (Show e) => Either e a -> a
 fromRight' = either (error . show) id

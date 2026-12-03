@@ -208,16 +208,21 @@ refine =
 
 type RefineS = DoS SimplifyP :>> DoS StandardsP :>> DoS AlignP
 
-{- | @draft@ opens the draft PR before the first commit. Balanced skips the
-refactor at or below 100 changed lines, Low on a trivial task.
+{- | @draft@ opens the draft PR before the first commit, so each slice's
+branch starts off the PR branch. At @slice@ the lead draws the plan as a
+graph of slices; @implement@ awaits them, left only once every live slice
+is merged. Balanced skips the refactor at or below 100 changed lines, Low
+on a trivial task.
 -}
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
     Do Draft
+        :> Do SliceS
         :> Do Implement
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
 
-type BuildS = DoS Draft :>> DoS Implement :>> SkippableS 'Diff (DoS Refactor)
+type BuildS =
+    DoS Draft :>> DoS SliceS :>> DoS Implement :>> SkippableS 'Diff (DoS Refactor)
 
 {- | The review flow, one 'Diff' in and one out, so another flow can glue it
 in: whoever does supplies the requirements the diff must meet. A clean

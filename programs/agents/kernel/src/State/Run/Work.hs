@@ -69,6 +69,7 @@ module State.Run.Work (
     halt,
     versionOf,
     attemptsOf,
+    endingsAt,
     retriesAt,
     successorsAt,
 
@@ -613,9 +614,12 @@ halt kind node work = case (lookupNode kind work node, Set.member node work.drop
     (Just _, _) -> Right halted
   where
     halted = work {spans = Map.adjust (map halting) node work.spans}
-    halting attempt = case attempt.life of
-        Runs -> attempt {life = Over attempt.briefed Halted}
-        Over _ _ -> attempt
+
+-- | The attempt stopped, if it runs: it ends 'Halted' at the version it was briefed at.
+halting :: Attempt -> Attempt
+halting attempt = case attempt.life of
+    Runs -> attempt {life = Over attempt.briefed Halted}
+    Over _ _ -> attempt
 
 {- | The attempts with the latest running one that matches ended so, or
 'Nothing' when none runs that matches.
@@ -806,9 +810,11 @@ handedBack kind run said work = case lookupChild work run of
         | childRun.child.run == run = childRun {said = childRun.said <> [Heard said]}
         | otherwise = childRun
 
--- | Every worker at work died with the lead's session: their children wait on the lead.
+{- | Every worker at work died with the lead's session: their children wait
+on the lead, and each span worker, of that session, ends as if stopped.
+-}
 restarted :: Work i a s n -> Work i a s n
-restarted work = work {atWork = Set.empty}
+restarted work = work {atWork = Set.empty, spans = Map.map (map halting) work.spans}
 
 -- | The node has no worker at work: setting it aside settles even a lost child.
 release :: (Ord i) => i -> Work i a s n -> Work i a s n

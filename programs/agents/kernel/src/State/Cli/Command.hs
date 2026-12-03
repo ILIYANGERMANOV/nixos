@@ -172,6 +172,7 @@ import State.Run.Event (
     RunId,
     RunLabel,
     Slice (Slice),
+    SliceId,
     SliceMove (..),
     SpanId (..),
     StateName (..),
@@ -241,8 +242,10 @@ data Command
       its lost notes restored, and binds the caller.
       -}
       InitResume RunId
-    | -- | The hand-back on stdin, from this role, of this child run when it names none.
-      HandbackOf AgentRole (Maybe RunId)
+    | {- | The hand-back on stdin, from this role, of this child run when it
+      names none, and of this slice, an implementer's.
+      -}
+      HandbackOf AgentRole (Maybe RunId) (Maybe SliceId)
     | Next
     | Render Block FlowName
     | Help
@@ -321,8 +324,10 @@ path, as typed until the shell reads it.
 data Location path = AtUrl UrlKind Uri | AtPath FileKind path
     deriving stock (Eq, Show, Functor, Foldable, Traversable)
 
--- | What of a role's brief to print: all of it, with a child engineer's task, or one step's section.
-data BriefPart = Whole (Maybe TaskId) | Section StateName
+{- | What of a role's brief to print: all of it, with a child engineer's
+task or an implementer's slice, or one step's section.
+-}
+data BriefPart = Whole (Maybe TaskId) | OfSlice SliceId | Section StateName
     deriving stock (Eq, Show)
 
 {- | A child's flow, when not named, is its parent's fan-out's; a top run's
@@ -550,7 +555,12 @@ commandInfo steps scope =
                     )
                 )
             , sub "handback" "Record a role's hand-back, read from stdin" $
-                (\role child -> HandbackOf <$> knownRole anyRole role <*> traverse runId child)
+                ( \role child slice ->
+                    HandbackOf
+                        <$> knownRole anyRole role
+                        <*> traverse runId child
+                        <*> traverse sliceIdOf slice
+                )
                     <$> textArgument "<role>"
                     <*> optional
                         ( textOption
@@ -558,16 +568,19 @@ commandInfo steps scope =
                             "<run>"
                             "the child run handing back, when the hand-back names none"
                         )
+                    <*> optional (textOption "slice" "<id>" "the slice an implementer worked")
             , sub
                 "next"
                 "Print the next action, its facts and the step's task"
                 (pure (Right Next))
             , sub "brief" "Print a role's brief, one section, or a child's task" $
-                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> pure part))
+                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> part))
                     <$> textArgument "<role>"
-                    <*> ( Section . StateName
+                    <*> ( Right . Section . StateName
                             <$> textOption "section" "<step>" "only the section of this step"
-                            <|> Whole . fmap TaskId
+                            <|> fmap OfSlice . sliceIdOf
+                                <$> textOption "slice" "<id>" "the slice an implementer works"
+                            <|> Right . Whole . fmap TaskId
                                 <$> optional (textOption "task" "<id>" "the task of the breakdown")
                         )
             , sub
@@ -941,7 +954,7 @@ commandInfo steps scope =
         freeText "add" "Add a slice at any step: it joins the plan, last" $
             ( \raw after brief ->
                 OnRun . Record . Plain . SliceAdded
-                    <$> (Slice <$> sliceOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
+                    <$> (Slice <$> sliceIdOf raw <*> maybe (Right []) sliceDeps after <*> briefOf brief)
             )
                 <$> textArgument "<id>"
                 <*> optional sliceAfter
@@ -953,7 +966,7 @@ commandInfo steps scope =
             $ ( \raw after given ->
                     ( \slice waits brief -> OnRun (Record (ChangesSlice slice (rebriefed waits brief)))
                     )
-                        <$> sliceOf raw
+                        <$> sliceIdOf raw
                         <*> traverse sliceDeps after
                         <*> traverse (briefOf . Text.unwords) given
               )
@@ -965,21 +978,20 @@ commandInfo steps scope =
         Slice one (fromMaybe deps waits) (fromMaybe old brief)
     sliceDrop =
         sub "drop" "Drop a slice no implementer runs on and no live slice waits on" $
-            fmap (OnRun . Record . Plain . SliceDropped) . sliceOf <$> textArgument "<id>"
+            fmap (OnRun . Record . Plain . SliceDropped) . sliceIdOf <$> textArgument "<id>"
     sliceMerged =
         sub "merged" "The slice's branch merged into the PR branch, at this commit" $
             ( \raw sha ->
                 (\slice merge -> OnRun (Record (MovesSlice slice (const (SliceMerged merge)))))
-                    <$> sliceOf raw
+                    <$> sliceIdOf raw
                     <*> parsedOr ("sha " <> sha) shaRule (parseSha sha)
             )
                 <$> textArgument "<id>"
                 <*> textArgument "<sha>"
     sliceMove name about move =
         sub name about $
-            fmap (\slice -> OnRun (Record (MovesSlice slice move))) . sliceOf
+            fmap (\slice -> OnRun (Record (MovesSlice slice move))) . sliceIdOf
                 <$> textArgument "<id>"
-    sliceOf raw = first (usage raw) (newSliceId raw)
     sliceAfter = textOption "after" "<id>,...|none" "the slices it waits on to merge"
     sliceDeps raw =
         first (usage ("--after " <> raw)) (toList <$> parseNamesOrNone newSliceId raw)
@@ -1436,6 +1448,9 @@ named what parse raw =
 runId :: Text -> Either Failure RunId
 runId = named "run id" parseRunId
 
+sliceIdOf :: Text -> Either Failure SliceId
+sliceIdOf raw = first (usage raw) (newSliceId raw)
+
 -- | A line's seq, as @recorded <seq>@ and the log print it.
 seqOf :: Text -> Either Failure Natural
 seqOf raw =
@@ -1878,6 +1893,11 @@ explain g fuel at = \case
                 )
                 "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
     SliceRefused refusal -> sliceRefused refusal
+    NoSlice ->
+        refused
+            "slice.done"
+            "the plan holds no live slice: implement awaits the slices drawn here"
+            sliceAddUsage
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -2182,6 +2202,7 @@ refusalCode =
                 Work.StopUntriaged {} -> "stop_untriaged"
                 Work.AwaitsUser {} -> "awaits_user"
                 Work.Busy {} -> "busy"
+            NoSlice -> "no_slice"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"

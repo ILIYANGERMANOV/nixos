@@ -94,6 +94,7 @@ module State.Run.Event (
     SliceId,
     Slice (..),
     SliceMove (..),
+    SliceEnding (..),
     Instruction (..),
     InstructionKind (..),
     Verbatim,
@@ -551,9 +552,25 @@ data SliceMove
       WorkerSent Natural
     | -- | The lead stopped the slice's running worker.
       WorkerStopped
+    | {- | The slice's worker handed back for this version of its brief, its
+      @Brief: v<n>@ line: a worker steered to a newer brief names that one.
+      -}
+      WorkerEnded Natural SliceEnding
     | -- | The lead merged the slice's branch into the PR branch: its head then.
       SliceMerged Sha
     deriving stock (Eq, Show)
+
+-- | How a slice's worker handed back its brief's version.
+data SliceEnding
+    = -- | @READY@: the version is done, its branch ready to merge.
+      BriefDone
+    | -- | @FAILED@ or @BLOCKED@: a retry of the version may follow.
+      BriefFailed
+    | {- | Handed over unfinished, its @Remaining:@ line saying what is left,
+      or stopped on a question: a successor may follow.
+      -}
+      BriefHandedOver
+    deriving stock (Eq, Show, Enum, Bounded)
 
 -- | What the user told the run to keep to, of this kind, in the user's own words.
 data Instruction = Instruction {kind :: InstructionKind, text :: Verbatim}

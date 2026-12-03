@@ -39,7 +39,7 @@ spec = describe "the texts that need no run" $ do
                 briefOf steps role `shouldSatisfy` \text -> all (\word -> ("`" <> word) `Text.isInfixOf` text) tokenWords
 
         it "names every hand-back token for line 1 at a step the role runs" $ do
-            let atImplement = runAt (fuelSet Balanced : take 13 happyPath)
+            let atImplement = runAt (fuelSet Balanced : take 15 happyPath)
             brief steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
                 Right text ->
                     take 1 (Text.lines text) == ["## implement"]
@@ -140,4 +140,4 @@ spec = describe "the texts that need no run" $ do
   where
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)
-    atReview = runAt (fuelSet Balanced : take 16 happyPath)
+    atReview = runAt (fuelSet Balanced : take 21 happyPath)

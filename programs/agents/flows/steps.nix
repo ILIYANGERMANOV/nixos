@@ -343,9 +343,18 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
+    slice = {
+      runner = "inline";
+      task = "Build: cut the plan into slices, each one implementer's brief: `state slice add <id> [--after <id>,..] \"<brief>\"`. A slice waits only on the slices whose merged work it needs: justify each edge, and leave independent slices unlinked so they run in parallel.";
+      tools = [ "shell" ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
     implement = {
       runner = "implementer";
-      lead = "Build: implementers, one per slice, one after another, in parallel only when independent; brief each with `state brief implementer` plus its slice.";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`.";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"

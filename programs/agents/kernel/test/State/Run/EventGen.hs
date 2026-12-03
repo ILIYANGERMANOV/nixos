@@ -35,6 +35,7 @@ module State.Run.EventGen (
     genSliceId,
     genSlice,
     sliceId,
+    sliceOf,
     genDepsEdit,
     genSeq,
     titled,
@@ -261,6 +262,7 @@ genEvent =
             <*> Gen.choice
                 [ WorkerSent <$> genIJsonNatural
                 , pure WorkerStopped
+                , WorkerEnded <$> genIJsonNatural <*> Gen.enumBounded
                 , SliceMerged <$> genSha
                 ]
         ]
@@ -489,6 +491,10 @@ genSlice :: Gen Slice
 genSlice =
     Slice <$> genSliceId <*> Gen.list (Range.linear 0 3) genSliceId <*> genNonBlank
 
+-- | The slice of this id waiting on these, briefed to build it.
+sliceOf :: Text -> [Text] -> Slice
+sliceOf slice deps = Slice (sliceId slice) (map sliceId deps) (titled ("build " <> slice))
+
 -- | The slice of this id, which a test spells right.
 sliceId :: Text -> SliceId
 sliceId = either (error . show) id . newSliceId
@@ -704,6 +710,7 @@ templates =
     , outcome ConfirmQuestions
     , outcome (AdjustDone (corrected "x"))
     , outcome (DraftDone (DraftPr (Url "") (Branch "") (Branch "")))
+    , outcome SliceDone
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
@@ -793,6 +800,7 @@ likeIn = \case
         DraftDone _ ->
             DraftDone
                 <$> (DraftPr . Url <$> genText <*> (Branch <$> genText) <*> (Branch <$> genText))
+        SliceDone -> pure SliceDone
         ImplementDone _ -> ImplementDone <$> genCommit
         RefactorDone _ -> RefactorDone <$> genSha
     ReviewLayer -> \case

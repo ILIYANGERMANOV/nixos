@@ -11,6 +11,7 @@ module State.Cli.View (
     brief,
     briefSection,
     taskBrief,
+    sliceBrief,
     briefOf,
     beginText,
     cardLines,
@@ -18,6 +19,7 @@ module State.Cli.View (
     epicRow,
 ) where
 
+import Data.Bifunctor qualified as Bifunctor
 import Data.Bool (bool)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -87,6 +89,7 @@ import State.Run.Event (
     Repo (..),
     RunLabel,
     Shape (..),
+    Slice (..),
     Start (..),
     Stop (..),
     Task (..),
@@ -108,6 +111,7 @@ import State.Run.Fold (
     fanIn,
     taskHolder,
  )
+import State.Run.Fold qualified as Fold
 import State.Run.Gap (
     Closure (..),
     Evidence (..),
@@ -119,9 +123,10 @@ import State.Run.Gap (
     gapTextText,
     severityText,
  )
-import State.Run.Id (eventRefText, numberedText)
+import State.Run.Id (SliceId, eventRefText, numberedText, sliceIdText)
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
+import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
@@ -362,6 +367,33 @@ brief steps g state agent task = case (leads agent, task, fanAt state.at) of
             (\holder -> Right (taskBrief state (fanIn state.fans holder.fan) holder.held))
             (taskHolder state taskId)
     (Nothing, _, _) -> Right (stepBrief steps g state.at agent)
+
+{- | An implementer's brief for a slice: the slice and its live version,
+which its hand-back names on a @Brief:@ line, the slice's own brief, then
+the step's. Refused for a slice the plan lacks.
+-}
+sliceBrief ::
+    Steps ->
+    OpenGraph ->
+    RunState ->
+    AgentRole ->
+    SliceId ->
+    Either Fold.Refusal Text
+sliceBrief steps g state agent slice =
+    ( \found ->
+        Text.unlines
+            [ "Slice: " <> sliceIdText slice
+            , "Brief: v" <> tshow version
+            , "Hand back with the line `Brief: v" <> tshow version <> "`."
+            , ""
+            , nonBlankText found.brief
+            , ""
+            ]
+            <> stepBrief steps g state.at agent
+    )
+        <$> Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices)
+  where
+    version = Slice.liveVersion state.slices slice
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, where its run starts as to Fuel, the request in the user's

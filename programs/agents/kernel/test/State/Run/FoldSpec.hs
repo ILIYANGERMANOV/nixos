@@ -1205,12 +1205,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 16 happyPath
+toReview = take 21 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 16 happyPath
+    take 21 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)

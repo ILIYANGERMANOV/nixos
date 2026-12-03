@@ -478,6 +478,8 @@ data Refusal
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
     | SliceRefused (Work.Refusal SliceId)
+    | -- | The plan is drawn as no slice: @slice@ needs one at least.
+      NoSlice
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -836,7 +838,15 @@ applyEvent g state n = \case
         going (epicsOf [task.base] state >> inTaskFan task.id (Task.changed task))
     TaskDropped ref -> going (inTaskFan ref.task (Task.dropped ref.task))
     -- The lead's session started afresh: every agent it had at work is gone.
-    Restarted -> going (Right state {fans = Map.map Work.restarted state.fans, workers = []})
+    Restarted ->
+        going
+            ( Right
+                state
+                    { fans = Map.map Work.restarted state.fans
+                    , slices = Work.restarted state.slices
+                    , workers = []
+                    }
+            )
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
     AgentEnded agent -> going (Right state {agentEnded = Just agent})
     Suspended task summary -> going (handle FocusHandler g state (Suspends n task summary))
@@ -1242,6 +1252,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     let effect = effects n scope outcome
     maybe (Right ()) (skipped state scope) effect.skip
     epicsOf effect.bases state
+    traverse_ (sliced state.slices) effect.slicing
     case (edge.to == At from, awaitedOpen g state from) of
         (False, open) | open > 0 -> Left (StillOpen open)
         _ -> Right ()
@@ -1334,7 +1345,14 @@ data Effect = Effect
     -- ^ The bases of the tasks a breakdown lists: each epic they name, the run opened.
     , corrected :: Maybe Correction
     -- ^ The user's correction the next plan round is for.
+    , slicing :: Maybe Slicing
+    -- ^ What the outcome needs of the engineer's slices.
     }
+
+{- | @slice@ is done once the plan holds a live slice; @implement@, the
+slices' await, once every live slice is settled: merged or dropped.
+-}
+data Slicing = Drawn | AllMerged
 
 -- | Why a block may be skipped: a level that skips it, or a round on an existing PR, which keeps it.
 data Skipping = ByLevel Name (PerFuel SkipWhen) | ByShape
@@ -1348,7 +1366,7 @@ effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> none
     PlanLayer -> none {corrected = correctedBy o}
-    BuildLayer -> none {draft = built o}
+    BuildLayer -> none {draft = built o, slicing = slicingOf o}
     ReviewLayer -> none {problems = reviewProblems o}
     ShipLayer ->
         let (found, url) = shipped o
@@ -1371,6 +1389,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , skip = Nothing
             , bases = []
             , corrected = Nothing
+            , slicing = Nothing
             }
 
 -- | The correction an @adjust@ records.
@@ -1443,10 +1462,27 @@ startsRequest = \case
     OpenPrDone _ -> False
     DirectDone _ -> False
 
+-- | What a build step's outcome needs of the slices.
+slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
+slicingOf = \case
+    SliceDone -> Just Drawn
+    ImplementDone _ -> Just AllMerged
+    DraftDone _ -> Nothing
+    RefactorDone _ -> Nothing
+
+-- | The slices hold what the outcome needs, or why not.
+sliced :: SliceWork -> Slicing -> Either Refusal ()
+sliced slices = \case
+    Drawn -> case Work.nodesOf Slice.kind slices of
+        [] -> Left NoSlice
+        _ : _ -> Right ()
+    AllMerged -> Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
+
 -- | The draft PR a draft names.
 built :: Outcome (s :: BuildStep) l -> Maybe DraftPr
 built = \case
     DraftDone pr -> Just pr
+    SliceDone -> Nothing
     ImplementDone _ -> Nothing
     RefactorDone _ -> Nothing
 

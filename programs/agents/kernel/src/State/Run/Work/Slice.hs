@@ -11,7 +11,9 @@ waits on the lead's merge, and takes no worker meanwhile.
 
 The lead adds, changes and drops slices at any step. A change once a
 worker was sent makes the brief's next version, so a merge of the older one
-no longer settles the slice.
+no longer settles the slice. A worker's hand-back ends its attempt at the
+version its @Brief:@ line names: an older one's leaves the live version
+open, for a successor.
 -}
 module State.Run.Work.Slice (
     SliceWork,
@@ -23,6 +25,7 @@ module State.Run.Work.Slice (
     moved,
     holds,
     liveVersion,
+    briefedAt,
 ) where
 
 import Numeric.Natural (Natural)
@@ -32,6 +35,7 @@ import State.Run.Event (
     ChildTask (..),
     Sha,
     Slice (..),
+    SliceEnding (..),
     SliceId,
     SliceMove (..),
  )
@@ -39,6 +43,7 @@ import State.Run.Work (
     AsSpan (..),
     Attempt (..),
     Edit (..),
+    Ending (..),
     Kind (..),
     Life (..),
     Refusal,
@@ -115,6 +120,8 @@ moved ::
 moved fuel stamp slice move work = case move of
     WorkerSent version -> Work.sent kind fuel slice (Revision version) work
     WorkerStopped -> Work.halt kind slice work
+    WorkerEnded version ending ->
+        Work.ended kind slice (Revision version) (endingOf ending) work
     SliceMerged sha ->
         Work.record stamp slice (Work.versionOf work slice) (Merged sha) work
             <$ Work.known kind slice work
@@ -129,11 +136,34 @@ holds slice move work = case (Work.known kind slice work, move) of
     (Left _, _) -> False
     (Right _, WorkerSent version) -> Attempt (Revision version) Runs `elem` attempts
     (Right _, WorkerStopped) -> all ((/= Runs) . (.life)) attempts
+    (Right _, WorkerEnded version ending) ->
+        all
+            (\attempt -> attempt.life /= Runs || attempt.briefed > Revision version)
+            attempts
+            && endingOf ending `elem` Work.endingsAt work slice (Revision version)
     (Right _, SliceMerged sha) -> Work.statusOf work slice == Just (Merged sha)
   where
     attempts = Work.attemptsOf work slice
+
+-- | A hand-back's ending as the work graph counts it.
+endingOf :: SliceEnding -> Ending
+endingOf = \case
+    BriefDone -> Completed
+    BriefFailed -> Failed
+    BriefHandedOver -> HandedOver
 
 -- | The slice's brief version a worker sent now is briefed at.
 liveVersion :: SliceWork -> SliceId -> Natural
 liveVersion work slice = case Work.versionOf work slice of
     Revision version -> version
+
+{- | The version a hand-back that names none is for: the one its latest
+running worker was briefed at, else the live one.
+-}
+briefedAt :: SliceWork -> SliceId -> Natural
+briefedAt work slice =
+    case [ version
+         | Attempt (Revision version) Runs <- reverse (Work.attemptsOf work slice)
+         ] of
+        version : _ -> version
+        [] -> liveVersion work slice

@@ -23,6 +23,7 @@ module State.Run.RunGen (
     sha,
     commit,
     happyPath,
+    oneSliceMerged,
     refined,
     refinedTranscript,
     researchedIn,
@@ -98,6 +99,8 @@ import State.Run.EventGen (
     oneLine,
     run,
     runId,
+    sliceId,
+    sliceOf,
     start,
     started,
     titled,
@@ -301,12 +304,16 @@ happyPath =
             ( [outcome (PlanDone "plan.md")]
                 <> refined
                 <> [outcome ConfirmConfirmed]
-                <> [ outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))
-                   , outcome (ImplementDone commit)
-                   , runOf "refactor"
-                   , outcome (RefactorDone sha)
-                   , outcome (ReviewClean sha)
-                   ]
+                <> [outcome (DraftDone (DraftPr (Url "u") (Branch "main") (Branch "b")))]
+            )
+        <> oneSliceMerged
+        <> map
+            (Took mempty)
+            ( [ outcome (ImplementDone commit)
+              , runOf "refactor"
+              , outcome (RefactorDone sha)
+              , outcome (ReviewClean sha)
+              ]
                 <> [ outcome (DescribeDone sha)
                    , outcome (VisualDone sha)
                    , outcome (SimplifyPrDone sha)
@@ -314,6 +321,18 @@ happyPath =
                    , outcome (ReadyDone (Url "u"))
                    ]
             )
+
+{- | One slice drawn at @slice@, its implementer done and its branch merged:
+from @slice@ to the last slice's merge at @implement@.
+-}
+oneSliceMerged :: [Event]
+oneSliceMerged =
+    [ SliceAdded (sliceOf "s1" [])
+    , Took mempty (outcome SliceDone)
+    , SliceMoved (sliceId "s1") (WorkerSent 1)
+    , SliceMoved (sliceId "s1") (WorkerEnded 1 BriefDone)
+    , SliceMoved (sliceId "s1") (SliceMerged sha)
+    ]
 
 -- | A plan's refine passes run, then its presentation: from @plan@'s done to @confirm@.
 refined :: [AnyOutcome]

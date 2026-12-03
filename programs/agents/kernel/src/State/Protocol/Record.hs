@@ -394,6 +394,7 @@ recordables =
                             (tookIn a.scope (DraftDone (DraftPr (Url link) (Branch base) (Branch branch))))
                         )
                 _ -> Left "the PR's url, base and branch"
+           , nothing SliceDone
            , -- As a hand-back with no Touches line reads: an implementer may have touched any area.
              commitAt Implement ImplementDone (Set.fromList [minBound .. maxBound])
            , atHead Refactor RefactorDone

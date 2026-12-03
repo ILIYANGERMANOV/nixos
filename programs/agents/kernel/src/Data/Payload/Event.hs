@@ -91,6 +91,7 @@ import State.Run.Codec (
     ijsonNatural,
     instructionKindText,
     reasonText,
+    sliceEndingText,
     taskStateKind,
     tokenWordName,
     usageData,
@@ -450,6 +451,8 @@ eventData = \case
         "slice" .= sliceIdText slice <> case move of
             WorkerSent version -> "version" .= version
             WorkerStopped -> mempty
+            WorkerEnded version ending ->
+                "version" .= version <> "ending" .= sliceEndingText ending
             SliceMerged sha -> "head_sha" .= Field.encode Field.sha sha
   where
     qidData qid = "qid" .= qidText qid
@@ -591,6 +594,13 @@ eventOf kind obj = case kind of
             <$> sliceIdAt obj
             <*> (WorkerSent <$> (obj .: "version" >>= ijsonNatural))
     "slice_stopped" -> SliceMoved <$> sliceIdAt obj <*> pure WorkerStopped
+    "slice_handed_back" ->
+        SliceMoved
+            <$> sliceIdAt obj
+            <*> ( WorkerEnded
+                    <$> (obj .: "version" >>= ijsonNatural)
+                    <*> (obj .: "ending" >>= named "slice ending" (parseByName sliceEndingText))
+                )
     "slice_merged" ->
         SliceMoved
             <$> sliceIdAt obj

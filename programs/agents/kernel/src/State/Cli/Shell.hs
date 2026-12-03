@@ -149,6 +149,7 @@ import State.Cli.View (
     epicRow,
     pendingLines,
     showRun,
+    sliceBrief,
     taskBrief,
  )
 import State.Cli.View qualified as View
@@ -297,6 +298,7 @@ import State.Run.Event (
     Session (..),
     SessionId (..),
     Sha,
+    SliceId,
     SliceMove (..),
     Source (..),
     SpanEnding (NoHandback),
@@ -1243,6 +1245,7 @@ runAnswer steps call found want = case want of
                                 role
                                 agent.agentId
                                 Nothing
+                                Nothing
                                 message
                             )
                     -- A worker beside the advice returns, its report its spawner's alone: silent.
@@ -1390,7 +1393,7 @@ execute steps = \case
                     let (new, _, out) = adviceOf steps facts told top stamp run
                      in (eventsOnly new, Right out)
                 )
-    HandbackOf role child -> do
+    HandbackOf role child slice -> do
         input <- Console.readStdin
         case decodeUtf8' input of
             Left _ ->
@@ -1415,6 +1418,7 @@ execute steps = \case
                                         role
                                         Nothing
                                         child
+                                        slice
                                         message
                                     )
                                 )
@@ -2182,6 +2186,8 @@ sliceMoveText :: SliceMove -> Text
 sliceMoveText = \case
     WorkerSent version -> "spawned v" <> tshow version
     WorkerStopped -> "stopped"
+    WorkerEnded version end ->
+        "handed back v" <> tshow version <> " " <> Codec.sliceEndingText end
     SliceMerged sha -> "merged " <> Codec.shaText sha
 
 {- | The file a recording reads, read beforehand, which it registers as an
@@ -2386,6 +2392,9 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
                     )
                 )
         Right text -> Right (Plan [] (\_ _ -> printed text))
+    Brief role (OfSlice slice) -> case sliceBrief steps g state role slice of
+        Left refusal -> Left (Told (explainIn g state refusal))
+        Right text -> Right (Plan [] (\_ _ -> printed text))
     Brief role (Section name) -> case briefSection steps role name of
         Left names ->
             Left
@@ -2577,9 +2586,10 @@ handbackPlan ::
     AgentRole ->
     Maybe AgentId ->
     Maybe RunId ->
+    Maybe SliceId ->
     Text ->
     Either Failure Plan
-handbackPlan steps worktreeHead g state next role agent child message = do
+handbackPlan steps worktreeHead g state next role agent child slice message = do
     parsed <- Bifunctor.first refused (parseHandback message)
     let run = parsed.run <|> child
     typed <-
@@ -2593,6 +2603,7 @@ handbackPlan steps worktreeHead g state next role agent child message = do
                 next
                 role
                 agent
+                slice
                 message
                 parsed {Handback.run = run}
             )
@@ -2977,6 +2988,7 @@ handedUp steps up =
                 up.role
                 Nothing
                 (Just up.child)
+                Nothing
                 up.text
         Direct -> directPlan run.state up.child up.text
 

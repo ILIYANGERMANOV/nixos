@@ -91,7 +91,7 @@ stateCalls steps cwd command =
         Help -> False
         Render _ _ -> False
         Next -> True
-        HandbackOf _ _ -> True
+        HandbackOf {} -> True
         Move _ -> True
         Focus _ _ -> True
         Tasks -> True
@@ -140,7 +140,7 @@ reachOf = \case
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
     InitResume _ -> OwnRun
-    HandbackOf _ _ -> OwnRun
+    HandbackOf {} -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun
     Help -> OwnRun
