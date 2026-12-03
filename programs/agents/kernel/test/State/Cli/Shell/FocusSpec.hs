@@ -267,7 +267,7 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                     `shouldBe` (["RUN state brief engineer"], True, 2, ["fix: state brief engineer"])
 
         it
-            "briefs an engineer child to record its Fuel line at fuel, and a 10x child that it runs at Balanced"
+            "briefs an engineer child to record its Fuel line at fuel, and a 10x child that it runs at Max"
             $ \world -> do
                 _ <- delegating world
 
@@ -278,7 +278,7 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                     `shouldBe` (
                                    [ "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
                                    ]
-                               , ["Your run starts past fuel, at Balanced: record no fuel.set."]
+                               , ["Your run starts past fuel, at Max: record no fuel.set."]
                                )
 
         it

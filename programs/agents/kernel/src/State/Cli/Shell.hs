@@ -93,7 +93,7 @@ import State.Artifact (
     urlKindText,
  )
 import State.Category.Flow (Name)
-import State.Category.Fuel (Fuel (Balanced), PerFuel, SkipWhen)
+import State.Category.Fuel (Fuel, PerFuel, SkipWhen, unrecorded)
 import State.Category.Graph (Node (..), OpenGraph (..))
 import State.Category.Step (StateName, stateNameText)
 import State.Cli.Command (
@@ -3592,8 +3592,8 @@ replayed run logged@(first :| _) = case Fold.runStart first.event of
         let current = graphOf (runFlowName start.flow)
          in case replay current logged of
                 Right state -> Right (current, state)
-                -- Balanced, the Fuel until recorded: only what and why are read.
-                Left refusal -> Left (unreplayed run (explain current Balanced Out refusal))
+                -- Any Fuel: only what and why are read.
+                Left refusal -> Left (unreplayed run (explain current unrecorded Out refusal))
 
 {- | @state init@: idempotent, as a retried brief runs it again: the live
 run in these notes at this worktree resumes. A child names its parent's run,

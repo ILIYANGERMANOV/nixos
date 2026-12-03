@@ -2193,19 +2193,10 @@ spec = describe "the state binary" $ do
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     writeFile repo.prJson (pullRequest True "OPEN")
-                    let
-                        -- Balanced's ten researchers, each picked, spawned and handed back.
-                        tenResearched =
-                            concat
-                                ( replicate
-                                    10
-                                    [ ["gather.research"]
-                                    , ["gather/research.spawned"]
-                                    , ["gather/research.handed_back"]
-                                    ]
-                                )
                     plan <- writtenPlan repo
-                    let agreed =
+                    let
+                        -- Up to confirm, Max's fifty questions asked.
+                        questioned =
                             [ ["gather.enough"]
                             , ["gather/notes.done"]
                             , ["plan.done", plan]
@@ -2214,12 +2205,14 @@ spec = describe "the state binary" $ do
                             , ["standards_plan.done"]
                             , ["align_plan.done"]
                             , ["present.done"]
-                            , ["confirm.confirmed"]
                             ]
+                                <> concat (replicate 50 [["confirm.questions"], ["present.done"]])
                         -- A round's task, under a fresh id each round.
                         brokenDownAs task =
                             [taskAdd (roundTask task prUrl), ["record", "breakdown.done"]]
-                    for_ (tenResearched <> agreed) (succeeded <=< state bin repo . ("record" :))
+                    for_
+                        (questioned <> [["confirm.confirmed"]])
+                        (succeeded <=< state bin repo . ("record" :))
                     for_ (brokenDownAs "t1") (succeeded <=< state bin repo)
                     w1 <- worktree repo "w1"
                     _ <- childRun bin w1 parent "n1" "t1"
@@ -2234,11 +2227,11 @@ spec = describe "the state binary" $ do
                         `shouldSatisfy` mentions
                             "state record merge.next_round - back to gather, the round loop's next round"
                     for_
-                        (["merge.next_round"] : tenResearched)
+                        (["merge.next_round"] : questioned)
                         (succeeded <=< state bin repo . ("record" :))
-                    spent <- state bin repo ["record", "gather.research"]
+                    spent <- state bin repo ["record", "confirm.questions"]
                     spent.code `shouldBe` 2
-                    for_ agreed (succeeded <=< state bin repo . ("record" :))
+                    _ <- succeeded =<< state bin repo ["record", "confirm.confirmed"]
                     for_ (brokenDownAs "t1r2") (succeeded <=< state bin repo)
                     respawn <- succeeded =<< state bin repo ["next"]
                     take 1 respawn `shouldBe` ["SPAWN engineer --task t1r2 background: yes"]

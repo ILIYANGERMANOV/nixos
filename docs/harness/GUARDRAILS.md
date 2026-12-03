@@ -25,7 +25,7 @@ flowchart LR
   kind -->|"Extend"| extend["a Stuck question: go on? then state record extend"]
 ```
 
-Fuel is a run's effort level: `low`, `balanced` (the default) or `max`, set
+Fuel is a run's effort level: `low`, `balanced` or `max` (the default), set
 by `state record fuel.set <level>` at the run's first step. It decides:
 
 - **Skips**: which optional steps run (the `refine` block, `refactor`).

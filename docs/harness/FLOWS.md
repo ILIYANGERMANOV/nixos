@@ -406,7 +406,7 @@ the `refine` block; [`build`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114
 for `refactor`; [`settledSkips`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1171)
 for the settled plan; the kernel takes the skip in
 [`due`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Protocol/Advice.hs#L360).
-A run that never set its Fuel counts as Balanced.
+A run that never set its Fuel counts as Max.
 
 ## The caps
 

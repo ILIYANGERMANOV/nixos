@@ -74,7 +74,7 @@ who owns each decision.
 - **Fuel** is in your instructions. Your row in the Fuel table says what
   each step runs. A run you start stops at `fuel` first: a `Fuel:` line in
   your prompt is `state record fuel.set <level>`. Else ask Fuel in one
-  `Confirm` question, Balanced recommended; a re-plan keeps it. A child run
+  `Confirm` question, Max recommended; a re-plan keeps it. A child run
   whose `state init` line names `--task` starts at `gather`, its Fuel already
   recorded: record no `fuel.set`. An optional block is a `skip_<block>`
   state: record `skip` or `run` as `state next` says. At Low, it names the

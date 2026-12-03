@@ -136,6 +136,7 @@ import State.Category.Fuel (
     PerFuel,
     SkipWhen (..),
     atFuel,
+    unrecorded,
  )
 import State.Category.Graph (
     Arrow (..),
@@ -2856,9 +2857,8 @@ shipped = \case
     AwaitCiGreen _ -> (Set.empty, Nothing)
     FixPrDone _ -> (Set.empty, Nothing)
 
--- | Balanced until recorded, as a brief with no @Fuel@ line reads.
 fuelOf :: RunState -> Fuel
-fuelOf state = fromMaybe Balanced state.fuel
+fuelOf state = fromMaybe unrecorded state.fuel
 
 {- | The run's goal: the newest instructed goal in force, word for word, by
 its seq, if any.

@@ -149,7 +149,7 @@ links and free text, across repos. Touch only the PRs the user named.
 
 Create `~/.10x/<yyyy-mm-dd>-<slug>/`, `git init -q` it, and in it run
 `state init --notes "$PWD" --flow 10x` plus `--goal '<their words>'`.
-Write the user's words verbatim to `intent.md` there, never edited. The run's own Fuel is Balanced: it sets the
+Write the user's words verbatim to `intent.md` there, never edited. The run's own Fuel is Max: it sets the
 run's own research and proposals. `state init` records it, so the run starts
 at `gather`, past `fuel`: record no `fuel.set`. Under a parent, run your brief's
 `state init` line as written, in its worktree, instead; your Fuel is the task's.
@@ -199,7 +199,7 @@ The plan is the breakdown, `plan.md` in the notes directory:
 | Task | an id, one deliverable, its issues, acceptance criteria, the standards it follows |
 | Repo, deps | what must merge first: earlier tasks only |
 | Shape | independent PR to `main`, child of `epic/<name>`, or a round on an existing PR that stays open |
-| Fuel | your call, never a question: Balanced, Low only when very small, Max only when very critical |
+| Fuel | your call, never a question: Max, Balanced when small, Low when very small |
 | QA | yes or no |
 | Heavy | Gradle or Next.js build: yes or no, for the record only |
 | Security-sensitive | topics from `ci`, `auth`, `database`, `secrets`, or none |

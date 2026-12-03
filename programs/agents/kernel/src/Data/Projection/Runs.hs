@@ -320,7 +320,7 @@ runStates =
             <> "),"
         , "  -- The stop's own words. Set only when stopped."
         , "  stop_detail TEXT,"
-        , "  -- The run's Fuel: how many tokens and how much time it may spend. balanced until a fuel.set event."
+        , "  -- The run's Fuel: how many tokens and how much time it may spend. max until a fuel.set event."
         , "  fuel        TEXT NOT NULL"
         , "              CONSTRAINT run_states_fuel_enum CHECK (fuel IN "
             <> spellings fuelName

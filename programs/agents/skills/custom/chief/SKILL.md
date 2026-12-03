@@ -28,7 +28,7 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   the branch and the request's Fuel from the request, and say both in one
   line. Ask once, through `state ask --kind Pick`, only when the request is
   ambiguous, your guess first. Fuel is per request: at `fuel`, record this
-  request's, `state record fuel.set <level>`, Balanced unless the request
+  request's, `state record fuel.set <level>`, Max unless the request
   says otherwise; then the branch, `state record route.<branch>`. A whole
   flow's own `fuel` state (`engineer/fuel`) takes the same level again.
 - **Branches.** Each runs inline in this run: never its skill's own
@@ -53,7 +53,7 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   - `<dir>`: an engineer's notes, `/tmp/engineer-<owner>-<repo>-<branch slug>/`;
     a 10x's run dir, `~/.10x/<yyyy-mm-dd>-<slug>/` after `git init -q`, also its worktree.
   - Fuel: the brief's line under `Branch:` tells the child. An engineer
-    starts at `fuel` and records the `Fuel:` line itself; a 10x runs at Balanced.
+    starts at `fuel` and records the `Fuel:` line itself; a 10x runs at Max.
   - The run ends only once each child finished or stopped; `state tasks`
     lists each with its last event.
   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Run the one
