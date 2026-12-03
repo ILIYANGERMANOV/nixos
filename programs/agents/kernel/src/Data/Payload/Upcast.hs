@@ -43,14 +43,15 @@ data Upcaster
     deriving stock (Eq, Show)
 
 {- | What this kernel ships: no alias; @await_reviewers.done@ retired, as
-the reviewers' await now goes on by itself and its row carried nothing; the
-picks' upcaster.
+the reviewers' await now goes on by itself and its row carried nothing;
+@focused@, @suspended@ and @target@ retired with the chief flow, the only
+one that wrote them; the picks' upcaster.
 -}
 shipped :: Upcasts
 shipped =
     Upcasts
         { aliases = Map.empty
-        , retired = Set.fromList ["await_reviewers.done"]
+        , retired = Set.fromList ["await_reviewers.done", "focused", "suspended", "target"]
         , upcasters =
             Map.fromList
                 [ ("pick.final", [PickVerdictsByText])

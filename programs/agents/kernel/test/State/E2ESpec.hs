@@ -706,7 +706,7 @@ spec = describe "the state binary" $ do
                                     <> run
                                     <> " in "
                                     <> Text.pack repo.notes
-                               , "fix: state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+                               , "fix: state next goes on with it, or state stop <reason> <why> ends it"
                                ]
                            )
 

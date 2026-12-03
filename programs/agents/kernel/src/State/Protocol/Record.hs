@@ -89,7 +89,6 @@ import State.Run.Event (
     Slice,
     SliceId,
     SliceMove,
-    Target (..),
     Task,
     TaskId (..),
     TaskRef,
@@ -129,7 +128,6 @@ import State.Step.Fan (Outcome (..), Sing (..), fanOuts)
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (..), parseCorrection)
-import State.Step.Request (Outcome (..), Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
 import State.Step.ReviewRun (Outcome (..), Sing (..))
 import State.Step.Ship (Outcome (..), Sing (..))
@@ -245,7 +243,7 @@ extendOption =
         (Text.unwords ["state record", extend.name, usageOf extend])
         "when the user goes on: the used-up budgets here start afresh"
 
-{- | At a fork of child runs of the flow (the chief's delegate, the
+{- | At a fork of child runs of the flow (the architect's delegates, the
 engineer's review): the brief to fill in and spawn the child with, by the
 role that leads the flow. Nothing is recorded here: the child's init moves
 the run on.
@@ -260,12 +258,11 @@ spawnChildOption flow =
         )
   where
     spawned = case flow of
-        -- The chief's delegate may be a 10x.
+        -- A delegate may be a 10x.
         EngineerFlow -> "an engineer with it (state brief 10x: a 10x)"
         TenXFlow -> "a 10x with it"
         ReviewFlow -> "a review-lead with it"
         ArchitectFlow -> "an architect with it"
-        ChiefFlow -> "a chief with it"
 
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
@@ -402,17 +399,6 @@ recordables =
     , nothing DiscussAsked
     , nothing NotesDone
     ]
-        <> [ -- Named at a request's Fuel, before its level.
-             stay "target" "<pr <url>|branch <name>|ticket <url>>" $ \case
-                ["pr", pr] ->
-                    maybe
-                        (Left (pr <> " is not " <> prUrlRule))
-                        (Right . Targeted . OnPr)
-                        (parsePrUrl pr)
-                ["branch", name] -> Right (Targeted (OnBranch (Branch name)))
-                ["ticket", link] -> Right (Targeted (OnTicket (Url link)))
-                _ -> Left "pr and its url, branch and its name, or ticket and its url"
-           ]
         <> [ outcome (builtEvent Fuel LevelSet) ("<" <> choices fuelName <> ">") [] $ \a -> case a.positional of
                 [raw] -> Plain . tookIn a.scope . LevelSet <$> known "fuel" parseFuel raw
                 _ -> Left "one level"
@@ -481,16 +467,6 @@ recordables =
            , nothing BriefAdjusted
            , nothing ReviewCodeSpawned
            , nothing ReviewCodeHandedBack
-           , url "the issue's url" OpenPlan OpenPlanDone
-           , outcome (builtEvent OpenBranch OpenBranchDone) "<branch|sha>" [] $ \a -> case a.positional of
-                [ref] -> Right (Plain (tookIn a.scope (OpenBranchDone (Branch ref))))
-                _ -> Left "the branch or sha"
-           , url "the PR's url" OpenPr OpenPrDone
-           , outcome (builtEvent Direct DirectDone) "<note>" [] $ \a -> case a.positional of
-                [] -> Left "what was asked and done"
-                note -> Right (Plain (tookIn a.scope (DirectDone (Text.unwords note))))
-           , nothing NextRequest
-           , nothing NextDone
            ]
         <> [breakdown fan | fan <- fanOuts]
         <> [ atRoot
@@ -557,7 +533,6 @@ recordables =
     breakdown fan = outcome (builtEvent (Breakdown fan) (BreakdownDone fan)) "" [] $ \a -> case a.positional of
         [] -> Right (Plain (tookIn a.scope (BreakdownDone fan TasksAdded)))
         _ -> Left "no arguments: state task add records each task first"
-    stay name usageText build = named name usageText (fmap Plain . build)
     named name usageText build = atRoot (Recordable name usageText [] (build . (.positional)))
     moving task = MovesTask (TaskId task)
     prStateNames = Text.intercalate "|" (map fst Codec.prStates)

@@ -15,14 +15,10 @@ module State.Flow.Combinator (
     upToByFuel,
     parallel,
     ParallelS,
-    branch,
-    BranchS,
 ) where
 
-import Data.Proxy (Proxy (..))
-import Data.Text qualified as Text
 import Data.Typeable (Typeable)
-import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
+import GHC.TypeLits (Symbol)
 import Numeric.Natural (Natural)
 import State.Category.Flow (
     Branch (..),
@@ -30,7 +26,6 @@ import State.Category.Flow (
     CapTarget (..),
     Flow (..),
     Group (..),
-    Label (..),
     Name (..),
     Shape (..),
  )
@@ -131,16 +126,6 @@ upTo n = Capped (always (UpTo n))
 -- | A cap of @low@, @balanced@ and @max@ spends at the Fuel levels, in that order.
 upToByFuel :: Natural -> Natural -> Natural -> PerFuel Limit
 upToByFuel low balanced max' = UpTo <$> PerFuel low balanced max'
-
--- | A choice's branch: the flow in a scope of the branch's label, its out retyped as 'Result'.
-branch ::
-    forall l f o.
-    (KnownSymbol l, KnownTy o, NotSum o) =>
-    Flow f 'Ctx 'Nothing o -> Branch (BranchS f) l 'Ctx 'Nothing 'Result
-branch flow = Label :-> Scope (Name (Text.pack (symbolVal (Proxy @l)))) flow :> Into
-
-type BranchS :: Shape -> Shape
-type BranchS f = ScopeS f :>> IntoS
 
 -- | A step's wire name as a flow name: a skip named after its block's one step.
 nameOf :: (StepSet k) => Sing (s :: k) -> Name

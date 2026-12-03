@@ -91,7 +91,6 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     StopReason (..),
-    Target (..),
     TaskId (..),
     TaskRef (..),
     stepTook,
@@ -139,8 +138,7 @@ import State.Step.Catalog (
     outcomeEvent,
     unrecordedEvents,
  )
-import State.Step.Plan (Outcome (..))
-import State.Step.Request (Outcome (..))
+import State.Step.Plan (Outcome (..), parseCorrection)
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
 import System.Exit (ExitCode (..))
@@ -206,25 +204,6 @@ spec = describe "State.Cli.Command" $ do
     describe "record" $ do
         it "parses the Fuel step's level" $
             recorded ["fuel.set", "low"] `shouldBe` Right (fuelSet Low)
-
-        it "parses a request's target: a PR by its GitHub url, a branch, a ticket" $
-            map
-                recorded
-                [ ["target", "pr", "https://github.com/o/r/pull/7"]
-                , ["target", "branch", "feat"]
-                , ["target", "ticket", "https://github.com/o/r/issues/3"]
-                ]
-                `shouldBe` map
-                    (Right . Targeted)
-                    [ OnPr (Url "https://github.com/o/r/pull/7")
-                    , OnBranch (Branch "feat")
-                    , OnTicket (Url "https://github.com/o/r/issues/3")
-                    ]
-
-        it "refuses a PR target that is no GitHub PR url" $
-            case parseCommand steps ["record", "target", "pr", "https://github.com/o/r/issues/3"] of
-                Right (_, Left failure) -> failure.why `shouldSatisfy` Text.isInfixOf "is not a GitHub PR URL"
-                _ -> expectationFailure "not a refusal"
 
         -- 'recordables' is a hand-kept list: a step whose outcome it misses still builds.
         it
@@ -364,8 +343,11 @@ spec = describe "State.Cli.Command" $ do
                     (stepTook (PickFinal (Picks (Set.fromList [Label "R1", Label "R2"]) Map.empty)))
 
         it "keeps an event's free words that start with a dash" $
-            recorded ["direct.done", "-x", "--flag", "added"]
-                `shouldBe` Right (stepTook (DirectDone "-x --flag added"))
+            recorded ["adjust.done", "-x", "--flag", "added"]
+                `shouldBe` maybe
+                    (Left "no correction")
+                    (Right . stepTook . AdjustDone)
+                    (parseCorrection "-x --flag added")
 
         it "records a step's outcome named inside a scope in that scope" $
             recorded ["security/re_review.rows"]

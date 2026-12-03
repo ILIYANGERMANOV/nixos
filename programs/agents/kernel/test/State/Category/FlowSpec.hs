@@ -25,21 +25,17 @@ import State.Category.Graph (graph)
 import State.Category.Meter (AtCap (..))
 import State.Category.Step (Leg (..), Outcome, Sing, outcomeEvent, packed)
 import State.Category.Ty qualified
-import State.Flow.Attend (Sing (..))
 import State.Flow.Block (gather)
 import State.Flow.Combinator (skippable, skippableBlock, upTo)
 import State.Flow.Role.Architect (architect)
-import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
 import State.Flow.Triage (Sing (..))
 import State.Role (SomeFlow (..), flowOut)
 import State.Step.Artifact (Commit (..), Sha (..))
 import State.Step.Build (Sing (..))
-import State.Step.Fan (Sing (..), engineers)
 import State.Step.Gather (Sing (..))
 import State.Step.Plan (Sing (..))
-import State.Step.Request (Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
 import State.Step.Ship (Sing (..))
 import Test.Hspec (Expectation, Spec, describe, expectationFailure, it)
@@ -87,13 +83,13 @@ spec = describe "State.Category.Flow" $ do
         -}
         it "a series whose two sides exit with different types" $
             rejected
-                "Both sides of :> exit, with different types: State.Category.Ty.PR and State.Category.Ty.Diff"
-                ( Do (Merge engineers) :> Do OpenBranch :> Do Review ::
+                "Both sides of :> exit, with different types: State.Category.Ty.Diff and State.Category.Ty.PR"
+                ( Do Review :> Do Fix :> Do Describe :> Do AwaitCi ::
                     Flow
                         _
-                        ('State.Category.Ty.List 'State.Category.Ty.PR)
-                        ('Just 'State.Category.Ty.PR)
-                        'State.Category.Ty.Findings
+                        'State.Category.Ty.Diff
+                        ('Just 'State.Category.Ty.Diff)
+                        'State.Category.Ty.PR
                 )
 
         it "capping a flow that is neither a step nor a fork of one" $
@@ -170,11 +166,6 @@ spec = describe "State.Category.Flow" $ do
                 "A whole flow leaves effects unhandled: '[State.Category.Effect.AskE]"
                 (flowOut (SomeFlow (Handle PickHandler gather)))
 
-        it "a wait for focus no handler takes" $
-            rejectedShown
-                "A whole flow leaves effects unhandled: '[State.Category.Effect.FocusE]"
-                (flowOut (SomeFlow (Handle AskHandler (Handle PickHandler (Do Attend)))))
-
         it "each registered flow, its pick handler removed" $ do
             let fragment = "A whole flow leaves effects unhandled: '[State.Category.Effect.PickE]"
             rejectedShown
@@ -190,9 +181,6 @@ spec = describe "State.Category.Flow" $ do
                 ( flowOut
                     (SomeFlow (Handle AskHandler (Handle AwaitHandler (unhandled architect))))
                 )
-            rejectedShown
-                fragment
-                (flowOut (SomeFlow (Handle AskHandler (Handle AwaitHandler (unhandled chief)))))
 
         it
             "each registered flow, its principal's handler removed: its questions bubble out"
@@ -201,7 +189,6 @@ spec = describe "State.Category.Flow" $ do
                 rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler engineer)))
                 rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler tenX)))
                 rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler architect)))
-                rejectedShown fragment (flowOut (SomeFlow (Handle AwaitHandler chief)))
 
         it
             "each flow that ships or forks a PR, its wait handler removed: its waits bubble out"
@@ -210,7 +197,6 @@ spec = describe "State.Category.Flow" $ do
                 rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler engineer)))
                 rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler tenX)))
                 rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler architect)))
-                rejectedShown fragment (flowOut (SomeFlow (Handle AskHandler chief)))
 
     describe "ill_typed_outcomes_do_not_compile" $ do
         it "an exit of a step with none" $

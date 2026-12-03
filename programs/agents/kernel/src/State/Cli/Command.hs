@@ -31,7 +31,6 @@ module State.Cli.Command (
     architectInitFix,
     reviewInitFix,
     untargetedReview,
-    chiefInitFix,
     CommandRefusal (..),
     refusedNote,
     explainRefusal,
@@ -206,16 +205,13 @@ import State.Run.Event (
     Stop (..),
     Task (..),
     TaskId (..),
-    TaskNo,
     TaskState (Kept),
     Verbatim,
     parseRunId,
     parseRunLabel,
-    parseTaskNo,
     parseVerbatim,
     roleText,
     runIdText,
-    taskNoText,
  )
 import State.Run.Feedback qualified as Feedback
 import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
@@ -284,11 +280,7 @@ data Command
       Move FilePath
     | -- | A run's events as stored, one envelope per line, in seq order.
       Dump RunId
-    | {- | The chief's request in focus waits, saying where it stands when it
-      recorded work; this waiting request takes the focus, else a new one.
-      -}
-      Focus (Maybe TaskNo) (Maybe OneLine)
-    | -- | A card per request of the chief's run, and per child run.
+    | -- | The run's reviewers, and a line per child run.
       Tasks
     | -- | The worktree's run hands over to a fresh agent, its changed files registered again first.
       HandOver Handover
@@ -480,10 +472,6 @@ untargetedReview =
         "--flow review"
         "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
         reviewInitFix
-
--- | The chief's @state init@ line: one run holds every request of the session.
-chiefInitFix :: Text
-chiefInitFix = "state init --notes /tmp/chief-<owner>-<repo>-<slug>/ --flow chief"
 
 {- | Help asked for, or argv the grammar rejects: optparse's verdict. Its
 exit code tells the two apart, so the shell, which owns exit codes, renders it.
@@ -756,20 +744,7 @@ commandInfo steps scope =
                 "pending"
                 "List the questions awaiting an answer"
                 (pure (Right (OnRun Pending)))
-            , sub "focus" "Turn to a waiting request, else a new one" $
-                ( \task summary ->
-                    Focus
-                        <$> traverse (named "request" parseTaskNo) task
-                        <*> traverse oneLine summary
-                )
-                    <$> optional (textArgument "<request>")
-                    <*> optional
-                        ( textOption
-                            "summary"
-                            "<line>"
-                            "where the request in focus stands, once it recorded work"
-                        )
-            , sub "tasks" "Print each request's card and each child run" (pure (Right Tasks))
+            , sub "tasks" "Print the run's reviewers and each child run" (pure (Right Tasks))
             , Optparse.command
                 "artifact"
                 ( Optparse.info
@@ -1899,14 +1874,6 @@ explain g fuel at = \case
             "extend"
             ("the run is at " <> atText at <> ", where no budget asks the user to go on")
             "state next"
-    TargetOffFuel ->
-        refused
-            "target"
-            ( "the run is at "
-                <> atText at
-                <> ": a target is named at a chief run's request Fuel, before its level"
-            )
-            "state show"
     NoSingleState (StateName name) ->
         refused
             ("override to " <> name)
@@ -2172,26 +2139,6 @@ explain g fuel at = \case
             ("seq " <> tshow n)
             "no line the run replays has it: none does, it is voided, or it is a void"
             "state void <the seq of an event state dump prints> <why>"
-    NoFocus ->
-        refused
-            "the request switch"
-            "only a chief run going on switches requests"
-            "state next"
-    NotInFocus task ->
-        refused
-            ("the suspension of " <> taskNoText task)
-            "it is not the request in focus"
-            "state tasks"
-    NotSuspended task ->
-        refused
-            ("the focus on " <> taskNoText task)
-            "it is not a waiting request"
-            "state tasks"
-    FocusRecorded task ->
-        refused
-            ("the turn away from " <> taskNoText task)
-            "it recorded work: it is suspended first"
-            "state focus [<request>] --summary <where it stands>"
     UnknownGap n ->
         refused
             ("gap " <> tshow n)
@@ -2469,7 +2416,6 @@ refusalCode =
             OutOfBudget {} -> "out_of_budget"
             StillOpen {} -> "still_open"
             NothingToExtend -> "nothing_to_extend"
-            TargetOffFuel -> "target_off_fuel"
             NoSingleState {} -> "no_single_state"
             AskedTwice {} -> "asked_twice"
             NotPending {} -> "not_pending"
@@ -2511,10 +2457,6 @@ refusalCode =
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
-            NoFocus -> "no_focus"
-            NotInFocus {} -> "not_in_focus"
-            NotSuspended {} -> "not_suspended"
-            FocusRecorded {} -> "focus_recorded"
             UnknownGap {} -> "unknown_gap"
             GapClosed {} -> "gap_closed"
             SpanNotOpen {} -> "span_not_open"

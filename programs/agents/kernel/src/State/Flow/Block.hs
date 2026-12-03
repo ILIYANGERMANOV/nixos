@@ -127,7 +127,7 @@ discuss name actions =
         designResearcherLimit
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
-    -- The researchers a design spawns, by Fuel: the architect's and the chief's discussion.
+    -- The researchers a design spawns, by Fuel: the architect's discussion.
     designResearcherLimit = upToByFuel 10 60 200
     -- The design questions the user is asked in a discussion, by Fuel.
     designQuestionLimit = upToByFuel 50 200 500

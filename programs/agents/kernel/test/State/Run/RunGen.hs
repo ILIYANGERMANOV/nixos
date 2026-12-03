@@ -3,7 +3,6 @@ module State.Run.RunGen (
     g,
     tenXGraph,
     architectGraph,
-    chiefGraph,
     reviewGraph,
     ticketUrl,
     ticketWritten,
@@ -91,7 +90,6 @@ import State.Flow.Block (review)
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator (parallel)
 import State.Flow.Role.Architect (architect)
-import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
@@ -181,9 +179,6 @@ reviewGraph = either (error . show) id (graph reviewRun)
 architectGraph :: OpenGraph
 architectGraph = either (error . show) id (graph architect)
 
-chiefGraph :: OpenGraph
-chiefGraph = either (error . show) id (graph chief)
-
 -- | The ticket an architect run writes its design into.
 ticketUrl :: Url
 ticketUrl = Url "https://github.com/o/r/issues/1"
@@ -211,7 +206,6 @@ flowGraph = \case
     EngineerFlow -> g
     TenXFlow -> tenXGraph
     ArchitectFlow -> architectGraph
-    ChiefFlow -> chiefGraph
     ReviewFlow -> reviewGraph
 
 {- | A 10x run, by the user, at its fan-out with these
