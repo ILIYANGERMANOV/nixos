@@ -68,6 +68,23 @@ feedback`, which moves it back to `slice`
 A chief request runs the caps of its own path; the request cap guards
 against a runaway loop, it is not a budget.
 
+The work graph has caps of its own, per plan and per slice or reviewer, not
+per step. `state render fuel` prints them after the meters:
+
+| Cap | Low | Balanced | Max | Past it |
+|---|---|---|---|---|
+| Slices per plan | 8 | 20 | 100 | one more add is refused |
+| Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
+| Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
+| Reviewers per plan | 5 | 8 | 100 | one more add is refused |
+| Retries per reviewer | 1 | 1 | 2 | as for a slice |
+| Successors per reviewer | 1 | 2 | 3 | as for a slice |
+| Requirement groups | 1 | 4 | all | a `group.done` with more groups is refused |
+
+They sit in each kind of work, under
+[`Run/Work/`](../../programs/agents/kernel/src/State/Run/Work), and the
+groups cap in [`Requirement.hs`](../../programs/agents/kernel/src/State/Requirement.hs).
+
 Every cap refuses the spend past it, whatever its mode
 ([`spend`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1285)).
 The mode ([`AtCap`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L72))
@@ -194,12 +211,12 @@ Seven state hooks, each `state-hook <name>`
 | Hook | Event | Does | Kernel function | Kind |
 |---|---|---|---|---|
 | `state-resume` | session start | records `session_started` (harness, transcript, source, model), and `Restarted` if agents were lost; prints `state show` and `state next` | `sessionOf`, `restartOf` | best effort |
-| `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather; prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
-| `state-handback` | before a hand-back | records the worker's hand-back | `handbackPlan` | best effort |
+| `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather. An implementer's or reviewer's spawn is sent to its slice or reviewer. A spawn whose child is a run (a review-lead, an engineer, a delegate) opens only a telemetry span: the child's own `state init --parent` records the child. It prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
+| `state-handback` | before a hand-back | records the worker's hand-back. A child run's recorded hand-back settles its parent's await. The child run's lead's own hand-back hook ends the telemetry span its spawn opened | `handbackPlan` | best effort |
 | `state-bind` | after a shell or a spawn | binds the agent to its run after `state init`, and a spawned worker; records `session_started` (trigger `init`) when another session bound the run last | `bindOf` | best effort |
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
-| `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back | `agentsEnded` | best effort |
+| `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -216,6 +233,14 @@ need not remember to record it
 ([ADR 0016](../adr/0016-hooks-drive-the-state-record.md)). Every record a
 hook writes is idempotent: a hook that fires twice records once (see
 [RUN-LOOP](RUN-LOOP.md#the-run-store)).
+
+A missed hook never blocks a run. Each record a hook writes has a lead
+command that writes the same event, and hook plus lead append it once:
+
+- `state slice spawned|stopped` and `state handback implementer --slice <id>`;
+- `state reviewer spawned` and `state handback reviewer --reviewer <id>`;
+- `state handback review-lead --child <run>`, a no-op once the child run
+  is finished.
 
 ## Guards
 
