@@ -27,8 +27,12 @@ and pass the copy as `--root DIR`.
 
 - `sessions`, `agent-types`, `subagents`, `skills` (`attributionSkill`): cost
   by unit, costliest first.
-- `startup`: an agent's first-call context, p50 and p90 by type, split into
-  instructions, skill listing and remainder (tool schemas, base prompt, brief).
+- `startup`: an agent's first-call context, p50 and p90 by job, every job a
+  row, split into instructions, skill listing and remainder (tool schemas,
+  base prompt, brief). A subagent's job is `<role> <step>`, the step being
+  the first `## <step>` heading of its brief (a kernel `state brief` section),
+  else its role alone. A lead's job is `main /<command>`, the first command
+  typed in the session as is, else `main`.
 - `quality`: cost by the first `Fuel:` line in a brief, or an older brief's
   `Quality:` and `Size:` lines; an agent with none takes the nearest one above it. `(none stated)` is older
   than the rule, not Balanced. An agent counts in its own row, so sessions do
@@ -78,7 +82,8 @@ and pass the copy as `--root DIR`.
 - `failures`: `is_error` results, `command not found` and failed background
   tasks, grouped by command and first error line with numbers masked.
 - `compare` (with `--compare ISO`, paired with an earlier `--since`): medians
-  before and after a date by session start. A side under n = 5 is
+  before and after a date by session start; first-call context is per job,
+  as in `startup`. A side under n = 5 is
   `not enough data`. It is a lead, never a verdict: the loop changes under it.
 
 ## Blind spots

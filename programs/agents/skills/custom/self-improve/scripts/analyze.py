@@ -2121,7 +2121,7 @@ def render(
     sections = [
         sessions_table(sessions),
         agent_types(agents),
-        startup_sizes([a for _, a in agents]),
+        startup_sizes(agents),
         costliest_agents(agents),
         skills(agents),
         quality_costs(sessions),
@@ -2238,26 +2238,39 @@ def agent_types(agents: list[tuple[Session, Agent]]) -> Section:
     return Section("agent-types", lead(rows, 0, 5), table(header, rows))
 
 
-def startup_sizes(agents: list[Agent]) -> Section:
+def startup_sizes(agents: list[tuple[Session, Agent]]) -> Section:
+    """Every job's start-up, uncut: the rows to compare a context change by."""
     groups: dict[str, list[Agent]] = defaultdict(list)
-    for agent in agents:
+    for session, agent in agents:
         if agent.first_context:
-            groups[agent.kind].append(agent)
-    ranked = sorted(groups.items(), key=lambda kv: -len(kv[1]))
-    rows = [
-        [kind, str(len(group)), *startup_cells(group)] for kind, group in ranked[:TOP]
-    ]
+            groups[job_key(agent.kind, agent.brief, session.commands)].append(agent)
+    ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    rows = [[key, str(len(group)), *startup_cells(group)] for key, group in ranked]
     p50s = {
-        kind: statistics.median(a.first_context for a in group)
-        for kind, group in ranked
+        key: statistics.median(a.first_context for a in group) for key, group in ranked
     }
     largest = max(p50s, key=p50s.__getitem__, default=None)
     headline = (
         NONE if largest is None else f"largest p50 {largest} {kilo(p50s[largest])}"
     )
     # Parts are chars / 4, at p50.
-    header = ["type", "n", "p50", "p90", "instructions", "skill listing", "remainder"]
-    return Section("startup", headline, ranked_table(header, rows, len(ranked)))
+    header = ["job", "n", "p50", "p90", "instructions", "skill listing", "remainder"]
+    return Section("startup", headline, table(header, rows))
+
+
+# The `## <step>` heading `state brief <role>` opens each kernel section with.
+KERNEL_STEP = re.compile(r"^## ([a-z][a-z_]*)\s*$", re.MULTILINE)
+
+
+def job_key(kind: str, brief: str, commands: list[str]) -> str:
+    """What an agent was started for: `<role> <step>` for a subagent whose brief
+    holds a kernel step, else its role; `main /<first command>` for a lead, else `main`."""
+    match kind:
+        case "main":
+            return " ".join(["main", *(f"/{c}" for c in commands[:1])])
+        case role:
+            step = KERNEL_STEP.search(brief)
+            return role if step is None else f"{role} {step[1]}"
 
 
 def startup_cells(group: list[Agent]) -> list[str]:
@@ -3311,7 +3324,8 @@ def measures(sessions: list[Session]) -> defaultdict[str, list[float]]:
                 out[f"effective per PR, {quality_label(quality)}"].append(cost)
         for agent in s.agents:
             if agent.first_context:
-                out[f"first-call context, {agent.kind}"].append(agent.first_context)
+                key = job_key(agent.kind, agent.brief, s.commands)
+                out[f"first-call context, {key}"].append(agent.first_context)
     return out
 
 
