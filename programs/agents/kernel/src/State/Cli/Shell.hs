@@ -772,7 +772,7 @@ sliceHalted :: RunState -> SpanLink -> [(Source, Event)]
 sliceHalted state link =
     [ (sliceStoppedSource link.run link.spanId, SliceMoved slice WorkerStopped)
     | Just slice <- [Fold.spanSlice state link.spanId]
-    , not (Slice.holds slice WorkerStopped state.slices)
+    , not (Slice.holds (Fold.fuelOf state) slice WorkerStopped state.slices)
     , Right _ <- [Work.known Slice.kind slice state.slices]
     ]
 
@@ -1304,7 +1304,7 @@ runAnswer steps call found want = case want of
                         (Slice.liveVersion run.state.slices slice)
                         (Slice.briefVersion started.brief)
                     )
-        , not (Slice.holds slice sent run.state.slices)
+        , not (Slice.holds (Fold.fuelOf run.state) slice sent run.state.slices)
         ]
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
@@ -2294,7 +2294,7 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
     -- A worker's spawn or stop, or a merge, recorded by the hook and the lead both: logged once.
     Record (MovesSlice slice move)
         | let moved = move (Slice.liveVersion state.slices slice)
-        , Slice.holds slice moved state.slices ->
+        , Slice.holds (Fold.fuelOf state) slice moved state.slices ->
             Right (sliceAlready slice moved)
     Record recording -> do
         case unstoredEvidence of
@@ -2680,7 +2680,7 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
     -- The hook and the lead both record one hand-back: the second finds its slice's end held.
     Right $ case [ (slice', move)
                  | SliceMoved slice' move <- typed.events
-                 , Slice.holds slice' move state.slices
+                 , Slice.holds (Fold.fuelOf state) slice' move state.slices
                  ] of
         (held, move) : _ -> sliceAlready held move
         [] ->

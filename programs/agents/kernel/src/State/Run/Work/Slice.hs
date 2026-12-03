@@ -67,7 +67,7 @@ import State.Run.Work (
     Refusal,
     Revision (..),
     Settling (..),
-    Stamp,
+    Stamp (..),
     Work,
  )
 import State.Run.Work qualified as Work
@@ -150,23 +150,21 @@ moved fuel stamp slice move work = case move of
             <$ Work.known kind slice work
 
 {- | The move holds already on a live slice, so recording it again logs
-nothing: its worker runs at that version, none runs to stop, or the slice
-merged at this commit. A slice the plan lacks holds nothing: the record is
-refused.
+nothing: a worker's move leaves the slice's work as it is ('moved'), or
+the slice merged at this commit. A slice the plan lacks holds nothing: the
+record is refused.
 -}
-holds :: SliceId -> SliceMove -> SliceWork -> Bool
-holds slice move work = case (Work.known kind slice work, move) of
+holds :: Fuel -> SliceId -> SliceMove -> SliceWork -> Bool
+holds fuel slice move work = case (Work.known kind slice work, move) of
     (Left _, _) -> False
-    (Right _, WorkerSent version) -> Attempt (Revision version) Runs `elem` attempts
-    (Right _, WorkerStopped) -> all ((/= Runs) . (.life)) attempts
-    (Right _, WorkerEnded version ending) ->
-        all
-            (\attempt -> attempt.life /= Runs || attempt.briefed > Revision version)
-            attempts
-            && endingOf ending `elem` Work.endingsAt work slice (Revision version)
+    -- A merge writes its stamp even at the same commit, so its status decides.
     (Right _, SliceMerged sha) -> Work.statusOf work slice == Just (Merged sha)
+    (Right _, WorkerSent _) -> unchanged
+    (Right _, WorkerStopped) -> unchanged
+    (Right _, WorkerEnded _ _) -> unchanged
   where
-    attempts = Work.attemptsOf work slice
+    -- Only a merge reads the stamp.
+    unchanged = moved fuel (Stamp 0) slice move work == Right work
 
 -- | A hand-back's ending as the work graph counts it.
 endingOf :: SliceEnding -> Ending

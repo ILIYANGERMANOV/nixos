@@ -118,7 +118,7 @@ spec = describe "State.Run.Work.Slice" $ do
             map
                 ( fmap
                     ( \work ->
-                        [ Slice.holds (s "s1") move work
+                        [ Slice.holds Low (s "s1") move work
                         | move <- [WorkerSent 1, WorkerStopped, SliceMerged sha]
                         ]
                     )
