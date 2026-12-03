@@ -144,6 +144,7 @@ import State.Run.Event (
     Reply (..),
     Repo,
     ReviewTarget (..),
+    ReviewerMove (..),
     RunId,
     RunLabel,
     Said (..),
@@ -485,6 +486,10 @@ eventData = \case
     RequirementDropped rid -> requirementIdData rid
     ReviewerPlanted reviewer -> reviewerData reviewer
     ReviewerDropped reviewer -> reviewerIdData reviewer
+    ReviewerMoved reviewer move ->
+        reviewerIdData reviewer <> case move of
+            ReviewerSent -> mempty
+            ReviewerHandedBack word -> "handback_token" .= tokenWordName word
   where
     qidData qid = "qid" .= qidText qid
 
@@ -651,6 +656,13 @@ eventOf kind obj = case kind of
     "requirement_dropped" -> RequirementDropped <$> requirementIdAt obj
     "reviewer_planted" -> ReviewerPlanted <$> reviewerOf obj
     "reviewer_dropped" -> ReviewerDropped <$> reviewerIdAt obj
+    "reviewer_spawned" -> ReviewerMoved <$> reviewerIdAt obj <*> pure ReviewerSent
+    "reviewer_handed_back" ->
+        ReviewerMoved
+            <$> reviewerIdAt obj
+            <*> ( ReviewerHandedBack
+                    <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
+                )
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)

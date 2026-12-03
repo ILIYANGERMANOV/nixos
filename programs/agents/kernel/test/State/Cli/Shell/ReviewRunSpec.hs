@@ -4,6 +4,7 @@ tier to the locked reviewers it seeds.
 -}
 module State.Cli.Shell.ReviewRunSpec (spec) where
 
+import Data.ByteString (ByteString)
 import Data.IORef (IORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -191,12 +192,157 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                            )
 
+    describe "the lead's records when a hook misses" $ do
+        it "names state reviewer spawned at await_reviewers" $ \world -> do
+            grouped world
+            advice <- succeeded =<< state world ["next"]
+            advice
+                `shouldContain` [ "  spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"
+                                ]
+
+        it
+            "walks from the spawns to the hand-back with no hook firing, by state reviewer spawned and state handback reviewer"
+            $ \world -> do
+                grouped world
+                spawns <-
+                    traverse
+                        (\reviewer -> state world ["reviewer", "spawned", reviewer])
+                        ["blockers", "G1"]
+                running <- reviewerLines world
+                _ <- leadHandsBack world "blockers" "READY\nNo blockers.\n"
+                -- A reviewer's findings table, with no token, reads as READY.
+                _ <- leadHandsBack world "G1" "| # | Finding |\n|---|---|\n| B1 | R2 unmet |\n"
+                done <- reviewerLines world
+                awaited <- succeeded =<< state world ["next"]
+                _ <- succeeded =<< state world ["record", "await_reviewers.done"]
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            [ "record"
+                            , "judge.done"
+                            , "--row"
+                            , "B1"
+                            , "--verdict"
+                            , "R1=met"
+                            , "--verdict"
+                            , "R2=not-met"
+                            ]
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                ended <- succeeded =<< state world ["next"]
+                events <- loggedEvents world
+
+                map (.code) spawns `shouldBe` [0, 0]
+                running
+                    `shouldBe` [ "reviewer blockers (locked, standard): running"
+                               , "reviewer G1 (group of R1 R2): running"
+                               ]
+                done
+                    `shouldBe` [ "reviewer blockers (locked, standard): done"
+                               , "reviewer G1 (group of R1 R2): done"
+                               ]
+                take 1 awaited `shouldBe` ["RUN state record await_reviewers.done"]
+                filter (`elem` ["reviewer_spawned", "reviewer_handed_back"]) events
+                    `shouldBe` [ "reviewer_spawned"
+                               , "reviewer_spawned"
+                               , "reviewer_handed_back"
+                               , "reviewer_handed_back"
+                               ]
+                take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
+
+        it "log a spawn once, the hook's first" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            again <- succeeded =<< state world ["reviewer", "spawned", "blockers"]
+
+            again
+                `shouldBe` ["reviewer blockers spawned already: nothing written", "next: state next"]
+            count "reviewer_spawned" world `shouldReturn` 0
+
+        it "log a spawn once, the lead's first: one hand-back each ends the await" $ \world -> do
+            grouped world
+            _ <- succeeded =<< state world ["reviewer", "spawned", "blockers"]
+            _ <- succeeded =<< state world ["reviewer", "spawned", "G1"]
+            spawnReviewer world "a1" "blockers"
+            spawnReviewer world "a2" "G1"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
+            awaited <- succeeded =<< state world ["next"]
+
+            take 1 awaited `shouldBe` ["RUN state record await_reviewers.done"]
+
+        it "log a hand-back once, the hook's first" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+            again <- leadHandsBack world "blockers" "READY\nOk.\n"
+
+            again
+                `shouldBe` [ "reviewer blockers handed back ready already: nothing written"
+                           , "next: state next"
+                           ]
+            count "reviewer_handed_back" world `shouldReturn` 0
+
+        it "log a hand-back once, the lead's first: the hook's end of its span is taken" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            _ <- leadHandsBack world "blockers" "READY\nOk.\n"
+            late <- hook world "handback" (handedBackBy "reviewer" "a1" "FAILED\nlate.\n")
+            listed <- reviewerLines world
+
+            (late.code, late.out, late.err) `shouldBe` (0, [], [])
+            take 1 listed `shouldBe` ["reviewer blockers (locked, standard): done"]
+            count "reviewer_handed_back" world `shouldReturn` 1
+
+        it "refuses a hand-back of a reviewer never sent, naming state reviewer spawned" $ \world -> do
+            grouped world
+            refused <-
+                stateIn world "READY\nOk.\n" ["handback", "reviewer", "--reviewer", "G1"]
+
+            (refused.code, filter ("fix: " `Text.isPrefixOf`) refused.err)
+                `shouldBe` (2, ["fix: state reviewer spawned G1, if its spawn went unrecorded"])
+
+        it "refuses --reviewer on another role's hand-back" $ \world -> do
+            grouped world
+            refused <-
+                stateIn world "READY\nOk.\n" ["handback", "implementer", "--reviewer", "G1"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state handback: --reviewer G1 - only a reviewer's hand-back ends a reviewer: state handback reviewer --reviewer <id>"
+                               ]
+                           )
+
 -- | A Balanced review of a PR at @group@, its code tier seeding blockers, with requirements R1 and R2.
 atGroup :: IORef World -> IO ()
 atGroup world = do
     _ <- atTier world ["--pr", prUrl]
     _ <- succeeded =<< state world ["record", "tier.done", "code"]
     addRequirements world
+
+-- | At @await_reviewers@: blockers and G1, of R1 and R2, planted, no worker sent.
+grouped :: IORef World -> IO ()
+grouped world = do
+    atGroup world
+    _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
+    pure ()
+
+-- | The lead pipes a reviewer's hand-back in, as the hook would have recorded it.
+leadHandsBack :: IORef World -> Text -> ByteString -> IO [Text]
+leadHandsBack world reviewer report =
+    succeeded
+        =<< stateIn world report ["handback", "reviewer", "--reviewer", reviewer]
+
+-- | How many lines of this event type the run's log holds.
+count :: Text -> IORef World -> IO Int
+count kind world = length . filter (== kind) <$> loggedEvents world
 
 addRequirements :: IORef World -> IO ()
 addRequirements world = do

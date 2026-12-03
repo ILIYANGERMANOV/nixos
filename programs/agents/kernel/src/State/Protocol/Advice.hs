@@ -1708,6 +1708,9 @@ atLine steps g state = case state.at of
                 :| [ "each reviewer's brief opens with the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
+                   , "spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"
+                   , "hand-backs are recorded by the hook, best effort: "
+                        <> missedHandback id (roleText Reviewer.kind.worker <> " --reviewer <id>")
                    ]
     At place -> atPlace place (meaning place) :| []
     Out -> "at the end: the flow is done" :| []

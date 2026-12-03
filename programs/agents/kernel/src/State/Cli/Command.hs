@@ -10,6 +10,7 @@ module State.Cli.Command (
     Location (..),
     locationOf,
     BriefPart (..),
+    Worked (..),
     InitArgs (..),
     Origin (..),
     defaultFlow,
@@ -137,7 +138,7 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (parseReviewerId, reviewerIdText)
+import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
@@ -180,6 +181,7 @@ import State.Run.Event (
         RequirementChanged,
         RequirementDropped,
         ReviewerDropped,
+        ReviewerMoved,
         SliceAdded,
         SliceDropped,
         TaskDropped
@@ -189,6 +191,7 @@ import State.Run.Event (
     Note (..),
     RefusalCode (..),
     Repo,
+    ReviewerMove (..),
     RunId,
     RunLabel,
     Slice (Slice),
@@ -266,9 +269,9 @@ data Command
       -}
       InitResume RunId
     | {- | The hand-back on stdin, from this role, of this child run when it
-      names none, and of this slice, an implementer's.
+      names none, and of the node its worker worked.
       -}
-      HandbackOf AgentRole (Maybe RunId) (Maybe SliceId)
+      HandbackOf AgentRole (Maybe RunId) (Maybe Worked)
     | Next
     | Render Block FlowName
     | Help
@@ -353,6 +356,10 @@ path, as typed until the shell reads it.
 -}
 data Location path = AtUrl UrlKind Uri | AtPath FileKind path
     deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+-- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
+data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
+    deriving stock (Eq, Show)
 
 {- | What of a role's brief to print: all of it, with a child engineer's
 task or an implementer's slice, or one step's section.
@@ -603,11 +610,11 @@ commandInfo steps scope =
                     )
                 )
             , sub "handback" "Record a role's hand-back, read from stdin" $
-                ( \role child slice ->
-                    HandbackOf
-                        <$> knownRole anyRole role
-                        <*> traverse runId child
-                        <*> traverse sliceIdOf slice
+                ( \role child worked ->
+                    knownRole anyRole role >>= \known ->
+                        HandbackOf known
+                            <$> traverse runId child
+                            <*> traverse (workedBy known) worked
                 )
                     <$> textArgument "<role>"
                     <*> optional
@@ -616,7 +623,14 @@ commandInfo steps scope =
                             "<run>"
                             "the child run handing back, when the hand-back names none"
                         )
-                    <*> optional (textOption "slice" "<id>" "the slice an implementer worked")
+                    <*> optional
+                        ( Left <$> textOption "slice" "<id>" "the slice an implementer worked"
+                            <|> Right
+                                <$> textOption
+                                    "reviewer"
+                                    "<id>"
+                                    "the reviewer a reviewer worked, when its hand-back hook missed it"
+                        )
             , sub
                 "next"
                 "Print the next action, its facts and the step's task"
@@ -799,8 +813,8 @@ commandInfo steps scope =
                 (pure (Right (OnRun ListRequirements)))
             , sub
                 "reviewer"
-                "Drop a requirement group's reviewer; a locked one is never dropped"
-                (Optparse.hsubparser reviewerDrop)
+                "Drop a requirement group's reviewer, or record a reviewer's spawn"
+                (Optparse.hsubparser (reviewerDrop <> reviewerSpawned))
             , sub
                 "reviewers"
                 "Print the locked reviewers a review spawns, by Fuel, tier and facts"
@@ -1104,6 +1118,27 @@ commandInfo steps scope =
         sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
             fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
                 <$> textArgument "<id>"
+    reviewerSpawned =
+        sub
+            "spawned"
+            "A worker was sent to the reviewer: when the spawn hook missed it"
+            $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
+                . reviewerIdOf
+                <$> textArgument "<id>"
+    -- Only a reviewer works a reviewer; an implementer works a slice.
+    workedBy role = \case
+        Left raw -> WorkedSlice <$> sliceIdOf raw
+        Right raw
+            | role == Reviewer.kind.worker -> WorkedReviewer <$> reviewerIdOf raw
+            | otherwise ->
+                Left
+                    ( usage
+                        ("--reviewer " <> raw)
+                        ( "only a reviewer's hand-back ends a reviewer: state handback "
+                            <> roleText Reviewer.kind.worker
+                            <> " --reviewer <id>"
+                        )
+                    )
     reviewerIdOf raw =
         parsedOr
             ("reviewer " <> raw)
@@ -2261,7 +2296,10 @@ explain g fuel at = \case
                 refused
                     ("the hand-back of " <> reviewer one)
                     ("no worker of version " <> versionText v <> " was sent")
-                    reviewersListed
+                    ( "state reviewer spawned "
+                        <> reviewerIdText one
+                        <> ", if its spawn went unrecorded"
+                    )
     slice = Slice.sliceText
     slices = Text.unwords . map sliceIdText . toList
     sliceRefused = \case

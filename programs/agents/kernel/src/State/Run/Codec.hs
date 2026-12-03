@@ -48,6 +48,7 @@ import State.Run.Event (
     Event (..),
     HandoverReason (..),
     InstructionKind (..),
+    ReviewerMove (..),
     SliceEnding (..),
     SliceMove (..),
     Stop (..),
@@ -139,6 +140,9 @@ eventType = \case
     RequirementDropped _ -> "requirement_dropped"
     ReviewerPlanted _ -> "reviewer_planted"
     ReviewerDropped _ -> "reviewer_dropped"
+    ReviewerMoved _ move -> case move of
+        ReviewerSent -> "reviewer_spawned"
+        ReviewerHandedBack _ -> "reviewer_handed_back"
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text

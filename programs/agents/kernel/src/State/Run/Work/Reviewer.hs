@@ -3,8 +3,9 @@ reviewer per node, each a span of the lead's session, none waiting on
 another.
 
 A reviewer moves Planned, Running, Done, read off its workers alone: no
-status is recorded. Done once a worker completed its live version, it is
-then settled.
+status is recorded. Its workers move by their spans, or by the lead's
+record when a hook missed one ('moved'); a move recorded twice holds.
+Done once a worker completed its live version, it is then settled.
 
 The kernel's rule plants the locked reviewers, one per lane, and the
 lead's requirement groups one reviewer each. A locked reviewer is never
@@ -23,6 +24,8 @@ module State.Run.Work.Reviewer (
     briefReviewer,
     sent,
     ended,
+    moved,
+    holds,
     sendable,
     Lifecycle (..),
     lifecycle,
@@ -52,15 +55,14 @@ import State.Review.Reviewer (
 import State.Run.Event (
     ChildTask (..),
     Event (ReviewerDropped, ReviewerPlanted),
+    ReviewerMove (..),
     SpanEnding (..),
     TokenWord (..),
  )
 import State.Run.Work (
     AsSpan (..),
-    Attempt (..),
     Ending (..),
     Kind (..),
-    Life (..),
     Settling (..),
     SpanRefusal,
     Work,
@@ -154,36 +156,71 @@ briefReviewer = Work.briefNode kind briefPrefix parseReviewerId
 {- | A worker's span started on the reviewer its brief names: its next
 attempt, refused once its retries or successors are spent. A brief naming
 no reviewer of the plan moves none: a review-lead working as another
-run's worker spawns reviewers the run never planted.
+run's worker spawns reviewers the run never planted. A spawn the lead
+recorded already holds ('moved').
 -}
 sent :: Fuel -> ReviewerId -> ReviewerWork -> Either Refusal ReviewerWork
 sent fuel reviewer work = case Work.lookupNode kind work reviewer of
-    Just _ ->
-        first
-            SpanRefused
-            (Work.sent kind fuel reviewer (Work.versionOf work reviewer) work)
+    Just _ -> moved fuel reviewer ReviewerSent work
     Nothing -> Right work
 
 {- | A reviewer's worker's span ended: @READY@ does the reviewer, @FAILED@
 or @BLOCKED@ or no hand-back fails it, so a retry may follow, and a
 question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
-moves none.
+moves none, nor one no worker of runs: the lead recorded its hand-back
+first.
 -}
 ended :: ReviewerId -> SpanEnding -> ReviewerWork -> Either Refusal ReviewerWork
-ended reviewer ending work = case Work.lookupNode kind work reviewer of
-    Just _ ->
+ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.spanning work reviewer) of
+    (Just _, True) ->
         first
             SpanRefused
-            (Work.ended kind reviewer (Work.versionOf work reviewer) (endingOf ending) work)
-    Nothing -> Right work
+            ( Work.ended
+                kind
+                reviewer
+                (Work.versionOf work reviewer)
+                (spanEndingOf ending)
+                work
+            )
+    (Just _, False) -> Right work
+    (Nothing, _) -> Right work
   where
-    endingOf = \case
-        WithHandback ReadyWord _ -> Completed
-        WithHandback FailedWord _ -> Failed
-        WithHandback BlockedWord _ -> Failed
-        WithHandback NeedsDecisionWord _ -> HandedOver
-        WithHandback AwaitWord _ -> HandedOver
+    spanEndingOf = \case
+        WithHandback word _ -> endingOf word
         NoHandback -> Failed
+
+{- | The lead's record of a reviewer's worker, when a hook missed it: sent,
+or handed back with this token. Refused for a reviewer the plan lacks. A
+move that holds already, the hook's or the lead's, leaves the work as it
+is ('holds').
+-}
+moved ::
+    Fuel ->
+    ReviewerId ->
+    ReviewerMove ->
+    ReviewerWork ->
+    Either Refusal ReviewerWork
+moved fuel reviewer move work =
+    first SpanRefused $ case move of
+        ReviewerSent -> Work.sent kind fuel reviewer version work
+        ReviewerHandedBack word -> Work.ended kind reviewer version (endingOf word) work
+  where
+    version = Work.versionOf work reviewer
+
+{- | The move holds already on a live reviewer, so recording it again logs
+nothing. A reviewer the plan lacks holds nothing: the record is refused.
+-}
+holds :: Fuel -> ReviewerId -> ReviewerMove -> ReviewerWork -> Bool
+holds fuel reviewer move work = moved fuel reviewer move work == Right work
+
+-- | A hand-back's token as the work graph counts it.
+endingOf :: TokenWord -> Ending
+endingOf = \case
+    ReadyWord -> Completed
+    FailedWord -> Failed
+    BlockedWord -> Failed
+    NeedsDecisionWord -> HandedOver
+    AwaitWord -> HandedOver
 
 {- | The reviewers to send a worker to now, in the plan's order: none of
 its workers runs, none completed it, and its retries and successors are
@@ -210,7 +247,7 @@ data Lifecycle
 lifecycle :: ReviewerWork -> ReviewerId -> Lifecycle
 lifecycle work reviewer =
     case ( Completed `elem` Work.endingsAt work reviewer (Work.versionOf work reviewer)
-         , any ((== Runs) . (.life)) (Work.attemptsOf work reviewer)
+         , Work.spanning work reviewer
          ) of
         (True, _) -> Done
         (False, True) -> Running

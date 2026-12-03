@@ -748,6 +748,7 @@ runStart = \case
     RequirementDropped _ -> Nothing
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
+    ReviewerMoved _ _ -> Nothing
 
 -- | The outcome an event records, in its scope: none for any other event.
 outcomeOf :: Event -> Maybe (ScopePath, AnyOutcome)
@@ -807,6 +808,7 @@ outcomeOf = \case
     RequirementDropped _ -> Nothing
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
+    ReviewerMoved _ _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -975,7 +977,7 @@ applyEvent g state n = \case
     SessionStarted _ -> going (Right state)
     -- A gap's fix may land after its run stopped or finished: taken in any state.
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
-    -- A reviewer's worker moves it by its span alone: its brief names it.
+    -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
         let slice = Slice.briefSlice start.role start.brief
             reviewer = Reviewer.briefReviewer start.role start.brief
@@ -1050,6 +1052,7 @@ applyEvent g state n = \case
     -- A reviewer's event is taken at any step: the review flow plants them.
     ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
     ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
+    ReviewerMoved reviewer move -> going (inReviewers (Reviewer.moved (fuelOf state) reviewer move))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -1798,6 +1801,7 @@ implementedBy g state n worktreeHead event = do
         RequirementDropped _ -> Nothing
         ReviewerPlanted _ -> Nothing
         ReviewerDropped _ -> Nothing
+        ReviewerMoved _ _ -> Nothing
     after <- either (const Nothing) Just (applyEvent g state n event)
     place <- case after.at of
         At place -> Just place

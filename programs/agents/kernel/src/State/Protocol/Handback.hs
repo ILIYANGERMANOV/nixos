@@ -22,6 +22,7 @@ module State.Protocol.Handback (
     Typed (..),
     typeHandback,
     handbackEnding,
+    handbackWord,
     typeDirectHandback,
 ) where
 
@@ -347,7 +348,11 @@ and a report with none (a review-lead's table) as @READY@, the agent's
 finished result.
 -}
 handbackEnding :: Maybe Token -> Text -> SpanEnding
-handbackEnding token = WithHandback (maybe ReadyWord wordOf token)
+handbackEnding token = WithHandback (handbackWord token)
+
+-- | A hand-back's token word: a report with none reads as @READY@ ('handbackEnding').
+handbackWord :: Maybe Token -> TokenWord
+handbackWord = maybe ReadyWord wordOf
   where
     wordOf = \case
         Ready _ -> ReadyWord

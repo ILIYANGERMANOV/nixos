@@ -5,7 +5,7 @@ reviewer's lifecycle off its workers.
 module State.Run.Work.ReviewerSpec (spec) where
 
 import Control.Monad (foldM)
-import Data.Either (fromRight)
+import Data.Either (fromRight, isRight)
 import Data.Function ((&))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Set qualified as Set
@@ -24,7 +24,11 @@ import State.Review.Reviewer (
     parseReviewerId,
     reviewerId,
  )
-import State.Run.Event (Event (ReviewerDropped, ReviewerPlanted, Started))
+import State.Run.Event (
+    Event (ReviewerDropped, ReviewerPlanted, Started),
+    ReviewerMove (..),
+    SpanEnding (..),
+ )
 import State.Run.EventGen (genReviewer, logOf, requirementId, start)
 import State.Run.Fold (Refusal (ReviewerRefused), RunState (..), replay)
 import State.Run.RunGen (g)
@@ -155,6 +159,38 @@ spec = describe "State.Run.Work.Reviewer" $ do
                     )
                 `shouldBe` Left (ReviewerRefused (KeptLocked (LaneId RegressionsLane)))
 
+    it
+        "law: a worker's spawn or hand-back recorded twice, by a hook or the lead, is recorded once"
+        . hedgehog
+        $ do
+            fuel <- forAll Gen.enumBounded
+            ops <- forAll (Gen.list (Range.linear 1 40) genOp)
+            reviewer <- forAll (reviewerId <$> genReviewer)
+            word <- forAll Gen.enumBounded
+            let work =
+                    foldl
+                        (\now (n, op) -> fromRight now (operated fuel n op now))
+                        Work.empty
+                        (zip [1 ..] ops)
+                spawn = Reviewer.moved fuel reviewer ReviewerSent
+                handback = Reviewer.moved fuel reviewer (ReviewerHandedBack word)
+                spanStart = Reviewer.sent fuel reviewer
+                spanEnd = Reviewer.ended reviewer (WithHandback word "")
+            cover 10 "a spawn taken" (isRight (spawn work))
+            cover 5 "a hand-back taken" (isRight (spawn work >>= handback))
+            sameWhereReached (spawn work) (spawn work >>= spawn)
+            sameWhereReached (spawn work) (spawn work >>= spanStart)
+            sameWhereReached (spawn work) (spanStart work >>= spawn)
+            sameWhereReached
+                (spawn work >>= handback)
+                (spawn work >>= handback >>= handback)
+            sameWhereReached (spawn work >>= handback) (spawn work >>= handback >>= spanEnd)
+            sameWhereReached (spawn work >>= handback) (spawn work >>= spanEnd >>= handback)
+            -- The agent's stop after the lead piped its hand-back in.
+            sameWhereReached
+                (spawn work >>= handback)
+                (spawn work >>= handback >>= Reviewer.ended reviewer NoHandback)
+
     it "law: no sequence of operations drops a locked reviewer once planted"
         . hedgehog
         $ do
@@ -168,6 +204,15 @@ spec = describe "State.Run.Work.Reviewer" $ do
             cover 10 "a locked drop tried" (any lockedDrop ops)
             cover 10 "a regroup" (any regroup ops)
             lockedKept trail
+
+-- | Two works alike, where both are reached.
+sameWhereReached ::
+    Either Reviewer.Refusal ReviewerWork ->
+    Either Reviewer.Refusal ReviewerWork ->
+    PropertyT IO ()
+sameWhereReached once twice = case once of
+    Right _ -> twice === once
+    Left _ -> pure ()
 
 -- | Each work in the trail keeps the locked reviewers the one before held.
 lockedKept :: [ReviewerWork] -> PropertyT IO ()

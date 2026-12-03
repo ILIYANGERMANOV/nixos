@@ -102,6 +102,7 @@ import State.Cli.Command (
     RunCommand (..),
     Until (..),
     Usage (..),
+    Worked (..),
     answeredQid,
     anyEvent,
     architectInitFix,
@@ -203,6 +204,7 @@ import State.Protocol.Handback (
     Typed (..),
     areaNames,
     handbackEnding,
+    handbackWord,
     parseHandback,
     refusalText,
     typeDirectHandback,
@@ -256,6 +258,7 @@ import State.Protocol.Hook (
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
 import State.Requirement qualified as Requirement
+import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
 import State.Role (RoleDef (..), SomeFlow (..), graphOf)
 import State.Role qualified as Role
@@ -299,6 +302,7 @@ import State.Run.Event (
     Note (..),
     RefusalCode (..),
     Repo,
+    ReviewerMove (..),
     RunId,
     RunLabel,
     Session (..),
@@ -349,6 +353,7 @@ import State.Run.Place (
  )
 import State.Run.Place qualified as Place
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
@@ -728,8 +733,25 @@ wantAt steps name call want bound linked = case want of
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
-endingOf message =
-    handbackEnding (either (const Nothing) (.token) (parseHandback message)) message
+endingOf message = handbackEnding (tokenOf message) message
+
+-- | The token a hand-back of this text opens line 1 with, if any.
+tokenOf :: Text -> Maybe Handback.Token
+tokenOf message = either (const Nothing) (.token) (parseHandback message)
+
+{- | A reviewer's hand-back the lead pipes in when the hook missed it: it
+ends that reviewer's worker by its token, a findings table with none as
+@READY@ ('handbackWord'). One the hook or the lead recorded already logs
+nothing.
+-}
+reviewerHandback :: RunState -> ReviewerId -> Text -> Plan
+reviewerHandback state reviewer message
+    | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers =
+        reviewerAlready reviewer move
+    | otherwise =
+        Plan [ReviewerMoved reviewer move] (\_ new -> printed (recordedLines new))
+  where
+    move = ReviewerHandedBack (handbackWord (tokenOf message))
 
 -- | The span ended with a hand-back in this log.
 endedWithHandback :: [Envelope] -> SpanId -> Bool
@@ -1468,7 +1490,7 @@ execute steps = \case
                     let (new, _, out) = adviceOf steps facts told top stamp run
                      in (eventsOnly new, Right out)
                 )
-    HandbackOf role child slice -> do
+    HandbackOf role child worked -> do
         input <- Console.readStdin
         case decodeUtf8' input of
             Left _ ->
@@ -1478,13 +1500,8 @@ execute steps = \case
                 fmap (.text) . orNoRun
                     <$> appendingOn
                         ( \stamp run ->
-                            ending
-                                again
-                                []
-                                stamp
-                                run
-                                ( unlogged
-                                    ( handbackPlan
+                            let workerHandback slice =
+                                    handbackPlan
                                         steps
                                         stamp.head
                                         run.g
@@ -1495,8 +1512,17 @@ execute steps = \case
                                         child
                                         slice
                                         message
+                             in ending
+                                    again
+                                    []
+                                    stamp
+                                    run
+                                    ( unlogged $ case worked of
+                                        Just (WorkedReviewer reviewer) ->
+                                            Right (reviewerHandback run.state reviewer message)
+                                        Just (WorkedSlice slice) -> workerHandback (Just slice)
+                                        Nothing -> workerHandback Nothing
                                     )
-                                )
                         )
     OnRun command -> do
         -- Read before the lock, as GitHub is: the file the command names, and the run's files.
@@ -2284,18 +2310,21 @@ nextLine = "next: state next\n"
 
 -- | A slice's move that holds already, recorded by the hook and the lead both: it logs nothing.
 sliceAlready :: SliceId -> SliceMove -> Plan
-sliceAlready slice move =
-    Plan
-        []
-        ( \_ _ ->
-            printed
-                ( Slice.sliceText slice
-                    <> " "
-                    <> sliceMoveText move
-                    <> " already: nothing written\n"
-                    <> nextLine
-                )
-        )
+sliceAlready slice move = heldAlready (Slice.sliceText slice <> " " <> sliceMoveText move)
+
+-- | A move, spelled so, that holds already: nothing is logged, and the lead runs @state next@.
+heldAlready :: Text -> Plan
+heldAlready move =
+    Plan [] (\_ _ -> printed (move <> " already: nothing written\n" <> nextLine))
+
+-- | A reviewer's move that holds already, recorded by a hook and the lead both: it logs nothing.
+reviewerAlready :: ReviewerId -> ReviewerMove -> Plan
+reviewerAlready reviewer move =
+    heldAlready ("reviewer " <> reviewerIdText reviewer <> " " <> moveText)
+  where
+    moveText = case move of
+        ReviewerSent -> "spawned"
+        ReviewerHandedBack word -> "handed back " <> Codec.tokenWordName word
 
 -- | A slice's move as @state slice@ spells it, its version after a spawn.
 sliceMoveText :: SliceMove -> Text
@@ -2344,6 +2373,9 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
         | let moved = move (Slice.liveVersion state.slices slice)
         , Slice.holds (Fold.fuelOf state) slice moved state.slices ->
             Right (sliceAlready slice moved)
+    Record (Plain (ReviewerMoved reviewer move))
+        | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers ->
+            Right (reviewerAlready reviewer move)
     Record recording -> do
         case unstoredEvidence of
             ref : _ -> Left (Refusing (UnknownEvent ref))

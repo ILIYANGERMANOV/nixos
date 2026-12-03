@@ -96,6 +96,7 @@ module State.Run.Event (
     Slice (..),
     SliceMove (..),
     SliceEnding (..),
+    ReviewerMove (..),
     Instruction (..),
     InstructionKind (..),
     Verbatim,
@@ -392,6 +393,10 @@ data Event
       ReviewerPlanted Reviewer
     | -- | A group's reviewer leaves the plan: a tombstone, its id never used again.
       ReviewerDropped ReviewerId
+    | {- | The lead recorded a reviewer's worker by hand (@state reviewer
+      spawned@, @state handback reviewer --reviewer@): a hook missed it.
+      -}
+      ReviewerMoved ReviewerId ReviewerMove
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -582,6 +587,16 @@ data SliceMove
       SliceMerged Sha
     deriving stock (Eq, Show)
 
+{- | What happened to a reviewer's worker: no version, as a reviewer's
+brief never changes.
+-}
+data ReviewerMove
+    = -- | A worker was sent to the reviewer.
+      ReviewerSent
+    | -- | The reviewer's worker handed back, its line 1 opening with this token.
+      ReviewerHandedBack TokenWord
+    deriving stock (Eq, Show)
+
 -- | How a slice's worker handed back its brief's version.
 data SliceEnding
     = -- | @READY@: the version is done, its branch ready to merge.
@@ -696,6 +711,7 @@ labelsOf = \case
     RequirementDropped {} -> mempty
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
+    ReviewerMoved {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

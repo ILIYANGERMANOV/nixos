@@ -279,6 +279,9 @@ genEvent =
         , RequirementDropped <$> genRequirementId
         , ReviewerPlanted <$> genReviewer
         , ReviewerDropped . reviewerId <$> genReviewer
+        , ReviewerMoved . reviewerId
+            <$> genReviewer
+            <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
         ]
 
 -- | An instruction of any kind, its words not blank.

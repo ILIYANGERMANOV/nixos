@@ -78,6 +78,7 @@ module State.Run.Work (
     halt,
     versionOf,
     attemptsOf,
+    spanning,
     endingsAt,
     retriesAt,
     successorsAt,
