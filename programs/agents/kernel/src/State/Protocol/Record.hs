@@ -65,7 +65,7 @@ import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
-import State.Review.Seed (Tiered (..), factSwitches, factsBy, tierText)
+import State.Review.Seed (TierRefusal (..), factSwitches, tierChoices, tieredBy)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
@@ -575,14 +575,14 @@ recordables =
     tier =
         outcome
             (builtEvent TierS TierDone)
-            ("<" <> choices tierText <> ">")
+            ("<" <> tierChoices <> ">")
             [Flag switch "" Switch | switch <- factSwitches]
             $ \a -> case a.positional of
-                [raw] ->
-                    (\level -> Plain (tookIn a.scope (TierDone (Tiered level (factsOf a)))))
-                        <$> known "tier" (parseByName tierText) raw
-                _ -> Left ("one tier: " <> choices tierText)
-    factsOf a = factsBy (`switched` a)
+                [raw] -> case tieredBy (`switched` a) raw of
+                    Right tiered -> Right (Plain (tookIn a.scope (TierDone tiered)))
+                    Left (NoTier _) -> Left ("no tier " <> raw)
+                    Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
+                _ -> Left ("one tier: " <> tierChoices)
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun

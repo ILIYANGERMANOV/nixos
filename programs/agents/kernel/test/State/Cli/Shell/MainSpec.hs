@@ -2107,10 +2107,17 @@ spec = describe "state over the doubles" $ do
                                    , (0, ["locked reviewers: none - you sweep the diff alone"])
                                    ]
 
-            it "refuses a tier it does not know, with exit 2" $ \world -> do
-                ran <- state world ["reviewers", "--fuel", "max", "--tier", "risky"]
+            it
+                "refuses a tier it does not know, or a sensitive one called trivial, with exit 2"
+                $ \world -> do
+                    ran <-
+                        traverse
+                            (state world)
+                            [ ["reviewers", "--fuel", "max", "--tier", "risky"]
+                            , ["reviewers", "--fuel", "low", "--tier", "sensitive", "--trivial"]
+                            ]
 
-                ran.code `shouldBe` 2
+                    map (.code) ran `shouldBe` [2, 2]
 
         describe "usage" $ do
             it "prints help with no command, as help and --help do" $ \world -> do

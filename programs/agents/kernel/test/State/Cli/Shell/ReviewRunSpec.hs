@@ -159,6 +159,30 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                ]
                            )
 
+        it
+            "at Low on a trivial diff, refuses any group, plants no reviewer and still judges every requirement"
+            $ \world -> do
+                _ <- startedIn world ["--flow", "review", "--pr", prUrl]
+                _ <- succeeded =<< state world ["record", "fuel.set", "low"]
+                _ <- succeeded =<< state world ["record", "tier.done", "code", "--trivial"]
+                addRequirements world
+                advice <- succeeded =<< state world ["next"]
+                grouping <- state world ["record", "group.done", "R1,R2"]
+                _ <- succeeded =<< state world ["record", "group.done"]
+                listed <- reviewerLines world
+                _ <- succeeded =<< state world ["record", "await_reviewers.done"]
+                partial <- state world ["record", "judge.done", "--verdict", "R1=met"]
+
+                (grouping.code, take 1 grouping.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: the requirement groups - a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
+                                   ]
+                               )
+                any ("record group.done with no group" `Text.isInfixOf`) advice `shouldBe` True
+                listed `shouldBe` []
+                (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
+
         it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
             atGroup world
             _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]

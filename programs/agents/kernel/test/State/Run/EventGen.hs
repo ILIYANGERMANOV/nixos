@@ -1,6 +1,8 @@
 -- | Generators of log lines, and builders of a run's log for the fold's specs.
 module State.Run.EventGen (
     genEnvelope,
+    genTier,
+    genFacts,
     genInstruction,
     genStopgapEvent,
     genStopgapAt,
@@ -117,7 +119,13 @@ import State.Category.Step (EventName, Outcome, SomeOutcome (..))
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
-import State.Review.Seed (DiffFacts (..), Tier (Code), Tiered (..), noFacts)
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (NotTrivial),
+    noFacts,
+ )
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -772,7 +780,7 @@ templates =
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
-    , outcome (TierDone (Tiered Code noFacts))
+    , outcome (TierDone (Tiered (Code NotTrivial) noFacts))
     , outcome (GroupDone [])
     , outcome AwaitReviewersDone
     , outcome (JudgeDone (Picks Set.empty Map.empty))
@@ -871,9 +879,7 @@ likeIn = \case
     ReviewRunLayer -> \case
         TierDone _ ->
             fmap TierDone $
-                Tiered
-                    <$> Gen.enumBounded
-                    <*> (DiffFacts <$> Gen.bool <*> Gen.bool <*> Gen.bool <*> Gen.bool)
+                Tiered <$> genTier <*> genFacts
         GroupDone _ ->
             GroupDone
                 <$> Gen.list (Range.linear 0 3) (Gen.nonEmpty (Range.linear 1 3) genRequirementId)
@@ -1105,3 +1111,12 @@ hookLine digest n event = (line n event) {source = Hook (Digest digest)}
 -- | A log of these events, numbered from 0.
 logOf :: NonEmpty Event -> NonEmpty Envelope
 logOf = NonEmpty.zipWith line (0 :| [1 ..])
+
+-- | Any tier: docs-only or code, trivial or not, or sensitive.
+genTier :: Gen Tier
+genTier =
+    Gen.choice
+        [DocsOnly <$> Gen.enumBounded, Code <$> Gen.enumBounded, pure Sensitive]
+
+genFacts :: Gen DiffFacts
+genFacts = DiffFacts <$> Gen.bool <*> Gen.bool <*> Gen.bool

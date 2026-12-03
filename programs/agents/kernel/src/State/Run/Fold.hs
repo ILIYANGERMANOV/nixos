@@ -19,6 +19,7 @@ module State.Run.Fold (
     suspendedAsks,
     trace,
     Worker (..),
+    WorkerNode (..),
     ChildId (..),
     Open (..),
     ledger,
@@ -106,6 +107,7 @@ import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Ord (comparing)
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Numeric.Natural (Natural)
 import State.Category.Effect (Eff (..), Handler (..))
 import State.Category.Flow (
@@ -164,7 +166,12 @@ import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId)
-import State.Review.Seed (GroupCount (..), Tiered (..), lockedReviewers)
+import State.Review.Seed (
+    GroupCount (..),
+    Tiered (..),
+    lockedReviewers,
+    sweptAlone,
+ )
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -403,17 +410,35 @@ data OnTarget = OnTarget {target :: Target, designAsked :: Bool}
     deriving stock (Eq, Show)
 
 {- | A worker at work: its role, the seq of the @span_started@ that
-opened it, its span's id ('SpanId'), and the slice its brief names, an
-implementer's ('Slice.briefSlice'), or the reviewer, a reviewer's
-('Reviewer.briefReviewer').
+opened it, its span's id ('SpanId'), and the node its brief names.
 -}
 data Worker = Worker
     { role :: AgentRole
     , spawnedAt :: Natural
-    , slice :: Maybe SliceId
-    , reviewer :: Maybe ReviewerId
+    , node :: WorkerNode
     }
     deriving stock (Eq, Show)
+
+{- | The plan node a worker's brief names: a slice, an implementer's
+('Slice.briefSlice'), a reviewer, a reviewer's ('Reviewer.briefReviewer'),
+or none, any other worker's or a brief naming no node of the plan.
+-}
+data WorkerNode = OnSlice SliceId | OnReviewer ReviewerId | OnNoNode
+    deriving stock (Eq, Show)
+
+-- | The node a span's brief names: each kind's worker role reads only its own prefix.
+briefedNode :: AgentRole -> Text -> WorkerNode
+briefedNode role brief = case (Slice.briefSlice role brief, Reviewer.briefReviewer role brief) of
+    (Just slice, _) -> OnSlice slice
+    (Nothing, Just reviewer) -> OnReviewer reviewer
+    (Nothing, Nothing) -> OnNoNode
+
+-- | The slice a worker works, if it works one.
+workerSlice :: Worker -> Maybe SliceId
+workerSlice worker = case worker.node of
+    OnSlice slice -> Just slice
+    OnReviewer _ -> Nothing
+    OnNoNode -> Nothing
 
 -- | A child of the run: a child run of its fan-out, or a span.
 data ChildId = RunChild RunId | SpanChild SpanId
@@ -526,6 +551,8 @@ data Refusal
       Unjudged (NonEmpty RequirementId)
     | -- | Requirement groups that are no partition of the live requirements, or past the cap.
       Ungroupable Requirement.GroupingRefusal
+    | -- | Requirement groups where a trivial diff at Low is swept alone ('sweptAlone'): the lead judges each requirement itself.
+      SweptAlone
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -979,32 +1006,29 @@ applyEvent g state n = \case
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
-        let slice = Slice.briefSlice start.role start.brief
-            reviewer = Reviewer.briefReviewer start.role start.brief
+        let worker = Worker start.role n (briefedNode start.role start.brief)
          in going
-                ( ( \moved ->
-                        moved
-                            { workers = state.workers <> [Worker start.role n slice reviewer]
-                            , endedUnreported = foldr Set.delete state.endedUnreported slice
-                            }
-                  )
-                    <$> maybe (Right state) (inReviewers . Reviewer.sent (fuelOf state)) reviewer
+                ( (\moved -> moved {workers = state.workers <> [worker]})
+                    <$> case worker.node of
+                        OnSlice slice -> Right state {endedUnreported = Set.delete slice state.endedUnreported}
+                        OnReviewer reviewer -> inReviewers (Reviewer.sent (fuelOf state) reviewer)
+                        OnNoNode -> Right state
                 )
     SpanEnded ended ending _ -> going $ case break (isSpan ended) state.workers of
         (before, worker : after) ->
             ( \moved ->
                 moved
                     { workers = before <> after
-                    , endedUnreported = case (ending, worker.slice) of
-                        (NoHandback, Just slice) -> Set.insert slice state.endedUnreported
-                        (NoHandback, Nothing) -> state.endedUnreported
+                    , endedUnreported = case (ending, worker.node) of
+                        (NoHandback, OnSlice slice) -> Set.insert slice state.endedUnreported
+                        (NoHandback, _) -> state.endedUnreported
                         (WithHandback _ _, _) -> state.endedUnreported
                     }
             )
-                <$> maybe
-                    (Right state)
-                    (\reviewer -> inReviewers (Reviewer.ended reviewer ending))
-                    worker.reviewer
+                <$> case worker.node of
+                    OnReviewer reviewer -> inReviewers (Reviewer.ended reviewer ending)
+                    OnSlice _ -> Right state
+                    OnNoNode -> Right state
         (_, []) -> Left (SpanNotOpen ended)
     EpicMoved epic move ->
         going
@@ -1173,14 +1197,14 @@ returnOf state role agent slice ending = case agent of
     Nothing ->
         (\worker -> SpanEnded (SpanId worker.spawnedAt) ending unreported)
             <$> case slice of
-                Just _ -> find (\worker -> ofRole worker && worker.slice == slice) state.workers
+                Just _ -> find (\worker -> ofRole worker && workerSlice worker == slice) state.workers
                 Nothing -> find ofRole state.workers
   where
     ofRole worker = worker.role == role
 
 -- | The slice the open span's worker works, if its brief names one ('Worker').
 spanSlice :: RunState -> SpanId -> Maybe SliceId
-spanSlice state span' = (.slice) =<< find (isSpan span') state.workers
+spanSlice state span' = workerSlice =<< find (isSpan span') state.workers
 
 {- | The event ending this span so, when it is open: none for one that
 ended already, never started or was lost to a restart. Every writer of a
@@ -1625,7 +1649,9 @@ judgementBy = \case
 
 {- | The review run holds what its outcome needs ('Reviewing'): its groups,
 drawn or held by its reviewers, partition the live requirements within the
-cap at the run's Fuel; or every reviewer is done.
+cap at the run's Fuel; or every reviewer is done. A diff swept alone
+('sweptAlone') takes no group: the lead judges each requirement itself, as
+the judge's totality still asks.
 -}
 reviewed :: RunState -> Reviewing -> Either Refusal ()
 reviewed state = \case
@@ -1635,14 +1661,21 @@ reviewed state = \case
             [group | Grouped _ group <- Work.nodesOf Reviewer.kind state.reviewers]
     Reviewed ->
         Bifunctor.first
-            (ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
+            (ReviewerRefused . Reviewer.SpanRefused)
             (Work.leave Reviewer.kind state.reviewers)
   where
-    partitioned =
-        Bifunctor.first Ungroupable
-            . Requirement.partition
-                (atFuel (fuelOf state) Requirement.requirementGroups)
-                state.requirements
+    partitioned groups = case (alone, groups) of
+        (True, []) -> Right ()
+        (True, _ : _) -> Left SweptAlone
+        (False, _) ->
+            Bifunctor.first
+                Ungroupable
+                ( Requirement.partition
+                    (atFuel (fuelOf state) Requirement.requirementGroups)
+                    state.requirements
+                    groups
+                )
+    alone = any (sweptAlone (fuelOf state) . (.tier)) state.tiered
 
 -- | The correction an @adjust@ records.
 correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction
@@ -1729,7 +1762,7 @@ sliced slices = \case
         [] -> Left NoSlice
         _ : _ -> Right ()
     AllMerged ->
-        Bifunctor.first (SliceRefused . Work.SpanGraph) (Work.leave Slice.kind slices)
+        Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
 
 {- | The @implement.done@ a slice's merge or drop logs in its own write
 (10x ruling on 94770b4c:51): at @implement@, the one that leaves every live

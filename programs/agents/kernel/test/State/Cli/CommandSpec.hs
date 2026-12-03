@@ -51,7 +51,13 @@ import State.Protocol.Record (
     recordables,
     usageOf,
  )
-import State.Review.Seed (DiffFacts (..), Tier (..), Tiered (..), noFacts)
+import State.Review.Seed (
+    DiffFacts (..),
+    Tier (..),
+    Tiered (..),
+    Triviality (..),
+    noFacts,
+ )
 import State.Role (drawnDecoders)
 import State.Run.Ask (
     Above (..),
@@ -313,13 +319,17 @@ spec = describe "State.Cli.Command" $ do
                 ]
                 `shouldBe` map
                     (Right . stepTook . TierDone)
-                    [ Tiered DocsOnly noFacts
-                    , Tiered Code noFacts {changesModel = True}
-                    , Tiered Code noFacts {changesTests = True}
+                    [ Tiered (DocsOnly NotTrivial) noFacts
+                    , Tiered (Code NotTrivial) noFacts {changesModel = True}
+                    , Tiered (Code NotTrivial) noFacts {changesTests = True}
                     , Tiered Sensitive noFacts {sweepHit = True}
-                    , Tiered Code noFacts {trivial = True}
-                    , Tiered Code (DiffFacts True True True True)
+                    , Tiered (Code Trivial) noFacts
+                    , Tiered (Code Trivial) (DiffFacts True True True)
                     ]
+
+        it "refuses a sensitive diff called trivial: a sensitive diff never is" $
+            recorded ["tier.done", "sensitive", "--trivial"]
+                `shouldBe` Left "record tier.done"
 
         it "refuses a tier that is none of the three, or no tier" $
             map

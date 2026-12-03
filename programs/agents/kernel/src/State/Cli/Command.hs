@@ -141,10 +141,11 @@ import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, parseReviewerId, reviewerIdText)
 import State.Review.Seed (
     GroupCount (..),
+    TierRefusal (..),
     Tiered (..),
     factSwitches,
-    factsBy,
-    tierText,
+    tierChoices,
+    tieredBy,
  )
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
@@ -821,13 +822,11 @@ commandInfo steps scope =
                 ( ( \fuel tier on groups ->
                         Reviewers
                             <$> fuelOf fuel
-                            <*> ( (`Tiered` factsBy (`elem` on))
-                                    <$> named "tier" (parseByName tierText) tier
-                                )
+                            <*> tieredNamed (`elem` on) tier
                             <*> maybe (Right (GroupCount 0)) (fmap GroupCount . groupsOf) groups
                   )
                     <$> textOption "fuel" (choices fuelName) "the review's Fuel"
-                    <*> textOption "tier" (choices tierText) "the diff's tier, as tier.done takes it"
+                    <*> textOption "tier" tierChoices "the diff's tier, as tier.done takes it"
                     <*> (concat <$> traverse factSwitch factSwitches)
                     <*> optional
                         (textOption "groups" "<n>" "how many requirement groups it draws (default 0)")
@@ -1623,6 +1622,18 @@ oneLine raw =
         "answers, reasons and questions are one line each"
         (parseOneLine raw)
 
+-- | A tier and its facts as @state reviewers@ takes them, refused as @tier.done@ refuses them.
+tieredNamed :: (Text -> Bool) -> Text -> Either Failure Tiered
+tieredNamed on raw = case tieredBy on raw of
+    Right tiered -> Right tiered
+    Left (NoTier _) -> Left (usage ("no tier " <> raw) ("one of " <> tierChoices))
+    Left TrivialSensitive ->
+        Left
+            ( usage
+                "--trivial on a sensitive diff"
+                "a sensitive diff is never trivial: drop --trivial"
+            )
+
 named :: Text -> (Text -> Maybe a) -> Text -> Either Failure a
 named what parse raw =
     parsedOr
@@ -1939,11 +1950,6 @@ explain g fuel at = \case
                             <> taskChangeUsage
                             <> " for each of them, so none builds on it"
                         )
-                Work.Unsettled tasks ->
-                    refused
-                        "the fan-out's end"
-                        ("tasks not settled: " <> Text.unwords (map Codec.taskIdText (toList tasks)))
-                        "state next"
             Work.StillRunning task child ->
                 refused
                     ("a child for task " <> Codec.taskIdText task)
@@ -2072,7 +2078,7 @@ explain g fuel at = \case
     ReviewerRefused refusal -> reviewerRefused refusal
     Unjudged missing ->
         refused
-            "the pick"
+            "the verdicts recorded"
             ( "live requirements lack a verdict at their version now: "
                 <> Text.unwords (map Requirement.requirementIdText (toList missing))
             )
@@ -2101,6 +2107,11 @@ explain g fuel at = \case
                 "the requirement groups"
                 (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
                 regroupFix
+    SweptAlone ->
+        refused
+            "the requirement groups"
+            "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
+            "state record group.done with no group"
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -2260,8 +2271,8 @@ explain g fuel at = \case
                         ("dropping " <> reviewer one)
                         (reviewers needing <> " wait on it")
                         reviewersListed
-                Work.Unsettled open ->
-                    refused "the reviewers' end" (reviewers open <> " are not done") "state next"
+            Work.Unsettled open ->
+                refused "the reviewers' end" (reviewers open <> " are not done") "state next"
             Work.Full cap ->
                 refused
                     "a new reviewer"
@@ -2335,11 +2346,11 @@ explain g fuel at = \case
                         <> sliceChangeUsage
                         <> " for each of them, so none waits on it"
                     )
-            Work.Unsettled open ->
-                refused
-                    "the slices' end"
-                    ("slices not merged: " <> slices open)
-                    "state next"
+        Work.Unsettled open ->
+            refused
+                "the slices' end"
+                ("slices not merged: " <> slices open)
+                "state next"
         Work.Full cap ->
             refused
                 "a new slice"
@@ -2447,6 +2458,7 @@ refusalCode =
                 Requirement.Overlapping {} -> "groups_overlap"
                 Requirement.Ungrouped {} -> "requirement_ungrouped"
                 Requirement.TooManyGroups {} -> "too_many_groups"
+            SweptAlone -> "swept_alone"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
@@ -2482,7 +2494,6 @@ graphCode noun = \case
     Work.Cycle {} -> noun <> "_cycle"
     Work.Dropped {} -> noun <> "_dropped"
     Work.Needed {} -> noun <> "_needed"
-    Work.Unsettled {} -> "unsettled"
 
 -- | The code of a child-run kind's refusal, as 'graphCode' names its plan's.
 childCode :: Text -> Work.ChildRefusal i -> Text
@@ -2501,6 +2512,7 @@ childCode noun = \case
 spanCode :: Text -> Work.SpanRefusal i -> Text
 spanCode noun = \case
     Work.SpanGraph graph -> graphCode noun graph
+    Work.Unsettled {} -> "unsettled"
     Work.Full {} -> "plan_full"
     Work.Unstopped {} -> "unstopped"
     Work.NotLive {} -> "not_live"

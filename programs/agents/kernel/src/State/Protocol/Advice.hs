@@ -136,6 +136,7 @@ import State.Review.Seed (
     Tiered (..),
     lockedNames,
     lockedReviewers,
+    sweptAlone,
  )
 import State.Role (
     FlowName (..),
@@ -1762,11 +1763,15 @@ reviewsLine = \case
 
 {- | The locked reviewers the kernel seeds at @group@, by its one rule
 ("State.Review.Seed"): those any grouping gets, then those only a run with
-no requirement group gets.
+no requirement group gets. A diff swept alone takes no group at all.
 -}
 seededLines :: Fuel -> Maybe Tiered -> [Text]
 seededLines fuel = \case
     Nothing -> ["no tier recorded: the locked reviewers follow from tier.done"]
+    Just tiered
+        | sweptAlone fuel tiered.tier ->
+            [ "a trivial diff at Low is swept alone: record group.done with no group; no reviewer runs and you judge every requirement"
+            ]
     Just tiered ->
         ("locked reviewers the kernel seeds, never dropped: " <> lockedNames grouped)
             : [ "with no requirement group, also " <> lockedNames alone

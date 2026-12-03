@@ -1,6 +1,5 @@
 module State.Run.Work.TaskSpec (spec) where
 
-import Data.Bifunctor qualified as Bifunctor
 import Data.Either (fromRight, isLeft, isRight)
 import Data.Foldable (for_, toList)
 import Data.Graph (graphFromEdges, topSort)
@@ -235,8 +234,8 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` [Right (Just (runId "c1")), Right Nothing]
 
     it "settles a parked task, so the fan-out may leave" $
-        (applied [moved 2 t1 (Parked "out of scope" Nothing)] >>= leave)
-            `shouldBe` Right ()
+        (unsettled <$> applied [moved 2 t1 (Parked "out of scope" Nothing)])
+            `shouldBe` Right []
 
     it "runs a parked task again once an agent or a child takes it" $
         map
@@ -275,18 +274,18 @@ spec = describe "State.Run.Work.Task" $ do
             `shouldBe` replicate 2 (Right 2)
 
     it "does not leave while a child runs on a task already in review" $
-        ( applied
-            [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Awaits Ci (oneLine "PR #1"))
-            , moved 3 t1 (InReview (Url "pr"))
-            ]
-            >>= leave
+        ( unsettled
+            <$> applied
+                [ spawned 2 [] (childFor "c1" t1)
+                , handedBack (runId "c1") (Awaits Ci (oneLine "PR #1"))
+                , moved 3 t1 (InReview (Url "pr"))
+                ]
         )
-            `shouldBe` Left (WorkRefused (ChildGraph (Unsettled (t1 :| []))))
+            `shouldBe` Right [t1]
 
     it "does not settle a task whose PR is in CI" $
-        (applied [moved 2 t1 (InCi (Url "pr"))] >>= leave)
-            `shouldBe` Left (WorkRefused (ChildGraph (Unsettled (t1 :| []))))
+        (unsettled <$> applied [moved 2 t1 (InCi (Url "pr"))])
+            `shouldBe` Right [t1]
 
     it "refuses a second child for a task whose child runs" $
         applied [spawned 2 [] (childFor "c1" t1), spawned 3 [] (childFor "c2" t1)]
@@ -349,7 +348,7 @@ spec = describe "State.Run.Work.Task" $ do
             `shouldBe` Right [t1]
 
     it "leaves the fan-out with its tasks idle in review" $
-        (applied [moved 2 t1 (InReview (Url "pr"))] >>= leave) `shouldBe` Right ()
+        (unsettled <$> applied [moved 2 t1 (InReview (Url "pr"))]) `shouldBe` Right []
 
     it "spawns no task whose dependency is parked: it never merges" $
         map (.id) . spawnable [] <$> moved 2 t1 (Parked "out of scope" Nothing) twoTasks
@@ -377,11 +376,12 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` Right []
 
         it "keeps the fan-out open until it settles" $
-            ( moved 2 t1 (Merged (Url "pr")) oneTask
-                >>= added PastBreakdown 1 (plainTask "fix" [])
-                >>= leave
+            ( unsettled
+                <$> ( moved 2 t1 (Merged (Url "pr")) oneTask
+                        >>= added PastBreakdown 1 (plainTask "fix" [])
+                    )
             )
-                `shouldBe` Left (WorkRefused (ChildGraph (Unsettled (TaskId "fix" :| []))))
+                `shouldBe` Right [TaskId "fix"]
 
         it "is refused under an id the fan-out has" $
             added PastBreakdown 1 (plainTask "t1" []) oneTask
@@ -408,9 +408,9 @@ spec = describe "State.Run.Work.Task" $ do
     describe "a delivered task" $ do
         let delivered = moved 2 t1 (Delivered (Url "pr")) twoTasks
         it "is settled, so the fan-out may leave and its round end" $
-            ( delivered >>= moved 3 t2 (Delivered (Url "pr2")) >>= \fan -> (,) <$> leave fan <*> closed fan
+            ( delivered >>= moved 3 t2 (Delivered (Url "pr2")) >>= \fan -> (unsettled fan,) <$> closed fan
             )
-                `shouldBe` Right ((), ())
+                `shouldBe` Right ([], ())
         it "is not merged: its dependents are not spawned" $
             map (.id) . spawnable [] <$> delivered `shouldBe` Right []
         it "awaits no merge" $
@@ -820,8 +820,9 @@ spawnable = Work.ready kind
 settled :: TaskWork -> TaskId -> Bool
 settled = Work.settledAt kind
 
-leave :: TaskWork -> Either Task.Refusal ()
-leave = Bifunctor.first (WorkRefused . ChildGraph) . Work.leave kind
+-- | The tasks the fan-out's await still waits on.
+unsettled :: TaskWork -> [TaskId]
+unsettled = Work.unsettled kind
 
 listedTasks :: TaskWork -> [Task]
 listedTasks = Work.nodesOf kind

@@ -337,8 +337,6 @@ data Refusal i
       Cycle (NonEmpty i)
     | -- | The node was not dropped: these live nodes build on it.
       Needed i (NonEmpty i)
-    | -- | The plan is not done while these nodes are not settled.
-      Unsettled (NonEmpty i)
     deriving stock (Eq, Show)
 
 -- | Why a kind whose worker is a child run refuses: the plan's refusals, and its children's.
@@ -363,6 +361,8 @@ data ChildRefusal i
 -- | Why a kind whose worker is a span of the lead's session refuses: the plan's refusals, and its spans'.
 data SpanRefusal i
     = SpanGraph (Refusal i)
+    | -- | The plan is not done while these nodes are not settled ('leave').
+      Unsettled (NonEmpty i)
     | -- | The plan holds this many live nodes, its cap at the run's Fuel.
       Full Natural
     | -- | A span worker runs on the node: its stop is recorded first.
@@ -1058,8 +1058,10 @@ settlingAt kind work node = case (statusOf work node, finished kind work node) o
 settled :: (Ord i) => Kind w i a s -> Work i a s n -> Bool
 settled kind = null . unsettled kind
 
--- | The plan may be left: every live node is settled ('settled').
-leave :: (Ord i) => Kind w i a s -> Work i a s n -> Either (Refusal i) ()
+{- | The plan may be left: every live node is settled ('settled'). Only a
+span kind's step refuses to leave: a child-run kind's fan-out awaits instead.
+-}
+leave :: (Ord i) => Kind w i a s -> Work i a s n -> Either (SpanRefusal i) ()
 leave kind work = maybe (Right ()) (Left . Unsettled) (NonEmpty.nonEmpty (unsettled kind work))
 
 -- | The node's latest child finished, or a span worker completed its live version.

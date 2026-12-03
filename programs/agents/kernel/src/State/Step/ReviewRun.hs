@@ -12,12 +12,19 @@ module State.Step.ReviewRun (
 
 import Data.Aeson (Object, (.:), (.=))
 import Data.Aeson.Types (Parser)
+import Data.Bool (bool)
 import Data.List.NonEmpty (NonEmpty)
-import State.Category.Fuel (parseByName)
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
-import State.Review.Seed (DiffFacts (..), Tiered (..), tierText)
+import State.Review.Seed (
+    DiffFacts (..),
+    Tiered (..),
+    Triviality (..),
+    tierNamed,
+    tierText,
+    triviality,
+ )
 import State.Step.Artifact (
     Picks,
     picksData,
@@ -101,7 +108,7 @@ instance StepSet ReviewRunStep where
                 <> "changes_model" .= facts.changesModel
                 <> "changes_tests" .= facts.changesTests
                 <> "sweep_hit" .= facts.sweepHit
-                <> "trivial" .= facts.trivial
+                <> "trivial" .= (triviality tier == Trivial)
         GroupDone groups -> "groups" .= map requirementGroupData groups
         AwaitReviewersDone -> mempty
         JudgeDone picks -> picksData picks
@@ -118,16 +125,22 @@ instance StepSet ReviewRunStep where
 groupsOf :: Object -> Parser (Outcome GroupS 'Continued)
 groupsOf o = o .: "groups" >>= fmap GroupDone . traverse requirementGroupOf
 
+{- | The keys as before 'Triviality' moved into the tier, so no upcaster:
+a sensitive tier's @trivial@ is read and dropped ('tierNamed').
+-}
 tierOf :: Object -> Parser (Outcome TierS 'Continued)
 tierOf o =
     fmap TierDone $
         Tiered
-            <$> (o .: "tier" >>= maybe (fail "no such tier") pure . parseByName tierText)
+            <$> ( tierNamed
+                    <$> (bool NotTrivial Trivial <$> o .: "trivial")
+                    <*> o .: "tier"
+                    >>= maybe (fail "no such tier") pure
+                )
             <*> ( DiffFacts
                     <$> o .: "changes_model"
                     <*> o .: "changes_tests"
                     <*> o .: "sweep_hit"
-                    <*> o .: "trivial"
                 )
 
 deriving stock instance Show (Sing (s :: ReviewRunStep))

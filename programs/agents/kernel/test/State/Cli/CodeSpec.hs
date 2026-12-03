@@ -126,7 +126,6 @@ samples =
         , FanRefused (Task.WorkRefused (Work.SpawnedTwice run))
         , FanRefused (Task.WorkRefused (Work.UnknownChild run))
         , FanRefused (Task.WorkRefused (Work.ChildOver run))
-        , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unsettled (task :| []))))
         , FanRefused (Task.WorkRefused (Work.AtWork task))
         , FanRefused (Task.WorkRefused (Work.StopUntriaged run))
         , FanRefused (Task.WorkRefused (Work.AwaitsUser run))
@@ -146,6 +145,7 @@ samples =
         , SliceRefused (Work.SpanGraph (Work.Cycle (slice :| [])))
         , SliceRefused (Work.SpanGraph (Work.Dropped slice))
         , SliceRefused (Work.SpanGraph (Work.Needed slice (slice :| [])))
+        , SliceRefused (Work.Unsettled (slice :| []))
         , SliceRefused (Work.Full 8)
         , SliceRefused (Work.Unstopped slice)
         , SliceRefused (Work.NotLive slice (Work.Revision 2))
@@ -167,6 +167,7 @@ samples =
         , Ungroupable (Requirement.Overlapping (requirement :| []))
         , Ungroupable (Requirement.Ungrouped (requirement :| []))
         , Ungroupable (Requirement.TooManyGroups 2 1)
+        , SweptAlone
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted

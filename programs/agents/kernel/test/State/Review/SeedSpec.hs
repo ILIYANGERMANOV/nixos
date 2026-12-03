@@ -1,7 +1,7 @@
 -- | The seed rule's laws: today's pragmatic-review rule, over every Fuel, tier and fact.
 module State.Review.SeedSpec (spec) where
 
-import Hedgehog (Gen, PropertyT, forAll, (===))
+import Hedgehog (PropertyT, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
@@ -15,9 +15,11 @@ import State.Review.Seed (
     DiffFacts (..),
     GroupCount (..),
     Tier (..),
+    Triviality (..),
     lockedReviewers,
     noFacts,
  )
+import State.Run.EventGen (genFacts, genTier)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -28,10 +30,9 @@ spec = describe "lockedReviewers" $ do
         $ do
             (fuel, tier, facts, groups) <- seeding
             let seeded = lockedReviewers fuel tier facts groups
-                sweptAlone = fuel == Low && facts.trivial && tier == Code
             case tier of
-                DocsOnly -> pure ()
-                Code -> any isBlockers seeded === not sweptAlone
+                DocsOnly _ -> pure ()
+                Code trivial -> any isBlockers seeded === (fuel /= Low || trivial == NotTrivial)
                 Sensitive -> any isBlockers seeded === True
 
     it "seeds a deep blockers exactly on a sensitive diff" . hedgehog $ do
@@ -41,24 +42,25 @@ spec = describe "lockedReviewers" $ do
 
     it "seeds all four lanes at Max on code and sensitive diffs" . hedgehog $ do
         (_, _, facts, groups) <- seeding
-        tier <- forAll (Gen.element [Code, Sensitive])
+        tier <- forAll (Gen.element [Code NotTrivial, Code Trivial, Sensitive])
         map laneOf (lockedReviewers Max tier facts groups)
             === [BlockersLane, RegressionsLane, HouseRulesLane, TestsLane]
 
     it "seeds none on a trivial docs-only or code diff at Low" . hedgehog $ do
         (_, _, facts, groups) <- seeding
-        tier <- forAll (Gen.element [DocsOnly, Code])
-        lockedReviewers Low tier facts {trivial = True} groups === []
+        tier <- forAll (Gen.element [DocsOnly Trivial, Code Trivial])
+        lockedReviewers Low tier facts groups === []
 
     it "seeds at Low on a diff that is not trivial as at Balanced" . hedgehog $ do
-        (_, tier, facts, groups) <- seeding
-        lockedReviewers Low tier facts {trivial = False} groups
-            === lockedReviewers Balanced tier facts {trivial = False} groups
+        (_, _, facts, groups) <- seeding
+        tier <- forAll (Gen.element [DocsOnly NotTrivial, Code NotTrivial, Sensitive])
+        lockedReviewers Low tier facts groups
+            === lockedReviewers Balanced tier facts groups
 
     describe "at Balanced" $ do
         it "seeds regressions on code only with no requirement group" $
-            ( lockedReviewers Balanced Code noFacts (GroupCount 0)
-            , lockedReviewers Balanced Code noFacts (GroupCount 1)
+            ( lockedReviewers Balanced (Code NotTrivial) noFacts (GroupCount 0)
+            , lockedReviewers Balanced (Code NotTrivial) noFacts (GroupCount 1)
             )
                 `shouldBe` ([Blockers Standard, Regressions], [Blockers Standard])
 
@@ -72,18 +74,22 @@ spec = describe "lockedReviewers" $ do
 
         it
             "seeds on docs-only blockers on a sweep hit, house-rules on a model change"
-            $ ( lockedReviewers Balanced DocsOnly noFacts (GroupCount 0)
+            $ ( lockedReviewers Balanced (DocsOnly NotTrivial) noFacts (GroupCount 0)
               , lockedReviewers
                     Balanced
-                    DocsOnly
+                    (DocsOnly NotTrivial)
                     noFacts {changesModel = True, sweepHit = True}
                     (GroupCount 0)
               )
                 `shouldBe` ([], [Blockers Standard, HouseRules])
 
     it "seeds house-rules on docs-only at Max, and blockers on a sweep hit" $
-        ( lockedReviewers Max DocsOnly noFacts (GroupCount 0)
-        , lockedReviewers Max DocsOnly noFacts {sweepHit = True} (GroupCount 0)
+        ( lockedReviewers Max (DocsOnly NotTrivial) noFacts (GroupCount 0)
+        , lockedReviewers
+            Max
+            (DocsOnly NotTrivial)
+            noFacts {sweepHit = True}
+            (GroupCount 0)
         )
             `shouldBe` ([HouseRules], [Blockers Standard, HouseRules])
 
@@ -91,12 +97,9 @@ seeding :: (Monad m) => PropertyT m (Fuel, Tier, DiffFacts, GroupCount)
 seeding =
     (,,,)
         <$> forAll Gen.enumBounded
-        <*> forAll Gen.enumBounded
+        <*> forAll genTier
         <*> forAll genFacts
         <*> forAll (GroupCount <$> Gen.integral (Range.linear 0 5))
-
-genFacts :: Gen DiffFacts
-genFacts = DiffFacts <$> Gen.bool <*> Gen.bool <*> Gen.bool <*> Gen.bool
 
 isBlockers :: LockedReviewer -> Bool
 isBlockers = \case
