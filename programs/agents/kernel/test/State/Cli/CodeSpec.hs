@@ -12,6 +12,7 @@ import State.Cli.Command (CommandRefusal (..), refusalCode)
 import State.Cli.Query (SqlRefusal (..))
 import State.Golden (golden)
 import State.Requirement qualified as Requirement
+import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
 import State.Role (Rung (..))
 import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..))
 import State.Run.Ask qualified as Ask
@@ -40,6 +41,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..))
 import State.Run.RunGen (g)
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (EpicName, Url (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -156,6 +158,10 @@ samples =
         , RequirementRefused (Requirement.Dropped requirement)
         , RequirementRefused (Requirement.Unchanged requirement)
         , RequirementRefused (Requirement.Taken requirement)
+        , ReviewerRefused (Reviewer.KeptLocked reviewer)
+        , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Unknown reviewer)))
+        , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists reviewer)))
+        , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped reviewer)))
         , Unjudged (requirement :| [])
         , NotAtFan
         , NotVoidable 4
@@ -189,6 +195,9 @@ task = TaskId "t1"
 
 requirement :: Requirement.RequirementId
 requirement = requirementId 1
+
+reviewer :: ReviewerId
+reviewer = LaneId BlockersLane
 
 slice :: SliceId
 slice = sliceId "s1"

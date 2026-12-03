@@ -2065,7 +2065,9 @@ tasks = do
                 ( Right
                     ( Text.unlines
                         ( ("notes " <> Text.pack state.start.notes)
-                            : concatMap (View.cardLines time) requests <> lines'
+                            : concatMap (View.cardLines time) requests
+                                <> map ("reviewer " <>) (View.reviewerLines state)
+                                <> lines'
                         )
                     )
                 )

@@ -36,6 +36,7 @@ module State.Run.EventGen (
     genSlice,
     genRequirementId,
     genRequirement,
+    genReviewer,
     requirementId,
     sliceId,
     sliceOf,
@@ -115,6 +116,7 @@ import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
+import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -273,6 +275,8 @@ genEvent =
         , RequirementAdded <$> genRequirementId <*> genRequirement
         , RequirementChanged <$> genRequirementId <*> genNonBlank
         , RequirementDropped <$> genRequirementId
+        , ReviewerPlanted <$> genReviewer
+        , ReviewerDropped . reviewerId <$> genReviewer
         ]
 
 -- | An instruction of any kind, its words not blank.
@@ -509,6 +513,18 @@ sliceId = either (error . show) id . newSliceId
 
 genRequirementId :: Gen Requirement.RequirementId
 genRequirementId = requirementId <$> Gen.integral (Range.linear 1 50)
+
+-- | A locked reviewer of any lane and depth, or a group of one to three requirements.
+genReviewer :: Gen Reviewer
+genReviewer =
+    Gen.choice
+        [ Locked
+            <$> Gen.choice
+                [Blockers <$> Gen.enumBounded, pure Regressions, pure HouseRules, pure Tests]
+        , Grouped
+            <$> Gen.integral (Range.linear 1 20)
+            <*> Gen.nonEmpty (Range.linear 1 3) genRequirementId
+        ]
 
 -- | A requirement from any source, its text one line.
 genRequirement :: Gen Requirement.Requirement

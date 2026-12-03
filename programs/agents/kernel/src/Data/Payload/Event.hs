@@ -39,7 +39,9 @@ import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
+import Data.Foldable (toList)
 import Data.Int (Int64)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -78,6 +80,18 @@ import State.Category.Flow (roleText, unqualify)
 import State.Category.Fuel (parseByName)
 import State.Category.Step (eventText)
 import State.Requirement qualified as Requirement
+import State.Requirement.Id qualified as RequirementId
+import State.Review.Reviewer (
+    Depth,
+    Lane (..),
+    LockedReviewer (..),
+    Reviewer (..),
+    ReviewerId (..),
+    depthText,
+    parseReviewerId,
+    reviewerId,
+    reviewerIdText,
+ )
 import State.Role (drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
@@ -470,6 +484,8 @@ eventData = \case
     RequirementChanged rid text ->
         requirementIdData rid <> "text" .= Artifact.nonBlankText text
     RequirementDropped rid -> requirementIdData rid
+    ReviewerPlanted reviewer -> reviewerData reviewer
+    ReviewerDropped reviewer -> reviewerIdData reviewer
   where
     qidData qid = "qid" .= qidText qid
 
@@ -634,6 +650,8 @@ eventOf kind obj = case kind of
                 )
     "requirement_changed" -> RequirementChanged <$> requirementIdAt obj <*> nonBlankAt "text"
     "requirement_dropped" -> RequirementDropped <$> requirementIdAt obj
+    "reviewer_planted" -> ReviewerPlanted <$> reviewerOf obj
+    "reviewer_dropped" -> ReviewerDropped <$> reviewerIdAt obj
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -759,6 +777,42 @@ requirementIdData rid = "requirement" .= Requirement.requirementIdText rid
 requirementIdAt :: Object -> Parser Requirement.RequirementId
 requirementIdAt obj =
     obj .: "requirement" >>= named "requirement id" Requirement.parseRequirementId
+
+{- | A reviewer, flat: its id under @reviewer@, a blockers reviewer's depth,
+a group's requirements. The id says which: a lane's is locked.
+-}
+reviewerData :: Reviewer -> Series
+reviewerData reviewer =
+    reviewerIdData (reviewerId reviewer) <> case reviewer of
+        Locked (Blockers depth) -> "depth" .= depthText depth
+        Locked Regressions -> mempty
+        Locked HouseRules -> mempty
+        Locked Tests -> mempty
+        Grouped _ requirements ->
+            "requirements" .= map RequirementId.requirementIdText (toList requirements)
+
+reviewerOf :: Object -> Parser Reviewer
+reviewerOf obj =
+    reviewerIdAt obj >>= \case
+        LaneId BlockersLane -> Locked . Blockers <$> (obj .: "depth" >>= depthNamed)
+        LaneId RegressionsLane -> pure (Locked Regressions)
+        LaneId HouseRulesLane -> pure (Locked HouseRules)
+        LaneId TestsLane -> pure (Locked Tests)
+        GroupId n ->
+            Grouped n
+                <$> ( obj .: "requirements"
+                        >>= traverse (named "requirement id" RequirementId.parseRequirementId)
+                        >>= maybe (fail "a group reviews one requirement at least") pure . NonEmpty.nonEmpty
+                    )
+  where
+    depthNamed :: Text -> Parser Depth
+    depthNamed = named "reviewer depth" (parseByName depthText)
+
+reviewerIdData :: ReviewerId -> Series
+reviewerIdData reviewer = "reviewer" .= reviewerIdText reviewer
+
+reviewerIdAt :: Object -> Parser ReviewerId
+reviewerIdAt obj = obj .: "reviewer" >>= named "reviewer id" parseReviewerId
 
 sliceIdAt :: Object -> Parser SliceId
 sliceIdAt obj = obj .: "slice" >>= sliceIdNamed

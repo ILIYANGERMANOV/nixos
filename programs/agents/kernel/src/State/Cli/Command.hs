@@ -135,6 +135,7 @@ import State.Protocol.Record (
     usageOf,
  )
 import State.Requirement qualified as Requirement
+import State.Review.Reviewer (reviewerIdText)
 import State.Role (RoleDef (..), defaultFlow, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -213,6 +214,7 @@ import State.Run.Id (
     sliceIdText,
  )
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
@@ -1945,6 +1947,7 @@ explain g fuel at = \case
                 (Requirement.requirementIdText rid)
                 "a requirement of the run has this id already, live or dropped: an id is taken once"
                 "state dump, then state void <the seq of the later requirement_added line> <why>"
+    ReviewerRefused refusal -> reviewerRefused refusal
     Unjudged missing ->
         refused
             "the pick"
@@ -2072,6 +2075,80 @@ explain g fuel at = \case
     rule qid = "state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
     triage qid = rule qid <> " | state forward " <> qid
     versionText (Work.Revision n) = "v" <> tshow n
+    reviewer = ("reviewer " <>) . reviewerIdText
+    reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
+    reviewersListed = "state show lists the reviewers"
+    reviewerRefused = \case
+        Reviewer.KeptLocked one ->
+            refused
+                (reviewer one)
+                "locked reviewers cannot be dropped: the kernel's rule seeded it"
+                (reviewersListed <> "; only a group's reviewer, G<n>, is dropped")
+        Reviewer.SpanRefused inner -> case inner of
+            Work.SpanGraph graph -> case graph of
+                Work.Unknown one ->
+                    refused
+                        "unknown_reviewer"
+                        (reviewer one <> " is not in the review's plan")
+                        reviewersListed
+                Work.Exists one ->
+                    refused
+                        (reviewer one)
+                        "the plan has a reviewer of that id already"
+                        reviewersListed
+                Work.Dropped one ->
+                    refused
+                        (reviewer one)
+                        "it was dropped, and a dropped reviewer's id is never used again"
+                        reviewersListed
+                -- A reviewer waits on none, so neither of these is met yet.
+                Work.Cycle ring ->
+                    refused
+                        "reviewer_cycle"
+                        (reviewers ring <> " would wait on each other in a cycle")
+                        reviewersListed
+                Work.Needed one needing ->
+                    refused
+                        ("dropping " <> reviewer one)
+                        (reviewers needing <> " wait on it")
+                        reviewersListed
+                Work.Unsettled open ->
+                    refused "the reviewers' end" (reviewers open <> " are not done") "state next"
+            Work.Full cap ->
+                refused
+                    "a new reviewer"
+                    ("the plan holds its cap of " <> tshow cap <> " live reviewers at the run's Fuel")
+                    reviewersListed
+            Work.Unstopped one ->
+                refused
+                    ("dropping " <> reviewer one)
+                    "its worker runs: its stop is recorded first"
+                    ("stop the " <> reviewer one <> ", then drop it")
+            Work.NotLive one v ->
+                refused
+                    ("version " <> versionText v <> " of " <> reviewer one)
+                    "it is not the reviewer's live version"
+                    reviewersListed
+            Work.VersionDone one v ->
+                refused
+                    ("a worker for " <> reviewer one)
+                    ("version " <> versionText v <> " is done")
+                    "state next"
+            Work.OutOfRetries one v ->
+                refused
+                    ("a retry of " <> reviewer one)
+                    ("version " <> versionText v <> " spent its retries at the run's Fuel")
+                    "state next"
+            Work.OutOfSuccessors one v ->
+                refused
+                    ("a successor for " <> reviewer one)
+                    ("version " <> versionText v <> " spent its successors at the run's Fuel")
+                    "state next"
+            Work.NeverSent one v ->
+                refused
+                    ("the hand-back of " <> reviewer one)
+                    ("no worker of version " <> versionText v <> " was sent")
+                    reviewersListed
     slice = Slice.sliceText
     slices = Text.unwords . map sliceIdText . toList
     sliceRefused = \case
@@ -2210,6 +2287,9 @@ refusalCode =
                 Requirement.Dropped {} -> "requirement_dropped"
                 Requirement.Unchanged {} -> "requirement_unchanged"
                 Requirement.Taken {} -> "requirement_id_taken"
+            ReviewerRefused inner -> case inner of
+                Reviewer.KeptLocked {} -> "reviewer_locked"
+                Reviewer.SpanRefused spanned -> spanCode Reviewer.kind.noun spanned
             Unjudged {} -> "requirement_unjudged"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"

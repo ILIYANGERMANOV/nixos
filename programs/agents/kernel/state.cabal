@@ -99,6 +99,7 @@ library
     State.Protocol.Record
     State.Requirement
     State.Requirement.Id
+    State.Review.Reviewer
     State.Role
     State.Run.Ask
     State.Run.Card
@@ -113,6 +114,7 @@ library
     State.Run.Stopgap
     State.Run.Trigger
     State.Run.Work
+    State.Run.Work.Reviewer
     State.Run.Work.Slice
     State.Run.Work.Task
     State.Show
@@ -216,6 +218,7 @@ test-suite state-test
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
+    State.Cli.Shell.ReviewerSpec
     State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
@@ -251,6 +254,7 @@ test-suite state-test
     State.Run.ReplaySpec
     State.Run.RunGen
     State.Run.StopgapSpec
+    State.Run.Work.ReviewerSpec
     State.Run.Work.SliceSpec
     State.Run.Work.TaskSpec
     State.Run.WorkSpec

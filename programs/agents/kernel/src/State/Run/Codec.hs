@@ -137,6 +137,8 @@ eventType = \case
     RequirementAdded _ _ -> "requirement_added"
     RequirementChanged _ _ -> "requirement_changed"
     RequirementDropped _ -> "requirement_dropped"
+    ReviewerPlanted _ -> "reviewer_planted"
+    ReviewerDropped _ -> "reviewer_dropped"
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text

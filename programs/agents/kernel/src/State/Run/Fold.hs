@@ -242,6 +242,8 @@ import State.Run.Gap qualified as Gap
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
+import State.Run.Work.Reviewer (ReviewerWork)
+import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice (SliceWork)
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
@@ -325,6 +327,8 @@ data RunState = RunState
     -- ^ The engineer's slices, their workers and merges: one plan per run, none before its first slice.
     , requirements :: Requirements
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
+    , reviewers :: ReviewerWork
+    -- ^ A review run's reviewers and their workers: none before the first is planted.
     , endedUnreported :: Set SliceId
     {- ^ The slices whose worker's span ended with no hand-back, and no
     worker or move of the slice recorded since: @state next@ asks the lead
@@ -503,6 +507,7 @@ data Refusal
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
     | RequirementRefused Requirement.Refusal
+    | ReviewerRefused Reviewer.Refusal
     | -- | A pick no verdict of which judges these live requirements at their version now.
       Unjudged (NonEmpty RequirementId)
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
@@ -653,6 +658,7 @@ begin g envelope = case runStart envelope.event of
                 , fans = Map.empty
                 , slices = Work.empty
                 , requirements = Requirement.empty
+                , reviewers = Work.empty
                 , endedUnreported = Set.empty
                 , ticket = Nothing
                 , latest = Nothing
@@ -722,6 +728,8 @@ runStart = \case
     RequirementAdded _ _ -> Nothing
     RequirementChanged _ _ -> Nothing
     RequirementDropped _ -> Nothing
+    ReviewerPlanted _ -> Nothing
+    ReviewerDropped _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -952,6 +960,9 @@ applyEvent g state n = \case
     RequirementAdded rid requirement -> going (inRequirements (Requirement.added rid requirement))
     RequirementChanged rid text -> going (inRequirements (Requirement.changed rid text))
     RequirementDropped rid -> going (inRequirements (Requirement.dropped rid))
+    -- A reviewer's event is taken at any step: the review flow plants them.
+    ReviewerPlanted reviewer -> going (inReviewers (Reviewer.planted (fuelOf state) n reviewer))
+    ReviewerDropped reviewer -> going (inReviewers (Reviewer.dropped reviewer))
     -- A replay drops every void, so only an 'append' that is no 'appendTo' meets one.
     Voided target _ -> Left (NotVoidable target)
   where
@@ -959,6 +970,9 @@ applyEvent g state n = \case
     inRequirements change =
         (\requirements -> state {requirements})
             <$> Bifunctor.first RequirementRefused (change state.requirements)
+    inReviewers change =
+        (\reviewers -> state {reviewers})
+            <$> Bifunctor.first ReviewerRefused (change state.reviewers)
     inSlices change =
         (\slices -> state {slices})
             <$> Bifunctor.first SliceRefused (change state.slices)
@@ -1622,6 +1636,8 @@ implementedBy g state n worktreeHead event = do
         RequirementAdded _ _ -> Nothing
         RequirementChanged _ _ -> Nothing
         RequirementDropped _ -> Nothing
+        ReviewerPlanted _ -> Nothing
+        ReviewerDropped _ -> Nothing
     after <- either (const Nothing) Just (applyEvent g state n event)
     place <- case after.at of
         At place -> Just place

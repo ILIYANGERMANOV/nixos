@@ -58,6 +58,10 @@ unknown_requirement
 requirement_dropped
 requirement_unchanged
 requirement_id_taken
+reviewer_locked
+unknown_reviewer
+reviewer_exists
+reviewer_dropped
 requirement_unjudged
 not_at_fan
 not_voidable

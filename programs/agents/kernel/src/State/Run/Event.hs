@@ -124,6 +124,7 @@ import State.Category.Effect (Waiting (..))
 import State.Category.Flow (ScopePath, qualifyEvent)
 import State.Category.Step (EventName, Outcome, StateName (..))
 import State.Requirement qualified as Requirement
+import State.Review.Reviewer (Reviewer, ReviewerId)
 import State.Role (AgentRole (..), FlowName (..), roleText)
 import State.Run.Ask (
     Above,
@@ -383,6 +384,12 @@ data Event
       RequirementChanged Requirement.RequirementId NonBlank
     | -- | The requirement leaves the run: a tombstone, its id never used again.
       RequirementDropped Requirement.RequirementId
+    | {- | A reviewer joins the review's plan: a locked one the kernel's rule
+      seeded, or a requirement group's.
+      -}
+      ReviewerPlanted Reviewer
+    | -- | A group's reviewer leaves the plan: a tombstone, its id never used again.
+      ReviewerDropped ReviewerId
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -681,6 +688,8 @@ labelsOf = \case
     RequirementAdded {} -> mempty
     RequirementChanged {} -> mempty
     RequirementDropped {} -> mempty
+    ReviewerPlanted {} -> mempty
+    ReviewerDropped {} -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind
