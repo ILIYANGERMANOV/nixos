@@ -95,7 +95,7 @@ module State.Run.Fold (
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, void)
 import Data.Bifunctor qualified as Bifunctor
-import Data.Foldable (for_, maximumBy, traverse_)
+import Data.Foldable (for_, maximumBy, toList, traverse_)
 import Data.Functor ((<&>))
 import Data.List (find, genericLength, isSuffixOf, partition)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -163,7 +163,7 @@ import State.Category.Step (
 import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
-import State.Review.Reviewer (Reviewer (Grouped), ReviewerId)
+import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
 import State.Review.Seed (
     GroupCount (..),
     Tiered (..),
@@ -335,6 +335,11 @@ data RunState = RunState
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
+    , grouping :: [Reviewer]
+    {- ^ The reviewers the last @group.done@ plants ('planting'): the
+    reviewers' await holds until each is planted. This kernel writes them
+    before the outcome, in its write; an older one wrote them after it.
+    -}
     , tiered :: Maybe Tiered
     -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
     , judgement :: Maybe Picks
@@ -697,6 +702,7 @@ begin g envelope = case runStart envelope.event of
                 , slices = Work.empty
                 , requirements = Requirement.empty
                 , reviewers = Work.empty
+                , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
                 , endedUnreported = Set.empty
@@ -1479,6 +1485,11 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , published = effect.pr <|> state.published
                 , ticket = effect.written <|> state.ticket
                 , tiered = effect.tierSet <|> state.tiered
+                , grouping = case effect.reviewing of
+                    Just (Partitions groups) ->
+                        [reviewer | ReviewerPlanted reviewer <- planting state groups]
+                    Just StillPartitions -> state.grouping
+                    Nothing -> state.grouping
                 , judgement = effect.picked <|> state.judgement
                 , latest =
                     (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
@@ -1776,13 +1787,17 @@ carry (a known gap). None for any other event, or one the fold refuses.
 plantedBy :: OpenGraph -> RunState -> Natural -> Event -> [Event]
 plantedBy g state n event = case (outcomeOf event, applyEvent g state n event) of
     (Just (scope, outcome), Right _) -> case (effects n scope outcome).reviewing of
-        Just (Partitions groups) -> seeded groups <> Reviewer.regrouped groups state.reviewers
+        Just (Partitions groups) -> planting state groups
         Just StillPartitions -> []
         Nothing -> []
     (Just _, Left _) -> []
     (Nothing, _) -> []
+
+-- | The events that plant the reviewers of these groups, as 'plantedBy' says.
+planting :: RunState -> [NonEmpty RequirementId] -> [Event]
+planting state groups = seeded <> Reviewer.regrouped groups state.reviewers
   where
-    seeded groups = case (state.tiered, firstGrouping) of
+    seeded = case (state.tiered, firstGrouping) of
         (Just tiered, True) ->
             Reviewer.seeding
                 ( lockedReviewers
@@ -2052,8 +2067,8 @@ spend g state recorded = case state.at of
 
 {- | At a group's 'State.Category.Flow.Await', the 'ledger''s open children
 of its role, and the work nodes the group waits on not yet settled with no
-worker at work on them ('unworked'): the state is left only at none (an
-AND-join). None elsewhere.
+worker at work on them, or not yet planted ('unworked'): the state is left
+only at none (an AND-join). None elsewhere.
 -}
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
@@ -2065,8 +2080,10 @@ awaitedOpen g state place = case Map.lookup place g.groupStates of
 
 {- | The awaited work's live nodes not settled with no worker at work on
 them, as the 'ledger' counts those: a fan-out's tasks with no child
-running, or slices or reviewers with no open span. A run holds one plan of
-slices and one of reviewers, whatever the await's scope.
+running, or slices or reviewers with no open span. Reviewers count too
+while the last grouping's are not all planted ('unplanted'), whatever the
+order its rows were written in. A run holds one plan of slices and one of
+reviewers, whatever the await's scope.
 -}
 unworked :: RunState -> ScopePath -> Awaited -> Natural
 unworked state scope = \case
@@ -2083,9 +2100,33 @@ unworked state scope = \case
         idle
             [reviewer | OnReviewer reviewer <- spanNodes]
             (Work.unsettled Reviewer.kind state.reviewers)
+            + unplanted state
   where
     spanNodes = map (.node) state.workers
     idle worked = genericLength . filter (`notElem` worked)
+
+{- | The last grouping's reviewers no reviewer planted, live or dropped,
+stands for yet: one dropped since was planted, and holds no await. A group
+reviewer is matched by its requirements, not its number: this kernel's
+@group.done@ finds its reviewers planted already, by numbers past those its
+own 'planting' would give. An older log's regroup that drew a group it had
+may leave before that group's new plant (a known gap: old logs only).
+-}
+unplanted :: RunState -> Natural
+unplanted state =
+    genericLength (filter (`notElem` standing) (map seatOf state.grouping))
+  where
+    standing =
+        [ seatOf reviewer
+        | listed <- toList state.reviewers.breakdown
+        , reviewer <- toList listed.nodes
+        ]
+
+-- | What a reviewer stands for, whatever its number: its lane, or its group's requirements.
+seatOf :: Reviewer -> Either Lane (NonEmpty RequirementId)
+seatOf = \case
+    Locked locked -> Left (laneOf locked)
+    Grouped _ group -> Right group
 
 {- | The capped forks whose budget holds the run: a forked child's
 hand-back is recorded at one, in its scope, wherever the run is in the
