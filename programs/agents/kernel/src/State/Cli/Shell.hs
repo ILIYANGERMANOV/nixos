@@ -3102,7 +3102,11 @@ settledAdvice steps facts stamp run =
     , unsynced
     , Advice.heldBy
         settled.state.start
-        (Hook.atWork steps settled.state)
+        -- A child run's lead holds the run by its child run alone: its span is telemetry.
+        ( filter
+            (not . Fold.leadsChildRuns settled.g . (.role))
+            (Hook.atWork steps settled.state)
+        )
         (advise steps settled.g facts settled.state)
     )
   where

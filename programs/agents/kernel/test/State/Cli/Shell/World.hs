@@ -79,6 +79,7 @@ module State.Cli.Shell.World (
     Act (..),
     drive,
     driveOut,
+    driveOn,
     recorded,
     ready,
     reviewed,
@@ -885,9 +886,12 @@ drive world acts = recorded . concat <$> driveOut world acts
 driveOut :: IORef World -> [Act] -> IO [[Text]]
 driveOut world acts = do
     _ <- startedRun world
-    first <- next
-    rest <- traverse (\act -> (<>) <$> perform act <*> next) acts
-    pure (first : rest)
+    first <- succeeded =<< state world ["next"]
+    (first :) <$> driveOn world acts
+
+-- | As 'driveOut' on the run started already: each act's whole output with its @next@.
+driveOn :: IORef World -> [Act] -> IO [[Text]]
+driveOn world = traverse (\act -> (<>) <$> perform act <*> next)
   where
     next = succeeded =<< state world ["next"]
     perform = \case

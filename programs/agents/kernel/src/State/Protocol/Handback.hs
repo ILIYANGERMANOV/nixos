@@ -28,7 +28,6 @@ module State.Protocol.Handback (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM)
 import Data.Bifunctor qualified as Bifunctor
 import Data.List (genericLength)
 import Data.Map.Strict qualified as Map
@@ -120,7 +119,6 @@ import State.Run.Fold (
     childFan,
     fanIn,
     forks,
-    leadsReturned,
     returnOf,
     soleReturnOf,
  )
@@ -129,7 +127,6 @@ import State.Run.Work (Kind (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork, childRef, lookupTask, saidPr)
-import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (parseNamesOrNone)
 import State.Step.Build (Outcome (..))
 import State.Step.Build qualified as Build
@@ -417,31 +414,16 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
             typed <- fromWorker steps g state worktreeHead next agent handback
             ended <- sliceEnded state agent slice handback
             Right
-                ( closed
-                    (const (ended <> maybeToList (returnOf state agent agentId slice ending)))
-                    typed
-                )
+                (closed (ended <> maybeToList (returnOf state agent agentId slice ending)) typed)
   where
-    closed more typed = typed {events = typed.events <> more typed.events <> gaps}
+    closed more typed = typed {events = typed.events <> more <> gaps}
     ending = handbackEnding handback.token message
-    {- The child's lead returns with its child's end: its span ends too, so a
-    lead whose own hand-back and stop hooks never fired holds no await. Every
-    open lead of the role once each surely returned; else only while this
-    child is the fan's one running: with two, a lone open span may be the
-    other's lead's. -}
-    leadReturned fan events =
-        case ( leadsReturned state.workers agent agentId ending <$> heard fan events
-             , Work.running fan
-             ) of
-            (Right ends@(_ : _), _) -> ends
-            (_, [_]) -> maybeToList (soleReturnOf state.workers agent agentId ending)
-            _ -> []
-    -- The fan as the fold holds it once it heard these hand-backs; one it refuses, it refuses the append for.
-    heard fan events =
-        foldM
-            (\work (run, said) -> Task.handedBack run said work)
-            fan
-            [(run, said) | HandedBack run _ said <- events]
+    {- The child's lead returns with its child's end: its span ends too, when
+    the pairing is sure, the role's one open span and the fan's one running
+    child. Else it stays open: telemetry, which holds no await. -}
+    leadReturned fan = case Work.running fan of
+        [_] -> maybeToList (soleReturnOf state.workers agent agentId ending)
+        _ -> []
     -- Last, so a question's line keeps the qid counted for it.
     gaps =
         map

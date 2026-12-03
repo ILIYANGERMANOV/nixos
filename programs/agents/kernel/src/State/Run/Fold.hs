@@ -25,7 +25,6 @@ module State.Run.Fold (
     ledger,
     returnOf,
     soleReturnOf,
-    leadsReturned,
     spanSlice,
     endSpan,
     agentEndedIn,
@@ -93,6 +92,8 @@ module State.Run.Fold (
     recordedPr,
     forks,
     awaitedOpen,
+    awaitedBy,
+    leadsChildRuns,
     childRunsAwaited,
     ScopedFan (..),
     fanAt,
@@ -472,7 +473,7 @@ data Open = Open {child :: ChildId, role :: AgentRole}
     deriving stock (Eq, Show)
 
 {- | The run's open children, agents first, each oldest first: what a group's
-'State.Category.Flow.Await' waits on, those of its role. An agent's entry
+'State.Category.Flow.Await' waits on, those its runner awaits ('awaitedBy'). An agent's entry
 opens at its spawn and closes when it ends ('SpanEnded'). A child
 run's is its task book's: running ('Work.running'), on a task not settled,
 as parking a task settles even a lost child. Derived, not stored: the task
@@ -1237,8 +1238,10 @@ returnOf state role agent slice ending = case agent of
 {- | The span of a fan-out child's lead that returned with its child's end,
 ended so, when it is sure to be that lead's: the one open worker of its
 role. The log links no span to the child run its agent leads, so with two
-at work either may be this child's, and each waits for its own hook. A
-known agent's hook ends its span through its link ('endSpan').
+at work either may be this child's, and stays open. Such a span is
+telemetry alone: it holds no await ('awaitedBy') and no hand-back
+('leadsChildRuns'). A known agent's hook ends its span through its link
+('endSpan').
 -}
 soleReturnOf ::
     [Worker] -> AgentRole -> Maybe AgentId -> SpanEnding -> Maybe Event
@@ -1246,28 +1249,6 @@ soleReturnOf workers role agent ending = case (agent, filter ((== role) . (.role
     (Just _, _) -> Nothing
     (Nothing, [worker]) -> Just (SpanEnded (SpanId worker.spawnedAt) ending unreported)
     (Nothing, _) -> Nothing
-
-{- | The spans of every open worker of a fan-out child's lead role, ended
-so, once each is sure to have returned: the fan, this hand-back heard, has
-no child running and no task at work, and has as many children joined
-since the oldest of those spans opened as there are spans. Each lead starts
-one child, after its own spawn, so then every one returned with its child's
-end, whose hooks never fired. Else none: one may be a lead whose child is
-yet to start or still runs ('soleReturnOf' ends a lone one). A known
-agent's hook ends its span through its link ('endSpan').
--}
-leadsReturned ::
-    [Worker] -> AgentRole -> Maybe AgentId -> SpanEnding -> TaskWork -> [Event]
-leadsReturned workers role agent ending heard = case (agent, filter ((== role) . (.role)) workers) of
-    (Just _, _) -> []
-    -- The run's workers are oldest first.
-    (Nothing, leads@(oldest : _))
-        | null (Work.running heard)
-        , Set.null heard.atWork
-        , length (filter ((> Stamp oldest.spawnedAt) . (.joinedAt)) heard.children)
-            >= length leads ->
-            [SpanEnded (SpanId lead.spawnedAt) ending unreported | lead <- leads]
-    (Nothing, _) -> []
 
 -- | The slice the open span's worker works, if its brief names one ('Worker').
 spanSlice :: RunState -> SpanId -> Maybe SliceId
@@ -2240,18 +2221,42 @@ spend g state recorded = case state.at of
         Right (if spent == 0 then meters else Map.insert metered spent meters)
 
 {- | At a group's 'State.Category.Flow.Await', the 'ledger''s open children
-of its role, and the work nodes the group waits on not yet settled with no
-worker at work on them, or not yet planted ('unworked'): the state is left
-only at none (an AND-join). None elsewhere.
+its runner awaits ('awaitedBy'), and the work nodes the group waits on not
+yet settled with no worker at work on them, or not yet planted
+('unworked'): the state is left only at none (an AND-join). None elsewhere.
 -}
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
-        genericLength
-            (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
+        genericLength (filter (awaitedBy group.runner) (ledger g state))
             + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0
+
+{- | Whether a group of this runner waits on the open child: a fork of
+agents on their spans; a fork of child runs on the runs alone, as each
+lead's hooks may never fire. A child yet to start holds the await too: an
+untasked child's init is what moves its run from the fork to the await,
+and a tasked child's task is 'unworked' until it runs.
+-}
+awaitedBy :: Runner -> Open -> Bool
+awaitedBy runner open =
+    open.role == Role.runnerRole runner && case (runner, open.child) of
+        (Agents _, SpanChild _) -> True
+        (Agents _, RunChild _) -> False
+        (ChildRuns _, RunChild _) -> True
+        (ChildRuns _, SpanChild _) -> False
+
+{- | Whether the role leads the child runs of a fork of the graph: its
+spans are telemetry, so a run's hand-back waits on none of them.
+-}
+leadsChildRuns :: OpenGraph -> AgentRole -> Bool
+leadsChildRuns g role =
+    or
+        [ Role.runnerRole group.runner == role
+        | Awaiting group <- Map.elems g.groupStates
+        , ChildRuns _ <- [group.runner]
+        ]
 
 {- | At an await of child runs this role leads, the child runs still open,
 oldest first: the role's hand-back there is a child run's lead's, which no

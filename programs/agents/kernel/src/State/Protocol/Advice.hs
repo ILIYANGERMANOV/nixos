@@ -207,7 +207,6 @@ import State.Run.Event qualified as Event
 import State.Run.Fold (
     Answer (..),
     Budget (..),
-    Open (..),
     Pending (..),
     Problem (..),
     RunState (..),
@@ -219,6 +218,7 @@ import State.Run.Fold (
     Worker (..),
     askedAt,
     askingChildren,
+    awaitedBy,
     awaitedOpen,
     budgets,
     childFlowAt,
@@ -833,9 +833,7 @@ childBudget g state event =
             owed
             budget
             (eventText <$> pickInto g state.at metered.place)
-            ( genericLength
-                (filter ((== Role.runnerRole group.runner) . (.role)) (ledger g state))
-            )
+            (genericLength (filter (awaitedBy group.runner) (ledger g state)))
         | Event.Took _ (AnyOutcome _ some) <- [event]
         , (metered, budget) <- shownBudgets g state
         , Just owed <- [owedBy budget.cap.meter (RecordedOutcome some)]
