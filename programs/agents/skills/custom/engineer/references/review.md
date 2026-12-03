@@ -7,7 +7,8 @@ per round, a fixer between rounds. Round 1 is a child review run. Each
 
 ## Requirements
 
-At confirm, record each requirement, your brief's included:
+At confirm, or at draft in a `--plan parent_decided` child run, which has
+no confirm, record each requirement, your brief's included:
 `state requirement add --source plan|decision|security "<text>"`. They are
 the acceptance criteria plus what must hold where you are least sure of the
 implementation. Each plan decision is one too, met only when the diff
@@ -58,7 +59,8 @@ brief.
 **The first pick** is the child's judgement. Record `pick.loop` or
 `pick.final` with no `--row` or `--verdict`: it takes all the child's rows
 and verdicts. `--row` keeps a subset; a differing `--verdict` is refused.
-A clean child has no rows: `pick.final`.
+A clean child has no rows: `pick.final`, with no Not met (or no Re-review
+left).
 
 **A later pick**, after a `re_review`, is yours. You answer the questions by
 acting on the table yourself. Never reply to the review agent with an
@@ -71,8 +73,8 @@ leaving it goes in the PR body. When your Fuel row fixes only blockers
 keeps only those. Every other row goes in `## Follow-ups`, or in `Known
 gaps`, with why, when ruled won't-fix. A Not met verdict never does:
 `Not met always` below. `pick.loop` sends the chosen rows to a fixer,
-then a `re_review`. `pick.final`, with no row chosen or no Re-review left,
-goes on to describe, the final fixer.
+then a `re_review`. `pick.final`, with no row chosen and no Not met, or
+no Re-review left, goes on to describe, the final fixer.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard

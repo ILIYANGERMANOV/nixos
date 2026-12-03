@@ -351,7 +351,7 @@ spec = describe "State.Protocol.Advice" $ do
                 explained
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
-                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback researcher; otherwise never; then state next"
+                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next"
                                , "outcomes:"
                                , "  gather/research.spawned - back to gather, the gather loop's next round"
                                ]
@@ -434,7 +434,7 @@ spec = describe "State.Protocol.Advice" $ do
                        ]
                 )
             )
-            `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
+            `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next"
                        , "outcomes:"
                        , "  re_review.clean - on to describe"
                        , "  re_review.rows - back to pick, the fix loop's next round"

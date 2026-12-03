@@ -33,8 +33,8 @@ SPAWN reviewer --reviewer G1 background: no
   the await ends by itself once every reviewer is done
   spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back
   each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
-  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state reviewer spawned <id>
-  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer --reviewer <id>; otherwise never
+  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state reviewer spawned <id> once
+  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback reviewer --reviewer <id> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
   fuel: balanced
 Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.
 

@@ -32,6 +32,7 @@ module State.Protocol.Advice (
     pickInto,
     missedHandback,
     missedSpawn,
+    missedStepSpawn,
 ) where
 
 import Control.Applicative ((<|>))
@@ -1852,7 +1853,9 @@ seededLines fuel = \case
 
 {- | How to record a worker's missed spawn by hand, through @code@ as
 'missedHandback'. A spawn hook prints no line of its own (it logs a span),
-so the sign it fired is the advice counting the worker.
+so the sign it fired is the advice counting the worker. A spawn recorded
+by hand opens no span, so the advice may count it no more after: it is
+recorded once.
 -}
 missedSpawn :: (Text -> Text) -> Text -> Text
 missedSpawn code command =
@@ -1860,20 +1863,28 @@ missedSpawn code command =
         <> nextOrShow code
         <> " does not count that worker as running, run "
         <> code command
+        <> " once"
+
+-- | 'missedSpawn' for any step's spawn, where a child run's own init records it.
+missedStepSpawn :: (Text -> Text) -> Text
+missedStepSpawn code =
+    missedSpawn code "state record <step>.spawned"
+        <> "; a child run's init records its own spawn"
 
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code
-span ('State.Cli.Render.hooksRule').
+span ('State.Cli.Render.hooksRule'). A spawn recorded by hand links no
+agent to its span, so no hook records that worker's hand-back.
 -}
 missedHandback :: (Text -> Text) -> Text -> Text
 missedHandback code role =
-    "after a worker's hand-back arrives, if "
+    "after a worker's hand-back arrives, pipe it into "
+        <> code ("state handback " <> role)
+        <> " if you recorded its spawn by hand, or if "
         <> nextOrShow code
         <> " still counts that worker as running (a "
         <> code "SPAWN"
-        <> " still advised, or an await still waiting on it), pipe the hand-back into "
-        <> code ("state handback " <> role)
-        <> "; otherwise never"
+        <> " still advised, or an await still waiting on it); otherwise never"
 
 -- | The commands whose advice counts a worker as running, each through @code@.
 nextOrShow :: (Text -> Text) -> Text

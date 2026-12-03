@@ -165,11 +165,12 @@ the final fixer.
 ## State hooks
 
 **Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`. A
-worker's hand-back line lands in its own transcript, so the hooks may miss
-it. After a worker's hand-back arrives, if `state next` or `state show`
-still counts that worker as running (a `SPAWN` still advised, or an await
-still waiting on it), pipe the hand-back into `state handback <role>`;
+does not count that worker as running, run `state record <step>.spawned`
+once; a child run's init records its own spawn. A worker's hand-back line
+lands in its own transcript, so the hooks may miss it. After a worker's
+hand-back arrives, pipe it into `state handback <role>` if you recorded its
+spawn by hand, or if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it);
 otherwise never.
 
 Under a parent, your `state` records your own hand-back in the parent's
@@ -197,8 +198,7 @@ says. An answer that opens a new fact gap gets research too.
 Gather is a choice, one pick at a time, in any order, as `state next` lists
 it. `gather.enough` waits until every open researcher handed back, then
 `gather/notes` merges their hand-backs into your notes. It waits for no
-spawn you recorded by hand: pipe that hand-back into `state handback
-researcher` first.
+spawn you recorded by hand: pipe that hand-back first.
 At either Fuel cap the user's yes is `state record extend <why>`, no is
 `gather.enough`.
 
@@ -266,8 +266,8 @@ and payoff: in this PR, a follow-up, or drop.
 
 ### Review: spawn_review, review, judged, pick, fix, re_review
 
-As `${CLAUDE_SKILL_DIR}/references/review.md` says: a child review run
-(its init records your spawn), then the fix loop until `pick.final`.
+As `${CLAUDE_SKILL_DIR}/references/review.md` says: a child review run,
+then the fix loop until `pick.final`.
 
 ### Describe: describe, visual, simplify_pr
 

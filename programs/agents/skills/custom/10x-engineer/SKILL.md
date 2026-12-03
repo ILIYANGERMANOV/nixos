@@ -16,11 +16,12 @@ A hook logs the user's request as the run's goal; if `state resume` shows
 or ask the user; never `resume <run>`.
 
 **Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`. A
-worker's hand-back line lands in its own transcript, so the hooks may miss
-it. After a worker's hand-back arrives, if `state next` or `state show`
-still counts that worker as running (a `SPAWN` still advised, or an await
-still waiting on it), pipe the hand-back into `state handback <role>`;
+does not count that worker as running, run `state record <step>.spawned`
+once; a child run's init records its own spawn. A worker's hand-back line
+lands in its own transcript, so the hooks may miss it. After a worker's
+hand-back arrives, pipe it into `state handback <role>` if you recorded its
+spawn by hand, or if `state next` or `state show` still counts that worker
+as running (a `SPAWN` still advised, or an await still waiting on it);
 otherwise never.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who

@@ -59,7 +59,7 @@ import State.Protocol.Advice (
     Facts (..),
     factLines,
     missedHandback,
-    missedSpawn,
+    missedStepSpawn,
     taskLine,
  )
 import State.Protocol.Hook (
@@ -287,7 +287,7 @@ hookLines steps g = case hooked of
     _ ->
         hooked
             <> [ "best effort: "
-                    <> missedSpawn id "state record <step>.spawned"
+                    <> missedStepSpawn id
                     <> "; "
                     <> missedHandback id "<role>"
                ]
@@ -627,10 +627,11 @@ sections steps =
 rulesOf :: AgentRole -> Text
 rulesOf agent = Render.handbackRule <> "\n" <> ruleOf agent
 
--- | The rule a role's hand-back follows: the stop rule, or a review-lead's plan-wrong line.
+-- | The rule a role's hand-back follows: the stop rule, a fixer's with its Touches line, or a review-lead's plan-wrong line.
 ruleOf :: AgentRole -> Text
 ruleOf (AgentRole role)
-    | role `elem` ["implementer", "refactorer", "fixer"] = Render.stopRule
+    | role `elem` ["implementer", "refactorer"] = Render.stopRule
+    | role == "fixer" = Render.stopRule <> Render.touchesRule
     | role == "review-lead" = Render.planWrong
     | otherwise = ""
 
