@@ -212,7 +212,7 @@ Seven state hooks, each `state-hook <name>`
 |---|---|---|---|---|
 | `state-resume` | session start | records `session_started` (harness, transcript, source, model), and `Restarted` if agents were lost; prints `state show` and `state next` | `sessionOf`, `restartOf` | best effort |
 | `state-spawn` | before a spawn | at a choice, records the spawn, which opens a child (a researcher's `spawned`), after the one pick into it when the run is back at the gather. An implementer's or reviewer's spawn is sent to its slice or reviewer. A spawn whose child is a run (a review-lead, an engineer, a delegate) opens only a telemetry span: the child's own `state init --parent` records the child. It prints `state next` and a warning if the spawn is off the advice | `spawnedAt`, `offAdvice` | best effort |
-| `state-handback` | before a hand-back | records the worker's hand-back. A child run's hand-back settles its parent's await, but never ends the telemetry span its spawn opened | `handbackPlan` | best effort |
+| `state-handback` | before a hand-back | records the worker's hand-back. A child run's recorded hand-back settles its parent's await. The child run's lead's own hand-back hook ends the telemetry span its spawn opened | `handbackPlan` | best effort |
 | `state-bind` | after a shell or a spawn | binds the agent to its run after `state init`, and a spawned worker; records `session_started` (trigger `init`) when another session bound the run last | `bindOf` | best effort |
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
