@@ -162,6 +162,7 @@ import State.Run.Fold (
     RunState (..),
     Worker (..),
     forks,
+    leadsChildRuns,
     ledger,
     over,
     unvoided,
@@ -772,13 +773,14 @@ atWork :: Steps -> RunState -> [Worker]
 atWork steps state = filter (tracked steps . (.role)) state.workers
 
 {- | Whether the run records this step runner's hand-back: one also spawned
-beside the advice while the run is at a step the role runs, or while the flow
-forks its step and the run's 'ledger' has a child of its role open, wherever
-the run is. A child run records its own in its parent's run.
+beside the advice, or leading the flow's child runs, while the run is at a
+step the role runs, or while the flow forks its step and the run's 'ledger'
+has a child of its role open, wherever the run is. A child run records its
+own in its parent's run: its lead's, past the await, ends its span alone.
 -}
 followedAt :: Steps -> OpenGraph -> RunState -> AgentRole -> Bool
 followedAt steps g state role =
-    role `notElem` beside
+    (role `notElem` beside && not (leadsChildRuns g role))
         || or
             [ stepName s == place.name
             | At place <- [state.at]

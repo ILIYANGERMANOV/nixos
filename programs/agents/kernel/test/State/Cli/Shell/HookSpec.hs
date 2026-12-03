@@ -29,6 +29,8 @@ import State.Run.Event (
     Instruction (..),
     InstructionKind (GoalInstruction),
     Session (..),
+    SpanEnding (WithHandback),
+    TokenWord (ReadyWord),
     Usage (..),
     tookIn,
     verbatimText,
@@ -222,7 +224,7 @@ spec = describe "state-hook over the doubles" $ do
 
             describe "the engineer's child review run" $ do
                 it
-                    "keeps the engineer at pick past its lead's hand-back, once the child handed back"
+                    "keeps the engineer at pick past its lead's hand-back, which ends only its span, once the child handed back"
                     $ \world -> do
                         engineer <- reviewSpawned world
                         _ <-
@@ -231,14 +233,14 @@ spec = describe "state-hook over the doubles" $ do
                                 engineer
                                 ["R1,R2"]
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
-                        before' <- logged world
+                        before' <- loggedEvents world
 
                         said <-
                             hook world "handback" (handedBackBy "review-lead" "a1" "READY\nReviewed.\n")
 
-                        after <- logged world
+                        after <- loggedEvents world
                         shown <- succeeded =<< state world ["show"]
-                        (said.code, length after) `shouldBe` (0, length before')
+                        (said.code, drop (length before') after) `shouldBe` (0, ["span_ended"])
                         shown `shouldContain` ["step: pick"]
 
                 it "waits at the review's await on the child run alone, not its lead's span too" $ \world -> do
@@ -316,6 +318,39 @@ spec = describe "state-hook over the doubles" $ do
                         events <- logged world
                         [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events]
                             `shouldBe` [Just 1200]
+
+                it
+                    "ends its lead's span handed back, with its usage, at the lead's own hand-back after the child's"
+                    $ \world -> do
+                        engineer <- reviewSpawned world
+                        _ <-
+                            childReview
+                                world
+                                engineer
+                                ["R1,R2"]
+                                ["--verdict", "R1=met", "--verdict", "R2=met"]
+                        before' <- logged world
+
+                        said <-
+                            hook
+                                world
+                                "handback"
+                                ( handedBackUsing
+                                    "review-lead"
+                                    "a1"
+                                    (object ["input_tokens" .= (1200 :: Int)])
+                                    "READY\nReviewed.\n"
+                                )
+                        _ <- succeeded =<< hook world "stop" (agentStop "review-lead" "a1" [])
+
+                        events <- logged world
+                        ( contextOf said
+                            , [ (word, usage.inputTokens)
+                              | SpanEnded _ (WithHandback word _) usage <- map (.event) events
+                              ]
+                            , length events - length before'
+                            )
+                            `shouldBe` (Nothing, [(ReadyWord, Just 1200)], 1)
 
                 it
                     "ends the await, and no lead's span, with a child's hand-back while two leads of its role are at work"

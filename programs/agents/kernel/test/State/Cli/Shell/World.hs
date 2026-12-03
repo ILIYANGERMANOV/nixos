@@ -59,6 +59,7 @@ module State.Cli.Shell.World (
     transcriptFile,
     handedBack,
     handedBackBy,
+    handedBackUsing,
     spawnedWith,
     spawned,
     spawnedAs,
@@ -685,7 +686,11 @@ handedBack role = handedBackBy role "a1" "READY\nDone.\n"
 
 -- | A subagent of this role and id hands back this report.
 handedBackBy :: Text -> Text -> Text -> LBS.ByteString
-handedBackBy role agent report =
+handedBackBy role agent = handedBackUsing role agent Null
+
+-- | 'handedBackBy', having used these tokens (@Null@: unknown).
+handedBackUsing :: Text -> Text -> Value -> Text -> LBS.ByteString
+handedBackUsing role agent usage report =
     hookEvent
         (object ["id" .= agent, "role" .= role])
         [ "event" .= String "beforeTool"
@@ -693,7 +698,7 @@ handedBackBy role agent report =
         , "call" .= Null
         , "input" .= object ["message" .= report]
         , "history" .= ([] :: [Text])
-        , "usage" .= Null
+        , "usage" .= usage
         ]
 
 -- | The lead spawns a subagent @a1@ of this role.
