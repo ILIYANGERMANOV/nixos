@@ -1857,9 +1857,7 @@ so the sign it fired is the advice counting the worker.
 missedSpawn :: (Text -> Text) -> Text -> Text
 missedSpawn code command =
     "after a spawn, if "
-        <> code "state next"
-        <> " or "
-        <> code "state show"
+        <> nextOrShow code
         <> " does not count that worker as running, run "
         <> code command
 
@@ -1870,14 +1868,16 @@ span ('State.Cli.Render.hooksRule').
 missedHandback :: (Text -> Text) -> Text -> Text
 missedHandback code role =
     "after a worker's hand-back arrives, if "
-        <> code "state next"
-        <> " or "
-        <> code "state show"
+        <> nextOrShow code
         <> " still counts that worker as running (a "
         <> code "SPAWN"
         <> " still advised, or an await still waiting on it), pipe the hand-back into "
         <> code ("state handback " <> role)
         <> "; otherwise never"
+
+-- | The commands whose advice counts a worker as running, each through @code@.
+nextOrShow :: (Text -> Text) -> Text
+nextOrShow code = code "state next" <> " or " <> code "state show"
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text

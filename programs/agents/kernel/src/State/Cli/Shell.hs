@@ -2504,8 +2504,8 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                 Bifunctor.first
                     (Refusing . FoldRefused)
                     (Fold.reviewHolds parents state n event)
-        {- Only a pick the fold takes: one lacking a verdict is refused, and
-        logged, by the fold as before. -}
+        {- Only a pick the fold takes: the fold refuses, and logs, one
+        lacking a verdict. -}
         case ( Fold.reviewHolds reviewed state n event
              , Fold.unmetWithReReviewLeft g state event
              ) of

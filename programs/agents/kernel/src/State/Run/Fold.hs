@@ -2323,10 +2323,16 @@ budgets g state =
 -- | The budgets at the run's state that a question spends.
 spentByAsk :: OpenGraph -> RunState -> [Budget]
 spentByAsk g state =
+    filter
+        (\budget -> spentBy budget.cap.meter RecordedAsk > 0)
+        (budgetsHere g state)
+
+-- | The budgets of the run's state itself, of the 'budgets' that hold it.
+budgetsHere :: OpenGraph -> RunState -> [Budget]
+budgetsHere g state =
     [ budget
     | (metered, budget) <- Map.toList (budgets g state)
     , At metered.place == state.at
-    , spentBy budget.cap.meter RecordedAsk > 0
     ]
 
 -- | The ledger after a move: a meter's spend lasts while the run stays in the innermost loop around its step's state.
@@ -2780,18 +2786,13 @@ unmetWithReReviewLeft :: OpenGraph -> RunState -> Event -> [RequirementId]
 unmetWithReReviewLeft g state event =
     [ rid
     | reReviewLeft
-    , Ask.Stuck `notElem` map (.kind) state.askedHere
+    , not (askedStuck state.askedHere)
     , Just (_, AnyOutcome ReviewLayer (SomeOutcome PickRows _ (PickFinal picks))) <-
         [outcomeOf event]
     , (Keyed rid _, NotMet) <- Map.toList picks.verdicts
     ]
   where
-    reReviewLeft =
-        or
-            [ not (usedUp budget)
-            | (metered, budget) <- Map.toList (budgets g state)
-            , At metered.place == state.at
-            ]
+    reReviewLeft = not (all usedUp (budgetsHere g state))
 
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> Set VerdictKey -> Either Refusal ()
@@ -2856,7 +2857,7 @@ something outside the run: a stuck CI loop never claims @await_ci.green@.
 stuckExits :: OpenGraph -> RunState -> Place -> [(EventName, Edge Node)]
 stuckExits g state place = case innermost g place of
     Just loop
-        | Ask.Stuck `elem` map (.kind) state.askedHere
+        | askedStuck state.askedHere
             && loop.entry /= place
             && not (awaits loop.entry) ->
             [ (event, edge)
@@ -2872,6 +2873,10 @@ stuckExits g state place = case innermost g place of
     awaits entry = case stepNamed entry.name of
         Just (AnyStep _ (SomeStep s)) -> stepAwaits s
         Nothing -> False
+
+-- | A Stuck question was asked here: the loop around it may end early.
+askedStuck :: [Question] -> Bool
+askedStuck = elem Ask.Stuck . map (.kind)
 
 {- | Only the last two rounds, and only in a row, as #351 decided. It misses
 rows alternating A, B, A, B on purpose: no two rounds in a row share a row, and
