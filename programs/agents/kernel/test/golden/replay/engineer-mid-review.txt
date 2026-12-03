@@ -3,6 +3,7 @@ run: 00010203 (engineer)
 step: fix
 fuel: balanced
 Re-reviews: 2 of 6 used, 4 left
+Feedback re-entries: 0 of 5 used, 5 left
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
@@ -13,6 +14,7 @@ ASK Stuck the fix loop repeats 1, not met: The API returns 404: go on, change co
   at fix: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
   fuel: balanced
   Re-reviews: 2 of 6 used, 4 left
+  Feedback re-entries: 0 of 5 used, 5 left
 
 == state resume
 resume run 00010203 (engineer), active at fix, fuel balanced

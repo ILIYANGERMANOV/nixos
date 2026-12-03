@@ -1,22 +1,29 @@
 == state show
 run: 00010203 (engineer)
-step: describe
+step: feedback
 fuel: balanced
+Feedback re-entries: 0 of 5 used, 5 left
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
   best effort: with no recorded line after a spawn, run state record <step>.spawned; after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback <role>; otherwise never
 
 == state next
-SPAWN fixer background: yes
-  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback fixer; otherwise never; then state next
-  outcomes:
-    describe.done - on to visual
+RUN one option below
+  at feedback: a step you run - do the task below, run the option that fits its result, then state next
+  options:
+    state record feedback.again - back to slice, the feedback loop's next round
+    state record feedback.done - on to describe
   fuel: balanced
-Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+  Feedback re-entries: 0 of 5 used, 5 left
+Build: record `again` if a slice changed since its merge, else `done`.
+  `again` goes back to slice: the edited slices are built, refactored and reviewed by a fresh child review run.
+  `again` spends one Feedback re-entry; past the Fuel cap the user decides whether to go on.
+  `done` goes on to describe.
+  `done` is refused while a live slice is not merged at its live version.
 
 == state resume
-resume run 00010203 (engineer), active at describe, fuel balanced
+resume run 00010203 (engineer), active at feedback, fuel balanced
 take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:

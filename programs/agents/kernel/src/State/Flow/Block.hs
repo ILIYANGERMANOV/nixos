@@ -220,11 +220,12 @@ by itself once every live slice is settled: merged or dropped. @implement@
 joins the slices' diffs at once. Balanced skips the refactor at or below
 100 changed lines, Low on a trivial task. Then the 'review'.
 
-The feedback loop: a slice edit after implement moves the run to
-@feedback@, off any drawn edge, as a reopen moves it; @feedback.done@ is
-the back-arrow to @slice@, which spends a re-entry. The review's exit
-leaves the loop for describe. Re-entries are capped by Fuel, then the
-user is asked.
+The feedback loop: the review's end (a final pick or a clean re-review)
+reaches @feedback@. @feedback.again@ is the back-arrow to @slice@, which
+spends a re-entry; @feedback.done@ leaves the loop for describe. A slice
+edit after implement also moves the run to @feedback@, off any drawn edge,
+as a reopen moves it. Re-entries are capped by Fuel, then the user is
+asked.
 -}
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
@@ -236,8 +237,8 @@ build =
                 :> Do Implement
                 :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
                 :> review
-                :> Exit
                 :> Capped (upToByFuel 2 5 20) Extend (Step Feedback)
+                :> Case (#again :-> Id :& #done :-> Exit :& End)
             )
   where
     -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
@@ -251,8 +252,8 @@ type BuildS =
                     :>> DoS Implement
                     :>> SkippableS 'Diff (DoS Refactor)
                     :>> ReviewS
-                    :>> ExitS
                     :>> CappedS (DoS Feedback)
+                    :>> CaseS '[IdS, ExitS]
                 )
 
 {- | The review block, one 'Diff' in and one out, so another flow can glue it

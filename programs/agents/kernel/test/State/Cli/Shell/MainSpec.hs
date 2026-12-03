@@ -629,7 +629,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|feedback|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                    ]
                                )
 
@@ -882,7 +882,7 @@ spec = describe "state over the doubles" $ do
                                    , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                )
-                recorded exited `shouldBe` ["pick.final -> describe"]
+                recorded exited `shouldBe` ["pick.final -> feedback"]
 
         it "puts every ruling of a child run in show and in its hand-back" $ \world -> do
             parent <- tenXAtFanOut world
@@ -2239,6 +2239,7 @@ toSimplifyPr =
         : toImplement
             <> [ ChildReview [] []
                , Record ["pick.final"]
+               , Record ["feedback.done"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                ]
@@ -2264,7 +2265,8 @@ balancedTranscript =
         <> ["confirm.confirmed -> draft"]
         <> oneSliceTranscript
         <> [ "skip_refactor.skip -> spawn_review"
-           , "pick.final -> describe"
+           , "pick.final -> feedback"
+           , "feedback.done -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
@@ -2288,6 +2290,7 @@ trivialPath =
             <> [ Record ["skip_refactor.skip"]
                , ChildReview [] []
                , Record ["pick.final"]
+               , Record ["feedback.done"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                , Handback "fixer" simplified
@@ -2308,7 +2311,8 @@ trivialTranscript =
     ]
         <> oneSliceTranscript
         <> [ "skip_refactor.skip -> spawn_review"
-           , "pick.final -> describe"
+           , "pick.final -> feedback"
+           , "feedback.done -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"

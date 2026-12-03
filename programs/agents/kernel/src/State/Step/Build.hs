@@ -2,7 +2,7 @@
 
 {- | The steps that build the plan into a diff: open the draft PR, slice the
 plan into implementers' briefs, implement each slice, join the slices'
-diffs, refactor; and, on a slice edit after implement, go back to slicing.
+diffs, refactor; then decide whether the slices go round again.
 -}
 module State.Step.Build (
     BuildStep (..),
@@ -35,7 +35,11 @@ instance StepSet BuildStep where
     type Sig ImplementSlice = '( 'Plan, 'Nothing, 'Diff)
     type Sig Implement = '( 'List 'Diff, 'Nothing, 'Diff)
     type Sig Refactor = '( 'Diff, 'Nothing, 'Diff)
-    type Sig Feedback = '( 'Diff, 'Nothing, 'Plan)
+
+    -- Again: the edited slices are built once more, from the plan. Done: the diff goes on.
+    type
+        Sig Feedback =
+            '( 'Diff, 'Nothing, 'Sum '[ '("again", 'Plan), '("done", 'Diff)])
 
     data Sing s where
         Draft :: Sing Draft
@@ -55,7 +59,9 @@ instance StepSet BuildStep where
         ImplementDone :: Commit -> Outcome Implement 'Continued
         RefactorDone :: Sha -> Outcome Refactor 'Continued
         -- \| The feedback loop's back-arrow: the edited slices are built again, from @slice@.
-        FeedbackDone :: Outcome Feedback 'Continued
+        FeedbackAgain :: Outcome Feedback ('Took "again")
+        -- \| Every live slice is merged: the diff leaves the loop.
+        FeedbackDone :: Outcome Feedback ('Took "done")
 
     layerSteps =
         [ SomeStep Draft
@@ -90,7 +96,7 @@ instance StepSet BuildStep where
         ImplementSlice -> ChildDone (OutcomeName "done")
         Implement -> PureJoin (OutcomeName "done")
         Refactor -> Continues (OutcomeName "done")
-        Feedback -> Continues (OutcomeName "done")
+        Feedback -> Branches
 
     pack = \case
         o@(DraftDone _) -> packed Draft o
@@ -98,6 +104,7 @@ instance StepSet BuildStep where
         o@ImplementSliceDone -> packed ImplementSlice o
         o@(ImplementDone _) -> packed Implement o
         o@(RefactorDone _) -> packed Refactor o
+        o@FeedbackAgain -> packed Feedback o
         o@FeedbackDone -> packed Feedback o
 
     encodeOutcome = \case
@@ -106,6 +113,7 @@ instance StepSet BuildStep where
         ImplementSliceDone -> mempty
         ImplementDone commit -> commitData commit
         RefactorDone sha -> headData sha
+        FeedbackAgain -> mempty
         FeedbackDone -> mempty
 
     decoders =
@@ -114,6 +122,7 @@ instance StepSet BuildStep where
         , Decoder ImplementSlice (const (pure ImplementSliceDone))
         , Decoder Implement (fmap ImplementDone . commitOf)
         , Decoder Refactor (fmap RefactorDone . headOf)
+        , Decoder Feedback (const (pure FeedbackAgain))
         , Decoder Feedback (const (pure FeedbackDone))
         ]
 
@@ -125,5 +134,6 @@ deriving stock instance Eq (Outcome (s :: BuildStep) l)
 instance Meter Feedback where
     meterName Feedback = "Feedback re-entries"
     spends Feedback = \case
-        Ends _ FeedbackDone -> 1
+        Ends _ FeedbackAgain -> 1
+        Ends _ FeedbackDone -> 0
         Asks -> 0

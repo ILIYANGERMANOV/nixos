@@ -38,11 +38,13 @@ stateDiagram-v2
   review --> judged: done
   review --> review: handed_back
   judged --> pick: done
-  pick --> describe: final
+  pick --> feedback: final
   pick --> fix: loop
   fix --> re_review: done
-  re_review --> describe: clean
+  re_review --> feedback: clean
   re_review --> pick: rows
+  feedback --> slice: again
+  feedback --> describe: done
   describe --> visual: done
   visual --> simplify_pr: done
   simplify_pr --> await_ci: done

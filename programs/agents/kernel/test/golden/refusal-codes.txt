@@ -54,6 +54,7 @@ out_of_retries
 out_of_successors
 never_sent
 no_slice
+slices_unmerged
 unknown_requirement
 requirement_dropped
 requirement_id_taken

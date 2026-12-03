@@ -336,6 +336,7 @@ happyPath =
             ( [ runOf "refactor"
               , outcome (RefactorDone sha)
               , outcome (ReviewClean sha)
+              , outcome FeedbackDone
               ]
                 <> [ outcome (DescribeDone sha)
                    , outcome (VisualDone sha)
@@ -496,9 +497,10 @@ genAcceptedOn own on = do
         StateName "implementers" -> [(5, pure oneMerged)]
         _ -> []
     oneMerged = [e | e@(SliceMoved _ _) <- oneSliceMerged]
-    {- The feedback loop's re-entries: an override stands in for a slice
-    edit, which moves the run to @feedback@ from inside its loop, and at
-    @feedback@ the user may extend its budget.
+    {- The feedback loop's re-entries: the walk reaches @feedback@ by the
+    review's end, too seldom to pass the allowance, so an override stands
+    in for a slice edit, which moves the run there from inside its loop.
+    At @feedback@ the user may extend its budget.
     -}
     reEntered place =
         [ (1, pure [Overridden (placeName metered.place) "a slice edit"])

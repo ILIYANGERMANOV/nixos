@@ -21,6 +21,7 @@ by Fuel: a skill reads its row for what, its text how.
 | Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
 | Review agents | `state reviewers`, or the Low sweep | `state reviewers`, one per group | `state reviewers`, one per group |
 | Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 20 |
+| Feedback re-entries | up to 2 | up to 5 | up to 20 |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |
 | DEEP security | where tier or requirement says | where tier or requirement says | where tier or requirement says |

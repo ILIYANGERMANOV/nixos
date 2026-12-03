@@ -2,6 +2,7 @@
 run: 00010203 (engineer)
 step: skip_refactor
 fuel: balanced
+Feedback re-entries: 0 of 5 used, 5 left
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
@@ -14,6 +15,7 @@ RUN one option below
     state record skip_refactor.run - on to refactor
     state record skip_refactor.skip - on to spawn_review
   fuel: balanced
+  Feedback re-entries: 0 of 5 used, 5 left
   Balanced: skip it at or below 100 changed lines, else run it
 
 == state resume

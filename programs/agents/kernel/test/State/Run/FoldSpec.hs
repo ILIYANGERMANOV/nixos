@@ -163,13 +163,14 @@ import State.Run.RunGen (
     tenXGraph,
     ticketUrl,
     ticketWritten,
+    toSlice,
     within,
  )
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Step.Build (
-    Outcome (FeedbackDone, ImplementDone, SliceDone),
+    Outcome (FeedbackAgain, FeedbackDone, ImplementDone, SliceDone),
     Sing (Feedback, Refactor),
  )
 import State.Step.Catalog (
@@ -854,12 +855,37 @@ spec = describe "State.Run.Fold" $ do
             `shouldSatisfy` outOf "Re-reviews" 1
 
     describe "the feedback loop" $ do
-        -- A stand-in for a slice edit after implement, which moves the run to feedback.
-        let reEnter = [Overridden (StateName "feedback") "a slice edit", stepTook FeedbackDone]
-            reEntered fuel times = fuelSet fuel : toReview <> concat (replicate times reEnter)
-        it "goes back to slice on feedback.done" $
+        -- The review's end: a final pick with no row.
+        let toFeedback fuel =
+                fuelSet fuel
+                    : toReview
+                        <> [stepTook (ReviewRows sha), stepTook (PickFinal (Picks Set.empty Map.empty))]
+            -- A stand-in for a slice edit after implement, which moves the run to feedback.
+            edited = Overridden (StateName "feedback") "a slice edit"
+            again = stepTook FeedbackAgain
+            reEntered fuel times = toFeedback fuel <> intercalate [edited] (replicate times [again])
+        it "goes back to slice on feedback.again" $
             atName <$> replay g (logOf (started :| reEntered Balanced 1))
                 `shouldBe` Right (Just (StateName "slice"))
+
+        it
+            "leaves the loop for describe on feedback.done once every live slice is merged"
+            $ atName
+                <$> replay g (logOf (started :| toFeedback Balanced <> [stepTook FeedbackDone]))
+                `shouldBe` Right (Just (StateName "describe"))
+
+        it "refuses feedback.done while a live slice is not merged at its live version" $
+            replay
+                g
+                ( logOf
+                    ( started
+                        :| toFeedback Balanced
+                        <> [SliceAdded (sliceOf "s2" []), stepTook FeedbackDone]
+                    )
+                )
+                `shouldSatisfy` \case
+                    Left (SlicesUnmerged open) -> open == sliceId "s2" :| []
+                    _ -> False
 
         it "refuses a re-entry past Low's two" $
             replay g (logOf (started :| reEntered Low 3))
@@ -870,11 +896,9 @@ spec = describe "State.Run.Fold" $ do
                 <$> replay
                     g
                     ( logOf
-                        ( started :| reEntered Low 2
-                            <> [ Overridden (StateName "feedback") "a slice edit"
-                               , Extended "the user goes on"
-                               , stepTook FeedbackDone
-                               ]
+                        ( started
+                            :| reEntered Low 2
+                            <> [edited, Extended "the user goes on", again]
                         )
                     )
                 `shouldBe` Right (Just (StateName "slice"))
@@ -893,10 +917,10 @@ spec = describe "State.Run.Fold" $ do
                                ]
                     )
                 )
-            `shouldBe` Right (Just (StateName "describe"))
+            `shouldBe` Right (Just (StateName "feedback"))
 
     -- An Unverified requirement is a verdict, never a row (#440).
-    it "takes a final pick with no row and an Unverified verdict to describe" $
+    it "takes a final pick with no row and an Unverified verdict to feedback" $
         atName
             <$> replay
                 g
@@ -909,7 +933,7 @@ spec = describe "State.Run.Fold" $ do
                                ]
                     )
                 )
-            `shouldBe` Right (Just (StateName "describe"))
+            `shouldBe` Right (Just (StateName "feedback"))
 
     describe "a stuck review loop" $ do
         let stuckAtFix = toReview <> reviewRounds [["A"], ["A"]]
@@ -925,7 +949,7 @@ spec = describe "State.Run.Fold" $ do
         it "exits by pick.final at fix once Stuck was asked there" $
             atName
                 <$> replay g (logOf (started :| fuelSet Balanced : stuckAtFix <> [askStuck, final]))
-                `shouldBe` Right (Just (StateName "describe"))
+                `shouldBe` Right (Just (StateName "feedback"))
 
         it "refuses pick.final at fix before Stuck was asked" $
             replay g (logOf (started :| fuelSet Balanced : stuckAtFix <> [final])) `shouldSatisfy` \case
@@ -941,7 +965,7 @@ spec = describe "State.Run.Fold" $ do
                             : stuckAtFix <> [askStuck, stepTook (FixDone commit), final]
                         )
                     )
-                `shouldBe` Right (Just (StateName "describe"))
+                `shouldBe` Right (Just (StateName "feedback"))
 
         it "refuses pick.final once the next round started after the Stuck ask" $
             replay
@@ -1438,6 +1462,7 @@ toCi =
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)
+            , outcome FeedbackDone
             , outcome (DescribeDone sha)
             , outcome (VisualDone sha)
             , outcome (SimplifyPrDone sha)
@@ -1774,10 +1799,11 @@ gatherBudgets = describe "the gather's choice" $ do
                     )
                     (replay g (logOf (started :| at)))
 
+    -- At draft: past the gather, before the feedback loop, so no budget the user may extend holds the run.
     it "refuses extend outside the gather" $
         replay
             g
-            (logged Balanced (take 13 happyPath <> [Extended "why"]))
+            (logged Balanced (init toSlice <> [Extended "why"]))
             `shouldBe` Left NothingToExtend
   where
     -- Each spawn starts its span next, as the spawn hook logs it: its entry in the ledger.

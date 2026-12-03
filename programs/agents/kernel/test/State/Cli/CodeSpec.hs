@@ -154,6 +154,7 @@ samples =
         , SliceRefused (Work.OutOfSuccessors slice (Work.Revision 1))
         , SliceRefused (Work.NeverSent slice (Work.Revision 1))
         , NoSlice
+        , SlicesUnmerged (slice :| [])
         , RequirementRefused (Requirement.Unknown requirement)
         , RequirementRefused (Requirement.Dropped requirement)
         , RequirementRefused (Requirement.Taken requirement)

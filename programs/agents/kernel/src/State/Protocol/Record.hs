@@ -447,6 +447,7 @@ recordables =
                 _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
            , atHead Refactor RefactorDone
+           , nothing FeedbackAgain
            , nothing FeedbackDone
            , picks PickRows PickFinal Picking
            , picks PickRows PickLoop Picking

@@ -324,7 +324,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "skips ready on a targeted PR, as GitHub reads it by its url" $
             due
                 withPr
-                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 25 happyPath)))
+                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (init happyPath)))
                 `shouldBe` Just (Took (scopePath "engineer") (outcome (ReadySkipped prUrl)))
         it
             "explains each discussion question before it is asked, as the architect's discussion does"
@@ -436,7 +436,7 @@ spec = describe "State.Protocol.Advice" $ do
             )
             `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback review-lead; otherwise never; then state next"
                        , "outcomes:"
-                       , "  re_review.clean - on to describe"
+                       , "  re_review.clean - on to feedback"
                        , "  re_review.rows - back to pick, the fix loop's next round"
                        ]
 
@@ -474,7 +474,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ]
                 `shouldBe` [ []
                            ,
-                               [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
+                               [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to feedback"
                                ]
                            ]
 
@@ -488,7 +488,7 @@ spec = describe "State.Protocol.Advice" $ do
                         (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
                     )
                 )
-                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
+                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to feedback"
                            ]
 
         it "stuck_is_asked_once_a_round" . hedgehog $ do
@@ -768,8 +768,8 @@ spec = describe "State.Protocol.Advice" $ do
             "records a user's round's PR in review as its draft, and skips ready though GitHub says it is ready"
             $ [ due
                     withPr {pr = Just (PullRequest draftPr IsReady)}
-                    (runUnder userRound (knobs Balanced <> take n happyPath))
-              | n <- [12, 25]
+                    (runUnder userRound (knobs Balanced <> path))
+              | path <- [take 12 happyPath, init happyPath]
               ]
                 `shouldBe` [Just (stepTook (DraftDone draftPr)), Just (stepTook (ReadySkipped prUrl))]
 
@@ -1386,7 +1386,7 @@ spec = describe "State.Protocol.Advice" $ do
             , "state record gather.interview"
             , "state record gather.research"
             ]
-    atReady = runAt (knobs Balanced <> take 25 happyPath)
+    atReady = runAt (knobs Balanced <> init happyPath)
     -- One review round with a row, fixed, and the next round's rows.
     looped =
         [ stepTook (PickLoop (Picks (Set.singleton (Label "A")) Map.empty))

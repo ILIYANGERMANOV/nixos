@@ -143,6 +143,10 @@ spec = describe "State.Category.Graph" $ do
         $ graph (Loop "outer" (Do AwaitCi :> Loop "ci" (Do AwaitCi :> fixCapped)))
             `shouldBe` Left (Unbounded "outer")
 
+    it "refuses a loop whose only cap is past its exit: no round reaches it" $
+        graph (Loop "ci" (Do AwaitCi :> Flow.Exit :> fixCapped))
+            `shouldBe` Left (Unbounded "ci")
+
     it
         "refuses a Refuse cap on a step whose every outcome stays in its loop: past the cap nothing is left to record"
         $ graph (Loop "ci" (Do AwaitCi :> upTo 5 Refuse (Step FixPR)))

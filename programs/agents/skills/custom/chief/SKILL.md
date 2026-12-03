@@ -189,9 +189,10 @@ is no arrow: it leaves a request at its state and turns to another.
 | engineer/spawn_review | fan-out | spawned: engineer/review |
 | engineer/review | await | done: engineer/judged; handed_back: engineer/review |
 | engineer/judged | join | done: engineer/pick |
-| engineer/pick | you | final: engineer/describe; loop: engineer/fix |
+| engineer/pick | you | final: engineer/feedback; loop: engineer/fix |
 | engineer/fix | fixer | done: engineer/re_review |
-| engineer/re_review | review-lead | clean: engineer/describe; rows: engineer/pick |
+| engineer/re_review | review-lead | clean: engineer/feedback; rows: engineer/pick |
+| engineer/feedback | you | again: engineer/slice; done: engineer/describe |
 | engineer/describe | fixer | done: engineer/visual |
 | engineer/visual | fixer | done: engineer/simplify_pr |
 | engineer/simplify_pr | fixer | done: engineer/await_ci |
@@ -253,8 +254,15 @@ is no arrow: it leaves a request at its state and turns to another.
 | building/implement_slice | implementer | each_done: building/implementers; spawned: building/implement_slice |
 | building/implementers | await | done: building/implement; handed_back: building/implementers |
 | building/implement | join | done: building/skip_refactor |
-| building/skip_refactor | you | run: building/refactor; skip: next |
-| building/refactor | refactorer | done: next |
+| building/skip_refactor | you | run: building/refactor; skip: building/spawn_review |
+| building/refactor | refactorer | done: building/spawn_review |
+| building/spawn_review | fan-out | spawned: building/review |
+| building/review | await | done: building/judged; handed_back: building/review |
+| building/judged | join | done: building/pick |
+| building/pick | you | final: building/feedback; loop: building/fix |
+| building/fix | fixer | done: building/re_review |
+| building/re_review | review-lead | clean: building/feedback; rows: building/pick |
+| building/feedback | you | again: building/slice; done: next |
 | reviewing/open_branch | you | done: reviewing/spawn_review |
 | reviewing/spawn_review | fan-out | spawned: reviewing/review |
 | reviewing/review | await | done: reviewing/judged; handed_back: reviewing/review |
