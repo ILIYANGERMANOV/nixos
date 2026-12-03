@@ -396,12 +396,6 @@ leadHandsBack world reviewer report =
 count :: Text -> IORef World -> IO Int
 count kind world = length . filter (== kind) <$> loggedEvents world
 
-addRequirements :: IORef World -> IO ()
-addRequirements world = do
-    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
-    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
-    pure ()
-
 -- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
 spawnReviewer :: IORef World -> Text -> Text -> IO ()
 spawnReviewer world agent reviewer = do

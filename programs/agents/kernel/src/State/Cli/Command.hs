@@ -2594,7 +2594,7 @@ hand-back is listed even with no child open: the name is what the reader lacks.
 At a fork of child runs nothing is recorded: the fix is the child's brief.
 -}
 unknownEvent :: OpenGraph -> RunState -> Text -> Failure
-unknownEvent g state name = case childFlow of
+unknownEvent g state name = case Fold.forkingFlow g state.at of
     Just flow ->
         let spawn = spawnChildOption flow
          in Failure
@@ -2634,10 +2634,6 @@ unknownEvent g state name = case childFlow of
     listed = \case
         [] -> "none"
         names -> Text.intercalate ", " names
-    childFlow = case state.at of
-        At place -> Fold.childFlowAt g place
-        Out -> Nothing
-        Exit -> Nothing
 
 {- | An edge a command records: not the one a state goes on by with no
 event ('unrecorded'), such as an await's done once every child handed back.

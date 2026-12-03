@@ -684,11 +684,7 @@ targetAt dir =
     toplevelAt dir
         >>= traverse (\top -> Target top <$> (maybe (pure Nothing) parentOf =<< runAt top))
   where
-    parentOf run =
-        Log.firstEvent run <&> \case
-            Just (Right started) -> Fold.runStart started.event >>= parentRun . (.principal)
-            Just (Left _) -> Nothing
-            Nothing -> Nothing
+    parentOf run = (>>= parentRun . (.principal)) <$> startedAs run
 
 -- | The run that started a run, if a run did.
 parentRun :: Principal -> Maybe RunId
@@ -696,6 +692,14 @@ parentRun = \case
     ByRole parent _ _ -> Just parent.run
     ByUser _ -> Nothing
     ByCaller _ -> Nothing
+
+-- | How the run started, by its log's first line: none for a run the store lacks, or whose first line this state cannot read or is no start.
+startedAs :: (Log :> es) => RunId -> Eff es (Maybe Start)
+startedAs run =
+    Log.firstEvent run <&> \case
+        Just (Right first) -> Fold.runStart first.event
+        Just (Left _) -> Nothing
+        Nothing -> Nothing
 
 -- | What a want says at the run its caller is bound to ("State.Protocol.Binding"), or where it waits ('delivery').
 wantAnswer ::
@@ -1537,7 +1541,7 @@ execute steps = \case
                         )
     OnRun command ->
         -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
-        (\reviewing judged -> (,) <$> reviewing <*> judged)
+        liftA2 (,)
             <$> reviewingHere
             <*> childJudgedHere command
             >>= \case
@@ -1621,20 +1625,14 @@ command. With no run here none is read, and the command says there is none.
 reviewingHere ::
     (Git :> es, Log :> es) => Eff es (Either Failure (RequirementsAt Requirements))
 reviewingHere =
-    (worktreeHere >>= either (const (pure Nothing)) runAt) >>= \case
+    (runHere >>= maybe (pure Nothing) startedAs) >>= \case
+        Just start ->
+            sequenceA
+                <$> traverse
+                    (fmap (fmap (.requirements)) . replayedRun)
+                    (Fold.requirementsAt start)
+        -- No run here, or a log that does not start, reads no further: the command refuses it.
         Nothing -> pure (Right OwnLog)
-        Just run ->
-            Log.firstEvent run >>= \case
-                Just (Right first)
-                    | Just start <- Fold.runStart first.event ->
-                        sequenceA
-                            <$> traverse
-                                (fmap (fmap (.requirements)) . replayedRun)
-                                (Fold.requirementsAt start)
-                -- A log that does not start reads no further: the command refuses it.
-                Just (Right _) -> pure (Right OwnLog)
-                Just (Left _) -> pure (Right OwnLog)
-                Nothing -> pure (Right OwnLog)
 
 {- | For a pick, the judgement of the latest child review run of the run
 here ('childJudgement'), read without the lock as 'reviewingHere' reads; for
@@ -1644,7 +1642,7 @@ childJudgedHere ::
     (Git :> es, Log :> es) => RunCommand -> Eff es (Either Failure (Maybe Picks))
 childJudgedHere = \case
     Record (Picking {}) ->
-        (worktreeHere >>= either (const (pure Nothing)) runAt) >>= \case
+        runHere >>= \case
             Nothing -> pure (Right Nothing)
             Just run -> childJudgement run
     _ -> pure (Right Nothing)
@@ -1667,11 +1665,7 @@ childJudgement parent = do
         [] -> pure (Right Nothing)
         latest : _ -> fmap (.judgement) <$> replayedRun latest
   where
-    reviews child =
-        Log.firstEvent child <&> \case
-            Just (Right first) -> maybe False (isReview . (.flow)) (Fold.runStart first.event)
-            Just (Left _) -> False
-            Nothing -> False
+    reviews child = maybe False (isReview . (.flow)) <$> startedAs child
     isReview = \case
         Reviews _ -> True
         Leads _ -> False
@@ -1753,14 +1747,8 @@ the store lacks, or whose first line this state cannot read, is its own root.
 -}
 rootRun :: (Log :> es) => RunId -> Eff es RunId
 rootRun run =
-    Log.firstEvent run >>= \case
-        Just (Right first) ->
-            maybe
-                (pure run)
-                rootRun
-                (Fold.runStart first.event >>= parentRun . (.principal))
-        Just (Left _) -> pure run
-        Nothing -> pure run
+    startedAs run
+        >>= maybe (pure run) rootRun . (>>= parentRun . (.principal))
 
 {- | The event for the line @ref@ names, appended to that line's run under
 its lock, whichever run the worktree holds: refused there and logged as
@@ -2291,11 +2279,7 @@ resumePacket named k =
                                 notesDirOf
                                 [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
   where
-    notesDirOf child =
-        Log.firstEvent child <&> \case
-            Just (Right first) -> (child,) . (.notes) <$> Fold.runStart first.event
-            Just (Left _) -> Nothing
-            Nothing -> Nothing
+    notesDirOf child = fmap ((child,) . (.notes)) <$> startedAs child
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))
@@ -3513,6 +3497,10 @@ else the run it placed there last, which ended.
 -}
 runAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)
 runAt top = liveAt top >>= maybe (Log.lastAt top) (pure . Just)
+
+-- | The run of the worktree here ('runAt'): none in no worktree.
+runHere :: (Git :> es, Log :> es) => Eff es (Maybe RunId)
+runHere = worktreeHere >>= either (const (pure Nothing)) runAt
 
 -- | The live run the store places at this worktree's top ('heldIn'), read without the lock.
 liveAt :: (Log :> es) => FilePath -> Eff es (Maybe RunId)

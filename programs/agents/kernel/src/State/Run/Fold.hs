@@ -30,6 +30,7 @@ module State.Run.Fold (
     forkingAt,
     childFork,
     childFlowAt,
+    forkingFlow,
     inFirstRound,
     childFan,
     Holder (..),
@@ -1362,26 +1363,33 @@ group's 'State.Category.Flow.Await' the child joins. A fork of agents, the
 researchers, is none.
 -}
 childFork :: OpenGraph -> Place -> Maybe (Edge Node, ScopedFan)
-childFork g place = case Map.lookup place g.groupStates of
-    Just (Forking group) -> case group.runner of
-        ChildRuns _ -> do
-            edge <- step g place (fanEvent Spawns (placeName place))
-            (edge,)
-                <$> listToMaybe
-                    [ ScopedFan awaited.scope (Name name)
-                    | (awaited, Awaiting other) <- Map.toList g.groupStates
-                    , other == group
-                    , StateName name <- [awaited.name]
-                    ]
-        Agents _ -> Nothing
-    Just (Awaiting _) -> Nothing
-    Nothing -> Nothing
+childFork g place = do
+    (group, _) <- childRunsAt g place
+    edge <- step g place (fanEvent Spawns (placeName place))
+    (edge,)
+        <$> listToMaybe
+            [ ScopedFan awaited.scope (Name name)
+            | (awaited, Awaiting other) <- Map.toList g.groupStates
+            , other == group
+            , StateName name <- [awaited.name]
+            ]
 
 -- | The flow of the child runs a 'State.Category.Flow.Fork' at the place starts, if it starts runs.
 childFlowAt :: OpenGraph -> Place -> Maybe FlowName
-childFlowAt g place = case Map.lookup place g.groupStates of
+childFlowAt g place = snd <$> childRunsAt g place
+
+-- | 'childFlowAt' at a node: none off a state.
+forkingFlow :: OpenGraph -> Node -> Maybe FlowName
+forkingFlow g = \case
+    At place -> childFlowAt g place
+    Out -> Nothing
+    Exit -> Nothing
+
+-- | The group a 'State.Category.Flow.Fork' at the place starts, and its flow, when it starts child runs.
+childRunsAt :: OpenGraph -> Place -> Maybe (GroupOf, FlowName)
+childRunsAt g place = case Map.lookup place g.groupStates of
     Just (Forking group) -> case group.runner of
-        ChildRuns flow -> Just flow
+        ChildRuns flow -> Just (group, flow)
         Agents _ -> Nothing
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing

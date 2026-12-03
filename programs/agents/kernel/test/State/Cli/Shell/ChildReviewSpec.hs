@@ -252,18 +252,14 @@ verdicts r1 r2 =
 engineerAtReview :: IORef World -> IO Text
 engineerAtReview world = do
     _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
-    mapM_
-        ( \text -> succeeded =<< state world ["requirement", "add", "--source", "plan", text]
-        )
-        ["One", "Two"]
+    addRequirements world
     runOf world
 
 -- | An engineer run at @/work@ holding requirements R1 and R2; its id.
 engineerWithRequirements :: IORef World -> IO RunId
 engineerWithRequirements world = do
     engineer <- startedRun world
-    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
-    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
+    addRequirements world
     maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
 
 {- | A review run of the PR started under this run, in 'childWorktree',

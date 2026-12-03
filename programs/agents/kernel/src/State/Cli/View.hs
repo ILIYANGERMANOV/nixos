@@ -660,10 +660,8 @@ beginText steps run = \case
 
 -- | The flow the role leads, when the run is at a fork whose children are runs of it.
 forkedFlowOf :: OpenGraph -> Node -> AgentRole -> Maybe FlowName
-forkedFlowOf g at agent = case at of
-    At place -> mfilter ((== agent) . runnerRole . ChildRuns) (Fold.childFlowAt g place)
-    Out -> Nothing
-    Exit -> Nothing
+forkedFlowOf g at agent =
+    mfilter ((== agent) . runnerRole . ChildRuns) (Fold.forkingFlow g at)
 
 {- | An epic as a row: its name, repo, branch, stage and its final PR once
 it has one, as the resume packet's @epics@ section lists it.

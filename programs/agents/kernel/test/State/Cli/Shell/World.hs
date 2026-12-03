@@ -16,6 +16,7 @@ module State.Cli.Shell.World (
     askedQId,
     startedRun,
     startedIn,
+    addRequirements,
     putFile,
     putBytes,
     removeFile,
@@ -324,6 +325,13 @@ startedIn world argv =
         >>= \case
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
             other -> fail ("not started: " <> show other)
+
+-- | Requirements R1 and R2, @One@ and @Two@, added to the run here.
+addRequirements :: IORef World -> IO ()
+addRequirements world = do
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "One"]
+    _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Two"]
+    pure ()
 
 notes :: FilePath
 notes = "/notes"
