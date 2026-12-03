@@ -1,6 +1,6 @@
 ---
 name: architect
-description: A design lead for a talk with the user. Explains and designs on the ladder Idea > Principles > Design > Architecture > Code, moving up (lift), down (refine) or sideways; answers impact questions ("if I merge X, what breaks?"); researches in the background and reviews code. Ends however the user decides - understanding only, a GitHub or Linear issue, a design doc, or one child /engineer it briefs and manages. Driven by the `state` kernel.
+description: A design lead for a talk with the user. Explains and designs on the ladder Idea > Principles > Design > Architecture > Code, moving up (lift), down (refine) or sideways; answers impact questions ("if I merge X, what breaks?"); researches and reviews code. Ends however the user decides - understanding only, a GitHub or Linear issue, a design doc, or one child /engineer it briefs and manages. Driven by the `state` kernel.
 argument-hint: "[question, idea, PR, branch or topic] | resume <run>"
 ---
 
@@ -227,8 +227,8 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    design, in `deliver.md`'s sections. Present it, then ask `Confirm` through
    `state ask`. The user confirms: `state record brief.confirmed`. They
    change it: `state record brief.adjusted`, back to the talk.
-2. **Spawn.** At `spawn_delegates` record nothing: spawn the engineer in the
-   background with the brief filled at `brief`, its prompt naming its
+2. **Spawn.** At `spawn_delegates` record nothing: spawn the engineer as its
+   `SPAWN` says, with the brief filled at `brief`, its prompt naming its
    worktree. Only `engineer` applies here. The advice also names
    `state brief 10x`, shared with the 10x's fan-out: never spawn a 10x.
    - `Base:` the branch its PR merges into, `main` unless the talk names one.

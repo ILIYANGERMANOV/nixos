@@ -30,7 +30,7 @@ Brief: write the child engineer's brief, as the skill says, and present it. Reco
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
-Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
+Review: spawn a review-lead on the code the talk names, in the background or not as its option says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
 RUN end your turn
@@ -102,7 +102,7 @@ SPAWN review-lead background: no
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
-Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
+Review: spawn a review-lead on the code the talk names, in the background or not as its option says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == ticket
 RUN state record ticket.written <url>
@@ -199,7 +199,7 @@ Brief: write the child engineer's brief, as the skill says, and present it. Reco
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
-Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
+Review: spawn a review-lead on the code the talk names, in the background or not as its option says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
 RUN end your turn
@@ -271,7 +271,7 @@ SPAWN review-lead background: no
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
-Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
+Review: spawn a review-lead on the code the talk names, in the background or not as its option says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == ticket
 RUN state record ticket.written <url>
@@ -368,7 +368,7 @@ Brief: write the child engineer's brief, as the skill says, and present it. Reco
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.
 Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
-Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
+Review: spawn a review-lead on the code the talk names, in the background or not as its option says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
 RUN end your turn
@@ -440,7 +440,7 @@ SPAWN review-lead background: no
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
-Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
+Review: spawn a review-lead on the code the talk names, in the background or not as its option says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == ticket
 RUN state record ticket.written <url>

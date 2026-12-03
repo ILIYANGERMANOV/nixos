@@ -1,7 +1,7 @@
 {- | The architect flow: a talk with the user about a design, at the level
 each answer needs. One discussion, the agent's choice each round: explain,
 ask a design question, spawn a researcher on a fact gap or a review-lead on
-code, both in the background, write the issue or a doc, or brief one child
+code, write the issue or a doc, or brief one child
 engineer, which starts once the user confirms the brief. @enough@ waits for
 every researcher and merges their notes; the run then waits for every
 review-lead and the child engineer, and its end names the notes, the issue's
