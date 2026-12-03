@@ -80,10 +80,9 @@ goes on as prose in the PR body or a hand-back.
 **Resume.** A worker that handed back is gone. Spawn a fresh worker of the
 same role with its brief, the answer, the delta plan when there is one, and
 "continue from commit `<sha>`: its body says what remains; when it says it
-does not build, make it build first". A slice's worker gets its successor as
-`state next` advises, `SPAWN implementer --slice <id>`, on the slice's branch
-and from its commit. The kernel reads `Remaining:` from the hand-back, not
-the commit: a `READY` without it counts the slice done. Commits are never
+does not build, make it build first". A slice's successor works on the
+slice's branch. The kernel reads `Remaining:` from the hand-back, not the
+commit: a `READY` without it counts the slice done. Commits are never
 reverted unless the user asks. The same question back in 2 rounds in a row, whatever the commit,
 trips the stuck guard.
 

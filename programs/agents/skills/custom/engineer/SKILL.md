@@ -53,7 +53,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is `state brief <role>` plus the step's own part below |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is `state brief <role> [--slice <id>]` plus the step's own part below |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -233,8 +233,8 @@ correction; gather again for it only, keeping all you learned and the Fuel.
 
 ### Build: draft, slice, implement, refactor
 
-**Draft.** As `state next` says, `<base>` being `main` unless your brief
-names one. The draft PR's body is the agreed plan: goals, decisions,
+**Draft.** Open it as `state next` says; `<base>` is `main` unless your
+brief names one. The draft PR's body is the agreed plan: goals, decisions,
 trade-offs & gaps, the `Fuel:` line and the **acceptance criteria** - each
 goal as a checkable statement, input to observable outcome. A plan touching auth, sessions,
 authorization, databases, secrets or CI states `Security-sensitive: <topics>`
@@ -243,20 +243,20 @@ your instructions say how (`add_repo`, `subscribe_pr_activity`). A round (`--pr`
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
 
-**Slice.** A slice is what one implementer explores and builds, as it
-spawns no agent. Its one-line brief names the targeted checks (never the
-full check) and the notes sections it needs. Draw an `--after` edge only for
-merged work the slice needs, and say why in its brief.
+**Slice.** A slice is what one implementer builds, spawning no agent. Its
+one-line brief names the targeted checks (never the full check) and the
+notes sections it needs. Slices editing the same files get an edge.
 
-**Implement.** Give each slice its own branch and worktree off the PR branch.
-Its prompt is `state brief implementer --slice <id>`, plus those and the sha
-the slice it builds on started from. On `READY`, merge its branch into the PR
-branch (a fast-forward in a chain), then `state slice merged <id> <sha>`.
-Resolve a conflict there, or add a slice for it. Changing a running slice
-makes a new brief version: steer its worker by message, or stop and respawn
-it. A missed hook: `state slice spawned|stopped <id>`, or `state handback
-implementer --slice <id>`. Add any security-sensitive topic a worker reports
-to the plan's line.
+**Implement.** Each slice's prompt adds its worktree and branch, cut from
+the PR branch once all it waits on merged, and its sha before they merged.
+Merge a slice `state next` calls done, push the PR branch, then `state slice
+merged <id> <sha>`. Resolve a conflict there or in a new slice. To steer a
+running slice: `state slice change <id> "<brief>"`, then message its worker
+the new brief and "hand back with `Brief: v<n>`". To drop one: stop its
+worker (`state slice stopped <id>` if unrecorded), `state slice change` its
+dependents' `--after`, then `state slice drop`. A respawn spends a retry,
+unless for a new brief version. Add a security-sensitive topic a worker
+reports to the plan's line.
 
 **Refactor.** One fresh refactorer; keep only its hand-back. Its proposals,
 the bigger refactors past the diff, are one `Scope` question with their scope

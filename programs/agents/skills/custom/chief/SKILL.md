@@ -99,6 +99,8 @@ request -> fuel -> route -> branch, inline -> next -> request | done
   tool). `final` goes to `next`, not to a describe: never `final` with
   chosen rows while a Re-review is left, `loop` them to a fixer instead;
   rows still chosen at `final` go in the result for the user.
+- **Building block.** Run `building/slice` and `building/implement` as
+  `/engineer`'s Slice and Implement say.
 - **Ask through `state ask`.** Never ask the user before
   `state ask`; then do what it, or the next `state next`, prints:
 
