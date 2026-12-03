@@ -851,7 +851,12 @@ spec = describe "State.Run.Fold" $ do
             atReady = toCi <> [stepTook (AwaitCiGreen sha)]
             -- Back at ready by hand, so the next feedback has work to re-enter.
             backAtReady = Overridden (StateName "ready") "the work is ready again"
-            requirement n = (requirementId n, Requirement.Versioned (Requirement.Version 1) (Requirement.Requirement Requirement.Feedback (titled "make it blue")))
+            requirement n =
+                ( requirementId n
+                , Requirement.Versioned
+                    (Requirement.Version 1)
+                    (Requirement.Requirement Requirement.Feedback (titled "make it blue"))
+                )
             reentered = fmap (\state -> (atName state, Requirement.live state.requirements))
         for_
             [ ("refactor", atRefactor)
@@ -880,7 +885,9 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Left (FeedbackRefused Feedback.BeforeImplement)
 
         it "is refused past Low's two re-entries: the user is asked" $
-            fedAt Low (happyPath <> [feedback 1, backAtReady, feedback 2, backAtReady, feedback 3])
+            fedAt
+                Low
+                (happyPath <> [feedback 1, backAtReady, feedback 2, backAtReady, feedback 3])
                 `shouldBe` Left (FeedbackRefused (Feedback.UsedUp 2))
 
         it "goes back to slice again once the user extends at the cap" $

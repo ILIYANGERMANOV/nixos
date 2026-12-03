@@ -2131,7 +2131,10 @@ explain g fuel at = \case
         Feedback.BeforeImplement ->
             refused
                 "feedback"
-                ("the run is at " <> atText at <> ": no slice is implemented yet, nothing to re-enter")
+                ( "the run is at "
+                    <> atText at
+                    <> ": no slice is implemented yet, nothing to re-enter"
+                )
                 feedbackAsRequirement
         Feedback.AtAwait ->
             refused

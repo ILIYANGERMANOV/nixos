@@ -465,7 +465,10 @@ genFedBack :: Gen [Event]
 genFedBack = genAcceptedWith userSays [] g
   where
     userSays state =
-        [ (2, pure [FedBack (Requirement.nextId state.requirements) (titled "make it blue")])
+        [
+            ( 2
+            , pure [FedBack (Requirement.nextId state.requirements) (titled "make it blue")]
+            )
         , (1, pure [Extended "go on"])
         ]
 

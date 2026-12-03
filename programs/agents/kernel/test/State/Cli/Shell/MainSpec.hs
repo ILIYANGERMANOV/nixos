@@ -2232,25 +2232,6 @@ grandNotes = "/grand"
 midWorktree = "/mid-work"
 grandWorktree = "/grand-work"
 
--- | A Balanced run to its first Simplify of the PR.
-toSimplifyPr :: [Act]
-toSimplifyPr =
-    Record ["fuel.set", "balanced"]
-        : toImplement
-            <> [ ChildReview [] []
-               , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               ]
-
-balancedPath :: [Act]
-balancedPath =
-    toSimplifyPr
-        <> [ Handback "fixer" simplified
-           , Record ["await_ci.green"]
-           , Record ["ready.done", prUrl]
-           ]
-
 balancedTranscript :: [Text]
 balancedTranscript =
     [ "fuel.set -> gather"

@@ -83,6 +83,8 @@ module State.Cli.Shell.World (
     reviewed,
     simplified,
     toImplement,
+    toSimplifyPr,
+    balancedPath,
     atReview,
     toSliceStep,
     atImplement,
@@ -102,6 +104,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -390,10 +393,27 @@ child's id.
 childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
 childJudged world parent groups judgement = do
     atWorktree world childWorktree
+    -- A finished run's notes dir starts no other: a later child takes the next one free.
+    taken <- (.disk.dirs) <$> readIORef world
+    let fresh =
+            fromMaybe
+                "/review"
+                ( find
+                    (`Set.notMember` taken)
+                    ("/review" : ["/review-" <> show n | n <- [2 :: Int ..]])
+                )
     child <-
         startedIn
             world
-            ["--notes", "/review", "--parent", parent, "--flow", "review", "--pr", prUrl]
+            [ "--notes"
+            , Text.pack fresh
+            , "--parent"
+            , parent
+            , "--flow"
+            , "review"
+            , "--pr"
+            , prUrl
+            ]
     mapM_
         (succeeded <=< state world)
         [ ["record", "fuel.set", "low"]
@@ -844,6 +864,8 @@ data Act
       groups, then its judge's rows and verdicts ('childReview').
       -}
       ChildReview [Text] [Text]
+    | -- | The user's feedback, these words: @state feedback@.
+      Feedback [Text]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers.
@@ -885,6 +907,7 @@ driveOut world acts = do
         ChildReview groups judgement -> do
             parent <- runOf world
             [] <$ childReview world parent groups judgement
+        Feedback said -> succeeded =<< state world ("feedback" : said)
     plan = notes </> "plan.md"
 
 -- | The @recorded <seq> <event> -> <state>@ lines of an output, without their sequence numbers.
@@ -905,6 +928,25 @@ atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 -- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]
 toImplement = atImplement <> built
+
+-- | A Balanced run to its first Simplify of the PR.
+toSimplifyPr :: [Act]
+toSimplifyPr =
+    Record ["fuel.set", "balanced"]
+        : toImplement
+            <> [ ChildReview [] []
+               , Record ["pick.final"]
+               , Handback "fixer" ready
+               , Handback "fixer" ready
+               ]
+
+balancedPath :: [Act]
+balancedPath =
+    toSimplifyPr
+        <> [ Handback "fixer" simplified
+           , Record ["await_ci.green"]
+           , Record ["ready.done", prUrl]
+           ]
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]

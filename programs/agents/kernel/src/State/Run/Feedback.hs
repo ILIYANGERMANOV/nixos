@@ -53,7 +53,8 @@ data Refusal
 {- | The slice state feedback sends the run back to, from where it is, with
 this many re-entries spent since its start or the last extend; or why not.
 -}
-reentry :: OpenGraph -> RunFlow -> Fuel -> Natural -> Node -> Either Refusal Place
+reentry ::
+    OpenGraph -> RunFlow -> Fuel -> Natural -> Node -> Either Refusal Place
 reentry g flow fuel spent at = case runFlowName flow of
     EngineerFlow -> case (named (stepName SliceS), named (stepName Implement)) of
         ([slice], [implement]) -> slice <$ (reentersFrom implement >> underCap)
@@ -68,7 +69,8 @@ reentry g flow fuel spent at = case runFlowName flow of
     reentersFrom implement = case at of
         At place
             | Just (Awaiting _) <- Map.lookup place g.groupStates -> Left AtAwait
-            | place /= implement && Set.member place (reachable implement g.edges) -> Right ()
+            | place /= implement && Set.member place (reachable implement g.edges) ->
+                Right ()
             | otherwise -> Left BeforeImplement
         Out -> Right ()
         Exit -> Right ()

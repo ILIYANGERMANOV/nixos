@@ -186,6 +186,47 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
 
+    describe "the user's feedback, with no hook" $
+        it "re-enters a ready run at slice, on through a fresh child review to ready" $ \world -> do
+            outs <-
+                driveOut
+                    world
+                    (balancedPath <> [Feedback ["make", "it", "blue"]] <> rebuilt)
+            events <- map (.event) <$> logged world
+            let again = drop (length balancedPath + 1) outs
+
+            take 4 (concat (take 1 again))
+                `shouldBe` [ "R1 (v1): make it blue"
+                           , "recorded 31 feedback -> slice"
+                           , "next: state next"
+                           , "RUN one option below"
+                           ]
+            recorded (concat again)
+                `shouldBe` [ "feedback -> slice"
+                           , "slice_added -> slice"
+                           , "slice.done -> implementers"
+                           , "slice_spawned -> implementers"
+                           , "slice_handed_back -> implementers"
+                           , "slice_merged -> skip_refactor"
+                           , "skip_refactor.skip -> spawn_review"
+                           , "pick.final -> describe"
+                           , "describe.done -> visual"
+                           , "visual.done -> simplify_pr"
+                           , "simplify_pr.done -> await_ci"
+                           , "await_ci.green -> ready"
+                           , "ready.done -> out"
+                           ]
+            -- The fresh child review judged the feedback's requirement.
+            events
+                `shouldContain` [ stepTook
+                                    ( PickFinal
+                                        ( Picks
+                                            Set.empty
+                                            (Map.singleton (Keyed (requirementId 1) (Version 1)) Met)
+                                        )
+                                    )
+                                ]
+
     it "a standalone review run still lists its own requirements" $ \world -> do
         _ <- startedIn world ["--flow", "review", "--pr", prUrl]
         _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Own"]
@@ -253,3 +294,23 @@ sweptAlone world parent = do
     reviewUnder world parent "low" ["code", "--trivial"]
     _ <- succeeded =<< state world ["record", "group.done"]
     pure ()
+
+{- | After the user's feedback at a finished run: a slice for it built and
+merged, the refactor run, a fresh child review that judges the feedback's
+requirement met, then describe and ship to ready.
+-}
+rebuilt :: [Act]
+rebuilt =
+    [ Slicing ["add", "s2", "Make", "it", "blue"]
+    , Record ["slice.done"]
+    , Slicing ["spawned", "s2"]
+    , SliceHandback "s2" ready
+    , Merged "s2"
+    , ChildReview ["R1"] ["--verdict", "R1=met"]
+    , Record ["pick.final"]
+    , Handback "fixer" ready
+    , Handback "fixer" ready
+    , Handback "fixer" simplified
+    , Record ["await_ci.green"]
+    , Record ["ready.done", prUrl]
+    ]

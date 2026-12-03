@@ -2037,7 +2037,12 @@ from a state past implement, a finished run's included, under its Fuel's
 cap of re-entries ('Feedback.reentry').
 -}
 fedBack ::
-    OpenGraph -> Natural -> RunState -> RequirementId -> NonBlank -> Either Refusal RunState
+    OpenGraph ->
+    Natural ->
+    RunState ->
+    RequirementId ->
+    NonBlank ->
+    Either Refusal RunState
 fedBack g n state rid text = do
     slice <-
         Bifunctor.first
@@ -2046,7 +2051,11 @@ fedBack g n state rid text = do
     requirements <-
         Bifunctor.first
             RequirementRefused
-            (Requirement.added rid (Requirement.Requirement Requirement.Feedback text) state.requirements)
+            ( Requirement.added
+                rid
+                (Requirement.Requirement Requirement.Feedback text)
+                state.requirements
+            )
     Right
         (movedTo g n state {requirements, feedbacks = state.feedbacks + 1} (At slice))
 
