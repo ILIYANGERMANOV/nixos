@@ -16,6 +16,10 @@ module State.Step.Fan (
     mergeName,
     fanOf,
     fanNamed,
+    Awaited (..),
+    implementers,
+    reviewAgents,
+    awaitedNamed,
 ) where
 
 import Data.List (find)
@@ -134,6 +138,31 @@ fanOf name =
 -- | The fan-out whose 'State.Category.Flow.Await' state, named by its group, this is.
 fanNamed :: StateName -> Maybe Name
 fanNamed name = find ((== name) . namedState) fanOuts
+
+{- | The work nodes an await's group waits on beyond its open workers:
+a fan-out's tasks, the engineer's slices or a review run's reviewers.
+'State.Run.Fold.awaitedOpen' reads each from its own work.
+-}
+data Awaited = Tasks Name | Slices | Reviewers
+    deriving stock (Eq, Show)
+
+-- | The engineer's group of implementers, one per slice: its await waits on the slices.
+implementers :: Name
+implementers = "implementers"
+
+{- | A review run's group of reviewers: its await waits on the reviewers.
+Not @reviewers@: the architect's group of review leads holds that name.
+-}
+reviewAgents :: Name
+reviewAgents = "review_agents"
+
+-- | The work the 'State.Category.Flow.Await' state, named by its group, waits on: none for another group.
+awaitedNamed :: StateName -> Maybe Awaited
+awaitedNamed name = snd <$> find ((== name) . namedState . fst) awaits
+  where
+    awaits =
+        [(fan, Tasks fan) | fan <- fanOuts]
+            <> [(implementers, Slices), (reviewAgents, Reviewers)]
 
 -- | Each round that leaves its PRs open: another round of the fan-out.
 instance Meter Merge where

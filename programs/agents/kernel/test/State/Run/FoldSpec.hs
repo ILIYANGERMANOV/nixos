@@ -66,9 +66,11 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Flow.Block qualified as Block
+import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.TenX (tenX)
+import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -108,6 +110,7 @@ import State.Run.EventGen (
     logOf,
     oneLine,
     outcomeNames,
+    requirementId,
     run,
     runId,
     sliceId,
@@ -156,7 +159,7 @@ import State.Run.RunGen (
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Step.Build (Outcome (ImplementDone, SliceDone))
+import State.Step.Build (Outcome (ImplementDone, SliceDone), Sing (Refactor))
 import State.Step.Catalog (
     AnyOutcome (..),
     Layer (PickLayer),
@@ -165,7 +168,13 @@ import State.Step.Catalog (
     outcomeEvent,
     termSteps,
  )
-import State.Step.Fan (Outcome (..), Sing (Breakdown, Merge), engineers)
+import State.Step.Fan (
+    Outcome (..),
+    Sing (Breakdown, Merge),
+    engineers,
+    implementers,
+    reviewAgents,
+ )
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
@@ -487,6 +496,73 @@ spec = describe "State.Run.Fold" $ do
         it "takes a pure join's event, logged before the step was one, as a no-op" $
             unseen <$> after (toJoin <> [stepTook (ImplementDone (Commit sha everyArea))])
                 `shouldBe` unseen <$> after toJoin
+
+    describe "an await over span work" $ do
+        -- A fork of span workers straight from the start, joined at collect.
+        let awaiting name =
+                either
+                    (error . show)
+                    id
+                    ( graph
+                        (Combinator.parallel (Group name implementer) Id :> Do Collect :> Do Refactor)
+                    )
+            implementer = AgentRole "implementer"
+            after name events = atName <$> replay (awaiting name) (logOf (started :| events))
+            s1 = sliceId "s1"
+            s2 = sliceId "s2"
+            g1 = GroupId 1
+            g2 = GroupId 2
+            sliced = [SliceAdded (sliceOf "s1" []), SliceAdded (sliceOf "s2" [])]
+            planted =
+                [ ReviewerPlanted (Grouped 1 (requirementId 1 :| []))
+                , ReviewerPlanted (Grouped 2 (requirementId 2 :| []))
+                ]
+            reviewed reviewer =
+                [ ReviewerMoved reviewer ReviewerSent
+                , ReviewerMoved reviewer (ReviewerHandedBack ReadyWord)
+                ]
+        it "stays at the implementers' await while a slice is unsettled" $
+            after implementers (sliced <> [SliceMoved s1 (SliceMerged mergeSha)])
+                `shouldBe` Right (Just (StateName "implementers"))
+        it "leaves the implementers' await once every slice settles" $
+            after
+                implementers
+                (sliced <> [SliceMoved s1 (SliceMerged mergeSha), SliceDropped s2])
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "stays at the review agents' await while a reviewer is unsettled" $
+            after reviewAgents (planted <> reviewed g1)
+                `shouldBe` Right (Just (StateName "review_agents"))
+        it "leaves the review agents' await once every reviewer settles" $
+            after reviewAgents (planted <> reviewed g1 <> reviewed g2)
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "leaves another group's await whatever slices and reviewers are open" $
+            after "others" (sliced <> planted)
+                `shouldBe` Right (Just (StateName "refactor"))
+        it "counts a slice its open worker is at work on once" $
+            ( \state ->
+                [ awaitedOpen (awaiting implementers) state place
+                | place <- Set.toList (places (awaiting implementers))
+                , place.name == StateName "implementers"
+                ]
+            )
+                <$> replay
+                    (awaiting implementers)
+                    ( logOf
+                        ( started
+                            :| sliced
+                            <> [ SliceMoved s1 (WorkerSent 1)
+                               , SpanStarted
+                                    ( SpanStart
+                                        implementer
+                                        (Harness "claude-code")
+                                        "Slice: s1\nBrief: v1\n"
+                                        Nothing
+                                        Nothing
+                                    )
+                               ]
+                        )
+                    )
+                `shouldBe` Right [2]
 
     describe "a lead's spans" $ do
         let fixer = AgentRole "fixer"

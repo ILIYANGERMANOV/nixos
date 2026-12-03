@@ -262,10 +262,11 @@ import State.Step.Build (BuildStep, Outcome (..))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..), stepNamed)
 import State.Step.Catalog qualified as Catalog
 import State.Step.Fan (
+    Awaited (..),
     FanStep,
     Outcome (..),
+    awaitedNamed,
     breakdownName,
-    fanNamed,
     fanOf,
     mergeName,
  )
@@ -2140,23 +2141,41 @@ spend g state recorded = case state.at of
         Right (if spent == 0 then meters else Map.insert metered spent meters)
 
 {- | At a group's 'State.Category.Flow.Await', the 'ledger''s open children
-of its role, and a fan-out's tasks not yet settled with no child running:
-the state is left only at none (an AND-join). None elsewhere.
+of its role, and the work nodes the group waits on not yet settled with no
+worker at work on them ('unworked'): the state is left only at none (an
+AND-join). None elsewhere.
 -}
 awaitedOpen :: OpenGraph -> RunState -> Place -> Natural
 awaitedOpen g state place = case Map.lookup place g.groupStates of
     Just (Awaiting group) ->
         genericLength (filter ((== group.runner) . (.role)) (ledger g state))
-            + sum
-                [ genericLength (filter (`notElem` running fan) (Work.unsettled Task.kind fan))
-                | Just name <- [fanNamed place.name]
-                , let fan = fanIn state.fans (ScopedFan place.scope name)
-                ]
+            + maybe 0 (unworked state place.scope) (awaitedNamed place.name)
     Just (Forking _) -> 0
     Nothing -> 0
+
+{- | The awaited work's live nodes not settled with no worker at work on
+them, as the 'ledger' counts those: a fan-out's tasks with no child
+running, or slices or reviewers with no open span. A run holds one plan of
+slices and one of reviewers, whatever the await's scope.
+-}
+unworked :: RunState -> ScopePath -> Awaited -> Natural
+unworked state scope = \case
+    Tasks name ->
+        let fan = fanIn state.fans (ScopedFan scope name)
+         in idle
+                [ref.task | childRun <- Work.running fan, Tasked ref <- [childRun.child.task]]
+                (Work.unsettled Task.kind fan)
+    Slices ->
+        idle
+            [slice | OnSlice slice <- spanNodes]
+            (Work.unsettled Slice.kind state.slices)
+    Reviewers ->
+        idle
+            [reviewer | OnReviewer reviewer <- spanNodes]
+            (Work.unsettled Reviewer.kind state.reviewers)
   where
-    running fan =
-        [ref.task | childRun <- Work.running fan, Tasked ref <- [childRun.child.task]]
+    spanNodes = map (.node) state.workers
+    idle worked = genericLength . filter (`notElem` worked)
 
 {- | The capped forks whose budget holds the run: a forked child's
 hand-back is recorded at one, in its scope, wherever the run is in the
