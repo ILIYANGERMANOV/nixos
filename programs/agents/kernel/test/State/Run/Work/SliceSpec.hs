@@ -8,7 +8,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog (Gen, PropertyT, cover, forAll, (===))
 import Hedgehog qualified
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -208,26 +208,8 @@ spec = describe "State.Run.Work.Slice" $ do
         "bounded: a slice version's workers never pass 1 + its retries + its successors"
         . hedgehog
         $ do
-            fuel <-
-                forAll (Gen.frequency [(3, pure Low), (1, pure Balanced), (1, pure Max)])
-            plan <- forAll genPlan
-            -- Mostly unfinished endings, so a version's caps come into reach.
-            moves <-
-                forAll
-                    ( Gen.list
-                        (Range.linear 10 80)
-                        ( Gen.frequency
-                            [ (6, pure (Send "s1"))
-                            , (4, pure (HandBack "s1" BriefHandedOver))
-                            , (1, pure (HandBack "s1" BriefFailed))
-                            , (1, pure (Stop "s1"))
-                            , (1, genMove)
-                            ]
-                        )
-                    )
-            let base = lenient edited Work.empty plan
-                work = lenient (movedBy fuel) base moves
-                perVersion =
+            (fuel, work) <- spentVersions
+            let perVersion =
                     Map.fromListWith
                         (+)
                         [ ((slice, attempt.briefed), 1 :: Natural)
@@ -241,29 +223,47 @@ spec = describe "State.Run.Work.Slice" $ do
             cover 5 "a version sent its cap of workers" (workers `elem` perVersion)
             filter (> workers) (Map.elems perVersion) === []
 
+    it
+        "bounded: a slice version's failed or stopped workers never pass 1 + its retries"
+        . hedgehog
+        $ do
+            (fuel, work) <- spentVersions
+            let retried = endedPerVersion (`elem` [Failed, Halted]) work
+                cap = 1 + atFuel fuel Slice.kind.retries
+            cover 5 "a version spent its retries" (cap `elem` retried)
+            filter (> cap) (Map.elems retried) === []
+
+    it
+        "bounded: a slice version's handed-over workers never pass 1 + its successors"
+        . hedgehog
+        $ do
+            (fuel, work) <- spentVersions
+            let handedOver = endedPerVersion (== HandedOver) work
+                cap = 1 + atFuel fuel Slice.kind.runsAs.successors
+            cover 5 "a version spent its successors" (cap `elem` handedOver)
+            filter (> cap) (Map.elems handedOver) === []
+
     it "bounded: a plan never holds more live slices than its cap"
         . hedgehog
         $ do
             fuel <- forAll (Gen.element [Low, Balanced, Max])
             let cap = atFuel fuel Slice.kind.runsAs.perPlan
-            -- Past the cap, with drops freeing room for more adds.
-            edits <-
+            -- Distinct adds, half the time past the cap, so each Fuel's cap comes into reach.
+            count <-
                 forAll
-                    ( Gen.list
-                        (Range.linear 0 (fromIntegral cap + 10))
-                        ( Gen.frequency
-                            [ (6, Add . (`sliceOf` []) . Text.pack . show <$> Gen.int (Range.linear 1 120))
-                            , (1, Drop . sliceId . Text.pack . show <$> Gen.int (Range.linear 1 120))
-                            ]
-                        )
+                    ( Gen.frequency
+                        [ (1, Gen.integral (Range.constant 0 (cap + 10)))
+                        , (1, Gen.integral (Range.constant cap (cap + 10)))
+                        ]
                     )
-            let added = \case
-                    Add slice -> Slice.added fuel 1 slice
-                    Change slice -> Slice.changed slice
-                    Drop slice -> Slice.dropped slice
+            let slices = [sliceOf (Text.pack (show n)) [] | n <- [1 .. count]]
                 live =
-                    fromIntegral (length (Work.nodesOf Slice.kind (lenient added Work.empty edits)))
+                    fromIntegral
+                        ( length
+                            (Work.nodesOf Slice.kind (lenient (Slice.added fuel 1) Work.empty slices))
+                        )
             cover 5 "the plan holds its cap of slices" (live == cap)
+            cover 5 "the plan holds its cap of slices at Max" (fuel == Max && live == cap)
             Hedgehog.assert (live <= cap)
 
     it "replay: merges joined in any order, or one again, give one status"
@@ -313,6 +313,39 @@ fromRight' = either (error . show) id
 lenient ::
     (step -> SliceWork -> Either e SliceWork) -> SliceWork -> [step] -> SliceWork
 lenient take' = foldl (\now step -> fromRight now (take' step now))
+
+-- | A plan and a run of moves at some Fuel, mostly unfinished endings of @s1@, so a version's caps come into reach.
+spentVersions :: PropertyT IO (Fuel, SliceWork)
+spentVersions = do
+    fuel <-
+        forAll (Gen.frequency [(3, pure Low), (1, pure Balanced), (1, pure Max)])
+    plan <- forAll genPlan
+    moves <-
+        forAll
+            ( Gen.list
+                (Range.linear 10 80)
+                ( Gen.frequency
+                    [ (6, pure (Send "s1"))
+                    , (4, pure (HandBack "s1" BriefHandedOver))
+                    , (1, pure (HandBack "s1" BriefFailed))
+                    , (1, pure (Stop "s1"))
+                    , (1, genMove)
+                    ]
+                )
+            )
+    pure (fuel, lenient (movedBy fuel) (lenient edited Work.empty plan) moves)
+
+-- | How many of each slice version's workers ended so, by the version they count toward.
+endedPerVersion ::
+    (Ending -> Bool) -> SliceWork -> Map.Map (SliceId, Revision) Natural
+endedPerVersion counts work =
+    Map.fromListWith
+        (+)
+        [ ((slice, counted), 1)
+        | slice <- map sliceId ids
+        , Attempt _ (Over counted ending) <- Work.attemptsOf work slice
+        , counts ending
+        ]
 
 -- | An edit the lead makes to a slice of the plan.
 data Edit = Add Slice | Change Slice | Drop SliceId
