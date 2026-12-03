@@ -46,12 +46,16 @@ module State.Run.Work (
     Stamp (..),
     Revision (..),
     Refusal (..),
+    ChildRefusal (..),
+    SpanRefusal (..),
     empty,
     asWork,
 
     -- * Edits
     Edit (..),
     edit,
+    dropChild,
+    dropSpan,
     replace,
 
     -- * Status
@@ -113,6 +117,7 @@ module State.Run.Work (
 ) where
 
 import Control.Monad (foldM)
+import Data.Bifunctor (first)
 import Data.Either (isRight)
 import Data.Foldable (toList)
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -313,17 +318,33 @@ data Ending
 data Mark s = Mark {stamp :: Stamp, value :: Maybe s}
     deriving stock (Eq, Show)
 
+{- | Why the plan refuses an edit or a view, whatever runs its kind's
+workers: the refusals every kind meets.
+-}
 data Refusal i
     = -- | The plan has no such node.
       Unknown i
+    | -- | A node added under an id the plan has already.
+      Exists i
+    | -- | The node was dropped: its id is never used again.
+      Dropped i
+    | -- | The edit would make these nodes build on each other in a cycle: each builds on itself.
+      Cycle (NonEmpty i)
+    | -- | The node was not dropped: these live nodes build on it.
+      Needed i (NonEmpty i)
+    | -- | The plan is not done while these nodes are not settled.
+      Unsettled (NonEmpty i)
+    deriving stock (Eq, Show)
+
+-- | Why a kind whose worker is a child run refuses: the plan's refusals, and its children's.
+data ChildRefusal i
+    = ChildGraph (Refusal i)
     | -- | The node's child is still running: a second one is not spawned.
       StillRunning i RunId
     | SpawnedTwice RunId
     | UnknownChild RunId
     | -- | The child finished or stopped: it hands back nothing more.
       ChildOver RunId
-    | -- | The plan is not done while these nodes are not settled.
-      Unsettled (NonEmpty i)
     | -- | A worker works on the node already: one worker per node.
       AtWork i
     | -- | The child stopped and its stop is not triaged yet: no retry before it.
@@ -332,8 +353,11 @@ data Refusal i
       AwaitsUser RunId
     | -- | A new plan while these nodes have a worker at work: it would orphan them.
       Busy (NonEmpty i)
-    | -- | A node added under an id the plan has already.
-      Exists i
+    deriving stock (Eq, Show)
+
+-- | Why a kind whose worker is a span of the lead's session refuses: the plan's refusals, and its spans'.
+data SpanRefusal i
+    = SpanGraph (Refusal i)
     | -- | The plan holds this many live nodes, its cap at the run's Fuel.
       Full Natural
     | -- | A span worker runs on the node: its stop is recorded first.
@@ -348,12 +372,6 @@ data Refusal i
       OutOfSuccessors i Revision
     | -- | A hand-back for the version, but no worker of it was sent.
       NeverSent i Revision
-    | -- | The edit would make these nodes build on each other in a cycle: each builds on itself.
-      Cycle (NonEmpty i)
-    | -- | The node was dropped: its id is never used again.
-      Dropped i
-    | -- | The node was not dropped: these live nodes build on it.
-      Needed i (NonEmpty i)
     deriving stock (Eq, Show)
 
 empty :: (Monoid n) => Work i a s n
@@ -377,16 +395,15 @@ data Edit i a
     = -- | A node joins, last. With no plan yet, it starts one at this seq.
       Add Natural a
     | Change a
-    | Drop i
     | -- | The node waits on these nodes from here on, and on no other.
       Depend i [i]
     deriving stock (Eq, Show)
 
 {- | The plan edited, or the edit refused: every node it builds on is a live
-node, none comes to build on itself, a node added takes an id never used,
-and a node dropped has no worker and no live node building on it. Dropping
-a dropped node holds already. A change to a span node a worker was sent to
-makes its brief's next version; one that changes nothing makes none.
+node, none comes to build on itself, and a node added takes an id never
+used. A change to a span node a worker was sent to makes its brief's next
+version; one that changes nothing makes none. A drop is the runner's
+('dropChild', 'dropSpan'): what keeps a node from leaving depends on it.
 -}
 edit ::
     (Ord i, Eq a) =>
@@ -404,15 +421,6 @@ edit kind change work = case change of
         found <- known kind (kind.key node) work
         rebriefed found node <$> changed node
     Depend node deps -> known kind node work >>= changed . kind.withAfter deps
-    Drop node -> case (lookupNode kind work node, Set.member node work.dropped) of
-        (Nothing, True) -> Right work
-        (Nothing, False) -> Left (Unknown node)
-        (Just _, _) -> do
-            idle kind node work
-            case NonEmpty.nonEmpty
-                [kind.key other | other <- nodesOf kind work, node `elem` refs kind other] of
-                Just needing -> Left (Needed node needing)
-                Nothing -> Right work {dropped = Set.insert node work.dropped}
   where
     unknownIn node = filter (isNothing . lookupNode kind work) (refs kind node)
     appended n node = case work.breakdown of
@@ -442,6 +450,52 @@ edit kind change work = case change of
         (True, _) -> edited
     next (Revision version) = Revision (version + 1)
 
+{- | The child-run kind's node leaves the plan, its id never used again:
+refused while a child of it runs or a worker is at work on it ('idle'), or
+a live node builds on it. Dropping a dropped node holds already.
+-}
+dropChild ::
+    (Ord i) =>
+    Kind AsChildRun i a s ->
+    i ->
+    Work i a s n ->
+    Either (ChildRefusal i) (Work i a s n)
+dropChild kind node work = withdrawn ChildGraph (idle kind node work) kind node work
+
+{- | The span kind's node leaves the plan, as 'dropChild' drops one: refused
+while a span worker of it runs unstopped.
+-}
+dropSpan ::
+    (Ord i) =>
+    Kind AsSpan i a s -> i -> Work i a s n -> Either (SpanRefusal i) (Work i a s n)
+dropSpan kind node work = withdrawn SpanGraph unstopped kind node work
+  where
+    unstopped = case spanning work node of
+        True -> Left (Unstopped node)
+        False -> Right ()
+
+{- | The node dropped, or why not: @idleNow@ is the runner's refusal of a
+live node's drop, met before a live node building on it is.
+-}
+withdrawn ::
+    (Ord i) =>
+    (Refusal i -> r) ->
+    Either r () ->
+    Kind w i a s ->
+    i ->
+    Work i a s n ->
+    Either r (Work i a s n)
+withdrawn graph idleNow kind node work =
+    case (lookupNode kind work node, Set.member node work.dropped) of
+        (Nothing, True) -> Right work
+        (Nothing, False) -> Left (graph (Unknown node))
+        (Just _, _) -> do
+            idleNow
+            case NonEmpty.nonEmpty
+                [kind.key other | other <- nodesOf kind work, node `elem` refs kind other] of
+                Just needing -> Left (graph (Needed node needing))
+                Nothing -> Right work {dropped = Set.insert node work.dropped}
+
 -- | The nodes a node builds on: those it waits on, then the others.
 refs :: Kind w i a s -> a -> [i]
 refs kind node = kind.after node <> kind.buildsOn node
@@ -465,18 +519,18 @@ fact of its nodes.
 -}
 replace ::
     (Ord i, Eq a, Monoid n) =>
-    Kind w i a s ->
+    Kind AsChildRun i a s ->
     Natural ->
     NonEmpty a ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (ChildRefusal i) (Work i a s n)
 replace kind n nodes work = case NonEmpty.nonEmpty (map kind.key (busy kind work)) of
     Just working -> Left (Busy working)
     Nothing ->
         ( \fresh ->
             fresh {replaced = work.replaced <> foldMap (pure . replacedBy) work.breakdown}
         )
-            <$> foldM (flip (edit kind)) empty (Add n <$> nodes)
+            <$> first ChildGraph (foldM (flip (edit kind)) empty (Add n <$> nodes))
   where
     replacedBy listed = Replaced listed work.dropped work.marks work.children work.notes
 
@@ -542,9 +596,9 @@ grow ::
     Natural ->
     a ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (SpanRefusal i) (Work i a s n)
 grow kind fuel n node work = do
-    grown <- edit kind (Add n node) work
+    grown <- first SpanGraph (edit kind (Add n node) work)
     case compare (fromIntegral (length (nodesOf kind grown))) cap of
         GT -> Left (Full cap)
         EQ -> Right grown
@@ -566,9 +620,9 @@ sent ::
     i ->
     Revision ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (SpanRefusal i) (Work i a s n)
 sent kind fuel node version work = do
-    _ <- known kind node work
+    _ <- first SpanGraph (known kind node work)
     case ( Attempt version Runs `elem` tried
          , compare version (versionOf work node)
          , closed kind fuel work node version
@@ -620,14 +674,14 @@ one: a missed spawn hook makes a real second hand-back look like the first.
 -}
 ended ::
     (Ord i) =>
-    Kind w i a s ->
+    Kind AsSpan i a s ->
     i ->
     Revision ->
     Ending ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (SpanRefusal i) (Work i a s n)
 ended kind node version ending work = do
-    _ <- known kind node work
+    _ <- first SpanGraph (known kind node work)
     case ( version > versionOf work node
          , closing (\attempt -> attempt.briefed <= version) (Over version ending) tried
          , ending `elem` endingsAt work node version
@@ -644,7 +698,7 @@ ended kind node version ending work = do
 -}
 halt ::
     (Ord i) =>
-    Kind w i a s -> i -> Work i a s n -> Either (Refusal i) (Work i a s n)
+    Kind AsSpan i a s -> i -> Work i a s n -> Either (Refusal i) (Work i a s n)
 halt kind node work = case (lookupNode kind work node, Set.member node work.dropped) of
     (Nothing, False) -> Left (Unknown node)
     (Nothing, True) -> Right halted
@@ -715,20 +769,21 @@ sent one runs again.
 -}
 spawning ::
     (Ord i) =>
-    Kind w i a s ->
+    Kind AsChildRun i a s ->
     Stamp ->
     [RunId] ->
     i ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (ChildRefusal i) (Work i a s n)
 spawning kind stamp asking node work = do
-    _ <- known kind node work
+    _ <- first ChildGraph (known kind node work)
     vacant kind asking node work
     Right (takenUp kind stamp node work)
 
 -- | The node may take a new worker: none works on it, and it is 'free'.
 vacant ::
-    (Ord i) => Kind w i a s -> [RunId] -> i -> Work i a s n -> Either (Refusal i) ()
+    (Ord i) =>
+    Kind w i a s -> [RunId] -> i -> Work i a s n -> Either (ChildRefusal i) ()
 vacant kind asking node work = case Set.member node work.atWork || spanning work node of
     True -> Left (AtWork node)
     False -> free kind asking node work
@@ -739,15 +794,15 @@ runs until it finishes or stops.
 -}
 spawned ::
     (Ord i) =>
-    Kind w i a s ->
+    Kind AsChildRun i a s ->
     Stamp ->
     [RunId] ->
     Child ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (ChildRefusal i) (Work i a s n)
 spawned kind stamp asking child work = case kind.childNode child of
     Tasked node -> do
-        _ <- known kind node work
+        _ <- first ChildGraph (known kind node work)
         new
         free kind asking node work
         Right (joining (takenUp kind stamp node work))
@@ -762,7 +817,8 @@ spawned kind stamp asking child work = case kind.childNode child of
 stop is triaged, and no question of its children is open (@asking@).
 -}
 free ::
-    (Ord i) => Kind w i a s -> [RunId] -> i -> Work i a s n -> Either (Refusal i) ()
+    (Ord i) =>
+    Kind w i a s -> [RunId] -> i -> Work i a s n -> Either (ChildRefusal i) ()
 free kind asking node work = case ( runningOn kind node work
                                   , find ((== Tasked node) . kind.childNode . fst) (untriaged kind work)
                                   , askingUp
@@ -801,11 +857,11 @@ on its node. A node set aside and resumed runs again, as one sent a new child do
 -}
 resumed ::
     (Ord i) =>
-    Kind w i a s ->
+    Kind AsChildRun i a s ->
     Stamp ->
     RunId ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (ChildRefusal i) (Work i a s n)
 resumed kind stamp run work = case lookupChild work run of
     Nothing -> Left (UnknownChild run)
     Just found
@@ -829,11 +885,11 @@ triaged run work = work {children = map mark work.children}
 -- | A child's hand-back: its node has no worker at work until the lead sends one.
 handedBack ::
     (Ord i) =>
-    Kind w i a s ->
+    Kind AsChildRun i a s ->
     RunId ->
     Said ->
     Work i a s n ->
-    Either (Refusal i) (Work i a s n)
+    Either (ChildRefusal i) (Work i a s n)
 handedBack kind run said work = case lookupChild work run of
     Nothing -> Left (UnknownChild run)
     Just found
@@ -859,16 +915,14 @@ restarted work = work {atWork = Set.empty, spans = Map.map (map halting) work.sp
 release :: (Ord i) => i -> Work i a s n -> Work i a s n
 release node work = work {atWork = Set.delete node work.atWork}
 
--- | No child of the node runs, no worker is at work on it and no span worker runs unstopped.
-idle :: (Ord i) => Kind w i a s -> i -> Work i a s n -> Either (Refusal i) ()
-idle kind node work = case ( runningOn kind node work
-                           , Set.member node work.atWork
-                           , spanning work node
-                           ) of
-    (Just child, _, _) -> Left (StillRunning node child.child.run)
-    (Nothing, True, _) -> Left (AtWork node)
-    (Nothing, False, True) -> Left (Unstopped node)
-    (Nothing, False, False) -> Right ()
+-- | No child of the node runs and no worker is at work on it.
+idle ::
+    (Ord i) =>
+    Kind AsChildRun i a s -> i -> Work i a s n -> Either (ChildRefusal i) ()
+idle kind node work = case (runningOn kind node work, Set.member node work.atWork) of
+    (Just child, _) -> Left (StillRunning node child.child.run)
+    (Nothing, True) -> Left (AtWork node)
+    (Nothing, False) -> Right ()
 
 -- | The plan's live nodes, in its order: none before it.
 nodesOf :: (Ord i) => Kind w i a s -> Work i a s n -> [a]

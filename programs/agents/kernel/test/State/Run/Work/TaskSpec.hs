@@ -32,6 +32,7 @@ import State.Run.EventGen (
  )
 import State.Run.RunGen (plainTask)
 import State.Run.Work (
+    ChildRefusal (..),
     ChildRun (..),
     Refusal (..),
     Stamp (..),
@@ -281,11 +282,11 @@ spec = describe "State.Run.Work.Task" $ do
             ]
             >>= leave
         )
-            `shouldBe` Left (WorkRefused (Unsettled (t1 :| [])))
+            `shouldBe` Left (WorkRefused (ChildGraph (Unsettled (t1 :| []))))
 
     it "does not settle a task whose PR is in CI" $
         (applied [moved 2 t1 (InCi (Url "pr"))] >>= leave)
-            `shouldBe` Left (WorkRefused (Unsettled (t1 :| [])))
+            `shouldBe` Left (WorkRefused (ChildGraph (Unsettled (t1 :| []))))
 
     it "refuses a second child for a task whose child runs" $
         applied [spawned 2 [] (childFor "c1" t1), spawned 3 [] (childFor "c2" t1)]
@@ -305,7 +306,7 @@ spec = describe "State.Run.Work.Task" $ do
 
     it "refuses a task the breakdown lacks" $
         applied [held (TaskId "t9") (Url "u")]
-            `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+            `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
 
     it "spawns a task only once its dependency merged, not while it is in review" $ do
         let reviewed =
@@ -380,15 +381,15 @@ spec = describe "State.Run.Work.Task" $ do
                 >>= added PastBreakdown 1 (plainTask "fix" [])
                 >>= leave
             )
-                `shouldBe` Left (WorkRefused (Unsettled (TaskId "fix" :| [])))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unsettled (TaskId "fix" :| []))))
 
         it "is refused under an id the fan-out has" $
             added PastBreakdown 1 (plainTask "t1" []) oneTask
-                `shouldBe` Left (WorkRefused (Exists t1))
+                `shouldBe` Left (WorkRefused (ChildGraph (Exists t1)))
 
         it "is refused depending on a task the fan-out lacks" $
             added PastBreakdown 1 (plainTask "fix" ["t9"]) oneTask
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
 
         it "is refused based on a task the fan-out lacks" $
             added
@@ -396,7 +397,7 @@ spec = describe "State.Run.Work.Task" $ do
                 1
                 (plainTask "fix" []) {Artifact.base = OnTask (TaskId "t9")}
                 oneTask
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
 
         it "joins the breakdown's seq, or with none starts one at its own" $
             map
@@ -423,7 +424,7 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` Right [OnDefault, OnTask t1]
         it "is refused on a task the breakdown lacks" $
             rebased (TaskId "t9") OnDefault DepsKept twoTasks
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
         it "may name a later task of the breakdown" $
             map (.base) . listedTasks <$> rebased t1 (OnTask t2) DepsKept independent
                 `shouldBe` Right [OnTask t2, OnDefault]
@@ -440,13 +441,13 @@ spec = describe "State.Run.Work.Task" $ do
                 `shouldBe` Right [t1, t2]
         it "is refused naming a dependency the breakdown lacks, before any cycle" $
             rebased t1 (OnTask t1) (DepsSet (Set.fromList [TaskId "t9"])) twoTasks
-                `shouldBe` Left (WorkRefused (Unknown (TaskId "t9")))
+                `shouldBe` Left (WorkRefused (ChildGraph (Unknown (TaskId "t9"))))
         it "is refused basing the task on itself, a cycle" $
             rebased t1 (OnTask t1) DepsKept twoTasks
-                `shouldBe` Left (WorkRefused (Cycle (t1 :| [])))
+                `shouldBe` Left (WorkRefused (ChildGraph (Cycle (t1 :| []))))
         it "is refused making the task depend on itself, a cycle" $
             rebased t1 OnDefault (DepsSet (Set.fromList [t1])) twoTasks
-                `shouldBe` Left (WorkRefused (Cycle (t1 :| [])))
+                `shouldBe` Left (WorkRefused (ChildGraph (Cycle (t1 :| []))))
         it "is refused closing a cycle through another task, naming both" $
             -- t2 depends on t1: t1 on t2's branch would build on itself.
             cycleOf (rebased t1 (OnTask t2) DepsKept twoTasks)
@@ -718,7 +719,7 @@ edited n = \case
 -- | The tasks of the cycle a base change was refused for, in any order.
 cycleOf :: Either Task.Refusal TaskWork -> Maybe (Set.Set TaskId)
 cycleOf = \case
-    Left (WorkRefused (Cycle ring)) -> Just (Set.fromList (toList ring))
+    Left (WorkRefused (ChildGraph (Cycle ring))) -> Just (Set.fromList (toList ring))
     _ -> Nothing
 
 isCycle :: Task.Refusal -> Bool
@@ -820,7 +821,7 @@ settled :: TaskWork -> TaskId -> Bool
 settled = Work.settledAt kind
 
 leave :: TaskWork -> Either Task.Refusal ()
-leave = Bifunctor.first WorkRefused . Work.leave kind
+leave = Bifunctor.first (WorkRefused . ChildGraph) . Work.leave kind
 
 listedTasks :: TaskWork -> [Task]
 listedTasks = Work.nodesOf kind

@@ -243,7 +243,8 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` Right (Just (StateName "merge"))
         it "refuses a task the breakdown lacks" $
             tenXRun (toEngineers <> [Held (refTo "t9") (Url "u")])
-                `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
+                `shouldBe` Left
+                    (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown (TaskId "t9")))))
         it "takes a stop at the merge once every task is parked" $ do
             let allParked = Stop Blocked "all tasks parked"
             (.stopped)
@@ -1897,7 +1898,8 @@ waitingFanOuts = describe "a waiting request's fan-out" $ do
 
     it "refuses a task no fan-out holds" $
         chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
-            `shouldBe` Left (FanRefused (Task.WorkRefused (Work.Unknown (TaskId "t9"))))
+            `shouldBe` Left
+                (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown (TaskId "t9")))))
 
     it "refuses a task id another request's breakdown holds" $
         replay

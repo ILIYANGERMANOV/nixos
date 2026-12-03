@@ -2655,7 +2655,10 @@ namedEvent g state worktreeHead n = \case
     ChangesSlice slice edit ->
         SliceChanged . edit
             <$> refusedAs
-                (Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices))
+                ( Bifunctor.first
+                    (Fold.SliceRefused . Work.SpanGraph)
+                    (Work.known Slice.kind slice state.slices)
+                )
     MovesSlice slice move ->
         Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
     AddsRequirement requirement ->
@@ -3736,7 +3739,11 @@ childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolde
         Failure
             BadInput
             ("--task " <> taskIdText taskId)
-            (explainIn g state (Fold.FanRefused (Task.WorkRefused (Work.Unknown taskId)))).why
+            ( explainIn
+                g
+                state
+                (Fold.FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown taskId))))
+            ).why
             initLineFix
 
 -- | The task's flow; a @--flow@ named must be that one.

@@ -41,7 +41,7 @@ spec = describe "State.Run.Work" $ do
             let folded =
                     map
                         (first (first refused))
-                        (trail (flip (edit items)) (nodesOf items) planned edits)
+                        (trail (flip operated) (nodesOf items) planned edits)
             cover 10 "an edit refused" (any (isLeft . fst) folded)
             cover
                 5
@@ -109,7 +109,7 @@ spec = describe "State.Run.Work" $ do
                 forAll
                     ((,) <$> Gen.element (map (.id) live) <*> Gen.subsequence (map (.id) live))
             let naive = [if other.id == node then other {deps} else other | other <- live]
-                verdict = edit items (Depend node deps) graph
+                verdict = first ChildGraph (edit items (Depend node deps) graph)
             cover 10 "refused as a cycle" (isCycle verdict)
             cover 10 "taken" (either (const False) (const True) verdict)
             isCycle verdict === not (acyclic naive)
@@ -153,41 +153,44 @@ spec = describe "State.Run.Work" $ do
             map (.id) (ready items [] staged) === expected
 
     describe "a dropped node" $ do
-        let dropped1 = applied [Add 1 (Item 1 []), Add 2 (Item 2 []), Drop 1]
+        let dropped1 = applied [added 1 [], added 2 [], Drop 1]
         it "leaves the plan, its id a tombstone" $
             map (.id) . nodesOf items <$> dropped1 `shouldBe` Right [2]
         it "is never added again under its id" $
-            (dropped1 >>= edit items (Add 3 (Item 1 []))) `shouldBe` Left (Dropped 1)
+            (dropped1 >>= operated (Edit (Add 3 (Item 1 []))))
+                `shouldBe` Left (ChildGraph (Dropped 1))
         it "is changed no more" $
-            (dropped1 >>= edit items (Change (Item 1 [2]))) `shouldBe` Left (Dropped 1)
+            (dropped1 >>= operated (Edit (Change (Item 1 [2]))))
+                `shouldBe` Left (ChildGraph (Dropped 1))
         it "holds a second drop already" $
-            (dropped1 >>= edit items (Drop 1)) `shouldBe` dropped1
+            (dropped1 >>= dropChild items 1) `shouldBe` dropped1
         it "is refused while a live node builds on it" $
-            applied [Add 1 (Item 1 []), Add 2 (Item 2 [1]), Drop 1]
-                `shouldBe` Left (Needed 1 (2 :| []))
+            applied [added 1 [], added 2 [1], Drop 1]
+                `shouldBe` Left (ChildGraph (Needed 1 (2 :| [])))
         it "is refused while a worker is at work on it" $
-            ( applied [Add 1 (Item 1 [])]
+            ( applied [added 1 []]
                 >>= spawning items (Stamp 1) [] 1
-                >>= edit items (Drop 1)
+                >>= dropChild items 1
             )
                 `shouldBe` Left (AtWork 1)
         it "is refused when the plan never had it" $
-            applied [Add 1 (Item 1 []), Drop 9] `shouldBe` Left (Unknown 9)
+            applied [added 1 [], Drop 9] `shouldBe` Left (ChildGraph (Unknown 9))
 
     describe "a changed node" $ do
         it "takes the node's new value in its place" $
             map (\node -> (node.id, node.deps)) . nodesOf items
-                <$> applied [Add 1 (Item 1 []), Add 2 (Item 2 []), Change (Item 1 [2])]
+                <$> applied [added 1 [], added 2 [], Edit (Change (Item 1 [2]))]
                 `shouldBe` Right [(1, [2]), (2, [])]
         it "is refused naming a node the plan lacks" $
-            applied [Add 1 (Item 1 []), Change (Item 1 [9])] `shouldBe` Left (Unknown 9)
+            applied [added 1 [], Edit (Change (Item 1 [9]))]
+                `shouldBe` Left (ChildGraph (Unknown 9))
         it "is refused on a node the plan never had" $
-            applied [Change (Item 9 [])] `shouldBe` Left (Unknown 9)
+            applied [Edit (Change (Item 9 []))] `shouldBe` Left (ChildGraph (Unknown 9))
         it "is refused closing a cycle" $
             either
                 ringOf
                 (const [])
-                (applied [Add 1 (Item 1 []), Add 2 (Item 2 [1]), Depend 1 [2]])
+                (applied [added 1 [], added 2 [1], Edit (Depend 1 [2])])
                 `shouldBe` [1, 2]
 
     describe "a span worker" $ do
@@ -273,19 +276,22 @@ spec = describe "State.Run.Work" $ do
             map
                 ( \steps -> map (.id) . nodesOf spanItems <$> spanned ([grown 1, send 1 1] <> steps)
                 )
-                [[edit spanItems (Drop 1)], [halt spanItems 1, edit spanItems (Drop 1)]]
+                [ [dropSpan spanItems 1]
+                , [first SpanGraph . halt spanItems 1, dropSpan spanItems 1]
+                ]
                 `shouldBe` [Left (Unstopped 1), Right []]
   where
-    applied = foldl (\graph change -> graph >>= edit items change) (Right planned)
+    applied = foldl (\graph change -> graph >>= operated change) (Right planned)
+    added node deps = Edit (Add 1 (Item node deps))
     spanned = foldM (&) planned
     grown node = after node []
     send node version = sent spanItems Low node (Revision version)
     back node version = ended spanItems node (Revision version)
     after node deps = grow spanItems Low 1 (Item node deps)
-    rebrief node deps = edit spanItems (Change (Item node deps))
+    rebrief node deps = first SpanGraph . edit spanItems (Change (Item node deps))
     isCycle = either (not . null . ringOf) (const False)
     ringOf = \case
-        Cycle ring -> sort (toList ring)
+        ChildGraph (Cycle ring) -> sort (toList ring)
         _ -> []
 
 -- | A node of a test kind: an id and the nodes it waits on.
@@ -366,38 +372,49 @@ planned = empty
 {- | A plan of some of the ids, each waiting on earlier ones, then any edits:
 some taken, some refused.
 -}
-genEdits :: Gen [Edit Int Item]
+genEdits :: Gen [Op]
 genEdits = do
     plan <-
         Gen.subsequence ids
-            >>= traverse (\node -> Add 1 . Item node <$> Gen.subsequence (filter (< node) ids))
+            >>= traverse
+                (\node -> Edit . Add 1 . Item node <$> Gen.subsequence (filter (< node) ids))
     more <-
         Gen.list
             (Range.linear 0 8)
             ( Gen.frequency
-                [ (2, Add 1 <$> (Item <$> genId <*> Gen.subsequence ids))
-                , (2, Change <$> (Item <$> genId <*> Gen.subsequence ids))
+                [ (2, Edit . Add 1 <$> (Item <$> genId <*> Gen.subsequence ids))
+                , (2, Edit . Change <$> (Item <$> genId <*> Gen.subsequence ids))
                 , (2, Drop <$> genId)
-                , (2, Depend <$> genId <*> Gen.subsequence ids)
+                , (2, Edit <$> (Depend <$> genId <*> Gen.subsequence ids))
                 ]
             )
     pure (plan <> more)
 
+-- | An edit of the plan, or a drop of a node: the drop is the runner's.
+data Op = Edit (Edit Int Item) | Drop Int
+    deriving stock (Eq, Show)
+
+-- | The op on the child-run kind's plan.
+operated :: Op -> Items -> Either (ChildRefusal Int) Items
+operated = \case
+    Edit change -> first ChildGraph . edit items change
+    Drop node -> dropChild items node
+
 -- | The graph the edits make: a refused one changes nothing.
-built :: [Edit Int Item] -> Items
+built :: [Op] -> Items
 built =
     foldl
-        (\graph change -> fromRight graph (edit items change graph))
+        (\graph change -> fromRight graph (operated change graph))
         planned
 
 {- | Each edit's verdict and the live nodes after it, the edits folded by
 this step from this start.
 -}
 trail ::
-    (s -> Edit Int Item -> Either e s) ->
+    (s -> Op -> Either e s) ->
     (s -> [Item]) ->
     s ->
-    [Edit Int Item] ->
+    [Op] ->
     [(Either e (), [Item])]
 trail step view = go
   where
@@ -407,12 +424,12 @@ trail step view = go
         Left refusal -> (Left refusal, view now) : go now rest
 
 -- | A refusal as the model can tell it: a cycle's ring is Tarjan's pick, so only that it is one.
-data Refused = Refused (Refusal Int) | Cyclic
+data Refused = Refused (ChildRefusal Int) | Cyclic
     deriving stock (Eq, Show)
 
-refused :: Refusal Int -> Refused
+refused :: ChildRefusal Int -> Refused
 refused = \case
-    Cycle _ -> Cyclic
+    ChildGraph (Cycle _) -> Cyclic
     other -> Refused other
 
 -- | The plan as plain lists, apart from 'Work': its live nodes in order and its tombstones.
@@ -422,19 +439,19 @@ data Model = Model {live :: [Item], tombs :: [Int]}
 added under a fresh id after the nodes it names, changed only while live and
 into no cycle, and dropped once no live node names it.
 -}
-modelEdit :: Model -> Edit Int Item -> Either Refused Model
+modelEdit :: Model -> Op -> Either Refused Model
 modelEdit model = \case
-    Add _ item
-        | item.id `elem` liveIds -> Left (Refused (Exists item.id))
-        | item.id `elem` model.tombs -> Left (Refused (Dropped item.id))
+    Edit (Add _ item)
+        | item.id `elem` liveIds -> Left (graph (Exists item.id))
+        | item.id `elem` model.tombs -> Left (graph (Dropped item.id))
         | otherwise -> model {live = model.live <> [item]} <$ named item.deps
-    Change item -> changed item
-    Depend node deps -> changed (Item node deps)
+    Edit (Change item) -> changed item
+    Edit (Depend node deps) -> changed (Item node deps)
     Drop node
         | node `elem` model.tombs -> Right model
-        | node `notElem` liveIds -> Left (Refused (Unknown node))
+        | node `notElem` liveIds -> Left (graph (Unknown node))
         | otherwise -> case [other.id | other <- model.live, node `elem` other.deps] of
-            needing : more -> Left (Refused (Needed node (needing :| more)))
+            needing : more -> Left (graph (Needed node (needing :| more)))
             [] ->
                 Right
                     Model
@@ -442,13 +459,14 @@ modelEdit model = \case
                         , tombs = node : model.tombs
                         }
   where
+    graph = Refused . ChildGraph
     liveIds = map (.id) model.live
     named deps = case filter (`notElem` liveIds) deps of
-        unknown : _ -> Left (Refused (Unknown unknown))
+        unknown : _ -> Left (graph (Unknown unknown))
         [] -> Right ()
     changed item
-        | item.id `elem` model.tombs = Left (Refused (Dropped item.id))
-        | item.id `notElem` liveIds = Left (Refused (Unknown item.id))
+        | item.id `elem` model.tombs = Left (graph (Dropped item.id))
+        | item.id `notElem` liveIds = Left (graph (Unknown item.id))
         | otherwise = do
             named item.deps
             let next = [if other.id == item.id then item else other | other <- model.live]
@@ -493,7 +511,7 @@ data Worker = Unsent | Running | Back Said
     deriving stock (Eq, Show)
 
 -- | The graph the edits make, and a scene for each of its live nodes.
-genScenes :: [Edit Int Item] -> Gen (Items, [(Int, Scene)])
+genScenes :: [Op] -> Gen (Items, [(Int, Scene)])
 genScenes edits =
     (graph,) <$> traverse (\node -> (node.id,) <$> genScene) (nodesOf items graph)
   where
@@ -519,7 +537,7 @@ genScene =
         <*> Gen.frequency [(2, pure Nothing), (3, Just <$> Gen.enumBounded)]
 
 -- | The graph with each scene played on it: the worker sent and heard, then the status recorded.
-stage :: [(Int, Scene)] -> Items -> Either (Refusal Int) Items
+stage :: [(Int, Scene)] -> Items -> Either (ChildRefusal Int) Items
 stage scenes graph = foldM play graph (zip [1 ..] scenes)
   where
     play now (n, (node, scene)) =
@@ -573,12 +591,12 @@ doneRunning :: Scene -> Bool
 doneRunning scene = scene.status `elem` [Just Done, Just Merged] && runs scene.worker
 
 -- | The edit with every edge taken out, so its graph is an antichain.
-edgeless :: Edit Int Item -> Edit Int Item
+edgeless :: Op -> Op
 edgeless = \case
-    Add n item -> Add n item {deps = []}
-    Change item -> Change item {deps = []}
+    Edit (Add n item) -> Edit (Add n item {deps = []})
+    Edit (Change item) -> Edit (Change item {deps = []})
+    Edit (Depend node _) -> Edit (Depend node [])
     Drop node -> Drop node
-    Depend node _ -> Depend node []
 
 {- | No node builds on itself: Kahn's order, taking a node once every node it
 waits on is taken, takes them all. An oracle apart from the graph's own
@@ -634,12 +652,12 @@ genSpanStep =
 spanIds :: [Int]
 spanIds = [1 .. 3]
 
-stepped :: Fuel -> SpanStep -> Items -> Either (Refusal Int) Items
+stepped :: Fuel -> SpanStep -> Items -> Either (SpanRefusal Int) Items
 stepped fuel step graph = case step of
     Grow node -> grow spanItems fuel 1 (Item node []) graph
-    Rebrief node deps -> edit spanItems (Change (Item node deps)) graph
+    Rebrief node deps -> first SpanGraph (edit spanItems (Change (Item node deps)) graph)
     Send node -> sent spanItems fuel node (versionOf graph node) graph
     SendAt node version -> sent spanItems fuel node (Revision version) graph
     End node ending -> ended spanItems node (versionOf graph node) ending graph
     EndAt node version ending -> ended spanItems node (Revision version) ending graph
-    Halt node -> halt spanItems node graph
+    Halt node -> first SpanGraph (halt spanItems node graph)

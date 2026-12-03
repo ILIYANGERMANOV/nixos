@@ -393,7 +393,9 @@ sliceBrief steps g state agent slice =
             )
             <> stepBrief steps g state.at agent
     )
-        <$> Bifunctor.first Fold.SliceRefused (Work.known Slice.kind slice state.slices)
+        <$> Bifunctor.first
+            (Fold.SliceRefused . Work.SpanGraph)
+            (Work.known Slice.kind slice state.slices)
   where
     version = Slice.liveVersion state.slices slice
 

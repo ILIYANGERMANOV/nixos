@@ -39,6 +39,7 @@ module State.Run.Work.Slice (
     standing,
 ) where
 
+import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (listToMaybe, mapMaybe)
@@ -65,9 +66,9 @@ import State.Run.Work (
     Ending (..),
     Kind (..),
     Life (..),
-    Refusal,
     Revision (..),
     Settling (..),
+    SpanRefusal (SpanGraph),
     Stamp (..),
     Work,
  )
@@ -114,20 +115,20 @@ sliceText = ((kind.noun <> " ") <>) . sliceIdText
 plan has or had, naming a slice it lacks, or past the plan's cap at this Fuel.
 -}
 added ::
-    Fuel -> Natural -> Slice -> SliceWork -> Either (Refusal SliceId) SliceWork
+    Fuel -> Natural -> Slice -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
 added = Work.grow kind
 
 {- | The slice of its id is this one from here on, at any step: refused for a
 slice the plan lacks, a dependency it lacks, or a cycle.
 -}
-changed :: Slice -> SliceWork -> Either (Refusal SliceId) SliceWork
-changed = Work.edit kind . Change
+changed :: Slice -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
+changed slice = first SpanGraph . Work.edit kind (Change slice)
 
 {- | The slice leaves the plan, its id never used again: refused while its
 worker runs unstopped, or a live slice waits on it.
 -}
-dropped :: SliceId -> SliceWork -> Either (Refusal SliceId) SliceWork
-dropped = Work.edit kind . Drop
+dropped :: SliceId -> SliceWork -> Either (SpanRefusal SliceId) SliceWork
+dropped = Work.dropSpan kind
 
 {- | A worker sent to the slice or stopped ('Work.sent', 'Work.halt'), or the
 slice merged at its live version, this write's stamp deciding over an
@@ -139,15 +140,15 @@ moved ::
     SliceId ->
     SliceMove ->
     SliceWork ->
-    Either (Refusal SliceId) SliceWork
+    Either (SpanRefusal SliceId) SliceWork
 moved fuel stamp slice move work = case move of
     WorkerSent version -> Work.sent kind fuel slice (Revision version) work
-    WorkerStopped -> Work.halt kind slice work
+    WorkerStopped -> first SpanGraph (Work.halt kind slice work)
     WorkerEnded version ending ->
         Work.ended kind slice (Revision version) (endingOf ending) work
     SliceMerged sha ->
         Work.record stamp slice (Work.versionOf work slice) (Merged sha) work
-            <$ Work.known kind slice work
+            <$ first SpanGraph (Work.known kind slice work)
 
 {- | The move holds already on a live slice, so recording it again logs
 nothing: a worker's move leaves the slice's work as it is ('moved'), or

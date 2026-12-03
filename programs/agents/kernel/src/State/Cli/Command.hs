@@ -1777,14 +1777,49 @@ explain g fuel at = \case
             )
     FanRefused refusal -> case refusal of
         Task.WorkRefused inner -> case inner of
-            Work.Unknown task ->
-                refused
-                    "unknown_task"
-                    ( "task "
-                        <> Codec.taskIdText task
-                        <> " is not in the breakdown"
-                    )
-                    "state show"
+            Work.ChildGraph graph -> case graph of
+                Work.Unknown task ->
+                    refused
+                        "unknown_task"
+                        ( "task "
+                            <> Codec.taskIdText task
+                            <> " is not in the breakdown"
+                        )
+                        "state show"
+                Work.Exists task ->
+                    refused
+                        ("task " <> Codec.taskIdText task)
+                        "the fan-out has a task of that id already"
+                        "state show"
+                Work.Dropped task ->
+                    refused
+                        ("task " <> Codec.taskIdText task)
+                        "it was dropped, and a dropped task's id is never used again"
+                        "state show, then name the task by a new id"
+                Work.Cycle ring ->
+                    refused
+                        "task_cycle"
+                        ( "tasks "
+                            <> Text.unwords (map Codec.taskIdText (toList ring))
+                            <> " would build on each other in a cycle, by their bases and dependencies"
+                        )
+                        ("state show, then " <> taskChangeUsage <> " that builds on no task of the cycle")
+                Work.Needed task needing ->
+                    refused
+                        ("dropping task " <> Codec.taskIdText task)
+                        ( "tasks "
+                            <> Text.unwords (map Codec.taskIdText (toList needing))
+                            <> " build on it"
+                        )
+                        ( "state show, then "
+                            <> taskChangeUsage
+                            <> " for each of them, so none builds on it"
+                        )
+                Work.Unsettled tasks ->
+                    refused
+                        "the fan-out's end"
+                        ("tasks not settled: " <> Text.unwords (map Codec.taskIdText (toList tasks)))
+                        "state next"
             Work.StillRunning task child ->
                 refused
                     ("a child for task " <> Codec.taskIdText task)
@@ -1800,11 +1835,6 @@ explain g fuel at = \case
                 refused
                     ("the hand-back of " <> runIdText child)
                     "the child finished or stopped already"
-                    "state next"
-            Work.Unsettled tasks ->
-                refused
-                    "the fan-out's end"
-                    ("tasks not settled: " <> Text.unwords (map Codec.taskIdText (toList tasks)))
                     "state next"
             Work.AtWork task ->
                 refused
@@ -1842,43 +1872,6 @@ explain g fuel at = \case
                         -- Never met: a breakdown is recorded at its fan-out's breakdown state.
                         Nothing -> "state next"
                     )
-            Work.Exists task ->
-                refused
-                    ("task " <> Codec.taskIdText task)
-                    "the fan-out has a task of that id already"
-                    "state show"
-            Work.Cycle ring ->
-                refused
-                    "task_cycle"
-                    ( "tasks "
-                        <> Text.unwords (map Codec.taskIdText (toList ring))
-                        <> " would build on each other in a cycle, by their bases and dependencies"
-                    )
-                    ("state show, then " <> taskChangeUsage <> " that builds on no task of the cycle")
-            Work.Dropped task ->
-                refused
-                    ("task " <> Codec.taskIdText task)
-                    "it was dropped, and a dropped task's id is never used again"
-                    "state show, then name the task by a new id"
-            Work.Needed task needing ->
-                refused
-                    ("dropping task " <> Codec.taskIdText task)
-                    ( "tasks "
-                        <> Text.unwords (map Codec.taskIdText (toList needing))
-                        <> " build on it"
-                    )
-                    ( "state show, then "
-                        <> taskChangeUsage
-                        <> " for each of them, so none builds on it"
-                    )
-            -- A task's worker is a child run, never a span of the lead's session: none of these is met.
-            Work.Full _ -> childOnly "a new task"
-            Work.Unstopped task -> childOnly ("task " <> Codec.taskIdText task)
-            Work.NotLive task _ -> childOnly ("task " <> Codec.taskIdText task)
-            Work.VersionDone task _ -> childOnly ("task " <> Codec.taskIdText task)
-            Work.OutOfRetries task _ -> childOnly ("task " <> Codec.taskIdText task)
-            Work.OutOfSuccessors task _ -> childOnly ("task " <> Codec.taskIdText task)
-            Work.NeverSent task _ -> childOnly ("task " <> Codec.taskIdText task)
         Task.Unmerged tasks ->
             refused
                 "the round's end"
@@ -2082,37 +2075,43 @@ explain g fuel at = \case
     slice = Slice.sliceText
     slices = Text.unwords . map sliceIdText . toList
     sliceRefused = \case
-        Work.Unknown one ->
-            refused
-                "unknown_slice"
-                (slice one <> " is not in the plan")
-                ("state show, then " <> sliceAddUsage)
-        Work.Exists one ->
-            refused
-                (slice one)
-                "the plan has a slice of that id already"
-                ("state show, then " <> sliceChangeUsage <> " to change it")
-        Work.Dropped one ->
-            refused
-                (slice one)
-                "it was dropped, and a dropped slice's id is never used again"
-                "state show, then name the slice by a new id"
-        Work.Cycle ring ->
-            refused
-                "slice_cycle"
-                ("slices " <> slices ring <> " would wait on each other in a cycle")
-                ( "state show, then "
-                    <> sliceChangeUsage
-                    <> " that waits on no slice of the cycle"
-                )
-        Work.Needed one needing ->
-            refused
-                ("dropping " <> slice one)
-                ("slices " <> slices needing <> " wait on it")
-                ( "state show, then "
-                    <> sliceChangeUsage
-                    <> " for each of them, so none waits on it"
-                )
+        Work.SpanGraph graph -> case graph of
+            Work.Unknown one ->
+                refused
+                    "unknown_slice"
+                    (slice one <> " is not in the plan")
+                    ("state show, then " <> sliceAddUsage)
+            Work.Exists one ->
+                refused
+                    (slice one)
+                    "the plan has a slice of that id already"
+                    ("state show, then " <> sliceChangeUsage <> " to change it")
+            Work.Dropped one ->
+                refused
+                    (slice one)
+                    "it was dropped, and a dropped slice's id is never used again"
+                    "state show, then name the slice by a new id"
+            Work.Cycle ring ->
+                refused
+                    "slice_cycle"
+                    ("slices " <> slices ring <> " would wait on each other in a cycle")
+                    ( "state show, then "
+                        <> sliceChangeUsage
+                        <> " that waits on no slice of the cycle"
+                    )
+            Work.Needed one needing ->
+                refused
+                    ("dropping " <> slice one)
+                    ("slices " <> slices needing <> " wait on it")
+                    ( "state show, then "
+                        <> sliceChangeUsage
+                        <> " for each of them, so none waits on it"
+                    )
+            Work.Unsettled open ->
+                refused
+                    "the slices' end"
+                    ("slices not merged: " <> slices open)
+                    "state next"
         Work.Full cap ->
             refused
                 "a new slice"
@@ -2157,35 +2156,11 @@ explain g fuel at = \case
                 ("the hand-back of " <> slice one)
                 ("no worker of version " <> versionText v <> " was sent")
                 ("state slice spawned " <> sliceIdText one <> ", if its spawn went unrecorded")
-        Work.Unsettled open ->
-            refused
-                "the slices' end"
-                ("slices not merged: " <> slices open)
-                "state next"
-        -- A slice's worker is a span of the lead's session, never a child run: none of these is met.
-        Work.StillRunning one _ -> spanOnly (slice one)
-        Work.SpawnedTwice child -> spanOnly ("child " <> runIdText child)
-        Work.UnknownChild child -> spanOnly ("child " <> runIdText child)
-        Work.ChildOver child -> spanOnly ("child " <> runIdText child)
-        Work.AtWork one -> spanOnly (slice one)
-        Work.StopUntriaged child -> spanOnly ("child " <> runIdText child)
-        Work.AwaitsUser child -> spanOnly ("child " <> runIdText child)
-        Work.Busy busy -> spanOnly ("slices " <> slices busy)
     replan one =
         "state slice change "
             <> sliceIdText one
             <> " \"<brief>\" to re-plan it, or state slice drop "
             <> sliceIdText one
-    spanOnly what =
-        refused
-            what
-            "a slice's worker is a span of the lead's session, no child run"
-            "state show"
-    childOnly what =
-        refused
-            what
-            "a task's worker is a child run, no span of the lead's session"
-            "state show"
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -2221,14 +2196,14 @@ refusalCode =
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of
-                Task.WorkRefused work -> workCode Task.kind.noun work
+                Task.WorkRefused work -> childCode Task.kind.noun work
                 Task.Unmerged {} -> "unmerged"
                 Task.NotARound {} -> "not_a_round"
                 Task.NotItsRound {} -> "not_its_round"
                 Task.TaskMerged {} -> "task_merged"
                 Task.NoTaskAdded -> "no_task_added"
                 Task.Taken {} -> "task_id_taken"
-            SliceRefused inner -> workCode Slice.kind.noun inner
+            SliceRefused inner -> spanCode Slice.kind.noun inner
             NoSlice -> "no_slice"
             RequirementRefused inner -> case inner of
                 Requirement.Unknown {} -> "unknown_requirement"
@@ -2264,22 +2239,32 @@ refusalCode =
 {- | The code of a work graph's refusal: an edit of the plan's names the
 kind (@task_cycle@, @slice_cycle@), a worker's is alike for every kind.
 -}
-workCode :: Text -> Work.Refusal i -> Text
-workCode noun = \case
+graphCode :: Text -> Work.Refusal i -> Text
+graphCode noun = \case
     Work.Unknown {} -> "unknown_" <> noun
     Work.Exists {} -> noun <> "_exists"
     Work.Cycle {} -> noun <> "_cycle"
     Work.Dropped {} -> noun <> "_dropped"
     Work.Needed {} -> noun <> "_needed"
+    Work.Unsettled {} -> "unsettled"
+
+-- | The code of a child-run kind's refusal, as 'graphCode' names its plan's.
+childCode :: Text -> Work.ChildRefusal i -> Text
+childCode noun = \case
+    Work.ChildGraph graph -> graphCode noun graph
     Work.StillRunning {} -> "still_running"
     Work.SpawnedTwice {} -> "spawned_twice"
     Work.UnknownChild {} -> "unknown_child"
     Work.ChildOver {} -> "child_over"
-    Work.Unsettled {} -> "unsettled"
     Work.AtWork {} -> "at_work"
     Work.StopUntriaged {} -> "stop_untriaged"
     Work.AwaitsUser {} -> "awaits_user"
     Work.Busy {} -> "busy"
+
+-- | The code of a span kind's refusal, as 'graphCode' names its plan's.
+spanCode :: Text -> Work.SpanRefusal i -> Text
+spanCode noun = \case
+    Work.SpanGraph graph -> graphCode noun graph
     Work.Full {} -> "plan_full"
     Work.Unstopped {} -> "unstopped"
     Work.NotLive {} -> "not_live"

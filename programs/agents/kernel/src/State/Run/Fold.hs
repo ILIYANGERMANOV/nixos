@@ -499,7 +499,7 @@ data Refusal
     | -- | A ruling whose basis names a line this run never logged.
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
-    | SliceRefused (Work.Refusal SliceId)
+    | SliceRefused (Work.SpanRefusal SliceId)
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
     | RequirementRefused Requirement.Refusal
@@ -1201,7 +1201,7 @@ taskHolder state task = latestHolder (`Task.lookupTask` task) state
 holderOf :: RunState -> TaskId -> Either Refusal (Holder Task)
 holderOf state task =
     maybe
-        (Left (FanRefused (Task.WorkRefused (Work.Unknown task))))
+        (Left (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown task)))))
         Right
         (taskHolder state task)
 
@@ -1551,7 +1551,8 @@ sliced slices = \case
     Drawn -> case Work.nodesOf Slice.kind slices of
         [] -> Left NoSlice
         _ : _ -> Right ()
-    AllMerged -> Bifunctor.first SliceRefused (Work.leave Slice.kind slices)
+    AllMerged ->
+        Bifunctor.first (SliceRefused . Work.SpanGraph) (Work.leave Slice.kind slices)
 
 {- | The @implement.done@ a slice's merge or drop logs in its own write
 (10x ruling on 94770b4c:51): at @implement@, the one that leaves every live
