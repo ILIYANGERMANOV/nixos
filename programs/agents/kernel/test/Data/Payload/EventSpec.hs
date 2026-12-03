@@ -678,6 +678,7 @@ spec = describe "Data.Payload.Event" $ do
                         , interface = Set.empty
                         , worktree = absolutePath "/work"
                         , repo = Nothing
+                        , reviews = Nothing
                         }
             }
 
@@ -802,6 +803,7 @@ eventGoldens =
             (Set.fromList [minBound ..])
             (absolutePath "/work/r7f2")
             (Just (Repo "o" "r"))
+            Nothing
         )
         :| [ Started
                 ( Start
@@ -810,6 +812,7 @@ eventGoldens =
                     (ByCaller (RoundOn pr))
                     Set.empty
                     (absolutePath "/w")
+                    Nothing
                     Nothing
                 )
            , Started
@@ -820,6 +823,7 @@ eventGoldens =
                     (Set.singleton Await)
                     (absolutePath "/w")
                     Nothing
+                    Nothing
                 )
            , Started
                 ( Start
@@ -829,6 +833,7 @@ eventGoldens =
                     Set.empty
                     (absolutePath "/w")
                     Nothing
+                    Nothing
                 )
            , Started
                 ( Start
@@ -837,6 +842,7 @@ eventGoldens =
                     (ByRole (Parent parent Direct) OwnPr ChildConfirms)
                     Set.empty
                     (absolutePath "/w")
+                    Nothing
                     Nothing
                 )
            ]
@@ -1208,6 +1214,7 @@ parentRun =
                     )
                     mempty
                     (absolutePath "/work")
+                    Nothing
                     Nothing
                 )
         }

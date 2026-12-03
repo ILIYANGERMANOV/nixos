@@ -162,6 +162,7 @@ import State.Category.Step (
 import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
+import State.Review.Seed (Tiered)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above,
@@ -265,6 +266,7 @@ import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
 import State.Step.Request (Outcome (..), RequestStep)
 import State.Step.Request qualified as Request
 import State.Step.Review (Outcome (..), ReviewStep)
+import State.Step.ReviewRun (Outcome (..), ReviewRunStep)
 import State.Step.Ship (Outcome (..), ShipStep, Sing (Ready))
 import State.Step.Ticket (Outcome (..), TicketStep)
 
@@ -329,6 +331,8 @@ data RunState = RunState
     -- ^ What the run's work must meet, by id, the dropped ones' tombstones among them.
     , reviewers :: ReviewerWork
     -- ^ A review run's reviewers and their workers: none before the first is planted.
+    , tiered :: Maybe Tiered
+    -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
     , endedUnreported :: Set SliceId
     {- ^ The slices whose worker's span ended with no hand-back, and no
     worker or move of the slice recorded since: @state next@ asks the lead
@@ -659,6 +663,7 @@ begin g envelope = case runStart envelope.event of
                 , slices = Work.empty
                 , requirements = Requirement.empty
                 , reviewers = Work.empty
+                , tiered = Nothing
                 , endedUnreported = Set.empty
                 , ticket = Nothing
                 , latest = Nothing
@@ -1048,6 +1053,7 @@ targetsAt flow place = case flow of
     EngineerFlow -> False
     TenXFlow -> False
     ArchitectFlow -> False
+    ReviewFlow -> False
 
 {- | What the parent records when the agent leading its child run ended with
 no hand-back: an untasked child's stop, which closes it in the 'ledger'.
@@ -1358,6 +1364,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , drafted = effect.draft <|> state.drafted
                 , published = effect.pr <|> state.published
                 , ticket = effect.written <|> state.ticket
+                , tiered = effect.tierSet <|> state.tiered
                 , latest =
                     (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
@@ -1434,6 +1441,7 @@ data Effect = Effect
     , slicing :: Maybe Slicing
     -- ^ What the outcome needs of the engineer's slices.
     , judged :: Maybe (Set VerdictKey)
+    , tierSet :: Maybe Tiered
     -- ^ What a pick's verdicts judge, which must cover the live requirements.
     }
 
@@ -1456,6 +1464,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     PlanLayer -> none {corrected = correctedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
     ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
+    ReviewRunLayer -> none {tierSet = tieredBy o}
     ShipLayer ->
         let (found, url) = shipped o
          in none {problems = found, pr = url, skip = keeps o}
@@ -1479,7 +1488,17 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , corrected = Nothing
             , slicing = Nothing
             , judged = Nothing
+            , tierSet = Nothing
             }
+
+-- | The tier and facts a @tier@ records.
+tieredBy :: Outcome (s :: ReviewRunStep) l -> Maybe Tiered
+tieredBy = \case
+    TierDone tiered -> Just tiered
+    GroupDone -> Nothing
+    AwaitReviewersDone -> Nothing
+    JudgeDone -> Nothing
+    HandBackDone -> Nothing
 
 -- | The correction an @adjust@ records.
 correctedBy :: Outcome (s :: PlanStep) l -> Maybe Correction
@@ -2219,6 +2238,7 @@ focusable state = case (state.start.flow, over state) of
     (EngineerFlow, _) -> Left NoFocus
     (TenXFlow, _) -> Left NoFocus
     (ArchitectFlow, _) -> Left NoFocus
+    (ReviewFlow, _) -> Left NoFocus
 
 {- | The request in focus waits where it stands, its own open questions
 waiting apart, a forwarded one parked: a new request opens.

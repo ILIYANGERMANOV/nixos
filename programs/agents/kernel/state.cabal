@@ -90,6 +90,7 @@ library
     State.Flow.Role.Architect
     State.Flow.Role.Chief
     State.Flow.Role.Engineer
+    State.Flow.Role.Review
     State.Flow.Role.TenX
     State.FlowName
     State.Protocol.Advice
@@ -100,6 +101,7 @@ library
     State.Requirement
     State.Requirement.Id
     State.Review.Reviewer
+    State.Review.Seed
     State.Role
     State.Run.Ask
     State.Run.Card
@@ -128,6 +130,7 @@ library
     State.Step.Plan
     State.Step.Request
     State.Step.Review
+    State.Step.ReviewRun
     State.Step.Ship
     State.Step.Ticket
     State.Table
@@ -240,6 +243,7 @@ test-suite state-test
     State.Protocol.HookSpec
     State.Protocol.Printed
     State.RequirementSpec
+    State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec
     State.Run.CardSpec

@@ -75,6 +75,7 @@ module State.Run.Event (
     NonBlank,
     Shape (..),
     Target (..),
+    ReviewTarget (..),
     PlanCall (..),
     Repo (..),
     Topic (..),
@@ -174,6 +175,7 @@ import State.Step.Artifact (
     Picks (..),
     PlanCall (..),
     Repo (..),
+    ReviewTarget (..),
     Sha (..),
     Shape (..),
     Target (..),
@@ -416,6 +418,10 @@ data Start = Start
     -- ^ The git top of the directory @init@ ran in.
     , repo :: Maybe Repo
     -- ^ The worktree's GitHub repo, when its @origin@ names one.
+    , reviews :: Maybe ReviewTarget
+    {- ^ What a review run reviews: given for the review flow alone, as
+    @state init@ and the log's reader hold.
+    -}
     }
     deriving stock (Eq, Show)
 

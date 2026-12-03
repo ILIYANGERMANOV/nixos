@@ -28,6 +28,7 @@ module State.Cli.Command (
     resumeInit,
     tenXInitFix,
     architectInitFix,
+    reviewInitFix,
     chiefInitFix,
     CommandRefusal (..),
     refusedNote,
@@ -224,6 +225,7 @@ import State.Step.Artifact (
     EpicName,
     NonBlank,
     PlanCall (..),
+    ReviewTarget (..),
     Shape (..),
     ShellPath,
     baseTextForms,
@@ -355,6 +357,8 @@ data InitArgs = InitArgs
     {- ^ The run's goal, word for word, logged as the user's instructed goal;
     a resumed run keeps the one it started with.
     -}
+    , reviews :: Maybe ReviewTarget
+    -- ^ What a review run reviews: @--flow review@'s @--pr@ or @--base@.
     }
 
 {- | Who starts the run: the user, on a PR of its own or a round on the one
@@ -433,6 +437,13 @@ tenXInitFix = "state init --notes \"$PWD\" --flow 10x"
 -- | The architect's @state init@ line: its notes hold the research, its ticket the design.
 architectInitFix :: Text
 architectInitFix = "state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect"
+
+{- | The review-lead's @state init@ line: a review of a PR, or of the diff
+from a base with @--base <ref>@.
+-}
+reviewInitFix :: Text
+reviewInitFix =
+    "state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>"
 
 -- | The chief's @state init@ line: one run holds every request of the session.
 chiefInitFix :: Text
@@ -1352,7 +1363,13 @@ initArgs =
         <*> optional
             (textOption "task" "<id>" "the task of the parent's fan-out this child run takes")
         <*> optional
-            (textOption "pr" "<url>" "the open PR a user's run takes another round on")
+            ( textOption
+                "pr"
+                "<url>"
+                "the open PR a user's run takes another round on, or a review run reviews"
+            )
+        <*> optional
+            (textOption "base" "<ref>" "a review run's base: it reviews the diff from it")
         <*> Optparse.switch
             ( Optparse.long "child"
                 <> Optparse.help
@@ -1360,7 +1377,7 @@ initArgs =
             )
         <*> optional (textOption "goal" "<goal>" "the run's goal, word for word")
   where
-    init' notesRaw flowRaw parentRaw taskRaw prRaw child goalRaw = do
+    init' notesRaw flowRaw parentRaw taskRaw prRaw baseRaw child goalRaw = do
         notes <- notesDir notesRaw
         goal <-
             traverse
@@ -1371,8 +1388,27 @@ initArgs =
                 )
                 goalRaw
         flow <- traverse flowNamed flowRaw
+        reviews <- case (flow, prRaw, baseRaw) of
+            (Just ReviewFlow, Just pr, Nothing) -> Just . ReviewsPr <$> roundPr pr
+            (Just ReviewFlow, Nothing, Just base) -> Right (Just (ReviewsFrom (Branch base)))
+            (Just ReviewFlow, Just _, Just _) ->
+                Left
+                    ( usage
+                        "--pr with --base"
+                        "a review run reviews a PR or the diff from a base, not both"
+                    )
+            (Just ReviewFlow, Nothing, Nothing) ->
+                Left
+                    ( usage
+                        "--flow review"
+                        "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
+                    )
+            (_, _, Just _) -> Left (usage "--base" "only a review run, --flow review, takes a base")
+            (_, _, Nothing) -> Right Nothing
         let mine = if child then FromCaller else FromUser
-        origin <- case (prRaw, parentRaw, taskRaw) of
+            -- A review run's PR is what it reviews, not one it takes a round on.
+            roundOn = maybe prRaw (const Nothing) reviews
+        origin <- case (roundOn, parentRaw, taskRaw) of
             _ | child, any isJust [parentRaw, taskRaw] -> Left childWithParent
             (Nothing, Nothing, Nothing) -> Right (mine OwnPr)
             (Just pr, Nothing, Nothing) -> mine . RoundOn <$> roundPr pr
@@ -1387,7 +1423,7 @@ initArgs =
                         "--task without --parent"
                         "a child run names its parent's run, and its task at a fan-out"
                     )
-        Right (Init InitArgs {notes, flow, origin, goal})
+        Right (Init InitArgs {notes, flow, origin, goal, reviews})
     childWithParent =
         usage
             "--child with --parent"

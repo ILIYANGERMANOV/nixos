@@ -837,6 +837,7 @@ opening scope l s = case l of
     PlanLayer -> Nothing
     BuildLayer -> Nothing
     ReviewLayer -> Nothing
+    ReviewRunLayer -> Nothing
     ShipLayer -> Nothing
     TicketLayer -> case s of
         Ticket.ReviewCode -> Just (tookIn scope Ticket.ReviewCodeSpawned)

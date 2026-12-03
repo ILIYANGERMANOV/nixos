@@ -189,6 +189,7 @@ spec = describe "State.Protocol.Advice" $ do
                                             Set.empty
                                             (absolutePath "/work")
                                             Nothing
+                                            Nothing
                                         )
                                         :| [fuelSet Max, Took mempty (pickOf "route" "engineer")]
                                     )
@@ -219,6 +220,7 @@ spec = describe "State.Protocol.Advice" $ do
                                     (ByUser OwnPr)
                                     Set.empty
                                     (absolutePath "/work")
+                                    Nothing
                                     Nothing
                                 )
                                 :| events

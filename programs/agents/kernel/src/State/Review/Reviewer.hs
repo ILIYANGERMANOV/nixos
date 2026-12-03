@@ -11,6 +11,7 @@ module State.Review.Reviewer (
     Lane (..),
     laneText,
     laneOf,
+    lockedText,
     ReviewerId (..),
     reviewerId,
     reviewerIdText,
@@ -65,6 +66,15 @@ laneOf = \case
     Regressions -> RegressionsLane
     HouseRules -> HouseRulesLane
     Tests -> TestsLane
+
+-- | A locked reviewer as the advice names it: its lane, and a deep blockers' depth.
+lockedText :: LockedReviewer -> Text
+lockedText = \case
+    Blockers Deep -> laneText BlockersLane <> " (" <> depthText Deep <> ")"
+    Blockers Standard -> laneText BlockersLane
+    Regressions -> laneText RegressionsLane
+    HouseRules -> laneText HouseRulesLane
+    Tests -> laneText TestsLane
 
 -- | A reviewer's id: a locked one's lane, or a group's number.
 data ReviewerId = LaneId Lane | GroupId Natural

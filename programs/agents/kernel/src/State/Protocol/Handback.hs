@@ -648,6 +648,8 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Review.ReReview ->
                 reported
                     (took . ReReviewRows =<< required "Reviewed head: <sha>" handback.reviewedHead)
+        -- The review-lead runs each of its run's steps itself.
+        ReviewRunLayer -> inline s
         ShipLayer -> case s of
             Ship.Describe -> tokened (took . DescribeDone =<< atHead)
             Ship.Visual -> tokened (took . VisualDone =<< atHead)

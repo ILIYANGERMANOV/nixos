@@ -12,9 +12,10 @@
 # comes from a `spawn:` op); `skills` its runner preloads; `prose` the
 # instruction fragments it reads, by name (programs/agents/default.nix);
 # `ops` what it may call: `ask`, `await`, `notify`, `spawn:<role>`. `flows`
-# names the flows the step is in, `engineer`, `10x`, `architect` or `chief`. A role leads the flow
-# named after it (the kernel's `State.Role`), so the `engineer` flow's inline rows are the engineer
-# role's. `offFlow` is a `role`'s work outside the flows: the
+# names the flows the step is in, `engineer`, `10x`, `architect`, `chief` or `review`. A role leads
+# the flow named after it, the review-lead the `review` flow (the kernel's `State.Role`, and
+# flows/default.nix's `leads`), so the `engineer` flow's inline rows are the engineer role's.
+# `offFlow` is a `role`'s work outside the flows: the
 # kernel never sees it, and only the derivation reads it.
 let
   # The engineering instructions, and the Fuel table and its run rules the
@@ -132,6 +133,44 @@ let
         prose = engProse;
         ops = [ "spawn:reviewer" ];
         flows = [ "architect" ];
+      };
+    };
+
+  # The review flow's steps, each run by the review-lead that leads it, with
+  # the prose of its steps in the engineer's flow: a split role's prose is
+  # the same on every step.
+  reviewSteps =
+    let
+      reviewStep =
+        step:
+        {
+          runner = "inline";
+          tools = [
+            "read"
+            "shell"
+          ];
+          skills = [ "pragmatic-review" ];
+          prose = engProse;
+          ops = [ ];
+          flows = [ "review" ];
+        }
+        // step;
+    in
+    {
+      tier = reviewStep {
+        task = "Review: read the diff (`gh pr diff <url>` for a PR, `git diff <base>...HEAD` for a base) and judge its tier and facts as `references/first-pass.md` says. Record `tier.done <docs-only|code|sensitive>`, adding `--changes-model` when it changes the data model, `--changes-tests` when it changes tests or a mutant survived, `--sweep-hit` when the docs-only sweep hit, and `--trivial` when Low's sweep finds it trivial.";
+      };
+      group = reviewStep {
+        task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done`. The kernel seeds the locked reviewers this step names: never drop one.";
+      };
+      await_reviewers = reviewStep {
+        task = "Review: spawn one `reviewer` per locked reviewer and per requirement group, as pragmatic-review's spawn phase says. Record `await_reviewers.done` once each handed back.";
+      };
+      judge = reviewStep {
+        task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";
+      };
+      handback = reviewStep {
+        task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.";
       };
     };
 
@@ -511,6 +550,7 @@ in
   }
   // fanSteps
   // architectSteps
+  // reviewSteps
   // chiefSteps;
 
   # Role work outside the flows: only lib/derive.nix reads it.

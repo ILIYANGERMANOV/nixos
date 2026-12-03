@@ -92,7 +92,7 @@ import State.Review.Reviewer (
     reviewerId,
     reviewerIdText,
  )
-import State.Role (drawnDecoders, flowText)
+import State.Role (FlowName (ReviewFlow), drawnDecoders, flowText)
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -146,6 +146,7 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo,
+    ReviewTarget (..),
     RunId,
     RunLabel,
     Said (..),
@@ -363,6 +364,7 @@ eventData = \case
             <> "notes_dir" .= start.notes
             <> "worktree" .= absPathText start.worktree
             <> repoData start.repo
+            <> foldMap reviewsData start.reviews
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
     Targeted target -> targetData target
@@ -908,16 +910,35 @@ taskStateOf = tagged "task state" $ \obj -> \case
     prUrlOf obj = Url <$> obj .: "pr_url"
 
 startOf :: Object -> Parser Start
-startOf obj =
-    Start
-        <$> (obj .: "flow" >>= named "flow" (parseByName flowText))
-        <*> obj .: "notes_dir"
+startOf obj = do
+    flow <- obj .: "flow" >>= named "flow" (parseByName flowText)
+    Start flow
+        <$> obj .: "notes_dir"
         <*> (obj .: "principal" >>= principalOf)
         <*> ( Set.fromList
                 <$> (obj .: "interface" >>= traverse (named "operation" (parseByName opText)))
             )
         <*> (obj .: "worktree" >>= pathOf)
         <*> repoOf obj
+        <*> reviewsOf (flow == ReviewFlow) obj
+
+-- | What a review run reviews: its PR's url, or the base its diff is from.
+reviewsData :: ReviewTarget -> Series
+reviewsData = \case
+    ReviewsPr (Url url) -> "review_pr" .= url
+    ReviewsFrom (Branch base) -> "review_base" .= base
+
+-- | A review run's one target; any other run has none.
+reviewsOf :: Bool -> Object -> Parser (Maybe ReviewTarget)
+reviewsOf review obj = do
+    pr <- obj .:? "review_pr"
+    base <- obj .:? "review_base"
+    case (review, pr, base) of
+        (True, Just url, Nothing) -> pure (Just (ReviewsPr (Url url)))
+        (True, Nothing, Just ref) -> pure (Just (ReviewsFrom (Branch ref)))
+        (True, _, _) -> fail "a review run reviews one PR or one base"
+        (False, Nothing, Nothing) -> pure Nothing
+        (False, _, _) -> fail "only a review run reviews a PR or a base"
 
 -- | An absolute, normalised path, as 'absPath' takes it.
 pathOf :: Text -> Parser AbsPath

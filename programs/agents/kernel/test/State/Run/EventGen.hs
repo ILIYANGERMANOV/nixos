@@ -117,6 +117,7 @@ import State.Category.Step (EventName, Outcome, SomeOutcome (..))
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
+import State.Review.Seed (DiffFacts (..), Tier (Code), Tiered (..), noFacts)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
     Above (..),
@@ -161,6 +162,7 @@ import State.Step.Pick qualified as Pick
 import State.Step.Plan (Correction, Outcome (..), parseCorrection)
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import State.Step.Ticket (Outcome (..))
 
@@ -699,10 +701,10 @@ genAbove :: Gen Above
 genAbove = Gen.choice [pure TheUser, ParentRun <$> genRunId, pure TheCaller]
 
 genStart :: Gen Start
-genStart =
-    Start
-        <$> Gen.enumBounded
-        <*> Gen.string (Range.linear 1 30) Gen.unicode
+genStart = do
+    flow <- Gen.enumBounded
+    Start flow
+        <$> Gen.string (Range.linear 1 30) Gen.unicode
         <*> Gen.choice
             [ ByUser <$> genShape
             , ByRole
@@ -718,6 +720,15 @@ genStart =
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+        <*> case flow of
+            ReviewFlow ->
+                Just
+                    <$> Gen.choice
+                        [ReviewsPr . Url <$> genText, ReviewsFrom . Branch <$> genText]
+            EngineerFlow -> pure Nothing
+            TenXFlow -> pure Nothing
+            ArchitectFlow -> pure Nothing
+            ChiefFlow -> pure Nothing
 
 -- | An outcome taking this edge, if the edge is one of the engineer flow's.
 genOutcomeNamed :: EventName -> Maybe (Gen AnyOutcome)
@@ -758,6 +769,11 @@ templates =
     , outcome (FixDone (Commit (Sha "") Set.empty))
     , outcome (ReReviewClean (Sha ""))
     , outcome (ReReviewRows (Sha ""))
+    , outcome (TierDone (Tiered Code noFacts))
+    , outcome GroupDone
+    , outcome AwaitReviewersDone
+    , outcome JudgeDone
+    , outcome HandBackDone
     , outcome (DescribeDone (Sha ""))
     , outcome (VisualDone (Sha ""))
     , outcome (SimplifyPrDone (Sha ""))
@@ -849,6 +865,16 @@ likeIn = \case
         FixDone _ -> FixDone <$> genCommit
         ReReviewClean _ -> ReReviewClean <$> genSha
         ReReviewRows _ -> ReReviewRows <$> genSha
+    ReviewRunLayer -> \case
+        TierDone _ ->
+            fmap TierDone $
+                Tiered
+                    <$> Gen.enumBounded
+                    <*> (DiffFacts <$> Gen.bool <*> Gen.bool <*> Gen.bool <*> Gen.bool)
+        GroupDone -> pure GroupDone
+        AwaitReviewersDone -> pure AwaitReviewersDone
+        JudgeDone -> pure JudgeDone
+        HandBackDone -> pure HandBackDone
     ShipLayer -> \case
         DescribeDone _ -> DescribeDone <$> genSha
         VisualDone _ -> VisualDone <$> genSha
@@ -1047,6 +1073,7 @@ start =
         (ByUser OwnPr)
         (Set.fromList [AskUser, Hooks])
         (absolutePath "/work")
+        Nothing
         Nothing
 
 started :: Event

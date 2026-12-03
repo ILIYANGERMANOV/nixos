@@ -5,7 +5,7 @@
 # or an `offFlow` entry, run by its `role`.
 #
 #   steps(r)  = rows whose runner is r, plus the inline rows of the flow r
-#               leads, the one named after it
+#               leads (the table's `leads`)
 #   ops(r)    = union of ops, plus spawn:<r'> per runner r' in r's flow
 #   caps(r)   = union of tools, plus delegate when ops(r) holds a spawn
 #   skills(r) = union of skills
@@ -83,7 +83,7 @@ let
           rows = stepsOf table role;
           field = name: lib.concatMap (row: row.${name}) rows;
           spawns = map (row: "spawn:${row.runner}") (
-            lib.filter (row: row.runner != "inline" && lib.elem role row.flows) (rowsOf table)
+            lib.filter (row: row.runner != "inline" && ledBy table role row) (rowsOf table)
           );
           operations = field "ops" ++ spawns;
           tools = field "tools" ++ lib.optional (lib.any (lib.hasPrefix "spawn:") operations) "delegate";
@@ -145,9 +145,12 @@ let
 
   stepsOf =
     table: role:
-    lib.filter (row: row.runner == role || (row.runner == "inline" && lib.elem role row.flows)) (
+    lib.filter (row: row.runner == role || (row.runner == "inline" && ledBy table role row)) (
       rowsOf table
     );
+
+  # Whether the row is in a flow the role leads.
+  ledBy = table: role: row: lib.any (flow: table.leads.${flow} == role) row.flows;
 
   # Every row as a step: an `offFlow` entry is run by its `role`, in no flow.
   rowsOf =
@@ -166,11 +169,11 @@ let
     table: role:
     lib.sort lib.lessThan (lib.unique (union "ops" (stepsOf table role) ++ spawnsOf table role));
 
-  # The roles a flow spawns, as ops.
+  # The roles the flows a role leads spawn, as ops.
   spawnsOf =
-    table: flow:
+    table: role:
     map (row: "spawn:${row.runner}") (
-      lib.filter (row: row.runner != "inline" && lib.elem flow row.flows) (rowsOf table)
+      lib.filter (row: row.runner != "inline" && ledBy table role row) (rowsOf table)
     );
 
   toolsOf =

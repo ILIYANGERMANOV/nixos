@@ -68,7 +68,7 @@ import State.Category.Flow (
     qualify,
     qualifyEvent,
  )
-import State.Category.Fuel (SkipWhen (..), atFuel, fuelLabel, fuelName)
+import State.Category.Fuel (Fuel, SkipWhen (..), atFuel, fuelLabel, fuelName)
 import State.Category.Fuel qualified as Category
 import State.Category.Graph (
     Arrow (..),
@@ -125,6 +125,8 @@ import State.Protocol.Record (
     sliceAddUsage,
     spawnChildOption,
  )
+import State.Review.Reviewer (lockedText)
+import State.Review.Seed (GroupCount (..), Tiered (..), lockedReviewers)
 import State.Role (
     FlowName (..),
     RoleDef (..),
@@ -168,6 +170,7 @@ import State.Run.Event (
     ChildTask (..),
     DraftPr (..),
     Event (Asked, Forwarded),
+    ReviewTarget (..),
     RunId,
     RunLabel,
     Said (..),
@@ -249,6 +252,7 @@ import State.Step.Plan (
     Sing (Confirm, PlanS, Present),
     correctionText,
  )
+import State.Step.ReviewRun (Sing (GroupS, TierS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
 import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
@@ -1229,6 +1233,7 @@ endOf facts state = case state.start.flow of
     EngineerFlow -> output
     TenXFlow -> output
     ChiefFlow -> output
+    ReviewFlow -> output
   where
     output =
         OutputEnd
@@ -1619,6 +1624,11 @@ atLine steps g state = case state.at of
                        , "hand-backs are recorded by the hook, best effort: "
                             <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
                        ]
+    At place
+        | place.name == stepName TierS ->
+            atPlace place (meaning place) :| foldMap reviewsLine state.start.reviews
+        | place.name == stepName GroupS ->
+            atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
     At place -> atPlace place (meaning place) :| []
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []
@@ -1660,6 +1670,33 @@ atLine steps g state = case state.at of
     slices = Work.nodesOf Slice.kind state.slices
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+-- | What a review run reviews, in words.
+reviewsLine :: ReviewTarget -> [Text]
+reviewsLine = \case
+    ReviewsPr pr -> ["it reviews the PR " <> urlText pr]
+    ReviewsFrom (Branch base) -> ["it reviews the diff from " <> base <> " to HEAD"]
+
+{- | The locked reviewers the kernel seeds at @group@, by its one rule
+("State.Review.Seed"): those any grouping gets, then those only a run with
+no requirement group gets.
+-}
+seededLines :: Fuel -> Maybe Tiered -> [Text]
+seededLines fuel = \case
+    Nothing -> ["no tier recorded: the locked reviewers follow from tier.done"]
+    Just tiered ->
+        ("locked reviewers the kernel seeds, never dropped: " <> named grouped)
+            : [ "with no requirement group, also " <> named alone
+              | let alone = filter (`notElem` grouped) (seeded 0)
+              , not (null alone)
+              ]
+      where
+        seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
+        grouped = seeded 1
+  where
+    named = \case
+        [] -> "none - you sweep the diff alone"
+        locked -> Text.intercalate ", " (map lockedText locked)
 
 {- | How to record a worker's missed hand-back by hand, its role as given,
 each command through @code@: the advice prints it bare, a skill as a code

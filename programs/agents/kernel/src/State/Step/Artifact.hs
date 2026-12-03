@@ -37,6 +37,7 @@ module State.Step.Artifact (
     breaksLine,
     Shape (..),
     Target (..),
+    ReviewTarget (..),
     PlanCall (..),
     Repo (..),
     parseRepo,
@@ -434,6 +435,12 @@ data Shape = OwnPr | RoundOn Url
 ticket. A request that names none opens new work.
 -}
 data Target = OnPr Url | OnBranch Branch | OnTicket Url
+    deriving stock (Eq, Show)
+
+{- | What a review run reviews: a PR, or the worktree's diff from a base
+ref, a branch or a sha.
+-}
+data ReviewTarget = ReviewsPr Url | ReviewsFrom Branch
     deriving stock (Eq, Show)
 
 {- | Who settles the task's plan: its child confirms it with its parent, or

@@ -23,22 +23,26 @@ fixedFuel = \case
     ChiefFlow -> Nothing
     EngineerFlow -> Nothing
     ArchitectFlow -> Nothing
+    ReviewFlow -> Nothing
 
--- | A flow a run follows, named after the role that leads it.
-data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ChiefFlow
+{- | A flow a run follows. Each but the review flow is named after the role
+that leads it: the review-lead leads @review@ ("State.Role").
+-}
+data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ChiefFlow | ReviewFlow
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The flow a run, or a breakdown's task, follows when none is named.
 defaultFlow :: FlowName
 defaultFlow = EngineerFlow
 
--- | Its wire name, which is also the name of the role that leads it.
+-- | Its wire name: @--flow@'s and the step table's.
 flowText :: FlowName -> Text
 flowText = \case
     EngineerFlow -> "engineer"
     TenXFlow -> "10x"
     ArchitectFlow -> "architect"
     ChiefFlow -> "chief"
+    ReviewFlow -> "review"
 
 {- | Its wire name, unless it is 'defaultFlow', which a line or an encoding
 leaves out so it reads as it did before flows.

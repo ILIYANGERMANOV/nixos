@@ -138,6 +138,7 @@ import State.Run.RunGen (
     refTo,
     refined,
     researchedIn,
+    reviewGraph,
     roundTask,
     runAt,
     scopedIn,
@@ -178,7 +179,7 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Run.Fold" $ do
     it
-        "names every edge of the engineer, 10x, architect and chief flows by exactly one kind of outcome"
+        "names every edge of the engineer, 10x, architect, chief and review flows by exactly one kind of outcome"
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
         -- child's init. A scope's are named bare. An await goes on by no event, and a researcher
@@ -189,7 +190,7 @@ spec = describe "State.Run.Fold" $ do
             [outcome ResearchHandedBack, outcome ReviewCodeHandedBack]
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
-                | flow <- [g, tenXGraph, architectGraph, chiefGraph]
+                | flow <- [g, tenXGraph, architectGraph, chiefGraph, reviewGraph]
                 , ((place, name), edge) <- Map.toList flow.edges
                 , edge.arrow /= Stay
                 , isNothing (unrecorded flow place)
@@ -2771,7 +2772,7 @@ problems s = Map.map (fmap (.found)) s.rounds
 
 -- | A run of this flow under this principal, with no ops.
 startOf :: FlowName -> Principal -> Start
-startOf flow principal = Start flow "notes" principal Set.empty (absolutePath "/work") Nothing
+startOf flow principal = Start flow "notes" principal Set.empty (absolutePath "/work") Nothing Nothing
 
 -- | The chief run a user started, replayed over these lines.
 chief :: [Event] -> Either Fold.Refusal RunState

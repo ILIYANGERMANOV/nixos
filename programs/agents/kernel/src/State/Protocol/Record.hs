@@ -64,6 +64,7 @@ import State.Category.Step (EventName, builtEvent, eventText, stateNameText)
 import State.Protocol.Handback (parseTouches, refusalText)
 import State.Requirement (RequirementId)
 import State.Requirement qualified as Requirement
+import State.Review.Seed (DiffFacts (..), Tiered (..), tierText)
 import State.Role (drawnOutcomes)
 import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
@@ -127,6 +128,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (..), parseCorrection)
 import State.Step.Request (Outcome (..), Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
+import State.Step.ReviewRun (Outcome (..), Sing (..))
 import State.Step.Ship (Outcome (..), Sing (..))
 import State.Step.Ticket (Outcome (..), Sing (..))
 
@@ -433,6 +435,11 @@ recordables =
              commitAt Fix FixDone Set.empty
            , atHead ReReview ReReviewClean
            , atHead ReReview ReReviewRows
+           , tier
+           , nothing GroupDone
+           , nothing AwaitReviewersDone
+           , nothing JudgeDone
+           , nothing HandBackDone
            , atHead Describe DescribeDone
            , atHead Visual VisualDone
            , atHead SimplifyPR SimplifyPrDone
@@ -564,6 +571,27 @@ recordables =
                 )
                     <$> traverse verdict (options "verdict" a)
             _ -> Left "rows and verdicts are options"
+    tier =
+        outcome
+            (builtEvent TierS TierDone)
+            ("<" <> choices tierText <> ">")
+            [ Flag "changes-model" "" Switch
+            , Flag "changes-tests" "" Switch
+            , Flag "sweep-hit" "" Switch
+            , Flag "trivial" "" Switch
+            ]
+            $ \a -> case a.positional of
+                [raw] ->
+                    (\level -> Plain (tookIn a.scope (TierDone (Tiered level (factsOf a)))))
+                        <$> known "tier" (parseByName tierText) raw
+                _ -> Left ("one tier: " <> choices tierText)
+    factsOf a =
+        DiffFacts
+            { changesModel = switched "changes-model" a
+            , changesTests = switched "changes-tests" a
+            , sweepHit = switched "sweep-hit" a
+            , trivial = switched "trivial" a
+            }
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
