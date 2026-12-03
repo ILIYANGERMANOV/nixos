@@ -92,7 +92,7 @@ A change with an effect on us gets a probe in step 4.
 - While iterating on an OpenCode fix, run only its checks:
   `nix build --no-link .#checks.x86_64-linux.opencode
   .#checks.x86_64-linux.opencode-headless`.
-- Run `just check` once, on the final state. Past about 60k tokens of
+- Run `nix develop -c just check` once, on the final state. Past about 60k tokens of
   context, hand it to a fresh `checker` agent instead.
 
 ## 5. On a regression
