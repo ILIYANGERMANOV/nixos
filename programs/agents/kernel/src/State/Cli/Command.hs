@@ -1633,6 +1633,12 @@ tieredNamed on raw = case tieredBy on raw of
                 "--trivial on a sensitive diff"
                 "a sensitive diff is never trivial: drop --trivial"
             )
+    Left SweepOffDocs ->
+        Left
+            ( usage
+                ("--sweep-hit on a " <> raw <> " diff")
+                "only a docs-only diff is swept: drop --sweep-hit"
+            )
 
 named :: Text -> (Text -> Maybe a) -> Text -> Either Failure a
 named what parse raw =
@@ -2065,11 +2071,6 @@ explain g fuel at = \case
                 (Requirement.requirementIdText rid)
                 "it was dropped: a dropped requirement takes no change and no verdict"
                 ("state requirements, then " <> requirementAddUsage <> " for a new one")
-        Requirement.Unchanged rid ->
-            refused
-                (Requirement.requirementIdText rid)
-                "its text is this one already: a change is a new text"
-                "state requirements prints its text now"
         Requirement.Taken rid ->
             refused
                 (Requirement.requirementIdText rid)
@@ -2447,7 +2448,6 @@ refusalCode =
             RequirementRefused inner -> case inner of
                 Requirement.Unknown {} -> "unknown_requirement"
                 Requirement.Dropped {} -> "requirement_dropped"
-                Requirement.Unchanged {} -> "requirement_unchanged"
                 Requirement.Taken {} -> "requirement_id_taken"
             ReviewerRefused inner -> case inner of
                 Reviewer.KeptLocked {} -> "reviewer_locked"

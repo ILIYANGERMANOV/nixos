@@ -66,9 +66,9 @@ spec = describe "requirements" $ do
             Requirement.live <$> Requirement.changed (r 1) (titled "b") (edited [add "a"])
                 `shouldBe` Right [(r 1, Versioned (Version 2) (plan "b"))]
 
-        it "refuses the text the requirement has already" $
+        it "leaves the requirements as they are for the text it has already" $
             Requirement.changed (r 1) (titled "a") (edited [add "a"])
-                `shouldBe` Left (Unchanged (r 1))
+                `shouldBe` Right (edited [add "a"])
 
         it "refuses an id the run never took" $
             Requirement.changed (r 2) (titled "b") (edited [add "a"])
@@ -84,9 +84,9 @@ spec = describe "requirements" $ do
                 <$> Requirement.dropped (r 1) (edited [add "a", add "b"])
                 `shouldBe` Right [r 2]
 
-        it "refuses a requirement dropped already" $
+        it "leaves the requirements as they are for one dropped already" $
             Requirement.dropped (r 1) (edited [add "a", drop' 1])
-                `shouldBe` Left (Dropped (r 1))
+                `shouldBe` Right (edited [add "a", drop' 1])
 
         it "refuses an id the run never took" $
             Requirement.dropped (r 1) Requirement.empty `shouldBe` Left (Unknown (r 1))
@@ -155,7 +155,7 @@ spec = describe "requirements" $ do
                         cover 10 "a new text" (not same)
                         (lookup rid . Requirement.live <$> Requirement.changed rid text before)
                             === if same
-                                then Left (Unchanged rid)
+                                then Right (Just (Versioned (Version n) requirement))
                                 else
                                     Right (Just (Versioned (Version (n + 1)) (Requirement requirement.source text)))
 

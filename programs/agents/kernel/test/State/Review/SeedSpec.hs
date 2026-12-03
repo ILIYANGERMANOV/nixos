@@ -14,6 +14,7 @@ import State.Review.Reviewer (
 import State.Review.Seed (
     DiffFacts (..),
     GroupCount (..),
+    Sweep (..),
     Tier (..),
     Triviality (..),
     lockedReviewers,
@@ -31,7 +32,7 @@ spec = describe "lockedReviewers" $ do
             (fuel, tier, facts, groups) <- seeding
             let seeded = lockedReviewers fuel tier facts groups
             case tier of
-                DocsOnly _ -> pure ()
+                DocsOnly _ _ -> pure ()
                 Code trivial -> any isBlockers seeded === (fuel /= Low || trivial == NotTrivial)
                 Sensitive -> any isBlockers seeded === True
 
@@ -48,12 +49,15 @@ spec = describe "lockedReviewers" $ do
 
     it "seeds none on a trivial docs-only or code diff at Low" . hedgehog $ do
         (_, _, facts, groups) <- seeding
-        tier <- forAll (Gen.element [DocsOnly Trivial, Code Trivial])
+        sweep <- forAll Gen.enumBounded
+        tier <- forAll (Gen.element [DocsOnly sweep Trivial, Code Trivial])
         lockedReviewers Low tier facts groups === []
 
     it "seeds at Low on a diff that is not trivial as at Balanced" . hedgehog $ do
         (_, _, facts, groups) <- seeding
-        tier <- forAll (Gen.element [DocsOnly NotTrivial, Code NotTrivial, Sensitive])
+        sweep <- forAll Gen.enumBounded
+        tier <-
+            forAll (Gen.element [DocsOnly sweep NotTrivial, Code NotTrivial, Sensitive])
         lockedReviewers Low tier facts groups
             === lockedReviewers Balanced tier facts groups
 
@@ -74,21 +78,21 @@ spec = describe "lockedReviewers" $ do
 
         it
             "seeds on docs-only blockers on a sweep hit, house-rules on a model change"
-            $ ( lockedReviewers Balanced (DocsOnly NotTrivial) noFacts (GroupCount 0)
+            $ ( lockedReviewers Balanced (DocsOnly SweepClean NotTrivial) noFacts (GroupCount 0)
               , lockedReviewers
                     Balanced
-                    (DocsOnly NotTrivial)
-                    noFacts {changesModel = True, sweepHit = True}
+                    (DocsOnly SweepHit NotTrivial)
+                    noFacts {changesModel = True}
                     (GroupCount 0)
               )
                 `shouldBe` ([], [Blockers Standard, HouseRules])
 
     it "seeds house-rules on docs-only at Max, and blockers on a sweep hit" $
-        ( lockedReviewers Max (DocsOnly NotTrivial) noFacts (GroupCount 0)
+        ( lockedReviewers Max (DocsOnly SweepClean NotTrivial) noFacts (GroupCount 0)
         , lockedReviewers
             Max
-            (DocsOnly NotTrivial)
-            noFacts {sweepHit = True}
+            (DocsOnly SweepHit NotTrivial)
+            noFacts
             (GroupCount 0)
         )
             `shouldBe` ([HouseRules], [Blockers Standard, HouseRules])

@@ -156,7 +156,6 @@ samples =
         , NoSlice
         , RequirementRefused (Requirement.Unknown requirement)
         , RequirementRefused (Requirement.Dropped requirement)
-        , RequirementRefused (Requirement.Unchanged requirement)
         , RequirementRefused (Requirement.Taken requirement)
         , ReviewerRefused (Reviewer.KeptLocked reviewer)
         , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Unknown reviewer)))

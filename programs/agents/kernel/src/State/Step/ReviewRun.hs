@@ -19,8 +19,10 @@ import State.Category.Ty (TyOf (..))
 import State.Requirement.Id (RequirementId)
 import State.Review.Seed (
     DiffFacts (..),
+    Sweep (..),
     Tiered (..),
     Triviality (..),
+    sweepOf,
     tierNamed,
     tierText,
     triviality,
@@ -107,7 +109,7 @@ instance StepSet ReviewRunStep where
             "tier" .= tierText tier
                 <> "changes_model" .= facts.changesModel
                 <> "changes_tests" .= facts.changesTests
-                <> "sweep_hit" .= facts.sweepHit
+                <> "sweep_hit" .= (sweepOf tier == SweepHit)
                 <> "trivial" .= (triviality tier == Trivial)
         GroupDone groups -> "groups" .= map requirementGroupData groups
         AwaitReviewersDone -> mempty
@@ -125,22 +127,23 @@ instance StepSet ReviewRunStep where
 groupsOf :: Object -> Parser (Outcome GroupS 'Continued)
 groupsOf o = o .: "groups" >>= fmap GroupDone . traverse requirementGroupOf
 
-{- | The keys as before 'Triviality' moved into the tier, so no upcaster:
-a sensitive tier's @trivial@ is read and dropped ('tierNamed').
+{- | The keys as before 'Sweep' and 'Triviality' moved into the tier, so
+no upcaster: a tier drops the @sweep_hit@ or @trivial@ it cannot carry
+('tierNamed').
 -}
 tierOf :: Object -> Parser (Outcome TierS 'Continued)
 tierOf o =
     fmap TierDone $
         Tiered
-            <$> ( tierNamed . bool NotTrivial Trivial
-                    <$> o .: "trivial"
+            <$> ( tierNamed . bool SweepClean SweepHit
+                    <$> o .: "sweep_hit"
+                    <*> (bool NotTrivial Trivial <$> o .: "trivial")
                     <*> o .: "tier"
                     >>= maybe (fail "no such tier") pure
                 )
             <*> ( DiffFacts
                     <$> o .: "changes_model"
                     <*> o .: "changes_tests"
-                    <*> o .: "sweep_hit"
                 )
 
 deriving stock instance Show (Sing (s :: ReviewRunStep))

@@ -1112,11 +1112,14 @@ hookLine digest n event = (line n event) {source = Hook (Digest digest)}
 logOf :: NonEmpty Event -> NonEmpty Envelope
 logOf = NonEmpty.zipWith line (0 :| [1 ..])
 
--- | Any tier: docs-only or code, trivial or not, or sensitive.
+-- | Any tier: docs-only, swept clean or hit, or code, trivial or not, or sensitive.
 genTier :: Gen Tier
 genTier =
     Gen.choice
-        [DocsOnly <$> Gen.enumBounded, Code <$> Gen.enumBounded, pure Sensitive]
+        [ DocsOnly <$> Gen.enumBounded <*> Gen.enumBounded
+        , Code <$> Gen.enumBounded
+        , pure Sensitive
+        ]
 
 genFacts :: Gen DiffFacts
-genFacts = DiffFacts <$> Gen.bool <*> Gen.bool <*> Gen.bool
+genFacts = DiffFacts <$> Gen.bool <*> Gen.bool

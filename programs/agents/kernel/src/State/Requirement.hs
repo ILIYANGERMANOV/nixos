@@ -104,8 +104,6 @@ data Refusal
       Unknown RequirementId
     | -- | The id's requirement was dropped: it changes no more.
       Dropped RequirementId
-    | -- | A change to the text it has already: no new version.
-      Unchanged RequirementId
     | {- | An add under an id taken already: the kernel allocates 'nextId', so
       only a log written by hand meets it.
       -}
@@ -121,13 +119,15 @@ added rid requirement (Requirements entries)
         Right
             (Requirements (Map.insert rid (Live (Versioned (Version 1) requirement)) entries))
 
--- | A live requirement's text from here on, at its next version.
+{- | A live requirement's text from here on, at its next version. The text
+it has already holds as it is: the requirements come back the same.
+-}
 changed ::
     RequirementId -> NonBlank -> Requirements -> Either Refusal Requirements
 changed rid text requirements@(Requirements entries) =
     liveAt rid requirements >>= \(Versioned (Version n) requirement) ->
         if requirement.text == text
-            then Left (Unchanged rid)
+            then Right requirements
             else
                 Right
                     ( Requirements
@@ -138,10 +138,14 @@ changed rid text requirements@(Requirements entries) =
                         )
                     )
 
--- | A live requirement leaves: its tombstone keeps the id.
+{- | A live requirement leaves: its tombstone keeps the id. One dropped
+already stays so: the requirements come back the same.
+-}
 dropped :: RequirementId -> Requirements -> Either Refusal Requirements
-dropped rid requirements@(Requirements entries) =
-    Requirements (Map.insert rid Tombstone entries) <$ liveAt rid requirements
+dropped rid requirements@(Requirements entries) = case Map.lookup rid entries of
+    Just (Live _) -> Right (Requirements (Map.insert rid Tombstone entries))
+    Just Tombstone -> Right requirements
+    Nothing -> Left (Unknown rid)
 
 -- | What a verdict on the id judges: its live requirement at its version now.
 verdictKey :: RequirementId -> Requirements -> Either Refusal VerdictKey

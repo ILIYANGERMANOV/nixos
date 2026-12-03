@@ -1147,7 +1147,7 @@ atReviewers g place fuel work = case reviewersAtOnce fuel work of
             Run
                 ( one
                     "wait for each reviewer"
-                    "you spawned them in one message, in the foreground: each hand-back is recorded as it returns, then state next"
+                    "you spawned them in the foreground: each hand-back is recorded as it returns, then state next"
                 )
         ([], _ : _) ->
             Run
@@ -1717,7 +1717,7 @@ atLine steps g state = case state.at of
             atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
         | place.name == stepName AwaitReviewers ->
             atPlace place (meaning place)
-                :| [ "spawn every reviewer SPAWN names in one message, each in the foreground, and wait for each: a background child dies when you hand back"
+                :| [ "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"

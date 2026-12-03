@@ -2108,16 +2108,17 @@ spec = describe "state over the doubles" $ do
                                    ]
 
             it
-                "refuses a tier it does not know, or a sensitive one called trivial, with exit 2"
+                "refuses a tier it does not know, a sensitive one called trivial, or a sweep hit off docs-only, with exit 2"
                 $ \world -> do
                     ran <-
                         traverse
                             (state world)
                             [ ["reviewers", "--fuel", "max", "--tier", "risky"]
                             , ["reviewers", "--fuel", "low", "--tier", "sensitive", "--trivial"]
+                            , ["reviewers", "--fuel", "max", "--tier", "code", "--sweep-hit"]
                             ]
 
-                    map (.code) ran `shouldBe` [2, 2]
+                    map (.code) ran `shouldBe` [2, 2, 2]
 
         describe "usage" $ do
             it "prints help with no command, as help and --help do" $ \world -> do

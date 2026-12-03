@@ -582,6 +582,7 @@ recordables =
                     Right tiered -> Right (Plain (tookIn a.scope (TierDone tiered)))
                     Left (NoTier _) -> Left ("no tier " <> raw)
                     Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
+                    Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
                 _ -> Left ("one tier: " <> tierChoices)
     url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))

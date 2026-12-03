@@ -66,6 +66,7 @@ import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
 import State.Requirement (Version (..))
+import State.Review.Seed (Tier (..), Tiered (..), Triviality (..), noFacts)
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -201,6 +202,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
 import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
+import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import State.Step.Ticket (Outcome (..))
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -436,6 +438,20 @@ spec = describe "Data.Payload.Event" $ do
             it "reads a pick of a version past 2 as unknown" $
                 decodeRow shipped (eventRow picked) {Row.schemaVersion = 3}
                     `shouldBe` Unknown (unknownOf (eventRow picked) {Row.schemaVersion = 3})
+
+    it
+        "reads a tier's sweep hit off docs-only, as lines before its refusal hold it, as dropped"
+        $ let tiered = reviewRows {event = stepTook (TierDone (Tiered (Code NotTrivial) noFacts))}
+           in (.event)
+                <$> known
+                    ( decodeRow
+                        shipped
+                        (eventRow tiered)
+                            { Row.payload =
+                                "{\"tier\":\"code\",\"changes_model\":false,\"changes_tests\":false,\"sweep_hit\":true,\"trivial\":false}"
+                            }
+                    )
+                `shouldBe` Right tiered.event
 
     it "reads a row whose type it does not know as unknown" $
         decodeRow shipped (eventRow refused) {Row.eventType = "no_such_event"}

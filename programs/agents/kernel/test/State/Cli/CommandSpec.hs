@@ -53,6 +53,7 @@ import State.Protocol.Record (
  )
 import State.Review.Seed (
     DiffFacts (..),
+    Sweep (..),
     Tier (..),
     Tiered (..),
     Triviality (..),
@@ -313,23 +314,29 @@ spec = describe "State.Cli.Command" $ do
                 [ ["docs-only"]
                 , ["code", "--changes-model"]
                 , ["code", "--changes-tests"]
-                , ["sensitive", "--sweep-hit"]
+                , ["docs-only", "--sweep-hit"]
                 , ["code", "--trivial"]
-                , ["code", "--changes-model", "--changes-tests", "--sweep-hit", "--trivial"]
+                , ["docs-only", "--changes-model", "--changes-tests", "--sweep-hit", "--trivial"]
                 ]
                 `shouldBe` map
                     (Right . stepTook . TierDone)
-                    [ Tiered (DocsOnly NotTrivial) noFacts
+                    [ Tiered (DocsOnly SweepClean NotTrivial) noFacts
                     , Tiered (Code NotTrivial) noFacts {changesModel = True}
                     , Tiered (Code NotTrivial) noFacts {changesTests = True}
-                    , Tiered Sensitive noFacts {sweepHit = True}
+                    , Tiered (DocsOnly SweepHit NotTrivial) noFacts
                     , Tiered (Code Trivial) noFacts
-                    , Tiered (Code Trivial) (DiffFacts True True True)
+                    , Tiered (DocsOnly SweepHit Trivial) (DiffFacts True True)
                     ]
 
         it "refuses a sensitive diff called trivial: a sensitive diff never is" $
             recorded ["tier.done", "sensitive", "--trivial"]
                 `shouldBe` Left "record tier.done"
+
+        it "refuses a sweep hit on a code or sensitive diff: only docs-only is swept" $
+            map
+                (recorded . ("tier.done" :))
+                [["code", "--sweep-hit"], ["sensitive", "--sweep-hit"]]
+                `shouldBe` replicate 2 (Left "record tier.done")
 
         it "refuses a tier that is none of the three, or no tier" $
             map

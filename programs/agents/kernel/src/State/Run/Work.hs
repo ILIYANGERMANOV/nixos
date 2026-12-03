@@ -32,6 +32,7 @@ module State.Run.Work (
     -- * Kinds
     Kind (..),
     AsSpan (..),
+    perPlanAtMax,
     AsChildRun (..),
     Settling (..),
     caps,
@@ -193,6 +194,10 @@ data AsSpan = AsSpan
     , perPlan :: PerFuel Natural
     -- ^ The live nodes a plan holds at most.
     }
+
+-- | The live nodes a plan of spans holds at most at Max.
+perPlanAtMax :: Natural
+perPlanAtMax = 100
 
 {- | A kind's caps per Fuel, each named as the Fuel table's row: its
 retries. A span kind has more ('spanCaps').

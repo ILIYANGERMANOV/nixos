@@ -53,18 +53,23 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
         _ <- startedRun world
         requirementsFile world `shouldReturn` ["no requirements"]
 
-    describe "refuses, logging only the refusal" $ do
+    describe "writes nothing for an edit whose goal holds, and says so" $ do
         it "a change to the text it has" $ \world -> do
             _ <- startedRun world
             _ <- requirement world ["add", "--source", "plan", "One"]
-            refusedWith world ["change", "R1", "One"]
-                `shouldReturn` ( 2
-                               ,
-                                   [ "state requirement: R1 - its text is this one already: a change is a new text"
-                                   , "fix: state requirements prints its text now"
-                                   ]
-                               )
+            unwritten world ["change", "R1", "One"]
+                `shouldReturn` [ "requirement R1 at this text already: nothing written"
+                               , "next: state next"
+                               ]
 
+        it "a drop of a dropped requirement" $ \world -> do
+            _ <- startedRun world
+            _ <- requirement world ["add", "--source", "plan", "One"]
+            _ <- requirement world ["drop", "R1"]
+            unwritten world ["drop", "R1"]
+                `shouldReturn` ["requirement R1 dropped already: nothing written", "next: state next"]
+
+    describe "refuses, logging only the refusal" $ do
         it "a change of an id the run never took" $ \world -> do
             _ <- startedRun world
             refusedWith world ["change", "R1", "One"]
@@ -75,11 +80,11 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                                    ]
                                )
 
-        it "a drop of a dropped requirement" $ \world -> do
+        it "a change of a dropped requirement" $ \world -> do
             _ <- startedRun world
             _ <- requirement world ["add", "--source", "plan", "One"]
             _ <- requirement world ["drop", "R1"]
-            refusedWith world ["drop", "R1"]
+            refusedWith world ["change", "R1", "Two"]
                 `shouldReturn` ( 2
                                ,
                                    [ "state requirement: R1 - it was dropped: a dropped requirement takes no change and no verdict"
@@ -176,6 +181,14 @@ requirement world argv = succeeded =<< state world ("requirement" : argv)
 -- | @state requirements@, which must succeed: the file's lines.
 requirementsFile :: IORef World -> IO [Text]
 requirementsFile world = succeeded =<< state world ["requirements"]
+
+-- | A @state requirement@ call that succeeds and logs nothing: its output.
+unwritten :: IORef World -> [Text] -> IO [Text]
+unwritten world argv = do
+    before' <- loggedEvents world
+    ran <- requirement world argv
+    loggedEvents world `shouldReturn` before'
+    pure ran
 
 {- | A refused @state requirement@ call: its exit code and stderr, once
 checked that the log took the refusal and nothing more.

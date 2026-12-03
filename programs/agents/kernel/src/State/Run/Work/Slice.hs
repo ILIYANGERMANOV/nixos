@@ -92,7 +92,7 @@ kind =
         , runsAs =
             AsSpan
                 { successors = PerFuel {low = 3, balanced = 6, max = 20}
-                , perPlan = PerFuel {low = 8, balanced = 20, max = 100}
+                , perPlan = PerFuel {low = 8, balanced = 20, max = Work.perPlanAtMax}
                 }
         , key = (.id)
         , after = (.deps)

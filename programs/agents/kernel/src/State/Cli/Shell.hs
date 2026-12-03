@@ -2376,6 +2376,17 @@ planOf steps worktreeHead file unstoredEvidence g state kept next = \case
     Record (Plain (ReviewerMoved reviewer move))
         | Reviewer.holds (Fold.fuelOf state) reviewer move state.reviewers ->
             Right (reviewerAlready reviewer move)
+    -- A requirement's edit whose goal holds, so it leaves the requirements as they are: logged never.
+    Record (Plain (RequirementChanged rid text))
+        | Requirement.changed rid text state.requirements == Right state.requirements ->
+            Right
+                ( heldAlready
+                    ("requirement " <> Requirement.requirementIdText rid <> " at this text")
+                )
+    Record (Plain (RequirementDropped rid))
+        | Requirement.dropped rid state.requirements == Right state.requirements ->
+            Right
+                (heldAlready ("requirement " <> Requirement.requirementIdText rid <> " dropped"))
     Record recording -> do
         case unstoredEvidence of
             ref : _ -> Left (Refusing (UnknownEvent ref))

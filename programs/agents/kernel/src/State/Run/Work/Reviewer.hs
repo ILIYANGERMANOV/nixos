@@ -104,13 +104,13 @@ kind =
 
 {- | The live reviewers a plan holds at a requirement-groups cap: a locked
 reviewer per lane and one per group. Max's "all" is a group per
-requirement, a count no cap knows ahead: its plan holds 100, as a plan of
-slices does at Max.
+requirement, a count no cap knows ahead: its plan holds 'Work.perPlanAtMax',
+as a plan of slices does at Max.
 -}
 reviewersAt :: Limit -> Natural
 reviewersAt = \case
     UpTo groups -> genericLength [minBound .. maxBound :: Lane] + groups
-    PerGroup -> 100
+    PerGroup -> Work.perPlanAtMax
 
 -- | Why a reviewer's event is refused.
 data Refusal

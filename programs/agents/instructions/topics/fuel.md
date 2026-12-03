@@ -19,7 +19,7 @@ by Fuel: a skill reads its row for what, its text how.
 | Skippable when trivial | `refine`, `refactor` | none | none |
 | Refactor | unless trivial, quick: items 1-3, no `tests.md` | above about 100 changed lines | always |
 | Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
-| Review agents | the Low sweep alone, else as Balanced, 1 group | `state reviewers`, one per group | `state reviewers`, one per group |
+| Review agents | `state reviewers`, or the Low sweep | `state reviewers`, one per group | `state reviewers`, one per group |
 | Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 20 |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |

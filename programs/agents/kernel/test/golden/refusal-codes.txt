@@ -56,7 +56,6 @@ never_sent
 no_slice
 unknown_requirement
 requirement_dropped
-requirement_unchanged
 requirement_id_taken
 reviewer_locked
 unknown_reviewer

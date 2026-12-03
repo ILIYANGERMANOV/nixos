@@ -185,6 +185,27 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 listed `shouldBe` []
                 (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
 
+        it
+            "refuses await_reviewers.done while a reviewer is not done, logging only the refusal"
+            $ \world -> do
+                grouped world
+                spawnReviewer world "a1" "blockers"
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+                spawnReviewer world "a2" "G1"
+                before' <- loggedEvents world
+                refused <- state world ["record", "await_reviewers.done"]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: the reviewers' end - reviewers G1 are not done"
+                                   , "fix: state next"
+                                   ]
+                               )
+                loggedEvents world `shouldReturn` (before' <> ["refused"])
+
         it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
             atGroup world
             _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
