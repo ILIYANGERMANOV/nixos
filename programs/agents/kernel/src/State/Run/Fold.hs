@@ -1548,7 +1548,54 @@ implementedBy g state n worktreeHead event = do
             WorkerStopped -> Nothing
             WorkerEnded _ _ -> Nothing
         SliceDropped _ -> worktreeHead
-        _ -> Nothing
+        Started _ -> Nothing
+        Targeted _ -> Nothing
+        Extended _ -> Nothing
+        Gapped _ -> Nothing
+        Took _ _ -> Nothing
+        Stopped _ -> Nothing
+        Overridden _ _ -> Nothing
+        Refused _ -> Nothing
+        Asked _ _ -> Nothing
+        RetaggedSecurity _ -> Nothing
+        RuledOn _ _ -> Nothing
+        Forwarded _ _ -> Nothing
+        Answered {} -> Nothing
+        QuestionParked _ _ -> Nothing
+        Spawning _ -> Nothing
+        Spawned _ -> Nothing
+        Resumed _ _ -> Nothing
+        HandedBack {} -> Nothing
+        TaskMoved _ _ -> Nothing
+        Held _ _ -> Nothing
+        ActedOn _ _ -> Nothing
+        TaskAdded _ _ -> Nothing
+        TaskChanged _ _ -> Nothing
+        TaskDropped _ -> Nothing
+        Restarted -> Nothing
+        WorkerHandedBack _ _ -> Nothing
+        AgentEnded _ -> Nothing
+        Suspended _ _ -> Nothing
+        Focused _ -> Nothing
+        Voided _ _ -> Nothing
+        WorktreeMoved _ _ -> Nothing
+        ArtifactLogged {} -> Nothing
+        Noted {} -> Nothing
+        HandedOver _ -> Nothing
+        SessionStarted _ -> Nothing
+        GapMoved _ _ -> Nothing
+        SpanStarted _ -> Nothing
+        SpanEnded {} -> Nothing
+        EpicMoved _ _ -> Nothing
+        TaskHead _ _ -> Nothing
+        TaskBaseChanged {} -> Nothing
+        Instructed _ _ -> Nothing
+        UserNeeded _ -> Nothing
+        UserNeededDone _ _ -> Nothing
+        StopgapSet {} -> Nothing
+        StopgapUnset _ _ -> Nothing
+        SliceAdded _ -> Nothing
+        SliceChanged _ -> Nothing
     after <- either (const Nothing) Just (applyEvent g state n event)
     place <- case after.at of
         At place -> Just place
