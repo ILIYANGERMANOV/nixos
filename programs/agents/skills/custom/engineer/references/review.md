@@ -20,10 +20,25 @@ edge case is not raised. A later review through `/chief` gets this file.
 
 At `spawn_review`, the review-lead's prompt is `state brief review-lead`,
 filled in. Its `state init --parent` line starts a child review run, which
-reviews your requirements and records its rows and verdicts. Its hand-back
-settles your `review` await. With no hook, the lead's last `state next`
-hands it back. If the await still waits once it returned, pipe its return
-into `state handback review-lead --child <run>`.
+reviews your requirements and records its rows and verdicts.
+
+- **Its own worktree.** A worktree holds one live run, yours. Before the
+  spawn, add a detached one at the PR head:
+  `git -C <wt> worktree add --detach <path> <head>`. The prompt names
+  `<path>`: the review-lead runs its `state init` there. Remove it after the
+  hand-back: `git -C <wt> worktree remove <path>`.
+- **`<dir>`** is a fresh notes dir per child run, never yours or an earlier
+  child's: a finished run's dir starts no other run.
+  `/tmp/review-<owner>-<repo>-<PR>-<head short sha>/` fits, plus `-2` for a
+  second child at the same head.
+- **Spawn it** in the background where your `SPAWN` lines say
+  `background: yes`, then end your turn as `review` says. As a subagent,
+  in the foreground: your background child dies at your hand-back.
+
+Its hand-back settles your `review` await. With no hook, the lead's last
+`state next` hands it back. If the await still waits once it returned, pipe
+its return into `state handback review-lead --child <run>`. `<run>` is the
+child's run id: its `state init` prints it, and its return names it.
 
 A `re_review` is a worker pass, no run: `state brief review-lead`, then
 "invoke `pragmatic-review` with: `--requirements <path> <PR> --fixes <sha>
@@ -35,18 +50,23 @@ changes a skill gets your Fuel row's Skill dry run in round 1: a fresh
 
 ## Picking rows
 
-You answer the questions by acting on the table yourself. Never reply to the
-review agent with an action. Choose the rows worth fixing. Every surviving
-house-rule row is fixed, or the reason for leaving it goes in the PR body.
-When your Fuel row fixes only blockers (security, irreversible damage,
-broken code), every other row goes in `## Follow-ups`, or in `Known gaps`,
-with why, when ruled won't-fix. A Not met verdict
-never does: `Not met always` below. `pick.loop` sends the chosen rows to a
-fixer, then a `re_review`. `pick.final`, with no row chosen or no Re-review
-left, goes on to describe, the final fixer. The first pick takes the child
-review's verdicts and rows: `--row` keeps a subset, and a differing `--verdict`
-is refused. A later pick records each live requirement's verdict,
-`--verdict R<n>=met|not-met|unverified`, or is refused.
+**The first pick** is the child's judgement. Record `pick.loop` or
+`pick.final` with no `--row` or `--verdict`: it takes all the child's rows
+and verdicts. `--row` keeps a subset; a differing `--verdict` is refused.
+A clean child has no rows: `pick.final`.
+
+**A later pick**, after a `re_review`, is yours. You answer the questions by
+acting on the table yourself. Never reply to the review agent with an
+action. Choose the rows worth fixing, and record each live requirement's
+verdict, `--verdict R<n>=met|not-met|unverified`, or the pick is refused.
+
+**At every pick**, every surviving house-rule row is fixed, or the reason for
+leaving it goes in the PR body. When your Fuel row fixes only blockers
+(security, irreversible damage, broken code), every other row goes in
+`## Follow-ups`, or in `Known gaps`, with why, when ruled won't-fix. A Not
+met verdict never does: `Not met always` below. `pick.loop` sends the chosen
+rows to a fixer, then a `re_review`. `pick.final`, with no row chosen or no
+Re-review left, goes on to describe, the final fixer.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard

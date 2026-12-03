@@ -264,12 +264,10 @@ reports to the plan's line.
 the bigger refactors past the diff, are one `Scope` question with their scope
 and payoff: in this PR, a follow-up, or drop.
 
-### Review: spawn_review, review, pick, fix, re_review
+### Review: spawn_review, review, judged, pick, fix, re_review
 
-As `${CLAUDE_SKILL_DIR}/references/review.md` says: requirements, then a
-review-lead's child review run of them; `pick` takes its rows. `pick.loop`
-sends rows to a fixer, then a `re_review`, and spends one Re-review;
-`pick.final` goes on to describe, the final fixer.
+As `${CLAUDE_SKILL_DIR}/references/review.md` says: requirements, a child
+review run, then the fix loop until `pick.final`.
 
 ### Describe: describe, visual, simplify_pr
 
@@ -301,4 +299,6 @@ and CI runs.
   never `gh pr ready`.
 - The user's feedback in this session, past implement or after ready:
   `state feedback '<their words>'`, then `state next`: it re-enters
-  at slice, through a fresh child review to ready.
+  at slice, through a fresh child review to ready. Their words are a
+  requirement: rewrite `requirements.md`. At the Fuel cap (2/5/20), ask
+  the user, then `state record extend <why>`.

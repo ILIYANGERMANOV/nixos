@@ -324,11 +324,11 @@ Source: [`blocks` in `Chief.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d
 | `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one requirement group |
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
-| `review-lead` | `review`, `re_review` | one review pass (a re-review reads only the fix) |
+| `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run |
 | `fixer` | `fix`, `describe`, `visual`, `simplify_pr`, `fix_pr` | fixes rows, writes the PR text and its visuals, fixes red CI |
-| await | `*/researchers`, `implementers`, `review_agents`, `engineers`, `delegates` | waits for every worker or child to hand back |
-| join | `implement` | passes at once after its await: no one records it |
-| fan-out | `spawn_engineers`, `spawn_delegates` | starts one child run per task |
+| await | `*/researchers`, `implementers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child to hand back |
+| join | `implement`, `judged` | passes at once after its await: no one records it |
+| fan-out | `spawn_engineers`, `spawn_delegates`, `spawn_review` | starts one child run per task, or one child review run |
 
 The lead is the agent that ran the flow's skill (`/engineer`,
 `/10x-engineer`, `/architect`, `/chief`); every other runner is a subagent
