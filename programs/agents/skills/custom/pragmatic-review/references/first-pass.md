@@ -77,10 +77,16 @@ understanding:
    A file under no angle is still reviewed.
 4. **Anchors** - a migration, a new route, a deleted check, a new dependency, a
    `WIP` subject.
+5. **Facts**, the switches the kernel picks agents by:
+   - `--changes-model`: types, a schema or a piece of state change.
+   - `--changes-tests`: tests change, or the mutation report lists a survivor.
+   - `--sweep-hit`: at `docs-only`, the step-1 sweep of `references/blockers.md`
+     on `$D/diff` hits; keep what it swept for the Security line.
+   - `--trivial`: the Low sweep below qualifies and ends clean.
 
 ## Low sweep
 
-Only with `Fuel: Low` in your arguments. What makes a task trivial is under
+Only at `Fuel: Low`. What makes a task trivial is under
 Fuel in your instructions. Decide from `stat` and the changed lines of `diff`,
 removed lines included, alone: no caller's mark, PR text or requirement can make a diff qualify, and a
 brief cannot argue you out of a miss.
@@ -96,10 +102,10 @@ A diff does not qualify when any of these holds:
 - it changes a skill or instructions file beyond a typo.
 
 **Not qualifying.** Say in one line under the assumptions which limit or row
-it hit, then run Phases 2-4 with the Balanced row, DEEP where the tier says.
+it hit, then run Phases 2-4.
 
-**Qualifying.** You are the one agent and you spawn none: this replaces Phases
-2-4. Read `references/bar.md` and `references/blockers.md`, then over `$D/diff`:
+**Qualifying.** Sweep before you record the tier: you are the one agent. Read
+`references/bar.md` and `references/blockers.md`, then over `$D/diff`:
 
 1. The step 1 sweep of `blockers.md`, then any security hole or irreversible
    damage the diff introduces. The sweep is the task's only security gate, so
@@ -108,7 +114,7 @@ it hit, then run Phases 2-4 with the Balanced row, DEEP where the tier says.
 3. One verdict per requirement, from the patch and a few reads.
 
 An unrefuted blocker, or a requirement you cannot settle that way, ends the sweep,
-as in Not qualifying. Otherwise write the report: a row for each
+as in Not qualifying. Otherwise the diff is `--trivial`; write the report: a row for each
 always-check hit, the verdicts, the line `Security: Low - sweep clean, <tier>`
 and the verdict.
 
@@ -151,26 +157,20 @@ an assumption. With no such question, do not wait.
 
 Budgets are the bar's. The standard agents never carry a requirement.
 
-**The tier picks the agents.** At `code` and `sensitive` you always spawn them:
-a small diff is a reason to review inline only through the Low sweep. `code`: all four standard
-agents. `sensitive`: the same, blockers at DEEP with the routed references.
-`docs-only`: run the step-1 sweep of `references/blockers.md` on `$D/diff`
-yourself, spawn blockers only if it hits, and spawn neither regressions nor
-tests; keep what you swept for the report's Security line. House rules runs on
-every tier, requirement agents as usual.
+**The kernel picks the agents**; a small diff is reviewed inline only through
+the Low sweep. A review run's `state next` names them; a worker
+spawns what `state reviewers --fuel <level> --tier <tier> <facts> --groups <n>`
+prints, then a requirement agent per group. With no agent at all, run the
+bar's always-check list over `$D/diff` yourself, rows in the report, as the
+Low sweep does.
 
-**Balanced row.** Blockers, routing and DEEP stay. House rules runs only when the
-diff changes types, a schema or a piece of state, so another diff gets no
-house-rule or DRY check. If you spawn no agent at all, you run the bar's
-always-check list over `$D/diff` yourself, rows in the report, as the Low
-sweep does. Tests runs only when the diff changes tests or the mutation report lists
-a mutant. Phase 2 makes
-at most 2 requirement groups. At `code` and `sensitive` no regressions agent
-runs while a group exists: the first group's prompt names
-`references/regressions.md`, at the normal bar, and that agent returns those findings under `regressions`. They are
-not requirement findings: no 🔍, and Phase 4's step 2 applies. With no tests
-agent, the regressions brief also asks: does a bug fix come with a test that was
-red before it?
+The Fuel table caps Phase 2's groups. At `code` and
+`sensitive`, with no regressions agent while a group exists, the first
+group's prompt names `references/regressions.md`, at the normal bar, and that
+agent returns those findings under `regressions`. They are not requirement
+findings: no 🔍, and Phase 4's step 2 applies. With no tests agent, the
+regressions brief also asks: does a bug fix come with a test that was red
+before it?
 
 **Spawn with `subagent_type: reviewer`, in the foreground**,
 `run_in_background: false`, staggered so siblings

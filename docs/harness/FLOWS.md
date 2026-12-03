@@ -207,6 +207,10 @@ One review of a PR, or of the diff from a base, led by the review-lead:
 
 Source: [`Review.hs`](../../programs/agents/kernel/src/State/Flow/Role/Review.hs),
 the seed rule in [`Seed.hs`](../../programs/agents/kernel/src/State/Review/Seed.hs).
+A review-lead spawned as a worker runs no review run: `state reviewers`
+prints the same rule's set for it.
+[`pragmatic-review`](../../programs/agents/skills/custom/pragmatic-review/SKILL.md)
+says when it leads a run.
 
 ```mermaid
 

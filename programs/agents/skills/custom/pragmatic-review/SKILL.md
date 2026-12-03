@@ -16,10 +16,8 @@ leaks data, and burying one real bug under twelve opinions.
 
 ## Where this runs
 
-- **In a fresh subagent, one per pass.** A caller such as `engineer` spawns a
-  `subagent_type: review-lead` agent, which starts with this skill loaded, whose
-  prompt is "invoke `pragmatic-review` with: <arguments>", and does not load
-  this skill itself. Invoked by the user, it runs in their session.
+- **In a fresh subagent, one per pass:** a `review-lead`, which starts with
+  this skill loaded. Invoked by the user, it runs in their session.
 - **Load it once.** If this text is already in your context, never invoke the
   skill again, and never read a reference twice: what you read, you hold. The
   review agents you spawn never load it - their prompts carry what they need.
@@ -27,6 +25,31 @@ leaks data, and burying one real bug under twelve opinions.
   `references/` under this skill's base directory, printed above this text.
 - **Delegated** means another agent invoked you. You cannot ask anyone: your
   caller answers the questions itself, by acting on the table in your return.
+
+## Two modes
+
+**Review run**, with a `state init` line in your prompt or invoked by a
+user: run that line, or `state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>`
+(`--base <ref>` for a branch). Loop `state next`, do what it says and record
+the outcome, until `DONE` or `READY`.
+
+| State | Run by | Arrows out |
+|---|---|---|
+| fuel | you | set: tier |
+| tier | you | done: group |
+| group | you | done: await_reviewers |
+| await_reviewers | you | done: judge |
+| judge | you | done: handback |
+| handback | you | done: end |
+
+`tier`, `group` and `judge` record Phase 1's tier and facts, Phase 2's groups
+and Phase 4's verdicts by requirement id. Before `group`, add each requirement
+with `state requirement add`; invoked by a user, take the PR's acceptance
+criteria. `state requirements` prints their file. A reviewer's prompt opens
+with its `Reviewer: <id>` line. You hand back once.
+
+**Worker**, otherwise: no run; `state reviewers` names the agents
+(`first-pass.md` Phase 3).
 
 ## Input
 
@@ -39,9 +62,8 @@ Your prompt, or the arguments, may hold, in any order:
   return. Without it, this is a first review.
 - **`Diff: run ctx diff <ref>, ...`** - the base a first review diffs
   against. A re-review still writes its fix diff.
-- **`Fuel: <level>`** - your row in the Fuel table says which agents run;
-  `first-pass.md` and `fixes.md` say how. At Low, `first-pass.md`'s Low sweep
-  replaces the agents when the diff qualifies; the sweep reads the diff.
+- **`Fuel: <level>`** - with the tier and facts, the kernel's rule picks the
+  agents.
 - **`--requirements <path>`** - a file holding the requirements, the form every
   calling agent uses; a re-review's adds the "finding N is fixed" lines. Read
   it once.
@@ -96,12 +118,11 @@ requirement forces DEEP and those topics.
 **House rules are not taste.** A diff that plainly contradicts a rule written in
 the engineering instructions or `ui-coding`, DRY included, is a finding, judged on the rule
 quoted verbatim. It is Minor, unless the bar makes it a Major **data-model
-violation**. Your Fuel row says which diffs get this check.
+violation**.
 
 ## The flow
 
-- **First review:** follow `references/first-pass.md` - write the diff once,
-  pick the tier, route, sweep at `Fuel: Low`, group the requirements, spawn, judge.
+- **First review:** follow `references/first-pass.md`.
 - **Re-review (`--fixes`):** follow `references/fixes.md` - one agent on the fix
   diff, unless the fixes are large.
 
