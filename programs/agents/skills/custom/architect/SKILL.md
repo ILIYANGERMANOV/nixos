@@ -311,12 +311,13 @@ whether to go on: yes is `state record extend <why>`, no is
 - **Writing.** Follow "Writing for people". Restate confirmed decisions;
   never re-ask them. Code blocks stay under ~45 characters wide.
 
-**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
-with none, run `state record <step>.spawned`. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it), pipe
-the hand-back into `state handback <role>`; otherwise never.
+**Hooks are best effort.** After a spawn, if `state next` or `state show`
+does not count that worker as running, run `state record <step>.spawned`. A
+worker's hand-back line lands in its own transcript, so the hooks may miss
+it. After a worker's hand-back arrives, if `state next` or `state show`
+still counts that worker as running (a `SPAWN` still advised, or an await
+still waiting on it), pipe the hand-back into `state handback <role>`;
+otherwise never.
 
 ## States
 

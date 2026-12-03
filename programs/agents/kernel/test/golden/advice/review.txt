@@ -24,7 +24,7 @@ RUN state record group.done [R<n>,... ...]
   options:
     state record group.done [R<n>,... ...] - on to review_agents
   fuel: balanced
-Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
+Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
 
 == review_agents
 SPAWN reviewer --reviewer blockers background: no
@@ -33,7 +33,7 @@ SPAWN reviewer --reviewer G1 background: no
   the await ends by itself once every reviewer is done
   spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back
   each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
-  spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>
+  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state reviewer spawned <id>
   hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it), pipe the hand-back into state handback reviewer --reviewer <id>; otherwise never
   fuel: balanced
 Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.

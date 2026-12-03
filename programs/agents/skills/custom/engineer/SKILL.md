@@ -45,8 +45,8 @@ who owns each decision.
 - **Workers stop on a blocker.** `state brief <role>` prints the stop rule into
   every implementer, refactorer and fixer brief, and the plan-wrong line into a
   review-lead's.
-- **`state` holds the record and the mechanics** (`state help`, `state <command> --help`). When your
-  brief holds a `state init` line, it is your first command, as written. Else run `state init --notes /tmp/engineer-<owner>-<repo>-<slug>/`, plus `--pr <url>` on an existing PR, `--child` as a subagent,
+- **`state` holds the record and the mechanics** (`state help`, `state <command> --help`). With no
+  `state init` line in your brief, run `state init --notes /tmp/engineer-<owner>-<repo>-<slug>/`, plus `--goal '<the request, word for word>'`, `--pr <url>` on an existing PR, `--child` as a subagent,
   the slug the branch name (on `--pr`, the PR's head branch), each character but `[A-Za-z0-9._-]` a `-`. Then loop:
   `state next`, do what its first line says, record the outcome, and
   `state next` again, until `DONE`.
@@ -85,9 +85,7 @@ who owns each decision.
   its path and never inlines it; the PR body is the reader's copy.
 - **Register a file once.** `state artifact <path> --kind <kind>` logs a file
   the run relies on: the notes file is `--kind notes`, a researcher's file
-  `--kind research`, a report its own kind. It stores a snapshot (up to 1
-  MiB, never a transcript), taken again at a handover and the run's end if
-  the file changed. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> "<text>"` for
+  `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line and rerun it. Then hand back, or
   with no parent tell the user `/engineer resume <run>`.
@@ -121,9 +119,9 @@ who owns each decision.
 
 ## States
 
-Each step is a state; `state next` names the one you are in. Fuel takes
-`skip` arrows, never adds any. `await` and `join` states go on by themselves:
-wait, never record them.
+Fuel takes `skip` arrows, never adds any. `await` and `join` states go on
+by themselves: wait, never record them. A forked state (`each_done`) runs
+in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 
 | State | Run by | Arrows out |
 |---|---|---|
@@ -161,17 +159,18 @@ wait, never record them.
 | fix_pr | fixer | done: await_ci |
 | ready | you | done: end; skipped: end |
 
-The stuck guard applies in any state. Every Fuel keeps Confirm, the quick
-security review, fact-gap research and the final fixer.
+Every Fuel keeps Confirm, the quick security review, fact-gap research and
+the final fixer.
 
 ## State hooks
 
-**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
-with none, run `state record <step>.spawned`. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it), pipe
-the hand-back into `state handback <role>`; otherwise never.
+**Hooks are best effort.** After a spawn, if `state next` or `state show`
+does not count that worker as running, run `state record <step>.spawned`. A
+worker's hand-back line lands in its own transcript, so the hooks may miss
+it. After a worker's hand-back arrives, if `state next` or `state show`
+still counts that worker as running (a `SPAWN` still advised, or an await
+still waiting on it), pipe the hand-back into `state handback <role>`;
+otherwise never.
 
 Under a parent, your `state` records your own hand-back in the parent's
 run. `state next`, `state show` and every hook read the PR from GitHub
@@ -183,23 +182,23 @@ its branch, on a merged or closed PR, or on an older `state`'s log; there
 ## Steps
 
 Your flow is small reusable flows in a row: Gather, Propose, Build, Review,
-Describe, Ship. `state next` prints your step, its options with their
-commands and targets, and the budgets left. Here is what only you decide.
+Describe, Ship. Here is what only you decide.
 
 ### Gather: research, interview
 
 Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
 the external systems, the standards that apply. Plan the topics from the
-prompt and file names (`rg -l`, `ls`), never by reading the files: reading is
-the researchers' job. One researcher per group, in parallel, as many as your
+prompt and file names (`rg -l`, `ls`), never by reading the files. One researcher per group, in parallel, as many as your
 Fuel row's Researchers, each prompt `state brief
 researcher` filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md`
 says. An answer that opens a new fact gap gets research too.
 
 Gather is a choice, one pick at a time, in any order, as `state next` lists
 it. `gather.enough` waits until every open researcher handed back, then
-`gather/notes` merges their hand-backs into your notes.
+`gather/notes` merges their hand-backs into your notes. It waits for no
+spawn you recorded by hand: pipe that hand-back into `state handback
+researcher` first.
 At either Fuel cap the user's yes is `state record extend <why>`, no is
 `gather.enough`.
 
@@ -229,7 +228,8 @@ in the plan, never in the PR body.
 
 `present` composes the plan message; `confirm` sends it with one `Confirm`
 question as its final text: "Yes, build it (Recommended)" / "No, adjust" /
-"Ask questions first". On questions, `present` answers them and shows only
+"Ask questions first". On yes, add the requirements as
+`references/review.md` says. On questions, `present` answers them and shows only
 what changed, then confirm asks again. On adjust, `adjust` records the
 correction; gather again for it only, keeping all you learned and the Fuel.
 
@@ -251,8 +251,8 @@ notes sections it needs. Slices editing the same files get an edge.
 
 **Implement.** Each slice's prompt adds its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.
-Merge a slice `state next` calls done, push the PR branch, then `state slice
-merged <id> <sha>`. Resolve a conflict there or in a new slice. To steer a
+Merge a slice `state next` calls done, push the PR branch, `state slice
+merged <id> <sha>`, then remove its worktree and branch. Resolve a conflict there or in a new slice. To steer a
 running slice: `state slice change <id> "<brief>"`, then message its worker
 the new brief and "hand back with `Brief: v<n>`". To drop one: stop its
 worker (`state slice stopped <id>` if unrecorded), `state slice change` its
@@ -266,8 +266,8 @@ and payoff: in this PR, a follow-up, or drop.
 
 ### Review: spawn_review, review, judged, pick, fix, re_review
 
-As `${CLAUDE_SKILL_DIR}/references/review.md` says: requirements, a child
-review run, then the fix loop until `pick.final`.
+As `${CLAUDE_SKILL_DIR}/references/review.md` says: a child review run
+(its init records your spawn), then the fix loop until `pick.final`.
 
 ### Describe: describe, visual, simplify_pr
 

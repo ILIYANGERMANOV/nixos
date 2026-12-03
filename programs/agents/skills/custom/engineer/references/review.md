@@ -107,7 +107,7 @@ cannot fix is a question.
 
 A requirement a `--fixes` review answers "unchanged" keeps its latest verdict.
 A fixer names what its fix touched on its report's `Touches:` line, which is
-recorded with it. One that touches what your Fuel row's Full review of a
+recorded with it: `interface`, `data-model`, `auth` or `none`, never a file. One that touches what your Fuel row's Full review of a
 fix to names gets a review of the whole branch: no `--fixes`. So does an
 implementer's CI fix with no `Touches:` line. A CI fixer also gets R0 when
 its fix changes what the body says, in place after S0. A CI fix notifies

@@ -15,12 +15,13 @@ A hook logs the user's request as the run's goal; if `state resume` shows
 `goal: none`, run the command it prints with the user's original request,
 or ask the user; never `resume <run>`.
 
-**Hooks are best effort.** A hook prints a `recorded` line after a spawn;
-with none, run `state record <step>.spawned`. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it), pipe
-the hand-back into `state handback <role>`; otherwise never.
+**Hooks are best effort.** After a spawn, if `state next` or `state show`
+does not count that worker as running, run `state record <step>.spawned`. A
+worker's hand-back line lands in its own transcript, so the hooks may miss
+it. After a worker's hand-back arrives, if `state next` or `state show`
+still counts that worker as running (a `SPAWN` still advised, or an await
+still waiting on it), pipe the hand-back into `state handback <role>`;
+otherwise never.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who
 decides; you make their intent real. Every task ends merged, kept (a round on
@@ -146,8 +147,8 @@ delivered or parked. `merge` gets the PRs in the breakdown's task order.
 links and free text, across repos. Touch only the PRs the user named.
 
 Create `~/.10x/<yyyy-mm-dd>-<slug>/`, `git init -q` it, and in it run
-`state init --notes "$PWD" --flow 10x`. Write the user's words verbatim to
-`intent.md` there, never edited. The run's own Fuel is Balanced: it sets the
+`state init --notes "$PWD" --flow 10x` plus `--goal '<their words>'`.
+Write the user's words verbatim to `intent.md` there, never edited. The run's own Fuel is Balanced: it sets the
 run's own research and proposals. `state init` records it, so the run starts
 at `gather`, past `fuel`: record no `fuel.set`. Under a parent, run your brief's
 `state init` line as written, in its worktree, instead; your Fuel is the task's.

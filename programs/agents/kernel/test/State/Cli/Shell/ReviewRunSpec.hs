@@ -246,7 +246,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             grouped world
             advice <- succeeded =<< state world ["next"]
             advice
-                `shouldContain` [ "  spawns are recorded by the hook, best effort: with no recorded line after a spawn, run state reviewer spawned <id>"
+                `shouldContain` [ "  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state reviewer spawned <id>"
                                 ]
 
         it

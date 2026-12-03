@@ -15,8 +15,8 @@ HEAD_SHA=$(git rev-parse HEAD)
 out=$(ctx diff "$BASE"); echo "$out"; D=${out%%$'\n'*}   # work tree; D = line 1
 ```
 
-A `Diff: run ctx diff <ref>, ...` line in your prompt sets `BASE=<ref>` for
-this capture. It wins over a PR argument for the diff: keep the local
+A `Diff: run ctx diff <ref>, ...` line in your prompt, or your run's
+`--base <ref>`, sets `BASE=<ref>` for this capture. It wins over a PR argument for the diff: keep the local
 `HEAD_SHA`, skip the PR fetch below and read only the PR's text.
 
 With a PR argument, fetch it instead of reading the working tree: set `BASE` to

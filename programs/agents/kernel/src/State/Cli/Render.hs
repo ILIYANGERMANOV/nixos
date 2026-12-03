@@ -49,7 +49,7 @@ import State.Category.Step (
     StepSet (stepName),
     stateNameText,
  )
-import State.Protocol.Advice (missedHandback)
+import State.Protocol.Advice (missedHandback, missedSpawn)
 import State.Protocol.Handback (
     TokenWord (NeedsDecisionWord),
     tokenWordText,
@@ -277,15 +277,19 @@ planWrong =
         ]
 
 {- | The paragraph each lead skill carries on what the hooks may miss: its
-hand-back rule is the advice's own ('missedHandback'), wrapped as Markdown.
+spawn and hand-back rules are the advice's own ('missedSpawn',
+'missedHandback'), wrapped as Markdown.
 -}
 hooksRule :: Text
 hooksRule =
     Text.unlines . wrap 76 . Text.words $
-        "**Hooks are best effort.** A hook prints a `recorded` line after a spawn; with none, run `state record <step>.spawned`. A worker's hand-back line lands in its own transcript, so the hooks may miss it. "
-            <> capitalised (missedHandback (\command -> "`" <> command <> "`") "<role>")
+        "**Hooks are best effort.** "
+            <> capitalised (missedSpawn code "state record <step>.spawned")
+            <> ". A worker's hand-back line lands in its own transcript, so the hooks may miss it. "
+            <> capitalised (missedHandback code "<role>")
             <> "."
   where
+    code command = "`" <> command <> "`"
     capitalised text = case Text.uncons text of
         Just (first, rest) -> Text.cons (toUpper first) rest
         Nothing -> text

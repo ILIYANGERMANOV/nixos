@@ -161,7 +161,7 @@ let
         task = "Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
       };
       group = reviewStep {
-        task = "Review: draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
+        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
       };
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
@@ -266,7 +266,7 @@ in
     };
     notes = {
       runner = "inline";
-      task = "Notes: merge every researcher's hand-back into your notes, each fact once, then record `notes.done`.";
+      task = "Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.";
       tools = [ "read" ];
       skills = [ ];
       prose = leadProse;
