@@ -2504,6 +2504,14 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                 Bifunctor.first
                     (Refusing . FoldRefused)
                     (Fold.reviewHolds parents state n event)
+        {- Only a pick the fold takes: one lacking a verdict is refused, and
+        logged, by the fold as before. -}
+        case ( Fold.reviewHolds reviewed state n event
+             , Fold.unmetWithReReviewLeft g state event
+             ) of
+            (Right (), rid : more) -> Left (Told (unmetLeft (rid :| more)))
+            (Right (), []) -> Right ()
+            (Left _, _) -> Right ()
         {- The file registered first, then the reviewers the outcome plants,
         then the outcome that names the file: the reviewers' await it leads
         to finds them, or it would pass at once. Only @group.done@ plants,
@@ -2671,6 +2679,19 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
         Right text -> Right (Plan [] (\_ _ -> printed text))
   where
     reviewed = reviewRequirements reviewing state
+    unmetLeft rids =
+        let named = Text.unwords (map Requirement.requirementIdText (toList rids))
+         in Failure
+                BadInput
+                "pick.final"
+                ( "a Re-review is left and the pick judges "
+                    <> named
+                    <> " not met: a Not met requirement is fixed and reviewed again"
+                )
+                ( "state record pick.loop with the same --row and --verdict: a fixer fixes "
+                    <> named
+                    <> ", then a re_review checks the fix"
+                )
     parentsRequirements =
         Failure
             BadInput

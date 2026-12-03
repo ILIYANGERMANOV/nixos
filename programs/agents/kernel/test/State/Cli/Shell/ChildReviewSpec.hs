@@ -213,6 +213,55 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                ]
                            )
 
+        it
+            "refuses a final pick, writing nothing, while R2 is not met and a Re-review is left"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                _ <-
+                    childReview
+                        world
+                        engineer
+                        ["R1,R2"]
+                        ["--verdict", "R1=met", "--verdict", "R2=not-met"]
+                before' <- loggedEvents world
+                refused <- state world ["record", "pick.final"]
+
+                loggedEvents world `shouldReturn` before'
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: pick.final - a Re-review is left and the pick judges R2 not met: a Not met requirement is fixed and reviewed again"
+                                   , "fix: state record pick.loop with the same --row and --verdict: a fixer fixes R2, then a re_review checks the fix"
+                                   ]
+                               )
+
+        it "refuses a later final pick typing R2 not met while a Re-review is left" $ \world -> do
+            atSecondPick "balanced" world
+            refused <-
+                state
+                    world
+                    ["record", "pick.final", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state record: pick.final - a Re-review is left and the pick judges R2 not met: a Not met requirement is fixed and reviewed again"
+                               ]
+                           )
+
+        it "takes a final pick typing R2 not met once no Re-review is left" $ \world -> do
+            -- Low allows one Re-review, which the first pick.loop spent.
+            atSecondPick "low" world
+            picked <-
+                succeeded
+                    =<< state
+                        world
+                        ["record", "pick.final", "--verdict", "R1=met", "--verdict", "R2=not-met"]
+
+            recorded picked `shouldBe` ["pick.final -> describe"]
+            lastEvent world
+                `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met NotMet)))
+
         it "keeps the rows typed, a subset of the child's, with the child's verdicts" $ \world -> do
             engineer <- engineerAtReview world
             _ <-
@@ -359,6 +408,26 @@ engineerAtReview world = do
     _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
     addRequirements world
     runOf world
+
+{- | An engineer run at this Fuel at its second pick, past a child review
+that judged none, one @pick.loop@, a fix and a re-review, then holding
+requirements R1 and R2: the pick's verdicts are the lead's.
+-}
+atSecondPick :: Text -> IORef World -> IO ()
+atSecondPick fuel world = do
+    _ <-
+        drive
+            world
+            [ Record ["fuel.set", fuel]
+            , Override "spawn_review"
+            , Commit
+            , ChildReview [] ["--row", "B1"]
+            , Record ["pick.loop"]
+            , Handback "fixer" ready
+            , Commit
+            , Handback "review-lead" reviewed
+            ]
+    addRequirements world
 
 -- | An engineer run at @/work@ holding requirements R1 and R2; its id.
 engineerWithRequirements :: IORef World -> IO RunId

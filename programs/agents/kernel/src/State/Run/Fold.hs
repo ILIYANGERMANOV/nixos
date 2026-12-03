@@ -52,6 +52,7 @@ module State.Run.Fold (
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
+    unmetWithReReviewLeft,
     Append (..),
     Answering (..),
     handle,
@@ -246,7 +247,7 @@ import State.Run.Event (
     Url,
     Usage,
     Verbatim,
-    VerdictKey,
+    VerdictKey (..),
     eventId,
     runFlowName,
     taskNoText,
@@ -2767,6 +2768,30 @@ judgedBy = \case
     FixDone _ -> Nothing
     ReReviewClean _ -> Nothing
     ReReviewRows _ -> Nothing
+
+{- | The requirements a @pick.final@ judges not met while a Re-review is
+left: the engineer's "Not met always" sends each to @pick.loop@, which a
+fixer fixes and a @re_review@ checks. None for another event, once the
+Re-reviews are used up (the final fixer fixes it), or once the stuck guard
+asked here, which ends the loop early. The shell refuses such a pick; the
+fold takes it, so a log that recorded one still replays.
+-}
+unmetWithReReviewLeft :: OpenGraph -> RunState -> Event -> [RequirementId]
+unmetWithReReviewLeft g state event =
+    [ rid
+    | reReviewLeft
+    , Ask.Stuck `notElem` map (.kind) state.askedHere
+    , Just (_, AnyOutcome ReviewLayer (SomeOutcome PickRows _ (PickFinal picks))) <-
+        [outcomeOf event]
+    , (Keyed rid _, NotMet) <- Map.toList picks.verdicts
+    ]
+  where
+    reReviewLeft =
+        or
+            [ not (usedUp budget)
+            | (metered, budget) <- Map.toList (budgets g state)
+            , At metered.place == state.at
+            ]
 
 -- | Every live requirement has a verdict at its version now, or which lack one.
 total :: Requirements -> Set VerdictKey -> Either Refusal ()
