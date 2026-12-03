@@ -1,5 +1,5 @@
-{- | An in-flight 10x log, as rows a kernel stored, replays to the same run:
-what @state show@, @state next@ and @state resume@ print of it is pinned. The
+{- | In-flight logs, as rows a kernel stored, replay to the same run: what
+@state show@, @state next@ and @state resume@ print of each is pinned. The
 rows are fixed text written once (@state dump@'s JSON Lines), so the test
 reads old bytes through the store's decode path, never a re-encode by this
 kernel.
@@ -12,56 +12,91 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
+import State.Category.Graph (OpenGraph)
 import State.Cli.Resume qualified as Resume
 import State.Cli.View (showRun)
 import State.Golden (golden)
 import State.Protocol.Advice (Facts (..), advise)
 import State.Protocol.Printed (printed)
-import State.Run.Event (Envelope)
-import State.Run.Fold (RunState, replay, unvoided)
-import State.Run.RunGen (loadSteps, tenXGraph)
+import State.Run.Event (Envelope (..), Picks (..), StateName (..), stepTook)
+import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
+import State.Run.RunGen (g, loadSteps, tenXGraph)
+import State.Step.Review (Outcome (PickFinal))
 import State.Table (Steps)
-import Test.Hspec (Spec, describe, it, runIO)
+import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 
 spec :: Spec
-spec = describe "an in-flight 10x log, as stored" $ do
+spec = describe "an in-flight log, as stored" $ do
     steps <- runIO loadSteps
-    stored <- runIO (Text.readFile fixture)
+    {- Written by the kernel of the fan-out ("State.Run.Fan"), never since: a
+    breakdown of six tasks, a stacked one rebased once its base merged, one
+    merged, one in CI with a held wake acted on and one still held, one in
+    review, one in a round and respawned, one parked, one added, then a
+    restart and a resume.
+    -}
+    tenXLog <- runIO (stored "10x-inflight")
+    {- Written before verdicts were keyed by requirement id: an engineer run
+    at its second fix, its two picks at version 1, each judging the
+    requirements by their text, the same row and one not met in both.
+    -}
+    midReview <- runIO (stored "engineer-mid-review")
+    -- The same run on to its third review and a final pick at version 1 too.
+    textVerdicts <- runIO (stored "engineer-text-verdicts")
     it
-        "replays to the run it was: its tasks, held wakes, children and the advice at its await"
-        (golden "replay/10x-inflight.txt" (views steps (replayed stored)))
+        "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
+        ( golden
+            "replay/10x-inflight.txt"
+            (views steps tenXGraph (replayed tenXGraph tenXLog))
+        )
+    it
+        "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
+        (golden "replay/engineer-mid-review.txt" (views steps g (replayed g midReview)))
+    it
+        "replays an engineer run past its review by text verdicts to describe"
+        ( golden
+            "replay/engineer-text-verdicts.txt"
+            (views steps g (replayed g textVerdicts))
+        )
+    it
+        "takes a new pick with no verdict at that run's third review: it holds no requirement"
+        $ let atPick = Text.unlines (init (Text.lines textVerdicts))
+              (logged, _) = replayed g atPick
+              final =
+                (NonEmpty.last logged)
+                    { seq = fromIntegral (length logged) + 1
+                    , event = stepTook (PickFinal (Picks Set.empty Map.empty))
+                    }
+           in nodeName . (.at) <$> replay g (logged <> (final :| []))
+                `shouldBe` Right (StateName "describe")
 
-{- | Written by the kernel of the fan-out ("State.Run.Fan"), never since: a
-breakdown of six tasks, a stacked one rebased once its base merged, one
-merged, one in CI with a held wake acted on and one still held, one in
-review, one in a round and respawned, one parked, one added, then a restart
-and a resume.
--}
-fixture :: FilePath
-fixture = "test/golden/replay/10x-inflight.jsonl"
+-- | The fixture's rows, as @state dump@ printed them.
+stored :: String -> IO Text
+stored name = Text.readFile ("test/golden/replay/" <> name <> ".jsonl")
 
 -- | The run's log, read from the rows as the store reads them, and the run it replays to.
-replayed :: Text -> (NonEmpty Envelope, RunState)
-replayed stored = case loggedUntil shipped Nothing (map rowOf (Text.lines stored)) of
+replayed :: OpenGraph -> Text -> (NonEmpty Envelope, RunState)
+replayed graph rows = case loggedUntil shipped Nothing (map rowOf (Text.lines rows)) of
     Left unread -> error ("a stored row does not read: " <> show unread)
     Right Logged {events = []} -> error "the fixture holds no event"
     Right Logged {events = first : rest} ->
-        (first :| rest, either (error . show) id (replay tenXGraph (first :| rest)))
+        (first :| rest, either (error . show) id (replay graph (first :| rest)))
 
 -- | What @state show@, @state next@ and @state resume@ print of the run.
-views :: Steps -> (NonEmpty Envelope, RunState) -> Text
-views steps (logged, state) =
+views :: Steps -> OpenGraph -> (NonEmpty Envelope, RunState) -> Text
+views steps graph (logged, state) =
     Text.unlines
         [ "== state show"
-        , showRun steps tenXGraph state (fst (unvoided (toList logged)))
+        , showRun steps graph state (fst (unvoided (toList logged)))
         , "== state next"
-        , printed state (advise steps tenXGraph (Facts Nothing Nothing []) state)
+        , printed state (advise steps graph (Facts Nothing Nothing []) state)
         , "== state resume"
         , Resume.packet (Resume.Input state logged Map.empty)
         ]

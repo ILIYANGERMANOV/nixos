@@ -113,6 +113,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Role (drawnOutcomes)
 import State.Run.Ask (
@@ -880,8 +881,18 @@ genPicks =
         <*> ( Map.fromList
                 <$> Gen.list
                     (Range.linear 0 2)
-                    ((,) . Requirement <$> Gen.element ["R1", "R2"] <*> Gen.enumBounded)
+                    ((,) <$> genVerdictKey <*> Gen.enumBounded)
             )
+
+-- | Keyed at R1 or R2, v1 or v2, or legacy: a log from before ids holds these.
+genVerdictKey :: Gen VerdictKey
+genVerdictKey =
+    Gen.choice
+        [ Keyed . requirementId
+            <$> Gen.integral (Range.linear 1 2)
+            <*> (Version <$> Gen.integral (Range.linear 1 2))
+        , Legacy <$> Gen.element ["R1", "the docs build"]
+        ]
 
 genCommit :: Gen Commit
 genCommit = Commit <$> genSha <*> genSet Gen.enumBounded

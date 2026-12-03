@@ -869,7 +869,7 @@ spec = describe "state over the doubles" $ do
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -877,7 +877,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                    ]
                                )
                 recorded exited `shouldBe` ["pick.final -> describe"]
@@ -2302,10 +2302,6 @@ ranProposal :: [Act]
 ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
   where
     (planned, proposed) = splitAt 6 toImplement
-
--- | Balanced, moved to the review by override.
-atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
 
 -- | A review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: Text -> [Text] -> [Act]

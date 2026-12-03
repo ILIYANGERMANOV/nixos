@@ -739,7 +739,7 @@ spec = describe "State.Run.Fold" $ do
                         : toReview
                             <> [ stepTook (ReviewRows sha)
                                , stepTook
-                                    (PickFinal (Picks Set.empty (Map.singleton (Requirement "R1") Unverified)))
+                                    (PickFinal (Picks Set.empty (Map.singleton (Legacy "R1") Unverified)))
                                ]
                     )
                 )

@@ -203,11 +203,11 @@ Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
-    state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
+    state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -483,11 +483,11 @@ Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
-    state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
+    state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -761,11 +761,11 @@ Review: one review-lead, briefed with `state brief review-lead`. Run `pragmatic-
 RUN one option below
   at pick: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe
-    state record pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to fix
+    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe
+    state record pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to fix
   fuel: max
   Re-reviews: 0 of 20 used, 20 left
-Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict <req>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: pick the rows to fix and judge each requirement, as `references/review.md` says. `final` goes on to describe, where the final fixer gets the chosen rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no

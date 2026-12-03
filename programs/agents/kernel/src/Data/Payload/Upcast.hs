@@ -1,27 +1,106 @@
-{- | How a row of an older event type reads today: the alias table renames a
-type that kept its shape, and the retired set names the types that left the
-domain, whose rows the fold skips. Both ship empty; a decode takes them as a
+{- | How a row of an older event type reads today (ADR 0023): the alias
+table renames a type that kept its shape, the retired set names the types
+that left the domain, whose rows the fold skips, and each type's upcasters
+read its older payload versions as its latest. A decode takes them as a
 parameter, so a test can pass a table of its own.
 -}
-module Data.Payload.Upcast (Upcasts (..), shipped, typeOf) where
+module Data.Payload.Upcast (
+    Upcasts (..),
+    Upcaster (..),
+    shipped,
+    typeOf,
+    versionOf,
+    upcastFrom,
+) where
 
+import Data.Aeson (Object, Value (..))
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import State.Category.Flow (unqualify)
 
 data Upcasts = Upcasts
     { aliases :: Map Text Text
     -- ^ An old type name and the name it reads as.
     , retired :: Set Text
+    , upcasters :: Map Text [Upcaster]
+    {- ^ By a type's name inside its scopes, its upcasters in order: the
+    first reads version 1 as 2, the next 2 as 3.
+    -}
     }
     deriving stock (Eq, Show)
 
--- | What this kernel ships: no alias, no retired type yet.
+-- | One total step of a type's payload from a version to the next.
+data Upcaster
+    = {- | @pick.*@ v1 to v2: a verdict keyed by the requirement's text is a
+      @legacy@ one, its @requirement@ key its @text@.
+      -}
+      PickVerdictsByText
+    deriving stock (Eq, Show)
+
+-- | What this kernel ships: no alias, no retired type, the picks' upcaster.
 shipped :: Upcasts
-shipped = Upcasts {aliases = Map.empty, retired = Set.empty}
+shipped =
+    Upcasts
+        { aliases = Map.empty
+        , retired = Set.empty
+        , upcasters =
+            Map.fromList
+                [ ("pick.final", [PickVerdictsByText])
+                , ("pick.loop", [PickVerdictsByText])
+                ]
+        }
 
 -- | The type a stored type name reads as.
 typeOf :: Upcasts -> Text -> Text
 typeOf upcasts stored = Map.findWithDefault stored stored upcasts.aliases
+
+{- | The type's payload version today, which a new row of it is written
+at: from 1, one more per upcaster.
+-}
+versionOf :: Upcasts -> Text -> Int64
+versionOf upcasts kind = 1 + fromIntegral (length (upcastersOf upcasts kind))
+
+{- | The payload of a row of the type at this version, read at the type's
+version today; none for a version under 1 or past today's.
+-}
+upcastFrom :: Upcasts -> Text -> Int64 -> Object -> Maybe Object
+upcastFrom upcasts kind version payload
+    | version < 1 || version > versionOf upcasts kind = Nothing
+    | otherwise =
+        Just
+            ( foldl
+                (flip upcast)
+                payload
+                (drop (fromIntegral (version - 1)) (upcastersOf upcasts kind))
+            )
+
+upcastersOf :: Upcasts -> Text -> [Upcaster]
+upcastersOf upcasts kind =
+    Map.findWithDefault [] (snd (unqualify kind)) upcasts.upcasters
+
+{- | Total: a payload of another shape passes as it is, and its decode
+refuses it.
+-}
+upcast :: Upcaster -> Object -> Object
+upcast = \case
+    PickVerdictsByText -> \payload -> case KeyMap.lookup "verdicts" payload of
+        Just verdicts -> KeyMap.insert "verdicts" (overArray legacyVerdict verdicts) payload
+        Nothing -> payload
+  where
+    overArray f = \case
+        Array verdicts -> Array (fmap (overObject f) verdicts)
+        other -> other
+    overObject f = \case
+        Object verdict -> Object (f verdict)
+        other -> other
+    legacyVerdict verdict = case KeyMap.lookup "requirement" verdict of
+        Just text ->
+            KeyMap.insert "kind" (String "legacy")
+                . KeyMap.insert "text" text
+                $ KeyMap.delete "requirement" verdict
+        Nothing -> verdict

@@ -1535,6 +1535,7 @@ execute steps = \case
             ChangesSlice _ _ -> Nothing
             MovesSlice _ _ -> Nothing
             AddsRequirement _ -> Nothing
+            Judging _ _ -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
         ShowRun -> Nothing
@@ -2233,6 +2234,7 @@ recordedAs after recording written = case recording of
             ("task " <> taskIdText task <> " head " <> Codec.shaText sha <> "\n" <> nextLine)
     Plain _ -> requirementsEdited after written <> recorded written
     AddsRequirement _ -> requirementsEdited after written <> recorded written
+    Judging _ _ -> recorded written
     AtHead _ -> recorded written
     NamesFile {} -> recorded written
     Filing _ -> recorded written
@@ -2552,6 +2554,7 @@ fileRead recording file = case recording of
     ChangesSlice _ _ -> ([], "")
     MovesSlice _ _ -> ([], "")
     AddsRequirement _ -> ([], "")
+    Judging _ _ -> ([], "")
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
@@ -2657,6 +2660,18 @@ namedEvent g state worktreeHead n = \case
         Right (SliceMoved slice (move (Slice.liveVersion state.slices slice)))
     AddsRequirement requirement ->
         Right (RequirementAdded (Requirement.nextId state.requirements) requirement)
+    Judging verdicts event ->
+        event . Map.fromList
+            <$> traverse
+                ( \(rid, judgement) ->
+                    (,judgement)
+                        <$> refusedAs
+                            ( Bifunctor.first
+                                Fold.RequirementRefused
+                                (Requirement.verdictKey rid state.requirements)
+                            )
+                )
+                verdicts
   where
     onTask task event = event <$> taskRef task
     taskRef = refusedAs . Fold.taskRefIn state

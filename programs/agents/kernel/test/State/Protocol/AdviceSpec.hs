@@ -455,7 +455,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ]
                 `shouldBe` [ []
                            ,
-                               [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                               [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                                ]
                            ]
 
@@ -469,7 +469,7 @@ spec = describe "State.Protocol.Advice" $ do
                         (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
                     )
                 )
-                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]... - on to describe"
+                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
                            ]
 
         it "stuck_is_asked_once_a_round" . hedgehog $ do
@@ -697,8 +697,8 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
         commandsOnly (advise steps securityGraph noFacts atSecurityPick).action
             `shouldBe` offering
-                [ "state record security/pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
-                , "state record security/pick.loop [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                [ "state record security/pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                , "state record security/pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                 ]
 
     describe "due" $ do

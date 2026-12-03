@@ -6,6 +6,8 @@ module State.Step.Artifact (
     DraftPr (..),
     Commit (..),
     Picks (..),
+    VerdictKey (..),
+    verdictKeyText,
     Judgement (..),
     Sha (..),
     lowerHex,
@@ -14,7 +16,6 @@ module State.Step.Artifact (
     Url (..),
     Branch (..),
     Label (..),
-    Requirement (..),
     Check (..),
     TaskId (..),
     parseTaskId,
@@ -131,6 +132,13 @@ import Data.Text.Lazy qualified as Lazy
 import Data.Text.Lazy.Encoding qualified as Lazy
 import State.Category.Fuel (Area (..), Fuel, fuelName, parseByName, parseFuel)
 import State.FlowName (FlowName, defaultFlow, flowText, namedFlowText)
+import State.Requirement.Id (
+    RequirementId,
+    Version (..),
+    atVersionText,
+    parseRequirementId,
+    requirementIdText,
+ )
 import System.FilePath (isAbsolute)
 
 -- | The draft PR, synced from GitHub.
@@ -144,8 +152,21 @@ data Commit = Commit {head :: Sha, touches :: Set Area}
 {- | The rows to fix, labelled so one finding keeps its label across rounds,
 and the verdict on each requirement.
 -}
-data Picks = Picks {rows :: Set Label, verdicts :: Map Requirement Judgement}
+data Picks = Picks {rows :: Set Label, verdicts :: Map VerdictKey Judgement}
     deriving stock (Eq, Show)
+
+{- | What a verdict judges: a requirement at the version it was judged at,
+or, in a log from before requirements had ids, its text, which no
+requirement of the run's can match.
+-}
+data VerdictKey = Keyed RequirementId Version | Legacy Text
+    deriving stock (Eq, Ord, Show)
+
+-- | As a problem names it: @R1 (v2)@, or the legacy text.
+verdictKeyText :: VerdictKey -> Text
+verdictKeyText = \case
+    Keyed rid version -> atVersionText rid version
+    Legacy text -> text
 
 data Judgement = Met | NotMet | Unverified
     deriving stock (Eq, Show, Enum, Bounded)
@@ -179,9 +200,6 @@ newtype Branch = Branch Text
     deriving stock (Eq, Show)
 
 newtype Label = Label Text
-    deriving stock (Eq, Ord, Show)
-
-newtype Requirement = Requirement Text
     deriving stock (Eq, Ord, Show)
 
 -- | A CI check, by name.
@@ -542,8 +560,14 @@ picksData picks =
     "rows" .= map (\(Label label) -> label) (Set.toList picks.rows)
         <> pair "verdicts" (list verdictEncoding (Map.toList picks.verdicts))
   where
-    verdictEncoding (Requirement requirement, judgement) =
-        pairs ("requirement" .= requirement <> "outcome" .= judgementName judgement)
+    verdictEncoding (key, judgement) =
+        pairs (keyData key <> "outcome" .= judgementName judgement)
+    keyData = \case
+        Keyed rid (Version version) ->
+            tag "keyed"
+                <> "requirement" .= requirementIdText rid
+                <> "version" .= version
+        Legacy text -> tag "legacy" <> "text" .= text
 
 tasksData :: Tasks -> Series
 tasksData tasks = pair "tasks" (list taskEncoding (taskList tasks))
@@ -633,9 +657,16 @@ picksOf obj =
             )
   where
     verdictOf verdict =
-        (,) . Requirement
-            <$> verdict .: "requirement"
+        (,)
+            <$> (verdict .: "kind" >>= keyOf verdict)
             <*> (verdict .: "outcome" >>= named "outcome" (parseByName judgementName))
+    keyOf verdict = \case
+        "keyed" ->
+            Keyed
+                <$> (verdict .: "requirement" >>= named "requirement id" parseRequirementId)
+                <*> (Version <$> verdict .: "version")
+        "legacy" -> Legacy <$> verdict .: "text"
+        other -> unknownCase "verdict key" other
 
 -- | A breakdown as a legacy @breakdown.done@ lists it.
 breakdownOf :: Value -> Parser Tasks

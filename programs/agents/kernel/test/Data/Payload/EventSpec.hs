@@ -65,6 +65,7 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.Flow (scopePath, unqualify)
 import State.Category.Fuel (Fuel (..), fuelName)
 import State.Golden (golden)
+import State.Requirement (Version (..))
 import State.Run.Ask (
     Above (..),
     Basis (..),
@@ -120,7 +121,6 @@ import State.Run.Event (
     RefusalCode (..),
     Reply (..),
     Repo (..),
-    Requirement (..),
     Said (..),
     Session (..),
     Sha (..),
@@ -142,6 +142,7 @@ import State.Run.Event (
     TokenWord (..),
     Url (..),
     Usage (..),
+    VerdictKey (..),
     Waiting (..),
     labelsOf,
     stepTook,
@@ -163,6 +164,7 @@ import State.Run.EventGen (
     listedOf,
     oneLine,
     replacing,
+    requirementId,
     runId,
     runLabels,
     stopgapKey,
@@ -396,6 +398,45 @@ spec = describe "Data.Payload.Event" $ do
         decodeRow shipped (eventRow refused) {Row.schemaVersion = 2}
             `shouldBe` Unknown (unknownOf (eventRow refused) {Row.schemaVersion = 2})
 
+    describe
+        "a pick's payload, version 2 since its verdicts are keyed by requirement id"
+        $ do
+            it "writes a pick at version 2, scoped or not, and a type with no upcaster at 1" $
+                map
+                    (.schemaVersion)
+                    [ eventRow picked
+                    , eventRow
+                        picked
+                            { event =
+                                Took (scopePath "security") (outcome (PickFinal (Picks Set.empty Map.empty)))
+                            }
+                    , eventRow refused
+                    ]
+                    `shouldBe` [2, 2, 1]
+
+            it
+                "reads a version 1 pick's verdicts by text as legacy ones (PickVerdictsByText)"
+                $ (.event)
+                    <$> known
+                        ( decodeRow
+                            shipped
+                            (eventRow picked)
+                                { Row.schemaVersion = 1
+                                , Row.payload =
+                                    "{\"rows\":[\"A\"],\"verdicts\":[{\"requirement\":\"tests pass\",\"outcome\":\"not_met\"}]}"
+                                }
+                        )
+                    `shouldBe` Right
+                        ( stepTook
+                            ( PickLoop
+                                (Picks (Set.singleton (Label "A")) (Map.singleton (Legacy "tests pass") NotMet))
+                            )
+                        )
+
+            it "reads a pick of a version past 2 as unknown" $
+                decodeRow shipped (eventRow picked) {Row.schemaVersion = 3}
+                    `shouldBe` Unknown (unknownOf (eventRow picked) {Row.schemaVersion = 3})
+
     it "reads a row whose type it does not know as unknown" $
         decodeRow shipped (eventRow refused) {Row.eventType = "no_such_event"}
             `shouldBe` Unknown (unknownOf (eventRow refused) {Row.eventType = "no_such_event"})
@@ -537,7 +578,10 @@ spec = describe "Data.Payload.Event" $ do
     it "refuses picks judging a requirement twice" $
         decodeLine
             ( encodeLine picked
-                `replacing` (metR1, metR1 <> ",{\"requirement\":\"R1\",\"outcome\":\"not_met\"}")
+                `replacing` ( metR1
+                            , metR1
+                                <> ",{\"kind\":\"keyed\",\"requirement\":\"R1\",\"version\":1,\"outcome\":\"not_met\"}"
+                            )
             )
             `shouldSatisfy` malformed
 
@@ -1056,9 +1100,9 @@ outcomeGoldens =
                 ( Picks
                     (Set.fromList [Label "A", Label "B"])
                     ( Map.fromList
-                        [ (Requirement "R1", Met)
-                        , (Requirement "R2", NotMet)
-                        , (Requirement "R3", Unverified)
+                        [ (Keyed (requirementId 1) (Version 1), Met)
+                        , (Keyed (requirementId 2) (Version 2), NotMet)
+                        , (Legacy "the docs build", Unverified)
                         ]
                     )
                 )
@@ -1124,12 +1168,16 @@ picked =
         { event =
             stepTook
                 ( PickLoop
-                    (Picks (Set.singleton (Label "A")) (Map.singleton (Requirement "R1") Met))
+                    ( Picks
+                        (Set.singleton (Label "A"))
+                        (Map.singleton (Keyed (requirementId 1) (Version 1)) Met)
+                    )
                 )
         }
 
 metR1 :: Text
-metR1 = "{\"requirement\":\"R1\",\"outcome\":\"met\"}"
+metR1 =
+    "{\"kind\":\"keyed\",\"requirement\":\"R1\",\"version\":1,\"outcome\":\"met\"}"
 
 -- | The chief's picks of a route and of a block.
 chiefPicks :: [Envelope]

@@ -8,6 +8,7 @@ import Control.Monad (foldM)
 import Data.Either (fromRight)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -23,7 +24,7 @@ import State.Requirement (
     Versioned (..),
  )
 import State.Requirement qualified as Requirement
-import State.Run.Event (Event (..))
+import State.Run.Event (Event (..), VerdictKey (..))
 import State.Run.EventGen (
     genNonBlank,
     genRequirement,
@@ -154,6 +155,28 @@ spec = describe "requirements" $ do
                                 then Left (Unchanged rid)
                                 else
                                     Right (Just (Versioned (Version (n + 1)) (Requirement requirement.source text)))
+
+        it
+            "totality: a pick lacks exactly the live requirements it judges at no version now; stale and legacy verdicts never count"
+            . hedgehog
+            $ do
+                requirements <- lenient <$> forAll (Gen.list (Range.linear 0 20) genEdit)
+                let live = Requirement.live requirements
+                judged <- forAll (Gen.subsequence (map fst live))
+                legacy <-
+                    forAll
+                        (Gen.list (Range.linear 0 2) (Legacy <$> Gen.element ["R1", "tests pass"]))
+                let current = [Keyed rid versioned.version | (rid, versioned) <- live, rid `elem` judged]
+                    stale =
+                        [ Keyed rid (Version older)
+                        | (rid, Versioned (Version n) _) <- live
+                        , older <- [1 .. n - 1]
+                        ]
+                cover 10 "total" (length judged == length live)
+                cover 10 "a live requirement unjudged" (length judged < length live)
+                cover 10 "a stale verdict" (not (null stale))
+                Requirement.totality requirements (Set.fromList (current <> stale <> legacy))
+                    === [rid | (rid, _) <- live, rid `notElem` judged]
   where
     r = requirementId
 

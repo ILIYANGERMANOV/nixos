@@ -43,7 +43,13 @@ import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
-import Data.Payload.Upcast (Upcasts (..), typeOf)
+import Data.Payload.Upcast (
+    Upcasts (..),
+    shipped,
+    typeOf,
+    upcastFrom,
+    versionOf,
+ )
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -205,7 +211,7 @@ eventRow e =
     EventRow
         { runId = Field.encode Field.runId e.run
         , seq = fromIntegral e.seq
-        , schemaVersion = fromIntegral schemaVersion
+        , schemaVersion = versionOf shipped (eventType e.event)
         , eventType = eventType e.event
         , time = Field.encode Field.time e.ts
         , sessionId = Field.encode Field.session <$> e.session
@@ -273,7 +279,6 @@ decodeRow upcasts row
         maybe unknown Retired $ do
             digest <- hookDigest
             pure RetiredEvent {eventType = kind, payload = row.payload, digest}
-    | row.schemaVersion /= fromIntegral schemaVersion = unknown
     | otherwise = maybe unknown Known $ do
         run <- Field.decode Field.runId row.runId
         n <- Field.natural row.seq
@@ -281,7 +286,11 @@ decodeRow upcasts row
         session <- traverse (Field.decode Field.session) row.sessionId
         sha <- traverse (Field.decode Field.sha) row.headSha
         source <- maybe Cli Hook <$> hookDigest
-        event <- either (const Nothing) Just (decodePayload kind row.payload)
+        event <-
+            either
+                (const Nothing)
+                Just
+                (decodePayload upcasts kind row.schemaVersion row.payload)
         pure Envelope {source, seq = n, ts, run, head = sha, session, event}
   where
     kind = typeOf upcasts row.eventType
@@ -314,25 +323,24 @@ dumpLine row =
             <> "hook_digest" .= row.hookDigest
             <> pair "data" (unsafeToEncoding (Text.encodeUtf8Builder row.payload))
 
-{- | The payload version every event type has in the store, from 1: a
-change of one type's shape bumps that type's.
--}
-schemaVersion :: Int
-schemaVersion = 1
-
 -- | An event's payload, the store's @data@: one JSON object, its keys by type.
 payloadText :: Event -> Text
 payloadText =
     Lazy.toStrict . Lazy.decodeUtf8 . encodingToLazyByteString . pairs . eventData
 
-{- | The event of this type whose payload this is, or why it does not read.
-A key no case names is ignored (RFC 7493 s4.2, Must-Ignore).
+{- | The event of this type whose payload, at this version, this is, read
+at the type's version today; or why it does not read. A key no case names
+is ignored (RFC 7493 s4.2, Must-Ignore).
 -}
-decodePayload :: Text -> Text -> Either Text Event
-decodePayload kind raw =
+decodePayload :: Upcasts -> Text -> Int64 -> Text -> Either Text Event
+decodePayload upcasts kind version raw =
     first
         Text.pack
-        (eitherDecodeStrictText raw >>= parseEither (withObject "data" (eventOf kind)))
+        (eitherDecodeStrictText raw >>= parseEither (withObject "data" upcastThenRead))
+  where
+    upcastThenRead obj = case upcastFrom upcasts kind version obj of
+        Just today -> eventOf kind today
+        Nothing -> fail ("no version " <> show version <> " of " <> show kind)
 
 eventData :: Event -> Series
 eventData = \case

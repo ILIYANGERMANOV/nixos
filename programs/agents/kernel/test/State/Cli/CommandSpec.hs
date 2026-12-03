@@ -150,6 +150,8 @@ spec = describe "State.Cli.Command" $ do
         recorded argv = case parse ("record" : argv) of
             Right (OnRun (Record (Plain event))) -> Right event
             Right (OnRun (Record (AtHead event))) -> Right (event sha)
+            -- No verdict to key: the run keys one by its requirement.
+            Right (OnRun (Record (Judging [] event))) -> Right (event Map.empty)
             Right _ -> Left "not a record"
             Left why -> Left why
         -- The gap @record gap@ drafts, before the run fills in its area and reporter.
@@ -939,7 +941,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "fixes a re-review past the cap by the loop's exit alone" $
             (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fix
-                `shouldBe` "state record pick.final [--row <label>]... [--verdict <requirement>=<met|not-met|unverified>]..."
+                `shouldBe` "state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
 
         it
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"

@@ -7,14 +7,14 @@ row's Re-reviews; the stuck guard ends the loop early. Never load
 
 ## Requirements
 
-Write the requirements once per plan, as `requirements.md` in the notes
-directory, or use your brief's requirements file. They are the acceptance
-criteria plus what must hold where you are least sure of the implementation.
-Each of the plan's decisions is a requirement too, met only when the diff
-follows it. The out-of-scope list goes with them as assumptions, in your
-words, so a deliberately skipped edge case is not raised. A
-`Security-sensitive:` line adds the requirement `security-sensitive: <topics>`.
-A later review through `/chief` gets this original file.
+At confirm, record each requirement, your brief's included:
+`state requirement add --source plan|decision|security "<text>"`. They are
+the acceptance criteria plus what must hold where you are least sure of the
+implementation. Each plan decision is one too, met only when the diff
+follows it. A `Security-sensitive:` line adds `security-sensitive: <topics>`.
+`requirements.md` in the notes directory is `state requirements`, then the
+out-of-scope list as assumptions, in your words, so a deliberately skipped
+edge case is not raised. A later review through `/chief` gets this file.
 
 ## Each round
 
@@ -35,15 +35,15 @@ broken code), every other row goes in `## Follow-ups`, or in `Known gaps`,
 with why, when ruled won't-fix. A Not met verdict
 never does: `Not met always` below. `pick.loop` sends the chosen rows to a
 fixer, then a `re_review`. `pick.final`, with no row chosen or no Re-review
-left, goes on to describe, the final fixer. Record every requirement's verdict.
+left, goes on to describe, the final fixer. Every pick records each live
+requirement's verdict, `--verdict R<n>=met|not-met|unverified`, or is refused.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard
 compares labels. A recorded review-lead hand-back is `review.rows` or
 `re_review.rows` even with no findings. An Unverified requirement is a
 verdict, never a row: with no surviving Major and no Not met, `pick.final`
-with no `--row`, every requirement's verdict recorded, the Unverified one as
-`--verdict <req>=unverified`.
+with no `--row`, the Unverified one as `--verdict R<n>=unverified`.
 `clean` is only for a review you record by hand that found nothing.
 
 A return that starts `NEEDS_DECISION plan wrong` is a question: fix and

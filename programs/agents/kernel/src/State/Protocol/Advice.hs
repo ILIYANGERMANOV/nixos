@@ -168,7 +168,6 @@ import State.Run.Event (
     ChildTask (..),
     DraftPr (..),
     Event (Asked, Forwarded),
-    Requirement (..),
     RunId,
     RunLabel,
     Said (..),
@@ -239,7 +238,7 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (firstLine, tshow)
-import State.Step.Artifact (shaText)
+import State.Step.Artifact (shaText, verdictKeyText)
 import State.Step.Build (Outcome (..), Sing (Draft, Implement, SliceS))
 import State.Step.Catalog (AnyOutcome (..), AnyStep (..), shownEdges, stepNamed)
 import State.Step.Catalog qualified as Catalog
@@ -1290,7 +1289,7 @@ stuckText found =
   where
     problemText = \case
         Row (Event.Label label) -> label
-        Unmet (Requirement requirement) -> "not met: " <> requirement
+        Unmet key -> "not met: " <> verdictKeyText key
         Failing (Event.Check check) -> "failing: " <> check
 
 factLines :: OpenGraph -> Facts -> RunState -> [Text]

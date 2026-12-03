@@ -58,6 +58,7 @@ unknown_requirement
 requirement_dropped
 requirement_unchanged
 requirement_id_taken
+requirement_unjudged
 not_at_fan
 not_voidable
 void_breaks

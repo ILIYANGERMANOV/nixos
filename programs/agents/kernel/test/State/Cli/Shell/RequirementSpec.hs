@@ -5,8 +5,20 @@ dropped id is never taken again, and the file lists the live ones.
 module State.Cli.Shell.RequirementSpec (spec) where
 
 import Data.IORef (IORef)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import State.Cli.Shell.World
+import State.Requirement (Version (..))
+import State.Run.Event (
+    Envelope (..),
+    Judgement (Met),
+    Picks (..),
+    VerdictKey (Keyed),
+    stepTook,
+ )
+import State.Run.EventGen (requirementId)
+import State.Step.Review (Outcome (PickFinal))
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldReturn)
 
 spec :: Spec
@@ -70,7 +82,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
             refusedWith world ["drop", "R1"]
                 `shouldReturn` ( 2
                                ,
-                                   [ "state requirement: R1 - it was dropped, and a dropped requirement changes no more"
+                                   [ "state requirement: R1 - it was dropped: a dropped requirement takes no change and no verdict"
                                    , "fix: state requirements, then state requirement add --source plan|decision|security|feedback \"<text>\" for a new one"
                                    ]
                                )
@@ -84,6 +96,78 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                            [ "state requirement: requirement R01 - a requirement's id is R<n>, as state requirements prints it"
                            ]
                        )
+
+    describe "verdicts by id at a pick" $ do
+        it
+            "keys a verdict at the requirement's version now, and takes a pick judging every live one"
+            $ \world -> do
+                atPick world ["One", "Two"]
+                _ <- requirement world ["change", "R1", "One", "again"]
+                _ <- requirement world ["drop", "R2"]
+                picked <-
+                    succeeded =<< state world ["record", "pick.final", "--verdict", "R1=met"]
+                events <- map (.event) <$> logged world
+                recorded picked `shouldBe` ["pick.final -> describe"]
+                drop (length events - 1) events
+                    `shouldBe` [ stepTook
+                                    ( PickFinal
+                                        (Picks Set.empty (Map.singleton (Keyed (requirementId 1) (Version 2)) Met))
+                                    )
+                               ]
+
+        it "refuses a pick while a live requirement lacks a verdict, naming each" $ \world -> do
+            atPick world ["One", "Two", "Three"]
+            refusedPick world ["refused"] ["--verdict", "R2=not-met"]
+                `shouldReturn` ( 2
+                               ,
+                                   [ "state record: the pick - live requirements lack a verdict at their version now: R1 R3"
+                                   , "fix: state requirements, then one --verdict R<n>=<met|not-met|unverified> each"
+                                   ]
+                               )
+
+        it "refuses a verdict on an id the run never took" $ \world -> do
+            atPick world ["One"]
+            refusedPick world [] ["--verdict", "R1=met", "--verdict", "R2=met"]
+                `shouldReturn` ( 2
+                               ,
+                                   [ "state record: R2 - the run has no requirement of this id"
+                                   , "fix: state requirements lists the live ones by id"
+                                   ]
+                               )
+
+        it "refuses a verdict on a dropped requirement" $ \world -> do
+            atPick world ["One", "Two"]
+            _ <- requirement world ["drop", "R2"]
+            refusedPick world [] ["--verdict", "R1=met", "--verdict", "R2=met"]
+                `shouldReturn` ( 2
+                               ,
+                                   [ "state record: R2 - it was dropped: a dropped requirement takes no change and no verdict"
+                                   , "fix: state requirements, then state requirement add --source plan|decision|security|feedback \"<text>\" for a new one"
+                                   ]
+                               )
+
+        it "refuses a verdict keyed by text, as logs before ids held them" $ \world -> do
+            atPick world []
+            ran <- state world ["record", "pick.final", "--verdict", "tests pass=met"]
+            (ran.code, take 1 ran.err)
+                `shouldBe` (2, ["state record: record pick.final - tests pass=met is not R<n>=<verdict>"])
+
+-- | At the review's pick, with these requirements added from the plan, R1 on.
+atPick :: IORef World -> [Text] -> IO ()
+atPick world texts = do
+    _ <- drive world (atReview <> [Commit, Handback "review-lead" reviewed])
+    mapM_ (\text -> requirement world ["add", "--source", "plan", text]) texts
+
+{- | A refused @state record pick.final@: its exit code and stderr, once
+checked that the log took these events and nothing more: the refusal the
+fold met, none for an id the shell could not key.
+-}
+refusedPick :: IORef World -> [Text] -> [Text] -> IO (Int, [Text])
+refusedPick world written argv = do
+    before' <- loggedEvents world
+    ran <- state world (["record", "pick.final"] <> argv)
+    loggedEvents world `shouldReturn` (before' <> written)
+    pure (ran.code, ran.err)
 
 -- | One @state requirement@ call that must succeed: its output.
 requirement :: IORef World -> [Text] -> IO [Text]

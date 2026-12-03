@@ -157,7 +157,7 @@ import State.Run.Ask (
     replyWords,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Codec (areaText, handoverReasonText, reasonText)
+import State.Run.Codec (areaText, handoverReasonText, judgementText, reasonText)
 import State.Run.Codec qualified as Codec
 import State.Run.Epic (EpicMove (..))
 import State.Run.Epic qualified as Epic
@@ -1940,7 +1940,7 @@ explain g fuel at = \case
         Requirement.Dropped rid ->
             refused
                 (Requirement.requirementIdText rid)
-                "it was dropped, and a dropped requirement changes no more"
+                "it was dropped: a dropped requirement takes no change and no verdict"
                 ("state requirements, then " <> requirementAddUsage <> " for a new one")
         Requirement.Unchanged rid ->
             refused
@@ -1952,6 +1952,16 @@ explain g fuel at = \case
                 (Requirement.requirementIdText rid)
                 "a requirement of the run has this id already, live or dropped: an id is taken once"
                 "state dump, then state void <the seq of the later requirement_added line> <why>"
+    Unjudged missing ->
+        refused
+            "the pick"
+            ( "live requirements lack a verdict at their version now: "
+                <> Text.unwords (map Requirement.requirementIdText (toList missing))
+            )
+            ( "state requirements, then one --verdict R<n>=<"
+                <> choices judgementText
+                <> "> each"
+            )
     NotAtFan ->
         refused
             "the child's or task's event"
@@ -2225,6 +2235,7 @@ refusalCode =
                 Requirement.Dropped {} -> "requirement_dropped"
                 Requirement.Unchanged {} -> "requirement_unchanged"
                 Requirement.Taken {} -> "requirement_id_taken"
+            Unjudged {} -> "requirement_unjudged"
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"

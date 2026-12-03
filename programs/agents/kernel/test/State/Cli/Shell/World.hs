@@ -78,6 +78,7 @@ module State.Cli.Shell.World (
     reviewed,
     simplified,
     toImplement,
+    atReview,
     toSliceStep,
     atImplement,
     oneSlice,
@@ -813,6 +814,10 @@ ready, reviewed, simplified :: Text -> Text
 ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
+
+-- | Balanced, moved to the review by override.
+atReview :: [Act]
+atReview = [Record ["fuel.set", "balanced"], Override "review"]
 
 -- | From the start through the draft PR, a first commit on it and one slice built and merged.
 toImplement :: [Act]

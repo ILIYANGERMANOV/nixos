@@ -160,7 +160,7 @@ import State.Category.Step (
     stepAwaits,
  )
 import State.FlowName (FlowName (..))
-import State.Requirement (Requirements)
+import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Role qualified as Role
 import State.Run.Ask (
@@ -209,7 +209,6 @@ import State.Run.Event (
     Note,
     Picks (..),
     PlanCall (ParentDecided),
-    Requirement,
     RunId,
     Said (Ended),
     Sha,
@@ -231,6 +230,7 @@ import State.Run.Event (
     Url,
     Usage,
     Verbatim,
+    VerdictKey,
     eventId,
     taskNoText,
     tookEvent,
@@ -457,7 +457,7 @@ one left as it was.
 data Round = Round {opened :: Natural, found :: Set Problem}
     deriving stock (Eq, Show)
 
-data Problem = Row Label | Unmet Requirement | Failing Check
+data Problem = Row Label | Unmet VerdictKey | Failing Check
     deriving stock (Eq, Ord, Show)
 
 data Refusal
@@ -503,6 +503,8 @@ data Refusal
     | -- | The plan is drawn as no slice: @slice@ needs one at least.
       NoSlice
     | RequirementRefused Requirement.Refusal
+    | -- | A pick no verdict of which judges these live requirements at their version now.
+      Unjudged (NonEmpty RequirementId)
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
@@ -1322,6 +1324,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     maybe (Right ()) (skipped state scope) effect.skip
     epicsOf effect.bases state
     traverse_ (sliced state.slices) effect.slicing
+    traverse_ (total state.requirements) effect.judged
     case (edge.to == At from, awaitedOpen g state from) of
         (False, open) | open > 0 -> Left (StillOpen open)
         _ -> Right ()
@@ -1416,6 +1419,8 @@ data Effect = Effect
     -- ^ The user's correction the next plan round is for.
     , slicing :: Maybe Slicing
     -- ^ What the outcome needs of the engineer's slices.
+    , judged :: Maybe (Set VerdictKey)
+    -- ^ What a pick's verdicts judge, which must cover the live requirements.
     }
 
 {- | @slice@ is done once the plan holds a live slice; @implement@, the
@@ -1436,7 +1441,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> none
     PlanLayer -> none {corrected = correctedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
-    ReviewLayer -> none {problems = reviewProblems o}
+    ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
     ShipLayer ->
         let (found, url) = shipped o
          in none {problems = found, pr = url, skip = keeps o}
@@ -1459,6 +1464,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , bases = []
             , corrected = Nothing
             , slicing = Nothing
+            , judged = Nothing
             }
 
 -- | The correction an @adjust@ records.
@@ -2349,6 +2355,25 @@ noteProblems new = lastRound (\r -> r {found = r.found <> new})
 lastRound :: (Round -> Round) -> NonEmpty Round -> NonEmpty Round
 lastRound change rounds = case NonEmpty.reverse rounds of
     latest :| before -> NonEmpty.reverse (change latest :| before)
+
+-- | What a pick's verdicts judge; no other review outcome judges.
+judgedBy :: Outcome (s :: ReviewStep) l -> Maybe (Set VerdictKey)
+judgedBy = \case
+    PickFinal picks -> Just (Map.keysSet picks.verdicts)
+    PickLoop picks -> Just (Map.keysSet picks.verdicts)
+    ReviewClean _ -> Nothing
+    ReviewRows _ -> Nothing
+    FixDone _ -> Nothing
+    ReReviewClean _ -> Nothing
+    ReReviewRows _ -> Nothing
+
+-- | Every live requirement has a verdict at its version now, or which lack one.
+total :: Requirements -> Set VerdictKey -> Either Refusal ()
+total requirements judged =
+    maybe
+        (Right ())
+        (Left . Unjudged)
+        (NonEmpty.nonEmpty (Requirement.totality requirements judged))
 
 -- | The rows a pick leaves to fix and the requirements it judged not met.
 reviewProblems :: Outcome (s :: ReviewStep) l -> Set Problem

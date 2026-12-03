@@ -151,6 +151,7 @@ samples =
         , RequirementRefused (Requirement.Dropped requirement)
         , RequirementRefused (Requirement.Unchanged requirement)
         , RequirementRefused (Requirement.Taken requirement)
+        , Unjudged (requirement :| [])
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
