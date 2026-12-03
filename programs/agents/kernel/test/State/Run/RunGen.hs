@@ -80,7 +80,7 @@ import State.Category.Graph (
     placeName,
  )
 import State.Category.Graph qualified as Graph
-import State.Category.Path (unrecorded)
+import State.Category.Path (awaitDone, landing, unrecorded)
 import State.Category.Step (
     EventName (..),
     OutcomeName (..),
@@ -120,6 +120,7 @@ import State.Run.Fold (
     Refusal,
     RunState (..),
     append,
+    childFork,
     replay,
  )
 import State.Step.Artifact (
@@ -466,6 +467,7 @@ genAcceptedOn own on = do
                 Gen.frequency
                     ( handBack place
                         : sliced place
+                            <> pastChildRuns place
                             <> [ (if stays place edge then 5 else 1, tookBy place name)
                                | isNothing (unrecorded on place)
                                , (name, edge) <- outOf place on.edges
@@ -490,6 +492,24 @@ genAcceptedOn own on = do
         StateName "implementers" -> [(5, pure oneMerged)]
         _ -> []
     oneMerged = [e | e@(SliceMoved _ _) <- oneSliceMerged]
+    {- Past a fork of child runs, such as the engineer's review: a child's
+    spawn and hand-back would name a run the store lacks, which a property
+    storing the log refuses, so an override moves the run to where the
+    await's done lands.
+    -}
+    pastChildRuns place =
+        [ (5, pure [Overridden (placeName after) "past the child runs"])
+        | Just after <- [childRunsLanding place]
+        ]
+    childRunsLanding place = do
+        (spawn, _) <- childFork on place
+        awaited <- atPlace spawn.to
+        done <- awaitDone on awaited
+        atPlace (landing on done.to)
+    atPlace = \case
+        At place -> Just place
+        Out -> Nothing
+        Graph.Exit -> Nothing
     -- Each line accepted, in order: the run after them and the next seq; none when one is refused or logged already.
     appended ::
         RunState -> Natural -> [Event] -> Either (Maybe Refusal) (RunState, Natural)

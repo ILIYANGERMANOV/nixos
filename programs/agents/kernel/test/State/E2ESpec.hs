@@ -746,10 +746,10 @@ spec = describe "the state binary" $ do
             _ <- drive bin repo []
             moved <-
                 succeeded
-                    =<< state bin repo ["override", "review", "resume", "after", "a", "crash"]
-            moved `shouldBe` ["recorded 2 overridden -> review", "next: state next"]
+                    =<< state bin repo ["override", "spawn_review", "resume", "after", "a", "crash"]
+            moved `shouldBe` ["recorded 2 overridden -> spawn_review", "next: state next"]
             shown <- succeeded =<< state bin repo ["show"]
-            shown `shouldContain` ["step: review"]
+            shown `shouldContain` ["step: spawn_review"]
 
         it "refuses an override to an unknown state, listing the states" $ \repo -> do
             _ <- drive bin repo []
@@ -758,7 +758,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|review|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
                                ]
                            )
 
@@ -1343,7 +1343,7 @@ spec = describe "the state binary" $ do
                         bin
                         repo
                         ( atReview
-                            <> reviewRound "R1" []
+                            <> childRound "R1"
                             <> [Handback "fixer" ready]
                             <> reviewRound "R1" []
                         )
@@ -1359,7 +1359,7 @@ spec = describe "the state binary" $ do
                             bin
                             repo
                             ( atReview
-                                <> reviewRound "R1" []
+                                <> childRound "R1"
                                 <> [Handback "fixer" ready]
                                 <> reviewRound "R1" []
                                 <> [AskUser "Stuck" ["stop?"]]
@@ -1374,8 +1374,10 @@ spec = describe "the state binary" $ do
             it "refuses a pick.loop past Balanced's 6 re-reviews, then exits by pick.final" $ \repo -> do
                 let rounds =
                         concat
-                            [ reviewRound label [] <> [Handback "fixer" ready]
-                            | label <- ["R1", "R2", "R3", "R4", "R5", "R6"]
+                            [ pass <> [Handback "fixer" ready]
+                            | pass <-
+                                childRound "R1"
+                                    : map (`reviewRound` []) ["R2", "R3", "R4", "R5", "R6"]
                             ]
                 _ <- drive bin repo (atReview <> rounds <> [Handback "review-lead" reviewed])
                 advice <- succeeded =<< state bin repo ["next"]
@@ -2743,9 +2745,7 @@ spec = describe "the state binary" $ do
                         drive
                             bin
                             repo
-                            ( atReview
-                                <> [Commit, Handback "review-lead" reviewed, Record ["pick.loop", "--row", "R1"]]
-                            )
+                            (atReview <> childRound "R1")
                     fixer <- succeeded =<< state bin repo ["brief", "fixer"]
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
                     for_ ["researcher", "implementer", "refactorer", "fixer"] $ \role -> do
@@ -4174,6 +4174,10 @@ data Act
       SliceHandback String (Text -> Text)
     | -- | The lead merged this slice's branch: @state slice merged@ at the worktree's HEAD.
       Merged String
+    | {- | A child review run of the run, with no hook: its requirement
+      groups, then its judge's rows and verdicts ('childReview').
+      -}
+      ChildReview [String] [String]
 
 {- | Starts the run, then each act and a @state next@ after it, every call
 exiting 0. The @recorded@ lines they print, without their sequence numbers:
@@ -4225,6 +4229,7 @@ driveOn bin repo acts = do
         Merged slice -> do
             sha <- Text.strip . Text.pack <$> gitOut repo ["rev-parse", "HEAD"]
             succeeded =<< state bin repo ["slice", "merged", slice, Text.unpack sha]
+        ChildReview groups judgement -> [] <$ childReview bin repo groups judgement
     -- The context a hook replies with, line by line, as the CLI prints it.
     hooked name event = do
         hookBin <- getEnv "STATE_HOOK_BIN"
@@ -4235,6 +4240,57 @@ driveOn bin repo acts = do
             []
             (map (unstated . aboutNoRun) . Text.lines)
             (replyField "context" [reply])
+
+{- | A child review run of the worktree's run, at its review fork, of the
+PR, with no hook: started in a worktree of its own at Low on a code tier,
+these requirement groups recorded, each reviewer it plants sent and handed
+back by the lead's records, judged with these @judge.done@ arguments, then
+handed back by its @state next@, which settles the parent's await.
+-}
+childReview :: FilePath -> Repo -> [String] -> [String] -> IO ()
+childReview bin repo groups judgement = do
+    parent <- runOf bin repo
+    lead <- worktree repo "review"
+    let run = succeeded <=< state bin lead
+    _ <-
+        startedIn
+            bin
+            lead
+            [ "--notes"
+            , repo.root </> "review-notes"
+            , "--parent"
+            , Text.unpack parent
+            , "--flow"
+            , "review"
+            , "--pr"
+            , prUrlString
+            ]
+    mapM_
+        run
+        [ ["record", "fuel.set", "low"]
+        , ["record", "tier.done", "code"]
+        , ["record", "group.done"] <> groups
+        ]
+    reviewers <- plantedReviewers <$> run ["tasks"]
+    mapM_ (\reviewer -> run ["reviewer", "spawned", reviewer]) reviewers
+    mapM_
+        ( \reviewer ->
+            succeeded
+                =<< stateIn
+                    bin
+                    lead
+                    "READY\nReviewed.\n"
+                    ["handback", "reviewer", "--reviewer", reviewer]
+        )
+        reviewers
+    mapM_
+        run
+        [["record", "judge.done"] <> judgement, ["record", "handback.done"], ["next"]]
+  where
+    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+    plantedReviewers = concatMap $ \line -> case Text.words line of
+        "reviewer" : reviewer : _ -> [Text.unpack reviewer]
+        _ -> []
 
 unstated :: Text -> Text
 unstated line = fromMaybe line (Text.stripPrefix "state: " line)
@@ -4334,7 +4390,7 @@ toSimplifyPr :: [Act]
 toSimplifyPr =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ Handback "review-lead" reviewed
+            <> [ ChildReview [] ["--row", "B1"]
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -4363,8 +4419,7 @@ balancedTranscript =
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
         <> oneSliceIn ""
-        <> [ "skip_refactor.skip -> review"
-           , "review.rows -> pick"
+        <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -4373,12 +4428,13 @@ balancedTranscript =
            , "ready.done -> out"
            ]
 
--- | Balanced, its review clean: no pick and no fix loop.
+-- | Balanced, its child review clean: the pick takes final, so no fix loop.
 cleanPath :: [Act]
 cleanPath =
     Record ["fuel.set", "balanced"]
         : toImplement
-            <> [ Record ["review.clean"]
+            <> [ ChildReview [] []
+               , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
                , Handback "fixer" simplified
@@ -4401,8 +4457,8 @@ cleanTranscript =
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
         <> oneSliceIn ""
-        <> [ "skip_refactor.skip -> review"
-           , "review.clean -> describe"
+        <> [ "skip_refactor.skip -> spawn_review"
+           , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
@@ -4424,7 +4480,7 @@ trivialPath =
                ]
             <> oneSlice
             <> [ Record ["skip_refactor.skip"]
-               , Handback "review-lead" reviewed
+               , ChildReview [] []
                , Record ["pick.final"]
                , Handback "fixer" ready
                , Handback "fixer" ready
@@ -4445,8 +4501,7 @@ trivialTranscript =
     , "confirm.confirmed -> draft"
     ]
         <> oneSliceIn ""
-        <> [ "skip_refactor.skip -> review"
-           , "review.rows -> pick"
+        <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
            , "visual.done -> simplify_pr"
@@ -4473,8 +4528,7 @@ targetedTranscript =
     , "engineer/confirm.confirmed -> engineer/draft"
     ]
         <> oneSliceIn "engineer/"
-        <> [ "engineer/skip_refactor.skip -> engineer/review"
-           , "engineer/review.rows -> engineer/pick"
+        <> [ "engineer/skip_refactor.skip -> engineer/spawn_review"
            , "engineer/pick.final -> engineer/describe"
            , "engineer/describe.done -> engineer/visual"
            , "engineer/visual.done -> engineer/simplify_pr"
@@ -4493,11 +4547,17 @@ roundPath = take 7 trivialPath <> drop 8 (init trivialPath)
 roundUrlString :: String
 roundUrlString = "https://github.com/o/r/pull/7"
 
--- | Balanced, moved to the review by override.
+-- | Balanced, moved to the review's fork by override.
 atReview :: [Act]
-atReview = [Record ["fuel.set", "balanced"], Override "review"]
+atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
--- | A review back with its rows, and the lead's picks: a loop on this row.
+{- | The child review run's round: it judges this row, and the lead's
+pick, typing none, takes its judgement: a loop on the row.
+-}
+childRound :: String -> [Act]
+childRound label = [Commit, ChildReview [] ["--row", label], Record ["pick.loop"]]
+
+-- | A re-review back with its rows, and the lead's picks: a loop on this row.
 reviewRound :: String -> [String] -> [Act]
 reviewRound label verdicts =
     [ Commit

@@ -195,9 +195,9 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
 -- | The event the run here logged last.
 lastEvent :: IORef World -> IO Event
 lastEvent world =
-    map (.event) <$> logged world >>= \case
+    logged world >>= \envelopes -> case reverse envelopes of
         [] -> fail "no event logged"
-        events -> pure (last events)
+        latest : _ -> pure latest.event
 
 -- | Verdicts on R1 and R2, each at version 1.
 verdicts :: Judgement -> Judgement -> Map.Map VerdictKey Judgement
