@@ -59,7 +59,7 @@ let
   };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
-    inherit (instructionsLib) renderRole;
+    inherit (instructionsLib) renderRole empty;
     skills = skills.all;
   };
 
