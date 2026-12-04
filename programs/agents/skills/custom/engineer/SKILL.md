@@ -42,9 +42,9 @@ who owns each decision.
   with its reason, in the PR body's "Decided without you".
 - **Facts are yours.** Research facts with researchers. Only you spawn them;
   workers never do.
-- **Workers stop on a blocker.** `state brief <role>` prints the stop rule into
-  every implementer, refactorer and fixer brief, and the plan-wrong line into a
-  review-lead's.
+- **Workers stop on a blocker.** The brief a worker gets at its start holds
+  the stop rule for an implementer, refactorer and fixer, and the plan-wrong
+  line for a review-lead.
 - **`state` holds the record and the mechanics** (`state help`, `state <command> --help`). With no
   `state init` line in your brief, run `state init --notes /tmp/engineer-<owner>-<repo>-<slug>/`, plus `--goal '<the request, word for word>'`, `--pr <url>` on an existing PR, `--child` as a subagent,
   the slug the branch name (on `--pr`, the PR's head branch), each character but `[A-Za-z0-9._-]` a `-`. Then loop:
@@ -53,7 +53,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is `state brief <role> [--slice <id>]` plus the step's own part below |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is the step's own part below, plus a `Slice: <id>` line for `--slice <id>`; the worker gets its `state brief` at its start, so the prompt never repeats it |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -191,9 +191,9 @@ Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
 the external systems, the standards that apply. Plan the topics from the
 prompt and file names (`rg -l`, `ls`), never by reading the files. One researcher per group, in parallel, as many as your
-Fuel row's Researchers, each prompt `state brief
-researcher` filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md`
-says. An answer that opens a new fact gap gets research too.
+Fuel row's Researchers, each prompt filled in as `## Callers` in
+`~/.claude/skills/researcher/SKILL.md` says. An answer that opens a new fact
+gap gets research too.
 
 Gather is a choice, one pick at a time, in any order, as `state next` lists
 it. `gather.enough` waits until every open researcher handed back, then
@@ -249,7 +249,7 @@ a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 one-line brief names the targeted checks (never the full check) and the
 notes sections it needs. Slices editing the same files get an edge.
 
-**Implement.** Each slice's prompt adds its worktree and branch, cut from
+**Implement.** Each slice's prompt also names its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.
 Merge a slice `state next` calls done, push the PR branch, `state slice
 merged <id> <sha>`, then remove its worktree and branch. Resolve a conflict there or in a new slice. To steer a

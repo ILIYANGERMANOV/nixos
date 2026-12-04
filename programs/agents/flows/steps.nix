@@ -5,7 +5,8 @@
 #   { runner = "inline"; task; }        the lead runs the step itself
 #   { runner = "<role>"; lead; task; }  a subagent of that role runs it
 # `task` is what the runner executes: `state next` prints it, after `lead`,
-# the lead's part, for a subagent's step; `state brief` prints it alone.
+# the lead's part, for a subagent's step; `state brief` prints it alone, as a
+# worker's start context holds it.
 #
 # The profile (#351 section 8) every role's record is derived from
 # (lib/derive.nix): `tools` the step uses, as role capabilities (`delegate`
@@ -166,7 +167,7 @@ let
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
         runner = "reviewer";
-        # The lead's prompt carries the brief: a reviewer loads no skill.
+        # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
         lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
@@ -399,7 +400,7 @@ in
     # Forked: each slice's implementer runs it while the run awaits the group of implementers.
     implement_slice = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"
@@ -423,7 +424,7 @@ in
     };
     refactor = {
       runner = "refactorer";
-      lead = "Build: one refactorer, briefed with `state brief refactorer`.";
+      lead = "Build: one refactorer.";
       task = "Refactor the branch's diff; hand back each bigger proposal as a Scope question.";
       tools = [
         "read"
@@ -455,7 +456,7 @@ in
     };
     fix = {
       runner = "fixer";
-      lead = "Review: one fixer for the picked rows, briefed with `state brief fixer`.";
+      lead = "Review: one fixer for the picked rows.";
       task = "Fix the picked rows your prompt names.";
       tools = [
         "read"
@@ -469,7 +470,7 @@ in
     };
     re_review = {
       runner = "review-lead";
-      lead = "Review: one review-lead for the fix, briefed with `state brief review-lead`.";
+      lead = "Review: one review-lead for the fix.";
       task = "Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.";
       # Its Low sweep reads the Fuel table; it spawns the `reviewer`s.
       tools = [
@@ -483,7 +484,7 @@ in
     };
     describe = {
       runner = "fixer";
-      lead = "Describe: the final fixer, briefed with `state brief fixer`.";
+      lead = "Describe: the final fixer.";
       task = "Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.";
       tools = [
         "read"
@@ -497,7 +498,7 @@ in
     };
     visual = {
       runner = "fixer";
-      lead = "Describe: a fixer on row V0, briefed with `state brief fixer`.";
+      lead = "Describe: a fixer on row V0.";
       task = "Row V0: `pr-description`'s Visual.";
       tools = [
         "read"
@@ -511,7 +512,7 @@ in
     };
     simplify_pr = {
       runner = "fixer";
-      lead = "Describe: a fixer on row S0, briefed with `state brief fixer`.";
+      lead = "Describe: a fixer on row S0.";
       task = "Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.";
       tools = [
         "read"
@@ -534,7 +535,7 @@ in
     };
     fix_pr = {
       runner = "fixer";
-      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says, briefed with `state brief fixer`.";
+      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says.";
       task = "Fix the failing checks your prompt names.";
       tools = [
         "read"

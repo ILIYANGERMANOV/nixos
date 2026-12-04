@@ -170,7 +170,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: low
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
@@ -187,7 +187,7 @@ SPAWN refactorer background: no
   outcomes:
     refactor.done - on to spawn_review
   fuel: low
-Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
+Build: one refactorer. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
 RUN state brief review-lead
@@ -220,7 +220,7 @@ SPAWN fixer background: no
     fix.done - on to re_review
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
+Review: one fixer for the picked rows. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
@@ -230,7 +230,7 @@ SPAWN review-lead background: no
     re_review.rows - back to pick, the fix loop's next round
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
+Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
@@ -238,7 +238,7 @@ SPAWN fixer background: no
   outcomes:
     describe.done - on to visual
   fuel: low
-Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
 
 == visual
 SPAWN fixer background: no
@@ -246,7 +246,7 @@ SPAWN fixer background: no
   outcomes:
     visual.done - on to simplify_pr
   fuel: low
-Describe: a fixer on row V0, briefed with `state brief fixer`. Row V0: `pr-description`'s Visual.
+Describe: a fixer on row V0. Row V0: `pr-description`'s Visual.
 
 == simplify_pr
 SPAWN fixer background: no
@@ -254,7 +254,7 @@ SPAWN fixer background: no
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: low
-Describe: a fixer on row S0, briefed with `state brief fixer`. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
+Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -273,7 +273,7 @@ SPAWN fixer background: no
     fix_pr.done - back to await_ci, the ci loop's next round
   fuel: low
   CI fixes: 0 of 5 used, 5 left
-Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says, briefed with `state brief fixer`. Fix the failing checks your prompt names.
+Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
 
 == ready
 RUN state record ready.done <url>
@@ -454,7 +454,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: balanced
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN one option below
@@ -471,7 +471,7 @@ SPAWN refactorer background: no
   outcomes:
     refactor.done - on to spawn_review
   fuel: balanced
-Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
+Build: one refactorer. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
 RUN state brief review-lead
@@ -504,7 +504,7 @@ SPAWN fixer background: no
     fix.done - on to re_review
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
+Review: one fixer for the picked rows. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
@@ -514,7 +514,7 @@ SPAWN review-lead background: no
     re_review.rows - back to pick, the fix loop's next round
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
+Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
@@ -522,7 +522,7 @@ SPAWN fixer background: no
   outcomes:
     describe.done - on to visual
   fuel: balanced
-Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
 
 == visual
 SPAWN fixer background: no
@@ -530,7 +530,7 @@ SPAWN fixer background: no
   outcomes:
     visual.done - on to simplify_pr
   fuel: balanced
-Describe: a fixer on row V0, briefed with `state brief fixer`. Row V0: `pr-description`'s Visual.
+Describe: a fixer on row V0. Row V0: `pr-description`'s Visual.
 
 == simplify_pr
 SPAWN fixer background: no
@@ -538,7 +538,7 @@ SPAWN fixer background: no
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: balanced
-Describe: a fixer on row S0, briefed with `state brief fixer`. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
+Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -557,7 +557,7 @@ SPAWN fixer background: no
     fix_pr.done - back to await_ci, the ci loop's next round
   fuel: balanced
   CI fixes: 0 of 5 used, 5 left
-Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says, briefed with `state brief fixer`. Fix the failing checks your prompt names.
+Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
 
 == ready
 RUN state record ready.done <url>
@@ -738,7 +738,7 @@ RUN state slice add <id> [--after <id>,...] "<brief>"
   options:
     state slice add <id> [--after <id>,...] "<brief>" - a slice joins the plan
   fuel: max
-Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
+Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == skip_refactor
 RUN state record skip_refactor.run
@@ -753,7 +753,7 @@ SPAWN refactorer background: no
   outcomes:
     refactor.done - on to spawn_review
   fuel: max
-Build: one refactorer, briefed with `state brief refactorer`. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
+Build: one refactorer. Refactor the branch's diff; hand back each bigger proposal as a Scope question.
 
 == spawn_review
 RUN state brief review-lead
@@ -786,7 +786,7 @@ SPAWN fixer background: no
     fix.done - on to re_review
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: one fixer for the picked rows, briefed with `state brief fixer`. Fix the picked rows your prompt names.
+Review: one fixer for the picked rows. Fix the picked rows your prompt names.
 
 == re_review
 SPAWN review-lead background: no
@@ -796,7 +796,7 @@ SPAWN review-lead background: no
     re_review.rows - back to pick, the fix loop's next round
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: one review-lead for the fix, briefed with `state brief review-lead`. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
+Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
@@ -804,7 +804,7 @@ SPAWN fixer background: no
   outcomes:
     describe.done - on to visual
   fuel: max
-Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
 
 == visual
 SPAWN fixer background: no
@@ -812,7 +812,7 @@ SPAWN fixer background: no
   outcomes:
     visual.done - on to simplify_pr
   fuel: max
-Describe: a fixer on row V0, briefed with `state brief fixer`. Row V0: `pr-description`'s Visual.
+Describe: a fixer on row V0. Row V0: `pr-description`'s Visual.
 
 == simplify_pr
 SPAWN fixer background: no
@@ -820,7 +820,7 @@ SPAWN fixer background: no
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: max
-Describe: a fixer on row S0, briefed with `state brief fixer`. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
+Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -839,7 +839,7 @@ SPAWN fixer background: no
     fix_pr.done - back to await_ci, the ci loop's next round
   fuel: max
   CI fixes: 0 of 5 used, 5 left
-Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says, briefed with `state brief fixer`. Fix the failing checks your prompt names.
+Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
 
 == ready
 RUN state record ready.done <url>

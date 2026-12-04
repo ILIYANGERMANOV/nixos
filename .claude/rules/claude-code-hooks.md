@@ -109,8 +109,13 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   command the reader cannot follow pass; other agents are never guarded.
   `NotebookEdit` is not guarded: naming it would grant it to every editing
   role.
-- **Begin.** `SubagentStart` tells a lead role its run starts at the
-  `state init` line in its prompt, and a worker role its `state brief`.
+- **Begin.** `SubagentStart` tells a lead role, and a review-lead at a
+  review fork, its run starts at the `state init` line in its prompt. A
+  worker in a run gets one job's brief: the one open span of its role no
+  other agent holds, which it binds. With
+  none or several, or a reply over the 10,000-unit context cap, it gets one
+  line naming `state brief --self`. An agent already bound keeps its job.
+  With no run in its cwd, a worker gets nothing: its prompt is its brief.
   `UserPromptExpansion` of a typed lead skill (`/engineer`,
   `/10x-engineer`, `/architect` or `/chief`), and `PreToolUse` on `Skill`
   naming one, tell it to begin with `state` and mark it a lead. The typed

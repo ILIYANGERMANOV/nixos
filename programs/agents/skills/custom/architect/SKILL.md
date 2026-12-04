@@ -186,9 +186,9 @@ area's rule files.
 ## Review
 
 `review` spawns a review-lead on the code, branch or PR the talk names,
-under the Fuel's Reviewers cap. Its prompt is `state brief review-lead` plus
-the step's task and the target. Relay its findings into the talk as it hands
-back, each at its level: a broken law is `[Design]`, a layer breach
+under the Fuel's Reviewers cap. Its prompt names the target: the
+review-lead gets the step's brief at its start. Relay its findings into the
+talk as it hands back, each at its level: a broken law is `[Design]`, a layer breach
 `[Architecture]`, a bug `[Code]`.
 
 ## Deliver
@@ -270,7 +270,7 @@ whether to go on: yes is `state record extend <why>`, no is
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>` as it says; its prompt is `state brief <role>` plus the step's part |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>` as it says; its prompt is the step's part; the worker gets its `state brief` at its start |
   | `ASK <Kind> <what>` | `state ask --kind <Kind> "<question>"`, then do what it prints |
   | `ASK user` | notify the user, then the question as your final text; then `state answer <qid> <answer>`, `--other <text>` for a reply no option covers, `--park <why>` to leave it open |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
