@@ -192,7 +192,7 @@ SUBAGENT_FAILED: JsonObject = {
     "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
     "cwd": "/work/probe",
     "prompt_id": "50bd6422-880c-49b1-9c0a-e236f9baa520",
-    "agent_id": "a7574caf10c57090f",
+    "agent_id": "a7574cbf10c57090f",
     "agent_type": "bad-child",
     "effort": {"level": "high"},
     "hook_event_name": "StopFailure",
@@ -403,6 +403,29 @@ def test_a_session_start_reads_its_source_transcript_and_model() -> None:
         Source.COMPACT,
         Harness("claude-code"),
         Path("/home/u/.claude/projects/p/abc123.jsonl"),
+        "claude-opus-5-5",
+    )
+
+
+def test_a_cleared_session_starts_in_its_new_session() -> None:
+    # /clear opens a new session id: Claude Code 2.1.332 in a live probe
+    # (95f8b7e4 -> eb2dca49), its SessionStart shaped as the hooks docs give it.
+    cleared = "eb2dca49-3cd2-4b80-83fb-e3c0be2da8e4"
+    transcript = f"/home/u/.claude/projects/p/{cleared}.jsonl"
+    payload = {
+        **SESSION_START,
+        "session_id": cleared,
+        "transcript_path": transcript,
+        "source": "clear",
+    }
+
+    assert parse_claude(payload, TOOLS, NO_TRANSCRIPT) == SessionStart(
+        SessionId(cleared),
+        Path("/work/repo"),
+        None,
+        Source.CLEAR,
+        Harness("claude-code"),
+        Path(transcript),
         "claude-opus-5-5",
     )
 
@@ -666,7 +689,7 @@ def test_a_lead_started_as_an_agent_type_is_still_the_lead() -> None:
 @pytest.mark.parametrize(
     ("payload", "error"),
     [
-        pytest.param(SESSION_START | {"source": "clear"}, "clear", id="unknown source"),
+        pytest.param(SESSION_START | {"source": "fork"}, "fork", id="unknown source"),
         pytest.param(
             SESSION_START | {"transcript_path": "p/abc123.jsonl"},
             "not an absolute normalised transcript path",
@@ -1427,7 +1450,7 @@ def test_a_subagents_failed_request_is_its_agent_error_with_claudes_text() -> No
     assert parse_claude(SUBAGENT_FAILED, TOOLS, NO_TRANSCRIPT) == AgentError(
         SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
         Path("/work/probe"),
-        Agent(AgentId("a7574caf10c57090f"), Role("bad-child")),
+        Agent(AgentId("a7574cbf10c57090f"), Role("bad-child")),
         ErrorKind.INVALID_REQUEST,
         cast("str", SUBAGENT_FAILED["last_assistant_message"]),
         harness=HARNESS,
@@ -1573,7 +1596,7 @@ def test_each_session_end_reason_is_its_neutral_reason(
             SUBAGENT_FAILED,
             {
                 "event": "agentError",
-                "agent": {"id": "a7574caf10c57090f", "role": "bad-child"},
+                "agent": {"id": "a7574cbf10c57090f", "role": "bad-child"},
                 "error_type": "invalid_request",
                 "detail": SUBAGENT_FAILED["last_assistant_message"],
             },

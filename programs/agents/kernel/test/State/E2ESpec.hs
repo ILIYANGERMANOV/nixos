@@ -2890,6 +2890,22 @@ spec = describe "the state binary" $ do
                     succeeded =<< hook hookBin repo "resume" (sessionFrom "compact" repo)
                 compacted `shouldSatisfy` (not . mentions "restarted")
 
+            it "bind a cleared lead's new session to its run, and tell it the next step" $ \repo -> do
+                _ <- drive bin repo [Record ["fuel.set", "balanced"]]
+                run <- runOf bin repo
+                -- /clear opens a new session: a new session id, the old one's run.
+                cleared <-
+                    succeeded =<< hook hookBin repo "resume" (sessionIn "s2" "clear" repo)
+                rows <- storedRows repo run
+                ( mentions "step: gather" cleared
+                    , [ (session, field "source" payload)
+                      | (_, _, "session_started", _, session, _, _, raw) <- rows
+                      , Just payload <- [Aeson.decodeStrictText raw]
+                      , field "source" payload == Just "clear"
+                      ]
+                    )
+                    `shouldBe` (True, [(Just "s2", Just "clear")])
+
             it
                 "records a restart when a new session's state init resumes the run, so its lost child is sent again"
                 $ \repo -> do
@@ -3666,10 +3682,15 @@ hook bin repo name stdin = stateIn bin repo stdin [name]
 sessionStart :: Repo -> String
 sessionStart = sessionFrom "startup"
 
--- | The lead's session starting for this reason: startup, resume or compact.
+-- | The lead's session starting for this reason: startup, resume, compact or clear.
 sessionFrom :: Text -> Repo -> String
-sessionFrom source repo =
-    hookEvent
+sessionFrom = sessionIn "s1"
+
+-- | 'sessionFrom' in this session.
+sessionIn :: Text -> Text -> Repo -> String
+sessionIn session source repo =
+    hookEventIn
+        session
         repo
         Null
         [ "event" .= String "sessionStart"

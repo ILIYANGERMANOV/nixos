@@ -797,8 +797,9 @@ spec = describe "the hooks" $ do
             map (\source -> restartOf steps source childAtWork) [Startup, Resumed]
                 `shouldBe` [Just Restarted, Just Restarted]
 
-        it "records nothing after a compaction, which keeps the agents" $
-            restartOf steps Compact childAtWork `shouldBe` Nothing
+        it "records nothing after a compaction or a clear, which keep the agents" $
+            map (\source -> restartOf steps source childAtWork) [Compact, Clear]
+                `shouldBe` [Nothing, Nothing]
 
         it
             "records a restart when the lead lost a span of a step runner, and none for another role's"

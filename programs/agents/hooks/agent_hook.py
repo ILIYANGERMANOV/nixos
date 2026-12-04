@@ -133,11 +133,13 @@ class Tool(StrEnum):
 
 
 class Source(StrEnum):
-    """Why a session started: a new one, a resumed one, or one just compacted."""
+    """Why a session started: a new one, a resumed one, one just compacted, or
+    one a /clear opened in place of the old."""
 
     STARTUP = "startup"
     RESUME = "resume"
     COMPACT = "compact"
+    CLEAR = "clear"
 
 
 class ErrorKind(StrEnum):

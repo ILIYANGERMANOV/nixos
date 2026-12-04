@@ -326,7 +326,7 @@ def without(wire: dict[str, Json], key: str) -> Json:
     [
         pytest.param(ANY | {"event": "beforeLunch"}, id="unknown event"),
         pytest.param(BEFORE_SHELL | {"tool": "teleport"}, id="unknown tool"),
-        pytest.param(SESSION_START | {"source": "clear"}, id="unknown source"),
+        pytest.param(SESSION_START | {"source": "fork"}, id="unknown source"),
         pytest.param(
             SESSION_START | {"transcript_path": "projects/s.jsonl"},
             id="relative transcript path",

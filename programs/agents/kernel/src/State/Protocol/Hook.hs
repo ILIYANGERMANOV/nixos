@@ -972,13 +972,15 @@ offAdvice steps at advised spawned
 
 {- | What a session start records: a fresh or resumed session lost every
 agent the lead had at work, its workers too, so the advice sends them again;
-a compacted one lost none. A run with no agent at work records nothing.
+a compacted or cleared one lost none, as Claude Code keeps background agents
+across both. A run with no agent at work records nothing.
 -}
 restartOf :: Steps -> StartSource -> RunState -> Maybe Event
 restartOf steps source state = case source of
     Startup -> lost
     Resumed -> lost
     Compact -> Nothing
+    Clear -> Nothing
   where
     lost =
         if all (Set.null . (.atWork)) state.fans && null (atWork steps state)
