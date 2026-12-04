@@ -19,7 +19,7 @@ RUN one option below
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
 RUN end your turn
@@ -51,7 +51,7 @@ SPAWN researcher background: no
   Researchers: 0 of 1 used, 1 left
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
 RUN state record interview.asked
@@ -193,7 +193,7 @@ Build: one refactorer. Refactor the branch's diff; hand back each bigger proposa
 RUN state brief review-lead
   at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
+    state brief review-lead - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn a review-lead with it in the foreground
   fuel: low
 
 == review
@@ -305,7 +305,7 @@ RUN one option below
   Interview questions: 0 of 60 used, 60 left
   Plan rounds: 0 of 10 used, 10 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
 RUN end your turn
@@ -337,7 +337,7 @@ SPAWN researcher background: no
   Researchers: 0 of 10 used, 10 left
   Interview questions: 0 of 60 used, 60 left
   Plan rounds: 0 of 10 used, 10 left
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
 RUN state record interview.asked
@@ -477,7 +477,7 @@ Build: one refactorer. Refactor the branch's diff; hand back each bigger proposa
 RUN state brief review-lead
   at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
+    state brief review-lead - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn a review-lead with it in the foreground
   fuel: balanced
 
 == review
@@ -589,7 +589,7 @@ RUN one option below
   Interview questions: 0 of 200 used, 200 left
   Plan rounds: 0 of 30 used, 30 left
 Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
 RUN end your turn
@@ -621,7 +621,7 @@ SPAWN researcher background: no
   Researchers: 0 used, one per group
   Interview questions: 0 of 200 used, 200 left
   Plan rounds: 0 of 30 used, 30 left
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == interview
 RUN state record interview.asked
@@ -759,7 +759,7 @@ Build: one refactorer. Refactor the branch's diff; hand back each bigger proposa
 RUN state brief review-lead
   at spawn_review: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief review-lead - fill it in and spawn a review-lead with it; record nothing - the child's state init --parent moves this run on
+    state brief review-lead - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn a review-lead with it in the foreground
   fuel: max
 
 == review

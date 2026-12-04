@@ -13,6 +13,8 @@
   qa,
   ctx,
   state,
+  vale-house,
+  ast-grep,
 }:
 
 lib.mapAttrs (
@@ -26,6 +28,8 @@ lib.mapAttrs (
         qa
         ctx
         state
+        vale-house
+        ast-grep
         ;
     }
   )

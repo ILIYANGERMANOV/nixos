@@ -1,9 +1,9 @@
 {-# LANGUAGE TypeData #-}
 
 {- | The architect's talk actions, each picked at its discussion any number
-of times: explain at a level, review code by a review-lead in the
-background, write or edit the issue, write a doc, or brief one child
-engineer, which the user confirms before it starts.
+of times: explain at a level, review code by a review-lead, write or edit
+the issue, write a doc, or brief one child engineer, which the user confirms
+before it starts.
 -}
 module State.Step.Ticket (
     TicketStep (..),
@@ -52,7 +52,7 @@ instance StepSet TicketStep where
         BriefConfirmed :: Outcome Brief ('Took "confirmed")
         -- \| The user changed the brief: back to the talk, no child started.
         BriefAdjusted :: Outcome Brief ('Took "adjusted")
-        -- \| A review-lead is spawned in the background.
+        -- \| A review-lead is spawned.
         ReviewCodeSpawned :: Outcome ReviewCode 'Opened
         -- \| A review-lead handed back its findings.
         ReviewCodeHandedBack :: Outcome ReviewCode 'Closed

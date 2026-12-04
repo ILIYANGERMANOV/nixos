@@ -13,6 +13,10 @@ background and poll it.
 Read the branch diff by your brief's `Diff:` line, else as the engineering
 instructions say.
 
+Search or rewrite code by its syntax with `ast-grep run -p <pattern> -l <lang>`:
+it skips the comments and strings `rg` also hits. Read a Nix function's doc
+with `echo ':doc lib.<fn>' | nix repl --file '<nixpkgs>'`.
+
 Research notes: read only the sections your brief names, found with
 `rg -n '^#'`, never the whole note. A note's `path:line` is your
 starting range: re-read only what you edit. At a different `sha`, check the

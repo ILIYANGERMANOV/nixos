@@ -19,6 +19,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import tempfile
 from contextlib import closing, redirect_stdout
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,8 @@ import analyze
 import pytest
 from bash_commands import Parsed, Unparsable, parse
 from bash_corpus import PARSED
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 # What a transcript line can hold, spelled out so the builders stay checked.
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
@@ -2719,6 +2722,125 @@ class TestStartUp:
         ]
 
 
+USED: JsonObject = {"input_tokens": 1000}  # any first call, so an agent has a start-up
+
+
+class TestStartUpByJob:
+    def test_a_brief_step_heading_names_the_job(self, home: Home) -> None:
+        # Given
+        brief = "Slice: s1\n\n## implement_slice\n\nBuild it.\n\n## later_step\n"
+        home.session(
+            "s1", idle_main(), {"a": ("implementer", "A", subagent(brief, USED))}
+        )
+        # When / Then
+        assert row(home.report(), "startup", "implementer implement_slice")[1] == "1"
+
+    def test_a_brief_with_no_step_heading_is_its_role(self, home: Home) -> None:
+        # Given: a heading that is no kernel step
+        brief = "## Review the diff\n\ngo"
+        home.session("s1", idle_main(), {"a": ("reviewer", "A", subagent(brief, USED))})
+        # When / Then
+        assert row(home.report(), "startup", "reviewer")[1] == "1"
+
+    def test_a_lead_is_named_by_its_first_command(self, home: Home) -> None:
+        # Given: one session opened by /engineer then /clear, one by free text
+        led = Transcript().command(0, "engineer").command(1, "clear")
+        home.session("s1", led.reply(2, USED))
+        home.session("s2", Transcript().human(0, "go").reply(1, USED))
+        # When
+        report = home.report()
+        # Then
+        assert row(report, "startup", "main /engineer")[1] == "1"
+        assert row(report, "startup", "main")[1] == "1"
+
+    def test_every_job_gets_a_row(self, home: Home) -> None:
+        # Given: more jobs than a capped table holds
+        roles = [f"role{k:02}" for k in range(analyze.TOP + 2)]
+        home.session(
+            "s1",
+            idle_main(),
+            {r: (r, "A", subagent("go", USED)) for r in roles},
+        )
+        # When
+        report = home.report()
+        # Then
+        assert [row(report, "startup", r)[1] for r in roles] == ["1"] * len(roles)
+        assert "more" not in section(report, "startup")
+
+    def test_the_kernel_brief_heading_names_the_job(
+        self, home: Home, kernel: Kernel
+    ) -> None:
+        # Given: the brief the installed kernel prints for an implementer
+        _ = kernel.start("r1")
+        brief = kernel.state("r1", "brief", "implementer")
+        home.session(
+            "s1", idle_main(), {"a": ("implementer", "A", subagent(brief, USED))}
+        )
+        # When / Then
+        assert row(home.report(), "startup", "implementer implement_slice")[1] == "1"
+
+
+roles = st.from_regex(r"[a-z][a-z-]{0,11}", fullmatch=True).filter(
+    lambda r: r != "main"
+)
+steps = st.from_regex(r"[a-z][a-z_]{0,15}", fullmatch=True)
+typed_commands = st.lists(st.from_regex(r"[\w:-]{1,12}", fullmatch=True), max_size=3)
+# Brief text before a step heading: no line of it can be a heading.
+preambles = st.text(alphabet=st.characters(exclude_characters="#"), max_size=40)
+
+
+@given(roles, st.text(), typed_commands)
+def test_a_subagent_job_is_its_role_or_its_role_and_a_step(
+    role: str, brief: str, typed: list[str]
+) -> None:
+    key = analyze.job_key(role, brief, typed)
+    assert key == role or key.startswith(f"{role} ")
+
+
+@given(roles, preambles, steps, st.text())
+def test_the_first_step_heading_names_the_job(
+    role: str, preamble: str, step: str, rest: str
+) -> None:
+    brief = f"{preamble}\n## {step}\n{rest}"
+    assert analyze.job_key(role, brief, []) == f"{role} {step}"
+
+
+@given(st.text(), typed_commands)
+def test_a_lead_job_is_main_then_its_first_command(
+    brief: str, typed: list[str]
+) -> None:
+    key = analyze.job_key("main", brief, typed)
+    assert key == ("main" if not typed else f"main /{typed[0]}")
+
+
+@settings(max_examples=20, deadline=None)
+@given(st.lists(st.tuples(roles, st.one_of(st.none(), steps)), max_size=6))
+def test_grouping_by_job_keeps_every_agent(jobs: list[tuple[str, str | None]]) -> None:
+    # Given: one agent per (role, step); several may share a job
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Home(Path(tmp) / "projects")
+        home.session(
+            "s1",
+            Transcript().human(0, "go").reply(1, USED),
+            {
+                f"a{k}": (
+                    role,
+                    "A",
+                    subagent(
+                        "go" if step is None else f"## {step}\n",
+                        USED,
+                    ),
+                )
+                for k, (role, step) in enumerate(jobs)
+            },
+        )
+        # When
+        report = home.report()
+    # Then: the main agent and every subagent, each counted once
+    lines = [line for line in section(report, "startup").splitlines() if "|" in line]
+    assert sum(int(line.split("|")[1]) for line in lines[1:]) == len(jobs) + 1
+
+
 class TestCompare:
     SPLIT: ClassVar[int] = 10_000
 
@@ -2773,20 +2895,20 @@ class TestCompare:
         for k in range(n):
             main = (
                 Transcript()
-                .human(start, "go")
+                .command(start, "engineer")
                 .reply(start + 1, {"input_tokens": tokens})
             )
             _ = main.bash(start + 2, "gh pr create --fill", start + 3)
             researcher = (
                 Transcript()
-                .brief(start + 5, "go")
+                .brief(start + 5, "## research\ngo")
                 .reply(start + 6, {"input_tokens": tokens})
             )
             home.session(
                 f"pr{start:.0f}-{k}", main, {"a": ("researcher", "A", researcher)}
             )
 
-    def test_cost_per_pr_by_mode_and_start_up_by_type_are_compared(
+    def test_cost_per_pr_by_mode_and_start_up_by_job_are_compared(
         self, home: Home
     ) -> None:
         # Given
@@ -2795,12 +2917,13 @@ class TestCompare:
         # When
         report = self.report(home)
         # Then: a PR costs the main agent plus its researcher
-        assert row(report, "compare", "first-call context, researcher")[1:] == [
-            "5",
-            "1k",
-            "5",
-            "3k",
-        ]
+        for job in ("researcher research", "main /engineer"):
+            assert row(report, "compare", f"first-call context, {job}")[1:] == [
+                "5",
+                "1k",
+                "5",
+                "3k",
+            ]
         assert row(report, "compare", "effective per PR, (none stated)")[1:] == [
             "5",
             "2k",

@@ -2617,7 +2617,7 @@ unknownEvent g state name = case Fold.forkingFlow g state.at of
                     <> atText state.at
                     <> ", run "
                     <> spawn.command
-                    <> ", then "
+                    <> " - "
                     <> spawn.means
                 )
                 spawn.command
