@@ -24,8 +24,9 @@ flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
   lead answers every question itself and never ends its turn while work
   remains. A CI flavor adds it on top of `local`; no Claude flavor lists it.
 
-Every flavor gets every shared skill, `ui-coding` included: a model-invoked
-skill costs only its description.
+Every flavor gets every shared skill. An optional skill (`agents-skills.md`)
+stays installed in every profile whose prose names its path; one with no
+reader yet, a user command, in every profile its user types it in.
 
 `secretFiles` maps a variable to a secret **name**, for a program that reads
 the file itself: the backend exports the decrypted file's **path**, never its

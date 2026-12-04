@@ -33,9 +33,10 @@ Instructions to the agent, in plain Markdown.
 
 Required frontmatter: `name` (matching the directory, `^[a-z0-9]+(-[a-z0-9]+)*$`)
 and `description` (at most 1024 characters, the Agent Skills limit). Useful
-optional fields include `disable-model-invocation: true` for workflows you only
-ever want to trigger yourself with `/name`, `allowed-tools`, `argument-hint` and
-`context: fork`.
+optional fields include `disable-model-invocation: true`, `allowed-tools`,
+`argument-hint` and `context: fork`. `disable-model-invocation` serves workflows
+you only ever trigger yourself with `/name`, and optional skills an agent reads
+by path (`.claude/rules/agents-skills.md`).
 
 ## Bundled files
 
@@ -48,10 +49,11 @@ Read `${CLAUDE_SKILL_DIR}/checklist.md` before starting.
 ```
 
 To read another skill's file, invoke that skill with the Skill tool and read the
-file from the base directory it reports, or, for a subagent role, which has no
-Skill tool, read `~/.claude/skills/<name>/` by path. Never reach for a sibling through
-`${CLAUDE_SKILL_DIR}/..`: every skill is its own store path, so `..` resolves to
-`/nix/store`, not to `~/.claude/skills`.
+file from the base directory it reports. Read `~/.claude/skills/<name>/` by
+path instead from a subagent role, which has no Skill tool, or for an optional
+skill (`disable-model-invocation: true`), which the Skill tool refuses. Never
+reach for a sibling through `${CLAUDE_SKILL_DIR}/..`: every skill is its own
+store path, so `..` resolves to `/nix/store`, not to `~/.claude/skills`.
 
 ## Editing
 

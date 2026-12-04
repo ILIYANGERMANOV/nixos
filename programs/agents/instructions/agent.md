@@ -4,9 +4,13 @@ Base instructions for every agent.
 
 ## Skills and git
 
-- Without a Skill tool, invoking a skill means reading
-  `~/.claude/skills/<name>/SKILL.md` and following it, with your prompt as its
-  input. A skill already in your context is loaded: never read it again.
+- Without a Skill tool, or for a skill the Skill tool refuses, invoking a
+  skill means reading `~/.claude/skills/<name>/SKILL.md` and following it,
+  with your prompt as its input. A skill already in your context is loaded:
+  never read it again.
+- Before you write, modify or review UI (components, screens, layouts,
+  styling), read `~/.claude/skills/ui-coding/SKILL.md`: it holds the UI rules
+  the engineering instructions leave out.
 - Before starting a branch, `git fetch origin main`. Branch from `origin/main`
   and diff against it, so you never build on or compare with a stale checkout.
 

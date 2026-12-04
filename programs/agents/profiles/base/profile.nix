@@ -12,24 +12,21 @@
   ast-grep,
 }:
 {
-  # Every skill is here, ui-coding included, because a model-invoked skill costs
-  # only its description until a task needs it.
+  # Every flavor gets these. An optional skill stays installed here because
+  # the prose every flavor loads names its path (.claude/rules/agents-skills.md).
   skills = [
     "address-pr-feedback"
     "architect"
     "category-theory-doc"
     "chief"
     "engineer"
-    "grill-with-docs"
-    "grilling"
     "domain-modeling"
-    "grill-me"
+    "grilling"
     "pr-description"
     "pragmatic-review"
     "qa"
     "refactor"
     "researcher"
-    "setup-matt-pocock-skills"
     "ui-coding"
   ];
   instructions = mkInstructions {

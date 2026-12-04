@@ -21,10 +21,11 @@ step 3's items 1-3, item 3 as one read of the diff, without
 
 ## 1. Load the rules
 
-The engineering instructions in your context, and the `ui-coding` skill when
-the diff touches UI (invoke it with the Skill tool, unless already loaded),
-are the yardstick; nothing else is. When the diff touches tests, also read the
-tests reference those instructions name - the detailed test rules.
+The engineering instructions in your context, and
+`~/.claude/skills/ui-coding/SKILL.md` (read it when the diff touches UI), are
+the yardstick; nothing else is. When the diff touches
+tests, also read the tests reference those instructions name - the detailed
+test rules.
 
 ## 2. Read the diff
 
