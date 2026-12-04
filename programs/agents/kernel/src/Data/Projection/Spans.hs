@@ -52,8 +52,9 @@ projection =
         , tables = spans :| []
         }
 
-{- | Each span the trace starts, ended by the line that names it, if any:
-the fold takes one end per span.
+{- | Each span the trace starts, ended by the last line that names it, if
+any: the fold takes one end per span, but for a real hand-back replacing a
+closing message ('State.Run.Fold.endSpan').
 -}
 rows :: NonEmpty (Envelope, RunState) -> [Insert]
 rows trace =
@@ -147,6 +148,8 @@ spanInsert row =
         Just (WithHandback word text) -> (Just Ok, Just word, Nothing, Just text)
         -- The payload's own error type for a span with no hand-back.
         Just NoHandback -> (Just Error, Nothing, Just "no_handback", Nothing)
+        -- Still none, but its closing message is what the lead pipes in.
+        Just (FinalMessage text) -> (Just Error, Nothing, Just "no_handback", Just text)
 
 spans :: Table
 spans =
@@ -207,6 +210,7 @@ spans =
         , "  -- The brief the agent was given, in full."
         , "  brief                    TEXT    NOT NULL,"
         , "  -- The agent's hand-back text, in full. NULL while running, and when it ended with none."
+        , "  -- With none, error_type no_handback, it holds the agent's closing message when it left one."
         , "  handback                 TEXT,"
         , "  PRIMARY KEY (run_id, id),"
         , "  FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq),"

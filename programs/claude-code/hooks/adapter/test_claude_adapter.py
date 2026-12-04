@@ -834,6 +834,82 @@ def test_a_subagents_stop_carries_its_usage_and_the_leads_none() -> None:
     assert usage_of(LEAD_STOP, disk) is None
 
 
+# A subagent that ended on text, as Claude Code 2.1.332 stops it: the field
+# holds that text. Claude then re-prompts it to hand back and stops it again,
+# with no field.
+CLOSING = "The `true` command ran twice and exited with no output, as expected."
+CLOSING_STOP: JsonObject = {
+    **SUBAGENT_STOP,
+    "effort": {"level": "medium"},
+    "background_tasks": [],
+    "session_crons": [],
+    "last_assistant_message": CLOSING,
+}
+
+
+def final_message_of(payload: JsonObject, disk: Reads) -> str | None:
+    match parse_claude(payload, TOOLS, disk):
+        case AgentStop(final_message=final_message):
+            return final_message
+        case other:
+            pytest.fail(f"no stop: {other!r}")
+
+
+def test_a_stop_carries_the_closing_message_claude_names() -> None:
+    disk = transcripts({WORKER_TRANSCRIPT: model_call("m1", 1_000)})
+
+    assert final_message_of(CLOSING_STOP, disk) == CLOSING
+    assert final_message_of(
+        LEAD_STOP | {"last_assistant_message": "finished"}, disk
+    ) == ("finished")
+
+
+def test_a_stop_claude_names_no_message_reads_the_last_text_of_its_own_transcript() -> (
+    None
+):
+    disk = transcripts(
+        {
+            WORKER_TRANSCRIPT: model_call(
+                "m1", 1_000, {"type": "text", "text": "Done."}
+            )
+            + model_call(
+                "m2", 1_100, bash("toolu_09", "true"), {"type": "text", "text": " "}
+            ),
+            MAIN_TRANSCRIPT: model_call("l1", 9_000, {"type": "text", "text": "lead"}),
+        }
+    )
+
+    assert final_message_of(SUBAGENT_STOP, disk) == "Done."
+    assert (
+        final_message_of(CLOSING_STOP | {"last_assistant_message": ""}, disk) == "Done."
+    )
+    assert final_message_of(LEAD_STOP, disk) == "lead"
+
+
+def test_a_stop_with_no_closing_text_anywhere_has_none() -> None:
+    disk = transcripts(
+        {WORKER_TRANSCRIPT: model_call("m1", 1_000, bash("toolu_09", "true"))}
+    )
+
+    assert final_message_of(SUBAGENT_STOP, disk) is None
+    assert final_message_of(SUBAGENT_STOP, NO_TRANSCRIPT) is None
+
+
+def test_a_closing_message_that_is_no_string_is_refused() -> None:
+    with pytest.raises(ValueError, match="last_assistant_message"):
+        _ = parse_claude(
+            CLOSING_STOP | {"last_assistant_message": 7}, TOOLS, NO_TRANSCRIPT
+        )
+
+
+@given(st.text().filter(str.strip))
+def test_the_closing_message_claude_names_reaches_the_wire_verbatim(said: str) -> None:
+    disk = transcripts({WORKER_TRANSCRIPT: model_call("m1", 1_000)})
+    event = parse_claude(CLOSING_STOP | {"last_assistant_message": said}, TOOLS, disk)
+
+    assert json.loads(emit_event(event))["final_message"] == said
+
+
 def test_only_a_hand_back_carries_usage() -> None:
     disk = transcripts({WORKER_TRANSCRIPT: WORKER_SO_FAR})
 
@@ -1213,6 +1289,7 @@ def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
         "transcript_path": "/home/u/.claude/projects/p/abc123.jsonl",
         "running": ["b1"],
         "usage": None,
+        "final_message": None,
     }
 
 

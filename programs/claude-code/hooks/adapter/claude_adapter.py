@@ -11,8 +11,10 @@ name is `other`, which only hooks naming no tools see.
 
 A shell call's `history` and a tool result's `context` come from the calling
 agent's own transcript, its last TAIL_BYTES only. A subagent's hand-back and
-its stop carry the `usage` of its whole transcript. A transcript it cannot read
-gives none: they are facts a hook may use, never a reason to fail the call.
+its stop carry the `usage` of its whole transcript. A stop's `final_message`
+is Claude's `last_assistant_message`, else the last text in that tail. A
+transcript it cannot read gives none: they are facts a hook may use, never a
+reason to fail the call.
 
 A session's start appends `export STATE_SESSION=<session id>` to the file
 Claude names in CLAUDE_ENV_FILE, which Claude sources before each shell
@@ -263,6 +265,7 @@ def parse_claude(payload: Json, tools: ToolNames, read: Reads) -> Event:
                 harness=HARNESS,
                 transcript=session_transcript,
                 usage=subagent_usage(payload.get("transcript_path"), agent, read.whole),
+                final_message=closing_message(payload, agent, read.tail),
             )
         case _:
             raise ValueError(
@@ -358,12 +361,14 @@ class ToolUse:
 class ModelLine:
     """One content block of a model call: the transcript writes each block as
     its own line, every one with the call's usage: each count it reports.
-    `context` is the context it sent from the counts it reports, 0 with none."""
+    `context` is the context it sent from the counts it reports, 0 with none;
+    `texts` the text it wrote, none blank."""
 
     message_id: str | None
     usage: Usage
     context: int
     tool_uses: list[ToolUse]
+    texts: list[str]
 
 
 def transcript(path: Json, agent: Agent | None, read: ReadLines) -> list[ModelLine]:
@@ -413,6 +418,30 @@ def subagent_usage(path: Json, agent: Agent | None, read: ReadLines) -> Usage | 
             return None
         case Agent():
             return agent_usage(transcript(path, agent, read))
+
+
+def closing_message(
+    payload: JsonObject, agent: Agent | None, read: ReadLines
+) -> str | None:
+    """The stopping agent's closing text, None when it left none. Claude sends
+    `last_assistant_message` only when the agent's last block is text, and
+    older clients never: then the last text of its own transcript stands in.
+    That read is lossy: the hook may run before Claude flushed the last line,
+    so an older text, or none, may stand in for it."""
+    match payload.get("last_assistant_message"):
+        case str(said) if said.strip():
+            return said
+        case None | str():
+            return last_text(transcript(payload.get("transcript_path"), agent, read))
+        case said:
+            raise ValueError(f"last_assistant_message {said!r} is not a string")
+
+
+def last_text(lines: list[ModelLine]) -> str | None:
+    return next(
+        (text for line in reversed(lines) for text in reversed(line.texts)),
+        None,
+    )
 
 
 def agent_usage(lines: list[ModelLine]) -> Usage | None:
@@ -503,6 +532,11 @@ def parse_model_line(line: bytes) -> ModelLine | None:
                     for block in as_blocks(message.get("content"))
                     for use in tool_use(block)
                 ],
+                [
+                    text
+                    for block in as_blocks(message.get("content"))
+                    for text in text_of(block)
+                ],
             )
         case _:
             return None
@@ -576,6 +610,14 @@ def tool_use(block: Json) -> Iterator[ToolUse]:
             "input": dict() as tool_input,
         }:
             yield ToolUse(use_id, name, tool_input)
+        case _:
+            pass
+
+
+def text_of(block: Json) -> Iterator[str]:
+    match block:
+        case {"type": "text", "text": str(text)} if text.strip():
+            yield text
         case _:
             pass
 

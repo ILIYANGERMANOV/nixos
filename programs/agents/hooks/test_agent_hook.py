@@ -179,6 +179,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         harness=harnesses,
         transcript=st.none() | transcripts,
         usage=usages,
+        final_message=st.none() | st.text(),
     ),
 )
 contexts = st.none() | texts
@@ -248,7 +249,12 @@ SESSION_START: dict[str, Json] = ANY | {
     "source": "startup",
     "request_model": None,
 }
-AGENT_STOP: dict[str, Json] = ANY | {"event": "agentStop", "running": [], "usage": None}
+AGENT_STOP: dict[str, Json] = ANY | {
+    "event": "agentStop",
+    "running": [],
+    "usage": None,
+    "final_message": None,
+}
 
 
 def without(wire: dict[str, Json], key: str) -> Json:
@@ -298,6 +304,13 @@ def without(wire: dict[str, Json], key: str) -> Json:
             without(BEFORE_SHELL, "usage"), id="before a tool with no usage key"
         ),
         pytest.param(without(AGENT_STOP, "usage"), id="agent stop with no usage key"),
+        pytest.param(
+            without(AGENT_STOP, "final_message"),
+            id="agent stop with no final message key",
+        ),
+        pytest.param(
+            AGENT_STOP | {"final_message": 7}, id="final message not a string"
+        ),
         pytest.param(
             AGENT_STOP | {"usage": {"input_tokens": -1}}, id="negative token count"
         ),
@@ -445,9 +458,16 @@ def test_an_agent_stop_reads_as_the_wire_names_it() -> None:
         "agent": {"id": "a1", "role": "implementer"},
         "running": ["a1", "a2"],
         "usage": None,
+        "final_message": None,
     }
 
     assert parse_event(json.dumps(wire)) == STOPPED
+
+
+def test_an_agent_stop_carries_its_closing_message_on_the_wire() -> None:
+    event = replace(STOPPED, final_message="Done.\nAll green.")
+
+    assert json.loads(emit_event(event))["final_message"] == "Done.\nAll green."
 
 
 def test_a_subagent_its_agent_names_no_role_reads_as_one_with_no_role() -> None:

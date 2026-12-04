@@ -226,7 +226,9 @@ class PromptExpansion:
 class AgentStop:
     """An agent stops, the lead when `agent` is None. `running` is the
     session's background agents still running, maybe the stopping one;
-    `usage` the tokens its own requests used, None when unknown."""
+    `usage` the tokens its own requests used, None when unknown;
+    `final_message` its closing text, None when it left none or the harness
+    gives none. It is no hand-back: a hand-back is a call of its own."""
 
     session: SessionId
     cwd: Path
@@ -235,6 +237,7 @@ class AgentStop:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
+    final_message: str | None = field(default=None, kw_only=True)
 
 
 type Event = (
@@ -581,6 +584,7 @@ def parse_event(text: str) -> Event:
             "transcript_path": transcript,
             "running": list() as running,
             "usage": usage,
+            "final_message": None | str() as final_message,
         }:
             return AgentStop(
                 SessionId(session),
@@ -590,6 +594,7 @@ def parse_event(text: str) -> Event:
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 usage=parse_usage(usage),
+                final_message=final_message,
             )
         case _:
             raise ValueError(
@@ -694,9 +699,14 @@ def emit_event(event: Event) -> str:
             return json.dumps(common)
         case PromptExpansion(skill=skill, args=args):
             return json.dumps(common | {"skill": skill, "args": args})
-        case AgentStop(running=running, usage=usage):
+        case AgentStop(running=running, usage=usage, final_message=final_message):
             return json.dumps(
-                common | {"running": list(running), "usage": emit_usage(usage)}
+                common
+                | {
+                    "running": list(running),
+                    "usage": emit_usage(usage),
+                    "final_message": final_message,
+                }
             )
         case SessionStart(source=source, model=model):
             return json.dumps(common | {"source": source.value, "request_model": model})

@@ -256,6 +256,7 @@ import State.Protocol.Hook (
     sliceStoppedSource,
     spanEndedSource,
     spanOfCall,
+    spanReplacedSource,
     spanStartOf,
     spanStartedSource,
     spawnedAt,
@@ -322,7 +323,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     Source (..),
-    SpanEnding (NoHandback, WithHandback),
+    SpanEnding (FinalMessage, NoHandback, WithHandback),
     SpanId (..),
     Start (..),
     Task (..),
@@ -798,8 +799,8 @@ endLinkedWith also session spanEnding usage link =
     either (aboutRun link.run . failureText "span") (.text) <$> onLog end link.run
   where
     end stamp run =
-        let more = case Fold.endSpan run.state link.spanId spanEnding usage of
-                Just ended -> (spanEndedSource link.run link.spanId, ended) : also run.state link
+        let more = case spanEnd run.state link.spanId spanEnding usage of
+                Just ended -> ended : also run.state link
                 Nothing -> []
          in record
                 (Stamp stamp.ts stamp.head session)
@@ -811,6 +812,18 @@ endLinkedWith also session spanEnding usage link =
                         (\_ written -> printed (aboutRun link.run (recordedLines written)))
                     )
                 )
+
+{- | The span's end so, with its id, when 'Fold.endSpan' takes it: logged
+once ('spanEndedSource'), and once more for a real hand-back replacing the
+closing message it ended on ('spanReplacedSource').
+-}
+spanEnd ::
+    RunState -> SpanId -> SpanEnding -> Event.Usage -> Maybe (Source, Event)
+spanEnd state span' spanEnding usage = (endSource,) <$> Fold.endSpan state span' spanEnding usage
+  where
+    endSource
+        | Fold.spanOpen state span' = spanEndedSource state.run span'
+        | otherwise = spanReplacedSource state.run span'
 
 {- | A slice's worker stopped with its span, as @state slice stopped@
 records it: none when the span works no slice of the plan, so a brief
@@ -971,11 +984,11 @@ agentsEnded ::
 agentsEnded steps input call = \case
     -- The lead stopped it: a slice's worker it was is stopped too.
     StopsAgent agent -> stopped sliceHalted (const True) agent
-    Stops key running usage -> do
+    Stops key running usage message -> do
         own <- case key of
             AgentKey agent ->
                 (<>)
-                    <$> ownStop agent usage
+                    <$> ownStop agent usage message
                     <*> agentEnded steps call.session (const True) agent
             Main -> pure ""
         stopper <- boundOrHere call . snd =<< callerBinding call
@@ -993,15 +1006,21 @@ agentsEnded steps input call = \case
             <$> spanStopped also call.session under agent
             <*> agentEnded steps call.session under agent
     -- A foreground agent stops before its spawner's hook links its span: its stop waits for it.
-    ownStop agent usage =
+    ownStop agent usage message =
         slotFor call.session (AgentKey agent) >>= \case
             Nothing -> pure ""
             Just at ->
                 slotSpan (Just at) >>= \case
-                    Just link -> endLinked call.session NoHandback usage link
+                    Just link -> endLinked call.session (stopEnding message) usage link
                     Nothing -> do
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
+
+{- | How an agent's own stop ends its span: on its closing message, if it
+left one, else with none. A hand-back it made first ended the span already.
+-}
+stopEnding :: Maybe Text -> SpanEnding
+stopEnding = maybe NoHandback FinalMessage
 
 {- | The agent's span ended with no hand-back, when it is linked to one in a
 run this takes and still open, with what else its end records
@@ -1111,7 +1130,9 @@ replayStash steps name slot = do
         Right (Just (Asks want)) -> Just (wantAt steps name (callOf event) want bound linked)
         _ -> Nothing
     stoppedSo <- replayFile (stopFile slot) (told "stop") $ \case
-        Hook.AgentStop call _ usage -> Just (maybe (pure "") (endLinked call.session NoHandback usage) linked)
+        Hook.AgentStop call _ usage message ->
+            Just
+                (maybe (pure "") (endLinked call.session (stopEnding message) usage) linked)
         _ -> Nothing
     pure (handedBack <> stoppedSo)
 
@@ -1299,10 +1320,10 @@ runAnswer steps call found want = case want of
                     _ -> Nothing
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
-                    [ (spanEndedSource run.state.run link.spanId, end)
+                    [ end
                     | Just link <- [linked]
                     , link.run == run.state.run
-                    , Just end <- [Fold.endSpan run.state link.spanId (endingOf message) usage]
+                    , Just end <- [spanEnd run.state link.spanId (endingOf message) usage]
                     ]
                 told plan =
                     record

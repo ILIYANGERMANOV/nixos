@@ -435,9 +435,14 @@ genGapMove =
         , Close . WontFix <$> genOneLine
         ]
 
--- | Each way a span ends: a hand-back of any token, or none.
+-- | Each way a span ends: a hand-back of any token, none, or a closing message alone.
 genSpanEnding :: Gen SpanEnding
-genSpanEnding = Gen.choice [WithHandback <$> Gen.enumBounded <*> genText, pure NoHandback]
+genSpanEnding =
+    Gen.choice
+        [ WithHandback <$> Gen.enumBounded <*> genText
+        , pure NoHandback
+        , FinalMessage <$> genText
+        ]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage

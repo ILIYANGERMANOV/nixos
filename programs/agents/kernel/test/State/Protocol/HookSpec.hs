@@ -170,9 +170,30 @@ spec = describe "the hooks" $ do
                                     (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "fixer")))))
                                     [AgentId "a1", AgentId "b2"]
                                     unreported
+                                    Nothing
                                 )
-                           , Right (AgentStop (called Nothing) [] unreported)
+                           , Right (AgentStop (called Nothing) [] unreported Nothing)
                            ]
+
+        it "reads an agent's stop with the closing message it left" $
+            parseHookEvent (agentStopSaying fixer "Done: the build passes")
+                `shouldBe` Right
+                    ( AgentStop
+                        (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "fixer")))))
+                        []
+                        unreported
+                        (Just "Done: the build passes")
+                    )
+
+        it "refuses an agent's stop that names no final message, not even null" $
+            parseHookEvent
+                ( encodeObject
+                    ( common Null
+                        <> KeyMap.fromList
+                            [("event", "agentStop"), ("running", toJSON ([] :: [Text])), ("usage", Null)]
+                    )
+                )
+                `shouldSatisfy` isLeft
 
         it "refuses an agent's stop that lists no agents running" $
             parseHookEvent
@@ -311,11 +332,14 @@ spec = describe "the hooks" $ do
             $ [ wants
                     steps
                     StopHook
-                    (AgentStop (called (Just reviewLead)) [AgentId "a2"] tokens)
-              , wants steps StopHook (AgentStop (called Nothing) [] unreported)
+                    (AgentStop (called (Just reviewLead)) [AgentId "a2"] tokens (Just "done"))
+              , wants steps StopHook (AgentStop (called Nothing) [] unreported Nothing)
               ]
-                `shouldBe` [ Right (Just (Ends (Stops (AgentKey (AgentId "a2")) [AgentId "a2"] tokens)))
-                           , Right (Just (Ends (Stops Main [] unreported)))
+                `shouldBe` [ Right
+                                ( Just
+                                    (Ends (Stops (AgentKey (AgentId "a2")) [AgentId "a2"] tokens (Just "done")))
+                                )
+                           , Right (Just (Ends (Stops Main [] unreported Nothing)))
                            ]
 
         it "ends the agent a stop call names, and nothing at another tool" $
@@ -852,11 +876,22 @@ event = \case
 
 -- | This agent stopping, these agents running.
 agentStop :: Value -> [Text] -> LBS.ByteString
-agentStop agent running =
+agentStop agent running = agentStopWith agent running Null
+
+-- | An agent's stop, none running, with the closing message it left.
+agentStopSaying :: Value -> Text -> LBS.ByteString
+agentStopSaying agent said = agentStopWith agent [] (String said)
+
+agentStopWith :: Value -> [Text] -> Value -> LBS.ByteString
+agentStopWith agent running said =
     encodeObject
         ( common agent
             <> KeyMap.fromList
-                [("event", "agentStop"), ("running", toJSON running), ("usage", Null)]
+                [ ("event", "agentStop")
+                , ("running", toJSON running)
+                , ("usage", Null)
+                , ("final_message", said)
+                ]
         )
 
 -- | A subagent of this role starting.

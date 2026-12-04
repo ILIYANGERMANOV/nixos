@@ -76,6 +76,7 @@ module State.Protocol.Hook (
     hookSources,
     spanStartedSource,
     spanEndedSource,
+    spanReplacedSource,
     sliceSentSource,
     sliceStoppedSource,
     spanOfCall,
@@ -229,9 +230,10 @@ data HookEvent
       PromptExpansion Call Text (Maybe Text)
     | {- | The caller stops, and the agents still running in its session: its
       own id is among them when it is a subagent, so it is never read for it.
-      The tokens its own requests used last.
+      The tokens its own requests used last, and its closing message, when
+      it left one: no hand-back, but what the lead may pipe in.
       -}
-      AgentStop Call [AgentId] Usage
+      AgentStop Call [AgentId] Usage (Maybe Text)
     deriving stock (Eq, Show)
 
 {- | A hook's caller; a hook naming an empty session names none. The harness
@@ -253,7 +255,7 @@ callOf = \case
     AfterTool call _ _ _ _ -> call
     AgentStart call -> call
     PromptExpansion call _ _ -> call
-    AgentStop call _ _ -> call
+    AgentStop call _ _ _ -> call
 
 {- | The harness's id of one tool call (OpenTelemetry's
 @gen_ai.tool.call.id@): a spawn's before and after events share it.
@@ -370,6 +372,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                 AgentStop call . map AgentId
                     <$> o .: "running"
                     <*> usage o
+                    <*> o .: "final_message"
             other ->
                 fail
                     ( "no event "
@@ -490,9 +493,10 @@ handed nothing back ("State.Cli.Shell"'s @agentEnded@).
 data End
     = {- | The caller stopped, by its key (the lead's is 'Main'), and the agents
       still running: its children absent from them ended too. The tokens its
-      own requests used.
+      own requests used, and its closing message, if any: a subagent's span
+      ends on it; the lead has no span.
       -}
-      Stops Key [AgentId] Usage
+      Stops Key [AgentId] Usage (Maybe Text)
     | -- | The caller stopped this agent.
       StopsAgent AgentId
     deriving stock (Eq, Show)
@@ -584,7 +588,7 @@ wants steps hook event = case hook of
         AfterTool {} -> undeclared
         AgentStop {} -> undeclared
     StopHook -> case event of
-        AgentStop call running usage -> Right (Just (Ends (Stops (keyOf call.agent) running usage)))
+        AgentStop call running usage message -> Right (Just (Ends (Stops (keyOf call.agent) running usage message)))
         -- The id of the agent a call stopped is in its input, as @agent_hook.py@ passes it.
         AfterTool _ tool _ input _ ->
             Right
@@ -958,6 +962,13 @@ spanStartedSource run (ToolCallId toolCall) =
 spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
+
+{- | The id of a real hand-back's end replacing the closing message a span
+ended on ('State.Run.Fold.endSpan'): logged once, as the first end is.
+-}
+spanReplacedSource :: RunId -> SpanId -> Source
+spanReplacedSource run ended =
+    Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_replaced"])
 
 -- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
 sliceSentSource :: RunId -> ToolCallId -> Source

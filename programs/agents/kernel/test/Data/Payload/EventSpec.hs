@@ -390,8 +390,22 @@ spec = describe "Data.Payload.Event" $ do
                 , "{\"span\":1,\"status_code\":\"error\"}"
                 , "{\"span\":1,\"status_code\":\"unset\"}"
                 , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"READY\",\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"final_message\":\"done\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback\":\"READY\",\"final_message\":\"done\"}"
                 ]
-                `shouldBe` [True, True, False, False, False, False, False, False, False, False]
+                `shouldBe` [ True
+                           , True
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , True
+                           , False
+                           ]
 
         it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
             usage <- forAll genUsage
@@ -1078,6 +1092,10 @@ eventGoldens =
                 (WithHandback BlockedWord "BLOCKED no access")
                 (Usage (Just 10) Nothing Nothing Nothing)
            , SpanEnded (SpanId 6) NoHandback (Usage Nothing Nothing Nothing Nothing)
+           , SpanEnded
+                (SpanId 7)
+                (FinalMessage "Built it.\nAll green.")
+                (Usage (Just 50) Nothing Nothing Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []

@@ -112,6 +112,7 @@ import State.Run.EventGen (
     genReading,
     genReply,
     genSaid,
+    genSpanEnding,
     genTaskState,
     hookLine,
     line,
@@ -574,6 +575,7 @@ spec = describe "State.Run.Fold" $ do
             explorer = AgentRole "Explore"
             started' role = SpanStarted (SpanStart role (Harness "claude-code") "fix it" Nothing Nothing)
             ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY fixed") unreported
+            closed n = SpanEnded (SpanId n) (FinalMessage "Done, all green.") unreported
             afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
                 map (\worker -> (worker.role, worker.spawnedAt)) . (.workers)
@@ -644,6 +646,59 @@ spec = describe "State.Run.Fold" $ do
                 [] ->
                     result
                         === Right [(fixer, n) | n <- [1 .. fromIntegral starts], n `notElem` ends]
+        it "ends a span on its agent's closing message, which a real hand-back replaces" $
+            open [started' fixer, closed 1, ended 1] `shouldBe` Right []
+        it "refuses any end after a real hand-back replaced the closing message" $
+            open [started' fixer, closed 1, ended 1, ended 1]
+                `shouldBe` Left (SpanNotOpen (SpanId 1))
+        it "forgets a closing message at a restart, so no hand-back replaces it" $
+            open [started' fixer, closed 1, Restarted, ended 1]
+                `shouldBe` Left (SpanNotOpen (SpanId 1))
+        it
+            "ends a span on a closing message for a real hand-back alone, never for no hand-back"
+            $ ( \state ->
+                    ( endSpan state (SpanId 1) (WithHandback ReadyWord "READY fixed") unreported
+                    , endSpan state (SpanId 1) NoHandback unreported
+                    , endSpan state (SpanId 1) (FinalMessage "again") unreported
+                    )
+              )
+                <$> afterLog [started' fixer, closed 1]
+                `shouldBe` Right (Just (ended 1), Nothing, Nothing)
+        it "a_span_ends_once_but_a_closing_message_once_more_by_a_real_hand_back"
+            . hedgehog
+            $ do
+                endings <- forAll (Gen.list (Range.linear 1 3) genSpanEnding)
+                let result =
+                        open
+                            (started' fixer : [SpanEnded (SpanId 1) ending unreported | ending <- endings])
+                    taken = case endings of
+                        [_] -> True
+                        [FinalMessage _, WithHandback _ _] -> True
+                        _ -> False
+                cover 5 "a closing message replaced" (taken && length endings == 2)
+                cover 20 "an end refused" (not taken)
+                result === if taken then Right [] else Left (SpanNotOpen (SpanId 1))
+        it "holds a slice's worker's closing message until a real hand-back replaces it" $
+            let briefed =
+                    SpanStarted
+                        ( SpanStart
+                            (AgentRole "implementer")
+                            (Harness "claude-code")
+                            "Slice: s1\nBrief: v1\n"
+                            Nothing
+                            Nothing
+                        )
+                unreportedAfter events = (.endedUnreported) <$> afterLog events
+             in map
+                    unreportedAfter
+                    [ [briefed, SpanEnded (SpanId 1) NoHandback unreported]
+                    , [briefed, closed 1]
+                    , [briefed, closed 1, ended 1]
+                    ]
+                    `shouldBe` [ Right (Map.singleton (sliceId "s1") Nothing)
+                               , Right (Map.singleton (sliceId "s1") (Just "Done, all green."))
+                               , Right Map.empty
+                               ]
 
     describe "a child run's agent" $ do
         let endedAfter events =

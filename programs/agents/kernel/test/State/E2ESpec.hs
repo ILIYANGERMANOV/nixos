@@ -3006,6 +3006,47 @@ spec = describe "the state binary" $ do
                                    , [Just (Number 3), Just "error", Just "no_handback", Nothing, Nothing]
                                    ]
 
+                it
+                    "ends a span on the closing message its agent stops with, which its real hand-back replaces"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        _ <-
+                            succeeded =<< hook hookBin repo "spawn" (spawnedAs repo Null "Explore" "e7")
+                        _ <-
+                            succeeded =<< hook hookBin repo "bind" (spawnResult repo Null "Explore" "e7")
+                        let explorer = worker "e7" "Explore"
+                            stop message =
+                                succeeded
+                                    =<< hook hookBin repo "stop" (stoppedSaying repo explorer ["e7"] message)
+                        _ <- stop "The codec is in Codec.hs."
+                        closed <- spanEvents repo run
+                        _ <-
+                            succeeded
+                                =<< hook hookBin repo "handback" (reportedBy repo explorer (ready ""))
+                        -- Claude stops the agent once more after its hand-back: that ends no span.
+                        _ <- stop Null
+                        replaced <- spanEvents repo run
+                        let ends events =
+                                [ map
+                                    (`field` payload)
+                                    ["status_code", "error_type", "final_message", "handback"]
+                                | ("span_ended", payload) <- events
+                                ]
+                        (ends closed, ends replaced)
+                            `shouldBe` ( [[Just "error", Just "no_handback", Just "The codec is in Codec.hs.", Nothing]]
+                                       ,
+                                           [ [Just "error", Just "no_handback", Just "The codec is in Codec.hs.", Nothing]
+                                           , [Just "ok", Nothing, Nothing, Just (String (ready ""))]
+                                           ]
+                                       )
+                        ( succeeded
+                                =<< state
+                                    bin
+                                    repo
+                                    ["sql", "SELECT status_code, handback IS NOT NULL AS said FROM spans"]
+                            )
+                            `shouldReturn` ["status_code\tsaid", "ok\t1"]
+
                 it "runs each state sql load line the resume packet prints, each returning rows" $ \repo -> do
                     _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
                     _ <-
@@ -3586,11 +3627,19 @@ reportedUsing repo agent usage message =
 
 -- | This agent stops, these agents running in its session.
 stoppedWith :: Repo -> Value -> [Text] -> String
-stoppedWith repo agent running =
+stoppedWith repo agent running = stoppedSaying repo agent running Null
+
+-- | 'stoppedWith', the agent leaving this closing message (@Null@: none).
+stoppedSaying :: Repo -> Value -> [Text] -> Value -> String
+stoppedSaying repo agent running message =
     hookEvent
         repo
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= Null]
+        [ "event" .= String "agentStop"
+        , "running" .= running
+        , "usage" .= Null
+        , "final_message" .= message
+        ]
 
 -- | The run's span events, each its type and payload, in log order.
 spanEvents :: Repo -> Text -> IO [(Text, Value)]

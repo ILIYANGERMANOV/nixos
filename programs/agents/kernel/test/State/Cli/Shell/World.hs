@@ -75,6 +75,7 @@ module State.Cli.Shell.World (
     typedSkill,
     agentStop,
     agentStopUsing,
+    agentStopSaying,
     leadStop,
     stopCall,
     Act (..),
@@ -831,17 +832,25 @@ agentStop role agent = agentStopUsing role agent Null
 
 -- | 'agentStop', having used these tokens (@Null@: unknown).
 agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent = stopOf (object ["id" .= agent, "role" .= role])
+agentStopUsing role agent usage = stopOf (object ["id" .= agent, "role" .= role]) usage Null
+
+-- | 'agentStop', none running, its agent leaving this closing message.
+agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
+agentStopSaying role agent message = stopOf (object ["id" .= agent, "role" .= role]) Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null Null
+leadStop = stopOf Null Null Null
 
-stopOf :: Value -> Value -> [Text] -> LBS.ByteString
-stopOf agent usage running =
+stopOf :: Value -> Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage message running =
     hookEvent
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= usage]
+        [ "event" .= String "agentStop"
+        , "running" .= running
+        , "usage" .= usage
+        , "final_message" .= message
+        ]
 
 -- | The lead's call stopping the agent of this id, done.
 stopCall :: Text -> LBS.ByteString

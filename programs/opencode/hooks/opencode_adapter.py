@@ -47,7 +47,8 @@ task's `<task state="completed">` result, which the parent sees as the tool's
 output or, from a background task, as a synthetic part of a chat.message,
 becomes the child's `handback` call and its `agentStop`, as Claude Code sends
 them, with the tokens the child spent; the hand-back names no call, as no
-tool call made it. The session is the root's, so a child's bindings sit beside its lead's;
+tool call made it. Its `agentStop` names no `final_message`: the last reply
+is the hand-back already. The session is the root's, so a child's bindings sit beside its lead's;
 the child is the agent, named by its own session id.
 
 Input it cannot read exits 1 with the error on stderr: the plugin lets the call

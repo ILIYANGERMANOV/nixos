@@ -733,7 +733,9 @@ spanIdOf n = SpanId <$> ijsonNatural n
 
 {- | How a span ended, as OpenTelemetry's status and the kernel's token: only
 @ok@ with a token and the hand-back, or @error@ with its type and neither.
-Any other pair is refused, so a wrong row reads as 'Unknown'.
+Any other pair is refused, so a wrong row reads as 'Unknown'. A closing
+message is an optional @final_message@ beside the @error@: a reader that
+knows no such key still reads no hand-back (Must-Ignore, RFC 7493).
 -}
 endingData :: SpanEnding -> Series
 endingData = \case
@@ -741,14 +743,17 @@ endingData = \case
         "status_code" .= ("ok" :: Text)
             <> "handback_token" .= tokenWordName word
             <> "handback" .= handback
-    NoHandback ->
-        "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
+    NoHandback -> noHandback
+    FinalMessage message -> noHandback <> "final_message" .= message
+  where
+    noHandback = "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
 
 endingOf :: Object -> Parser SpanEnding
 endingOf obj =
     obj .: "status_code" >>= \case
         "ok" ->
             absent "error_type"
+                *> absent "final_message"
                 *> ( WithHandback
                         <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                         <*> obj .: "handback"
@@ -757,7 +762,7 @@ endingOf obj =
             absent "handback_token"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
-                        "no_handback" -> pure NoHandback
+                        "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
                         other -> unknownCase "error type" other
                    )
         other -> unknownCase "status code" other

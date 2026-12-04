@@ -63,6 +63,13 @@ transcript (`subagents/agent-<id>.jsonl`), each request once by message id,
 `SessionStart` appends `export STATE_SESSION=<session_id>`, shell-quoted, to
 `$CLAUDE_ENV_FILE`, so the agents' own `state` calls name their session.
 
+A stop's `final_message` is Claude's `last_assistant_message` when it sends
+one (only when the agent's last block is text), else the last text of the
+agent's own transcript tail, which Claude may not have flushed yet. The
+kernel ends a subagent's span on it with no hand-back; a real hand-back
+that follows (Claude re-prompts an agent that stopped without one)
+replaces that end.
+
 `TaskStop` is the tool `stopAgent`; its input names the stopped agent as
 `task_id`. A background agent its lead stops with it gets no `SubagentStop`,
 and at a background agent's own `SubagentStop` it is still listed running.

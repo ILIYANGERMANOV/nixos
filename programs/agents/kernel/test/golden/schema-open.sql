@@ -694,6 +694,7 @@ CREATE TABLE spans (
   -- The brief the agent was given, in full.
   brief                    TEXT    NOT NULL,
   -- The agent's hand-back text, in full. NULL while running, and when it ended with none.
+  -- With none, error_type no_handback, it holds the agent's closing message when it left one.
   handback                 TEXT,
   PRIMARY KEY (run_id, id),
   FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq),
