@@ -96,6 +96,9 @@ in
       # real kernel and guards through them.
       AGENT_HOOK_OPENCODE_MANIFEST = opencode.hookAdapter.manifest;
       STATUSLINE = lib.getExe claude.statusline;
+      # test_advice.py parses every advice golden's line 1: the kernel is the
+      # trusted renderer.
+      DRYRUN_GOLDENS = state.goldens;
       PYTHON_SOURCE = pythonSource;
     }
   ) (builtins.readFile ./python-tests.sh);
