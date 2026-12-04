@@ -32,7 +32,6 @@ let
     engineer = "engineer";
     "10x" = "10x";
     architect = "architect";
-    chief = "chief";
     review = "review-lead";
   };
   flowNames = lib.attrNames leads;

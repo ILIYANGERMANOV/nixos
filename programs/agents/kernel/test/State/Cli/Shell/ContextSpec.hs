@@ -478,6 +478,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             putFile world "/work/notes.md" "v1"
             _ <- succeeded =<< state world ["artifact", "notes.md", "--kind", "notes"]
             _ <- succeeded =<< state world ["record", "architect.enough"]
+            _ <- succeeded =<< state world ["record", "architect/notes.done"]
             putFile world "/work/notes.md" "v2"
             _ <-
                 succeeded

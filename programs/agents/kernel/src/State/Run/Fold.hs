@@ -1706,7 +1706,6 @@ ticketOf = \case
     ReviewCodeSpawned -> Nothing
     ReviewCodeHandedBack -> Nothing
 
-
 -- | What a build step's outcome needs of the slices.
 slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
 slicingOf = \case
@@ -2233,7 +2232,7 @@ forwarded state qid to = do
         ( Bifunctor.first
             NotAllowed
             ( Ask.pass
-                ((Role.role (runFlowName state.start.flow)).rung)
+                (Role.role (runFlowName state.start.flow)).rung
                 asking.question.kind
                 asking.question
             )

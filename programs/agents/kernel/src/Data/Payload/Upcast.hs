@@ -51,7 +51,8 @@ shipped :: Upcasts
 shipped =
     Upcasts
         { aliases = Map.empty
-        , retired = Set.fromList ["await_reviewers.done", "focused", "suspended", "target"]
+        , retired =
+            Set.fromList ["await_reviewers.done", "focused", "suspended", "target"]
         , upcasters =
             Map.fromList
                 [ ("pick.final", [PickVerdictsByText])

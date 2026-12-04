@@ -13,10 +13,8 @@
   # Every skill is here, ui-coding included, because a model-invoked skill costs
   # only its description until a task needs it.
   skills = [
-    "address-pr-feedback"
     "architect"
     "category-theory-doc"
-    "chief"
     "engineer"
     "grill-with-docs"
     "grilling"

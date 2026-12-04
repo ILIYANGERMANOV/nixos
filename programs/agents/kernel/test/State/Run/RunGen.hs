@@ -32,7 +32,6 @@ module State.Run.RunGen (
     researchedIn,
     spawnedIn,
     enoughIn,
-    within,
     skipOf,
     runOf,
     pickOf,
@@ -400,12 +399,6 @@ enoughIn choice =
     [ Took mempty (pickOf choice "enough")
     , tookIn (scopePath (Name choice)) NotesDone
     ]
-
--- | These events as a flow run inline under this scope records them.
-within :: Name -> [Event] -> [Event]
-within scope = map $ \case
-    Took bare o -> Took (scopePath scope <> bare) o
-    other -> other
 
 -- | The outcome that skips the flows' optional block of this name.
 skipOf :: Text -> AnyOutcome

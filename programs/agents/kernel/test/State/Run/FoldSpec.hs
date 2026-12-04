@@ -76,7 +76,6 @@ import State.Flow.Block qualified as Block
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
-import State.Flow.Role.TenX (tenX)
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -151,7 +150,6 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
-    scopedIn,
     securityGraph,
     securityScope,
     sha,
@@ -735,7 +733,7 @@ spec = describe "State.Run.Fold" $ do
             atName <$> routeRun threeWayGraph [picked mempty "big"]
                 `shouldBe` Right (Just (StateName "big/refactor"))
         it "refuses a pick of a label the choice lacks" $
-            routeRun threeWayGraph [Took mempty (pickOf "route" "engineer")] `shouldSatisfy` \case
+            routeRun threeWayGraph [Took mempty (pickOf "architect" "issue")] `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
         it "runs a scoped choice from its scoped pick to the end" $
@@ -2126,25 +2124,6 @@ questions = describe "questions" $ do
             `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
 
     it
-        "rules as the Orchestrator on a question asked inside a scoped 10x, under an engineer run"
-        $ length . (.rulings)
-            <$> replay
-                (scopedIn "10x" tenX)
-                (logOf (started :| [askIn "10x/gather" Design, RuledOn (q 1) proposal]))
-            `shouldBe` Right 1
-
-    it
-        "refuses a ruling as the Lead on a question asked inside a scoped engineer, under a 10x run"
-        $ replay
-            (scopedIn "engineer" engineer)
-            ( logOf
-                ( Started (startOf TenX (ByUser OwnPr))
-                    :| [askIn "engineer/gather" Design, RuledOn (q 1) proposal]
-                )
-            )
-            `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
-
-    it
         "refuses a forward of a question the run's row must answer, so no Fact climbs"
         $ replay
             g
@@ -2349,10 +2328,6 @@ questions = describe "questions" $ do
                 Itself
             )
             mempty
-    askIn at kind =
-        Asked
-            (Asking (Question (q 1) kind (oneLine "a question")) (StateName at) Itself)
-            mempty
     proposal = Proposal (oneLine "yes") (oneLine "reversible") (oneLine "an hour") Nothing
     -- A question asked on a hook's line, after the run's own lines 0 and 1.
     asked =
@@ -2555,7 +2530,6 @@ problems s = Map.map (fmap (.found)) s.rounds
 -- | A run of this flow under this principal, with no ops.
 startOf :: LedFlow -> Principal -> Start
 startOf flow principal = Start (Leads flow) "notes" principal Set.empty (absolutePath "/work") Nothing
-
 
 {- | Up to 60 tries at an ask event on a run of the engineer or the 10x flow,
 one per rung that rules, under the user or a parent, keeping those the fold

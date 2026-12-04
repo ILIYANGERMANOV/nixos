@@ -457,7 +457,9 @@ delegating world = do
     architect <- startedIn world ["--flow", "architect"]
     mapM_
         (succeeded <=< state world)
-        ([["record", "fuel.set", "balanced"], ["record", "architect.engineer"]] :: [[Text]])
+        ( [["record", "fuel.set", "balanced"], ["record", "architect.engineer"]] ::
+            [[Text]]
+        )
     qid <- askedQId world ["--kind", "Confirm", "the", "brief?"]
     mapM_
         (succeeded <=< state world)

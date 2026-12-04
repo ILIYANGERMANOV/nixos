@@ -354,10 +354,10 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Right (tookIn securityScope (ReReviewRows sha))
 
         it "refuses a run's event named inside a scope" $
-            case parseCommand steps ["record", "security/target", "branch", "b"] of
+            case parseCommand steps ["record", "security/gap", "a", "gap"] of
                 Right (_, Left failure) ->
                     (failure.what, failure.why)
-                        `shouldBe` ("record security/target", "only a step's outcome is named inside a scope")
+                        `shouldBe` ("record security/gap", "only a step's outcome is named inside a scope")
                 _ -> expectationFailure "not a refusal"
 
         it "refuses a scoped event's usage with its qualified name" $
