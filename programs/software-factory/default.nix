@@ -44,8 +44,6 @@ let
     permissions = {
       defaultMode = "auto";
       disableBypassPermissionsMode = "disable";
-      # The probe CLI by name: auto mode drops wrapper and path wildcards.
-      allow = [ "Bash(harness-dry-run *)" ];
       deny = [
         "Bash(git push * main)"
         # `main:<dst>`. Not `main:*`, which never matches (check.nix says

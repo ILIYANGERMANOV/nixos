@@ -34,10 +34,6 @@ let
       msg = "sessions must start in auto mode";
     }
     {
-      ok = policy.permissions.allow == [ "Bash(harness-dry-run *)" ];
-      msg = "permissions.allow must be exactly [ Bash(harness-dry-run *) ]";
-    }
-    {
       # Claude Code reads a trailing `:*` as the legacy prefix form, where an
       # earlier `*` is literal, so such a rule never matches.
       ok =
