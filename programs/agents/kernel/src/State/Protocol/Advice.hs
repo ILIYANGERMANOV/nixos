@@ -1015,7 +1015,7 @@ atOnce at ended state =
             | (child, stop) <- Work.untriaged Task.kind here
             , Tasked task <- [Task.childTaskId child]
             ]
-        , record = recordsFinished here
+        , record = recordsFinished here <> deliveries here
         , resume =
             [ ( task
               , Resume
@@ -1058,18 +1058,46 @@ atOnce at ended state =
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
 resumeFresh child gone role from = Resume child (gone <> ": a fresh " <> roleText role <> " " <> from)
 
-{- | At a fan-out's merge: record a finished task's PR, await the unmerged,
-then record the merge. With every task parked nothing merged, so the run
-stops honestly instead.
+{- | At a fan-out's merge: record a finished task's PR, deliver a task whose
+child ruled IMPORTANT ('deliveries'), await the unmerged, then record the merge. With
+every task parked nothing merged, so the run stops honestly instead.
 -}
 atMerge :: NonEmpty Option -> TaskWork -> Action
-atMerge records fan = case (Task.allParked fan, recordFinished fan, NonEmpty.nonEmpty (Task.unmerged fan)) of
+atMerge records fan = case ( Task.allParked fan
+                           , recordFinished fan <|> fmap snd (listToMaybe (deliveries fan))
+                           , NonEmpty.nonEmpty (Task.unmerged fan)
+                           ) of
     (True, _, _) ->
         Run
             (one "state stop blocked \"all tasks parked\"" "nothing merged: the run stops")
     (False, Just record, _) -> record
     (False, Nothing, Just tasks) -> AwaitMerge (withPrs fan tasks)
     (False, Nothing, Nothing) -> Run records
+
+{- | Each task whose PR is in review or CI and whose child ruled IMPORTANT,
+in the breakdown's order: the run delivers it, and the user merges its PR.
+'recordsFinished' delivers one with no PR recorded; a round in progress
+waits for its child.
+-}
+deliveries :: TaskWork -> [(TaskId, Action)]
+deliveries fan =
+    [ (task.id, Run (one (recordTask task.id (Delivered pr)) importantWhy))
+    | task <- Work.nodesOf Task.kind fan
+    , Task.ruledImportant fan task.id
+    , Just pr <- [awaitingMerge =<< Work.statusOf fan task.id]
+    ]
+  where
+    awaitingMerge = \case
+        InReview pr -> Just pr
+        InCi pr -> Just pr
+        Round _ -> Nothing
+        Merged _ -> Nothing
+        Kept _ -> Nothing
+        Parked _ _ -> Nothing
+        Delivered _ -> Nothing
+
+importantWhy :: Text
+importantWhy = "its child ruled IMPORTANT: the user merges its PR, the run delivers it"
 
 -- | Each task with its PR, which a run above can wait on: it cannot read the task ids.
 withPrs :: (Functor f) => TaskWork -> f TaskId -> f (TaskId, Maybe Url)
@@ -1084,17 +1112,19 @@ recordFinished = fmap snd . listToMaybe . recordsFinished
 -- | 'recordFinished' for each such task, in the breakdown's order.
 recordsFinished :: TaskWork -> [(TaskId, Action)]
 recordsFinished fan =
-    [ (task.id, Run (one (recordTask task) "its child finished: record its PR"))
+    [ (task.id, Run (one (recordTask task.id recorded) why))
     | task <- Work.nodesOf Task.kind fan
     , Work.unrecorded Task.kind fan task.id
+    , let (recorded, why) = case Task.ruledImportant fan task.id of
+            True -> (Delivered pr, importantWhy)
+            False -> (InReview pr, "its child finished: record its PR")
     ]
+  where
+    pr = Url "<url>"
 
-recordTask :: Task -> Text
-recordTask task =
-    "state record task "
-        <> taskIdText task.id
-        <> " "
-        <> taskStateArgs (InReview (Url "<url>"))
+recordTask :: TaskId -> TaskState -> Text
+recordTask task recorded =
+    "state record task " <> taskIdText task <> " " <> taskStateArgs recorded
 
 {- | At @slice@: draw the plan as slices, then on to their await, which
 'State.Run.Fold' refuses with no slice drawn.
@@ -1504,7 +1534,7 @@ taskLine fan open task =
         [ "held " <> urlText url | (heldTask, url) <- fan.notes.held, heldTask == task.id
         ]
     saidText = \case
-        Finished summary -> "finished: " <> oneLineText summary
+        Finished summary _ -> "finished: " <> oneLineText summary
         AsksUp qid
             | qid `elem` open -> "asks " <> qidText qid
             | Set.member task.id fan.atWork -> "running"

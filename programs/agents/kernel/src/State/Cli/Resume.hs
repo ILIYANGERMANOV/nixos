@@ -807,7 +807,7 @@ childRuns input =
   where
     said = \case
         Nothing -> ("active", "-")
-        Just (Finished _) -> ("finished", word ReadyWord)
+        Just (Finished _ _) -> ("finished", word ReadyWord)
         Just (AsksUp _) -> ("active", word NeedsDecisionWord)
         Just (Awaits _ _) -> ("active", word AwaitWord)
         Just (Ended stop) -> ("stopped", Text.toLower (fst (stopToken stop.reason)))

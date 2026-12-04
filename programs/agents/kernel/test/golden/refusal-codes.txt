@@ -36,6 +36,7 @@ not_a_round
 not_its_round
 task_exists
 task_merged
+ruled_important
 no_task_added
 task_id_taken
 task_cycle

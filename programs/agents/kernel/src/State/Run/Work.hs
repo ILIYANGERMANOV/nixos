@@ -998,7 +998,7 @@ live :: ChildRun -> Bool
 live childRun = case latest childRun of
     Nothing -> True
     Just said -> case said of
-        Finished _ -> False
+        Finished _ _ -> False
         AsksUp _ -> True
         Awaits _ _ -> True
         Ended _ -> False
@@ -1075,7 +1075,7 @@ finished kind work node =
     Completed `elem` endingsAt work node (versionOf work node) || childFinished
   where
     childFinished = case latest =<< listToMaybe (reverse (childrenOf kind work node)) of
-        Just (Finished _) -> True
+        Just (Finished _ _) -> True
         Just (AsksUp _) -> False
         Just (Awaits _ _) -> False
         Just (Ended _) -> False

@@ -2590,6 +2590,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                         why
                         (Ask.flattened "another child run on the task")
                         Nothing
+                        Ask.Routine
              in Plan
                     [ Asked (Asking question (askedAt state) (ChildRun child.run)) mempty
                     , RuledOn question.qid ruling

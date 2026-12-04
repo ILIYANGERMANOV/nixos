@@ -37,6 +37,7 @@ module State.Run.Ask (
     Reading (..),
     Decision (..),
     Proposal (..),
+    Weight (..),
     Basis (..),
     Ruling,
     Verdict (..),
@@ -69,9 +70,13 @@ module State.Run.Ask (
     deliver,
     questionLine,
     handback,
+    byWeight,
     rulingLine,
+    rulingPrefix,
 ) where
 
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Records (HasField (..))
@@ -216,8 +221,19 @@ data Decision = RuleOn Proposal | PassOn
 
 -- | A role's answer, before 'triage' checks the role may give it.
 data Proposal = Proposal
-    {answer :: OneLine, why :: OneLine, cost :: OneLine, basis :: Maybe Basis}
+    { answer :: OneLine
+    , why :: OneLine
+    , cost :: OneLine
+    , basis :: Maybe Basis
+    , weight :: Weight
+    }
     deriving stock (Eq, Show)
+
+{- | How much a ruling matters to the user: an 'Important' one is a call the
+user would want to see before the work merges.
+-}
+data Weight = Routine | Important
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 -- | Why a ruling on a 'Security' question may stand without the user.
 data Basis
@@ -530,12 +546,18 @@ questionLine question =
 then a line per ruling it made, so the reader sees each one (law Audit).
 -}
 handback :: Text -> RunId -> [Ruling] -> Text
-handback first run rulings = Text.unlines (first : ("Run: " <> runIdText run) : map rulingLine rulings)
+handback first run rulings =
+    Text.unlines
+        (first : ("Run: " <> runIdText run) : map rulingLine (byWeight rulings))
+
+-- | The rulings, 'Important' ones first, each weight in the order given.
+byWeight :: [Ruling] -> [Ruling]
+byWeight = sortOn (Down . (.proposal.weight))
 
 -- | As @state show@ lists one: what, why, and what it costs if wrong.
 rulingLine :: Ruling -> Text
 rulingLine ruling =
-    "Ruling "
+    rulingPrefix ruling.proposal.weight
         <> qidText ruling.qid
         <> " "
         <> kindName ruling.kind
@@ -546,6 +568,12 @@ rulingLine ruling =
         <> foldMap ((" - basis: " <>) . basisText) proposal.basis
   where
     proposal = ruling.proposal
+
+-- | How a ruling line of this weight opens: a hand-back's reader finds an 'Important' one by it.
+rulingPrefix :: Weight -> Text
+rulingPrefix = \case
+    Routine -> "Ruling "
+    Important -> "Ruling IMPORTANT "
 
 basisText :: Basis -> Text
 basisText = \case

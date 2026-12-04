@@ -91,6 +91,7 @@ import State.Run.Ask (
     Question (..),
     Reading (..),
     Refusal (ConfirmedRules, MayNotRule, MustAnswer, NoBasis),
+    Weight (..),
     deliver,
     handback,
     oneLineText,
@@ -264,7 +265,7 @@ spec = describe "State.Run.Fold" $ do
                     ( toEngineers
                         <> [ Spawned child
                            , TaskMoved (refTo "t1") (InCi (Url "pr"))
-                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                            ]
                     )
                 `shouldBe` Right (Just (StateName "engineers"))
@@ -272,7 +273,9 @@ spec = describe "State.Run.Fold" $ do
             atName
                 <$> tenXRun
                     ( toEngineers
-                        <> [Spawned child, HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))]
+                        <> [ Spawned child
+                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                           ]
                     )
                 `shouldBe` Right (Just (StateName "merge"))
         it "refuses a task the breakdown lacks" $
@@ -294,7 +297,9 @@ spec = describe "State.Run.Fold" $ do
             fmap (.id) . Work.nodesOf Task.kind . currentFan
                 <$> tenXRun
                     ( toEngineers
-                        <> [Spawned child, HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))]
+                        <> [ Spawned child
+                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                           ]
                         <> rePlan
                     )
                 `shouldBe` Right [TaskId "t2"]
@@ -328,7 +333,7 @@ spec = describe "State.Run.Fold" $ do
                         ( toEngineers
                             <> [ Spawned child
                                , Overridden (StateName "plan") "re-plan"
-                               , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                               , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                                , TaskMoved (refTo "t1") (Merged (Url "pr"))
                                , Held (refTo "t1") (Url "pull/2")
                                , TaskAdded 1 fix
@@ -378,7 +383,7 @@ spec = describe "State.Run.Fold" $ do
                 ( toEngineers
                     <> [ Spawned child
                        , Overridden (StateName "breakdown") "re-plan"
-                       , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                       , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                        ]
                 )
                 `shouldSatisfy` \case
@@ -406,7 +411,13 @@ spec = describe "State.Run.Fold" $ do
                 let stopped c = HandedBack (runId c) Nothing (Ended (Stop Blocked "no access"))
                     stuckOn n = Question (QId (runId "r") n) Ask.Stuck (oneLine "retry?")
                     askedBy c question = Asked (Asking question (StateName "engineers") (ChildRun (runId c))) mempty
-                    retry = Proposal (oneLine "retry") (oneLine "a hint") (oneLine "a child") Nothing
+                    retry =
+                        Proposal
+                            (oneLine "retry")
+                            (oneLine "a hint")
+                            (oneLine "a child")
+                            Nothing
+                            Routine
                     spent =
                         toEngineers
                             <> [ Spawned child
@@ -442,7 +453,7 @@ spec = describe "State.Run.Fold" $ do
                 <$> tenXRun
                     ( toEngineers
                         <> [ Spawned child
-                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                            , TaskMoved (refTo "t1") (Merged (Url "pr"))
                            , Held (refTo "t1") (Url "pull/2")
                            ]
@@ -676,7 +687,7 @@ spec = describe "State.Run.Fold" $ do
             firstDone =
                 [ stepTook (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
-                , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                 ]
             bothDone = firstDone
         it "passes the second, empty fan-out by itself" $
@@ -773,7 +784,7 @@ spec = describe "State.Run.Fold" $ do
             settled =
                 [ inA (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [])))
                 , Spawned (childOf "c1" "t1")
-                , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                 , TaskMoved (refTo "t1") (Merged (Url "pr"))
                 , inA (MergeNextRound engineers)
                 , stepTook (PlanDone "plan.md")
@@ -1474,7 +1485,7 @@ genCandidate = do
         | Set.member name childSpawns =
             pure
                 [ Spawned reviewChild
-                , HandedBack reviewChild.run Nothing (Finished (oneLine "READY"))
+                , HandedBack reviewChild.run Nothing (Finished (oneLine "READY") Routine)
                 ]
         | otherwise =
             let (scope, bare) = unqualify (stateNameText name.step)
@@ -1868,7 +1879,13 @@ architectRun = describe "the architect's run" $ do
                     , stepTook BriefConfirmed
                     , childAsks
                     ]
-                ruling = Proposal (oneLine "sqlite") (oneLine "one file") (oneLine "none") Nothing
+                ruling =
+                    Proposal
+                        (oneLine "sqlite")
+                        (oneLine "one file")
+                        (oneLine "none")
+                        Nothing
+                        Routine
             map
                 (void . architect . (briefed <>) . pure)
                 [RuledOn qid ruling, Forwarded qid TheUser]
@@ -2266,7 +2283,10 @@ tenXRounds = describe "the 10x's rounds" $ do
                         (tenXAt (plainTask "t1" [] :| []) (Spawned (childOf "c1" "t1") : events))
             map
                 ledgerAfter
-                [[], [asking], [HandedBack (runId "c1") Nothing (Finished (oneLine "READY"))]]
+                [ []
+                , [asking]
+                , [HandedBack (runId "c1") Nothing (Finished (oneLine "READY") Routine)]
+                ]
                 `shouldBe` [ [Open (RunChild (runId "c1")) (AgentRole "engineer")]
                            , [Open (RunChild (runId "c1")) (AgentRole "engineer")]
                            , []
@@ -2311,7 +2331,13 @@ tenXRounds = describe "the 10x's rounds" $ do
                 -- Past the interview's questions 1 to 60.
                 stuckOn n = Question (QId run n) Ask.Stuck (oneLine "retry?")
                 askedBy c question = Asked (Asking question (StateName "engineers") (ChildRun (runId c))) mempty
-                retry = Proposal (oneLine "retry") (oneLine "a hint") (oneLine "a child") Nothing
+                retry =
+                    Proposal
+                        (oneLine "retry")
+                        (oneLine "a hint")
+                        (oneLine "a child")
+                        Nothing
+                        Routine
                 spentRetry =
                     toRound1Engineers
                         <> [ Spawned (childOf "c1" "t1")
@@ -2404,14 +2430,14 @@ tenXRounds = describe "the 10x's rounds" $ do
     settled task moved =
         toEngineers task
             <> [ Spawned (childOf "c1" "t1")
-               , HandedBack (runId "c1") Nothing (Finished (oneLine "READY"))
+               , HandedBack (runId "c1") Nothing (Finished (oneLine "READY") Routine)
                , TaskMoved (refTo "t1") moved
                ]
     -- The first round spends Balanced's 10 researchers and 60 questions, then loops.
     round1 =
         toRound1Engineers
             <> [ Spawned (childOf "c1" "t1")
-               , HandedBack (runId "c1") Nothing (Finished (oneLine "READY"))
+               , HandedBack (runId "c1") Nothing (Finished (oneLine "READY") Routine)
                , TaskMoved (refTo "t1") (Kept pr)
                , stepTook (MergeNextRound engineers)
                ]
@@ -2787,7 +2813,13 @@ questions = describe "questions" $ do
         Asked
             (Asking (Question (q 1) kind (oneLine "a question")) (StateName at) Itself)
             mempty
-    proposal = Proposal (oneLine "yes") (oneLine "reversible") (oneLine "an hour") Nothing
+    proposal =
+        Proposal
+            (oneLine "yes")
+            (oneLine "reversible")
+            (oneLine "an hour")
+            Nothing
+            Routine
     -- A question asked on a hook's line, after the run's own lines 0 and 1.
     asked =
         line 0 started
@@ -2917,7 +2949,7 @@ genReplanning =
         ,
             ( 2
             , pure
-                ( [HandedBack (runId c) Nothing (Finished (oneLine "PR")) | c <- children]
+                ( [HandedBack (runId c) Nothing (Finished (oneLine "PR") Routine) | c <- children]
                     <> [ Overridden (StateName "breakdown") "re-plan"
                        , stepTook
                             (BreakdownDone engineers (listedOf (plainTask "t1" [] :| [plainTask "t2" []])))

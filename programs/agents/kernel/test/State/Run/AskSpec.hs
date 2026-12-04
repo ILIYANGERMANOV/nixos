@@ -255,6 +255,48 @@ spec = describe "State.Run.Ask" $ do
             `shouldBe` Right
                 "READY https://example.test/pr/1\nRun: r7f2\nRuling r7f2:3 Security: yes - reversible - an hour - basis: obvious: the user named the key\n"
 
+    it
+        "lists a hand-back's IMPORTANT rulings first, marked, each weight in its order"
+        $ fmap
+            (handback "READY ref" (runId "r7f2"))
+            ( traverse
+                ( \(n, weight) -> rule Planning TheUser Orchestrator Pick (pick n) proposal {weight}
+                )
+                [(1, Routine), (2, Important), (3, Routine), (4, Important)]
+            )
+            `shouldBe` Right
+                ( Text.unlines
+                    [ "READY ref"
+                    , "Run: r7f2"
+                    , "Ruling IMPORTANT r7f2:2 Pick: yes - reversible - an hour"
+                    , "Ruling IMPORTANT r7f2:4 Pick: yes - reversible - an hour"
+                    , "Ruling r7f2:1 Pick: yes - reversible - an hour"
+                    , "Ruling r7f2:3 Pick: yes - reversible - an hour"
+                    ]
+                )
+
+    it "orders rulings by weight, Important first, each weight's order kept"
+        . hedgehog
+        $ do
+            rulings <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 0 6)
+                        ( Gen.mapMaybe
+                            (either (const Nothing) Just)
+                            (rule Planning TheUser Orchestrator Pick <$> genQuestion <*> genProposal)
+                        )
+                    )
+            let weighing weight = filter ((== weight) . (.proposal.weight))
+                weights = map (.proposal.weight) (byWeight rulings)
+            cover
+                10
+                "both weights"
+                (all (\w -> not (null (weighing w rulings))) [Routine, Important])
+            map (`weighing` byWeight rulings) [Important, Routine]
+                === map (`weighing` rulings) [Important, Routine]
+            assert (and (zipWith (>=) weights (drop 1 weights)))
+
     it "keeps every hand-back line one line" . hedgehog $ do
         question <- forAll genQuestion
         ruling <-
@@ -292,8 +334,15 @@ spec = describe "State.Run.Ask" $ do
   where
     qid = QId (runId "r7f2") 3
     asking kind = Question qid kind (oneLine "a question")
+    pick n = Question (QId (runId "r7f2") n) Pick (oneLine "a question")
     beforeConfirm = triage Planning TheUser
-    proposal = Proposal (oneLine "yes") (oneLine "reversible") (oneLine "an hour") Nothing
+    proposal =
+        Proposal
+            (oneLine "yes")
+            (oneLine "reversible")
+            (oneLine "an hour")
+            Nothing
+            Routine
     based = proposal {basis = Just (Obvious (oneLine "the user named the key"))}
 
 -- | #360's table, a row per kind, a column per rung: Worker, Lead, Orchestrator, User.

@@ -163,6 +163,7 @@ import State.Run.Ask (
     Question (..),
     Reply (..),
     Route (..),
+    Weight (..),
     kindName,
     parseOneLine,
     parseQId,
@@ -207,7 +208,8 @@ import State.Run.Event (
     Task (..),
     TaskId (..),
     TaskNo,
-    TaskState (Kept),
+    TaskState (Delivered, Kept),
+    Url (..),
     Verbatim,
     parseRunId,
     parseRunLabel,
@@ -693,7 +695,7 @@ commandInfo steps scope =
                     <*> labelsOption
                     <*> sentence "<question>"
             , sub "rule" "Rule on a question: the answer, why and its cost" $
-                ( \qid strays answer why cost basis raise ->
+                ( \qid strays answer why cost basis weight raise ->
                     OnRun
                         <$> ( RuleOn
                                 <$> oneWordEach qid strays
@@ -703,6 +705,7 @@ commandInfo steps scope =
                                         <*> oneLine why
                                         <*> oneLine cost
                                         <*> traverse basisOf basis
+                                        <*> pure weight
                                     )
                             )
                 )
@@ -717,6 +720,12 @@ commandInfo steps scope =
                             "basis"
                             "<event-id>|obvious:<why>"
                             "the event that answered it, or why it is obvious"
+                        )
+                    <*> Optparse.flag
+                        Routine
+                        Important
+                        ( Optparse.long "important"
+                            <> Optparse.help "listed first: the user sees it before a merge"
                         )
                     <*> optional raiseOption
             , sub "retry" "Retry a stopped child's task, printing its brief" $
@@ -2108,6 +2117,15 @@ explain g fuel at = \case
                     <> ": a merged task moves no more"
                 )
                 "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
+        Task.RuledImportant task url ->
+            refused
+                ("task " <> Codec.taskIdText task <> " merged")
+                "its child ruled IMPORTANT: the user merges its PR, the run delivers it"
+                ( "state record task "
+                    <> Codec.taskIdText task
+                    <> " "
+                    <> Codec.taskStateArgs (Delivered (fromMaybe (Url "<url>") url))
+                )
     SliceRefused refusal -> sliceRefused refusal
     NoSlice ->
         refused
@@ -2496,6 +2514,7 @@ refusalCode =
                 Task.NotARound {} -> "not_a_round"
                 Task.NotItsRound {} -> "not_its_round"
                 Task.TaskMerged {} -> "task_merged"
+                Task.RuledImportant {} -> "ruled_important"
                 Task.NoTaskAdded -> "no_task_added"
                 Task.Taken {} -> "task_id_taken"
             SliceRefused inner -> spanCode Slice.kind.noun inner

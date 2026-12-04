@@ -1708,6 +1708,61 @@ spec = describe "the state binary" $ do
                 stopped
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
 
+            it
+                "lists a child's IMPORTANT ruling first, and delivers its task instead of merging it"
+                $ \repo -> do
+                    parent <- tenXAtFanOut bin repo
+                    _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
+                    w1 <- worktree repo "w1"
+                    child <- childRun bin w1 parent "child" "t1"
+                    routine <- askedQid bin w1 "Pick" ["which", "lib?"]
+                    important <- askedQid bin w1 "Pick" ["which", "store?"]
+                    for_
+                        [
+                            [ "rule"
+                            , Text.unpack routine
+                            , "--answer"
+                            , "zod"
+                            , "--why"
+                            , "already used"
+                            , "--cost"
+                            , "none"
+                            ]
+                        ,
+                            [ "rule"
+                            , Text.unpack important
+                            , "--important"
+                            , "--answer"
+                            , "sqlite"
+                            , "--why"
+                            , "one file"
+                            , "--cost"
+                            , "a migration"
+                            ]
+                        ]
+                        (succeeded <=< state bin w1)
+                    shown <- succeeded =<< state bin w1 ["show"]
+                    let rulings = takeWhile ("  " `Text.isPrefixOf`) (drop 1 (dropWhile (/= "rulings:") shown))
+                    _ <-
+                        succeeded
+                            =<< stateIn
+                                bin
+                                repo
+                                ( Text.unpack
+                                    (Text.unlines (["READY " <> prUrl, "Run: " <> child] <> map Text.strip rulings))
+                                )
+                                ["handback", "engineer"]
+                    fix <- fixOf bin repo ["record", "task", "t1", "merged", prUrlString]
+                    advised <- succeeded =<< state bin repo ["next"]
+                    (rulings, fix, take 1 advised)
+                        `shouldBe` (
+                                       [ "  Ruling IMPORTANT " <> important <> " Pick: sqlite - one file - a migration"
+                                       , "  Ruling " <> routine <> " Pick: zod - already used - none"
+                                       ]
+                                   , "state record task t1 delivered " <> prUrl
+                                   , ["RUN state record task t1 delivered " <> prUrl]
+                                   )
+
         describe "an engineer's slices" $ do
             it
                 "plans slices at any step, logs a spawn recorded twice once, and refuses a cycle with a fix"

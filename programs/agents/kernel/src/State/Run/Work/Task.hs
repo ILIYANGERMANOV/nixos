@@ -46,6 +46,7 @@ module State.Run.Work.Task (
     actedOn,
     closed,
     unmerged,
+    ruledImportant,
     merged,
     allParked,
     rounds,
@@ -74,7 +75,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (always)
 import State.FlowName (FlowName (EngineerFlow), flowText)
-import State.Run.Ask (OneLine, oneLineText)
+import State.Run.Ask (OneLine, Weight (..), oneLineText)
 import State.Run.Event (
     Base,
     Child (..),
@@ -97,6 +98,7 @@ import State.Run.Work (
     AsChildRun (..),
     ChildRun (..),
     Edit (..),
+    Heard (..),
     Kind (..),
     Revision (..),
     Settling (..),
@@ -157,6 +159,10 @@ data Refusal
       NotItsRound TaskId Url
     | -- | The task merged already, by this PR: it moves no more.
       TaskMerged TaskId Url
+    | {- | A child of the task ruled 'Important': the user merges its PR, so
+      the run records it delivered, at this PR when one is recorded.
+      -}
+      RuledImportant TaskId (Maybe Url)
     | -- | A @breakdown.done@ with no task added at its step: the plan would be empty.
       NoTaskAdded
     | {- | A task added under an id the breakdown logged at this seq names
@@ -350,7 +356,9 @@ moved stamp task state work = case Work.statusOf work task of
             Parked _ _ -> Right (recordedAt current (Work.release task work))
             InCi _ -> Right (recordedAt current work)
             InReview _ -> Right (recordedAt current work)
-            Merged _ -> Right (recordedAt current work)
+            Merged url
+                | ruledImportant work task -> Left (RuledImportant task (Just url))
+                | otherwise -> Right (recordedAt current work)
             Delivered _ -> Right (recordedAt current work)
     Revision current = Work.revisionOf work task
     recordedAt revision = Work.record stamp task (Revision revision) state
@@ -372,9 +380,28 @@ actedOn task url work =
     work {notes = work.notes {held = filter (/= (task, url)) work.notes.held}}
         <$ known task work
 
--- | The round may end: every task is merged, kept, delivered or parked.
+{- | The round may end: every task is merged, kept, delivered or parked. A
+task left open whose child ruled 'Important' is named first: it is
+delivered, never merged.
+-}
 closed :: TaskWork -> Either Refusal ()
-closed work = maybe (Right ()) (Left . Unmerged) (NonEmpty.nonEmpty (unmerged work))
+closed work = case (filter (ruledImportant work) open, NonEmpty.nonEmpty open) of
+    (task : _, _) -> Left (RuledImportant task (pullRequest work task))
+    ([], Just tasks) -> Left (Unmerged tasks)
+    ([], Nothing) -> Right ()
+  where
+    open = unmerged work
+
+{- | A child of the task handed back a @READY@ carrying an 'Important'
+ruling: the user merges the task's PR, not the run.
+-}
+ruledImportant :: TaskWork -> TaskId -> Bool
+ruledImportant work task =
+    or
+        [ weight == Important
+        | childRun <- Work.childrenOf kind work task
+        , Heard (Finished _ weight) <- childRun.said
+        ]
 
 -- | The tasks neither merged, kept, delivered nor parked, in the breakdown's order.
 unmerged :: TaskWork -> [TaskId]
@@ -469,7 +496,7 @@ finishedPrs :: TaskWork -> [Url]
 finishedPrs work =
     [ pr
     | childRun <- work.children
-    , Just (Finished summary) <- [Work.latest childRun]
+    , Just (Finished summary _) <- [Work.latest childRun]
     , Just pr <- [saidPr summary]
     ]
 

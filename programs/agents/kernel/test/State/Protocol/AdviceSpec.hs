@@ -26,6 +26,7 @@ import State.Run.Ask (
     Question (..),
     Refusal (MustAnswer),
     Route (..),
+    Weight (..),
  )
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
@@ -787,7 +788,8 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ next
                     noFacts {ended = [runId "c1"]}
                     (tenXAt (t1 :| [t2]) (Spawned (childOf "c1" "t1") : said))
-              | said <- [[], [HandedBack (runId "c1") Nothing (Finished (oneLine "done"))]]
+              | said <-
+                    [[], [HandedBack (runId "c1") Nothing (Finished (oneLine "done") Routine)]]
               ]
                 `shouldBe` [ offering ["state handback engineer"]
                            , offering ["state record task t1 review <url>"]
@@ -798,7 +800,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "awaits a dependency's merge, not a park of its dependent" $ do
             let reviewed =
                     [ Spawned (childOf "c1" "t1")
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     , TaskMoved (refTo "t1") (InReview prUrl)
                     ]
             map
@@ -936,7 +938,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ do
                 let inReview =
                         [ Spawned (childOf "c1" "t1")
-                        , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                        , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                         , TaskMoved (refTo "t1") (InReview prUrl)
                         ]
                 map
@@ -945,6 +947,33 @@ spec = describe "State.Protocol.Advice" $ do
                     `shouldBe` [ AwaitMerge ((TaskId "t1", Just prUrl) :| [])
                                , offering ["state record merge.done <url>", "state record merge.next_round"]
                                ]
+        it
+            "delivers a task whose child ruled IMPORTANT at merge, never awaiting its merge"
+            $ do
+                let finished =
+                        [ Spawned (childOf "c1" "t1")
+                        , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Important)
+                        ]
+                    inReview = finished <> [TaskMoved (refTo "t1") (InReview prUrl)]
+                map
+                    (next noFacts . tenXAt (t1 :| []))
+                    [finished, inReview, inReview <> [TaskMoved (refTo "t1") (Delivered prUrl)]]
+                    `shouldBe` [ offering ["state record task t1 delivered <url>"]
+                               , offering ["state record task t1 delivered https://pr/1"]
+                               , offering ["state record merge.done <url>", "state record merge.next_round"]
+                               ]
+        it
+            "delivers a task whose child ruled IMPORTANT at the fan-out, not awaiting its dependent's merge"
+            $ next
+                noFacts
+                ( tenXAt
+                    (t1 :| [plainTask "t2" ["t1"]])
+                    [ Spawned (childOf "c1" "t1")
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Important)
+                    , TaskMoved (refTo "t1") (InReview prUrl)
+                    ]
+                )
+                `shouldBe` offering ["state record task t1 delivered https://pr/1"]
         {- parallel's identity law as a run sees it: @parallel g f@ is @traverse f@,
         so its results come back in the items' order, whatever order the
         children hand back in.
@@ -957,7 +986,7 @@ spec = describe "State.Protocol.Advice" $ do
                 let indices = map (Text.pack . show) [1 .. n]
                     task i = "t" <> i
                     back i =
-                        [ HandedBack (runId ("c" <> i)) Nothing (Finished (oneLine "PR"))
+                        [ HandedBack (runId ("c" <> i)) Nothing (Finished (oneLine "PR") Routine)
                         , TaskMoved (refTo (task i)) (InReview (Url ("pr" <> i)))
                         ]
                 handBacks <- forAll (Gen.shuffle indices)
@@ -974,7 +1003,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "spawns a task added at the merge" $ do
             let merged =
                     [ Spawned (childOf "c1" "t1")
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     , TaskMoved (refTo "t1") (Merged prUrl)
                     ]
             next noFacts (tenXAt (t1 :| []) (merged <> [TaskAdded 1 (plainTask "fix" [])]))
@@ -998,7 +1027,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ( next noFacts
                     . tenXAt (t1 :| [t2])
                     . ( [ Spawned (childOf "c1" "t1")
-                        , HandedBack (runId "c1") Nothing (Finished (oneLine "done"))
+                        , HandedBack (runId "c1") Nothing (Finished (oneLine "done") Routine)
                         ]
                             <>
                       )
@@ -1048,7 +1077,7 @@ spec = describe "State.Protocol.Advice" $ do
             let inCi =
                     [ Spawned (childOf "c1" "t1")
                     , TaskMoved (refTo "t1") (InCi prUrl)
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     ]
             (next noFacts (tenXAt (t1 :| []) inCi), due noFacts (tenXAt (t1 :| []) inCi))
                 `shouldBe` (AwaitOn Ci "https://pr/1", Nothing)
@@ -1341,6 +1370,7 @@ spec = describe "State.Protocol.Advice" $ do
             (oneLine "the plan holds")
             (oneLine "none")
             Nothing
+            Routine
     slicesAwait = StateName "implementers"
     confirmStep = StateName "confirm"
     atImplement = runAt (knobs Balanced <> take 15 happyPath)
@@ -1430,7 +1460,7 @@ spec = describe "State.Protocol.Advice" $ do
         [ Asked (Asking goOn (StateName "fix") Itself) mempty
         , RuledOn
             goOn.qid
-            (Proposal (oneLine answer) (oneLine "why") (oneLine "cost") Nothing)
+            (Proposal (oneLine answer) (oneLine "why") (oneLine "cost") Nothing Routine)
         ]
     -- A Design question the run's own row forwards: asked, then forwarded at once.
     askedUp step line above =
