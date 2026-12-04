@@ -3,6 +3,8 @@ fixed: a sleeper armed as the lead's turn ends, and its check.
 -}
 module State.Cli.Shell.WakeSpec (spec) where
 
+import Data.Foldable (for_)
+import Data.IORef (modifyIORef')
 import Data.Text qualified as Text
 import State.Cli.Shell.World
 import State.Run.Event (Event (Observed))
@@ -37,6 +39,17 @@ spec = describe "a lead's wake over the doubles" $ before newWorld $ do
 
             ((armed.code, armed.err), after')
                 `shouldBe` ((1, ["run " <> run <> " is stopped: no lead to wake"]), before')
+
+    -- Exit 2 wakes the lead with stderr as its prompt: a failure, a BadInput
+    -- one included, must never pass for a wake.
+    it "fails outside a git work tree with exit 1, never a wake's 2" $ \world -> do
+        modifyIORef' world (\w -> w {gitDir = Left "fatal: not a git repository"})
+
+        for_ ["arm", "check"] $ \step -> do
+            ran <- state world ["wake", step]
+
+            (ran.code, take 1 ran.err)
+                `shouldBe` (1, ["state wake: not inside a git work tree - fatal: not a git repository"])
 
     describe "state wake check" $ do
         it "lets the lead of a run that logged within 30 minutes sleep, logged" $ \world -> do

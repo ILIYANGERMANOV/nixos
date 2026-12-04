@@ -25,14 +25,34 @@ let
     agentHook = agents.hooks.module;
     inherit (hookSettings) tools;
   };
+  # The lead's sleeper sleeps a minute past the kernel's stall threshold, so
+  # an event its own turn's Stop hook logs a moment later never makes the
+  # check fall short. Claude kills it two minutes past that.
+  wakeSleep = (lib.importJSON agents.state.stall).seconds + 60;
+  wake = import ./wake {
+    inherit pkgs lib;
+    inherit (agents) state;
+    sleepSeconds = wakeSleep;
+  };
   codegen = import ./codegen/profile.nix {
     inherit pkgs lib;
     inherit (agents.skills) mkSkillFarm;
     inherit (agents) renderLead foldTargets;
     inherit (settings) withSecretFileGuard;
-    # A profile's hooks, every event's entry running the adapter over them.
+    # A profile's hooks, every event's entry running the adapter over them,
+    # and the lead's sleeper.
     withHooks =
-      hooks: hookSettings.withHooks (claudeHookAdapter.hookFor (agents.hooks.manifest hooks)) hooks;
+      hooks: flavorSettings:
+      hookSettings.withWake
+        {
+          command = lib.getExe wake;
+          timeout = wakeSleep + 120;
+        }
+        (
+          hookSettings.withHooks (claudeHookAdapter.hookFor (
+            agents.hooks.manifest hooks
+          )) hooks flavorSettings
+        );
   };
   renderAgents = import ./codegen/role.nix {
     inherit pkgs lib;
@@ -255,6 +275,9 @@ rec {
   # `python-tests` to run.
   hookAdapter = { inherit (claudeHookAdapter) bin toolsFile; };
 
+  # The lead's sleeper every flavor's settings run, for `shell-embedded`.
+  inherit wake;
+
   # home.file entries for the subagents. Every flavor of a profile gets the same
   # ones, so unlike skills they need no per-flavor relink. The factory profile
   # installs `factory.agentFiles` instead.
@@ -278,6 +301,7 @@ rec {
         skillNames = agents.skills.names;
         baseProfileSkills = baseProfile.skills;
         inherit agentSources factoryAgentSources;
+        inherit wakeSleep;
         flavorSettings = lib.listToAttrs (
           map (flavor: lib.nameValuePair flavor.name flavor.settingsFile) flavors
         );

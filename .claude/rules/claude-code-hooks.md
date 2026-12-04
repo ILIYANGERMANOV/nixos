@@ -1,6 +1,7 @@
 ---
 paths:
   - "programs/claude-code/hooks/**"
+  - "programs/claude-code/wake/**"
 ---
 
 ## Claude Code backend: hooks
@@ -139,6 +140,14 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   naming one, tell it to begin with `state` and mark it a lead. The typed
   expansion's `command_args` are stashed as the run's goal, logged when its
   `state init` binds; `resume <run>` never is.
+
+### The lead's sleeper
+
+`wake/` (`claude-wake`) is Claude-only, an `asyncRewake` entry of its own on
+`Stop` and `StopFailure`: the vendor-free adapter cannot carry a Claude field,
+and OpenCode's plugin would block on it. It runs `state wake arm`, sleeps past
+the stall threshold (`kernel/stall.json`), then `state wake check`, whose exit
+2 alone wakes the lead.
 
 ### Secret files
 

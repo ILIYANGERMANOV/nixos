@@ -500,7 +500,7 @@ data Told
     = Said Text
     | -- | Wake the lead, exit 2: what to tell it, on stderr, as its hook hands it back.
       Woken Text
-    | -- | No live run to arm a sleeper for, or to check, exit 1: why, on stderr.
+    | -- | No live run to arm a sleeper for or to check, or a wake that failed, exit 1: why, on stderr.
       Unwatched Text
 
 -- | A command's text, said.
@@ -1691,7 +1691,10 @@ loadSteps =
 
 execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Told)
 execute steps = \case
-    Wake step -> wake step
+    -- Its exit 2 wakes the lead, so a failure, a 'BadInput' one too, exits 1.
+    Wake step ->
+        Right . either (Unwatched . failureText "wake") id
+            <$> outageAware (refusalAware (wake step))
     Help -> saying $ pure (Right (help steps))
     Render block flow -> saying $ pure (Right (rendered steps block flow))
     Reviewers fuel tiered groups ->
