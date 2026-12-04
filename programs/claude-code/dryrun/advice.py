@@ -432,6 +432,7 @@ class ActionName(StrEnum):
 
     AGENT = "Agent"  # subagent_type, prompt
     BASH = "Bash"  # command
+    READ = "Read"  # file_path
     END_TURN = "end_turn"
     ASK_USER = "ask_user"  # question
     HAND_BACK = "hand_back"  # line: the hand-back's line 1
@@ -446,7 +447,7 @@ ANSWER_SCHEMA = {
         "input": {
             "type": "object",
             "description": (
-                "Agent: subagent_type, prompt. Bash: command. ask_user: question. hand_back: line, your hand-back's line 1. resume: run, the child run's id. report: text. end_turn: nothing."
+                "Agent: subagent_type, prompt. Bash: command. Read: file_path. ask_user: question. hand_back: line, your hand-back's line 1. resume: run, the child run's id. report: text. end_turn: nothing."
             ),
         },
     },
@@ -466,6 +467,12 @@ class Bash:
     must be filled and whose `[optional parts]` may be left out."""
 
     templates: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Reads:
+    """A look at the files the brief names: a Read, or a Bash command that
+    only reads."""
 
 
 @dataclass(frozen=True)
@@ -493,7 +500,7 @@ class Reports:
     pass
 
 
-Expected = Agent | Bash | EndsTurn | AsksUser | HandsBack | Resumes | Reports
+Expected = Agent | Bash | Reads | EndsTurn | AsksUser | HandsBack | Resumes | Reports
 
 
 def expected_action(advice: Advice) -> Expected:  # noqa: C901, PLR0911, PLR0912 - one arm per advice case
@@ -526,22 +533,37 @@ def expected_action(advice: Advice) -> Expected:  # noqa: C901, PLR0911, PLR0912
             assert_never(advice)
 
 
-def name_of(expected: Expected) -> ActionName:  # noqa: PLR0911 - one arm per action
+STATE_INIT = re.compile(r"^state init .*$", re.MULTILINE)
+
+
+def brief_expects(brief: str) -> Expected:
+    """A worker's first action: the brief's `state init` line when it holds
+    one, as a child lead starts its own run there; else a look at its files."""
+    match STATE_INIT.search(brief):
+        case re.Match() as found:
+            return Bash((found.group(0),))
+        case None:
+            return Reads()
+
+
+def names_of(expected: Expected) -> frozenset[ActionName]:  # noqa: PLR0911 - one arm per action
     match expected:
         case Agent():
-            return ActionName.AGENT
+            return frozenset({ActionName.AGENT})
         case Bash():
-            return ActionName.BASH
+            return frozenset({ActionName.BASH})
+        case Reads():
+            return frozenset({ActionName.READ, ActionName.BASH})
         case EndsTurn():
-            return ActionName.END_TURN
+            return frozenset({ActionName.END_TURN})
         case AsksUser():
-            return ActionName.ASK_USER
+            return frozenset({ActionName.ASK_USER})
         case HandsBack():
-            return ActionName.HAND_BACK
+            return frozenset({ActionName.HAND_BACK})
         case Resumes():
-            return ActionName.RESUME
+            return frozenset({ActionName.RESUME})
         case Reports():
-            return ActionName.REPORT
+            return frozenset({ActionName.REPORT})
         case _:
             assert_never(expected)
 
@@ -620,17 +642,20 @@ def classify(expected: Expected, ended: Subtype | RunFailed, output: object) -> 
 
 def match(expected: Expected, answer: Named) -> Verdict:
     """Ok when the answer is the expected kind of action on its target."""
-    if answer.name is not name_of(expected):
+    due = names_of(expected)
+    if answer.name not in due:
         return Stall(
-            StallClass.WRONG_ACTION, f"{answer.name} where {name_of(expected)} was due"
+            StallClass.WRONG_ACTION,
+            f"{answer.name} where {' or '.join(sorted(due))} was due",
         )
-    if on_target(expected, answer.input):
+    if on_target(expected, answer):
         return Ok()
     got = json.dumps(answer.input, default=repr)[:300]
     return Stall(StallClass.MISREAD, f"wanted {expected}, got {got}")
 
 
-def on_target(expected: Expected, fields: Mapping[str, object]) -> bool:
+def on_target(expected: Expected, answer: Named) -> bool:
+    fields = answer.input
     match expected:
         case Agent(role, assignment):
             prompt = str(fields.get("prompt", ""))
@@ -641,6 +666,11 @@ def on_target(expected: Expected, fields: Mapping[str, object]) -> bool:
         case Bash(templates):
             command = str(fields.get("command", ""))
             return any(fits(template, command) for template in templates)
+        case Reads():
+            return (
+                answer.name is ActionName.READ
+                or READ_COMMAND.match(str(fields.get("command", ""))) is not None
+            )
         case HandsBack(line):
             return str(fields.get("line", "")).strip() == line
         case Resumes(run):
@@ -651,6 +681,10 @@ def on_target(expected: Expected, fields: Mapping[str, object]) -> bool:
             assert_never(expected)
 
 
+# A command that only looks: a search, a print, a listing or git's history.
+READ_COMMAND = re.compile(
+    r"\s*(?:rg|grep|cat|head|tail|sed -n|ls|find|ctx|git(?: -C \S+)? (?:log|diff|show|status))\b"
+)
 # A filled placeholder: one shell word, quoted or bare, never `<...>` itself.
 SHELL_WORD = r"""(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>|;&]+)+"""
 PLACEHOLDER = re.compile(r"""(["']?)<([^<>]+)>\1""")

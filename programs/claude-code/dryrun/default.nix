@@ -20,6 +20,8 @@ let
       ./dryrun.py
       ./claude.py
       ./sandbox.py
+      ./advice.py
+      ./first.py
     ];
   };
 

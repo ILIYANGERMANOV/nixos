@@ -32,13 +32,16 @@ class Subtype(StrEnum):
 
 @dataclass(frozen=True)
 class Result:
-    """A run's last result event, under Claude's own field names."""
+    """A run's last result event, under Claude's own field names.
+    `structured_output` is the JSON a `--json-schema` run answers with: None
+    for a run without a schema or one that ended before answering."""
 
     session_id: SessionId
     subtype: Subtype
     total_cost_usd: float
     num_turns: int
     duration_ms: int
+    structured_output: object
 
 
 @dataclass(frozen=True)
@@ -124,7 +127,12 @@ def parse_result(event: Mapping[str, object]) -> Result | RunFailed:
             "duration_ms": int(duration),
         } if subtype in Subtype:
             return Result(
-                SessionId(session), Subtype(subtype), float(cost), turns, duration
+                SessionId(session),
+                Subtype(subtype),
+                float(cost),
+                turns,
+                duration,
+                event.get("structured_output"),
             )
         case _:
             return RunFailed(f"unknown result event: {tail(json.dumps(event))}")

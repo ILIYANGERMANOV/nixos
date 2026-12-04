@@ -34,6 +34,7 @@ def test_a_recorded_run_reads_as_its_result() -> None:
         0.0013348599999999998,
         2,
         2987,
+        None,
     )
 
 
@@ -136,7 +137,7 @@ def test_an_earlier_result_of_a_later_session_never_changes_the_cost(
 
 
 def result(session: SessionId, cost: float) -> Result:
-    return Result(session, Subtype.SUCCESS, cost, 1, 1)
+    return Result(session, Subtype.SUCCESS, cost, 1, 1, None)
 
 
 def pair(command: list[str], flag: str) -> str:

@@ -3,7 +3,6 @@ action Haiku names. The kernel's advice goldens are the differential: the
 kernel is the trusted renderer."""
 
 import os
-import re
 from pathlib import Path
 
 import pytest
@@ -30,6 +29,7 @@ from advice import (
     Parked,
     QId,
     Question,
+    Reads,
     Reports,
     Resume,
     Resumes,
@@ -51,6 +51,7 @@ from advice import (
     Unknown,
     Verdict,
     Waiting,
+    brief_expects,
     classify,
     expected_action,
     parse,
@@ -60,6 +61,7 @@ from advice import (
     Ask as AskAdvice,
 )
 from claude import RunFailed, Subtype
+from first import named
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -67,16 +69,10 @@ GOLDENS = Path(os.environ.get("DRYRUN_GOLDENS", ""))
 QUESTION = Question(Kind.DESIGN, QId("r7f2:1"), "which store?")
 
 
-def blocks(golden: Path) -> list[tuple[str, str]]:
-    """Each `== <name>` block of a golden: its name and its advice."""
-    parts = re.split(r"^== (.*)\n", golden.read_text(), flags=re.MULTILINE)
-    return list(zip(parts[1::2], parts[2::2], strict=True))
-
-
 GOLDEN_BLOCKS = [
     pytest.param(block, id=f"{golden.stem}:{name}")
     for golden in sorted(GOLDENS.glob("*.txt"))
-    for name, block in blocks(golden)
+    for name, block in named(golden.read_text())
 ]
 
 
@@ -323,6 +319,45 @@ def test_a_hand_back_matches_on_its_line() -> None:
 
 def test_ending_the_turn_matches_when_due() -> None:
     assert verdict_on(EndsTurn(), {"name": "end_turn", "input": {}}) == Ok()
+
+
+def test_a_brief_holding_a_state_init_line_expects_that_line_run() -> None:
+    brief = "Fuel: max\n\n## Plan\n<the plan>\n\nstate init --notes <dir> --parent r1\n"
+
+    expected = brief_expects(brief)
+
+    assert expected == Bash(("state init --notes <dir> --parent r1",))
+    assert verdict_on(expected, bash("state init --notes /tmp/n --parent r1")) == Ok()
+
+
+def test_any_other_brief_expects_a_look_at_its_files() -> None:
+    assert brief_expects("## fix_pr\n\nFix the failing checks.\n") == Reads()
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        {"name": "Read", "input": {"file_path": "notes/plan.md"}},
+        bash("rg -n 'def parse' src"),
+        bash("git -C ../w log --oneline -5"),
+    ],
+)
+def test_a_read_or_a_reading_command_is_a_look(output: object) -> None:
+    assert verdict_on(Reads(), output) == Ok()
+
+
+def test_a_command_that_writes_is_no_look() -> None:
+    verdict = verdict_on(Reads(), bash("git commit -am wip"))
+
+    assert isinstance(verdict, Stall)
+    assert verdict.stall is StallClass.MISREAD
+
+
+def test_ending_the_turn_is_no_look() -> None:
+    verdict = verdict_on(Reads(), {"name": "end_turn", "input": {}})
+
+    assert isinstance(verdict, Stall)
+    assert verdict.stall is StallClass.WRONG_ACTION
 
 
 def test_no_action_named_is_an_early_stop() -> None:

@@ -38,6 +38,8 @@ let
           # test_claude.py reads two recorded dry-run results.
           "run-success.jsonl"
           "run-max-turns.jsonl"
+          # test_first.py replays an answer through a fake Claude.
+          "run-answer.jsonl"
         ]
       ) root)
     ];
@@ -99,6 +101,10 @@ in
       # test_advice.py parses every advice golden's line 1: the kernel is the
       # trusted renderer.
       DRYRUN_GOLDENS = state.goldens;
+      # test_first.py runs mode `first` on the branch's kernel and rendered
+      # text, through a fake Claude.
+      DRYRUN_STATE_BIN = "${state}/bin";
+      DRYRUN_FILES = claude.kategory.files;
       PYTHON_SOURCE = pythonSource;
     }
   ) (builtins.readFile ./python-tests.sh);

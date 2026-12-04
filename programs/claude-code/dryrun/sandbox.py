@@ -79,6 +79,17 @@ class Sandbox:
 
 
 @dataclass(frozen=True)
+class Bundle:
+    """What the package bakes in from the branch build: its `state` and
+    `state-hook`, rendered skills and agents, advice goldens and fake gh."""
+
+    state_bin: Path
+    files: Path
+    goldens: Path
+    gh: Path
+
+
+@dataclass(frozen=True)
 class Diff:
     changed: tuple[str, ...]
     added: tuple[str, ...]

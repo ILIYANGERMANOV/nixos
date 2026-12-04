@@ -7,6 +7,7 @@ finishes, stalls included; 1 when the protected set changed; 2 on a usage
 error; 3 on a harness error, and `--update` then writes nothing."""
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -16,9 +17,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import Path
+from typing import cast
 
+from advice import HarnessError
 from claude import Result, RunFailed
-from sandbox import EXCLUDED, Check, Real, check, guard
+from first import facts, lines, run_first
+from sandbox import EXCLUDED, Bundle, Check, Real, check, guard
 
 
 class Exit(IntEnum):
@@ -34,22 +38,23 @@ class Mode(StrEnum):
 
 
 @dataclass(frozen=True)
-class Bundle:
-    """What the package bakes in from the branch build: its `state` and
-    `state-hook`, rendered skills and agents, advice goldens and fake gh."""
-
-    state_bin: Path
-    files: Path
-    goldens: Path
-    gh: Path
-
-
-@dataclass(frozen=True)
 class Args:
     baseline: Path
     modes: tuple[Mode, ...]
     claude: str
     update: bool
+    # The system PATH the sandbox's own tools go in front of.
+    path: str
+
+
+@dataclass(frozen=True)
+class ModeRun:
+    """A mode's runs, the lines it prints and the facts the baseline keeps."""
+
+    runs: tuple[Result | RunFailed, ...]
+    lines: tuple[str, ...]
+    facts: tuple[dict[str, object], ...]
+    failed: bool
 
 
 @dataclass(frozen=True)
@@ -92,7 +97,8 @@ def parse(argv: Sequence[str], environ: Mapping[str, str]) -> Args | Usage:
     )
     parsed = parser.parse_args(argv, namespace=Namespace())
     name = binary(parsed.claude, environ)
-    match shutil.which(name, path=environ.get("PATH")):
+    path = environ.get("PATH", "")
+    match shutil.which(name, path=path):
         case None:
             return Usage(f"no Claude binary {name!r} on PATH")
         case str(found):
@@ -101,6 +107,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str]) -> Args | Usage:
                 modes=(Mode(parsed.mode),) if parsed.mode else tuple(Mode),
                 claude=found,
                 update=parsed.update,
+                path=path,
             )
 
 
@@ -135,37 +142,59 @@ def dry_run(args: Args, tools: Bundle, places: Real) -> Exit:
     """Runs the modes in a fresh sandbox and checks the protected set after
     them, whether they finished or crashed."""
     before = guard(places)
-    results: list[Result | RunFailed] = []
+    done: dict[Mode, ModeRun] = {}
     crash: Exception | None = None
     with tempfile.TemporaryDirectory(prefix="dryrun-") as root:
         try:
             for mode in args.modes:
-                results.extend(run_mode(mode, args, tools, Path(root)))
+                (Path(root) / mode).mkdir()
+                done[mode] = run_mode(mode, args, tools, places, Path(root) / mode)
+                print(*done[mode].lines, sep="\n")
         except Exception as error:  # noqa: BLE001 - a harness bug still gets the protected set checked
             crash = error
         sessions = [
-            result.session_id for result in results if isinstance(result, Result)
+            result.session_id
+            for mode_run in done.values()
+            for result in mode_run.runs
+            if isinstance(result, Result)
         ]
         after = check(before, places, Path(root), sessions)
     report(after)
     if crash is not None:
         traceback.print_exception(crash)
-    failed = crash is not None or any(
-        isinstance(result, RunFailed) for result in results
-    )
-    return verdict(after, failed=failed)
+    failed = crash is not None or any(mode_run.failed for mode_run in done.values())
+    exit_code = verdict(after, failed=failed)
+    if args.update and exit_code is Exit.OK:
+        update(args.baseline, {mode: list(run.facts) for mode, run in done.items()})
+    return exit_code
 
 
 def run_mode(
-    mode: Mode, args: Args, tools: Bundle, root: Path
-) -> list[Result | RunFailed]:
-    """Each mode's runs. The modes themselves are later slices of d1."""
-    _ = (args, tools, root)
+    mode: Mode, args: Args, tools: Bundle, places: Real, root: Path
+) -> ModeRun:
+    """A mode's runs, in its own sandbox in the empty dir `root`."""
     match mode:
         case Mode.FIRST:
-            raise NotImplementedError("mode first: a later slice of d1")
+            trials = run_first(args.claude, tools, root, args.path, places.config_dir)
+            return ModeRun(
+                runs=tuple(trial.run for trial in trials),
+                lines=tuple(lines(trials)),
+                facts=tuple(facts(trials)),
+                failed=any(isinstance(trial.verdict, HarnessError) for trial in trials),
+            )
         case Mode.FLOW:
             raise NotImplementedError("mode flow: a later slice of d1")
+
+
+def update(baseline: Path, runs: Mapping[Mode, list[dict[str, object]]]) -> None:
+    """Rewrites the modes run, keeping the others' facts."""
+    old = (
+        cast("dict[str, object]", json.loads(baseline.read_text()))
+        if baseline.exists()
+        else {}
+    )
+    new = {**old, **{str(mode): facts for mode, facts in runs.items()}}
+    _ = baseline.write_text(json.dumps(new, indent=2) + "\n")
 
 
 def verdict(after: Check, *, failed: bool) -> Exit:
