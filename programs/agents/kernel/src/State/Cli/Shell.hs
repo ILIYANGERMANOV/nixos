@@ -2657,7 +2657,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
-    Brief role (Whole task) -> case brief steps g state role task of
+    Brief role (Whole task) -> case brief steps g state (fst (placeOf state.start kept)) role task of
         Left unknown ->
             Left
                 ( Told
@@ -3741,7 +3741,10 @@ initRun here args = do
                , at == worktree || Just at == ownWorktree home state.run
                ]
              , [(state, at) | (state, Live, at) <- runs, at /= worktree]
-             , [(state, why) | (state, Ended why, at) <- runs, at == worktree]
+             , [ (state, why)
+               | (state, Ended why, at) <- runs
+               , at == worktree || Just at == ownWorktree home state.run
+               ]
              ) of
             ((state, at) : _, _, _) -> Right (Just (state.run, at))
             -- After a move, or once its worktree is gone: init --resume takes it over here.
@@ -3816,12 +3819,18 @@ ownWorktreeAdded at sha =
     refused = Failure Outage ("the child's own worktree " <> pathText at)
 
 {- | The run's own worktree removed once it is over, its changes with it:
-nothing for a run that has none, or one already gone. What git refused is
-told, never failing the command that ended the run. Run it last, as it may
-remove the directory the command runs in.
+nothing for a run that has none, or one already gone. It stays while
+another live run works there ('Place.heldBy'), as one resumed or started
+in it after this run ended does. That and what git refused are told, never
+failing the command that ended the run. Run it last, as it may remove the
+directory the command runs in.
+
+The live runs are read without the lock: a run taking the worktree over
+during the removal is a race too rare to lock git's removal for.
 -}
 ownWorktreeRemoved ::
-    (Environment :> es, Git :> es, RoFileSystem :> es) => RunId -> Eff es Text
+    (Environment :> es, Git :> es, Log :> es, RoFileSystem :> es) =>
+    RunId -> Eff es Text
 ownWorktreeRemoved run = do
     home <- stateHomeHere
     case ownWorktree home run of
@@ -3829,10 +3838,16 @@ ownWorktreeRemoved run = do
         Just at ->
             isWorktree at >>= \case
                 False -> pure ""
-                True ->
-                    Git.worktreeRemove (absPathText at) <&> \case
-                        Right () -> ""
-                        Left why -> "worktree " <> pathText at <> " stays: " <> why <> "\n"
+                True -> do
+                    live <- heldIn <$> (logsOf =<< Log.activeAt (absPathText at))
+                    case Place.heldBy run live of
+                        Just other -> pure (stays at (holds other))
+                        Nothing ->
+                            Git.worktreeRemove (absPathText at) <&> \case
+                                Right () -> ""
+                                Left why -> stays at why
+  where
+    stays at why = "worktree " <> pathText at <> " stays: " <> why <> "\n"
 
 -- | Whether a worktree's top is at this path.
 isWorktree :: (Git :> es, RoFileSystem :> es) => AbsPath -> Eff es Bool
@@ -3923,7 +3938,8 @@ takeOverRun run here = do
             BadInput
             ("run " <> runIdText run)
             ("its own worktree " <> pathText path <> " is gone")
-            ( "git worktree add --detach "
+            -- Git still records a worktree whose directory was deleted, and refuses its path until pruned.
+            ( "git worktree prune && git worktree add --detach "
                 <> pathWord (absPathText path)
                 <> ", then "
                 <> resumeInit run

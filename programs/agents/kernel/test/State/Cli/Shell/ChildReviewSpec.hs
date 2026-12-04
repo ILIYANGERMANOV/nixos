@@ -396,7 +396,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             engineer <- engineerAtReview world
             child <- reviewHere world engineer
             cdInto world "/work"
-            removeWorktree world (ownWorktreeOf child)
+            deleteWorktreeDir world (ownWorktreeOf child)
             refused <- state world ["init", "--resume", child]
             (refused.code, refused.err)
                 `shouldBe` ( 2
@@ -406,7 +406,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                     <> " - its own worktree "
                                     <> Text.pack (ownWorktreeOf child)
                                     <> " is gone"
-                               , "fix: git worktree add --detach "
+                               , "fix: git worktree prune && git worktree add --detach "
                                     <> Text.pack (ownWorktreeOf child)
                                     <> ", then state init --resume "
                                     <> child
@@ -436,6 +436,23 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             w <- readIORef world
             ownWorktreeGone w child
 
+        it "is not started again by a retried init once it stopped" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            cdInto world "/work"
+            again <- state world ("init" : reviewInit engineer)
+            w <- readIORef world
+            (again.code, take 1 again.err, w.others)
+                `shouldBe` ( 2
+                           ,
+                               [ "state init: --notes /review, run "
+                                    <> child
+                                    <> " - it stopped: failed no access, so it works in no worktree"
+                               ]
+                           , []
+                           )
+
         it
             "removes its worktree once its lead ends with it over, its hand-back never made"
             $ \world -> do
@@ -453,6 +470,27 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 w <- readIORef world
                 (stopped.code, stopped.out) `shouldBe` (0, [])
                 ownWorktreeGone w child
+
+        it
+            "keeps its worktree once its lead ends with it over while another live run works there"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                child <-
+                    childJudged
+                        world
+                        engineer
+                        ["R1,R2"]
+                        ["--verdict", "R1=met", "--verdict", "R2=met"]
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                other <- startedIn world ["--notes", "/other"]
+                leadBound world child
+                cdInto world "/work"
+                stopped <- hook world "stop" (agentStop "review-lead" "r1" [])
+                w <- readIORef world
+                (stopped.code, w.others) `shouldBe` (0, [ownWorktreeOf child])
+                cdInto world (ownWorktreeOf child)
+                shown <- succeeded =<< state world ["show"]
+                take 1 shown `shouldBe` ["run: " <> other <> " (engineer)"]
 
         it "keeps its worktree once its lead ends with it live, to resume there" $ \world -> do
             engineer <- engineerAtReview world

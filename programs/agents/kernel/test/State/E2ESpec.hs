@@ -46,6 +46,7 @@ import State.Run.RunGen (
     roundTask,
     taskAddArgs,
  )
+import State.Step.Artifact (shellPath)
 import State.Step.Fan (breakdownName, fanOuts)
 import System.Directory (
     canonicalizePath,
@@ -2759,6 +2760,7 @@ spec = describe "the state binary" $ do
                                     Text.unpack
                                     (["brief", roleText (runnerRole (ChildRuns child))] <> task)
                                 )
+                                repo
                                 (repo.root </> "child")
                         home <- canonicalizePath (repo.root </> ".local" </> "state")
                         own.work `shouldBe` home </> "state" </> "worktrees" </> Text.unpack run
@@ -2770,17 +2772,53 @@ spec = describe "the state binary" $ do
                         doesDirectoryExist own.work `shouldReturn` False
 
             it
-                "starts an architect's review-lead's review run by its brief, in a worktree of its own, gone at its end"
+                "starts an architect's review-lead's review run by its brief from any directory, judging the architect's requirements in a worktree of its own, gone at its end"
                 $ \repo -> do
                     _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
                     for_
-                        [["record", "fuel.set", "low"], ["record", "architect.review"]]
+                        [ ["record", "fuel.set", "low"]
+                        , ["record", "architect.review"]
+                        , ["requirement", "add", "--source", "decision", "A concern of the talk"]
+                        ]
                         (succeeded <=< state bin repo)
                     (run, lead) <-
-                        briefedChild bin repo ["brief", "review-lead"] (repo.root </> "review-notes")
+                        briefedChild
+                            bin
+                            repo
+                            ["brief", "review-lead"]
+                            repo {work = repo.root}
+                            (repo.root </> "review-notes")
+                    done <- reviewedIn bin lead ["R1"] ["--verdict", "R1=met"]
+                    take 2 done `shouldBe` ["HANDBACK READY R1=met findings: none", "Run: " <> run]
+                    doesDirectoryExist lead.work `shouldReturn` False
+
+            it
+                "chains a 10x task's engineer and its review-lead's review run, each started by its brief from the 10x's directory"
+                $ \repo -> do
+                    _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
+                    w1 <- worktree repo "w1"
+                    _ <- brokenDown bin repo [(plainTask "t1" []) {worktree = shellPath w1.work}]
+                    let engineer = w1 {notes = repo.root </> "n1"}
+                    engineerRun <-
+                        briefedInit bin repo ["brief", "engineer", "--task", "t1"] repo engineer.notes
+                            >>= \case
+                                [line, _, "next: state next"]
+                                    | Just run <- Text.stripPrefix "started " line -> pure run
+                                other -> fail ("not started in its task's worktree: " <> show other)
+                    _ <- driveOn bin engineer [Override "spawn_review", Commit]
+                    (run, lead) <-
+                        briefedChild
+                            bin
+                            engineer
+                            ["brief", "review-lead"]
+                            repo
+                            (repo.root </> "review-notes")
                     done <- reviewedIn bin lead [] []
+                    shown <- succeeded =<< state bin engineer ["show"]
                     take 2 done `shouldBe` ["HANDBACK READY findings: none", "Run: " <> run]
                     doesDirectoryExist lead.work `shouldReturn` False
+                    take 1 shown `shouldBe` ["run: " <> engineerRun <> " (engineer)"]
+                    shown `shouldContain` ["step: pick"]
 
             it
                 "runs a user's review where it starts, in a fresh store, and keeps that worktree"
@@ -4140,28 +4178,59 @@ briefedRun bin parent role task child = do
                 [if flag == "<dir>" then child.notes else flag | flag <- flags]
         other -> fail ("no init line: " <> show other)
 
-{- | The child run the parent's brief starts, by these @state@ arguments:
-its one @state init@ line run as written in the parent's worktree, its
-@<dir>@ these notes and its @<branch>@ @main@. The child's id, and the
-worktree of its own its @cd@ line names, where it runs.
+{- | The child run the parent's brief starts, by these @state@ arguments,
+from this directory ('briefedInit'). The child's id, and the worktree of its
+own its @cd@ line names, where it runs.
 -}
-briefedChild :: FilePath -> Repo -> [String] -> FilePath -> IO (Text, Repo)
-briefedChild bin parent briefArgs notes = do
-    said <- succeeded =<< state bin parent briefArgs
-    argv <- case [Text.words line | line <- said, "state init " `Text.isPrefixOf` line] of
-        ["state" : flags] -> pure (map (Text.unpack . filled) flags)
-        _ -> fail ("not one init line: " <> show said)
-    (succeeded =<< state bin parent argv) >>= \case
+briefedChild ::
+    FilePath -> Repo -> [String] -> Repo -> FilePath -> IO (Text, Repo)
+briefedChild bin parent briefArgs from notes =
+    briefedInit bin parent briefArgs from notes >>= \case
         [line, _, cd, "next: state next"]
             | Just run <- Text.stripPrefix "started " line
             , Just top <- Text.stripPrefix "cd " cd ->
                 pure (run, parent {work = Text.unpack top, notes})
         other -> fail ("not started in a worktree of its own: " <> show other)
-  where
-    filled = \case
-        "<dir>" -> Text.pack notes
-        "<branch>" -> "main"
-        word -> word
+
+{- | What the parent's brief's one @state init@ line prints, run as written
+by @sh@ from this directory, its @<dir>@ these notes and its @<branch>@
+@main@: a line that names where it starts works from any directory.
+-}
+briefedInit :: FilePath -> Repo -> [String] -> Repo -> FilePath -> IO [Text]
+briefedInit bin parent briefArgs from notes = do
+    said <- succeeded =<< state bin parent briefArgs
+    line <- case filter ("state init " `Text.isInfixOf`) said of
+        [one] ->
+            pure
+                (Text.replace "<dir>" (Text.pack notes) (Text.replace "<branch>" "main" one))
+        _ -> fail ("not one init line: " <> show said)
+    succeeded =<< shellLine bin from line
+
+{- | A shell line run by @sh@ in the repo's worktree, @state@ on its @PATH@
+as the binary with the calls' store durability ('stateIn').
+-}
+shellLine :: FilePath -> Repo -> Text -> IO Ran
+shellLine bin repo line = do
+    sh <- fromMaybe (error "no sh on PATH") <$> findExecutable "sh"
+    let dir = repo.root </> "state-bin"
+    createDirectoryIfMissing False dir
+    writeExecutable (dir </> "state") . unlines $
+        ["#!" <> sh, "exec '" <> bin <> "' --store-durability unsynced \"$@\""]
+    (exit, out, err) <-
+        readCreateProcessWithExitCode
+            (proc sh ["-c", Text.unpack line])
+                { cwd = Just repo.work
+                , env =
+                    Just
+                        [ (name, if name == "PATH" then dir <> ":" <> value else value)
+                        | (name, value) <- repo.env
+                        ]
+                }
+            ""
+    let code = case exit of
+            ExitSuccess -> 0
+            ExitFailure n -> n
+    pure (Ran code (Text.lines (Text.pack out)) (Text.lines (Text.pack err)))
 
 {- | Every fork of child runs a run of each flow reaches: the run's flow,
 the fork's place and the children's flow.
@@ -4367,7 +4436,12 @@ the parent's await, and removes that worktree.
 childReview :: FilePath -> Repo -> [String] -> [String] -> IO ()
 childReview bin repo groups judgement = do
     (_, lead) <-
-        briefedChild bin repo ["brief", "review-lead"] (repo.root </> "review-notes")
+        briefedChild
+            bin
+            repo
+            ["brief", "review-lead"]
+            repo
+            (repo.root </> "review-notes")
     _ <- reviewedIn bin lead groups judgement
     doesDirectoryExist lead.work `shouldReturn` False
 

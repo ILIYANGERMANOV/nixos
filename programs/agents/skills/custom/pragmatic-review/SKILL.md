@@ -33,7 +33,8 @@ user without `--fixes`: run that line as written, or `state init --notes /tmp/re
 (`--base <ref>` for a branch). `<slug>` is the PR number or the branch, `/` as
 `-`, then `-` and the head's short sha, so a new head starts fresh. When init
 prints `cd <path>`, the run has a worktree of its own: run every later
-`state` as `cd <path> && state ...`. `state` removes it at the run's end. Loop
+command as `cd <path> && ...`, `git`, `ctx`, `gh` and `state` alike, as
+your shell stays where it started. `state` removes it at the run's end. Loop
 `state next`, do what it says and record the outcome, until `DONE` or `READY`.
 
 | State | Run by | Arrows out |

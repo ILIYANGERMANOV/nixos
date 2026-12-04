@@ -32,6 +32,7 @@ module State.Cli.Shell.World (
     cdInto,
     addWorktree,
     removeWorktree,
+    deleteWorktreeDir,
     childWorktree,
     logged,
     loggedIn,
@@ -108,7 +109,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
-import Data.List (find)
+import Data.List (find, isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -167,7 +168,7 @@ import State.Run.Event (
 import State.Run.RunGen (breakdownArgs, plainTask)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
-import System.FilePath ((</>))
+import System.FilePath (splitDirectories, (</>))
 import Test.Hspec (expectationFailure)
 
 {- | Everything outside the process. The worktree's commits on @feat@ are
@@ -514,6 +515,13 @@ removeWorktree world top = modifyIORef' world $ \w ->
             , disk =
                 disk {dirs = disk.dirs `Set.difference` Set.fromList [top, top </> ".git"]}
             }
+
+-- | The worktree at this top deleted by hand, as @rm -rf@ does: its directory gone, git still recording it until a prune.
+deleteWorktreeDir :: IORef World -> FilePath -> IO ()
+deleteWorktreeDir world top = modifyIORef' world $ \w ->
+    let disk = w.disk
+        within dir = splitDirectories top `isPrefixOf` splitDirectories dir
+     in w {disk = disk {dirs = Set.filter (not . within) disk.dirs}}
 
 -- | The log of the worktree's notes' run as written, decoded row by row; it must read.
 logged :: IORef World -> IO [Envelope]

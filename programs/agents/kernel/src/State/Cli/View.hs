@@ -34,7 +34,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime, diffUTCTime)
 import Numeric.Natural (Natural)
-import State.Artifact (uriText)
+import State.Artifact (AbsPath, absPathText, uriText)
 import State.Category.Flow (qualifyEvent)
 import State.Category.Fuel (fuelLabel)
 import State.Category.Graph (
@@ -53,6 +53,7 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
+import State.Cli.Command (pathWord)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
@@ -380,20 +381,23 @@ follows. A role that leads a flow, or runs the children of the run's fork
 and leads their flow ('forkedFlowOf': a review-lead at a review fork or the
 architect's review), a child run, gets its task's fields and the line that
 starts its run under this one, on the task's flow: in the task's worktree
-and notes dir when the breakdown names them; a task the breakdown lacks is
-returned as the failure.
+and notes dir when the breakdown names them, or a review run's in the
+worktree this run works at; a task the breakdown lacks is returned as the
+failure.
 -}
 brief ::
     Steps ->
     OpenGraph ->
     RunState ->
+    -- | The worktree the run works at, where a child review run starts.
+    AbsPath ->
     AgentRole ->
     Maybe TaskId ->
     Either TaskId Text
-brief steps g state agent task = case (leads agent <|> forkedFlowOf g state.at agent, task, fanAt state.at) of
+brief steps g state worktree agent task = case (leads agent <|> forkedFlowOf g state.at agent, task, fanAt state.at) of
     (Just flow, Nothing, Just _) -> Right (initLine state flow "<dir>" (Just "<id>"))
     -- At no fan-out the child takes no task: it names --parent alone.
-    (Just flow, Nothing, Nothing) -> Right (untaskedBrief state flow)
+    (Just flow, Nothing, Nothing) -> Right (untaskedBrief state worktree flow)
     (Just _, Just taskId, _) ->
         maybe
             (Left taskId)
@@ -438,9 +442,9 @@ words, the plan it carries out and when it is done, then the line that
 starts its run under this one. Unlike a task's child, nothing records its
 Fuel line for it.
 -}
-untaskedBrief :: RunState -> FlowName -> Text
-untaskedBrief state = \case
-    ReviewFlow -> reviewBrief state
+untaskedBrief :: RunState -> AbsPath -> FlowName -> Text
+untaskedBrief state worktree = \case
+    ReviewFlow -> reviewBrief state worktree
     flow@EngineerFlow -> requestBrief state flow
     flow@TenXFlow -> requestBrief state flow
     flow@ArchitectFlow -> requestBrief state flow
@@ -448,16 +452,21 @@ untaskedBrief state = \case
 
 {- | A child review run's brief: the parent's Fuel, and the line that starts
 its run on the parent's PR, else its diff from the base: it reviews the
-parent's requirements and hands back once.
+parent's requirements and hands back once. The line starts in the parent's
+worktree, which it @cd@s to first: a lead run through @cd <wt> &&@, as a
+10x's engineer, spawns its review-lead in the session's directory.
 -}
-reviewBrief :: RunState -> Text
-reviewBrief state =
+reviewBrief :: RunState -> AbsPath -> Text
+reviewBrief state worktree =
     Text.unlines
         [ "Fuel: " <> maybe "<low|balanced|max>" fuelLabel state.fuel
         , "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
         , "It reviews the parent run's requirements (state requirements lists them) and hands back once."
         , ""
         ]
+        <> "cd "
+        <> pathWord (absPathText worktree)
+        <> " && "
         <> Text.stripEnd (initLine state ReviewFlow "<dir>" Nothing)
         <> " "
         <> maybe "--base <branch>" (("--pr " <>) . urlText) (Fold.recordedPr state)

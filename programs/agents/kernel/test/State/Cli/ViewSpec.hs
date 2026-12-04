@@ -4,6 +4,7 @@ import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
+import State.Artifact (absPathText)
 import State.Category.Flow (Runner (..))
 import State.Category.Fuel (Fuel (Balanced))
 import State.Cli.Render qualified as Render
@@ -14,6 +15,7 @@ import State.Protocol.Hook (Begin (..), LeadSkill (..))
 import State.Run.Event (
     AgentRole (..),
     Event (Gapped, Noted),
+    Start (..),
     StateName (..),
     runIdText,
  )
@@ -41,7 +43,7 @@ spec = describe "the texts that need no run" $ do
             "is what state brief gives at a step the role does not run, for every step runner"
             $ for_ (agentRoles steps)
             $ \role ->
-                brief steps g (runAt []) role Nothing `shouldBe` Right (briefOf steps role)
+                briefAt steps g (runAt []) role Nothing `shouldBe` Right (briefOf steps role)
 
         it "names every hand-back token for line 1, for every step runner" $
             for_ (agentRoles steps) $ \role ->
@@ -49,7 +51,7 @@ spec = describe "the texts that need no run" $ do
 
         it "names every hand-back token for line 1 at a step the role runs" $ do
             let atImplement = runAt (fuelSet Balanced : take 15 happyPath)
-            brief steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
+            briefAt steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
                 Right text ->
                     take 1 (Text.lines text) == ["## implement_slice"]
                         && all (\word -> ("`" <> word) `Text.isInfixOf` text) tokenWords
@@ -133,7 +135,7 @@ spec = describe "the texts that need no run" $ do
 
         it "gives a reviewer spawned at align_plan that step's brief" $
             beginText steps (Just (g, atAlignPlan)) (SpawnedWorker (AgentRole "reviewer"))
-                `shouldBe` fromRight "" (brief steps g atAlignPlan (AgentRole "reviewer") Nothing)
+                `shouldBe` fromRight "" (briefAt steps g atAlignPlan (AgentRole "reviewer") Nothing)
 
         it
             "gives a reviewer spawned beside the advice, at a step it does not run, no brief"
@@ -164,11 +166,13 @@ spec = describe "the texts that need no run" $ do
             "gives a review-lead at a fork of agents of its role the line that starts its review run under this run"
             $ do
                 let (kids, run) = forkedAt (Agents (AgentRole "review-lead"))
-                (Text.lines <$> brief steps kids run (AgentRole "review-lead") Nothing)
+                (Text.lines <$> briefAt steps kids run (AgentRole "review-lead") Nothing)
                     `shouldSatisfy` either
                         (const False)
                         ( elem
-                            ( "state init --notes <dir> --flow review --parent "
+                            ( "cd "
+                                <> Text.pack (absPathText run.start.worktree)
+                                <> " && state init --notes <dir> --flow review --parent "
                                 <> runIdText run.run
                                 <> " --base <branch>"
                             )
@@ -189,6 +193,8 @@ spec = describe "the texts that need no run" $ do
                     `shouldBe` beginText steps Nothing (CalledSkill TenXSkill)
                 beginText steps Nothing (TypedSkill EngineerSkill Nothing) `shouldSatisfy` \text -> all (`Text.isInfixOf` text) ["`state init ...`", "`state next`"]
   where
+    -- The brief of a run that works where it started.
+    briefAt steps graph run = brief steps graph run run.start.worktree
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)
     atReview = runAt (fuelSet Balanced : take 20 happyPath)
