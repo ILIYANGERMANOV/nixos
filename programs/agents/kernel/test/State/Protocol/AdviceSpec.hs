@@ -8,7 +8,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.Gh (printedPr)
-import Hedgehog (Gen, forAll, (===))
+import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (scopePath)
@@ -33,8 +33,10 @@ import State.Run.EventGen (
     absolutePath,
     corrected,
     fuelSet,
+    genSaid,
     genStart,
     genStopgapEvent,
+    genTaskState,
     genText,
     logOf,
     oneLine,
@@ -75,6 +77,7 @@ import State.Run.RunGen (
     spawnedIn,
     tenXAt,
     tenXGraph,
+    tenXReplay,
     ticketUrl,
     ticketWritten,
     within,
@@ -444,6 +447,15 @@ spec = describe "State.Protocol.Advice" $ do
         "advises spawning the child review run at the review fork, its init moving the run on"
         $ next noFacts (runAt (knobs Balanced <> take 20 happyPath))
             `shouldSatisfy` offers (== ["state brief review-lead"])
+
+    it
+        "says the review fork's child spawns in the foreground where the interface has no background"
+        $ explainedAt (runAt (knobs Balanced <> take 20 happyPath))
+            `shouldSatisfy` any
+                ( \line ->
+                    "  state brief review-lead - " `Text.isPrefixOf` line
+                        && " a review-lead with it in the foreground" `Text.isSuffixOf` line
+                )
 
     describe "pick" $ do
         it "offers pick.loop while a re-review is left" $
@@ -1097,6 +1109,35 @@ spec = describe "State.Protocol.Advice" $ do
                     )
                 )
                 `shouldBe` ["task t1: child c1 running, agent at work, tries 1, held https://pr/1#c"]
+        it "states a child lost at a restart" $
+            filter
+                ("task " `Text.isPrefixOf`)
+                ( factLines
+                    tenXGraph
+                    noFacts
+                    (tenXAt (t1 :| []) [Spawned (childOf "c1" "t1"), Restarted])
+                )
+                `shouldBe` ["task t1: child c1 lost at a restart, tries 1"]
+        it "show_says_a_child_lost_at_a_restart_exactly_where_next_resumes_it"
+            . hedgehog
+            $ do
+                let tasks = t1 :| [t2]
+                events <- forAll (genFanOutEvents tasks)
+                let state = tenXAt tasks events
+                    advice = advise steps tenXGraph noFacts state
+                    shown =
+                        [ runId lost
+                        | "task" : _ : "child" : lost : rest <-
+                            map Text.words (factLines tenXGraph noFacts state)
+                        , "lost at a restart" `Text.isPrefixOf` Text.unwords rest
+                        ]
+                    resumed =
+                        [ resumedChild
+                        | Resume resumedChild why <- advice.action : advice.more
+                        , "lost at a restart" `Text.isPrefixOf` why
+                        ]
+                cover 10 "a child lost at a restart" (not (null shown))
+                Set.fromList shown === Set.fromList resumed
 
     describe "deliver" $ do
         it "spawns in the background only where the interface can" $
@@ -1464,6 +1505,26 @@ genFacts =
         <$> Gen.maybe (Gen.integral (Range.linear 0 300))
         <*> Gen.maybe genPullRequest
         <*> pure []
+
+{- | A fan-out's run over these tasks: children spawned, restarts, resumes,
+hand-backs and task moves on few ids, keeping those the fold accepts.
+-}
+genFanOutEvents :: NonEmpty Task -> Gen [Event]
+genFanOutEvents tasks = do
+    drawn <- Gen.list (Range.linear 0 30) event
+    pure (foldl accepted [] drawn)
+  where
+    child = Gen.element ["c1", "c2", "c3", "c4"]
+    task = Gen.element ["t1", "t2"]
+    event =
+        Gen.choice
+            [ Spawned <$> (childOf <$> child <*> task)
+            , pure Restarted
+            , Resumed . runId <$> child <*> pure Nothing
+            , HandedBack . runId <$> child <*> pure Nothing <*> genSaid
+            , TaskMoved . refTo <$> task <*> genTaskState
+            ]
+    accepted kept e = either (const kept) (const (kept <> [e])) (tenXReplay tasks (kept <> [e]))
 
 genPullRequest :: Gen PullRequest
 genPullRequest =
