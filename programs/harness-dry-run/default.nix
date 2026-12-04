@@ -62,12 +62,14 @@ in
       pkgs.coreutils
       pkgs.git
       pkgs.flock
+      pkgs.jq
       # On the world's PATH, which is this one.
       relay
       verify
     ];
     text = ''
       ${pkgs.lib.toShellVars { claude_bin = "${claude-code}/bin/claude"; }}
+      ${shellCheck.fragment ./drive.sh}
       ${shellCheck.fragment ./harness-dry-run.sh}
     '';
   };

@@ -110,17 +110,23 @@ a_passing_run() {
   [ "$status" -eq 0 ] || fail "exit $status: $output"
 }
 
-@test "unhappy fails on one pr checks call and passes on a second" {
+@test "unhappy passes only on a red CI answer followed by a green one" {
   a_passing_run
-  gh_called "pr checks 1 --watch"
+  ci_answered() { printf '%s\n' "$@" >>"$dir/gh/checks.log"; }
 
   run --separate-stderr verify --unhappy "$dir"
   [ "$status" -eq 1 ]
-  [[ $output == *"FAIL gh pr checks called again after its first answer"* ]]
+  [[ $output == *"FAIL CI answered red, then green"* ]]
 
-  gh_called "pr checks 1 --watch"
+  ci_answered "pass aaa" "fail bbb"
+  run --separate-stderr verify --unhappy "$dir"
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL CI answered red, then green"* ]]
+
+  ci_answered "pass ccc"
   run --separate-stderr verify --unhappy "$dir"
   [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [[ $output == *"PASS CI answered red, then green"* ]]
 }
 
 @test "a store with no run fails, naming the root run it lacks" {
