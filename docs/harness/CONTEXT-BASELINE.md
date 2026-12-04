@@ -15,7 +15,8 @@ instructions is measured against this table.
 
 - **Unit**: first-turn input tokens, cache read and cache write included.
   `k` is thousands.
-- **p50, p90**: nearest rank, so each is a value that happened.
+- **p50** is the median. **p90** is nearest rank, so it is a value that
+  happened.
 - **Parts**: instructions, skill listing and remainder are chars / 4 at
   p50. Remainder is tool schemas, base prompt and brief.
 - **Job**: a subagent's job is `<role> <step>`, the step being the first
