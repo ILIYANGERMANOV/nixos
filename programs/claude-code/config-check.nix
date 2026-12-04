@@ -10,8 +10,9 @@
 # instructions carry the engineering topic.
 #
 # Sizes are programs/agents' budget and budget/'s, each `<ceiling key> <subject>
-# <bytes>` lines, against their ceilings in tokens merged. `.report` prints the table,
-# passing or not (`just skill-budget`).
+# <bytes>` lines, against their ceilings in tokens merged. A size over its ceiling
+# fails the check with an `OVER` line in its log. `.report` is the table
+# (`just skill-budget`), and fails the same way.
 {
   pkgs,
   lib ? pkgs.lib,
@@ -48,7 +49,7 @@ let
   '';
 
   report = pkgs.runCommand "claude-config-report" { nativeBuildInputs = [ compare ]; } ''
-    budget-compare ${allSizes} ${allCeilings} >"$out" || true
+    budget-compare ${allSizes} ${allCeilings} >"$out"
   '';
 in
 assert lib.assertMsg (
@@ -144,20 +145,24 @@ pkgs.runCommand "claude-config-check"
     )}
 
     # Given synthetic byte sizes against token ceilings, each way to break the
-    # budget must fail. 40 bytes is 10 tokens, 41 rounds up to 11.
+    # budget must fail and name the row on stderr, which reaches the build log.
+    # 40 bytes is 10 tokens, 41 rounds up to 11.
     echo '{"a": 10, "b": 10}' >ceilings.json
     rejects() {
       printf '%s' "$1" >bad-sizes
-      if budget-compare bad-sizes ceilings.json >/dev/null 2>&1; then
+      if budget-compare bad-sizes ceilings.json >/dev/null 2>err; then
         echo "budget-compare accepted: $1" >&2
         exit 1
       fi
+      [ "$(cat err)" = "$2" ] ||
+        { echo "budget-compare on $1 wrote to stderr: $(cat err)" >&2; exit 1; }
     }
-    rejects $'a x 41\nb x 40\n'
-    rejects $'a x 40\nb x 40\nc x 1\n'
-    rejects $'a x 40\n'
+    rejects $'a x 41\nb x 40\n' 'OVER a x 11 > 10'
+    rejects $'a x 40\nb x 40\nc x 1\n' 'OVER c x 1 > none'
+    rejects $'a x 40\n' 'b: a ceiling nothing measures'
     printf 'a x 40\nb x 40\n' >good-sizes
-    budget-compare good-sizes ceilings.json >/dev/null
+    budget-compare good-sizes ceilings.json >/dev/null 2>err
+    [ ! -s err ] || { echo "budget-compare passed with stderr: $(cat err)" >&2; exit 1; }
 
     budget-compare ${allSizes} ${allCeilings} >"$out"
   ''
