@@ -82,9 +82,11 @@ Every run is Haiku at low effort, with caps on turns and dollars.
 | `flow`, Fuel Max | 3 leads: architect, engineer, 10x | lead 300 turns, $3; worker 200 turns, $2 | $10 per flow |
 | `flow`, `--fuel low` | 3 leads | same | $3 per flow |
 
-- `first` has one case per advice kind in the goldens and one per worker
-  brief. It prints the count in its summary line. It was 90 when first
-  counted: about $3-10 and 25-45 minutes.
+- `first` has up to 3 cases per lead and advice kind across the goldens.
+  The flow goldens come first; `arms.txt` fills the kinds still under the
+  cap. It adds one case per worker brief, up to 3 per role.
+- It prints the count in its summary line. The goldens gave 68 lead cases
+  when last counted: about $3-10 and 25-45 minutes in all.
 - A flow may take a few hours.
 - Each Claude call times out: 3 minutes in `first`, 1 hour in `flow`.
 

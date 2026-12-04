@@ -1,8 +1,8 @@
 """Mode `first`: Haiku sees one start context and names its first action.
 
 The cases come from the kernel itself: the advice goldens give a lead's start
-contexts, a few per flow and advice kind, and `arms.txt` the kinds no flow
-golden shows; `state brief` in a sandbox run gives each worker role's. Every
+contexts, a few per lead and advice kind, the flow goldens first and
+`arms.txt` filling the kinds still under the cap; `state brief` in a sandbox run gives each worker role's. Every
 case runs `TRIALS` times with no tools, the answer forced into
 `ANSWER_SCHEMA`, and its verdict is the advice module's."""
 
@@ -33,8 +33,8 @@ from claude import Limits, Result, RunFailed, argv, run, run_facts, spend
 from sandbox import Bundle, Sandbox, create, env, stdout
 
 TRIALS = 3
-# Cases per flow golden and advice kind: enough to see a pattern, few enough
-# to stay cheap.
+# Cases per lead and advice kind, across every golden that lead reads: enough
+# to see a pattern, few enough to stay cheap.
 PER_KIND = 3
 # Unprobed: the answer is one StructuredOutput call, then the run ends, so 2
 # turns should do. 3 leaves room; the budget caps the cost.
@@ -162,23 +162,15 @@ class Block:
 
 
 def lead_cases(goldens: Mapping[str, str]) -> list[Case]:
-    """Up to `PER_KIND` blocks per flow golden and advice kind, and the
-    `arms.txt` blocks of every kind no flow golden shows."""
-    flows = {
-        name: blocks(text) for name, text in sorted(goldens.items()) if name != ARMS
-    }
-    shown = {block.kind for found in flows.values() for block in found}
+    """Up to `PER_KIND` blocks per lead and advice kind across its goldens:
+    the flow goldens first, then `arms.txt` filling the kinds still under the
+    cap."""
+    order = [*sorted(name for name in goldens if name != ARMS), ARMS]
     return [
-        *(
-            lead_case(golden, block)
-            for golden, found in flows.items()
-            for block in first_per_kind(found)
-        ),
-        *(
-            lead_case(ARMS, block)
-            for block in blocks(goldens[ARMS])
-            if block.kind not in shown
-        ),
+        lead_case(golden, block)
+        for golden, block in first_per_kind(
+            (golden, block) for golden in order for block in blocks(goldens[golden])
+        )
     ]
 
 
@@ -208,13 +200,18 @@ def named(golden: str) -> list[tuple[str, str]]:
     return found
 
 
-def first_per_kind(found: Iterable[Block]) -> list[Block]:
-    taken: dict[str, int] = {}
-    picked: list[Block] = []
-    for block in found:
-        taken[block.kind] = taken.get(block.kind, 0) + 1
-        if taken[block.kind] <= PER_KIND:
-            picked.append(block)
+def first_per_kind(
+    found: Iterable[tuple[str, Block]],
+) -> list[tuple[str, Block]]:
+    """The first `PER_KIND` blocks per lead and advice kind: goldens that
+    share a lead share its cap."""
+    taken: dict[tuple[Source, str], int] = {}
+    picked: list[tuple[str, Block]] = []
+    for golden, block in found:
+        key = (LEADS[golden], block.kind)
+        taken[key] = taken.get(key, 0) + 1
+        if taken[key] <= PER_KIND:
+            picked.append((golden, block))
     return picked
 
 

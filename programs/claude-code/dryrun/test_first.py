@@ -50,10 +50,25 @@ def test_a_flow_golden_gives_at_most_its_cap_per_advice_kind() -> None:
     ]
 
 
-def test_arms_give_only_the_kinds_no_flow_golden_shows() -> None:
-    cases = lead_cases({"engineer": END, "arms": END + DONE})
+def test_goldens_of_one_lead_share_its_cap_per_advice_kind() -> None:
+    cases = lead_cases({"engineer": SPAWN * PER_KIND, "slices": SPAWN, "arms": ""})
 
-    assert [case.id for case in cases] == ["engineer:e1", "arms:d1"]
+    assert [case.id.split(":")[0] for case in cases] == ["engineer"] * PER_KIND
+
+
+def test_each_lead_has_its_own_cap_per_advice_kind() -> None:
+    cases = lead_cases({"engineer": SPAWN * PER_KIND, "architect": SPAWN, "arms": ""})
+
+    assert "architect:s1" in [case.id for case in cases]
+
+
+def test_arms_fill_only_the_kinds_still_under_the_cap() -> None:
+    cases = lead_cases({"engineer": END * PER_KIND + SPAWN, "arms": END + SPAWN + DONE})
+
+    assert [case.id for case in cases if case.id.startswith("arms:")] == [
+        "arms:s1",
+        "arms:d1",
+    ]
 
 
 def test_a_case_expects_the_action_its_advice_asks() -> None:

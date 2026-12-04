@@ -259,7 +259,13 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
             "usage": None,
         },
     )
-    handback = HandbackRefused(back.reason) if isinstance(back, Deny) else Took()
+    match back:
+        case Allow():
+            handback: HandbackOutcome = Took()
+        case Deny(reason):
+            handback = HandbackRefused(reason)
+        case _:
+            assert_never(back)
     stream, _ = keep_stream(shim.sandbox, role, output)
     append(
         shim.sandbox,
