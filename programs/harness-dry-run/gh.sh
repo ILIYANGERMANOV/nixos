@@ -215,9 +215,6 @@ update() {
 checks() {
   local sha verdict
   sha=$(head_oid)
-  if [[ ! -f $dir/first-checked-sha ]]; then
-    echo "$sha" >"$dir/first-checked-sha"
-  fi
   verdict=$(verdict "$sha")
   echo "$verdict $sha" >>"$dir/checks.log"
   printf 'ci\t%s\t0s\thttps://github.com/harness-dry-run/toy/actions/runs/1\n' "$verdict"
@@ -228,18 +225,25 @@ checks() {
 # The failed steps' log, as gh prints it: job, step, then the line. Nothing
 # while the run is green.
 run_log() {
-  local now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
-  now=$(verdict "$(head_oid)")
+  local sha now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
+  sha=$(head_oid)
+  now=$(verdict "$sha")
   [[ $now == fail ]] || return 0
   printf '%s ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.\n' "$at"
   printf '%s ##[error]The operation was canceled.\n' "$at"
 }
 
-# The CI verdict on the head commit $1.
+# The CI verdict on the head commit $1. The first head it sees is the one
+# red-once fails.
 verdict() {
+  local first
+  if [[ ! -f $dir/first-checked-sha ]]; then
+    echo "$1" >"$dir/first-checked-sha"
+  fi
+  first=$(cat "$dir/first-checked-sha")
   case "${HARNESS_DRY_RUN_CI-green}" in
     green) echo pass ;;
-    red-once) red_once "$1" ;;
+    red-once) red_once "$1" "$first" ;;
     *)
       echo "fake gh: HARNESS_DRY_RUN_CI is green or red-once, not $HARNESS_DRY_RUN_CI" >&2
       exit 1
@@ -247,9 +251,9 @@ verdict() {
   esac
 }
 
-# Red on the first head checked until a rerun, green on any later head.
+# Red on the first head $2 until a rerun, green on any later head.
 red_once() {
-  if [[ $1 == "$(cat "$dir/first-checked-sha" 2>/dev/null)" && ! -f $dir/rerun ]]; then
+  if [[ $1 == "$2" && ! -f $dir/rerun ]]; then
     echo fail
   else
     echo pass
