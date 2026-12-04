@@ -155,13 +155,15 @@ let
 
   # Remote Control flags. Both start sessions in auto mode. A repository's
   # sessions each get their own git worktree, so sessions in one repository
-  # never edit the same files.
+  # never edit the same files. Ten sessions per repository, so sessions left
+  # open never block a new one: a live session measured about 0.5 GiB, and ten
+  # fit the agents' memory budget of the large factory.
   remoteControlArgs = {
     repo = [
       "--spawn"
       "worktree"
       "--capacity"
-      "3"
+      "10"
       "--permission-mode"
       "auto"
     ];
