@@ -66,7 +66,7 @@ let
     lib.fileset.unions [
       (lib.fileset.fileFilter (file: file.name == "fragments") (root + "/programs/claude-code"))
       (lib.fileset.difference shellFiles (root + "/programs/software-factory"))
-      (root + "/programs/software-factory/trust.sh")
+      (import ../software-factory { inherit pkgs lib; }).trustScript
     ]
   );
   githubSource = source (root + "/.github");

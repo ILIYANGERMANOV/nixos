@@ -425,6 +425,8 @@ in
 
   shellTests = import ./check.nix { inherit pkgs lib; };
 
-  # Claude Code's trust records (trust.sh), as a fragment for claude-relay.
+  # Claude Code's trust records (trust.sh), as a fragment for claude-relay,
+  # and the file itself for relay.bats, which assembles claude-relay.
   trustFragment = fragment ./trust.sh;
+  trustScript = ./trust.sh;
 }
