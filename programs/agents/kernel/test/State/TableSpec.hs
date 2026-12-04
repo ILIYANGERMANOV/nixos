@@ -118,7 +118,7 @@ spec = describe "State.Table" $ do
   where
     -- 'Steps' has no Eq: what is checked is the list of problems.
     problems = fromLeft [] . parseSteps
-    deferral = "in the background or not as its option says"
+    deferral = "in the background or not as its SPAWN line says"
     asObject = \case
         Object obj -> Just obj
         _ -> Nothing

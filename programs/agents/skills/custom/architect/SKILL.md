@@ -177,9 +177,10 @@ for each consumer.
 
 Never answer from memory. When you are unsure of a fact, research it:
 `research` spawns a researcher, in the background when `SPAWN` says
-`background: yes`. Research never blocks the talk: say what you sent it to
-find, answer what you can now, and go on. When it lands, say so and fold its
-facts into your next answer. Look for the standards, formal or de facto,
+`background: yes`. Then say what you sent it to find. In the background it
+never blocks the talk: answer what you can now and go on. In the foreground
+you wait for it. When it lands, say so and fold its facts into your next
+answer. Look for the standards, formal or de facto,
 that apply. A brief names `roots: <path> at origin/main <sha>` and the
 area's rule files.
 
@@ -238,8 +239,11 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    - `Fuel:` this run's level, unless the user names another.
 
    Its `state init --parent <run>` moves this run back to the talk.
-3. **Manage.** The talk goes on while it builds.
-   - Its questions come to your `state pending`: answer, park or rule each.
+3. **Manage.** A background engineer builds while the talk goes on. A
+   foreground one, as a subagent architect spawns, holds you until it hands
+   back: then act on its report.
+   - Its questions come to your `state pending` while it runs in the
+     background: answer, park or rule each.
      A Design or Scope call is the user's: ask it as for any `ASK`.
    - CI and an answer that could not reach its run: as the **Delegate**
      rule's CI and Answers bullets in `~/.claude/skills/chief/SKILL.md`

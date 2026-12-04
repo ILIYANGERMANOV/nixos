@@ -31,7 +31,7 @@ let
 
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
   # subagent's run spawns in the foreground. A lead's text defers to it.
-  spawnMode = "in the background or not as its option says";
+  spawnMode = "in the background or not as its SPAWN line says";
 
   # A code-writing role's prose: building.md points at the engineering
   # instructions, so the two travel together.

@@ -448,6 +448,15 @@ spec = describe "State.Protocol.Advice" $ do
         $ next noFacts (runAt (knobs Balanced <> take 20 happyPath))
             `shouldSatisfy` offers (== ["state brief review-lead"])
 
+    it
+        "says the review fork's child spawns in the foreground where the interface has no background"
+        $ explainedAt (runAt (knobs Balanced <> take 20 happyPath))
+            `shouldSatisfy` any
+                ( \line ->
+                    "  state brief review-lead - " `Text.isPrefixOf` line
+                        && " a review-lead with it in the foreground" `Text.isSuffixOf` line
+                )
+
     describe "pick" $ do
         it "offers pick.loop while a re-review is left" $
             next noFacts (atPick Balanced [])
