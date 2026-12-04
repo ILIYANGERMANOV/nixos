@@ -20,6 +20,11 @@ let
     touchSsh = lib.getExe yubikey.ssh;
   };
   handy = import ../handy { inherit pkgs; };
+  harnessDryRun = import ../harness-dry-run {
+    inherit pkgs;
+    inherit (claude) kategory;
+    claude-code = claude.factory.unwrapped;
+  };
   keyedJsonUpdate = import ../keyed-json { inherit pkgs; };
 
   # Same text and same shellcheck phase, without building what the text names:
@@ -255,6 +260,8 @@ in
           pkgs.git
           # ghcid.sh finds its daemon with pgrep.
           pkgs.procps
+          # harness-dry-run.sh serialises runs with it.
+          pkgs.flock
         ];
       }
       ''
@@ -271,6 +278,8 @@ in
     ++ [
       typos.cli
       tempFactory.cli
+      (dry harnessDryRun.cli)
+      harnessDryRun.gh
       handy.apply
       keyedJsonUpdate
       yubikey.ssh

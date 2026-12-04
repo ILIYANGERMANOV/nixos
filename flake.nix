@@ -233,6 +233,12 @@
             inherit pkgs;
             inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) claude-kategory;
           };
+          # harness-dry-run-harness's own PATH finds the fake gh first.
+          harness-dry-run =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).check;
         }
         # opencode-kategory run offline against what it promises: see
         # programs/opencode/check.sh. Where `llm-agents` has an OpenCode.
@@ -357,6 +363,13 @@
               inherit inputs pkgs;
               root = self;
             }).kategory;
+          # claude-kategory with a fake gh: what `harness-dry-run` builds from
+          # the checkout under test.
+          harness-dry-run-harness =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).harness;
           # The same harness in OpenCode on DeepSeek, in ~/.opencode-kategory:
           # `nix run github:ILIYANGERMANOV/nixos#opencode-kategory`.
           opencode-kategory =
