@@ -233,7 +233,7 @@ sequenceDiagram
   participant Hook as state-resume hook
   participant New as New agent
   participant State as state (kernel)
-  Old-xOld: crash, or context past its budget
+  Old-xOld: crash, or context past its warn limit
   Note over Old: context guard: commit, push, state note, state handover
   New->>Hook: session starts
   Hook->>State: record restarted, if agents were at work
@@ -260,12 +260,16 @@ from the same state.
 - **The user's request.** A typed `/<role> <request>` is logged as the
   run's goal when the session binds; `/<role> resume <run>` never is. A
   lead spawned in the background gets its brief as its goal.
-- **A context past its budget.** The context guard stops the agent
-  ([what it says](GUARDRAILS.md#guards)). A `state` lead runs `state note`
+- **A context past its warn limit.** The context guard tells the agent
+  to hand over ([what it says](GUARDRAILS.md#guards)). A `state` lead
+  enters handover mode there, and may run past the limit while its agents
+  hand back. A top-level lead's hard stop lies far beyond, and is no dead
+  stop: it is told again to hand over and relay. A `state` lead runs `state note`
   and `state handover`, which refuses while a run the user started has no
   goal, or a written plan is not registered. A subagent's caller then spawns a fresh one; for a top-level
-  lead, the user runs `/<role> resume <run>` in a fresh session, whose
-  first command is `state init --resume <run>`.
+  lead, a successor session takes the run on, or with none the user runs
+  `/<role> resume <run>` in a fresh session, whose first command is
+  `state init --resume <run>`.
 - **A child run.** A 10x or chief wakes a child that waits with `RESUME
   <child>`; the parent's log records `Resumed`.
 

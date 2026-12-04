@@ -62,7 +62,7 @@ A full check (`just check`, the whole test suite) takes minutes. Spend it once.
 
 ## Context budget
 
-- Stay under the budget the context guard names (300k-400k by role). Past
+- Stay under the budget the context guard names (300k-600k by role). Past
   it: if you changed files, commit, and push if the branch is pushed. Then hand
   back a short note - files touched, decisions, what remains, how to verify -
   and stop. The orchestrator continues with a fresh agent briefed from that

@@ -21,6 +21,7 @@ module State.Protocol.Advice (
     skippable,
     advise,
     heldBy,
+    drained,
     deliver,
     deliverMore,
     handsBack,
@@ -132,6 +133,8 @@ import State.Protocol.Record (
     sliceAddUsage,
     spawnChildOption,
  )
+import State.Protocol.Relay (childLeadRoom)
+import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
 import State.Review.Reviewer (
     ReviewerId,
@@ -288,19 +291,22 @@ import System.FilePath ((</>))
 
 {- | What GitHub, git and the children's logs say, read by the shell before
 it advises. @ended@ is the running children whose own log shows their run
-over; @lastLogged@ the others, each with its log's newest line's time.
+over; @lastLogged@ the others, each with its log's newest line's time;
+@launcher@ the command @AGENT_RELAY@ names, which starts a successor session
+after a context handover ("State.Protocol.Relay").
 -}
 data Facts = Facts
     { changedLines :: Maybe Natural
     , pr :: Maybe PullRequest
     , ended :: [RunId]
     , lastLogged :: [(RunId, UTCTime)]
+    , launcher :: Maybe Text
     }
     deriving stock (Eq, Show)
 
--- | The facts of a command that reads none: no PR, no changed lines, no child's log.
+-- | The facts of a command that reads none: no PR, no changed lines, no child's log, no launcher.
 nothingRead :: Facts
-nothingRead = Facts Nothing Nothing [] []
+nothingRead = Facts Nothing Nothing [] [] Nothing
 
 {- | @git diff --numstat@'s added plus deleted lines, as the Quality table
 counts them: generated lockfiles and binary files add none.
@@ -1029,24 +1035,29 @@ atOnce at ended state =
             , Tasked task <- [Task.childTaskId child]
             ]
         , record = owedRecords here
-        , resume =
-            [ ( task
-              , Resume
-                    c.child.run
-                    ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
-              )
-            | (qid, kind, answer) <- given state
-            , Just c <- [Work.askedBy here qid]
-            , c `elem` waiting
-            , Tasked task <- [Task.childTaskId c.child]
-            ]
-                <> lost
+        , resume = take room resumes
         , spawn =
-            [ (task.id, Spawn (taskRole task) (Just (ForTask task.id)))
-            | task <- Work.ready Task.kind (askingChildren state) here
-            ]
+            take
+                (room - length resumes)
+                [ (task.id, Spawn (taskRole task) (Just (ForTask task.id)))
+                | task <- Work.ready Task.kind (askingChildren state) here
+                ]
         }
   where
+    -- A resume or a spawn starts a child lead: at most 'maxChildLeads' work at once.
+    room = fromIntegral (childLeadRoom state)
+    resumes =
+        [ ( task
+          , Resume
+                c.child.run
+                ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
+          )
+        | (qid, kind, answer) <- given state
+        , Just c <- [Work.askedBy here qid]
+        , c `elem` waiting
+        , Tasked task <- [Task.childTaskId c.child]
+        ]
+            <> lost
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
     -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
@@ -1617,6 +1628,60 @@ heldBy start workers advice = case workers of
             <> tshow worker.spawnedAt
             <> " \"<why>\" for a lost one"
         ]
+
+{- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
+no new work, a researcher alone. A spawn of any other role or a resume
+becomes a wait on a worker or the child leads at work; once none is, the
+handover while the lead drains, its session's end once it handed over. The
+run's other lines, such as recording a hand-back, stand.
+-}
+drained ::
+    Relay.Ending -> Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
+drained ending handing workers tasks advice =
+    advice
+        { action = if starts advice.action then waited else advice.action
+        , more = filter (not . starts) advice.more
+        , facts = drainFact : advice.facts
+        }
+  where
+    waited = case (workers, NonEmpty.nonEmpty tasks, handing) of
+        (worker : _, _, _) -> AwaitWorker worker
+        ([], Just atWork, _) -> AwaitChildren atWork
+        ([], Nothing, Relay.Drains) ->
+            Run
+                ( one
+                    Relay.handoverCommand
+                    "no agent is at work: hand the run over, a fresh session takes it on"
+                )
+        ([], Nothing, Relay.HandedOn) -> Run (one command why)
+    (command, why) = case ending of
+        Relay.Launches line ->
+            ( line
+            , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
+            )
+        Relay.EndsByHand ->
+            ( "state show"
+            , "the handover is recorded: end this session, a fresh one takes the run on"
+            )
+    drainFact =
+        "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
+    starts = \case
+        -- Once handed over, a researcher's findings would reach no handover.
+        Spawn role _ -> handing == Relay.HandedOn || not (Relay.spawnsInHandover (Just role))
+        Resume _ _ -> True
+        Ask _ _ -> False
+        Triage _ _ -> False
+        AwaitAnswer _ -> False
+        OnHold _ _ -> False
+        AwaitOn _ _ -> False
+        TriageStop {} -> False
+        TriageHandback _ _ -> False
+        AwaitWorker _ -> False
+        AwaitChildren _ -> False
+        AwaitMerge _ -> False
+        Run _ -> False
+        Stopped _ -> False
+        Done _ -> False
 
 {- | Whether a spawn may run in the background where the interface can. A
 reviewer runs in the foreground: its review-lead is often a subagent, and a

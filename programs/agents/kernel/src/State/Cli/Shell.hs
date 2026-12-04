@@ -17,6 +17,8 @@ import Control.Applicative ((<|>))
 import Control.Exception (IOException)
 import Control.Monad ((<=<))
 import Control.Monad qualified as Monad
+import Data.Aeson qualified as Aeson
+import Data.Bifunctor (bimap)
 import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -239,7 +241,9 @@ import State.Protocol.Hook (
     aboutRun,
     callOf,
     delivery,
+    drainOf,
     encodeReply,
+    flowSkill,
     followedAt,
     hookName,
     hookSources,
@@ -253,6 +257,7 @@ import State.Protocol.Hook (
     parseHookEvent,
     replyOf,
     restartOf,
+    selfResumeSource,
     sessionOf,
     silent,
     sliceSentSource,
@@ -268,6 +273,8 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
+import State.Protocol.Relay (ContextLimits, ContextSize (..))
+import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
@@ -370,6 +377,12 @@ import State.Run.Place (
     relocate,
  )
 import State.Run.Place qualified as Place
+import State.Run.SelfResume (
+    RelayRefusal (..),
+    SelfResume (..),
+    SpawnRefusal,
+    Successor,
+ )
 import State.Run.Stall (Activity (..), OpenSpan (..), stallAfter, stalls)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -584,7 +597,7 @@ jobReply steps name input call job = case job of
                             Nothing -> pure Quiet
                 Edits _ -> pure Quiet
                 Writes _ -> pure Quiet
-                Spawns -> pure Quiet
+                Spawns spawned -> maybe Quiet Deny <$> spawnHeld call.session run spawned
             Nothing -> do
                 began <-
                     maybe
@@ -609,6 +622,54 @@ jobReply steps name input call job = case job of
             replyOf job
                 <$> telling name bound (bindAnswer steps name call bind slot bound)
     Ends end -> replyOf job <$> agentsEnded steps input call end
+
+{- | The context limits @AGENT_CONTEXT_LIMITS@ names (@hooks/context.json@):
+none when it names no file, so the hook records nothing. A file that does not
+read is told.
+-}
+contextLimits ::
+    (Environment :> es, RoFileSystem :> es) =>
+    Eff es (Either Text (Maybe ContextLimits))
+contextLimits =
+    lookupEnv "AGENT_CONTEXT_LIMITS" >>= \case
+        Nothing -> pure (Right Nothing)
+        Just path ->
+            FileSystem.readText path <&> \case
+                Nothing -> Left (unread path "no such file")
+                Just text ->
+                    bimap
+                        (unread path . Text.pack)
+                        Just
+                        (Aeson.eitherDecodeStrict (encodeUtf8 text))
+  where
+    unread path why =
+        "state hook context: AGENT_CONTEXT_LIMITS "
+            <> Text.pack path
+            <> ": "
+            <> why
+            <> "\n"
+
+{- | Why the run holds its lead's spawn of this role ("State.Protocol.Relay"),
+naming the run: none for a run whose log does not read.
+-}
+spawnHeld ::
+    (Shell es) => Maybe SessionId -> RunId -> Maybe AgentRole -> Eff es (Maybe Text)
+spawnHeld session run spawned =
+    onLog (\_ loaded -> ([], Right (spawnRefusalIn session loaded spawned))) run
+        <&> either (const Nothing) (fmap (aboutRun run . Relay.spawnHeldText))
+
+{- | Why the run refuses this session's spawn of this role: none once the
+run is over.
+-}
+spawnRefusalIn ::
+    Maybe SessionId -> Loaded -> Maybe AgentRole -> Maybe SpawnRefusal
+spawnRefusalIn session run spawned
+    | Fold.over run.state = Nothing
+    | otherwise =
+        Relay.spawnRefusal
+            (Relay.modeOf session (keptLines run))
+            (Relay.childLeadsAtWork run.state)
+            spawned
 
 -- | Marks the caller a lead of the skill it began; a disk error is told, the skill begins regardless.
 markLead :: (Shell es) => Call -> LeadSkill -> Eff es Text
@@ -752,6 +813,7 @@ wantAt steps name call want bound linked = case want of
     ResumeRun _ -> atRun steps name call want bound
     SpawnRole _ _ -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
+    ContextGrew _ _ -> atRun steps name call want bound
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
@@ -1308,6 +1370,7 @@ unreadByHook name unread = case name of
     RouteHook -> ""
     BeginHook -> ""
     StopHook -> ""
+    ContextHook -> ""
   where
     byHand =
         "state hook "
@@ -1345,40 +1408,56 @@ runAnswer steps call found want = case want of
     SpawnRole spawned spawn -> do
         parent <- callerSpan call
         (facts, told) <- readFacts
-        onHook facts.pr $ \stamp run ->
-            -- At a fork, or a choice with one pick into it, the spawn of its worker opens a child; elsewhere it records nothing.
-            let opening =
-                    [ (Cli, event)
-                    | Just role <- [spawned]
-                    , event <- spawnedAt steps run.g run.state.at role
-                    ]
-             in case commit
-                    stamp
-                    run
-                    (opening <> spanStarted run parent spawn <> sliceSent run spawn) of
-                    -- A refused opening (a budget used up) or slice's worker still records its span: the agent runs either way.
-                    Left refusal ->
-                        ( either
-                            (const [])
-                            (map (.envelope) . fst)
-                            (commit stamp run (spanStarted run parent spawn))
-                        , failureText "spawn" (explainIn run.g run.state refusal)
-                        )
-                    Right (written, after) ->
-                        let opened = take (length opening) written
-                            (new, action, out) = adviceOf steps facts told Nothing stamp after
-                            warning = case (action, spawned) of
-                                (Advice.Spawn advised _, Just role) -> offAdvice steps after.state.at advised role
-                                _ -> Nothing
-                            -- A recorded spawn tells its child's budget instead: parallel spawns would each repeat the advice.
-                            adviceText = case opened of
-                                [] -> out.text
-                                _ : _ -> ""
-                         in ( map (.envelope) written <> new
-                            , (childrenTold after.g (const (printed . recordedLines)) after.state opened).text
-                                <> adviceText
-                                <> foldMap (<> "\n") warning
+        let spawnLogged stamp run =
+                -- At a fork, or a choice with one pick into it, the spawn of its worker opens a child; elsewhere it records nothing.
+                let opening =
+                        [ (Cli, event)
+                        | Just role <- [spawned]
+                        , event <- spawnedAt steps run.g run.state.at role
+                        ]
+                 in case commit
+                        stamp
+                        run
+                        (opening <> spanStarted run parent spawn <> sliceSent run spawn) of
+                        -- A refused opening (a budget used up) or slice's worker still records its span: the agent runs either way.
+                        Left refusal ->
+                            ( either
+                                (const [])
+                                (map (.envelope) . fst)
+                                (commit stamp run (spanStarted run parent spawn))
+                            , failureText "spawn" (explainIn run.g run.state refusal)
                             )
+                        Right (written, after) ->
+                            let opened = take (length opening) written
+                                (new, action, out) = adviceOf steps facts told Nothing stamp after
+                                warning = case (action, spawned) of
+                                    (Advice.Spawn advised _, Just role) -> offAdvice steps after.state.at advised role
+                                    _ -> Nothing
+                                -- A recorded spawn tells its child's budget instead: parallel spawns would each repeat the advice.
+                                adviceText = case opened of
+                                    [] -> out.text
+                                    _ : _ -> ""
+                             in ( map (.envelope) written <> new
+                                , (childrenTold after.g (const (printed . recordedLines)) after.state opened).text
+                                    <> adviceText
+                                    <> foldMap (<> "\n") warning
+                                )
+        onHook facts.pr $ \stamp run -> case spawnRefusalIn stamp.session run spawned of
+            -- The route hook denies it: the refusal is logged in place of a span, as no agent runs.
+            Just why ->
+                either
+                    (\refusal -> ([], failureText "spawn" (explainIn run.g run.state refusal)))
+                    (\(written, _) -> (map (.envelope) written, recordedLines written))
+                    ( commit
+                        stamp
+                        run
+                        [ ( selfResumeSource run.state.run ((.toolCall) <$> spawn) refusal
+                          , SelfResumed refusal
+                          )
+                        | let refusal = SpawnRefused spawned why
+                        ]
+                    )
+            Nothing -> spawnLogged stamp run
     StartsSpan spawn -> do
         parent <- callerSpan call
         -- A subagent's spawn is no step of the flow, so GitHub is not asked.
@@ -1448,6 +1527,25 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
+    -- The log is read only once the context crossed a limit: the hook runs after every tool.
+    ContextGrew toolCall size ->
+        contextLimits >>= \case
+            Left why -> pure why
+            Right Nothing -> pure ""
+            Right (Just limits) ->
+                case Relay.crossings (Relay.limitsFor limits ((.role) =<< call.agent)) size of
+                    [] -> pure ""
+                    crossed -> onHook Nothing $ \stamp run ->
+                        let logged =
+                                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                                | step <- Relay.crossedStep size.tokens <$> crossed
+                                ]
+                         in case commit stamp run logged of
+                                Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                                Right (written, _) ->
+                                    ( map (.envelope) written
+                                    , recordedLines written <> foldMap Relay.crossingText crossed
+                                    )
   where
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead
@@ -1591,7 +1689,9 @@ execute steps = \case
                 ( \stamp run -> record stamp run (repeat Cli) (unlogged (focusPlan run target summary))
                 )
     Tasks -> tasks
-    HandOver handover -> handOver handover
+    HandOver handover -> handOver steps handover
+    RelaySuccessor successor -> relaySuccessor steps successor
+    RelayEnded -> relayEnded
     ShowArtifact ref -> showArtifact ref
     MoveGap ref move -> moveGap ref move
     OnRun (Record (NeedDone ref note)) -> closeNeed ref note
@@ -2161,8 +2261,8 @@ append; one gone or unreadable is skipped and named, and never refuses the
 handover (R7). A packet that lacks what a fresh agent needs ('missingOf') is
 refused first, one fix line per item.
 -}
-handOver :: (Shell es) => Handover -> Eff es (Either Failure Text)
-handOver handover = do
+handOver :: (Shell es) => Steps -> Handover -> Eff es (Either Failure Text)
+handOver steps handover = do
     again <- rereadable
     fmap (.text) . orNoRun
         <$> appendingOn
@@ -2175,17 +2275,124 @@ handOver handover = do
                             <> "resume with: "
                             <> resumeInit run.state.run
                             <> "\n"
-                 in case missingOf run.state run.logged of
-                        [] ->
+                    drain = drainOf steps run.state
+                    -- The drain finished only once no agent is at work, whatever the reason.
+                    drained =
+                        [ SelfResumed DrainFinished
+                        | Relay.draining (keptEvents run)
+                        , drain == Relay.Drained
+                        ]
+                 in case (missingOf run.state run.logged, handover.reason, drain) of
+                        -- A fresh session would lose the agents at work: the run drains first (#649).
+                        ([], Event.Context, Relay.Busy) -> (eventsOnly [], Left stillAtWork)
+                        ([], _, _) ->
                             ending
                                 again
                                 []
                                 stamp
                                 run
-                                (Right (Plan [HandedOver handover] (\_ written -> printed (said written))))
+                                ( Right
+                                    (Plan (drained <> [HandedOver handover]) (\_ written -> printed (said written)))
+                                )
                         -- No Refused event: the check guards no edge of the run's flow,
                         -- so the log has nothing to warn of; the agent fills and reruns.
-                        missing : more -> (eventsOnly [], Left (incomplete (missing :| more)))
+                        (missing : more, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
+            )
+
+-- | A context handover refused while agents are at work: exit 2.
+stillAtWork :: Failure
+stillAtWork =
+    Failure
+        { exit = BadInput
+        , what = "agents are at work"
+        , why = "a fresh session would lose them, so the run drains first"
+        , fix =
+            "wait for their hand-backs and record them, as state next tells, then rerun this handover"
+        }
+
+{- | @state relay successor@: whether a successor session may take the
+worktree's run on ("State.Protocol.Relay"), and the launch or refusal
+logged. A refusal exits 2, as does a run with no handover left to relay.
+-}
+relaySuccessor ::
+    (Shell es) => Steps -> Successor -> Eff es (Either Failure Text)
+relaySuccessor steps successor =
+    orNoRun
+        <$> onRun
+            ( \stamp run ->
+                let events = keptEvents run
+                    decided = Relay.relay (Fold.standingOf run.state) (drainOf steps run.state) events
+                 in case commit
+                        stamp
+                        run
+                        [(Cli, SelfResumed step) | step <- Relay.relayLogged successor decided events] of
+                        Left refusal -> ([], Left (explainIn run.g run.state refusal))
+                        Right (written, _) ->
+                            (map (.envelope) written, relayOutcome run.state.run decided)
+            )
+
+-- | What @state relay successor@ prints, or why it refuses.
+relayOutcome :: RunId -> Relay.Relay -> Either Failure Text
+relayOutcome run = \case
+    Relay.Relay n ->
+        Right
+            ( "relay: restart "
+                <> tshow n
+                <> " of run "
+                <> runIdText run
+                <> "\nresume with: "
+                <> resumeInit run
+                <> "\n"
+            )
+    Relay.NothingToRelay ->
+        Left
+            ( Failure
+                BadInput
+                ("no handover to relay in run " <> runIdText run)
+                "a successor starts once per handover"
+                "state handover --reason context --summary \"<s>\" --next \"<step>\", then rerun"
+            )
+    Relay.Refuse why ->
+        Left
+            ( uncurry
+                (Failure BadInput ("no successor for run " <> runIdText run))
+                (refusalOf why)
+            )
+  where
+    refusalOf = \case
+        StoppedRun ->
+            ( "the run is stopped (state stop)"
+            , "the user resumes it by hand, if at all: " <> resumeInit run
+            )
+        FinishedRun -> ("the run finished", "nothing to resume")
+        AgentsAtWork ->
+            ( "agents are at work: a fresh session would lose them"
+            , "wait for their hand-backs, record them, then rerun"
+            )
+        RestartCap ->
+            ( "the run restarted " <> tshow Relay.maxRestarts <> " times, the most it relays"
+            , "ask the user: they resume it by hand with " <> resumeInit run
+            )
+
+-- | @state relay ended@: the predecessor session ended, logged once per successor launched.
+relayEnded :: (Shell es) => Eff es (Either Failure Text)
+relayEnded =
+    orNoRun
+        <$> onRun
+            ( \stamp run ->
+                case commit
+                    stamp
+                    run
+                    [ (Cli, SelfResumed step)
+                    | step <- Relay.predecessorEnded (keptEvents run)
+                    ] of
+                    Left refusal -> ([], Left (explainIn run.g run.state refusal))
+                    Right ([], _) ->
+                        ( []
+                        , Right
+                            "no successor launched since the last predecessor ended: nothing recorded\n"
+                        )
+                    Right (written, _) -> (map (.envelope) written, Right (recordedLines written))
             )
 
 -- | A handover refused for what its packet lacks: exit 2, a fix line per item.
@@ -3218,17 +3425,29 @@ settledAdvice steps facts stamp run =
     ( new
     , settled
     , unsynced
-    , Advice.heldBy
-        settled.state.start
-        -- A child run's lead holds the run by its child run alone: its span is telemetry.
-        ( filter
-            (not . Fold.leadsChildRuns settled.g . (.role))
-            (Hook.atWork steps settled.state)
+    , drainedIf
+        ( Advice.heldBy
+            settled.state.start
+            -- A child run's lead holds the run by its child run alone: its span is telemetry.
+            ( filter
+                (not . Fold.leadsChildRuns settled.g . (.role))
+                (Hook.atWork steps settled.state)
+            )
+            (advise steps settled.g facts settled.state)
         )
-        (advise steps settled.g facts settled.state)
     )
   where
     (new, settled, unsynced) = settle run
+    -- A lead in handover mode starts no new work ("State.Protocol.Relay").
+    drainedIf advice = case Relay.modeOf stamp.session (keptLines settled) of
+        Relay.Leads -> advice
+        Relay.HandsOver handing ->
+            Advice.drained
+                (relayEnding facts.launcher settled)
+                handing
+                (Hook.atWork steps settled.state)
+                [task | fan <- Map.elems settled.state.fans, task <- Set.toList fan.atWork]
+                advice
     settle current = case due facts current.state of
         Nothing -> ([], current, [])
         Just event -> case commit stamp current [(Cli, event)] of
@@ -3242,6 +3461,28 @@ settledAdvice steps facts stamp run =
                     ]
                 )
             Right (lines', after) -> let (more, final, notes) = settle after in (lines' <> more, final, notes)
+
+{- | How the session ends once it handed its run over: the launcher starts
+the successor of a run the user started, under the skill its flow begins
+with; a spawned lead's caller resumes it, and with no launcher the user does.
+-}
+relayEnding :: Maybe Text -> Loaded -> Relay.Ending
+relayEnding launcher run =
+    case ( launcher
+         , Ask.deliver run.state.start.principal
+         , ledOf (runFlowName run.state.start.flow)
+         ) of
+        (Just command, Ask.TheUser, Just flow) ->
+            Relay.Launches
+                ( Relay.launchLine
+                    command
+                    id'
+                    (Relay.restarts (keptEvents run))
+                    ("/" <> leadSkillName (flowSkill flow) <> " resume " <> id')
+                )
+        _ -> Relay.EndsByHand
+  where
+    id' = runIdText run.state.run
 
 {- | A hand-back line under a parent carries the run, a line per task ruled
 IMPORTANT and its rulings (law Audit), and is delivered.
@@ -3307,6 +3548,10 @@ data Loaded = Loaded
     , logged :: NonEmpty Envelope
     , rows :: Natural
     }
+
+-- | The events of 'keptLines', as a self-resume reads them ("State.Protocol.Relay").
+keptEvents :: Loaded -> [Event]
+keptEvents = map (.event) . keptLines
 
 -- | The run's log, voided lines left out: what @show@ lists.
 keptLines :: Loaded -> [Envelope]
@@ -4501,7 +4746,9 @@ readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
     reply <- Gh.prView =<< runShape
     (ended, lastLogged) <- partitionEithers <$> childLogs
-    let facts changed pr = Facts changed pr ended lastLogged
+    launcher <-
+        fmap Text.pack . Monad.mfilter (not . null) <$> lookupEnv "AGENT_RELAY"
+    let facts changed pr = Facts changed pr ended lastLogged launcher
     case pullRequestOf reply of
         Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
         Right Nothing -> pure (facts Nothing Nothing, [])

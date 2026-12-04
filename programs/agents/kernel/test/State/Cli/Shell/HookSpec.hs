@@ -5,8 +5,7 @@ binary.
 module State.Cli.Shell.HookSpec (spec) where
 
 import Control.Monad (void)
-import Data.Aeson (Value (..), decodeStrictText, object, (.=))
-import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson (object, (.=))
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
@@ -557,7 +556,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "records a researcher's spawn at its research state, and its hand-back and return, which moves the waiting gather on to its notes"
                 $ \world -> do
-                    _ <- drive world researching
+                    _ <- drive world atResearch
 
                     spawn <- hook world "spawn" (spawned "researcher")
                     _ <- hook world "bind" (spawnResult "researcher")
@@ -576,7 +575,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "gives a researcher whose spawn led back to the gather's pick the research section of its brief alone"
                 $ \world -> do
-                    _ <- drive world researching
+                    _ <- drive world atResearch
                     _ <- hook world "spawn" (spawned "researcher")
                     section <-
                         succeeded =<< state world ["brief", "researcher", "--section", "research"]
@@ -588,7 +587,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "records the pick into research and the spawn of a researcher spawned at the gather, and tells the researchers left, not the advice"
                 $ \world -> do
-                    _ <- drive world researching
+                    _ <- drive world atResearch
                     first <- hook world "spawn" (spawned "researcher")
 
                     said <- hook world "spawn" (spawned "researcher")
@@ -616,7 +615,7 @@ spec = describe "state-hook over the doubles" $ do
                 k <- forAll (Gen.int (Range.linear 1 4))
                 spawns <- evalIO $ do
                     world <- newWorld
-                    _ <- drive world researching
+                    _ <- drive world atResearch
                     for_ [1 .. k] (const (hook world "spawn" (spawned "researcher")))
                     length . filter isSpawn . map (.event) <$> logged world
                 spawns === k
@@ -645,7 +644,7 @@ spec = describe "state-hook over the doubles" $ do
                 length . filter (== "span_started") <$> loggedEvents world `shouldReturn` 2
 
             it "tells a researcher's hand-back with another still running to wait for it" $ \world -> do
-                _ <- drive world researching
+                _ <- drive world atResearch
                 _ <- hook world "spawn" (spawnedAs "researcher" "a0")
                 _ <- hook world "bind" (spawnResultOf "researcher" "a0")
                 _ <- state world ["record", "gather.research"]
@@ -666,7 +665,7 @@ spec = describe "state-hook over the doubles" $ do
                         )
 
             it "tells the last researcher's hand-back to ask state next" $ \world -> do
-                _ <- drive world researching
+                _ <- drive world atResearch
                 _ <- hook world "spawn" (spawned "researcher")
                 _ <- hook world "bind" (spawnResult "researcher")
 
@@ -1262,12 +1261,6 @@ spec = describe "state-hook over the doubles" $ do
 writing :: [Text]
 writing = ["git commit -m x", "git push -u origin HEAD", "gh pr create --draft"]
 
--- | The @context@ of the reply printed, if any.
-contextOf :: Ran -> Maybe Text
-contextOf said = case decodeStrictText (Text.concat said.out) of
-    Just (Object reply) | Just (String context) <- KeyMap.lookup "context" reply -> Just context
-    _ -> Nothing
-
 {- | A direct child of this run, started in 'childWorktree' beside the
 parent's @/work@, where later calls run; its id.
 -}
@@ -1335,10 +1328,6 @@ goalsLogged world =
         | envelope <- envelopes
         , Instructed (Instruction GoalInstruction text) _ <- [envelope.event]
         ]
-
--- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
-researching :: [Act]
-researching = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 
 -- | A researcher's spawn, as the hook records it at the gather's research state.
 isSpawn :: Event -> Bool

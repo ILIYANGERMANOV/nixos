@@ -1,0 +1,255 @@
+module State.Protocol.RelaySpec (spec) where
+
+import Data.Foldable (for_)
+import Data.Map.Strict qualified as Map
+import Hedgehog (Gen, assert, cover, forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import State.Category.Flow (AgentRole (..))
+import State.Protocol.Relay
+import State.Run.Event (
+    Envelope (..),
+    Event (..),
+    Handover (..),
+    SessionId (..),
+    Stop (..),
+ )
+import State.Run.EventGen (genSelfResume, genText, genVerbatim, line)
+import State.Run.Fold (Standing (..))
+import State.Run.SelfResume (
+    RelayRefusal (..),
+    SelfResume (..),
+    SpawnRefusal (..),
+    Successor (..),
+    Tokens (..),
+ )
+import State.Step.Artifact (parseNonBlank)
+import Test.Hspec (Spec, describe, it, shouldBe)
+import Test.Hspec.Hedgehog (hedgehog)
+
+spec :: Spec
+spec = describe "State.Protocol.Relay" $ do
+    describe "relay" $ do
+        it "never relays a stopped or finished run: state stop is the kill switch"
+            . hedgehog
+            $ do
+                over <- forAll (Gen.choice [pure RunFinished, RunStopped <$> genStop])
+                drain <- forAll genDrain
+                events <- forAll genLog
+                assert (relay over drain events `elem` [Refuse StoppedRun, Refuse FinishedRun])
+
+        it "never relays while an agent is at work" . hedgehog $ do
+            standing <- forAll genStanding
+            events <- forAll genLog
+            assert (not (granted (relay standing Busy events)))
+
+        it "never relays a run past its 50th handover" . hedgehog $ do
+            standing <- forAll genStanding
+            drain <- forAll genDrain
+            events <- forAll genLog
+            cover 5 "past the cap" (restarts events > maxRestarts)
+            assert
+                (restarts events <= maxRestarts || not (granted (relay standing drain events)))
+
+        it "starts the 50th successor and refuses the 51st" . hedgehog $ do
+            handover <- forAll genHandover
+            let handedOver n = replicate n handover
+            ( relay RunActive Drained (handedOver 50)
+                , relay RunActive Drained (handedOver 51)
+                )
+                === (Relay 50, Refuse RestartCap)
+
+        it
+            "relays a fresh handover of a drained, active run under the cap, as its restart"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                handover <- forAll genHandover
+                let handedOver = events <> [handover]
+                cover 5 "past an earlier launch" (any launched events)
+                relay RunActive Drained handedOver
+                    === if restarts handedOver <= maxRestarts
+                        then Relay (restarts handedOver)
+                        else Refuse RestartCap
+
+        it "relays one successor per handover" . hedgehog $ do
+            events <- forAll genLog
+            handover <- forAll genHandover
+            successor <- forAll genSuccessor
+            let handedOver = events <> [handover]
+                logged = relayLogged successor (relay RunActive Drained handedOver) handedOver
+                after = handedOver <> map SelfResumed logged
+            cover 5 "granted" (any isLaunch logged)
+            assert (not (granted (relay RunActive Drained after)))
+
+        it "logs a refusal once per handover however often it is asked" . hedgehog $ do
+            events <- forAll genLog
+            handover <- forAll genHandover
+            successor <- forAll genSuccessor
+            let busy = events <> [handover]
+                first = relayLogged successor (relay RunActive Busy busy) busy
+                again = busy <> map SelfResumed first
+            relayLogged successor (relay RunActive Busy again) again === []
+
+        it "relays nothing before any handover" $
+            relay RunActive Drained [] `shouldBe` NothingToRelay
+
+    describe "draining" $ do
+        it "drains from a drain_started until the next handover" . hedgehog $ do
+            events <- forAll genLog
+            tokens <- forAll (Tokens <$> Gen.integral (Range.linear 0 1000000))
+            handover <- forAll genHandover
+            let started = events <> [SelfResumed (DrainStarted tokens)]
+            assert (draining started)
+            assert (not (draining (started <> [handover])))
+
+    describe "handover mode" $ do
+        it "drains, then stays handed over in the session that drained until it ends"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                handover <- forAll genHandover
+                let drain = events <> [SelfResumed (DrainStarted (Tokens 1))]
+                    drained = numbered drain
+                    handedOver = numbered (drain <> [handover])
+                    by session = map (\envelope -> envelope {session = Just session})
+                modeOf Nothing drained === HandsOver Drains
+                modeOf (Just predecessor) (by predecessor handedOver) === HandsOver HandedOn
+                modeOf (Just successorSession) (by predecessor handedOver) === Leads
+                modeOf Nothing (by predecessor handedOver) === Leads
+
+        it "leaves a later session leading after a drain with no handover"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                let drained = events <> [SelfResumed (DrainStarted (Tokens 1))]
+                    by session = map (\envelope -> envelope {session = Just session})
+                modeOf (Just predecessor) (by predecessor (numbered drained))
+                    === HandsOver Drains
+                modeOf (Just successorSession) (by predecessor (numbered drained))
+                    === Leads
+
+        it "starts at the warn limit and lasts past the hard stop" . hedgehog $ do
+            events <- forAll genLog
+            tokens <- forAll (Tokens <$> Gen.integral (Range.linear 0 1000000))
+            let logged = map (SelfResumed . crossedStep tokens)
+                warned = events <> logged [WarnCrossed]
+            modeOf Nothing (numbered warned) === HandsOver Drains
+            modeOf Nothing (numbered (warned <> logged [StopCrossed]))
+                === HandsOver Drains
+
+        it "allows a researcher and refuses every other role in handover mode"
+            . hedgehog
+            $ do
+                handing <- forAll (Gen.element [Drains, HandedOn])
+                leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
+                role <- forAll (Gen.maybe genRole)
+                cover 10 "a researcher" (role == Just researcher)
+                spawnRefusal (HandsOver handing) leadsAtWork role
+                    === if role == Just researcher then Nothing else Just Draining
+
+    describe "the 10x cap" $ do
+        it "refuses a child lead past 10 at work, and no other role" . hedgehog $ do
+            leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
+            role <- forAll genRole
+            let refused = spawnRefusal Leads leadsAtWork (Just role)
+            cover 10 "at the cap" (leadsAtWork >= maxChildLeads)
+            refused
+                === if role == AgentRole "engineer" && leadsAtWork >= maxChildLeads
+                    then Just AtCap
+                    else Nothing
+
+    describe "crossings" $ do
+        let limits = Limits (Tokens 100) (Tokens 200)
+            at previous now = crossings limits (ContextSize (Tokens now) (Tokens <$> previous))
+        it "crosses each limit once, as the context passes it" $
+            [at (Just 90) 150, at (Just 150) 180, at (Just 180) 210, at (Just 210) 260]
+                `shouldBe` [[WarnCrossed], [], [StopCrossed], []]
+        it "crosses both limits in one jump" $
+            at (Just 50) 250 `shouldBe` [WarnCrossed, StopCrossed]
+        it "counts a first call past a limit as its crossing" $
+            at Nothing 150 `shouldBe` [WarnCrossed]
+        it "takes a role's limits, else other's, and the main session's for no role" $ do
+            let own = Limits (Tokens 1) (Tokens 2)
+                other = Limits (Tokens 3) (Tokens 4)
+                main = Limits (Tokens 5) (Tokens 6)
+                table = ContextLimits main (Map.fromList [("engineer", own)]) other
+            for_
+                [ (Nothing, main)
+                , (Just (AgentRole "engineer"), own)
+                , (Just (AgentRole "reviewer"), other)
+                ]
+                $ \(role, expected) -> limitsFor table role `shouldBe` expected
+  where
+    granted = \case
+        Relay _ -> True
+        Refuse _ -> False
+        NothingToRelay -> False
+    launched event = not (null [() | SelfResumed (SuccessorLaunched _) <- [event]])
+    isLaunch step = not (null [() | SuccessorLaunched _ <- [step]])
+
+{- | A log of what a relay reads, among the restarts a session start logs;
+a quarter open with 40 to 60 handovers, about the cap.
+-}
+genLog :: Gen [Event]
+genLog = do
+    bulk <- Gen.frequency [(3, pure 0), (1, Gen.int (Range.linear 40 60))]
+    (<>)
+        <$> Gen.list (Range.singleton bulk) genHandover
+        <*> Gen.list
+            (Range.linear 0 40)
+            ( Gen.frequency
+                [ (2, genHandover)
+                , (3, SelfResumed <$> genSelfResume)
+                , (1, pure Restarted)
+                ]
+            )
+
+genHandover :: Gen Event
+genHandover =
+    HandedOver
+        <$> ( Handover
+                <$> Gen.enumBounded
+                <*> genVerbatim
+                <*> Gen.nonEmpty (Range.linear 1 2) genVerbatim
+            )
+
+genStanding :: Gen Standing
+genStanding = Gen.choice [pure RunActive, pure RunFinished, RunStopped <$> genStop]
+
+genStop :: Gen Stop
+genStop = Stop <$> Gen.enumBounded <*> genText
+
+genDrain :: Gen Drain
+genDrain = Gen.element [Drained, Busy]
+
+genRole :: Gen AgentRole
+genRole =
+    AgentRole
+        <$> Gen.element
+            [ "engineer"
+            , "implementer"
+            , "fixer"
+            , "reviewer"
+            , "review-lead"
+            , "refactorer"
+            , "checker"
+            , "qa-runner"
+            , "researcher"
+            ]
+
+researcher :: AgentRole
+researcher = AgentRole "researcher"
+
+-- | The lines of these events, from seq 1.
+numbered :: [Event] -> [Envelope]
+numbered = zipWith line [1 ..]
+
+predecessor, successorSession :: SessionId
+predecessor = SessionId "predecessor"
+successorSession = SessionId "successor"
+
+genSuccessor :: Gen Successor
+genSuccessor = Successor <$> nonBlank <*> nonBlank <*> nonBlank
+  where
+    nonBlank = Gen.mapMaybe parseNonBlank genText

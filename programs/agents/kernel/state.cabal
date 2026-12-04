@@ -99,6 +99,7 @@ library
     State.Protocol.Handback
     State.Protocol.Hook
     State.Protocol.Record
+    State.Protocol.Relay
     State.Requirement
     State.Requirement.Id
     State.Review.Reviewer
@@ -116,6 +117,7 @@ library
     State.Run.IJson
     State.Run.Observation
     State.Run.Place
+    State.Run.SelfResume
     State.Run.Stall
     State.Run.Stopgap
     State.Run.Trigger
@@ -230,6 +232,7 @@ test-suite state-test
     State.Cli.Shell.RequirementSpec
     State.Cli.Shell.ReviewerSpec
     State.Cli.Shell.ReviewRunSpec
+    State.Cli.Shell.SelfResumeSpec
     State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
@@ -251,6 +254,7 @@ test-suite state-test
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
     State.Protocol.Printed
+    State.Protocol.RelaySpec
     State.RequirementSpec
     State.Review.SeedSpec
     State.RoleSpec

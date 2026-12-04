@@ -59,6 +59,8 @@ module State.Cli.Shell.World (
     sessionStart,
     sessionStartIn,
     asSession,
+    contextOf,
+    denialOf,
     transcriptFile,
     handedBack,
     handedBackBy,
@@ -99,10 +101,13 @@ module State.Cli.Shell.World (
     oneSliceTranscript,
     refinePasses,
     gathered,
+    atResearch,
+    hookEvent,
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
+import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -686,6 +691,21 @@ hookEventIn cwd agent fields =
             )
         )
 
+-- | The @context@ of the reply printed, if any.
+contextOf :: Ran -> Maybe Text
+contextOf = replyField "context"
+
+-- | The reason of the deny printed, if the hook denied the call.
+denialOf :: Ran -> Maybe Text
+denialOf said = case replyField "decision" said of
+    Just "deny" -> replyField "reason" said
+    _ -> Nothing
+
+replyField :: Text -> Ran -> Maybe Text
+replyField key said = case decodeStrictText (Text.concat said.out) of
+    Just (Object reply) | Just (String value) <- KeyMap.lookup (fromText key) reply -> Just value
+    _ -> Nothing
+
 -- | A hook event as another session of the harness, by its id, sends it.
 asSession :: Text -> LBS.ByteString -> LBS.ByteString
 asSession session event = case decode event of
@@ -1053,6 +1073,10 @@ refinePasses =
     , Handback "reviewer" ready
     , Record ["present.done"]
     ]
+
+-- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
+atResearch :: [Act]
+atResearch = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 
 -- | The gather ended with no researcher open: its await goes on by itself to the notes.
 gathered :: [Act]

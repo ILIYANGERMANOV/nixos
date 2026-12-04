@@ -287,6 +287,7 @@ spec = describe "the hooks" $ do
                         Nothing
                         KeyMap.empty
                         (String "ok")
+                        Nothing
                     )
 
         it "refuses an afterTool with no output, as the contract requires one" $
@@ -429,6 +430,7 @@ spec = describe "the hooks" $ do
                     Nothing
                     (KeyMap.fromList [("task_id", String "c1")])
                     (object [])
+                    Nothing
                 )
             | tool <- [StopAgent, Shell]
             ]
@@ -480,7 +482,7 @@ spec = describe "the hooks" $ do
 
         it "routes an edit, a write and a spawn, for the gate to weigh" $
             map (\tool -> shell Nothing tool "") [Edit, Write, Delegate]
-                `shouldBe` map (Right . Just . Routes) [Edits Nothing, Writes Nothing, Spawns]
+                `shouldBe` map (Right . Just . Routes) [Edits Nothing, Writes Nothing, Spawns Nothing]
 
         it
             "routes an edit or write with its file, joined to the caller's directory when relative"
@@ -612,6 +614,7 @@ spec = describe "the hooks" $ do
                         Nothing
                         (KeyMap.fromList [("command", String command)])
                         (object ["stdout" .= (stdout :: Text), "stderr" .= ("" :: Text)])
+                        Nothing
                     )
             spawnedOf role =
                 wants
@@ -623,6 +626,7 @@ spec = describe "the hooks" $ do
                         (Just spawnCall)
                         (KeyMap.fromList [("subagent_type", String role)])
                         (object ["status" .= ("completed" :: Text), "agentId" .= ("c1" :: Text)])
+                        Nothing
                     )
         it "binds the caller to the run its state init printed" $
             ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d\n"
@@ -1114,7 +1118,7 @@ eventOf = \case
 toolOf :: HookEvent -> Maybe Tool
 toolOf = \case
     BeforeTool _ tool _ _ _ -> Just tool
-    AfterTool _ tool _ _ _ -> Just tool
+    AfterTool _ tool _ _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing
     PromptExpansion {} -> Nothing

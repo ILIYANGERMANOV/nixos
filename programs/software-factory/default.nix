@@ -104,13 +104,14 @@ let
             pkgs.jq
             pkgs.flock
           ];
-          text = ''
-            ${text}
-            ${settings}
-            ${fragment ./lock.sh}
-            ${fragment ./serve.sh}
-            main "$@"
-          '';
+          text = lib.concatLines [
+            text
+            settings
+            (fragment ./lock.sh)
+            (fragment ./trust.sh)
+            (fragment ./serve.sh)
+            ''main "$@"''
+          ];
         };
     in
     {
@@ -155,13 +156,15 @@ let
 
   # Remote Control flags. Both start sessions in auto mode. A repository's
   # sessions each get their own git worktree, so sessions in one repository
-  # never edit the same files.
+  # never edit the same files. Ten sessions per repository, so sessions left
+  # open never block a new one: a live session measured about 0.5 GiB, and ten
+  # fit the agents' memory budget of the large factory.
   remoteControlArgs = {
     repo = [
       "--spawn"
       "worktree"
       "--capacity"
-      "3"
+      "10"
       "--permission-mode"
       "auto"
     ];
@@ -421,4 +424,9 @@ in
     ;
 
   shellTests = import ./check.nix { inherit pkgs lib; };
+
+  # Claude Code's trust records (trust.sh), as a fragment for claude-relay,
+  # and the file itself for relay.bats, which assembles claude-relay.
+  trustFragment = fragment ./trust.sh;
+  trustScript = ./trust.sh;
 }

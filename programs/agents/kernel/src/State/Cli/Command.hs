@@ -233,6 +233,7 @@ import State.Run.Id (
     parseEventRef,
     sliceIdText,
  )
+import State.Run.SelfResume (Successor (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -294,6 +295,10 @@ data Command
       Tasks
     | -- | The worktree's run hands over to a fresh agent, its changed files registered again first.
       HandOver Handover
+    | -- | Whether a successor session, as the launcher names it, may take the worktree's run on after its handover.
+      RelaySuccessor Successor
+    | -- | The predecessor session of the worktree's run ended, after its successor started.
+      RelayEnded
     | -- | The artifact a run logged at this seq: its bytes, its URL, or why neither.
       ShowArtifact EventRef
     | {- | A file or URL the worktree's run registers, derived from its
@@ -880,6 +885,10 @@ commandInfo steps scope =
                     <*> textOption "summary" "<s>" "where the work stands"
                     <*> nextStep mempty
                     <*> many (nextStep Optparse.hidden)
+            , sub
+                "relay"
+                "Let a fresh session take the run on after its handover, or record its predecessor ended"
+                (Optparse.hsubparser (relaySuccessor <> relayEnded))
             , sub "resume" "Print the packet a fresh agent resumes the run from" $
                 (\run k -> Resume <$> traverse runId run <*> traverse untilOf k)
                     <$> optional (textArgument "<run>")
@@ -1150,6 +1159,32 @@ commandInfo steps scope =
         sub "drop" "Drop a live requirement: its id is never used again" $
             fmap (OnRun . Record . Plain . RequirementDropped) . requirementIdOf
                 <$> textArgument "<id>"
+    relaySuccessor =
+        sub
+            "successor"
+            "Whether a successor session may start, recorded: exit 0 lets the launcher start it"
+            ( ( \name tmux platform -> RelaySuccessor <$> (Successor <$> name <*> tmux <*> platform)
+              )
+                <$> launcherField
+                    "session-name"
+                    "<name>"
+                    "the successor's Remote Control session name"
+                <*> launcherField "tmux-session" "<session>" "the tmux session it runs in"
+                <*> launcherField "platform" "<platform>" "the platform it starts on"
+            )
+    relayEnded =
+        sub
+            "ended"
+            "The predecessor session ended, after its successor started"
+            (pure (Right RelayEnded))
+    launcherField flag meta about =
+        ( \raw ->
+            parsedOr
+                ("--" <> Text.pack flag <> " " <> raw)
+                "one line, not blank"
+                (parseNonBlank raw)
+        )
+            <$> textOption flag meta about
     reviewerDrop =
         sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
             fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf

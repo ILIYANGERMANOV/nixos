@@ -1,0 +1,249 @@
+{- | A lead's self-resume over the test doubles (#649): its context crossing
+the limits @AGENT_CONTEXT_LIMITS@ names, handover mode's spawns, and the
+relay a launcher asks before it starts a successor. The test stands in for
+the launcher: it runs @state relay@ and starts the successor's session.
+-}
+module State.Cli.Shell.SelfResumeSpec (spec) where
+
+import Data.Aeson (Value (..), object, (.=))
+import Data.ByteString.Lazy qualified as LBS
+import Data.IORef (IORef, modifyIORef')
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Numeric.Natural (Natural)
+import State.Cli.Shell.World
+import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
+
+spec :: Spec
+spec = describe "self-resume over the doubles" $ before newWorld $ do
+    it
+        "starts the drain at the warn limit, then warns at the hard stop, each once as the context crosses it"
+        $ \world -> do
+            _ <- drive world atResearch
+            limited world
+
+            warned <- hook world "context" (contextAt 90 150)
+            between <- hook world "context" (contextAt 150 180)
+            final <- hook world "context" (contextAt 180 250)
+            past <- hook world "context" (contextAt 250 300)
+
+            events <- loggedEvents world
+            (map (.code) [warned, between, final, past], filter selfResume events)
+                `shouldBe` ([0, 0, 0, 0], ["drain_started", "hard_stop_crossed"])
+            (contextOf between, contextOf past) `shouldBe` (Nothing, Nothing)
+            contextOf warned
+                `shouldSatisfy` maybe False ("handover mode" `Text.isInfixOf`)
+            contextOf final
+                `shouldSatisfy` maybe
+                    False
+                    (\said -> all (`Text.isInfixOf` said) ["never stop dead", "`state next` names"])
+
+    it "records nothing when AGENT_CONTEXT_LIMITS names no file" $ \world -> do
+        _ <- drive world atResearch
+
+        said <- hook world "context" (contextAt 0 1000000)
+
+        events <- loggedEvents world
+        (said.code, filter selfResume events) `shouldBe` (0, [])
+
+    it "allows a researcher and refuses new work in handover mode" $ \world -> do
+        _ <- boundLead world
+        drained world
+
+        researcher <- hook world "route" (spawned "researcher")
+        refused <- traverse (hook world "route" . spawned) bigWork
+
+        (denialOf researcher, map (isJust . denialOf) refused)
+            `shouldBe` (Nothing, map (const True) bigWork)
+
+    it
+        "keeps the predecessor in handover mode after its handover, and lets its successor spawn"
+        $ \world -> do
+            run <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            _ <- succeeded =<< state world relaySuccessor
+            resumed <- succeeded =<< state world ["init", "--resume", run]
+            _ <-
+                succeeded
+                    =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+
+            predecessor <- hook world "route" (spawned "implementer")
+            successor <- hook world "route" (asSession "s2" (spawned "implementer"))
+
+            (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
+
+    it "lets a session resumed by hand after a drain with no handover spawn" $ \world -> do
+        run <- boundLead world
+        drained world
+        resumed <- succeeded =<< state world ["init", "--resume", run]
+        _ <-
+            succeeded
+                =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+
+        predecessor <- hook world "route" (spawned "implementer")
+        resumedByHand <- hook world "route" (asSession "s2" (spawned "implementer"))
+
+        (isJust (denialOf predecessor), denialOf resumedByHand)
+            `shouldBe` (True, Nothing)
+
+    it
+        "names the launcher AGENT_RELAY names once handed over, else the session's end"
+        $ \world -> do
+            run <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            -- The lead's shell names its session, as the SessionStart hook exports it.
+            modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+
+            byHand <- succeeded =<< state world ["next"]
+            modifyIORef'
+                world
+                (\w -> w {env = Map.insert "AGENT_RELAY" "fake-relay" w.env})
+            launched <- succeeded =<< state world ["next"]
+
+            (take 1 byHand, take 1 launched)
+                `shouldBe` ( ["RUN state show"]
+                           , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+                           )
+
+    it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
+        _ <- drive world atResearch
+        _ <- succeeded =<< hook world "spawn" (spawned "researcher")
+        _ <- hook world "bind" (spawnResult "researcher")
+        drained world
+        _ <- succeeded =<< state world goal
+
+        refusedHandover <- state world handover
+        _ <- succeeded =<< state world userHandover
+        busy <- state world relaySuccessor
+        _ <- succeeded =<< hook world "handback" (handedBack "researcher")
+        relayed <- state world relaySuccessor
+        again <- state world relaySuccessor
+
+        events <- loggedEvents world
+        (refusedHandover.code, busy.code, relayed.code, again.code)
+            `shouldBe` (2, 2, 0, 2)
+        busy.err `shouldSatisfy` any ("agents are at work" `Text.isInfixOf`)
+        relayed.out `shouldSatisfy` any ("relay: restart 1 of run " `Text.isPrefixOf`)
+        -- No drain_finished: the user's handover came while the researcher worked.
+        filter (`elem` ["drain_finished", "relay_refused", "successor_launched"]) events
+            `shouldBe` ["relay_refused", "successor_launched"]
+
+    it "logs each step of a self-resume, which state show lists" $ \world -> do
+        _ <- drive world atResearch
+        _ <- succeeded =<< hook world "spawn" (spawned "researcher")
+        _ <- hook world "bind" (spawnResult "researcher")
+        limited world
+        _ <- hook world "context" (contextAt 90 150)
+        _ <- hook world "route" (spawned "implementer")
+        _ <- hook world "spawn" (spawned "implementer")
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< hook world "handback" (handedBack "researcher")
+        _ <- succeeded =<< state world handover
+        _ <- hook world "context" (contextAt 150 250)
+        _ <- succeeded =<< state world relaySuccessor
+        _ <- hook world "resume" (asSession "s2" sessionStart)
+        _ <- succeeded =<< state world ["relay", "ended"]
+
+        events <- loggedEvents world
+        shown <- succeeded =<< state world ["show"]
+        filter selfResume events
+            `shouldBe` [ "drain_started"
+                       , "spawn_refused"
+                       , "drain_finished"
+                       , "hard_stop_crossed"
+                       , "successor_launched"
+                       , "predecessor_ended"
+                       ]
+        shown `shouldSatisfy` elem "self-resume:"
+  where
+    selfResume = (`elem` selfResumeTypes)
+    selfResumeTypes =
+        [ "hard_stop_crossed"
+        , "drain_started"
+        , "spawn_refused"
+        , "drain_finished"
+        , "successor_launched"
+        , "relay_refused"
+        , "predecessor_ended"
+        ]
+
+-- | The roles that do new work: handover mode refuses each.
+bigWork :: [Text]
+bigWork =
+    [ "engineer"
+    , "implementer"
+    , "fixer"
+    , "reviewer"
+    , "review-lead"
+    , "refactorer"
+    , "checker"
+    , "qa-runner"
+    ]
+
+-- | The lead's session bound to a Balanced run at the gather's research state, as its @state init@'s hook binds it; the run's id.
+boundLead :: IORef World -> IO Text
+boundLead world = do
+    started <- state world ["init", "--notes", "/notes"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+    _ <- driveOn world atResearch
+    runOf world
+
+-- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
+limited :: IORef World -> IO ()
+limited world = do
+    putFile
+        world
+        limitsFile
+        "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
+    modifyIORef'
+        world
+        (\w -> w {env = Map.insert "AGENT_CONTEXT_LIMITS" limitsFile w.env})
+  where
+    limitsFile = "/etc/context.json"
+
+-- | The lead's context past its warn limit alone: the run drains.
+drained :: IORef World -> IO ()
+drained world = do
+    limited world
+    _ <- succeeded =<< hook world "context" (contextAt 90 150)
+    pure ()
+
+-- | The lead's tool call done, its context grown from these tokens to these.
+contextAt :: Natural -> Natural -> LBS.ByteString
+contextAt previous tokens =
+    hookEvent
+        Null
+        [ "event" .= String "afterTool"
+        , "tool" .= String "read"
+        , "call" .= Null
+        , "input" .= object ["file_path" .= String "/work/a.hs"]
+        , "output" .= object []
+        , "context" .= object ["tokens" .= tokens, "previous" .= previous]
+        ]
+
+goal :: [Text]
+goal = ["record", "instructed", "goal", "build it"]
+
+handover :: [Text]
+handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+
+userHandover :: [Text]
+userHandover = ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]
+
+relaySuccessor :: [Text]
+relaySuccessor =
+    [ "relay"
+    , "successor"
+    , "--session-name"
+    , "engineer 1"
+    , "--tmux-session"
+    , "run-1"
+    , "--platform"
+    , "linux"
+    ]

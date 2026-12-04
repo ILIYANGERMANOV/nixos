@@ -73,6 +73,7 @@ import State.Run.Observation (
     parseHttpStatus,
     watchdogWait,
  )
+import State.Run.SelfResume (selfResumeType)
 import State.Show (parseTimeText, timeText)
 import State.Step.Artifact (
     areaText,
@@ -157,6 +158,7 @@ eventType = \case
         ReviewerSent -> "reviewer_spawned"
         ReviewerHandedBack _ -> "reviewer_handed_back"
     Observed observation -> observationType observation
+    SelfResumed step -> selfResumeType step
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text

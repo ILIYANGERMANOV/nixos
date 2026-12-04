@@ -102,6 +102,8 @@ stateCalls steps cwd command =
         -- It names the gap's run, whatever directory it runs in.
         MoveGap _ _ -> False
         HandOver _ -> True
+        RelaySuccessor _ -> True
+        RelayEnded -> True
         Register {} -> True
         -- It writes nothing, whatever run it reads.
         Resume _ _ -> False
@@ -152,6 +154,8 @@ reachOf = \case
     Focus _ _ -> OwnRun
     Tasks -> OwnRun
     HandOver _ -> OwnRun
+    RelaySuccessor _ -> OwnRun
+    RelayEnded -> OwnRun
     ShowArtifact _ -> OwnRun
     MoveGap _ _ -> OwnRun
     Register {} -> OwnRun
@@ -341,7 +345,7 @@ writeOf :: Gate -> Maybe Text
 writeOf = \case
     Edits _ -> Just "its edit"
     Writes _ -> Just "its write"
-    Spawns -> Just "its spawn"
+    Spawns _ -> Just "its spawn"
     RunsShell command ->
         listToMaybe
             [ "`" <> segment.written <> "`"

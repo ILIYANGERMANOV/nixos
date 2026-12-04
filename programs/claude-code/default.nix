@@ -116,6 +116,44 @@ let
   };
   inherit (activation) toHomeFiles;
 
+  softwareFactory = import ../software-factory { inherit pkgs lib; };
+
+  # claude-relay for a flavor that starts its sessions with these flags.
+  mkRelay =
+    flags:
+    import ./relay {
+      inherit pkgs lib;
+      claude = [ "${claude-code}/bin/claude" ] ++ flags;
+      inherit (softwareFactory) trustFragment;
+    };
+
+  # claude-relay end to end (relay/e2e.sh), its successor a fake Claude Code
+  # that records how it started.
+  relayE2e =
+    let
+      fakeClaude = pkgs.writeShellScript "fake-claude" (builtins.readFile ./relay/fakes/claude.sh);
+      relay = import ./relay {
+        inherit pkgs lib;
+        claude = [ "${fakeClaude}" ];
+        inherit (softwareFactory) trustFragment;
+        settleSeconds = 2;
+        endSeconds = 10;
+      };
+    in
+    pkgs.runCommand "claude-relay-e2e"
+      {
+        nativeBuildInputs = [
+          agents.state
+          pkgs.git
+          pkgs.jq
+          pkgs.tmux
+        ];
+      }
+      ''
+        bash ${./relay/e2e.sh} ${lib.getExe relay}
+        touch "$out"
+      '';
+
 in
 rec {
   inherit statusline;
@@ -191,6 +229,9 @@ rec {
       };
     });
     unwrapped = claude-code;
+    # The factory's sessions start as its Remote Control servers start them:
+    # the unwrapped binary, its files already in ~/.claude.
+    relay = mkRelay [ ];
     agentFiles = toHomeFiles factoryAgentSources;
     # What the wrapper puts on PATH, for hosts whose sessions run `unwrapped`.
     inherit (factoryProfile) runtime;
@@ -206,7 +247,8 @@ rec {
     profile = factoryProfile;
     settings = lib.recursiveUpdate settings.base factoryExtraSettings;
     roleSources = factoryAgentSources;
-    inherit ((import ../software-factory { inherit pkgs lib; }).managedSettingsValue.permissions) deny;
+    inherit (softwareFactory.managedSettingsValue.permissions) deny;
+    inherit mkRelay;
   };
 
   # The adapter running a profile's hooks and the tool table it reads, for
@@ -226,35 +268,38 @@ rec {
       # Each flavor's lead instructions, by flavor name.
       leads = lib.listToAttrs (map (flavor: lib.nameValuePair flavor.name flavor.instructions) flavors);
     in
-    import ./config-check.nix {
-      inherit pkgs lib;
-      inherit (agents.skills) frontmatter;
-      inherit (budget) compare;
-      hiddenSkills = lib.attrNames skillOverrides;
-      skillNames = agents.skills.names;
-      baseProfileSkills = baseProfile.skills;
-      inherit agentSources factoryAgentSources;
-      flavorSettings = lib.listToAttrs (
-        map (flavor: lib.nameValuePair flavor.name flavor.settingsFile) flavors
-      );
-      flavorInstructions = leads;
-      roleSkills = lib.concatMap (role: role.skills) (lib.attrValues agents.roles);
-      sizes = [
-        # A role counts at its largest, the factory's render.
-        (agents.budget.sizes {
-          inherit leads;
-          roleInstructions = factoryProfile.instructions;
-          repoInstructions = ../../CLAUDE.md;
-        })
-        (budget.sizes {
-          inherit flavors;
-          agentSources = factoryAgentSources;
-        })
-      ];
-      ceilings = [
-        agents.budget.ceilings
-        budget.ceilings
-      ];
+    pkgs.linkFarm "claude-config" {
+      relay = relayE2e;
+      config = import ./config-check.nix {
+        inherit pkgs lib;
+        inherit (agents.skills) frontmatter;
+        inherit (budget) compare;
+        hiddenSkills = lib.attrNames skillOverrides;
+        skillNames = agents.skills.names;
+        baseProfileSkills = baseProfile.skills;
+        inherit agentSources factoryAgentSources;
+        flavorSettings = lib.listToAttrs (
+          map (flavor: lib.nameValuePair flavor.name flavor.settingsFile) flavors
+        );
+        flavorInstructions = leads;
+        roleSkills = lib.concatMap (role: role.skills) (lib.attrValues agents.roles);
+        sizes = [
+          # A role counts at its largest, the factory's render.
+          (agents.budget.sizes {
+            inherit leads;
+            roleInstructions = factoryProfile.instructions;
+            repoInstructions = ../../CLAUDE.md;
+          })
+          (budget.sizes {
+            inherit flavors;
+            agentSources = factoryAgentSources;
+          })
+        ];
+        ceilings = [
+          agents.budget.ceilings
+          budget.ceilings
+        ];
+      };
     };
 
   inherit (activation) activationScript shellActivationScript;

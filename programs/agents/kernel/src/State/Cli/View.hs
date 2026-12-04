@@ -103,7 +103,7 @@ import State.Run.Event (
     Asking (..),
     Branch,
     Envelope (..),
-    Event (Observed),
+    Event (Observed, SelfResumed),
     Note (..),
     Repo (..),
     RunLabel,
@@ -145,6 +145,7 @@ import State.Run.Gap (
  )
 import State.Run.Id (SliceId, eventRefText, numberedText)
 import State.Run.Observation (observationLine)
+import State.Run.SelfResume (selfResumeLine)
 import State.Run.Stall (Stall (..), Subject (..))
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
@@ -152,7 +153,7 @@ import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
-import State.Show (tshow)
+import State.Show (timeText, tshow)
 import State.Step.Artifact (
     EpicName,
     baseText,
@@ -166,8 +167,9 @@ import State.Table (Row (..), Steps, agentRoles, row, stepsRunBy)
 
 {- | Where the run is and what it carries: step, mode, rounds, tasks,
 the tasks of each breakdown a later one replaced, questions, rulings, the
-lines each label is on, gaps, what the harness was observed doing; and which
-hook records which of the flow's events. The lines are the run's log, voided ones left out.
+lines each label is on, gaps, what the harness was observed doing, the steps
+of its self-resumes with their times; and which hook records which of the
+flow's events. The lines are the run's log, voided ones left out.
 -}
 showRun :: Steps -> OpenGraph -> RunState -> [Envelope] -> Text
 showRun steps g state kept =
@@ -212,6 +214,12 @@ showRun steps g state kept =
                 [ tshow e.seq <> " " <> observationLine seen
                 | e <- kept
                 , Observed seen <- [e.event]
+                ]
+            <> section
+                "self-resume:"
+                [ tshow e.seq <> " " <> timeText e.ts <> " " <> selfResumeLine step
+                | e <- kept
+                , SelfResumed step <- [e.event]
                 ]
             <> section "hooks:" (hookLines steps g)
   where

@@ -20,6 +20,8 @@
   # The gh on the harness's PATH, ahead of the caller's: programs/harness-dry-run
   # swaps in its fake.
   gh ? pkgs.gh,
+  # flags -> claude-relay starting its sessions with them (../relay).
+  mkRelay,
 }:
 
 let
@@ -53,11 +55,21 @@ let
     };
   };
 
-  # What load.sh puts ahead of the caller's PATH.
+  # A successor session starts as this wrapper starts one, its files already
+  # linked by the session before it.
+  relay = mkRelay [
+    "--settings"
+    "${target.settingsFile}"
+  ];
+
+  # What load.sh puts ahead of the caller's PATH. tmux and claude-relay start
+  # the session that takes a run on after a context handover.
   runtimePath = lib.makeBinPath (
     target.runtime
     ++ [
       claude-code
+      relay
+      pkgs.tmux
       gh
       pkgs.git
       pkgs.jq
@@ -105,6 +117,10 @@ shellCheck.writeShellApplication {
       runtime_path = runtimePath;
       secret_files = target.secretFiles;
     })
+    # The launcher `state next` names after a context handover. A session's
+    # own value wins, so a probe names its own.
+    ''export AGENT_RELAY="''${AGENT_RELAY:-claude-relay}"''
+    (shellCheck.fragment ./permission-mode.sh)
     (shellCheck.fragment ./link.sh)
     (shellCheck.fragment ../load/load.sh)
   ];

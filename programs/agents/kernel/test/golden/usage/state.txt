@@ -43,6 +43,8 @@ Available commands:
   reviewers                Print the locked reviewers a review spawns, by Fuel,
                            tier and facts
   handover                 Hand the run over to a fresh agent
+  relay                    Let a fresh session take the run on after its
+                           handover, or record its predecessor ended
   resume                   Print the packet a fresh agent resumes the run from
   gap                      Move a gap on: a fix proposed, fixed, or won't fix
   report                   Print a fixed report over every run, as TSV
