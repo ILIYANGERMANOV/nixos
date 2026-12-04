@@ -969,19 +969,11 @@ eventGoldens =
                 (runLabels ["code", "Design"])
            ]
     , RetaggedSecurity qid :| []
-    , ruled Nothing
-        :| [ ruled (Just (AnsweredBy (Numbered parent 4)))
-           , ruled (Just (AnsweredBy (Hashed (Digest "0123456789abcdef"))))
-           , ruled (Just (Obvious (oneLine "the docs say so")))
-           , RuledOn
-                qid
-                ( Proposal
-                    (oneLine "v2")
-                    (oneLine "the docs say so")
-                    (oneLine "an hour")
-                    Nothing
-                    Important
-                )
+    , ruled Nothing Routine
+        :| [ ruled (Just (AnsweredBy (Numbered parent 4))) Routine
+           , ruled (Just (AnsweredBy (Hashed (Digest "0123456789abcdef")))) Routine
+           , ruled (Just (Obvious (oneLine "the docs say so"))) Routine
+           , ruled Nothing Important
            ]
     , Forwarded qid TheUser
         :| [Forwarded qid (ParentRun parent), Forwarded qid TheCaller]
@@ -1164,11 +1156,9 @@ eventGoldens =
     implementer = AgentRole "implementer"
     agent = AgentId "a1b2"
     payments = epicNamed "payments"
-    ruled =
+    ruled basis =
         RuledOn qid
-            . flip
-                (Proposal (oneLine "v2") (oneLine "the docs say so") (oneLine "an hour"))
-                Routine
+            . Proposal (oneLine "v2") (oneLine "the docs say so") (oneLine "an hour") basis
 
 {- | A step outcome of each payload shape, named by the shape: its golden
 is @payload/outcome-<shape>.json@. Outcomes of one shape write the same keys.

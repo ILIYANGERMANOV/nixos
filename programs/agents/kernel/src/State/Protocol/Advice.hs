@@ -1015,7 +1015,7 @@ atOnce at ended state =
             | (child, stop) <- Work.untriaged Task.kind here
             , Tasked task <- [Task.childTaskId child]
             ]
-        , record = recordsFinished here <> deliveries here
+        , record = owedRecords here
         , resume =
             [ ( task
               , Resume
@@ -1058,13 +1058,13 @@ atOnce at ended state =
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
 resumeFresh child gone role from = Resume child (gone <> ": a fresh " <> roleText role <> " " <> from)
 
-{- | At a fan-out's merge: record a finished task's PR, deliver a task whose
-child ruled IMPORTANT ('deliveries'), await the unmerged, then record the merge. With
-every task parked nothing merged, so the run stops honestly instead.
+{- | At a fan-out's merge: make the records owed ('owedRecords'), await the
+unmerged, then record the merge. With every task parked nothing merged, so
+the run stops honestly instead.
 -}
 atMerge :: NonEmpty Option -> TaskWork -> Action
 atMerge records fan = case ( Task.allParked fan
-                           , recordFinished fan <|> fmap snd (listToMaybe (deliveries fan))
+                           , fmap snd (listToMaybe (owedRecords fan))
                            , NonEmpty.nonEmpty (Task.unmerged fan)
                            ) of
     (True, _, _) ->
@@ -1073,6 +1073,12 @@ atMerge records fan = case ( Task.allParked fan
     (False, Just record, _) -> record
     (False, Nothing, Just tasks) -> AwaitMerge (withPrs fan tasks)
     (False, Nothing, Nothing) -> Run records
+
+{- | The task records a fan-out owes: each finished task's PR
+('recordsFinished'), then each delivery ('deliveries').
+-}
+owedRecords :: TaskWork -> [(TaskId, Action)]
+owedRecords fan = recordsFinished fan <> deliveries fan
 
 {- | Each task whose PR is in review or CI and whose child ruled IMPORTANT,
 in the breakdown's order: the run delivers it, and the user merges its PR.
@@ -1103,13 +1109,9 @@ importantWhy = "its child ruled IMPORTANT: the user merges its PR, the run deliv
 withPrs :: (Functor f) => TaskWork -> f TaskId -> f (TaskId, Maybe Url)
 withPrs fan = fmap (\task -> (task, Task.pullRequest fan task))
 
-{- | The record of a finished task's PR, for a READY whose line 1 named none
-('State.Protocol.Handback' records the rest).
+{- | The record of each finished task's PR, for a READY whose line 1 named
+none ('State.Protocol.Handback' records the rest), in the breakdown's order.
 -}
-recordFinished :: TaskWork -> Maybe Action
-recordFinished = fmap snd . listToMaybe . recordsFinished
-
--- | 'recordFinished' for each such task, in the breakdown's order.
 recordsFinished :: TaskWork -> [(TaskId, Action)]
 recordsFinished fan =
     [ (task.id, Run (one (recordTask task.id recorded) why))
