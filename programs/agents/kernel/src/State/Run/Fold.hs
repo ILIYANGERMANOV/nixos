@@ -31,6 +31,7 @@ module State.Run.Fold (
     childFork,
     childFlowAt,
     forkingFlow,
+    forkingRunner,
     inFirstRound,
     childFan,
     Holder (..),
@@ -1413,12 +1414,24 @@ forkingFlow g = \case
     Out -> Nothing
     Exit -> Nothing
 
+-- | What runs the children a 'State.Category.Flow.Fork' at the node starts: none off a fork.
+forkingRunner :: OpenGraph -> Node -> Maybe Runner
+forkingRunner g = \case
+    At place -> (.runner) <$> forkAt g place
+    Out -> Nothing
+    Exit -> Nothing
+
 -- | The group a 'State.Category.Flow.Fork' at the place starts, and its flow, when it starts child runs.
 childRunsAt :: OpenGraph -> Place -> Maybe (GroupOf, FlowName)
-childRunsAt g place = case Map.lookup place g.groupStates of
-    Just (Forking group) -> case group.runner of
+childRunsAt g place =
+    forkAt g place >>= \group -> case group.runner of
         ChildRuns flow -> Just (group, flow)
         Agents _ -> Nothing
+
+-- | The group a 'State.Category.Flow.Fork' at the place starts.
+forkAt :: OpenGraph -> Place -> Maybe GroupOf
+forkAt g place = case Map.lookup place g.groupStates of
+    Just (Forking group) -> Just group
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing
 

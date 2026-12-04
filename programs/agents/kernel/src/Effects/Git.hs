@@ -1,5 +1,6 @@
-{- | What the shell reads of the worktree from git: the git on PATH, run in
-the current directory. A failed git command is the first line of why.
+{- | What the shell reads of the worktree from git, and the worktrees it
+adds and removes for child runs: the git on PATH, run in the current
+directory. A failed git command is the first line of why.
 -}
 module Effects.Git (
     Git (..),
@@ -8,10 +9,14 @@ module Effects.Git (
     headBranch,
     numstat,
     originUrl,
+    worktreeAdd,
+    worktreeRemove,
+    worktreePrune,
     runGitIO,
 ) where
 
 import Data.Field qualified as Field
+import Data.Functor (void)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Effectful (
@@ -35,6 +40,9 @@ data Git :: Effect where
     HeadBranch :: Git m (Maybe Branch)
     Numstat :: Branch -> Git m (Either Text Text)
     OriginUrl :: Git m (Either Text Text)
+    WorktreeAdd :: FilePath -> Sha -> Git m (Either Text ())
+    WorktreeRemove :: FilePath -> Git m (Either Text ())
+    WorktreePrune :: Git m (Either Text ())
 
 type instance DispatchOf Git = Dynamic
 
@@ -60,6 +68,23 @@ or why git has none.
 originUrl :: (Git :> es) => Eff es (Either Text Text)
 originUrl = send OriginUrl
 
+{- | A new worktree of this repo at the path, its HEAD detached at the
+commit, the path's missing parents made; or why git refused, as for a path
+that holds a worktree or other files.
+-}
+worktreeAdd :: (Git :> es) => FilePath -> Sha -> Eff es (Either Text ())
+worktreeAdd path = send . WorktreeAdd path
+
+{- | The worktree at the path removed, its changes with it (@--force@), even
+from inside it; or why git refused, as for a path that is no worktree.
+-}
+worktreeRemove :: (Git :> es) => FilePath -> Eff es (Either Text ())
+worktreeRemove = send . WorktreeRemove
+
+-- | The repo's record of each worktree whose directory is gone, dropped.
+worktreePrune :: (Git :> es) => Eff es (Either Text ())
+worktreePrune = send WorktreePrune
+
 runGitIO :: (IOE :> es) => Eff (Git : es) a -> Eff es a
 runGitIO = interpret $ \_ -> \case
     Toplevel -> fmap (Text.unpack . Text.strip) <$> git ["rev-parse", "--show-toplevel"]
@@ -71,6 +96,10 @@ runGitIO = interpret $ \_ -> \case
             <$> git ["symbolic-ref", "--short", "--quiet", "HEAD"]
     Numstat (Branch base) -> git ["diff", "--numstat", "origin/" <> base <> "...HEAD"]
     OriginUrl -> fmap Text.strip <$> git ["remote", "get-url", "origin"]
+    WorktreeAdd path (Sha sha) ->
+        void <$> git ["worktree", "add", "--detach", Text.pack path, sha]
+    WorktreeRemove path -> void <$> git ["worktree", "remove", "--force", Text.pack path]
+    WorktreePrune -> void <$> git ["worktree", "prune"]
 
 -- | Stdout, or the first line of why git failed.
 git :: (IOE :> es) => [Text] -> Eff es (Either Text Text)
