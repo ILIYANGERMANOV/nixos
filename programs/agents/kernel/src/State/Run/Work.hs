@@ -201,7 +201,7 @@ data AsSpan = AsSpan
 perPlanAtMax :: Natural
 perPlanAtMax = 100
 
-{- | A kind's caps per Fuel, each named as the Fuel table's row: its
+{- | A kind's caps per Fuel, each named as its row in a role's Fuel rows: its
 retries. A span kind has more ('spanCaps').
 -}
 caps :: Kind w i a s -> [(Text, PerFuel Natural)]

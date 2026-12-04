@@ -165,7 +165,7 @@ prints, then a requirement agent per group. With no agent at all, run the
 bar's always-check list over `$D/diff` yourself, rows in the report, as the
 Low sweep does.
 
-The Fuel table caps Phase 2's groups. At `code` and
+Your Requirement groups Fuel row caps Phase 2's groups. At `code` and
 `sensitive`, with no regressions agent while a group exists, the first
 group's prompt names `references/regressions.md`, at the normal bar, and that
 agent returns those findings under `regressions`. They are not requirement

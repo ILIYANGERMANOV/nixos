@@ -71,8 +71,8 @@ who owns each decision.
   diff against `origin/<base>`: `refactor` gets that base ref,
   `pragmatic-review` the PR URL, `pr-description` the base ref. Every prompt
   you write carries the worktree path and the base.
-- **Fuel** is in your instructions. Your row in the Fuel table says what
-  each step runs. A run you start stops at `fuel` first: a `Fuel:` line in
+- **Fuel** is in your instructions. Your Fuel rows, below, say what each
+  step runs. A run you start stops at `fuel` first: a `Fuel:` line in
   your prompt is `state record fuel.set <level>`. Else ask Fuel in one
   `Confirm` question, Max recommended; a re-plan keeps it. A child run
   whose `state init` line names `--task` starts at `gather`, its Fuel already
@@ -111,6 +111,26 @@ who owns each decision.
   however is easiest and safest, unless the user asks otherwise.
 - **Facts.** `user_needed`, `instructed`, `stopgap` last:
   `state record --help`.
+
+## Fuel rows
+
+Your Fuel rows: how many agents, questions and rounds each step gets, and
+which steps run, by the Fuel your run records.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Researchers | 1 for all | up to 10 | one per group |
+| Interview questions | up to 15 | up to 60 | up to 200 |
+| Questions | up to 10 | up to 20 | up to 50 |
+| Plan rounds | up to 5 | up to 10 | up to 30 |
+| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 8 |
+| Skippable when trivial | `refine`, `refactor` | none | none |
+| Refactor | unless trivial | above about 100 changed lines | always |
+| Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
+| Slices per plan | up to 8 | up to 20 | up to 100 |
+| Retries per slice | up to 1 | up to 2 | up to 5 |
+| Successors per slice | up to 3 | up to 6 | up to 20 |
+| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 
 ## States
 
@@ -186,7 +206,7 @@ Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
 the external systems, the standards that apply. Plan the topics from the
 prompt and file names (`rg -l`, `ls`), never by reading the files. One researcher per group, in parallel, as many as your
-Fuel row's Researchers, each prompt filled in as `## Callers` in
+Researchers Fuel row allows, each prompt filled in as `## Callers` in
 `~/.claude/skills/researcher/SKILL.md` says. An answer that opens a new fact
 gap gets research too.
 

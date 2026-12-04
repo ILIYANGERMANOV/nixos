@@ -19,14 +19,14 @@
 # `offFlow` is a `role`'s work outside the flows: the
 # kernel never sees it, and only the derivation reads it.
 let
-  # The engineering instructions, the Fuel table and its run rules the lead
+  # The engineering instructions, the Fuel rules, the run rules the lead
   # reads at every step it decides to run or skip, and the lead's run-log rules.
   leadProse = engProse ++ [
     "topics/fuel-lead.md"
     "topics/state-lead.md"
   ];
 
-  # The engineering instructions, the Fuel table without its run rules and the
+  # The engineering instructions, the Fuel rules without the run rules and the
   # glossary: a role that varies by Fuel but runs no flow.
   engProse = [
     "topics/engineering.md"
@@ -433,8 +433,8 @@ in
     re_review = {
       runner = "review-lead";
       lead = "Review: one review-lead for the fix.";
-      task = "Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.";
-      # Its Low sweep reads the Fuel table; it spawns the `reviewer`s.
+      task = "Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.";
+      # Its Low sweep reads the trivial rule in `topics/fuel.md`; it spawns the `reviewer`s.
       tools = [
         "read"
         "shell"
@@ -533,7 +533,7 @@ in
         "10x"
         "architect"
       ];
-      task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
+      task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.";
     };
   }
   // fanSteps

@@ -22,14 +22,14 @@ changes since `<prev-head>`".
 
 The fixes are **large** when any of these holds:
 
-- more than 300 changed lines, as the Fuel table's note defines them
+- more than 300 changed lines, as Fuel in your instructions defines them
   (the manifest's `+A -D` added up, generated lockfiles aside);
 - more than 10 files;
 - the manifest says `ancestor: no`, so history was rewritten and
   the fix diff no longer isolates the fixes.
 
-Large fixes get a full review when your row in the Fuel table's Large fix
-widens on names what made them large: run `references/first-pass.md` on the whole branch,
+Large fixes get a full review when your Large fix widens on Fuel row names
+what made them large: run `references/first-pass.md` on the whole branch,
 and say in one line under the assumptions why. Otherwise continue here.
 
 ## 3. Review the fix diff yourself
