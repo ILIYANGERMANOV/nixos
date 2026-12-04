@@ -230,9 +230,9 @@ test-suite state-test
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
-    State.Cli.Shell.SelfResumeSpec
     State.Cli.Shell.ReviewerSpec
     State.Cli.Shell.ReviewRunSpec
+    State.Cli.Shell.SelfResumeSpec
     State.Cli.Shell.SliceSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec

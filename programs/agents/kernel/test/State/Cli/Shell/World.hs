@@ -1074,7 +1074,7 @@ refinePasses =
     , Record ["present.done"]
     ]
 
--- | A Balanced run at the gather's research state.
+-- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
 atResearch :: [Act]
 atResearch = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 

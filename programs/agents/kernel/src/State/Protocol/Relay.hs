@@ -55,7 +55,11 @@ import Data.Text (Text)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Role (leads)
-import State.Run.Event (Envelope (..), Event (HandedOver, SelfResumed), SessionId)
+import State.Run.Event (
+    Envelope (..),
+    Event (HandedOver, SelfResumed),
+    SessionId,
+ )
 import State.Run.Fold (RunState (..), Standing (..))
 import State.Run.SelfResume (
     Launch (..),

@@ -18,21 +18,23 @@ import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
 spec = describe "self-resume over the doubles" $ before newWorld $ do
-    it "records the warn limit, then the final one, each once as the context crosses it" $ \world -> do
-        _ <- drive world atResearch
-        limited world
+    it
+        "records the warn limit, then the final one, each once as the context crosses it"
+        $ \world -> do
+            _ <- drive world atResearch
+            limited world
 
-        warned <- hook world "context" (contextAt 90 150)
-        between <- hook world "context" (contextAt 150 180)
-        final <- hook world "context" (contextAt 180 250)
-        past <- hook world "context" (contextAt 250 300)
+            warned <- hook world "context" (contextAt 90 150)
+            between <- hook world "context" (contextAt 150 180)
+            final <- hook world "context" (contextAt 180 250)
+            past <- hook world "context" (contextAt 250 300)
 
-        events <- loggedEvents world
-        (map (.code) [warned, between, final, past], filter selfResume events)
-            `shouldBe` ([0, 0, 0, 0], ["context_warned", "drain_started"])
-        (contextOf between, contextOf past) `shouldBe` (Nothing, Nothing)
-        contextOf final
-            `shouldSatisfy` maybe False ("context past its final limit" `Text.isInfixOf`)
+            events <- loggedEvents world
+            (map (.code) [warned, between, final, past], filter selfResume events)
+                `shouldBe` ([0, 0, 0, 0], ["context_warned", "drain_started"])
+            (contextOf between, contextOf past) `shouldBe` (Nothing, Nothing)
+            contextOf final
+                `shouldSatisfy` maybe False ("context past its final limit" `Text.isInfixOf`)
 
     it "records nothing when STATE_CONTEXT_LIMITS names no file" $ \world -> do
         _ <- drive world atResearch
@@ -52,19 +54,23 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         (denialOf researcher, map (isJust . denialOf) refused)
             `shouldBe` (Nothing, map (const True) bigWork)
 
-    it "keeps the predecessor in handover mode after its handover, and lets its successor spawn" $ \world -> do
-        run <- boundLead world
-        drained world
-        _ <- succeeded =<< state world goal
-        _ <- succeeded =<< state world handover
-        _ <- succeeded =<< state world relaySuccessor
-        resumed <- succeeded =<< state world ["init", "--resume", run]
-        _ <- succeeded =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+    it
+        "keeps the predecessor in handover mode after its handover, and lets its successor spawn"
+        $ \world -> do
+            run <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            _ <- succeeded =<< state world relaySuccessor
+            resumed <- succeeded =<< state world ["init", "--resume", run]
+            _ <-
+                succeeded
+                    =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
 
-        predecessor <- hook world "route" (spawned "implementer")
-        successor <- hook world "route" (asSession "s2" (spawned "implementer"))
+            predecessor <- hook world "route" (spawned "implementer")
+            successor <- hook world "route" (asSession "s2" (spawned "implementer"))
 
-        (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
+            (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
@@ -81,7 +87,8 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         again <- state world relaySuccessor
 
         events <- loggedEvents world
-        (refusedHandover.code, busy.code, relayed.code, again.code) `shouldBe` (2, 2, 0, 2)
+        (refusedHandover.code, busy.code, relayed.code, again.code)
+            `shouldBe` (2, 2, 0, 2)
         busy.err `shouldSatisfy` any ("agents are at work" `Text.isInfixOf`)
         relayed.out `shouldSatisfy` any ("relay: restart 1 of run " `Text.isPrefixOf`)
         filter (`elem` ["relay_refused", "successor_launched"]) events
@@ -154,7 +161,9 @@ limited world = do
         world
         limitsFile
         "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
-    modifyIORef' world (\w -> w {env = Map.insert "STATE_CONTEXT_LIMITS" limitsFile w.env})
+    modifyIORef'
+        world
+        (\w -> w {env = Map.insert "STATE_CONTEXT_LIMITS" limitsFile w.env})
   where
     limitsFile = "/etc/context.json"
 

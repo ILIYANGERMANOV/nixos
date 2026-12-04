@@ -1329,7 +1329,6 @@ goalsLogged world =
         , Instructed (Instruction GoalInstruction text) _ <- [envelope.event]
         ]
 
--- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
 -- | A researcher's spawn, as the hook records it at the gather's research state.
 isSpawn :: Event -> Bool
 isSpawn = (== tookIn (scopePath "gather") ResearchSpawned)

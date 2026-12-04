@@ -660,7 +660,8 @@ spawnHeld session run spawned =
 {- | Why the run refuses this session's spawn of this role: none once the
 run is over.
 -}
-spawnRefusalIn :: Maybe SessionId -> Loaded -> Maybe AgentRole -> Maybe SpawnRefusal
+spawnRefusalIn ::
+    Maybe SessionId -> Loaded -> Maybe AgentRole -> Maybe SpawnRefusal
 spawnRefusalIn session run spawned
     | Fold.over run.state = Nothing
     | otherwise =

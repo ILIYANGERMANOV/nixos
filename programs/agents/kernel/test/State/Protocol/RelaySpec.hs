@@ -7,7 +7,13 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Relay
-import State.Run.Event (Envelope (..), Event (..), Handover (..), SessionId (..), Stop (..))
+import State.Run.Event (
+    Envelope (..),
+    Event (..),
+    Handover (..),
+    SessionId (..),
+    Stop (..),
+ )
 import State.Run.EventGen (genSelfResume, genText, genVerbatim, line)
 import State.Run.Fold (Standing (..))
 import State.Run.SelfResume (
