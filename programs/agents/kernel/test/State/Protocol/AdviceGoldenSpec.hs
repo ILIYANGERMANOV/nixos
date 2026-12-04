@@ -266,7 +266,7 @@ sliceScenes =
                ]
 
 noFacts :: Facts
-noFacts = Facts Nothing Nothing []
+noFacts = Facts Nothing Nothing [] []
 
 -- | The run moved to each state of the graph in turn, and what @state next@ prints there.
 everyState :: Steps -> OpenGraph -> RunState -> Text

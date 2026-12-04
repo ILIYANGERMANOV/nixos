@@ -17,6 +17,7 @@ module State.Cli.View (
     beginText,
     cardLines,
     minutesSince,
+    stallLine,
     epicRow,
 ) where
 
@@ -141,6 +142,7 @@ import State.Run.Gap (
  )
 import State.Run.Id (SliceId, eventRefText, numberedText)
 import State.Run.Observation (observationLine)
+import State.Run.Stall (Stall (..), Subject (..))
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -175,7 +177,7 @@ showRun steps g state kept =
         ]
             <> concat [linkLine parent.link | ByRole parent _ _ <- [state.start.principal]]
             <> ["step: " <> stateNameText (askedAt state)]
-            <> factLines g (Facts Nothing Nothing []) state
+            <> factLines g (Facts Nothing Nothing [] []) state
             <> concat
                 [ section
                     ("breakdown " <> tshow listed.seq <> ", replaced:")
@@ -359,6 +361,17 @@ cardLines now card =
 -- | Whole minutes from then to now: @5m@.
 minutesSince :: UTCTime -> UTCTime -> Text
 minutesSince now at = tshow (floor (diffUTCTime now at / 60) :: Integer) <> "m"
+
+{- | A stall as @state next@ lists it: what, then how long it logged no
+event, never a verdict on it.
+-}
+stallLine :: UTCTime -> Stall -> Text
+stallLine now stall = subject <> ": no events for " <> minutesSince now stall.quietSince
+  where
+    subject = case stall.subject of
+        ThisRun -> "the run"
+        Span role spanSeq -> roleText role <> " span " <> tshow spanSeq
+        Child run -> "child " <> runIdText run
 
 -- | One line per open question, oldest first.
 pendingLines :: RunState -> [Text]

@@ -116,6 +116,7 @@ library
     State.Run.IJson
     State.Run.Observation
     State.Run.Place
+    State.Run.Stall
     State.Run.Stopgap
     State.Run.Trigger
     State.Run.Work
@@ -264,6 +265,7 @@ test-suite state-test
     State.Run.PlaceSpec
     State.Run.ReplaySpec
     State.Run.RunGen
+    State.Run.StallSpec
     State.Run.StopgapSpec
     State.Run.Work.ReviewerSpec
     State.Run.Work.SliceSpec

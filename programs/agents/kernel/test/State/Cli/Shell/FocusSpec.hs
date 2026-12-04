@@ -5,11 +5,10 @@ module State.Cli.Shell.FocusSpec (spec) where
 
 import Control.Monad ((<=<))
 import Data.Entity.Event (EventRow (..))
-import Data.IORef (IORef, modifyIORef')
+import Data.IORef (IORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Data.Time (NominalDiffTime, addUTCTime)
 import State.Cli.Shell.World
 import State.Run.Event (
     AgentRole (..),
@@ -480,6 +479,3 @@ finishRequest world =
           ] ::
             [[Text]]
         )
-
-later :: IORef World -> NominalDiffTime -> IO ()
-later world seconds = modifyIORef' world (\w -> w {clock = addUTCTime seconds w.clock})

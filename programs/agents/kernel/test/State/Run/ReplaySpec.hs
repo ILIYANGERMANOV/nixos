@@ -150,7 +150,7 @@ views steps graph (logged, state) =
         [ "== state show"
         , showRun steps graph state (fst (unvoided (toList logged)))
         , "== state next"
-        , printed state (advise steps graph (Facts Nothing Nothing []) state)
+        , printed state (advise steps graph (Facts Nothing Nothing [] []) state)
         , "== state resume"
         , Resume.packet (Resume.Input state logged Map.empty)
         ]

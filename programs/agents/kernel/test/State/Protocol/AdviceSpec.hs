@@ -1298,7 +1298,7 @@ spec = describe "State.Protocol.Advice" $ do
     asText =
         "notify the user, then write the question as your final text, with no tool call after it; then state answer r7f2:1 <answer>"
     askUser = "ASK user: " <> asText
-    noFacts = Facts Nothing Nothing []
+    noFacts = Facts Nothing Nothing [] []
     withPr = noFacts {pr = Just (PullRequest draftPr IsDraft)}
     prUrl = Url "https://pr/1"
     draftPr = DraftPr prUrl (Branch "main") (Branch "b")
@@ -1463,6 +1463,7 @@ genFacts =
     Facts
         <$> Gen.maybe (Gen.integral (Range.linear 0 300))
         <*> Gen.maybe genPullRequest
+        <*> pure []
         <*> pure []
 
 genPullRequest :: Gen PullRequest
