@@ -72,6 +72,15 @@ kernel ends a subagent's span on it with no hand-back; a real hand-back
 that follows (Claude re-prompts an agent that stopped without one)
 replaces that end.
 
+The lead's `Stop` carries the `waits` of Claude's retry watchdog in its last
+turn: no hook fires during one. The adapter reads the main transcript back
+from its end to the turn's last prompt (a `user` line, not `isMeta`, not a
+tool result). Each run of `system`/`api_error` lines is one wait: from the
+first, to the next `assistant` line or else the last, its attempts the lines,
+its status the last one's. That format is undocumented: a line that does not
+match is skipped. The kernel records each as `watchdog_wait` in every run the
+session is bound to. A subagent's waits are on no disk: its stop sends none.
+
 A `StopFailure` fires for a subagent too, and no `SubagentStop` follows
 it; on the lead it replaces `Stop`. The kernel ends a failed subagent's
 span as a stop with no hand-back, and records the error, and a session's

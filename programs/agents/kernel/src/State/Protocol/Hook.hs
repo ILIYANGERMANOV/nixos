@@ -15,7 +15,8 @@ route     beforeTool shell      denies a @state@ command aimed at another run th
 begin     agentStart            context: how a spawned lead begins, or a worker's brief
           promptExpansion       context: how a typed lead skill begins; marks the agent a lead
           beforeTool skill      context: how a called lead skill begins; marks the agent a lead
-stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too
+stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too;
+                                its watchdog waits as watchdog_wait in the runs the session is bound to
           afterTool stopAgent   records the stopped agent's span and child run ended so, and its slice's worker stopped
           agentError            records agent_error in the runs the session is bound to, and a subagent's span and child run ended as at its stop
           sessionEnded          records session_ended in the runs the session is bound to
@@ -135,7 +136,7 @@ import State.Protocol.Binding (
     bindingIn,
  )
 import State.Role (drawnOutcomes, leads)
-import State.Run.Codec (usageOf)
+import State.Run.Codec (usageOf, watchdogWaitOf)
 import State.Run.Event (
     AgentRole (..),
     Branch,
@@ -173,6 +174,7 @@ import State.Run.Id (digestOf)
 import State.Run.Observation (
     ErrorKind,
     SessionEndReason,
+    WatchdogWait,
     errorKindText,
     sessionEndReasonText,
  )
@@ -217,7 +219,7 @@ hookPurpose = \case
     BindHook -> "After a shell or delegate: binds the agent to its run"
     RouteHook -> "Denies a state call off its run, a write before init"
     BeginHook -> "At a spawn or a lead skill: how its work begins"
-    StopHook -> "At an agent's stop or error, a session's end: records what ended"
+    StopHook -> "At a stop, error or session end: records what ended"
 
 {- | One event of the neutral contract. @history@ and @context@ are required,
 never read. A tool's call carries the harness's id of it, when it gives one; a
@@ -239,9 +241,10 @@ data HookEvent
     | {- | The caller stops, and the agents still running in its session: its
       own id is among them when it is a subagent, so it is never read for it.
       The tokens its own requests used last, and its closing message, when
-      it left one: no hand-back, but what the lead may pipe in.
+      it left one: no hand-back, but what the lead may pipe in. Last, the
+      harness's watchdog waits in its last turn, oldest first.
       -}
-      AgentStop Call [AgentId] Usage (Maybe Text)
+      AgentStop Call [AgentId] Usage (Maybe Text) [WatchdogWait]
     | {- | The caller's request failed for good, of this kind, with the
       harness's error text: it stops with no hand-back, and no 'AgentStop'
       follows.
@@ -270,7 +273,7 @@ callOf = \case
     AfterTool call _ _ _ _ -> call
     AgentStart call -> call
     PromptExpansion call _ _ -> call
-    AgentStop call _ _ _ -> call
+    AgentStop call _ _ _ _ -> call
     AgentError call _ _ -> call
     SessionEnded call _ -> call
 
@@ -390,6 +393,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     <$> o .: "running"
                     <*> usage o
                     <*> o .: "final_message"
+                    <*> (o .: "waits" >>= traverse (withObject "watchdog wait" watchdogWaitOf))
             "agentError" ->
                 AgentError call
                     <$> (o .: "error_type" >>= named "error_type" errorKindText)
@@ -517,9 +521,9 @@ data End
     = {- | The caller stopped, by its key (the lead's is 'Main'), and the agents
       still running: its children absent from them ended too. The tokens its
       own requests used, and its closing message, if any: a subagent's span
-      ends on it; the lead has no span.
+      ends on it; the lead has no span. The watchdog's waits in its last turn.
       -}
-      Stops Key [AgentId] Usage (Maybe Text)
+      Stops Key [AgentId] Usage (Maybe Text) [WatchdogWait]
     | -- | The caller stopped this agent.
       StopsAgent AgentId
     | {- | The caller, by its key, failed for good, of this kind, with this
@@ -629,7 +633,7 @@ wants steps hook event = case hook of
         AgentError {} -> undeclared
         SessionEnded {} -> undeclared
     StopHook -> case event of
-        AgentStop call running usage message -> Right (Just (Ends (Stops (keyOf call.agent) running usage message)))
+        AgentStop call running usage message waits -> Right (Just (Ends (Stops (keyOf call.agent) running usage message waits)))
         AgentError call kind detail -> Right (Just (Ends (Fails (keyOf call.agent) kind detail)))
         SessionEnded _ reason -> Right (Just (Ends (EndsSession reason)))
         -- The id of the agent a call stopped is in its input, as @agent_hook.py@ passes it.

@@ -5,7 +5,8 @@ as JSON on stdout, or nothing, which allows:
 
     stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
              tool, call, input, output, source, request_model, history, context,
-             skill, running, usage, final_message, error_type, detail, reason}
+             skill, running, usage, final_message, error_type, detail, reason,
+             waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
             sessionStart, afterTool, agentStart, promptExpansion: {context}
             agentStop, agentError, sessionEnded: dropped
@@ -44,7 +45,17 @@ is left out, never 0.
 is a typed `/skill` expanding into the prompt, `skill` its name. `agentStop`
 is an agent stopping, handed back or not, the lead too (`agent` null);
 `running` is the ids of the session's background agents still running, which
-at a subagent's own stop may still list it. `agentError` is an agent whose
+at a subagent's own stop may still list it, and `waits` the harness's
+watchdog waits in the agent's last turn, oldest first, [] when there were
+none or the backend cannot tell:
+
+    waits: [{start_time, end_time, attempts, http_response_status_code}]
+
+A wait runs from its first failed attempt (`start_time`) to the reply that
+ended it, or its last attempt when none did (`end_time`), both UTC as
+`YYYY-MM-DDTHH:MM:SS.mmmZ`. `attempts` counts its failed attempts, at least
+1, and `http_response_status_code` is the HTTP status the last one with a
+status got. `agentError` is an agent whose
 request failed for good, the lead too: no agentStop follows it. Its
 `error_type` is one of the vocabulary's `errors`, which a backend maps its
 harness's errors to (`unknown` for one it does not know), and `detail` the
@@ -76,6 +87,7 @@ import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import reduce
 from pathlib import Path
@@ -181,6 +193,27 @@ class Usage:
 
 
 @dataclass(frozen=True, slots=True)
+class WatchdogWait:
+    """The harness retried a failing request from `start` until a reply came
+    at `end`: `attempts` failed, at least 1, the last with HTTP `status`, 100
+    to 599. `end` is never before `start`. Build it with `watchdog_wait`."""
+
+    start: datetime
+    end: datetime
+    attempts: int
+    status: int
+
+
+def watchdog_wait(
+    start: datetime, end: datetime, attempts: int, status: int
+) -> WatchdogWait | None:
+    """A wait, unless it ends before it starts, has no attempt or no HTTP
+    status (RFC 9110 s15): the kernel refuses any such one."""
+    valid = end >= start and attempts >= 1 and 100 <= status <= 599  # noqa: PLR2004 - the RFC's bounds
+    return WatchdogWait(start, end, attempts, status) if valid else None
+
+
+@dataclass(frozen=True, slots=True)
 class SessionStart:
     """A session starts. `transcript` is absolute; it and `model` are None when
     the harness gives none. Every other event names `harness` and `transcript`
@@ -261,7 +294,8 @@ class AgentStop:
     session's background agents still running, maybe the stopping one;
     `usage` the tokens its own requests used, None when unknown;
     `final_message` its closing text, None when it left none or the harness
-    gives none. It is no hand-back: a hand-back is a call of its own."""
+    gives none; `waits` the watchdog's waits in its last turn, oldest first.
+    It is no hand-back: a hand-back is a call of its own."""
 
     session: SessionId
     cwd: Path
@@ -271,6 +305,7 @@ class AgentStop:
     transcript: Path | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
     final_message: str | None = field(default=None, kw_only=True)
+    waits: tuple[WatchdogWait, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -670,6 +705,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "running": list() as running,
             "usage": usage,
             "final_message": None | str() as final_message,
+            "waits": list() as waits,
         }:
             return AgentStop(
                 SessionId(session),
@@ -680,6 +716,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 transcript=parse_transcript(transcript),
                 usage=parse_usage(usage),
                 final_message=final_message,
+                waits=tuple(parse_wait(wait) for wait in waits),
             )
         case {
             "event": "agentError",
@@ -785,6 +822,45 @@ def parse_usage(usage: Json) -> Usage | None:
             raise ValueError(f"not a usage: {usage!r}")
 
 
+def parse_wait(wait: Json) -> WatchdogWait:
+    match wait:
+        case {
+            "start_time": str(start),
+            "end_time": str(end),
+            "attempts": int(attempts),
+            "http_response_status_code": int(status),
+        } if (
+            not isinstance(attempts, bool)
+            and not isinstance(status, bool)
+            and (
+                parsed := watchdog_wait(
+                    parse_time(start), parse_time(end), attempts, status
+                )
+            )
+            is not None
+        ):
+            return parsed
+        case _:
+            raise ValueError(f"not a watchdog wait: {wait!r}")
+
+
+# The one form the kernel reads a time in: UTC to the millisecond.
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
+def parse_time(time: str) -> datetime:
+    parsed = datetime.strptime(time, TIME_FORMAT).replace(tzinfo=UTC)
+    if emit_time(parsed) != time:
+        raise ValueError(f"not a UTC time to the millisecond: {time!r}")
+    return parsed
+
+
+def emit_time(time: datetime) -> str:
+    """`time` in UTC, cut to the millisecond."""
+    utc = time.astimezone(UTC)
+    return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
+
+
 def parse_count(count: Json) -> int | None:
     match count:
         case None:
@@ -823,13 +899,16 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
             return json.dumps(common | {"reason": reason.value})
         case PromptExpansion(skill=skill, args=args):
             return json.dumps(common | {"skill": skill, "args": args})
-        case AgentStop(running=running, usage=usage, final_message=final_message):
+        case AgentStop(
+            running=running, usage=usage, final_message=final_message, waits=waits
+        ):
             return json.dumps(
                 common
                 | {
                     "running": list(running),
                     "usage": emit_usage(usage),
                     "final_message": final_message,
+                    "waits": [emit_wait(wait) for wait in waits],
                 }
             )
         case SessionStart(source=source, model=model):
@@ -898,6 +977,15 @@ def emit_usage(usage: Usage | None) -> Json:
                 for key, count in zip(USAGE_KEYS, counts, strict=True)
                 if count is not None
             }
+
+
+def emit_wait(wait: WatchdogWait) -> Json:
+    return {
+        "start_time": emit_time(wait.start),
+        "end_time": emit_time(wait.end),
+        "attempts": wait.attempts,
+        "http_response_status_code": wait.status,
+    }
 
 
 def emit_context_size(context: ContextSize | None) -> Json:

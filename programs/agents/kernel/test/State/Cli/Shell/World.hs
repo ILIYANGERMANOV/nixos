@@ -855,6 +855,7 @@ stopOf agent usage message running =
         , "running" .= running
         , "usage" .= usage
         , "final_message" .= message
+        , "waits" .= ([] :: [Value])
         ]
 
 -- | The lead's call stopping the agent of this id, done.

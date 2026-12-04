@@ -116,6 +116,8 @@ import State.Run.Codec (
     usageData,
     usageOf,
     waitingText,
+    watchdogWaitData,
+    watchdogWaitOf,
  )
 import State.Run.Event (
     AgentId (..),
@@ -201,15 +203,9 @@ import State.Run.Id (
  )
 import State.Run.Observation (
     AgentKey (..),
-    Attempts (..),
-    HttpStatus (..),
     Observation (..),
-    WatchdogWait (..),
     errorKindText,
-    parseAttempts,
-    parseHttpStatus,
     sessionEndReasonText,
-    watchdogWait,
  )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Trigger (parseTrigger, triggerText)
@@ -781,30 +777,11 @@ observationData = \case
     AgentErrored agent kind detail ->
         agentData agent <> "error_type" .= errorKindText kind <> "detail" .= detail
     SessionEnded reason -> "reason" .= sessionEndReasonText reason
-    -- The status is OpenTelemetry's @http.response.status_code@.
-    WatchdogWaited wait ->
-        "start_time" .= Field.encode Field.time wait.start
-            <> "end_time" .= Field.encode Field.time wait.end
-            <> "attempts" .= wait.attempts.attemptCount
-            <> "http_response_status_code" .= wait.status.statusCode
+    WatchdogWaited wait -> watchdogWaitData wait
   where
     agentData = \case
         MainAgent -> mempty
         SubagentId agent -> "agent" .= agent.agentIdText
-
-watchdogWaitOf :: Object -> Parser WatchdogWait
-watchdogWaitOf obj = do
-    from <- timeAt "start_time"
-    to <- timeAt "end_time"
-    tries <- countAt "attempts" >>= orFail "no attempt" . parseAttempts
-    got <-
-        countAt "http_response_status_code"
-            >>= orFail "no HTTP status code" . parseHttpStatus
-    orFail "a watchdog wait ends before it starts" (watchdogWait from to tries got)
-  where
-    timeAt key = obj .: key >>= named "time" (Field.decode Field.time)
-    countAt key = obj .: key >>= ijsonNatural
-    orFail why = maybe (fail why) pure
 
 -- | A stop, and a child's hand-back that ended so: its reason and its detail.
 stopData :: Stop -> Series

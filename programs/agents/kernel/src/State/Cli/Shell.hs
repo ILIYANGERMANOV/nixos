@@ -986,7 +986,12 @@ agentsEnded ::
 agentsEnded steps input call = \case
     -- The lead stopped it: a slice's worker it was is stopped too.
     StopsAgent agent -> stopped sliceHalted (const True) agent
-    Stops key running usage message -> do
+    Stops key running usage message waits -> do
+        waited <-
+            maybe
+                (pure "")
+                (observedInSession call.session . fmap Observation.WatchdogWaited)
+                (NonEmpty.nonEmpty waits)
         own <- case key of
             AgentKey agent ->
                 (<>)
@@ -1001,13 +1006,13 @@ agentsEnded steps input call = \case
                 traverse
                     (stopped (\_ _ -> []) (== run))
                     [agent | agent <- agents, agent `notElem` running, AgentKey agent /= key]
-        pure (own <> Text.concat unseen)
+        pure (waited <> own <> Text.concat unseen)
     -- Ends as a stop with no closing message would; the harness sends no running list, so no other agent ends.
     Fails key kind detail -> do
         observed <-
             observedInSession
                 call.session
-                (Observation.AgentErrored (observedKey key) kind detail)
+                (pure (Observation.AgentErrored (observedKey key) kind detail))
         own <- case key of
             AgentKey agent ->
                 (<>)
@@ -1015,7 +1020,7 @@ agentsEnded steps input call = \case
                     <*> agentEnded steps call.session (const True) agent
             Main -> pure ""
         pure (observed <> own)
-    EndsSession reason -> observedInSession call.session (Observation.SessionEnded reason)
+    EndsSession reason -> observedInSession call.session (pure (Observation.SessionEnded reason))
   where
     stopped also under agent =
         (<>)
@@ -1038,12 +1043,12 @@ observedKey = \case
     Main -> Observation.MainAgent
     AgentKey agent -> Observation.SubagentId agent
 
-{- | The observation logged in every run the session is bound to, by its
+{- | The observations logged in every run the session is bound to, by its
 lead or any of its agents, in any state: a run that stopped too. Each run
 whose log refuses or does not read is told.
 -}
 observedInSession ::
-    (Shell es) => Maybe SessionId -> Observation.Observation -> Eff es Text
+    (Shell es) => Maybe SessionId -> NonEmpty Observation.Observation -> Eff es Text
 observedInSession session seen =
     sessionRuns session >>= fmap Text.concat . traverse observedIn
   where
@@ -1054,10 +1059,11 @@ observedInSession session seen =
                     record
                         (Stamp stamp.ts stamp.head session)
                         loaded
-                        [Cli]
-                        (Right (Plan [Observed seen] (\_ _ -> mempty)))
+                        (Cli <$ events)
+                        (Right (Plan events (\_ _ -> mempty)))
                 )
                 run
+    events = Observed <$> toList seen
 
 -- | The runs the session's bindings name, each once: its lead's and its agents'.
 sessionRuns ::
@@ -1182,7 +1188,7 @@ replayStash steps name slot = do
         Right (Just (Asks want)) -> Just (wantAt steps name (callOf event) want bound linked)
         _ -> Nothing
     stoppedSo <- replayFile (stopFile slot) (told "stop") $ \case
-        Hook.AgentStop call _ usage message ->
+        Hook.AgentStop call _ usage message _ ->
             Just
                 (maybe (pure "") (endLinked call.session (stopEnding message) usage) linked)
         -- A failed agent's stashed error ends its span as a stop with no message.

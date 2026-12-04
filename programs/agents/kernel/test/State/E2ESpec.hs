@@ -3089,6 +3089,28 @@ spec = describe "the state binary" $ do
                                             ]
                                        ]
 
+                it
+                    "records the watchdog's waits the lead's stop names in its session's run, oldest first"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        let waited from to tries status =
+                                object
+                                    [ "start_time" .= String from
+                                    , "end_time" .= String to
+                                    , "attempts" .= (tries :: Int)
+                                    , "http_response_status_code" .= (status :: Int)
+                                    ]
+                            waits =
+                                [ waited "2026-12-04T00:18:11.717Z" "2026-12-04T03:50:04.135Z" 425 429
+                                , waited "2026-12-04T03:52:00.000Z" "2026-12-04T03:52:30.500Z" 2 529
+                                ]
+                        stopped <-
+                            succeeded =<< hook hookBin repo "stop" (stoppedAfter repo Null [] Null waits)
+                        quiet <- succeeded =<< hook hookBin repo "stop" (stoppedWith repo Null [])
+                        observed <- eventsOf ["watchdog_wait"] repo run
+                        (stopped, quiet, observed)
+                            `shouldBe` ([], [], map ("watchdog_wait",) waits)
+
                 it "runs each state sql load line the resume packet prints, each returning rows" $ \repo -> do
                     _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
                     _ <-
@@ -3673,7 +3695,11 @@ stoppedWith repo agent running = stoppedSaying repo agent running Null
 
 -- | 'stoppedWith', the agent leaving this closing message (@Null@: none).
 stoppedSaying :: Repo -> Value -> [Text] -> Value -> String
-stoppedSaying repo agent running message =
+stoppedSaying repo agent running message = stoppedAfter repo agent running message []
+
+-- | 'stoppedSaying', after these watchdog waits in its last turn.
+stoppedAfter :: Repo -> Value -> [Text] -> Value -> [Value] -> String
+stoppedAfter repo agent running message waits =
     hookEvent
         repo
         agent
@@ -3681,6 +3707,7 @@ stoppedSaying repo agent running message =
         , "running" .= running
         , "usage" .= Null
         , "final_message" .= message
+        , "waits" .= waits
         ]
 
 -- | This agent's request failing for good, of this neutral kind, with this text.

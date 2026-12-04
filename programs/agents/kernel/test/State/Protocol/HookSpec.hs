@@ -19,11 +19,14 @@ import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (DiffTime, UTCTime (..), fromGregorian)
 import Hedgehog (forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
 import State.Artifact (absPath)
 import State.Category.Graph (Node (..), Place (..))
 import State.Category.Step (stepName)
@@ -56,7 +59,14 @@ import State.Run.Event (
  )
 import State.Run.EventGen (line, logOf, run, runId, started)
 import State.Run.Id (SpanId (..))
-import State.Run.Observation (ErrorKind (..), SessionEndReason (..))
+import State.Run.Observation (
+    ErrorKind (..),
+    SessionEndReason (..),
+    WatchdogWait,
+    parseAttempts,
+    parseHttpStatus,
+    watchdogWait,
+ )
 import State.Run.RunGen (childOf, commit, loadSteps, plainTask, runAt, tenXAt)
 import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
@@ -172,8 +182,9 @@ spec = describe "the hooks" $ do
                                     [AgentId "a1", AgentId "b2"]
                                     unreported
                                     Nothing
+                                    []
                                 )
-                           , Right (AgentStop (called Nothing) [] unreported Nothing)
+                           , Right (AgentStop (called Nothing) [] unreported Nothing [])
                            ]
 
         it "reads an agent's stop with the closing message it left" $
@@ -184,6 +195,7 @@ spec = describe "the hooks" $ do
                         []
                         unreported
                         (Just "Done: the build passes")
+                        []
                     )
 
         it "refuses an agent's stop that names no final message, not even null" $
@@ -195,6 +207,26 @@ spec = describe "the hooks" $ do
                     )
                 )
                 `shouldSatisfy` isLeft
+
+        it
+            "reads an agent's stop with the watchdog's waits in its last turn, oldest first"
+            $ parseHookEvent
+                (agentStopWaiting [Object rateLimitedWire, Object overloadedWire])
+                `shouldBe` Right
+                    (AgentStop (called Nothing) [] unreported Nothing [rateLimited, overloaded])
+
+        it
+            "refuses an agent's stop with no waits, or a wait no attempt made or ending before it starts"
+            $ map
+                parseHookEvent
+                [ without "waits" (agentStop Null [])
+                , agentStopWaiting [Object (KeyMap.insert "attempts" (Number 0) rateLimitedWire)]
+                , agentStopWaiting
+                    [Object (KeyMap.insert "end_time" "2026-12-04T00:18:11.716Z" rateLimitedWire)]
+                , agentStopWaiting
+                    [Object (KeyMap.insert "start_time" "2026-12-04T00:18:11Z" rateLimitedWire)]
+                ]
+                `shouldSatisfy` all isLeft
 
         it "reads an agent's failed request, of its kind, with the harness's text" $
             map
@@ -373,14 +405,17 @@ spec = describe "the hooks" $ do
             $ [ wants
                     steps
                     StopHook
-                    (AgentStop (called (Just reviewLead)) [AgentId "a2"] tokens (Just "done"))
-              , wants steps StopHook (AgentStop (called Nothing) [] unreported Nothing)
+                    (AgentStop (called (Just reviewLead)) [AgentId "a2"] tokens (Just "done") [])
+              , wants
+                    steps
+                    StopHook
+                    (AgentStop (called Nothing) [] unreported Nothing [rateLimited])
               ]
                 `shouldBe` [ Right
                                 ( Just
-                                    (Ends (Stops (AgentKey (AgentId "a2")) [AgentId "a2"] tokens (Just "done")))
+                                    (Ends (Stops (AgentKey (AgentId "a2")) [AgentId "a2"] tokens (Just "done") []))
                                 )
-                           , Right (Just (Ends (Stops Main [] unreported Nothing)))
+                           , Right (Just (Ends (Stops Main [] unreported Nothing [rateLimited])))
                            ]
 
         it "ends the agent a stop call names, and nothing at another tool" $
@@ -975,8 +1010,51 @@ agentStopWith agent running said =
                 , ("running", toJSON running)
                 , ("usage", Null)
                 , ("final_message", said)
+                , ("waits", toJSON ([] :: [Value]))
                 ]
         )
+
+-- | The lead's stop, none running, after these watchdog waits.
+agentStopWaiting :: [Value] -> LBS.ByteString
+agentStopWaiting waits = edited (KeyMap.insert "waits" (toJSON waits)) (agentStop Null [])
+
+{- | A wait as @agent_hook.py@ sends it, and as it reads: 425 attempts
+rate-limited, the last answered 429, over 3.5 hours.
+-}
+rateLimitedWire :: Object
+rateLimitedWire =
+    KeyMap.fromList
+        [ ("start_time", "2026-12-04T00:18:11.717Z")
+        , ("end_time", "2026-12-04T03:50:04.135Z")
+        , ("attempts", Number 425)
+        , ("http_response_status_code", Number 429)
+        ]
+
+rateLimited :: WatchdogWait
+rateLimited = aWait (on 1091.717) (on 13804.135) 425 429
+
+-- | Two attempts overloaded, a 529, the turn ending in the wait.
+overloadedWire :: Object
+overloadedWire =
+    KeyMap.fromList
+        [ ("start_time", "2026-12-04T03:52:00.000Z")
+        , ("end_time", "2026-12-04T03:52:30.500Z")
+        , ("attempts", Number 2)
+        , ("http_response_status_code", Number 529)
+        ]
+
+overloaded :: WatchdogWait
+overloaded = aWait (on 13920) (on 13950.5) 2 529
+
+aWait :: UTCTime -> UTCTime -> Natural -> Natural -> WatchdogWait
+aWait from to tries got = fromMaybe (error "a test's wait is no wait") $ do
+    failed <- parseAttempts tries
+    status <- parseHttpStatus got
+    watchdogWait from to failed status
+
+-- | A time on 2026-12-04, by its seconds since midnight UTC.
+on :: DiffTime -> UTCTime
+on = UTCTime (fromGregorian 2026 12 4)
 
 -- | A subagent of this role starting.
 agentStart :: Text -> LBS.ByteString

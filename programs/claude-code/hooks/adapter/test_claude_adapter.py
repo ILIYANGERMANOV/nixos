@@ -6,6 +6,9 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
@@ -39,10 +42,12 @@ from agent_hook import (
     Tool,
     Usage,
     Verdict,
+    WatchdogWait,
     caller,
     emit_event,
     parse_event,
     parse_transcript,
+    watchdog_wait,
 )
 from claude_adapter import (
     CLAUDE_ERRORS,
@@ -50,10 +55,12 @@ from claude_adapter import (
     TAIL_BYTES,
     ReadLines,
     Reads,
+    lines_backwards,
     note_to_claude,
     parse_claude,
     parse_tools,
     session_export,
+    turn_waits,
     verdict_to_claude,
 )
 from hypothesis import given
@@ -61,10 +68,15 @@ from hypothesis import strategies as st
 from recorded_events import recorded, recorded_all
 from transcript_fixtures import (
     THINKING,
+    WATCHDOG_TURN,
+    api_error,
     assistant,
     bash,
+    meta,
     model_call,
+    prompt,
     read,
+    reply,
     tool_result,
     write_transcript,
 )
@@ -166,7 +178,7 @@ def transcripts(by_path: dict[Path, list[JsonObject]]) -> Reads:
 
 def on_disk(read: ReadLines) -> Reads:
     """Files small enough that their tail is the whole file."""
-    return Reads(read, read)
+    return Reads(read, read, lambda path: reversed(read(path)))
 
 
 NO_TRANSCRIPT = transcripts({})
@@ -1335,6 +1347,7 @@ def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
         "running": ["b1"],
         "usage": None,
         "final_message": None,
+        "waits": [],
     }
 
 
@@ -1529,3 +1542,218 @@ def test_the_built_adapter_runs_an_end_events_hook_and_prints_nothing_for_claude
         }
         | wire
     )
+
+
+# ---- Watchdog waits: the lead's stop reads them from its last turn --------------
+
+
+def utc(text: str) -> datetime:
+    return datetime.fromisoformat(text).astimezone(UTC)
+
+
+def waits_of(payload: JsonObject, disk: Reads) -> tuple[WatchdogWait, ...]:
+    match parse_claude(payload, TOOLS, disk):
+        case AgentStop(waits=waits):
+            return waits
+        case other:
+            pytest.fail(f"no stop: {other!r}")
+
+
+def test_the_leads_stop_carries_the_waits_of_its_last_turn_oldest_first() -> None:
+    disk = transcripts({MAIN_TRANSCRIPT: WATCHDOG_TURN})
+
+    assert waits_of(LEAD_STOP, disk) == (
+        watchdog_wait(
+            utc("2026-12-04T00:18:11.717Z"), utc("2026-12-04T03:50:04.135Z"), 4, 401
+        ),
+        watchdog_wait(
+            utc("2026-12-04T03:52:00.000Z"), utc("2026-12-04T03:52:30.500Z"), 2, 529
+        ),
+    )
+
+
+def test_a_subagents_stop_carries_no_waits_even_when_the_lead_waited() -> None:
+    disk = transcripts(
+        {MAIN_TRANSCRIPT: WATCHDOG_TURN, WORKER_TRANSCRIPT: WATCHDOG_TURN}
+    )
+
+    assert waits_of(SUBAGENT_STOP, disk) == ()
+
+
+def test_a_stop_with_no_transcript_to_read_carries_no_waits() -> None:
+    assert waits_of(LEAD_STOP, NO_TRANSCRIPT) == ()
+    assert waits_of(without_key(LEAD_STOP, "transcript_path"), NO_TRANSCRIPT) == ()
+
+
+def without_key(payload: JsonObject, key: str) -> JsonObject:
+    return {k: v for k, v in payload.items() if k != key}
+
+
+def lines(*objects: JsonObject | bytes) -> list[bytes]:
+    """Transcript lines newest first, as the adapter reads them back."""
+    return [
+        line if isinstance(line, bytes) else json.dumps(line).encode()
+        for line in reversed(objects)
+    ]
+
+
+def test_lines_that_are_no_prompt_attempt_or_reply_are_skipped() -> None:
+    newest_first = lines(
+        prompt("2026-12-04T10:00:00.000Z", "go"),
+        api_error("2026-12-04T10:00:01.000Z", 429),
+        b'{"type": "system", "subtype": "api_err',
+        b"\xff\xfe",
+        api_error("yesterday", 429),
+        api_error("2026-12-04T10:00:30", 429),
+        {
+            "type": "system",
+            "subtype": "api_error",
+            "timestamp": "2026-12-04T10:00:40.000Z",
+        },
+        reply("2026-12-04T10:01:00.000Z", "back"),
+    )
+
+    assert turn_waits(newest_first) == (
+        watchdog_wait(
+            utc("2026-12-04T10:00:01.000Z"), utc("2026-12-04T10:01:00.000Z"), 1, 429
+        ),
+    )
+
+
+def test_a_skills_text_or_a_tools_result_does_not_begin_a_turn() -> None:
+    newest_first = lines(
+        prompt("2026-12-04T10:00:00.000Z", "go"),
+        api_error("2026-12-04T10:00:01.000Z", 529),
+        meta("2026-12-04T10:00:02.000Z"),
+        tool_result("toolu_01"),
+        api_error("2026-12-04T10:00:31.000Z", 529),
+    )
+
+    assert turn_waits(newest_first) == (
+        watchdog_wait(
+            utc("2026-12-04T10:00:01.000Z"), utc("2026-12-04T10:00:31.000Z"), 2, 529
+        ),
+    )
+
+
+def test_a_wait_takes_the_status_of_its_last_attempt_that_got_one() -> None:
+    newest_first = lines(
+        prompt("2026-12-04T10:00:00.000Z", "go"),
+        api_error("2026-12-04T10:00:01.000Z", 429),
+        api_error("2026-12-04T10:00:31.000Z", None),
+        reply("2026-12-04T10:01:00.000Z", "back"),
+        api_error("2026-12-04T10:02:00.000Z", None),
+        reply("2026-12-04T10:03:00.000Z", "back again"),
+    )
+
+    assert turn_waits(newest_first) == (
+        watchdog_wait(
+            utc("2026-12-04T10:00:01.000Z"), utc("2026-12-04T10:01:00.000Z"), 2, 429
+        ),
+    )
+
+
+def test_the_turn_is_read_back_only_to_its_prompt() -> None:
+    def newest_first() -> Iterator[bytes]:
+        yield from lines(
+            prompt("2026-12-04T10:00:00.000Z", "go"),
+            api_error("2026-12-04T10:00:01.000Z", 429),
+            reply("2026-12-04T10:01:00.000Z", "back"),
+        )
+        pytest.fail("read past the turn's prompt")
+
+    assert len(turn_waits(newest_first())) == 1
+
+
+# One line of a generated turn: a failed attempt with its status, a reply,
+# Claude's bookkeeping, or a tool's result; each a second after the last.
+turn_lines = st.lists(
+    st.one_of(
+        st.sampled_from((429, 529, 500)).map(lambda status: ("error", status)),
+        st.just(("reply", None)),
+        st.just(("noise", None)),
+        st.just(("result", None)),
+    )
+)
+
+
+def written(steps: list[tuple[str, int | None]], start: datetime) -> list[JsonObject]:
+    def line(kind: str, status: int | None, at: str) -> JsonObject:
+        match kind:
+            case "error":
+                return api_error(at, status)
+            case "reply":
+                return reply(at, "ok")
+            case "result":
+                return tool_result("toolu_01")
+            case _:
+                return {"type": "attachment", "timestamp": at}
+
+    return [
+        line(kind, status, f"{start + timedelta(seconds=n):%Y-%m-%dT%H:%M:%S}.000Z")
+        for n, (kind, status) in enumerate(steps, start=1)
+    ]
+
+
+@given(turn_lines, turn_lines)
+def test_a_turns_waits_are_disjoint_ordered_and_count_its_failed_attempts(
+    before: list[tuple[str, int | None]], turn: list[tuple[str, int | None]]
+) -> None:
+    start = datetime(2026, 12, 4, tzinfo=UTC)
+    transcript = [
+        *written(before, start),
+        prompt("2026-12-05T00:00:00.000Z", "go"),
+        *written(turn, start + timedelta(days=1)),
+    ]
+
+    waits = turn_waits(lines(*transcript))
+
+    assert all(wait.start <= wait.end for wait in waits)
+    assert all(earlier.end <= later.start for earlier, later in pairwise(waits))
+    assert sum(wait.attempts for wait in waits) == sum(
+        kind == "error" for kind, _ in turn
+    )
+
+
+@given(st.lists(st.binary().map(lambda b: b.replace(b"\n", b""))), st.integers(1, 64))
+def test_a_file_reads_back_newest_line_first_in_any_block_size(
+    tmp_path_factory: pytest.TempPathFactory, written_lines: list[bytes], block: int
+) -> None:
+    path = tmp_path_factory.mktemp("back") / "t.jsonl"
+    content = b"\n".join(written_lines)
+    _ = path.write_bytes(content)
+
+    assert list(lines_backwards(path, block)) == content.split(b"\n")[::-1]
+
+
+def test_an_unreadable_file_reads_back_no_line(tmp_path: Path) -> None:
+    assert list(lines_backwards(tmp_path / "none.jsonl")) == []
+
+
+def test_the_built_adapter_sends_the_leads_waits_with_its_stop(tmp_path: Path) -> None:
+    seen = tmp_path / "seen.json"
+    record = "import sys; open(sys.argv[1], 'w').write(sys.stdin.read())"
+    hook: JsonObject = {
+        "name": "ended",
+        "tools": None,
+        "command": [sys.executable, "-c", record, str(seen)],
+    }
+    write_transcript(tmp_path / "abc123.jsonl", WATCHDOG_TURN)
+
+    done = adapter(tmp_path, {"agentStop": [hook]}, at(tmp_path, LEAD_STOP))
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(seen.read_text())["waits"] == [
+        {
+            "start_time": "2026-12-04T00:18:11.717Z",
+            "end_time": "2026-12-04T03:50:04.135Z",
+            "attempts": 4,
+            "http_response_status_code": 401,
+        },
+        {
+            "start_time": "2026-12-04T03:52:00.000Z",
+            "end_time": "2026-12-04T03:52:30.500Z",
+            "attempts": 2,
+            "http_response_status_code": 529,
+        },
+    ]

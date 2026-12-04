@@ -41,6 +41,7 @@
 //   session.created.
 // - No agentError and no sessionEnded: no hook runs when a request fails
 //   for good or a session ends.
+// - No retry waits: an agentStop's waits is always empty.
 import { spawnSync } from "node:child_process";
 
 // Parsed once, at load: the wrapper always sets it, so a missing or broken

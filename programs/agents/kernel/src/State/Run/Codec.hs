@@ -1,7 +1,7 @@
 {- | The CLI's and the hand-back protocol's spellings of the run's events:
 an event's type, a stop on the wire, a task's state as @state record task@
-names it, the task and breakdown files, and a span's token counts, which the
-hooks and the log spell alike. The log's payload is "Data.Payload.Event"'s.
+names it, the task and breakdown files, and a span's token counts and a
+watchdog wait, which the hooks and the log spell alike. The log's payload is "Data.Payload.Event"'s.
 -}
 module State.Run.Codec (
     eventType,
@@ -31,9 +31,11 @@ module State.Run.Codec (
     instructionKindText,
     usageData,
     usageOf,
+    watchdogWaitData,
+    watchdogWaitOf,
 ) where
 
-import Data.Aeson (Object, (.:?), (.=))
+import Data.Aeson (Object, (.:), (.:?), (.=))
 import Data.Aeson.Types (Parser, Series)
 
 import Data.List (sortOn)
@@ -62,7 +64,16 @@ import State.Run.Event (
  )
 import State.Run.Gap (Closure (..), GapMove (..))
 import State.Run.IJson (maxIJsonInteger)
-import State.Run.Observation (observationType)
+import State.Run.Observation (
+    Attempts (..),
+    HttpStatus (..),
+    WatchdogWait (..),
+    observationType,
+    parseAttempts,
+    parseHttpStatus,
+    watchdogWait,
+ )
+import State.Show (parseTimeText, timeText)
 import State.Step.Artifact (
     areaText,
     branchText,
@@ -310,3 +321,28 @@ usageOf obj =
         <*> count "cache_write_input_tokens"
   where
     count key = obj .:? key >>= traverse ijsonNatural
+
+{- | A watchdog wait: its times RFC 3339 UTC to the millisecond ('timeText'),
+its status OpenTelemetry's @http.response.status_code@.
+-}
+watchdogWaitData :: WatchdogWait -> Series
+watchdogWaitData wait =
+    "start_time" .= timeText wait.start
+        <> "end_time" .= timeText wait.end
+        <> "attempts" .= wait.attempts.attemptCount
+        <> "http_response_status_code" .= wait.status.statusCode
+
+-- | A watchdog wait from the hook's @waits@ or the log's payload.
+watchdogWaitOf :: Object -> Parser WatchdogWait
+watchdogWaitOf obj = do
+    from <- timeAt "start_time"
+    to <- timeAt "end_time"
+    tries <- countAt "attempts" >>= orFail "no attempt" . parseAttempts
+    got <-
+        countAt "http_response_status_code"
+            >>= orFail "no HTTP status code" . parseHttpStatus
+    orFail "a watchdog wait ends before it starts" (watchdogWait from to tries got)
+  where
+    timeAt key = obj .: key >>= \raw -> orFail ("no time " <> show raw) (parseTimeText raw)
+    countAt key = obj .: key >>= ijsonNatural
+    orFail why = maybe (fail why) pure

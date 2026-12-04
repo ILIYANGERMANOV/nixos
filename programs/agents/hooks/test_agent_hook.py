@@ -4,6 +4,7 @@ wire, results fold as a monoid, and a hook that fails never blocks a call."""
 import json
 import sys
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -41,6 +42,7 @@ from agent_hook import (
     Tool,
     Usage,
     Verdict,
+    WatchdogWait,
     combine_notes,
     combine_verdicts,
     dispatch_note,
@@ -55,6 +57,7 @@ from agent_hook import (
     parse_verdict,
     run_note_hook,
     run_verdict_hook,
+    watchdog_wait,
 )
 from hypothesis import given
 from hypothesis import strategies as st
@@ -119,6 +122,19 @@ usages = st.none() | st.builds(
     st.none() | counts,
     st.none() | counts,
 )
+# Times as the wire carries them: UTC, to the millisecond.
+times = st.datetimes(
+    min_value=datetime(2000, 1, 1),  # noqa: DTZ001 - hypothesis takes naive bounds
+    max_value=datetime(2100, 1, 1),  # noqa: DTZ001
+    timezones=st.just(UTC),
+).map(lambda time: time.replace(microsecond=time.microsecond // 1000 * 1000))
+waits = st.builds(
+    WatchdogWait,
+    times,
+    times,
+    st.integers(min_value=1),
+    st.integers(min_value=100, max_value=599),
+).map(lambda wait: replace(wait, end=max(wait.start, wait.end)))
 events: st.SearchStrategy[Event] = st.one_of(
     st.builds(
         SessionStart,
@@ -184,6 +200,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         transcript=st.none() | transcripts,
         usage=usages,
         final_message=st.none() | st.text(),
+        waits=st.lists(waits).map(tuple),
     ),
     st.builds(
         AgentError,
@@ -278,6 +295,13 @@ AGENT_STOP: dict[str, Json] = ANY | {
     "running": [],
     "usage": None,
     "final_message": None,
+    "waits": [],
+}
+WAIT: dict[str, Json] = {
+    "start_time": "2026-12-04T00:18:11.717Z",
+    "end_time": "2026-12-04T03:50:04.135Z",
+    "attempts": 425,
+    "http_response_status_code": 429,
 }
 AGENT_ERROR: dict[str, Json] = ANY | {
     "event": "agentError",
@@ -369,6 +393,31 @@ def without(wire: dict[str, Json], key: str) -> Json:
         pytest.param(
             SESSION_ENDED | {"agent": {"id": "a", "role": None}},
             id="a session end of an agent",
+        ),
+        pytest.param(without(AGENT_STOP, "waits"), id="agent stop with no waits key"),
+        pytest.param(
+            AGENT_STOP | {"waits": [WAIT | {"attempts": 0}]}, id="a wait of no attempt"
+        ),
+        pytest.param(
+            AGENT_STOP | {"waits": [WAIT | {"attempts": True}]},
+            id="attempts not a count",
+        ),
+        pytest.param(
+            AGENT_STOP | {"waits": [WAIT | {"http_response_status_code": 99}]},
+            id="a status no HTTP status",
+        ),
+        pytest.param(
+            AGENT_STOP | {"waits": [WAIT | {"end_time": "2026-12-04T00:18:11.716Z"}]},
+            id="a wait ending before it starts",
+        ),
+        pytest.param(
+            AGENT_STOP | {"waits": [WAIT | {"start_time": "2026-12-04T00:18:11Z"}]},
+            id="a time not to the millisecond",
+        ),
+        pytest.param(
+            AGENT_STOP
+            | {"waits": [WAIT | {"start_time": "2026-12-04T00:18:11.717+00:00"}]},
+            id="a time with an offset",
         ),
     ],
 )
@@ -503,6 +552,7 @@ def test_an_agent_stop_reads_as_the_wire_names_it() -> None:
         "running": ["a1", "a2"],
         "usage": None,
         "final_message": None,
+        "waits": [],
     }
 
     assert parse_event(json.dumps(wire)) == STOPPED
@@ -512,6 +562,16 @@ def test_an_agent_stop_carries_its_closing_message_on_the_wire() -> None:
     event = replace(STOPPED, final_message="Done.\nAll green.")
 
     assert json.loads(emit_event(event))["final_message"] == "Done.\nAll green."
+
+
+def test_an_agent_stop_reads_its_watchdog_waits_as_the_wire_names_them() -> None:
+    start = datetime(2026, 12, 4, 0, 18, 11, 717_000, tzinfo=UTC)
+    end = start + timedelta(hours=3, minutes=31, seconds=52, milliseconds=418)
+
+    event = parse_event(json.dumps(AGENT_STOP | {"waits": [WAIT, WAIT]}))
+
+    assert isinstance(event, AgentStop)
+    assert event.waits == (watchdog_wait(start, end, 425, 429),) * 2
 
 
 def test_an_agent_error_reads_as_the_wire_names_it() -> None:
