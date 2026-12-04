@@ -1,0 +1,28 @@
+# Federal Plain Language Guidelines 2011, III.a.3: use simple words and
+# phrases. Backs "Simple words." in the instructions' "Writing for people".
+extends: substitution
+message: "Use '%s' instead of '%s'."
+level: warning
+ignorecase: true
+action:
+  name: replace
+swap:
+  utilize: use
+  utilise: use
+  utilization: use
+  leverage: use
+  in order to: to
+  prior to: before
+  subsequent to: after
+  commence: start
+  terminate: end
+  facilitate: help
+  approximately: about
+  additional: more
+  numerous: many
+  sufficient: enough
+  demonstrate: show
+  in the event that: if
+  due to the fact that: because
+  at this point in time: now
+  a number of: some

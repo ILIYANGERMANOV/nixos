@@ -1,0 +1,16 @@
+# Anthropic's prompting guidance, as the house rule "say what to do... no
+# CRITICAL/MUST shouting": a model follows a calm instruction as well, and
+# shouting makes it overreact. Case-sensitive, so "must" in a sentence passes.
+# Replaces Prompts' Emphasis, which never fires on vale 3.14.2.
+extends: existence
+message: "Do not shout '%s'. Say what to do in plain case."
+link: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
+level: warning
+ignorecase: false
+tokens:
+  - CRITICAL
+  - IMPORTANT
+  - MUST
+  - NEVER
+  - ALWAYS
+  - REQUIRED
