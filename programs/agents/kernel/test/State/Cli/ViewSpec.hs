@@ -19,8 +19,8 @@ import State.Run.Event (
  )
 import State.Run.EventGen (bareGap, fuelSet, logOf, runLabels, started)
 import State.Run.Fold (replay)
+import State.Run.Id (Key (..))
 import State.Run.Observation (
-    AgentKey (..),
     ErrorKind (..),
     Observation (..),
     SessionEndReason (..),
@@ -132,7 +132,7 @@ spec = describe "the texts that need no run" $ do
             let events =
                     [ fuelSet Balanced
                     , Observed
-                        (AgentErrored (SubagentId (AgentId "a1b2")) RateLimited "You've hit\nyour limit")
+                        (AgentErrored (AgentKey (AgentId "a1b2")) RateLimited "You've hit\nyour limit")
                     , Observed (SessionEnded EndedByExit Nothing)
                     ]
             showRun steps g (runAt events) (toList (logOf (started :| events)))

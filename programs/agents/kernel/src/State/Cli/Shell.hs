@@ -1008,7 +1008,7 @@ agentsEnded steps input call = \case
         observed <-
             observedInSession
                 call.session
-                (pure (Observation.AgentErrored (observedKey key) kind detail))
+                (pure (Observation.AgentErrored key kind detail))
         own <- ownEnded key Event.unreported Nothing
         pure (observed <> own)
     EndsSession reason peak -> observedInSession call.session (pure (Observation.SessionEnded reason peak))
@@ -1034,12 +1034,6 @@ agentsEnded steps input call = \case
                     Nothing -> do
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
-
--- | A binding's key as an observation names the agent.
-observedKey :: Key -> Observation.AgentKey
-observedKey = \case
-    Main -> Observation.MainAgent
-    AgentKey agent -> Observation.SubagentId agent
 
 {- | The observations logged in every run the session is bound to, by its
 lead or any of its agents, in any state: a run that stopped too. Each run

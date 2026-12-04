@@ -5,7 +5,6 @@ module Data.Payload.EventSpec (spec) where
 
 import Data.Aeson (Object, Value (..), encode, toJSON, withObject, (.:))
 import Data.Aeson qualified as Aeson
-import Data.Aeson.Key (Key)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
@@ -193,9 +192,8 @@ import State.Run.Gap (
  )
 import State.Run.Gap qualified as Gap
 import State.Run.IJson (repeatedKeys)
-import State.Run.Id (EventRef (..))
+import State.Run.Id (EventRef (..), Key (..))
 import State.Run.Observation (
-    AgentKey (..),
     ErrorKind (..),
     Observation (..),
     SessionEndReason (..),
@@ -797,7 +795,7 @@ nearby o =
   where
     keys = KeyMap.keys o
 
-keyOf :: Gen Key
+keyOf :: Gen Key.Key
 keyOf = Key.fromText <$> genText
 
 payloadValue :: Text -> Value
@@ -1147,8 +1145,8 @@ eventGoldens =
                 (StopgapAt (Just t1) (stopgapKey "review.focus_area"))
                 (titled "reviewed")
            ]
-    , Observed (AgentErrored MainAgent RateLimited "You've hit your limit")
-        :| [ Observed (AgentErrored (SubagentId agent) kind "the error text")
+    , Observed (AgentErrored Main RateLimited "You've hit your limit")
+        :| [ Observed (AgentErrored (AgentKey agent) kind "the error text")
            | kind <- [AuthFailed ..]
            ]
     , Observed (SessionEnded EndedByClear (Just 180000))

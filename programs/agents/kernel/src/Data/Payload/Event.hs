@@ -17,7 +17,6 @@ module Data.Payload.Event (
 ) where
 
 import Data.Aeson (
-    Key,
     Object,
     Value,
     eitherDecodeStrictText,
@@ -34,6 +33,7 @@ import Data.Aeson.Encoding (
     pairs,
     unsafeToEncoding,
  )
+import Data.Aeson.Key qualified as Aeson (Key)
 import Data.Aeson.Types (Parser, Series, parseEither)
 import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
@@ -194,6 +194,7 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
+    Key (..),
     eventIdText,
     eventRefText,
     newSliceId,
@@ -202,7 +203,6 @@ import State.Run.Id (
     sliceIdText,
  )
 import State.Run.Observation (
-    AgentKey (..),
     Observation (..),
     errorKindText,
     sessionEndReasonText,
@@ -687,7 +687,7 @@ eventOf kind obj = case kind of
                 )
     "agent_error" ->
         fmap Observed $
-            AgentErrored . maybe MainAgent (SubagentId . AgentId)
+            AgentErrored . maybe Main (AgentKey . AgentId)
                 <$> obj .:? "agent"
                 <*> (obj .: "error_type" >>= named "error type" (parseByName errorKindText))
                 <*> obj .: "detail"
@@ -765,7 +765,7 @@ endingOf obj =
                    )
         other -> unknownCase "status code" other
   where
-    absent :: Key -> Parser ()
+    absent :: Aeson.Key -> Parser ()
     absent key =
         (obj .:? key :: Parser (Maybe Value)) >>= \case
             Nothing -> pure ()
@@ -784,8 +784,8 @@ observationData = \case
     WatchdogWaited wait -> watchdogWaitData wait
   where
     agentData = \case
-        MainAgent -> mempty
-        SubagentId agent -> "agent" .= agent.agentIdText
+        Main -> mempty
+        AgentKey agent -> "agent" .= agent.agentIdText
 
 -- | A stop, and a child's hand-back that ended so: its reason and its detail.
 stopData :: Stop -> Series
@@ -1215,7 +1215,7 @@ basisOf = tagged "basis" $ \obj -> \case
     "obvious" -> Just . Obvious <$> oneLineAt "reason" obj
     other -> unknownCase "basis" other
 
-oneLineAt :: Key -> Object -> Parser OneLine
+oneLineAt :: Aeson.Key -> Object -> Parser OneLine
 oneLineAt key obj = obj .: key >>= oneLineOf
 
 oneLineOf :: Text -> Parser OneLine

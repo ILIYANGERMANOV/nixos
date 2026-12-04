@@ -153,9 +153,14 @@ import State.Run.Gap (
     parseGapText,
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
-import State.Run.Id (EventRef (..), breaksLine, newSliceId, parseEventId)
+import State.Run.Id (
+    EventRef (..),
+    Key (..),
+    breaksLine,
+    newSliceId,
+    parseEventId,
+ )
 import State.Run.Observation (
-    AgentKey (..),
     Observation (..),
     WatchdogWait,
     parseAttempts,
@@ -309,7 +314,7 @@ genObservation :: Gen Observation
 genObservation =
     Gen.choice
         [ AgentErrored
-            <$> Gen.choice [pure MainAgent, SubagentId . AgentId <$> genText]
+            <$> Gen.choice [pure Main, AgentKey . AgentId <$> genText]
             <*> Gen.enumBounded
             <*> genText
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural

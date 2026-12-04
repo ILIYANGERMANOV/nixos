@@ -19,7 +19,6 @@ module State.Run.Observation (
     Observation (..),
     observationType,
     observationLine,
-    AgentKey (..),
     ErrorKind (..),
     errorKindText,
     SessionEndReason (..),
@@ -36,14 +35,14 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
-import State.Run.Id (AgentId (..))
+import State.Run.Id (AgentId (..), Key (..))
 import State.Show (timeText)
 
 data Observation
     = {- | An agent's request failed for good, of this kind, with the
       harness's error text: no hand-back follows.
       -}
-      AgentErrored AgentKey ErrorKind Text
+      AgentErrored Key ErrorKind Text
     | {- | A harness session bound to the run ended, and why, with the most
       context one of its main agent's requests sent ('Nothing' when the
       harness did not report it).
@@ -84,12 +83,8 @@ observationLine = \case
             <> Text.pack (show wait.status.statusCode)
   where
     agentKeyText = \case
-        MainAgent -> "main agent"
-        SubagentId agent -> "subagent " <> agent.agentIdText
-
--- | Which agent of the session: its main agent, which has no id, or a subagent by its id.
-data AgentKey = MainAgent | SubagentId AgentId
-    deriving stock (Eq, Show)
+        Main -> "main agent"
+        AgentKey agent -> "subagent " <> agent.agentIdText
 
 {- | Why a request failed, in no harness's words: the adapter maps its
 harness's error to one, and an error it does not know to 'UnknownError'.
