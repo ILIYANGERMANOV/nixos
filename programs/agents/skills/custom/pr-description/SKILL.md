@@ -187,6 +187,8 @@ the file outside the repository, so it is never committed.
 
 Before posting, run `vale-house <file>` to lint it against the house style.
 Fix each error. Judge each warning: fix it, or keep the line for a reason.
+In a rewrite, fix only the lines you changed. Verbatim text, such as quoted
+feedback, stays as it is.
 Pass the real file: vale lints a missing path as text, so a typo passes
 silently.
 
