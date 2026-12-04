@@ -16,6 +16,8 @@ rules:
     exclude:
       # Exercised by a suite with another name: a rule below requires that suite.
       - "programs/opencode/scripted-model.py"
+      # pytest's own setup for the tests below it, not a script.
+      - "**/conftest.py"
     exists:
       - module: "{{TARGET_DIR}}/test_{{script-name}}.py"
     fix: Add {{TARGET_DIR}}/test_{{script-name}}.py.
