@@ -35,6 +35,9 @@ let
           "snapshot.json"
           # test_live.py checks one recorded live probe run.
           "live-run.json"
+          # test_claude.py reads two recorded dry-run results.
+          "run-success.jsonl"
+          "run-max-turns.jsonl"
         ]
       ) root)
     ];
