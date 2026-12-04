@@ -197,6 +197,7 @@ test-suite state-test
     Doubles.Log
     Doubles.Random
     Effects.FileSystemSpec
+    Effects.GitSpec
     Effects.LogSpec
     Effects.RandomSpec
     Effects.Store.Fixtures

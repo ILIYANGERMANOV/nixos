@@ -69,7 +69,7 @@ the usage snippet among them.
 
 <details><summary>Decided without you</summary>
 
-<each ruling made without asking the user, one why each>
+<each ruling made without asking the user, one why each, IMPORTANT ones first>
 
 </details>
 
@@ -93,7 +93,7 @@ the usage snippet among them.
 
 <details><summary>Follow-ups</summary>
 
-<each follow-up, with its reason>
+<each follow-up, with its reason and its issue link if any>
 
 </details>
 
@@ -120,7 +120,8 @@ Security-sensitive: <topics>
 - **Proof** - only what was driven and observed that CI cannot show: the
   commands run, their trimmed output, screenshots. Omit when there is none.
 - **Decided without you** - only the rulings the agent made without asking
-  the user, one "why" each. Omit when there are none.
+  the user, one "why" each. An IMPORTANT ruling (`state rule --important`)
+  goes first, its line opening `IMPORTANT:`. Omit when there are none.
 - **Known gaps** - what will not work or will not be done once merged, in the
   diff or the feature: an unhandled edge case or unhappy path, a risk, a known
   bug, a trade-off, a shortcut. Each with why it is accepted. Unhappy paths
@@ -129,7 +130,7 @@ Security-sensitive: <topics>
 - **Out of scope** - the plan's Out of scope list as it stands, one line each
   with why. Omit when it is `None`.
 - **After merge**, **Follow-ups** (only fixes planned for later, each with its
-  reason: a won't-fix is a known gap), **Feedback log**, **QA** - only when
+  reason and its issue link if any: a won't-fix is a known gap), **Feedback log**, **QA** - only when
   they have content. QA stays last: `qa` writes it. QA on
   an older head says so in its summary: `(on <short sha>, before <change>)`.
 - **Bottom line** - `Security-sensitive: <topics>` only when set. Otherwise

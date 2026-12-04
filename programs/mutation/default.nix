@@ -48,8 +48,8 @@ let
   # with. A function of it, so the tech tools take `python` without the kernel.
   testEnv = state: {
     STDLIB_PYTHON = lib.getExe pkgs.python3;
-    # Not `BASH`: bash itself sets that one.
-    BASH_ORACLE = lib.getExe pkgs.bash;
+    # Not `BASH`, which bash sets, nor `BASH_*`, which `nix develop` drops.
+    ORACLE_BASH = lib.getExe pkgs.bash;
     SHFMT = lib.getExe pkgs.shfmt;
     STATE = lib.getExe state;
   };

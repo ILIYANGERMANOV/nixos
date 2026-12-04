@@ -144,6 +144,7 @@ import State.Run.Ask (
     QId,
     Question,
     Reply (..),
+    Weight,
  )
 import State.Run.Epic (EpicMove (..))
 import State.Run.Feedback (Sentiment)
@@ -549,7 +550,10 @@ data Child = Child {run :: RunId, task :: ChildTask TaskRef, worktree :: FilePat
 
 -- | A child's hand-back, typed: only 'AsksUp' and 'Awaits' leave it running.
 data Said
-    = Finished OneLine
+    = {- | @READY@, its summary, and its weightiest ruling: 'Important' when
+      any ruling line it carried is.
+      -}
+      Finished OneLine Weight
     | -- | A question it forwarded up, now pending in this run.
       AsksUp QId
     | -- | What it cannot wait on itself, on these refs: this run waits, then resumes the child.

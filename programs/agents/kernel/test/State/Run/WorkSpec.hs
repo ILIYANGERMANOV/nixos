@@ -16,7 +16,7 @@ import Numeric.Natural (Natural)
 import State.Category.Effect (Waiting (..))
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..), PerFuel (..), always, atFuel)
-import State.Run.Ask (QId (..))
+import State.Run.Ask (QId (..), Weight (..))
 import State.Run.Event (
     Child (..),
     ChildTask (..),
@@ -527,7 +527,7 @@ genScene =
                 ( 3
                 , Back
                     <$> Gen.element
-                        [ Finished (oneLine "done")
+                        [ Finished (oneLine "done") Routine
                         , Ended (Stop Blocked "no access")
                         , AsksUp (QId (runId "c0") 1)
                         , Awaits Ci (oneLine "PR #1")
@@ -559,7 +559,7 @@ settledIn scene = case scene.status of
     Just Reworking -> False
     Just Pending -> False
     Nothing -> case scene.worker of
-        Back (Finished _) -> True
+        Back (Finished _ _) -> True
         Back (Ended _) -> False
         Back (AsksUp _) -> False
         Back (Awaits _ _) -> False
@@ -572,7 +572,7 @@ startable scene =
     not (settledIn scene) && case scene.worker of
         Unsent -> True
         Running -> False
-        Back (Finished _) -> scene.status /= Just Pending
+        Back (Finished _ _) -> scene.status /= Just Pending
         Back (Ended _) -> False
         Back (AsksUp _) -> False
         Back (Awaits _ _) -> False
@@ -582,7 +582,7 @@ runs :: Worker -> Bool
 runs = \case
     Unsent -> False
     Running -> True
-    Back (Finished _) -> False
+    Back (Finished _ _) -> False
     Back (Ended _) -> False
     Back (AsksUp _) -> True
     Back (Awaits _ _) -> True

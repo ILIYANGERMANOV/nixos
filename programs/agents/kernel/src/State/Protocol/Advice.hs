@@ -242,6 +242,7 @@ import State.Run.Fold (
     suspendedAsks,
     targetsAt,
     triaging,
+    upward,
     usedUp,
     waitsAt,
  )
@@ -1027,7 +1028,7 @@ atOnce at ended state =
             | (child, stop) <- Work.untriaged Task.kind here
             , Tasked task <- [Task.childTaskId child]
             ]
-        , record = recordsFinished here
+        , record = owedRecords here
         , resume =
             [ ( task
               , Resume
@@ -1070,12 +1071,15 @@ atOnce at ended state =
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
 resumeFresh child gone role from = Resume child (gone <> ": a fresh " <> roleText role <> " " <> from)
 
-{- | At a fan-out's merge: record a finished task's PR, await the unmerged,
-then record the merge. With every task parked nothing merged, so the run
-stops honestly instead.
+{- | At a fan-out's merge: make the records owed ('owedRecords'), await the
+unmerged, then record the merge. With every task parked nothing merged, so
+the run stops honestly instead.
 -}
 atMerge :: NonEmpty Option -> TaskWork -> Action
-atMerge records fan = case (Task.allParked fan, recordFinished fan, NonEmpty.nonEmpty (Task.unmerged fan)) of
+atMerge records fan = case ( Task.allParked fan
+                           , fmap snd (listToMaybe (owedRecords fan))
+                           , NonEmpty.nonEmpty (Task.unmerged fan)
+                           ) of
     (True, _, _) ->
         Run
             (one "state stop blocked \"all tasks parked\"" "nothing merged: the run stops")
@@ -1083,30 +1087,56 @@ atMerge records fan = case (Task.allParked fan, recordFinished fan, NonEmpty.non
     (False, Nothing, Just tasks) -> AwaitMerge (withPrs fan tasks)
     (False, Nothing, Nothing) -> Run records
 
+{- | The task records a fan-out owes: each finished task's PR
+('recordsFinished'), then each delivery ('deliveries').
+-}
+owedRecords :: TaskWork -> [(TaskId, Action)]
+owedRecords fan = recordsFinished fan <> deliveries fan
+
+{- | Each task whose PR is in review or CI and 'Task.ruledImportant', in
+the breakdown's order: the run delivers it, and the user merges its PR.
+'recordsFinished' delivers one with no PR recorded; a round in progress
+waits for its child.
+-}
+deliveries :: TaskWork -> [(TaskId, Action)]
+deliveries fan =
+    [ (task.id, Run (one (recordTask task.id (Delivered pr)) Task.deliveredWhy))
+    | task <- Work.nodesOf Task.kind fan
+    , Task.ruledImportant fan task.id
+    , Just pr <- [awaitingMerge =<< Work.statusOf fan task.id]
+    ]
+  where
+    awaitingMerge = \case
+        InReview pr -> Just pr
+        InCi pr -> Just pr
+        Round _ -> Nothing
+        Merged _ -> Nothing
+        Kept _ -> Nothing
+        Parked _ _ -> Nothing
+        Delivered _ -> Nothing
+
 -- | Each task with its PR, which a run above can wait on: it cannot read the task ids.
 withPrs :: (Functor f) => TaskWork -> f TaskId -> f (TaskId, Maybe Url)
 withPrs fan = fmap (\task -> (task, Task.pullRequest fan task))
 
-{- | The record of a finished task's PR, for a READY whose line 1 named none
-('State.Protocol.Handback' records the rest).
+{- | The record of each finished task's PR, for a READY whose line 1 named
+none ('State.Protocol.Handback' records the rest), in the breakdown's order.
 -}
-recordFinished :: TaskWork -> Maybe Action
-recordFinished = fmap snd . listToMaybe . recordsFinished
-
--- | 'recordFinished' for each such task, in the breakdown's order.
 recordsFinished :: TaskWork -> [(TaskId, Action)]
 recordsFinished fan =
-    [ (task.id, Run (one (recordTask task) "its child finished: record its PR"))
+    [ (task.id, Run (one (recordTask task.id recorded) why))
     | task <- Work.nodesOf Task.kind fan
     , Work.unrecorded Task.kind fan task.id
+    , let (recorded, why) = case Task.ruledImportant fan task.id of
+            True -> (Delivered pr, Task.deliveredWhy)
+            False -> (InReview pr, "its child finished: record its PR")
     ]
+  where
+    pr = Url "<url>"
 
-recordTask :: Task -> Text
-recordTask task =
-    "state record task "
-        <> taskIdText task.id
-        <> " "
-        <> taskStateArgs (InReview (Url "<url>"))
+recordTask :: TaskId -> TaskState -> Text
+recordTask task recorded =
+    "state record task " <> taskIdText task <> " " <> taskStateArgs recorded
 
 {- | At @slice@: draw the plan as slices, then on to their await, which
 'State.Run.Fold' refuses with no slice drawn.
@@ -1540,7 +1570,7 @@ taskLine fan open task =
         [ "held " <> urlText url | (heldTask, url) <- fan.notes.held, heldTask == task.id
         ]
     saidText = \case
-        Finished summary -> "finished: " <> oneLineText summary
+        Finished summary _ -> "finished: " <> oneLineText summary
         AsksUp qid
             | qid `elem` open -> "asks " <> qidText qid
             | Set.member task.id fan.atWork -> "running"
@@ -1616,18 +1646,12 @@ deliver start = \case
             <> if has Event.Background && inBackground task then "yes" else "no"
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
-        "RUN state rule "
-            <> qidText question.qid
-            <> " --answer <a> --why <w> --cost <c>"
-            -- 'Ask.rule' refuses a Security ruling with no basis.
-            <> ( if question.kind == Ask.Security
-                    then " --basis <event-id>|obvious:<why>"
-                    else ""
-               )
+        ruleLine question
             <> " | state forward "
             <> qidText question.qid
             <> " - "
             <> questionLine question
+    Triage question RulesOnly -> ruleLine question <> " - " <> questionLine question
     Triage question ForwardsOnly ->
         "RUN state forward " <> qidText question.qid <> " - " <> questionLine question
     AwaitAnswer question ->
@@ -1675,6 +1699,15 @@ deliver start = \case
             <> refs
     await = tokenWordText AwaitWord
     askFrom from line = "state ask --kind <kind> --from " <> from <> " <question> - triage: " <> line
+    ruleLine question =
+        "RUN state rule "
+            <> qidText question.qid
+            <> " --answer <a> --why <w> --cost <c>"
+            -- 'Ask.rule' refuses a Security ruling with no basis.
+            <> ( if question.kind == Ask.Security
+                    then " --basis <event-id>|obvious:<why>"
+                    else ""
+               )
 
 {- | The unindented lines after the advice's first: each other action it
 takes at once, none when the first hands the run back, which ends its turn.
@@ -1729,7 +1762,7 @@ ownAsk state qid how kind text labels =
     sent
         <$> Ask.route
             how
-            state.start.principal
+            (upward state Itself)
             (Role.rungAt (runFlowName state.start.flow) (askedAt state))
             question
   where

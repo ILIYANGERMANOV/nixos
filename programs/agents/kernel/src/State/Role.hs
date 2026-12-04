@@ -24,6 +24,7 @@ module State.Role (
     graphOf,
     roles,
     leads,
+    ledBy,
     runnerRole,
     roleText,
     scopeFlow,
@@ -38,6 +39,7 @@ module State.Role (
     isPick,
 ) where
 
+import Control.Monad (mfilter)
 import Data.Aeson (Object)
 import Data.Aeson.Types (Parser)
 import Data.Function (on)
@@ -150,14 +152,11 @@ roles = map role [minBound .. maxBound]
 
 {- | The flow a role leads once spawned; a worker leads none. A spawned
 review-lead is still the engineer's or the architect's worker: it leads a
-review run only by its own @state init --flow review@, or as a group's
-'ChildRuns' of the review flow, which its fork names, not its role.
+review run only by its own @state init --flow review@, or at a fork whose
+group it runs, which its fork names, not its role.
 -}
 leads :: AgentRole -> Maybe FlowName
-leads agent =
-    find
-        (\flowName -> spawnedLeading flowName && (role flowName).name == agent)
-        [minBound .. maxBound]
+leads agent = mfilter spawnedLeading (ledBy agent)
   where
     spawnedLeading = \case
         EngineerFlow -> True
@@ -165,6 +164,10 @@ leads agent =
         ArchitectFlow -> True
         ChiefFlow -> True
         ReviewFlow -> False
+
+-- | The flow whose runs this role leads, spawned or not; a worker's role leads none.
+ledBy :: AgentRole -> Maybe FlowName
+ledBy agent = find ((== agent) . (.name) . role) [minBound .. maxBound]
 
 {- | The role of a group's children: the agents', or the role that leads
 each child run's flow.

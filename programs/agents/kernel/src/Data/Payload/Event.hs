@@ -39,6 +39,7 @@ import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
+import Data.Functor ((<&>))
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -99,6 +100,7 @@ import State.Run.Ask (
     Proposal (..),
     QId,
     Question (..),
+    Weight (..),
     oneLineText,
     parseOneLine,
     parseQId,
@@ -406,6 +408,7 @@ eventData = \case
             <> "reason" .= oneLineText proposal.why
             <> "cost" .= oneLineText proposal.cost
             <> pair "basis" (basisEncoding proposal.basis)
+            <> weightData proposal.weight
     Forwarded qid to -> qidData qid <> pair "to" (partyEncoding to)
     Answered qid reply by -> qidData qid <> replyData reply <> pair "by" (partyEncoding by)
     QuestionParked qid why -> qidData qid <> "reason" .= oneLineText why
@@ -533,6 +536,7 @@ eventOf kind obj = case kind of
                     <*> oneLineAt "reason" obj
                     <*> oneLineAt "cost" obj
                     <*> (obj .: "basis" >>= basisOf)
+                    <*> weightOf obj
                 )
     "forwarded" -> Forwarded <$> qidOf obj <*> (obj .: "to" >>= partyOf)
     "answered" -> Answered <$> qidOf obj <*> replyOf obj <*> (obj .: "by" >>= partyOf)
@@ -928,15 +932,30 @@ spawnedOf obj =
 -- | The event is the union, by how the child's hand-back ended its work.
 saidData :: Said -> Series
 saidData = \case
-    Finished summary -> tag "finished" <> "summary" .= oneLineText summary
+    Finished summary weight -> tag "finished" <> "summary" .= oneLineText summary <> weightData weight
     AsksUp qid -> tag "asks_up" <> "qid" .= qidText qid
     Awaits on summary -> tag "awaits" <> "on" .= waitingText on <> "summary" .= oneLineText summary
     Ended stop -> tag "ended" <> stopData stop
 
+{- | Only an 'Important' weight writes its key: a payload without one, as
+every one before weights came, is 'Routine'.
+-}
+weightData :: Weight -> Series
+weightData = \case
+    Routine -> mempty
+    Important -> "important" .= True
+
+weightOf :: Object -> Parser Weight
+weightOf obj =
+    obj .:? "important" <&> \case
+        Just True -> Important
+        Just False -> Routine
+        Nothing -> Routine
+
 saidOf :: Object -> Parser Said
 saidOf obj =
     obj .: "kind" >>= \case
-        "finished" -> Finished <$> oneLineAt "summary" obj
+        "finished" -> Finished <$> oneLineAt "summary" obj <*> weightOf obj
         "asks_up" -> AsksUp <$> qidOf obj
         "awaits" ->
             Awaits

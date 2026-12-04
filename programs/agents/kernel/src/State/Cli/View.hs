@@ -15,6 +15,7 @@ module State.Cli.View (
     sliceBrief,
     briefOf,
     beginText,
+    forkedFlowOf,
     cardLines,
     minutesSince,
     stallLine,
@@ -35,8 +36,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime, diffUTCTime)
 import Numeric.Natural (Natural)
-import State.Artifact (uriText)
-import State.Category.Flow (Runner (..), qualifyEvent)
+import State.Artifact (AbsPath, absPathText, uriText)
+import State.Category.Flow (qualifyEvent)
 import State.Category.Fuel (fuelLabel)
 import State.Category.Graph (
     Edge (..),
@@ -54,6 +55,7 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
+import State.Cli.Command (pathWord)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
@@ -70,13 +72,14 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
-import State.Role (leads, runnerRole)
+import State.Role (leads, ledBy, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
     Link (..),
     Parent (..),
     Principal (ByRole),
     Question (..),
+    byWeight,
     kindName,
     oneLineText,
     qidText,
@@ -194,7 +197,7 @@ showRun steps g state kept =
                ]
             <> section "reviewers:" (reviewerLines state)
             <> section "pending:" (pendingLines state)
-            <> section "rulings:" (map rulingLine state.rulings)
+            <> section "rulings:" (map rulingLine (byWeight state.rulings))
             <> section "answered:" (map answerLine state.answers)
             <> section
                 "labels:"
@@ -397,23 +400,27 @@ pendingLines state = map line state.pending
         ChildRun run -> runIdText run
 
 {- | A role's brief skeleton: its 'stepBrief'; then the rule its hand-back
-follows. A role that leads a flow, or whose flow's child runs the run's
-fork starts (a review-lead at a review fork), a child run, gets its task's
-fields and the line that starts its run under this one, on the task's flow:
-in the task's worktree and notes dir when the breakdown names them; a task
-the breakdown lacks is returned as the failure.
+follows. A role that leads a flow, or runs the children of the run's fork
+and leads their flow ('forkedFlowOf': a review-lead at a review fork or the
+architect's review), a child run, gets its task's fields and the line that
+starts its run under this one, on the task's flow: in the task's worktree
+and notes dir when the breakdown names them, or a review run's in the
+worktree this run works at; a task the breakdown lacks is returned as the
+failure.
 -}
 brief ::
     Steps ->
     OpenGraph ->
     RunState ->
+    -- | The worktree the run works at, where a child review run starts.
+    AbsPath ->
     AgentRole ->
     Maybe TaskId ->
     Either TaskId Text
-brief steps g state agent task = case (leads agent <|> forkedFlowOf g state.at agent, task, fanAt state.at) of
+brief steps g state worktree agent task = case (leads agent <|> forkedFlowOf g state.at agent, task, fanAt state.at) of
     (Just flow, Nothing, Just _) -> Right (initLine state flow "<dir>" (Just "<id>"))
     -- At no fan-out the child takes no task: it names --parent alone.
-    (Just flow, Nothing, Nothing) -> Right (untaskedBrief state flow)
+    (Just flow, Nothing, Nothing) -> Right (untaskedBrief state worktree flow)
     (Just _, Just taskId, _) ->
         maybe
             (Left taskId)
@@ -458,9 +465,9 @@ words, the plan it carries out and when it is done, then the line that
 starts its run under this one. Unlike a task's child, nothing records its
 Fuel line for it.
 -}
-untaskedBrief :: RunState -> FlowName -> Text
-untaskedBrief state = \case
-    ReviewFlow -> reviewBrief state
+untaskedBrief :: RunState -> AbsPath -> FlowName -> Text
+untaskedBrief state worktree = \case
+    ReviewFlow -> reviewBrief state worktree
     flow@EngineerFlow -> requestBrief state flow
     flow@TenXFlow -> requestBrief state flow
     flow@ArchitectFlow -> requestBrief state flow
@@ -468,16 +475,21 @@ untaskedBrief state = \case
 
 {- | A child review run's brief: the parent's Fuel, and the line that starts
 its run on the parent's PR, else its diff from the base: it reviews the
-parent's requirements and hands back once.
+parent's requirements and hands back once. The line starts in the parent's
+worktree, which it @cd@s to first: a lead run through @cd <wt> &&@, as a
+10x's engineer, spawns its review-lead in the session's directory.
 -}
-reviewBrief :: RunState -> Text
-reviewBrief state =
+reviewBrief :: RunState -> AbsPath -> Text
+reviewBrief state worktree =
     Text.unlines
         [ "Fuel: " <> maybe "<low|balanced|max>" fuelLabel state.fuel
         , "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
         , "It reviews the parent run's requirements (state requirements lists them) and hands back once."
         , ""
         ]
+        <> "cd "
+        <> pathWord (absPathText worktree)
+        <> " && "
         <> Text.stripEnd (initLine state ReviewFlow "<dir>" Nothing)
         <> " "
         <> maybe "--base <branch>" (("--pr " <>) . urlText) (Fold.recordedPr state)
@@ -688,10 +700,13 @@ beginText steps run = \case
     skillBegins =
         "state: this skill begins with `state`: `state init ...`, then `state next`.\n"
 
--- | The flow the role leads, when the run is at a fork whose children are runs of it.
+{- | The flow the role leads, when the run is at a fork whose children it
+runs: runs of that flow, or agents of its role, as the architect's
+review-leads, each of which starts its run as the parent's direct child.
+-}
 forkedFlowOf :: OpenGraph -> Node -> AgentRole -> Maybe FlowName
 forkedFlowOf g at agent =
-    mfilter ((== agent) . runnerRole . ChildRuns) (Fold.forkingFlow g at)
+    mfilter ((== agent) . runnerRole) (Fold.forkingRunner g at) *> ledBy agent
 
 {- | An epic as a row: its name, repo, branch, stage and its final PR once
 it has one, as the resume packet's @epics@ section lists it.

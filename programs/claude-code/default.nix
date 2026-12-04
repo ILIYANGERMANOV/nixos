@@ -198,8 +198,8 @@ rec {
 
   # The factory's harness for anyone with Nix, in ~/.claude-kategory: see
   # kategory/. Outside `packages` and `check`, so no host installs it and no
-  # existing check changes.
-  kategory = import ./kategory {
+  # existing check changes. Overridable for programs/harness-dry-run's gh.
+  kategory = lib.makeOverridable (import ./kategory) {
     inherit pkgs lib claude-code;
     inherit (codegen) mkTarget;
     inherit (agents) foldTargets;

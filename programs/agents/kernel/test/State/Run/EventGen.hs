@@ -66,6 +66,8 @@ module State.Run.EventGen (
     started,
     fuelSet,
     genStart,
+    genPrincipal,
+    genShape,
     genArtifact,
     genSpanEnding,
     genUsage,
@@ -537,7 +539,7 @@ genPath = Gen.string (Range.linear 1 30) Gen.unicode
 genSaid :: Gen Said
 genSaid =
     Gen.choice
-        [ Finished <$> genOneLine
+        [ Finished <$> genOneLine <*> Gen.enumBounded
         , AsksUp <$> genQId
         , Awaits <$> Gen.enumBounded <*> genOneLine
         , Ended <$> (Stop <$> Gen.enumBounded <*> genText)
@@ -770,21 +772,26 @@ genStart =
     Start
         <$> genRunFlow
         <*> Gen.string (Range.linear 1 30) Gen.unicode
-        <*> Gen.choice
-            [ ByUser <$> genShape
-            , ByRole
-                <$> ( Parent
-                        <$> genRunId
-                        <*> Gen.choice
-                            [InFan <$> Gen.choice [Tasked <$> genTaskId, pure Untasked], pure Direct]
-                    )
-                <*> genShape
-                <*> Gen.enumBounded
-            , ByCaller <$> genShape
-            ]
+        <*> genPrincipal
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+
+-- | Who starts a run: the user, a parent run of any link, or a caller.
+genPrincipal :: Gen Principal
+genPrincipal =
+    Gen.choice
+        [ ByUser <$> genShape
+        , ByRole
+            <$> ( Parent
+                    <$> genRunId
+                    <*> Gen.choice
+                        [InFan <$> Gen.choice [Tasked <$> genTaskId, pure Untasked], pure Direct]
+                )
+            <*> genShape
+            <*> Gen.enumBounded
+        , ByCaller <$> genShape
+        ]
 
 genRunFlow :: Gen RunFlow
 genRunFlow =
@@ -1072,9 +1079,16 @@ genReading =
             <*> genOneLine
             <*> genOneLine
             <*> Gen.maybe (Obvious <$> genOneLine)
+            <*> Gen.enumBounded
 
 genProposal :: Gen Proposal
-genProposal = Proposal <$> genOneLine <*> genOneLine <*> genOneLine <*> Gen.maybe genBasis
+genProposal =
+    Proposal
+        <$> genOneLine
+        <*> genOneLine
+        <*> genOneLine
+        <*> Gen.maybe genBasis
+        <*> Gen.enumBounded
 
 genBasis :: Gen Basis
 genBasis = Gen.choice [AnsweredBy <$> genEventId, Obvious <$> genOneLine]

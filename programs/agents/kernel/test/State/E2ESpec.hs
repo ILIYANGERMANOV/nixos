@@ -16,6 +16,7 @@ import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Foldable (for_)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.List (isSuffixOf, sort)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
@@ -28,11 +29,17 @@ import Effects.Store.Connection (Durability (Unsynced), withStore)
 import Effects.Store.Events qualified as Store
 import Effects.Store.Projected (projectionRows, projectionTables)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
+import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
+import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
+import State.Category.Step (stateNameText)
+import State.Cli.View qualified as View
 import State.Golden (golden)
-import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
+import State.Role (flowText, graphOf, roleText, runnerRole)
+import State.Run.Event (Base (OnEpic), FlowName (..), Task (..))
 import State.Run.Event qualified as Event
 import State.Run.EventGen (epicNamed)
+import State.Run.Fold qualified as Fold
 import State.Run.RunGen (
     breakdownArgs,
     plainTask,
@@ -40,9 +47,13 @@ import State.Run.RunGen (
     roundTask,
     taskAddArgs,
  )
+import State.Step.Artifact (shellPath)
+import State.Step.Fan (breakdownName, fanOuts)
 import System.Directory (
+    canonicalizePath,
     createDirectory,
     createDirectoryIfMissing,
+    doesDirectoryExist,
     doesFileExist,
     emptyPermissions,
     findExecutable,
@@ -351,6 +362,54 @@ spec = describe "the state binary" $ do
                                , ["one store"]
                                )
 
+        it
+            "rules on its child's Design question once the brief is confirmed, and still asks the user its own"
+            $ \repo -> do
+                architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                _ <-
+                    driveOn
+                        bin
+                        repo
+                        [ Record ["fuel.set", "low"]
+                        , Record ["architect.engineer"]
+                        , AskUser "Confirm" ["the", "brief?"]
+                        , Record ["brief.confirmed"]
+                        ]
+                w1 <- worktree repo "w1"
+                child <- directChild bin w1 architect "n1"
+                qid <-
+                    askedQid bin repo "Design" ["--from", Text.unpack child, "which", "store?"]
+                triage <- succeeded =<< state bin repo ["next"]
+                ruled <-
+                    state
+                        bin
+                        repo
+                        [ "rule"
+                        , Text.unpack qid
+                        , "--answer"
+                        , "sqlite"
+                        , "--why"
+                        , "one file"
+                        , "--cost"
+                        , "none"
+                        ]
+                _ : own <-
+                    succeeded =<< state bin repo ["ask", "--kind", "Design", "which", "queue?"]
+                ( take 1 triage
+                    , ruled.code
+                    , map ("ASK user" `Text.isPrefixOf`) own
+                    )
+                    `shouldBe` (
+                                   [ "RUN state rule "
+                                        <> qid
+                                        <> " --answer <a> --why <w> --cost <c> - Design "
+                                        <> qid
+                                        <> ": which store?"
+                                   ]
+                               , 0
+                               , [True]
+                               )
+
         it "refuses init --pr of no GitHub PR URL in the house format" $ \repo -> do
             refused <-
                 state
@@ -487,6 +546,49 @@ spec = describe "the state binary" $ do
             shown <- succeeded =<< state bin w1 ["show"]
             shown
                 `shouldContain` ["  Ruling " <> qid <> " Pick: use Y - it is simpler - none"]
+
+        it
+            "asks the user a Design question before the plan is confirmed, and rules on one after"
+            $ \repo -> do
+                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                    askDesign what = succeeded =<< state bin repo ["ask", "--kind", "Design", "which", what]
+                _ <- drive bin repo (Record ["fuel.set", "low"] : proposed)
+                _ : planning <- askDesign "store?"
+                _ <- driveOn bin repo [Record ["confirm.confirmed"]]
+                asked : confirmed <- askDesign "queue?"
+                let qid = Text.drop (Text.length "asked ") asked
+                forward <- state bin repo ["forward", Text.unpack qid]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "rule"
+                            , Text.unpack qid
+                            , "--answer"
+                            , "sqlite"
+                            , "--why"
+                            , "one file"
+                            , "--cost"
+                            , "none"
+                            ]
+                shown <- succeeded =<< state bin repo ["show"]
+                ( map ("ASK user" `Text.isPrefixOf`) planning
+                    , confirmed
+                    , (forward.code, forward.err)
+                    , filter (Text.isInfixOf ("Ruling " <> qid)) shown
+                    )
+                    `shouldBe` ( [True]
+                               , ["ANSWER yourself"]
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state forward: a forward of Design to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
+                                       , "fix: state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
+                                       ]
+                                   )
+                               , ["  Ruling " <> qid <> " Design: sqlite - one file - none"]
+                               )
 
         it "refuses a question id that is not open, listing the open ones" $ \repo -> do
             run <- startedRun bin repo
@@ -1617,6 +1719,61 @@ spec = describe "the state binary" $ do
                 stopped
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
 
+            it
+                "lists a child's IMPORTANT ruling first, and delivers its task instead of merging it"
+                $ \repo -> do
+                    parent <- tenXAtFanOut bin repo
+                    _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
+                    w1 <- worktree repo "w1"
+                    child <- childRun bin w1 parent "child" "t1"
+                    routine <- askedQid bin w1 "Pick" ["which", "lib?"]
+                    important <- askedQid bin w1 "Pick" ["which", "store?"]
+                    for_
+                        [
+                            [ "rule"
+                            , Text.unpack routine
+                            , "--answer"
+                            , "zod"
+                            , "--why"
+                            , "already used"
+                            , "--cost"
+                            , "none"
+                            ]
+                        ,
+                            [ "rule"
+                            , Text.unpack important
+                            , "--important"
+                            , "--answer"
+                            , "sqlite"
+                            , "--why"
+                            , "one file"
+                            , "--cost"
+                            , "a migration"
+                            ]
+                        ]
+                        (succeeded <=< state bin w1)
+                    shown <- succeeded =<< state bin w1 ["show"]
+                    let rulings = takeWhile ("  " `Text.isPrefixOf`) (drop 1 (dropWhile (/= "rulings:") shown))
+                    _ <-
+                        succeeded
+                            =<< stateIn
+                                bin
+                                repo
+                                ( Text.unpack
+                                    (Text.unlines (["READY " <> prUrl, "Run: " <> child] <> map Text.strip rulings))
+                                )
+                                ["handback", "engineer"]
+                    fix <- fixOf bin repo ["record", "task", "t1", "merged", prUrlString]
+                    advised <- succeeded =<< state bin repo ["next"]
+                    (rulings, fix, take 1 advised)
+                        `shouldBe` (
+                                       [ "  Ruling IMPORTANT " <> important <> " Pick: sqlite - one file - a migration"
+                                       , "  Ruling " <> routine <> " Pick: zod - already used - none"
+                                       ]
+                                   , "state record task t1 delivered " <> prUrl
+                                   , ["RUN state record task t1 delivered " <> prUrl]
+                                   )
+
         describe "an engineer's slices" $ do
             it
                 "plans slices at any step, logs a spawn recorded twice once, and refuses a cycle with a fix"
@@ -2014,6 +2171,36 @@ spec = describe "the state binary" $ do
                             ]
                 retry <- succeeded =<< state bin repo ["next"]
                 take 1 retry `shouldBe` ["SPAWN engineer --task t1 background: yes"]
+
+            it
+                "offers a child's Stuck question no forward to the user once the plan is confirmed, and refuses one"
+                $ \repo -> do
+                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
+                    for_
+                        ( ["override", "confirm", "the", "plan", "is", "written"]
+                            : ["record", "confirm.confirmed"]
+                            : drop 1 (brokenDownTo [plainTask "t1" []])
+                        )
+                        (succeeded <=< state bin repo)
+                    w1 <- worktree repo "w1"
+                    c1 <- childRun bin w1 parent "n1" "t1"
+                    relay bin repo ["HANDBACK BLOCKED no access to the registry", "Run: " <> c1]
+                    qid <- askedQid bin repo "Stuck" ["--from", Text.unpack c1, "retry?"]
+                    triage <- succeeded =<< state bin repo ["next"]
+                    forward <- state bin repo ["forward", Text.unpack qid]
+                    take 1 triage
+                        `shouldBe` [ "RUN state rule "
+                                        <> qid
+                                        <> " --answer <a> --why <w> --cost <c> - Stuck "
+                                        <> qid
+                                        <> ": retry?"
+                                   ]
+                    (forward.code, take 1 forward.err)
+                        `shouldBe` ( 2
+                                   ,
+                                       [ "state forward: a forward of Stuck to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
+                                       ]
+                                   )
 
             it "retries a stopped child's task under a fresh notes dir, once" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
@@ -2722,6 +2909,102 @@ spec = describe "the state binary" $ do
                     map (take 1) [grandAwait, midAwait]
                         `shouldBe` replicate 2 ["HANDBACK AWAIT ci " <> prUrl]
                     take 1 topAwait `shouldBe` ["AWAIT ci " <> prUrl]
+
+        describe "a child run's own worktree" $ do
+            for_ childRunForks $ \(flow, place, role, child) ->
+                it
+                    ( "is made where a "
+                        <> Text.unpack (flowText flow)
+                        <> " run's "
+                        <> Text.unpack (stateNameText (placeName place))
+                        <> " brief starts a "
+                        <> Text.unpack (flowText child)
+                        <> " child, resumed there, and removed once it stops"
+                    )
+                    $ \repo -> do
+                        let (reach, task) = reachingFork (graphOf flow) place
+                        _ <-
+                            startedIn
+                                bin
+                                repo
+                                ["--notes", repo.notes, "--flow", Text.unpack (flowText flow)]
+                        for_ reach (succeeded <=< state bin repo . map Text.unpack)
+                        (run, own) <-
+                            briefedChild
+                                bin
+                                repo
+                                ( map
+                                    Text.unpack
+                                    (["brief", roleText role] <> task)
+                                )
+                                (initLineRunsIn child repo)
+                                (repo.root </> "child")
+                        home <- canonicalizePath (repo.root </> ".local" </> "state")
+                        own.work `shouldBe` home </> "state" </> "worktrees" </> Text.unpack run
+                        parentHead <- gitOut repo ["rev-parse", "HEAD"]
+                        gitOut own ["rev-parse", "HEAD"] `shouldReturn` parentHead
+                        resumed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
+                        resumed `shouldContain` ["cd " <> Text.pack own.work]
+                        _ <- succeeded =<< state bin own ["stop", "failed", "the", "test", "ends", "it"]
+                        doesDirectoryExist own.work `shouldReturn` False
+
+            it
+                "starts an architect's review-lead's review run by its brief from any directory, judging the architect's requirements in a worktree of its own, gone at its end"
+                $ \repo -> do
+                    _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                    for_
+                        [ ["record", "fuel.set", "low"]
+                        , ["record", "architect.review"]
+                        , ["requirement", "add", "--source", "decision", "A concern of the talk"]
+                        ]
+                        (succeeded <=< state bin repo)
+                    (run, lead) <-
+                        briefedChild
+                            bin
+                            repo
+                            ["brief", "review-lead"]
+                            repo {work = repo.root}
+                            (repo.root </> "review-notes")
+                    done <- reviewedIn bin lead ["R1"] ["--verdict", "R1=met"]
+                    take 2 done `shouldBe` ["HANDBACK READY R1=met findings: none", "Run: " <> run]
+                    doesDirectoryExist lead.work `shouldReturn` False
+
+            it
+                "chains a 10x task's engineer and its review-lead's review run, each started by its brief from the 10x's directory"
+                $ \repo -> do
+                    _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
+                    w1 <- worktree repo "w1"
+                    _ <- brokenDown bin repo [(plainTask "t1" []) {worktree = shellPath w1.work}]
+                    let engineer = w1 {notes = repo.root </> "n1"}
+                    engineerRun <-
+                        briefedInit bin repo ["brief", "engineer", "--task", "t1"] repo engineer.notes
+                            >>= \case
+                                [line, _, "next: state next"]
+                                    | Just run <- Text.stripPrefix "started " line -> pure run
+                                other -> fail ("not started in its task's worktree: " <> show other)
+                    _ <- driveOn bin engineer [Override "spawn_review", Commit]
+                    (run, lead) <-
+                        briefedChild
+                            bin
+                            engineer
+                            ["brief", "review-lead"]
+                            repo
+                            (repo.root </> "review-notes")
+                    done <- reviewedIn bin lead [] []
+                    shown <- succeeded =<< state bin engineer ["show"]
+                    take 2 done `shouldBe` ["HANDBACK READY findings: none", "Run: " <> run]
+                    doesDirectoryExist lead.work `shouldReturn` False
+                    take 1 shown `shouldBe` ["run: " <> engineerRun <> " (engineer)"]
+                    shown `shouldContain` ["step: pick"]
+
+            it
+                "runs a user's review where it starts, in a fresh store, and keeps that worktree"
+                $ \repo -> do
+                    _ <-
+                        startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+                    done <- reviewedIn bin repo [] []
+                    take 1 done `shouldBe` ["DONE findings: none"]
+                    doesDirectoryExist repo.work `shouldReturn` True
 
         describe "brief" $ do
             it "gives a refactorer its step's task and the stop rule" $ \repo -> do
@@ -4263,6 +4546,110 @@ briefedRun bin parent role task child = do
                 [if flag == "<dir>" then child.notes else flag | flag <- flags]
         other -> fail ("no init line: " <> show other)
 
+{- | The child run the parent's brief starts, by these @state@ arguments,
+from this directory ('briefedInit'). The child's id, and the worktree of its
+own its @cd@ line names, where it runs.
+-}
+briefedChild ::
+    FilePath -> Repo -> [String] -> Repo -> FilePath -> IO (Text, Repo)
+briefedChild bin parent briefArgs from notes =
+    briefedInit bin parent briefArgs from notes >>= \case
+        [line, _, cd, "next: state next"]
+            | Just run <- Text.stripPrefix "started " line
+            , Just top <- Text.stripPrefix "cd " cd ->
+                pure (run, parent {work = Text.unpack top, notes})
+        other -> fail ("not started in a worktree of its own: " <> show other)
+
+{- | What the parent's brief's one @state init@ line prints, run as written
+by @sh@ from this directory, its @<dir>@ these notes and its @<branch>@
+@main@: a line that names where it starts works from any directory.
+-}
+briefedInit :: FilePath -> Repo -> [String] -> Repo -> FilePath -> IO [Text]
+briefedInit bin parent briefArgs from notes = do
+    said <- succeeded =<< state bin parent briefArgs
+    line <- case filter ("state init " `Text.isInfixOf`) said of
+        [one] ->
+            pure
+                (Text.replace "<dir>" (Text.pack notes) (Text.replace "<branch>" "main" one))
+        _ -> fail ("not one init line: " <> show said)
+    succeeded =<< shellLine bin from line
+
+{- | A shell line run by @sh@ in the repo's worktree, @state@ on its @PATH@
+as the binary with the calls' store durability ('stateIn').
+-}
+shellLine :: FilePath -> Repo -> Text -> IO Ran
+shellLine bin repo line = do
+    sh <- fromMaybe (error "no sh on PATH") <$> findExecutable "sh"
+    let dir = repo.root </> "state-bin"
+    createDirectoryIfMissing False dir
+    writeExecutable (dir </> "state") . unlines $
+        ["#!" <> sh, "exec '" <> bin <> "' --store-durability unsynced \"$@\""]
+    (exit, out, err) <-
+        readCreateProcessWithExitCode
+            (proc sh ["-c", Text.unpack line])
+                { cwd = Just repo.work
+                , env =
+                    Just
+                        [ (name, if name == "PATH" then dir <> ":" <> value else value)
+                        | (name, value) <- repo.env
+                        ]
+                }
+            ""
+    let code = case exit of
+            ExitSuccess -> 0
+            ExitFailure n -> n
+    pure (Ran code (Text.lines (Text.pack out)) (Text.lines (Text.pack err)))
+
+{- | Every fork a run of each flow reaches whose children each start a run
+of their own, as the brief's init line starts it ('View.forkedFlowOf'):
+child runs, or agents whose role leads a flow, as the architect's
+review-leads. The run's flow, the fork's place, the children's role and
+their flow.
+-}
+childRunForks :: [(FlowName, Place, AgentRole, FlowName)]
+childRunForks =
+    [ (flow, place, role, child)
+    | flow <- [minBound .. maxBound]
+    , let g = graphOf flow
+    , place <- Map.keys g.groupStates
+    , Just runner <- [Fold.forkingRunner g (At place)]
+    , let role = runnerRole runner
+    , Just child <- [View.forkedFlowOf g (At place) role]
+    ]
+
+{- | How a run of this graph gets to the fork at this place, and what
+@state brief@ then takes: a fan-out's fork by its breakdown of task @t1@,
+whose brief it names; any other by an override.
+-}
+reachingFork :: OpenGraph -> Place -> ([[Text]], [Text])
+reachingFork g place = case Fold.childFork g place of
+    Just (_, scoped)
+        | scoped.fan `elem` fanOuts ->
+            let breakdown = stateNameText (qualify place.scope (breakdownName scoped.fan))
+             in (
+                    [ ["override", breakdown, "the", "plan", "is", "agreed"]
+                    , taskAddArgs (plainTask "t1" [])
+                    , ["record", breakdown <> ".done"]
+                    ]
+                , ["--task", "t1"]
+                )
+    _ ->
+        ( [["override", stateNameText (placeName place), "the", "test", "starts", "here"]]
+        , []
+        )
+
+{- | Where the lead runs a child's init line of this flow, from this repo:
+a review run's line names the parent's worktree and cds there, so it runs
+from outside it; any other starts where it runs, in the parent's worktree.
+-}
+initLineRunsIn :: FlowName -> Repo -> Repo
+initLineRunsIn child repo = case child of
+    ReviewFlow -> repo {work = repo.root}
+    EngineerFlow -> repo
+    TenXFlow -> repo
+    ArchitectFlow -> repo
+    ChiefFlow -> repo
+
 lastMaybe :: [a] -> Maybe a
 lastMaybe = foldl (\_ line -> Just line) Nothing
 
@@ -4425,30 +4812,32 @@ driveOn bin repo acts = do
             (map (unstated . aboutNoRun) . Text.lines)
             (replyField "context" [reply])
 
-{- | A child review run of the worktree's run, at its review fork, of the
-PR, with no hook: started in a worktree of its own at Low on a code tier,
-these requirement groups recorded, each reviewer it plants sent and handed
-back by the lead's records, judged with these @judge.done@ arguments, then
-handed back by its @state next@, which settles the parent's await.
+{- | A child review run of the worktree's run, at its review fork, with no
+hook: started by its brief's init line, run as written in the parent's
+worktree, then reviewed ('reviewedIn') in the worktree of its own that
+init names. Its @state next@ past @handback@ hands it back, which settles
+the parent's await, and removes that worktree.
 -}
 childReview :: FilePath -> Repo -> [String] -> [String] -> IO ()
 childReview bin repo groups judgement = do
-    parent <- runOf bin repo
-    lead <- worktree repo "review"
-    let run = succeeded <=< state bin lead
-    _ <-
-        startedIn
+    (_, lead) <-
+        briefedChild
             bin
-            lead
-            [ "--notes"
-            , repo.root </> "review-notes"
-            , "--parent"
-            , Text.unpack parent
-            , "--flow"
-            , "review"
-            , "--pr"
-            , prUrlString
-            ]
+            repo
+            ["brief", "review-lead"]
+            repo
+            (repo.root </> "review-notes")
+    _ <- reviewedIn bin lead groups judgement
+    doesDirectoryExist lead.work `shouldReturn` False
+
+{- | The review run here, past its start: at Low on a code tier, these
+requirement groups recorded, each reviewer it plants sent and handed back by
+the lead's records, judged with these @judge.done@ arguments, then
+@handback.done@; what its @state next@ then prints.
+-}
+reviewedIn :: FilePath -> Repo -> [String] -> [String] -> IO [Text]
+reviewedIn bin lead groups judgement = do
+    let run = succeeded <=< state bin lead
     mapM_
         run
         [ ["record", "fuel.set", "low"]
@@ -4467,9 +4856,8 @@ childReview bin repo groups judgement = do
                     ["handback", "reviewer", "--reviewer", reviewer]
         )
         reviewers
-    mapM_
-        run
-        [["record", "judge.done"] <> judgement, ["record", "handback.done"], ["next"]]
+    mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]
+    run ["next"]
   where
     -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
     plantedReviewers = concatMap $ \line -> case Text.words line of
