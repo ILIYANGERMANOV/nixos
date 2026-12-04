@@ -837,6 +837,7 @@ runStart = \case
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
     Observed _ -> Nothing
+    SelfResumed _ -> Nothing
 
 -- | The outcome an event records, in its scope: none for any other event.
 outcomeOf :: Event -> Maybe (ScopePath, AnyOutcome)
@@ -899,6 +900,7 @@ outcomeOf = \case
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
     Observed _ -> Nothing
+    SelfResumed _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -976,6 +978,8 @@ applyEvent g state n = \case
     FedBack _ _ -> Right state
     -- An observation is logged only, as feedback is: a session can end after the run stopped.
     Observed _ -> Right state
+    -- A self-resume's step is logged only, as feedback is: a predecessor can end after the run stopped.
+    SelfResumed _ -> Right state
     Started _ -> going (Left StartedTwice)
     Targeted target -> going (targeted state target)
     Extended _ -> going (extended g state)
@@ -2707,6 +2711,7 @@ recordedPr state = state.published <|> (.url) <$> state.drafted
 
 -- | Where a run stands: it goes on, it stopped, or it left its flow.
 data Standing = RunActive | RunStopped Stop | RunFinished
+    deriving stock (Show)
 
 standingOf :: RunState -> Standing
 standingOf state = case (state.stopped, state.at) of

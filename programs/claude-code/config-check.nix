@@ -126,7 +126,7 @@ pkgs.runCommand "claude-config-check"
         secret='"secret-guard",'
       fi
       [ "$(jq -c 'map_values(map(.name))' "$(cut -d' ' -f3 <<<"$commands")")" = \
-        '{"afterTool":["context-guard","state-bind","state-stop-call"],"agentError":["state-stop-error"],"agentStart":["state-begin-agent"],"agentStop":["state-stop"],"beforeTool":["state-begin-skill","state-handback","state-route","state-spawn",'"$secret"'"read-guard","wait-guard"],"promptExpansion":["state-begin-prompt"],"sessionEnded":["state-session-end"],"sessionStart":["state-resume"]}' ] ||
+        '{"afterTool":["context-guard","state-bind","state-context","state-stop-call"],"agentError":["state-stop-error"],"agentStart":["state-begin-agent"],"agentStop":["state-stop"],"beforeTool":["state-begin-skill","state-handback","state-route","state-spawn",'"$secret"'"read-guard","wait-guard"],"promptExpansion":["state-begin-prompt"],"sessionEnded":["state-session-end"],"sessionStart":["state-resume"]}' ] ||
         { echo "$1 settings: the hooks differ" >&2; exit 1; }
       # Every question is text: no flavor may call the picker.
       jq -e '.permissions.deny | index("AskUserQuestion")' "$2" >/dev/null ||

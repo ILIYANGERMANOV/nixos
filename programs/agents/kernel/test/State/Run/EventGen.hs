@@ -73,6 +73,7 @@ module State.Run.EventGen (
     genUsage,
     genObservation,
     aWait,
+    genSelfResume,
     genGap,
     genGapMove,
     genNonBlank,
@@ -168,6 +169,12 @@ import State.Run.Observation (
     parseAttempts,
     parseHttpStatus,
     watchdogWait,
+ )
+import State.Run.SelfResume (
+    Launch (..),
+    SelfResume (..),
+    Successor (..),
+    Tokens (..),
  )
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
 import State.Run.Trigger (Trigger (..))
@@ -309,6 +316,7 @@ genEvent =
             <$> genReviewer
             <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
         , Observed <$> genObservation
+        , SelfResumed <$> genSelfResume
         ]
 
 -- | Any observation, of every case.
@@ -322,6 +330,25 @@ genObservation =
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
         , WatchdogWaited <$> genWatchdogWait
         ]
+
+-- | Any self-resume step, of every case.
+genSelfResume :: Gen SelfResume
+genSelfResume =
+    Gen.choice
+        [ ContextWarned <$> genTokens
+        , DrainStarted <$> genTokens
+        , SpawnRefused <$> Gen.maybe (AgentRole <$> genText) <*> Gen.enumBounded
+        , pure DrainFinished
+        , SuccessorLaunched
+            <$> ( Launch
+                    <$> (Successor <$> genNonBlank <*> genNonBlank <*> genNonBlank)
+                    <*> Gen.integral (Range.linear 1 50)
+                )
+        , RelayRefused <$> Gen.enumBounded
+        , pure PredecessorEnded
+        ]
+  where
+    genTokens = Tokens <$> Gen.integral (Range.linear 0 2000000)
 
 {- | A wait from and to these times, of this many failed attempts, the last
 with this HTTP status: a test's own, so a bad one is the test's bug.

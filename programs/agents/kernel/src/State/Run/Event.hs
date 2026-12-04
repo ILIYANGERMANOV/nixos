@@ -166,6 +166,7 @@ import State.Run.Id (
     taskNoText,
  )
 import State.Run.Observation (Observation)
+import State.Run.SelfResume (SelfResume)
 import State.Run.Stopgap (StopgapAt)
 import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
@@ -410,6 +411,8 @@ data Event
       ReviewerMoved ReviewerId ReviewerMove
     | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
       Observed Observation
+    | -- | A step of a self-resume, logged only: the fold takes it as a no-op ("State.Run.SelfResume").
+      SelfResumed SelfResume
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -731,6 +734,7 @@ labelsOf = \case
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
     Observed _ -> mempty
+    SelfResumed _ -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

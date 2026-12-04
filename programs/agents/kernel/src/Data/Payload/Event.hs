@@ -209,6 +209,14 @@ import State.Run.Observation (
     errorKindText,
     sessionEndReasonText,
  )
+import State.Run.SelfResume (
+    Launch (..),
+    SelfResume (..),
+    Successor (..),
+    Tokens (..),
+    relayRefusalText,
+    spawnRefusalText,
+ )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
@@ -508,6 +516,7 @@ eventData = \case
             ReviewerSent -> mempty
             ReviewerHandedBack word -> "handback_token" .= tokenWordName word
     Observed observation -> observationData observation
+    SelfResumed step -> selfResumeData step
   where
     qidData qid = "qid" .= qidText qid
 
@@ -703,6 +712,29 @@ eventOf kind obj = case kind of
                     )
                 <*> (obj .:? "context_peak_tokens" >>= traverse ijsonNatural)
     "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
+    "context_warned" -> SelfResumed . ContextWarned <$> tokensAt
+    "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
+    "spawn_refused" ->
+        fmap SelfResumed $
+            SpawnRefused . fmap AgentRole
+                <$> obj .:? "role"
+                <*> (obj .: "reason" >>= named "spawn refusal" (parseByName spawnRefusalText))
+    "drain_finished" -> pure (SelfResumed DrainFinished)
+    "successor_launched" ->
+        fmap SelfResumed $
+            SuccessorLaunched
+                <$> ( Launch
+                        <$> ( Successor
+                                <$> nonBlankAt "session_name"
+                                <*> nonBlankAt "tmux_session"
+                                <*> nonBlankAt "platform"
+                            )
+                        <*> (obj .: "restart" >>= ijsonNatural)
+                    )
+    "relay_refused" ->
+        SelfResumed . RelayRefused
+            <$> (obj .: "reason" >>= named "relay refusal" (parseByName relayRefusalText))
+    "predecessor_ended" -> pure (SelfResumed PredecessorEnded)
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -711,6 +743,7 @@ eventOf kind obj = case kind of
     gapSeq = obj .: "gap" >>= ijsonNatural
     nonBlankAt key = obj .: key >>= named "non-blank line" Artifact.parseNonBlank
     prUri = obj .: "pr_url" >>= named "absolute URI" parseUri
+    tokensAt = Tokens <$> (obj .: "tokens" >>= ijsonNatural)
 
 {- | Keyed by the event names the layers give each outcome, so a renamed
 outcome changes the wire with it. A step inside a scope logs its outcome
@@ -790,6 +823,23 @@ observationData = \case
     agentData = \case
         Main -> mempty
         AgentKey agent -> "agent" .= agent.agentIdText
+
+-- | A self-resume step's payload ('State.Run.SelfResume').
+selfResumeData :: SelfResume -> Series
+selfResumeData = \case
+    ContextWarned tokens -> "tokens" .= tokens.tokenCount
+    DrainStarted tokens -> "tokens" .= tokens.tokenCount
+    SpawnRefused role why ->
+        foldMap (\(AgentRole spawned) -> "role" .= spawned) role
+            <> "reason" .= spawnRefusalText why
+    DrainFinished -> mempty
+    SuccessorLaunched launch ->
+        "session_name" .= Artifact.nonBlankText launch.successor.name
+            <> "tmux_session" .= Artifact.nonBlankText launch.successor.tmux
+            <> "platform" .= Artifact.nonBlankText launch.successor.platform
+            <> "restart" .= launch.restart
+    RelayRefused why -> "reason" .= relayRefusalText why
+    PredecessorEnded -> mempty
 
 -- | A stop, and a child's hand-back that ended so: its reason and its detail.
 stopData :: Stop -> Series

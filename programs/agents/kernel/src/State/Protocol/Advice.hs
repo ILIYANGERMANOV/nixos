@@ -21,6 +21,7 @@ module State.Protocol.Advice (
     skippable,
     advise,
     heldBy,
+    drained,
     deliver,
     deliverMore,
     handsBack,
@@ -132,6 +133,7 @@ import State.Protocol.Record (
     sliceAddUsage,
     spawnChildOption,
  )
+import State.Protocol.Relay (childLeadRoom)
 import State.Requirement.Id (requirementIdText)
 import State.Review.Reviewer (
     ReviewerId,
@@ -1029,24 +1031,29 @@ atOnce at ended state =
             , Tasked task <- [Task.childTaskId child]
             ]
         , record = owedRecords here
-        , resume =
-            [ ( task
-              , Resume
-                    c.child.run
-                    ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
-              )
-            | (qid, kind, answer) <- given state
-            , Just c <- [Work.askedBy here qid]
-            , c `elem` waiting
-            , Tasked task <- [Task.childTaskId c.child]
-            ]
-                <> lost
+        , resume = take room resumes
         , spawn =
-            [ (task.id, Spawn (taskRole task) (Just (ForTask task.id)))
-            | task <- Work.ready Task.kind (askingChildren state) here
-            ]
+            take
+                (room - length resumes)
+                [ (task.id, Spawn (taskRole task) (Just (ForTask task.id)))
+                | task <- Work.ready Task.kind (askingChildren state) here
+                ]
         }
   where
+    -- A resume or a spawn starts a child lead: at most 'maxChildLeads' work at once.
+    room = fromIntegral (childLeadRoom state)
+    resumes =
+        [ ( task
+          , Resume
+                c.child.run
+                ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
+          )
+        | (qid, kind, answer) <- given state
+        , Just c <- [Work.askedBy here qid]
+        , c `elem` waiting
+        , Tasked task <- [Task.childTaskId c.child]
+        ]
+            <> lost
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
     -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
@@ -1617,6 +1624,47 @@ heldBy start workers advice = case workers of
             <> tshow worker.spawnedAt
             <> " \"<why>\" for a lost one"
         ]
+
+{- | The advice while the lead drains for its handover ("State.Protocol.Relay"):
+it starts no agent. A spawn or resume becomes a wait on a worker or the
+child leads at work, or the handover once none is; the run's other lines,
+such as recording a hand-back, stand.
+-}
+drained :: [Worker] -> [TaskId] -> Advice -> Advice
+drained workers tasks advice =
+    advice
+        { action = if starts advice.action then waited else advice.action
+        , more = filter (not . starts) advice.more
+        , facts = drainFact : advice.facts
+        }
+  where
+    waited = case (workers, NonEmpty.nonEmpty tasks) of
+        (worker : _, _) -> AwaitWorker worker
+        ([], Just atWork) -> AwaitChildren atWork
+        ([], Nothing) ->
+            Run
+                ( one
+                    "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
+                    "no agent is at work: hand the run over, a fresh session takes it on"
+                )
+    drainFact =
+        "draining for a handover: the lead's context is past its final limit, so it starts no agent"
+    starts = \case
+        Spawn _ _ -> True
+        Resume _ _ -> True
+        Ask _ _ -> False
+        Triage _ _ -> False
+        AwaitAnswer _ -> False
+        OnHold _ _ -> False
+        AwaitOn _ _ -> False
+        TriageStop {} -> False
+        TriageHandback _ _ -> False
+        AwaitWorker _ -> False
+        AwaitChildren _ -> False
+        AwaitMerge _ -> False
+        Run _ -> False
+        Stopped _ -> False
+        Done _ -> False
 
 {- | Whether a spawn may run in the background where the interface can. A
 reviewer runs in the foreground: its review-lead is often a subagent, and a

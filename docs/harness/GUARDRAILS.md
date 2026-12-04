@@ -213,6 +213,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
+| `state-context` | after every tool | records a lead's context crossing its warn and final limits (`STATE_CONTEXT_LIMITS`): past the final one its run drains for a self-resume | `crossings` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -223,6 +224,8 @@ Seven state hooks, each `state-hook <name>`
   over since, with `fix: stop`;
 - a lead's edit, write, spawn, `git commit`, `git push`, `gh pr create` or
   `gh pr merge` before its `state init`.
+- a lead's spawn while its run drains for a self-resume, and a spawn of a
+  child lead (an engineer) while 10 are at work (`State.Protocol.Relay`).
 
 Hooks keep the run's record in step with what the agents do, so the model
 need not remember to record it

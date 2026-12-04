@@ -88,5 +88,13 @@ in
       on = "sessionEnded";
       command = command "stop";
     };
+    # Records a lead's context crossing the limits STATE_CONTEXT_LIMITS names
+    # (hooks/context.json): the warn limit, then the final one, where its run
+    # drains for a self-resume (State.Protocol.Relay). Every tool, as the
+    # context guard: it reads the run's log only at a crossing.
+    state-context = {
+      on = "afterTool";
+      command = command "context";
+    };
   };
 }

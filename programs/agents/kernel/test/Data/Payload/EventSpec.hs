@@ -202,6 +202,16 @@ import State.Run.Observation (
     sessionEndReasonText,
  )
 import State.Run.RunGen (pickOf, plainTask, securityScope)
+import State.Run.SelfResume (
+    Launch (..),
+    RelayRefusal (..),
+    SelfResume (..),
+    SpawnRefusal (..),
+    Successor (..),
+    Tokens (..),
+    relayRefusalText,
+    spawnRefusalText,
+ )
 import State.Run.Stopgap (StopgapAt (..))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Run.Trigger qualified as Trigger
@@ -854,6 +864,8 @@ enumSpellings =
         , map tokenWordName [minBound ..]
         , map errorKindText [minBound ..]
         , map sessionEndReasonText [minBound ..]
+        , map spawnRefusalText [minBound ..]
+        , map relayRefusalText [minBound ..]
         ]
 
 -- | Lowercase snake_case: words of @a-z@ and @0-9@, joined by single underscores.
@@ -1182,6 +1194,22 @@ eventGoldens =
     , Observed (SessionEnded EndedByClear (Just 180000))
         :| [Observed (SessionEnded reason Nothing) | reason <- [EndedByResume ..]]
     , Observed (WatchdogWaited waited) :| []
+    , SelfResumed (ContextWarned (Tokens 300000)) :| []
+    , SelfResumed (DrainStarted (Tokens 400123)) :| []
+    , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
+        :| [SelfResumed (SpawnRefused Nothing AtCap)]
+    , SelfResumed DrainFinished :| []
+    , SelfResumed
+        ( SuccessorLaunched
+            ( Launch
+                (Successor (titled "run-0a1b-2") (titled "run-0a1b") (titled "linux-systemd"))
+                2
+            )
+        )
+        :| []
+    , SelfResumed (RelayRefused StoppedRun)
+        :| map (SelfResumed . RelayRefused) [FinishedRun ..]
+    , SelfResumed PredecessorEnded :| []
     ]
   where
     qid = QId child 3
