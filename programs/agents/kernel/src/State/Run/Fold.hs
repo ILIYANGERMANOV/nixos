@@ -2497,16 +2497,24 @@ upward :: RunState -> Asker -> Ask.Delivery
 upward state asker =
     Ask.sendUp (stageFor state.agreed asker) (deliver state.start.principal)
 
-{- | A forward of a question in triage that would stay with the run: once
-confirmed, one bound for the user is ruled ('Ask.pass'). The shell refuses
-it; the fold checks the row only ('forwarded'), so a log from before the
-after-confirm rule still replays.
+{- | A forward of a question in triage that 'Ask.pass' refuses: once
+confirmed, one bound for the user is ruled. The shell refuses it; the fold
+checks the row only ('forwarded'), so a log from before the after-confirm
+rule still replays.
 -}
 forwardRefused :: RunState -> QId -> Either Refusal ()
-forwardRefused state qid =
-    forTriage qid state.pending >>= \asking -> case upward state asking.from of
-        Ask.AnswerSelf -> Left (NotAllowed (Ask.ConfirmedRules qid asking.question.kind))
-        Ask.Up _ -> Right ()
+forwardRefused state qid = do
+    asking <- forTriage qid state.pending
+    void
+        ( Bifunctor.first
+            NotAllowed
+            ( Ask.pass
+                (upward state asking.from)
+                (Role.rungAt (runFlowName state.start.flow) asking.step)
+                asking.question.kind
+                asking.question
+            )
+        )
 
 forwarded :: RunState -> QId -> Above -> Either Refusal RunState
 forwarded state qid to = do
