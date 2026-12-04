@@ -109,6 +109,7 @@ module State.Run.Event (
     parseRunLabel,
     runLabelText,
     labelsOf,
+    isObservation,
     Need (..),
     artifactsOf,
     spansOf,
@@ -735,6 +736,69 @@ labelsOf = \case
     ReviewerMoved {} -> mempty
     Observed _ -> mempty
     SelfResumed _ -> mempty
+
+-- | Whether the event is what the harness saw ('Observed'): it changes nothing the run knows.
+isObservation :: Event -> Bool
+isObservation = \case
+    Observed _ -> True
+    Asked {} -> False
+    ArtifactLogged {} -> False
+    Noted {} -> False
+    Started {} -> False
+    Targeted {} -> False
+    Extended {} -> False
+    Gapped {} -> False
+    Took {} -> False
+    Stopped {} -> False
+    RetaggedSecurity {} -> False
+    RuledOn {} -> False
+    Forwarded {} -> False
+    Answered {} -> False
+    QuestionParked {} -> False
+    Overridden {} -> False
+    Refused {} -> False
+    Spawning {} -> False
+    Spawned {} -> False
+    Resumed {} -> False
+    HandedBack {} -> False
+    TaskMoved {} -> False
+    Held {} -> False
+    ActedOn {} -> False
+    TaskAdded {} -> False
+    TaskChanged {} -> False
+    TaskDropped {} -> False
+    Restarted -> False
+    WorkerHandedBack {} -> False
+    AgentEnded {} -> False
+    Suspended {} -> False
+    Focused {} -> False
+    Voided {} -> False
+    WorktreeMoved {} -> False
+    HandedOver {} -> False
+    SessionStarted {} -> False
+    GapMoved {} -> False
+    SpanStarted {} -> False
+    SpanEnded {} -> False
+    EpicMoved {} -> False
+    TaskHead {} -> False
+    TaskBaseChanged {} -> False
+    Instructed {} -> False
+    UserNeeded {} -> False
+    UserNeededDone {} -> False
+    StopgapSet {} -> False
+    StopgapUnset {} -> False
+    SliceAdded {} -> False
+    SliceChanged {} -> False
+    SliceDropped {} -> False
+    SliceMoved {} -> False
+    RequirementAdded {} -> False
+    RequirementChanged {} -> False
+    RequirementDropped {} -> False
+    FedBack {} -> False
+    ReviewerPlanted {} -> False
+    ReviewerDropped {} -> False
+    ReviewerMoved {} -> False
+    SelfResumed {} -> False
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

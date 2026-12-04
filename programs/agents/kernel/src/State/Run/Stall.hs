@@ -18,7 +18,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
-import State.Run.Event (Envelope (..), Event (..))
+import State.Run.Event (Envelope (..), isObservation)
 import State.Run.Id (RunId)
 
 {- | How long a run, span or child run may log no event before the report
@@ -34,11 +34,10 @@ with its start, never an observation, so one is always found.
 -}
 lastActivity :: NonEmpty Envelope -> UTCTime
 lastActivity logged =
-    maybe (NonEmpty.head logged).ts (.ts) (find acts (NonEmpty.reverse logged))
-  where
-    acts line = case line.event of
-        Observed _ -> False
-        _ -> True
+    maybe
+        (NonEmpty.head logged).ts
+        (.ts)
+        (find (not . isObservation . (.event)) (NonEmpty.reverse logged))
 
 -- | What a live run's log and its running children's logs say of when each last logged.
 data Activity = Activity
