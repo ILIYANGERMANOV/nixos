@@ -6,11 +6,13 @@ child or by the parent's fallback, settles the await on to pick.
 -}
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
-import Data.IORef (IORef)
+import Control.Monad ((<=<))
+import Data.IORef (IORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Doubles.FileSystem (Disk (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
 import State.Requirement (Version (..))
@@ -357,11 +359,122 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
 
+    describe "started in the engineer's worktree, which the engineer holds" $ do
+        it "works in a worktree of its own, named by its cd line" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            w <- readIORef world
+            w.disk.cwd `shouldBe` ownWorktreeOf child
+            w.others `shouldBe` [ownWorktreeOf child]
+            shown <- succeeded =<< state world ["show"]
+            take 1 shown `shouldBe` ["run: " <> child <> " (review)"]
+
+        it "is resumed, not started again, by a retried init, its worktree kept" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            cdInto world "/work"
+            again <- succeeded =<< state world ("init" : reviewInit engineer)
+            w <- readIORef world
+            again
+                `shouldBe` [ "resumed " <> child
+                           , "run " <> child
+                           , "cd " <> Text.pack (ownWorktreeOf child)
+                           , "next: state next"
+                           ]
+            w.others `shouldBe` [ownWorktreeOf child]
+
+        it "is resumed in its own worktree by init --resume from the engineer's" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            cdInto world "/work"
+            resumed <- succeeded =<< state world ["init", "--resume", child]
+            take 3 resumed
+                `shouldBe` ["resumed " <> child, "run " <> child, "cd " <> Text.pack (ownWorktreeOf child)]
+
+        it "is told how to add its worktree back when it was removed by hand" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            cdInto world "/work"
+            removeWorktree world (ownWorktreeOf child)
+            refused <- state world ["init", "--resume", child]
+            (refused.code, refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state init: run "
+                                    <> child
+                                    <> " - its own worktree "
+                                    <> Text.pack (ownWorktreeOf child)
+                                    <> " is gone"
+                               , "fix: git worktree add --detach "
+                                    <> Text.pack (ownWorktreeOf child)
+                                    <> ", then state init --resume "
+                                    <> child
+                               ]
+                           )
+
+        it "removes its worktree once it hands back, which moves the engineer to pick" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <- succeeded =<< state world ["next"]
+            child <-
+                childJudgedHere
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--verdict", "R1=met", "--verdict", "R2=met"]
+            mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
+            w <- readIORef world
+            cdInto world "/work"
+            shown <- succeeded =<< state world ["show"]
+            w.others `shouldBe` []
+            Set.member (ownWorktreeOf child) w.disk.dirs `shouldBe` False
+            shown `shouldContain` ["step: pick"]
+
+        it "removes its worktree once it stops" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            w <- readIORef world
+            w.others `shouldBe` []
+            Set.member (ownWorktreeOf child) w.disk.dirs `shouldBe` False
+
+        it
+            "is refused under a parent that does not hold the worktree, told where to start"
+            $ \world -> do
+                addWorktree world "/chief-work"
+                cdInto world "/chief-work"
+                chief <- delegating world
+                cdInto world "/work"
+                user <- startedIn world ["--notes", "/user"]
+                refused <- state world ["init", "--notes", "/child", "--parent", chief]
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state init: --notes /child - the worktree holds unfinished run "
+                                        <> user
+                                        <> " in /user"
+                                   , "fix: run this init from run "
+                                        <> chief
+                                        <> "'s worktree, where its child gets a worktree of its own, or from a worktree no run holds"
+                                   ]
+                               )
+
     it "a standalone review run still lists its own requirements" $ \world -> do
         _ <- startedIn world ["--flow", "review", "--pr", prUrl]
         _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Own"]
         listed <- succeeded =<< state world ["requirements"]
         listed `shouldBe` ["- R1 (v1): Own"]
+
+-- | A review run started under this run from its worktree, which it holds: later calls run in the child's own; its id.
+reviewHere :: IORef World -> Text -> IO Text
+reviewHere world parent = startedIn world (reviewInit parent)
+
+-- | The init of a review run of the PR under this run.
+reviewInit :: Text -> [Text]
+reviewInit parent = ["--notes", "/review", "--parent", parent, "--flow", "review", "--pr", prUrl]
+
+-- | A child run's own worktree, under the kernel's directory in @HOME@.
+ownWorktreeOf :: Text -> FilePath
+ownWorktreeOf child = "/home/.local/state/state/worktrees/" <> Text.unpack child
 
 -- | The event the run here logged last.
 lastEvent :: IORef World -> IO Event

@@ -29,9 +29,11 @@ module State.Cli.Shell.World (
     delegating,
     untaskedChild,
     atWorktree,
+    cdInto,
     addWorktree,
     removeWorktree,
     childWorktree,
+    childJudgedHere,
     logged,
     loggedIn,
     runOf,
@@ -319,7 +321,10 @@ askedQId world argv =
 startedRun :: IORef World -> IO Text
 startedRun world = startedIn world []
 
--- | @init@ with these arguments, in the worktree's notes unless they name others; the run's id.
+{- | @init@ with these arguments, in the worktree's notes unless they name
+others; the run's id. A run started in a worktree of its own is followed
+there, as its @cd@ line says: later calls run in it.
+-}
 startedIn :: IORef World -> [Text] -> IO Text
 startedIn world argv =
     ( succeeded
@@ -331,7 +336,16 @@ startedIn world argv =
     )
         >>= \case
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
+            [line, _, cd, "next: state next"]
+                | Just runId <- Text.stripPrefix "started " line
+                , Just top <- Text.stripPrefix "cd " cd -> do
+                    cdInto world (Text.unpack top)
+                    pure runId
             other -> fail ("not started: " <> show other)
+
+-- | Later calls run in this directory, as a @cd@ moves them: git finds the worktree it is in.
+cdInto :: IORef World -> FilePath -> IO ()
+cdInto world dir = modifyIORef' world $ \w -> w {disk = w.disk {cwd = dir}}
 
 -- | Requirements R1 and R2, @One@ and @Two@, added to the run here.
 addRequirements :: IORef World -> IO ()
@@ -408,6 +422,13 @@ child's id.
 childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
 childJudged world parent groups judgement = do
     atWorktree world childWorktree
+    childJudgedHere world parent groups judgement
+
+{- | 'childJudged', started where calls run: in the parent's worktree, the
+child works in one of its own, where later calls run.
+-}
+childJudgedHere :: IORef World -> Text -> [Text] -> [Text] -> IO Text
+childJudgedHere world parent groups judgement = do
     -- A finished run's notes dir starts no other: a later child takes the next one free.
     taken <- (.disk.dirs) <$> readIORef world
     let fresh =
