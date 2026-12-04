@@ -152,14 +152,18 @@ import State.Cli.Route (
  )
 import State.Cli.Route qualified as Route
 import State.Cli.View (
+    BriefRefusal (..),
+    Holding (..),
+    WorkerBegin (..),
     beginText,
-    brief,
-    briefSection,
+    briefCommand,
+    briefPart,
     epicRow,
+    jobsAt,
     pendingLines,
     showRun,
-    sliceBrief,
     taskBrief,
+    workerBegin,
  )
 import State.Cli.View qualified as View
 import State.FlowName (defaultLed, fixedFuel, ledOf)
@@ -353,6 +357,8 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Job (Found (..))
+import State.Run.Job qualified as Job
 import State.Run.Place (
     Liveness (..),
     Relocation (Moves, Stays),
@@ -549,7 +555,7 @@ jobReply steps name input call job = case job of
                 (,Nothing) <$> ((<>) <$> markLead call skill <*> stashGoal call typed)
             Hook.CalledSkill skill -> (,Nothing) <$> markLead call skill
             Hook.SpawnedLead -> pure ("", Nothing)
-            Hook.SpawnedWorker _ -> ("",) <$> workedRun
+            Hook.SpawnedWorker role -> ("",) <$> workerStarted steps call role
         pure (replyOf job (beginText steps run begin <> marked))
     Routes (RunsShell command)
         | Just _ <- call.agent
@@ -881,8 +887,7 @@ slot; nothing when the call started none. Its failure to read is told.
 linkSpan :: (Shell es) => RunId -> Slot -> ToolCallId -> Eff es Text
 linkSpan run at toolCall =
     onLog (\_ loaded -> ([], Right (spanOfCall run toolCall loaded.logged))) run >>= \case
-        Right (Just started) ->
-            "" <$ writeWhole (spanFile at) (renderSpanLink (SpanLink run started) <> "\n")
+        Right (Just started) -> "" <$ linkTo (SpanLink run started) at
         Right Nothing -> pure ""
         Left failure -> pure (aboutRun run (failureText "bind" failure))
 
@@ -1167,17 +1172,57 @@ writeWhole path text = do
 liveHere :: (Shell es) => FilePath -> Eff es (Maybe RunId)
 liveHere dir = maybe (pure Nothing) liveAt =<< toplevelAt dir
 
-{- | The worktree's run a spawned worker works for, if one reads: without
-one, its brief is the whole of it, as with no run.
+{- | A spawned worker's start at its run ('workerBegin'), if one reads. One
+linked already reads its span's run and is never moved. An unlinked one
+reads the worktree's run under its lock and is linked to the job it takes
+and bound to that run, as its spawner's bind would ('BindSpawned'), which
+later links it by the spawn's own call and so wins. The spans other agents
+hold are read before the lock: two agents of one role starting at once
+with one open span between them could both take it, as no file is written
+under the lock.
 -}
-workedRun ::
-    (Clock :> es, Environment :> es, Git :> es, Log :> es, RoFileSystem :> es) =>
-    Eff es (Maybe (OpenGraph, RunState))
-workedRun =
-    onRun (\_ run -> ([], Right (run.g, run.state))) <&> \case
-        Ran (Right found) -> Just found
-        Ran (Left _) -> Nothing
-        NoRun -> Nothing
+workerStarted ::
+    (Shell es) =>
+    Steps -> Call -> AgentRole -> Eff es (Maybe (OpenGraph, RunState, WorkerBegin))
+workerStarted steps call role = do
+    slot <- slotFor call.session (keyOf call.agent)
+    slotSpan slot >>= \case
+        Just link ->
+            either (const Nothing) Just
+                <$> onLog (\_ run -> ([], Right (begun run (Linked link.spanId)))) link.run
+        Nothing -> do
+            others <- otherLinks call
+            onRun
+                (\_ run -> ([], Right (begun run (Unlinked (spansIn run.state.run others)))))
+                >>= \case
+                    Ran (Right found@(_, state, Takes job)) ->
+                        Just found <$ traverse_ (bindTo (SpanLink state.run job.spanId)) slot
+                    Ran (Right found) -> pure (Just found)
+                    Ran (Left _) -> pure Nothing
+                    NoRun -> pure Nothing
+  where
+    begun run holding = (run.g, run.state, workerBegin steps run.g run.state role holding)
+    spansIn run links = Set.fromList [link.spanId | link <- links, link.run == run]
+
+-- | The spans the session's other subagents are linked to.
+otherLinks ::
+    (Environment :> es, RoFileSystem :> es) => Call -> Eff es [SpanLink]
+otherLinks call = do
+    agents <- sessionAgents call.session
+    catMaybes
+        <$> traverse
+            (\agent -> slotSpan =<< slotFor call.session (AgentKey agent))
+            [agent | agent <- agents, AgentKey agent /= keyOf call.agent]
+
+-- | The slot's agent linked to the span and bound to its run, so its hooks act there.
+bindTo :: (WrFileSystem :> es) => SpanLink -> Slot -> Eff es ()
+bindTo link at = do
+    linkTo link at
+    writeBinding (bindingFile at) link.run
+
+-- | The slot's agent linked to the span: its hand-back and stop end it.
+linkTo :: (WrFileSystem :> es) => SpanLink -> Slot -> Eff es ()
+linkTo link at = writeWhole (spanFile at) (renderSpanLink link <> "\n")
 
 {- | What the worktree's run says to a hook's want, naming it, a disk or git
 error too. A log holding a row this state cannot read, as a newer one wrote
@@ -1593,6 +1638,7 @@ execute steps = \case
             Picking {} -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
+        BriefSelf -> Nothing
         ShowRun -> Nothing
         Override _ _ -> Nothing
         Void _ _ -> Nothing
@@ -2583,33 +2629,25 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
-    Brief role (Whole task) -> case brief steps g state role task of
-        Left unknown ->
+    Brief role part -> briefPrinted role part
+    BriefSelf -> case Job.briefed (jobsAt steps g state) of
+        OneJob (role, part) -> briefPrinted role part
+        NoJob -> Left (Told noJob)
+        Jobs first second rest ->
             Left
                 ( Told
                     ( Failure
                         BadInput
-                        ("task " <> taskIdText unknown)
-                        "the breakdown has no such task"
-                        "state show"
+                        "brief --self"
+                        ( tshow (2 + length rest)
+                            <> " workers of this run are open: the id your prompt names picks yours"
+                        )
+                        ( Text.intercalate
+                            "\nfix: "
+                            (map (uncurry briefCommand) (first : second : rest))
+                        )
                     )
                 )
-        Right text -> Right (Plan [] (\_ _ -> printed text))
-    Brief role (OfSlice slice) -> case sliceBrief steps g state role slice of
-        Left refusal -> Left (Told (explainIn g state refusal))
-        Right text -> Right (Plan [] (\_ _ -> printed text))
-    Brief role (Section name) -> case briefSection steps role name of
-        Left names ->
-            Left
-                ( Told
-                    ( Failure
-                        BadInput
-                        ("section " <> stateNameText name)
-                        (sectionsText names)
-                        ("state brief " <> roleText role <> " --section <step>")
-                    )
-                )
-        Right text -> Right (Plan [] (\_ _ -> printed text))
   where
     reviewed = reviewRequirements reviewing state
     parentsRequirements =
@@ -2622,6 +2660,41 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
         [] -> "the role runs no step"
         names ->
             "the role's sections are " <> Text.intercalate ", " (map stateNameText names)
+    briefPrinted role part = case briefPart steps g state role part of
+        Right text -> Right (Plan [] (\_ _ -> printed text))
+        Left refusal -> Left (Told (briefRefused role refusal))
+    briefRefused role = \case
+        NoTask unknown ->
+            Failure
+                BadInput
+                ("task " <> taskIdText unknown)
+                "the breakdown has no such task"
+                "state show"
+        NoNode refusal -> explainIn g state refusal
+        NoSuchSection name names ->
+            Failure
+                BadInput
+                ("section " <> stateNameText name)
+                (sectionsText names)
+                ("state brief " <> roleText role <> " --section <step>")
+        NoStepHere [] ->
+            Failure
+                BadInput
+                ("brief " <> roleText role)
+                "the role runs no step: its spawner's prompt is its brief"
+                "state show"
+        NoStepHere names ->
+            Failure
+                BadInput
+                ("brief " <> roleText role)
+                "the run is at no step the role runs: name the step its prompt works"
+                (Text.intercalate "\nfix: " [briefCommand role (Section name) | name <- names])
+    noJob =
+        Failure
+            BadInput
+            "brief --self"
+            "no open worker in this run has a brief to print: your prompt holds your brief"
+            "follow your prompt"
     open = unlogged . openQid state
     asked question = printed ("asked " <> qidText question.qid <> "\n")
     raised raise qid = case raise of

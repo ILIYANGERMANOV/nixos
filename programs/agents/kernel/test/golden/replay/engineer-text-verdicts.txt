@@ -13,7 +13,7 @@ SPAWN fixer background: yes
   outcomes:
     describe.done - on to visual
   fuel: balanced
-Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
 
 == state resume
 resume run 00010203 (engineer), active at describe, fuel balanced

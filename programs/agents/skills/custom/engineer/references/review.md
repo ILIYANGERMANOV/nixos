@@ -44,7 +44,7 @@ Its hand-back settles your `review` await. With no hook, the lead's last
 its return into `state handback review-lead --child <run>`. `<run>` is the
 child's run id: its `state init` prints it, and its return names it.
 
-A `re_review` is a worker pass, no run: `state brief review-lead`, then
+A `re_review` is a worker pass, no run: its prompt is
 "invoke `pragmatic-review` with: `--requirements <path> <PR> --fixes <sha>
 Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Its
 requirements are a copy with a "finding N is fixed: <What and Impact>" line
