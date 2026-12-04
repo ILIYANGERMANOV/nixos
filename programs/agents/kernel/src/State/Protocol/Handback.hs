@@ -25,6 +25,7 @@ module State.Protocol.Handback (
     handbackWord,
     typeDirectHandback,
     childOver,
+    stepHere,
 ) where
 
 import Control.Applicative ((<|>))
@@ -134,7 +135,6 @@ import State.Step.Fan qualified as Fan
 import State.Step.Gather qualified as Gather
 import State.Step.Plan (Outcome (..))
 import State.Step.Plan qualified as Plan
-import State.Step.Request qualified as Request
 import State.Step.Review (Outcome (..))
 import State.Step.Review qualified as Review
 import State.Step.ReviewRun qualified as ReviewRun
@@ -713,12 +713,6 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Ticket.Doc -> inline s
             Ticket.Brief -> inline s
             Ticket.ReviewCode -> reported (took Ticket.ReviewCodeHandedBack)
-        RequestLayer -> case s of
-            Request.OpenPlan -> inline s
-            Request.OpenBranch -> inline s
-            Request.OpenPr -> inline s
-            Request.Direct -> inline s
-            Request.Next -> inline s
         FanLayer -> case s of
             Fan.Breakdown _ -> inline s
             Fan.Merge _ -> inline s

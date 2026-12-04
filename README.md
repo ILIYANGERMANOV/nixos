@@ -22,7 +22,7 @@ Personal nix-darwin / NixOS configuration for macOS-first development. Primary m
 ## Try the harness
 
 `claude-kategory` is Claude Code with this repo's agent harness: give
-`/chief` a task and it plans, asks you the decisions, builds and opens a
+`/engineer` a task and it plans, asks you the decisions, builds and opens a
 pull request. One `nix run`, nothing to clone. Install, update and the
 disclaimer: [docs/KATEGORY.md](docs/KATEGORY.md). How it works and why:
 [docs/harness/README.md](docs/harness/README.md).

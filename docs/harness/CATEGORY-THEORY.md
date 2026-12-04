@@ -62,7 +62,7 @@ flowchart LR
 ```
 
 - **Objects.** The artifact types of `TyOf` ([Ty.hs][ty]): `Ctx`, `Plan`,
-  `Diff`, `Findings`, `PR`, `Ticket`, `Result`, `List t` and labelled sums
+  `Diff`, `Findings`, `PR`, `Ticket`, `List t` and labelled sums
   `Sum [(label, t)]`.
 - **Arrows.** Paths of outcome edges `step.outcome : dom -> cod`
   (`OutcomeEdge` in [Step.hs][step]). In a path, each edge's `cod` is the
@@ -120,8 +120,7 @@ Extra structure, one constructor each:
 | `Fork`, `Await` | `parallel g f = Each (Fork g f) :> Await g`: a traverse over child runs ([Combinator.hs][combinator]). `Fork :: Group b -> Flow f c 'Nothing b -> Flow (ForkS f) a 'Nothing a`: the body's input `c` is free, as a child run starts from its own init. A group's `Runner` is `Agents AgentRole \| ChildRuns FlowName` | start workers or child runs, then wait for all, results in fork order. A work graph may schedule the items: an item starts once the items it waits on are merged, and the await leaves once every live item is settled. An `Agents` group sends subagents (implementers, reviewers); a `ChildRuns` await counts child runs only. The engineer's review forks one child review run (`ChildRuns ReviewFlow`) and awaits it |
 | `Capped` | a meter: a limit per Fuel level, then `AtCap = Refuse \| Stop \| Extend` ([Meter.hs][meter]) | at most this many spends, then refuse, stop or ask the user |
 | `Scope` | the scope path is the free monoid on names; `qualify` is its action on state names (CWM VII.4) | one flow placed twice gets distinct state names |
-| `Handle` | removes one effect from the term's grade | says who answers a pick, a question, a focus wait or an await |
-| `Into` | retype as `Result`; walks as `Id` | the chief's branches meet here |
+| `Handle` | removes one effect from the term's grade | says who answers a pick, a question or an await |
 
 **Effect grading.** Each term's type carries the set of effects it raises
 (`EffectSet` in [Flow.hs][flow], `Effs` in [Effect.hs][effect]). `Id`
@@ -365,7 +364,6 @@ otherwise. Names are the current test names.
 |---|---|---|
 | Typed gluing | a wrong wiring, an uncaught exit, an `Exit` of a sum or an unhandled effect does not compile | `Category/FlowSpec.hs`: should-not-typecheck cases, such as "a block whose out is not the next block's in", "a whole flow with an uncaught exit", "an exit of a sum", "a pick no handler takes" |
 | Identity | `Id :> f = f = f :> Id` | `Category/LawsSpec.hs` `identity_is_a_unit_of_series` |
-| Into | `f :> Into` walks as `f` | `LawsSpec` `into_walks_as_identity` |
 | Associativity | `(f :> g) :> h = f :> (g :> h)` | `LawsSpec` `series_is_associative` |
 | Case beta | a step's edge `l` into a sum walks as branch `l` | `LawsSpec` `case_beta_each_summand_walks_as_its_branch` |
 | Case fusion | `Case bs :> h = Case (each b :> h)` | `LawsSpec` `case_fusion_series_distributes_into_each_branch` |

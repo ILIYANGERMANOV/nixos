@@ -5,28 +5,33 @@
 #   { runner = "inline"; task; }        the lead runs the step itself
 #   { runner = "<role>"; lead; task; }  a subagent of that role runs it
 # `task` is what the runner executes: `state next` prints it, after `lead`,
-# the lead's part, for a subagent's step; `state brief` prints it alone.
+# the lead's part, for a subagent's step; `state brief` prints it alone, as a
+# worker's start context holds it.
 #
 # The profile (#351 section 8) every role's record is derived from
 # (lib/derive.nix): `tools` the step uses, as role capabilities (`delegate`
 # comes from a `spawn:` op); `skills` its runner preloads; `prose` the
 # instruction fragments it reads, by name (programs/agents/default.nix);
 # `ops` what it may call: `ask`, `await`, `notify`, `spawn:<role>`. `flows`
-# names the flows the step is in, `engineer`, `10x`, `architect`, `chief` or `review`. A role leads
+# names the flows the step is in, `engineer`, `10x`, `architect` or `review`. A role leads
 # the flow named after it, the review-lead the `review` flow (the kernel's `State.Role`, and
 # flows/default.nix's `leads`), so the `engineer` flow's inline rows are the engineer role's.
 # `offFlow` is a `role`'s work outside the flows: the
 # kernel never sees it, and only the derivation reads it.
 let
-  # The engineering instructions, and the Fuel table and its run rules the
-  # lead reads at every step it decides to run or skip.
-  leadProse = engProse ++ [ "topics/fuel-lead.md" ];
+  # The engineering instructions, the Fuel table and its run rules the lead
+  # reads at every step it decides to run or skip, and the lead's run-log rules.
+  leadProse = engProse ++ [
+    "topics/fuel-lead.md"
+    "topics/state-lead.md"
+  ];
 
-  # The engineering instructions and the Fuel table, without its run rules: a
-  # role that varies by Fuel but runs no flow.
+  # The engineering instructions, the Fuel table without its run rules and the
+  # glossary: a role that varies by Fuel but runs no flow.
   engProse = [
     "topics/engineering.md"
     "topics/fuel.md"
+    "topics/glossary.md"
   ];
 
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
@@ -34,10 +39,11 @@ let
   spawnMode = "in the background or not as its SPAWN line says";
 
   # A code-writing role's prose: building.md points at the engineering
-  # instructions, so the two travel together.
+  # instructions, so the two travel together, and the glossary of its brief.
   buildingProse = [
     "shared/building.md"
     "topics/engineering.md"
+    "topics/glossary.md"
   ];
 
   # The findings every refine pass hands back, one table the lead applies to
@@ -170,7 +176,7 @@ let
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
         runner = "reviewer";
-        # The lead's prompt carries the brief: a reviewer loads no skill.
+        # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
         lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
@@ -180,53 +186,6 @@ let
       };
       handback = reviewStep {
         task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.";
-      };
-    };
-
-  # The chief's steps around a request: the inputs a block opens, a request
-  # no flow fits, and the next request. The lead runs each.
-  chiefSteps =
-    let
-      chiefStep =
-        step:
-        {
-          runner = "inline";
-          tools = [ "shell" ];
-          skills = [ "chief" ];
-          prose = leadProse;
-          ops = [ ];
-          flows = [ "chief" ];
-        }
-        // step;
-    in
-    {
-      # Every role's root and each chief request: Fuel is an input, recorded as given.
-      fuel = chiefStep {
-        task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
-        skills = [ ];
-        flows = [
-          "engineer"
-          "10x"
-          "architect"
-          "chief"
-        ];
-      };
-      open_plan = chiefStep {
-        task = "Open: the issue the request names holds the plan to build. Read it with `gh issue view <url>` and record its url; the block builds what its plan says.";
-      };
-      open_branch = chiefStep {
-        task = "Open: the branch or sha the request names is what the block works on. Fetch it and check it out: when `git worktree list` shows a worktree holding the branch, `state move <that worktree>` and work there instead. Record it.";
-      };
-      open_pr = chiefStep {
-        task = "Open: the PR the request names is what the block works on. Check out its branch (`gh pr checkout <url>`): when `git worktree list` shows a worktree holding it, `state move <that worktree>` and work there instead. Record its url.";
-      };
-      direct = chiefStep {
-        task = "Direct: no flow fits the request, so do it yourself, the hooks and the context guard as everywhere; you may commit and open PRs. Record one line: what was asked and what you did.";
-      };
-      next = chiefStep {
-        tools = [ ];
-        ops = [ "ask" ];
-        task = "Next: tell the user in one line what the request ended in, the last result below, then ask for the next request or whether they are done, and end the turn. `request` when they name one, carrying that result as its context; `done` when they are done. At the Fuel's cap, asked whether to go on: yes is `extend <why>`, no is `done`.";
       };
     };
 in
@@ -403,7 +362,7 @@ in
     # Forked: each slice's implementer runs it while the run awaits the group of implementers.
     implement_slice = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"
@@ -427,7 +386,7 @@ in
     };
     refactor = {
       runner = "refactorer";
-      lead = "Build: one refactorer, briefed with `state brief refactorer`.";
+      lead = "Build: one refactorer.";
       task = "Refactor the branch's diff; hand back each bigger proposal as a Scope question.";
       tools = [
         "read"
@@ -459,7 +418,7 @@ in
     };
     fix = {
       runner = "fixer";
-      lead = "Review: one fixer for the picked rows, briefed with `state brief fixer`.";
+      lead = "Review: one fixer for the picked rows.";
       task = "Fix the picked rows your prompt names.";
       tools = [
         "read"
@@ -473,7 +432,7 @@ in
     };
     re_review = {
       runner = "review-lead";
-      lead = "Review: one review-lead for the fix, briefed with `state brief review-lead`.";
+      lead = "Review: one review-lead for the fix.";
       task = "Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.";
       # Its Low sweep reads the Fuel table; it spawns the `reviewer`s.
       tools = [
@@ -487,7 +446,7 @@ in
     };
     describe = {
       runner = "fixer";
-      lead = "Describe: the final fixer, briefed with `state brief fixer`.";
+      lead = "Describe: the final fixer.";
       task = "Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.";
       tools = [
         "read"
@@ -501,7 +460,7 @@ in
     };
     visual = {
       runner = "fixer";
-      lead = "Describe: a fixer on row V0, briefed with `state brief fixer`.";
+      lead = "Describe: a fixer on row V0.";
       task = "Row V0: `pr-description`'s Visual.";
       tools = [
         "read"
@@ -515,7 +474,7 @@ in
     };
     simplify_pr = {
       runner = "fixer";
-      lead = "Describe: a fixer on row S0, briefed with `state brief fixer`.";
+      lead = "Describe: a fixer on row S0.";
       task = "Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.";
       tools = [
         "read"
@@ -538,7 +497,7 @@ in
     };
     fix_pr = {
       runner = "fixer";
-      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says, briefed with `state brief fixer`.";
+      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says.";
       task = "Fix the failing checks your prompt names.";
       tools = [
         "read"
@@ -562,11 +521,24 @@ in
       ];
       flows = [ "engineer" ];
     };
+    # Every role's root: Fuel is an input, recorded as given. The lead runs it.
+    fuel = {
+      runner = "inline";
+      tools = [ "shell" ];
+      skills = [ ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+        "architect"
+      ];
+      task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
+    };
   }
   // fanSteps
   // architectSteps
-  // reviewSteps
-  // chiefSteps;
+  // reviewSteps;
 
   # Role work outside the flows: only lib/derive.nix reads it.
   offFlow = {

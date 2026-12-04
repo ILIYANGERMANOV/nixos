@@ -89,12 +89,6 @@ spec = describe "State.Run.Codec" $ do
         $ map (fmap (.flow) . decodeTask . taskJson) [ledBy10x, plainTask "t1" []]
             `shouldBe` [Right TenXFlow, Right EngineerFlow]
 
-    it "reads a task the chief leads by its flow's name" $
-        fmap
-            (.flow)
-            (decodeTask (taskJson ledBy10x `replacing` ("\"10x\"", "\"chief\"")))
-            `shouldBe` Right ChiefFlow
-
     it "refuses a task's flow no role leads" $
         decodeTask (taskJson ledBy10x `replacing` ("\"10x\"", "\"qa\""))
             `shouldBe` Left "Error in $: unknown flow \"qa\""

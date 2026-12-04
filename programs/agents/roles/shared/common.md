@@ -11,15 +11,14 @@ These rules hold for every role.
   caller can ask the user, and a guess nobody saw is hard to undo.
 - Wait for every agent you spawned before you finish. Ending your turn is
   your hand-back, and an agent still running then has no owner.
+- In a `state` run your brief comes as `state:` context at your start. When
+  it is missing or names `state brief --self`, run that command.
 - Work with `git -C <path>` or on your own branch. Never check out the branch
   your caller's worktree holds: git refuses a branch another worktree has
   checked out.
 - Hand back in about 250 words, never over 300, unless the invoked skill sets
   its own return format. Your caller carries your report in its context, so
   detail goes in commits, the PR or a file.
-- Hand back each gap you hit as a `Gap: <kind> <severity> <text>` line after
-  line 1, so your caller can collect them. Kinds: kernel, prose, tool,
-  permission, ci, process, other. Severities: blocker, slowdown, papercut.
 
 ## Checks
 

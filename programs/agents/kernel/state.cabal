@@ -89,7 +89,6 @@ library
     State.Flow.Block
     State.Flow.Combinator
     State.Flow.Role.Architect
-    State.Flow.Role.Chief
     State.Flow.Role.Engineer
     State.Flow.Role.Review
     State.Flow.Role.TenX
@@ -105,7 +104,6 @@ library
     State.Review.Seed
     State.Role
     State.Run.Ask
-    State.Run.Card
     State.Run.Codec
     State.Run.Epic
     State.Run.Event
@@ -114,6 +112,7 @@ library
     State.Run.Gap
     State.Run.Id
     State.Run.IJson
+    State.Run.Job
     State.Run.Place
     State.Run.Stopgap
     State.Run.Trigger
@@ -130,7 +129,6 @@ library
     State.Step.Gather
     State.Step.Pick
     State.Step.Plan
-    State.Step.Request
     State.Step.Review
     State.Step.ReviewRun
     State.Step.Ship
@@ -221,7 +219,6 @@ test-suite state-test
     State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
     State.Cli.Shell.FeedbackSpec
-    State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
@@ -232,12 +229,10 @@ test-suite state-test
     State.Cli.ShellSpec
     State.Cli.ViewSpec
     State.E2ESpec
-    State.Flow.Attend
     State.Flow.BlockSpec
     State.Flow.Collect
     State.Flow.CombinatorSpec
     State.Flow.InlineSpec
-    State.Flow.Role.ChiefSpec
     State.Flow.Role.EngineerSpec
     State.Flow.Role.TenXSpec
     State.Flow.Triage
@@ -252,7 +247,6 @@ test-suite state-test
     State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec
-    State.Run.CardSpec
     State.Run.CodecSpec
     State.Run.EpicSpec
     State.Run.EventGen
@@ -260,6 +254,7 @@ test-suite state-test
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
+    State.Run.JobSpec
     State.Run.PlaceSpec
     State.Run.ReplaySpec
     State.Run.RunGen

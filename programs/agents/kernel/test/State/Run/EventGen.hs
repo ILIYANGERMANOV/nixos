@@ -168,7 +168,6 @@ import State.Step.Fuel (Outcome (..))
 import State.Step.Gather (Outcome (..))
 import State.Step.Pick qualified as Pick
 import State.Step.Plan (Correction, Outcome (..), parseCorrection)
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
@@ -189,7 +188,6 @@ genEvent :: Gen Event
 genEvent =
     Gen.choice
         [ Started <$> genStart
-        , Targeted <$> genTarget
         , Extended <$> genText
         , Gapped <$> genGap
         , Took <$> genScopePath <*> (Gen.element templates >>= like)
@@ -221,8 +219,6 @@ genEvent =
         , pure Restarted
         , WorkerHandedBack . AgentRole <$> genText <*> genOneLine
         , AgentEnded . AgentId <$> genText
-        , Suspended <$> genTaskNo <*> genOneLine
-        , Focused <$> genTaskNo
         , Voided <$> genIJsonNatural <*> genText
         , WorktreeMoved <$> genAbsPath <*> Gen.maybe genRepo
         , ArtifactLogged
@@ -505,10 +501,6 @@ genTaskState =
         , Delivered . Url <$> genText
         ]
 
--- | Few ids, so tasks, children and moves name the same ones often.
-genTaskNo :: Gen TaskNo
-genTaskNo = TaskNo <$> Gen.integral (Range.linear 1 50)
-
 genTaskId :: Gen TaskId
 genTaskId = TaskId <$> Gen.element ["t1", "t2", "t3", "t4", "t5"]
 
@@ -666,14 +658,6 @@ genWorktree =
 genShape :: Gen Shape
 genShape = Gen.choice [pure OwnPr, RoundOn . Url <$> genText]
 
-genTarget :: Gen Target
-genTarget =
-    Gen.choice
-        [ OnPr . Url <$> genText
-        , OnBranch . Branch <$> genText
-        , OnTicket . Url <$> genText
-        ]
-
 -- | A breakdown the test spells, which must be one 'breakdown' accepts.
 tasksOf :: NonEmpty Task -> Tasks
 tasksOf = either (error . show) id . breakdown
@@ -805,12 +789,6 @@ templates =
     , outcome BriefAdjusted
     , outcome ReviewCodeSpawned
     , outcome ReviewCodeHandedBack
-    , outcome (OpenPlanDone (Url ""))
-    , outcome (OpenBranchDone (Branch ""))
-    , outcome (OpenPrDone (Url ""))
-    , outcome (DirectDone "")
-    , outcome NextDone
-    , outcome NextRequest
     ]
         <> concat
             [ [ outcome
@@ -915,13 +893,6 @@ likeIn = \case
         BriefAdjusted -> pure BriefAdjusted
         ReviewCodeSpawned -> pure ReviewCodeSpawned
         ReviewCodeHandedBack -> pure ReviewCodeHandedBack
-    RequestLayer -> \case
-        OpenPlanDone _ -> OpenPlanDone . Url <$> genText
-        OpenBranchDone _ -> OpenBranchDone . Branch <$> genText
-        OpenPrDone _ -> OpenPrDone . Url <$> genText
-        DirectDone _ -> DirectDone <$> genText
-        NextDone -> pure NextDone
-        NextRequest -> pure NextRequest
     FanLayer -> \case
         BreakdownDone fan _ -> BreakdownDone fan <$> Gen.choice [pure TasksAdded, TasksListed <$> genTasks]
         MergeDone fan _ -> MergeDone fan . Url <$> genText

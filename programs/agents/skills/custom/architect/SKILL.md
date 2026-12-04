@@ -153,7 +153,7 @@ order:
 1. **Verdict first:** breaks, safe or unknown, with the reason.
 2. **Method:** the diff, then the touched modules, then their reverse
    dependencies (imports, flake outputs, hooks, flows), then the consumers
-   (hosts, profiles, the engineer, 10x and chief flows, CI jobs, each
+   (hosts, profiles, the engineer, 10x and architect flows, CI jobs, each
    system).
 3. **Blast radius:** a table.
 
@@ -187,9 +187,9 @@ area's rule files.
 ## Review
 
 `review` spawns a review-lead on the code, branch or PR the talk names,
-under the Fuel's Reviewers cap. Its prompt is `state brief review-lead` plus
-the step's task and the target. Relay its findings into the talk as it hands
-back, each at its level: a broken law is `[Design]`, a layer breach
+under the Fuel's Reviewers cap. Its prompt names the target: the
+review-lead gets the step's brief at its start. Relay its findings into the
+talk as it hands back, each at its level: a broken law is `[Design]`, a layer breach
 `[Architecture]`, a bug `[Code]`.
 
 ## Deliver
@@ -246,9 +246,18 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    - Its questions come to your `state pending` while it runs in the
      background: answer, park or rule each.
      A Design or Scope call is the user's: ask it as for any `ASK`.
-   - CI and an answer that could not reach its run: as the **Delegate**
-     rule's CI and Answers bullets in `~/.claude/skills/chief/SKILL.md`
-     say.
+   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Run the
+     one CI matches as printed, from your worktree (`cd <its worktree> &&
+     state record await_ci.green`, or `await_ci.red <check>...`), then `cd`
+     back. Then resume the child: SendMessage it, or past about an idle
+     hour a fresh `engineer` agent with its spawn prompt, saying "CI
+     finished on `<PR>`, recorded in your run in `<its worktree>`. Run
+     `state next`." Green, it finishes `ready`; red, it runs its CI fix.
+   - **Answers.** An answer that could not reach its run: your `state
+     answer` (or `state rule`) prints `child <id>: <why>` and its `fix: cd
+     <its worktree> && ...`. Run that as printed, from your worktree, `cd`
+     back, then resume the child as for CI, saying "Answer to `<qid>`:
+     `<a>`, in your run already. Run `state next`."
    - Its PR: review it (`review`) when the user asks, and answer impact
      questions on it.
    - `state tasks` lists it with its last event.
@@ -275,7 +284,7 @@ whether to go on: yes is `state record extend <why>`, no is
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>` as it says; its prompt is `state brief <role>` plus the step's part |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>` as it says; its prompt is the step's part; the worker gets its `state brief` at its start |
   | `ASK <Kind> <what>` | `state ask --kind <Kind> "<question>"`, then do what it prints |
   | `ASK user` | notify the user, then the question as your final text; then `state answer <qid> <answer>`, `--other <text>` for a reply no option covers, `--park <why>` to leave it open |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -303,9 +312,6 @@ whether to go on: yes is `state record extend <why>`, no is
   matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line and rerun it. Then tell the user
   `/architect resume <run>`.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) when you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known.
 - **Facts.** Record `user_needed '<text>'` the moment the user must act
   by hand, `instructed <kind> '<words>'` for the user's words. `stopgap`
   comes last, only when no typed command fits. `state record --help` says

@@ -167,8 +167,7 @@ data Missing
 
 {- | What the run's packet lacks, goal first. A plan is due once the run took
 its plan step's outcome ('PlanDone'), which names the plan's path: a run
-before it has none yet, and one whose plan came another way (a chief's
-plan URL) has no plan file to register.
+before it has none yet.
 -}
 missingOf :: (Foldable t) => RunState -> t Envelope -> [Missing]
 missingOf state logged =
@@ -209,7 +208,6 @@ planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     ReviewRunLayer -> Nothing
     ShipLayer -> Nothing
     TicketLayer -> Nothing
-    RequestLayer -> Nothing
     FanLayer -> Nothing
     PickLayer -> Nothing
     FuelLayer -> Nothing

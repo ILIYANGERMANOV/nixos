@@ -19,13 +19,11 @@ import Data.Text (Text)
 import State.Category.Fuel (Fuel (Max))
 
 {- | The Fuel a flow runs at whoever starts it: the 10x picks each task's
-Fuel and runs at Max itself, so its user is asked none. The chief has
-none: each request, the first too, records its own at its Fuel step.
+Fuel and runs at Max itself, so its user is asked none.
 -}
 fixedFuel :: FlowName -> Maybe Fuel
 fixedFuel = \case
     TenXFlow -> Just Max
-    ChiefFlow -> Nothing
     EngineerFlow -> Nothing
     ArchitectFlow -> Nothing
     ReviewFlow -> Nothing
@@ -33,13 +31,13 @@ fixedFuel = \case
 {- | A flow a run follows. Each but the review flow is named after the role
 that leads it: the review-lead leads @review@ ("State.Role").
 -}
-data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ChiefFlow | ReviewFlow
+data FlowName = EngineerFlow | TenXFlow | ArchitectFlow | ReviewFlow
     deriving stock (Eq, Show, Enum, Bounded)
 
 {- | A flow its role leads: every flow but the review flow, whose run
 reviews a target instead ("State.Step.Artifact" 'RunFlow').
 -}
-data LedFlow = Engineer | TenX | Architect | Chief
+data LedFlow = Engineer | TenX | Architect
     deriving stock (Eq, Show, Enum, Bounded)
 
 ledFlow :: LedFlow -> FlowName
@@ -47,7 +45,6 @@ ledFlow = \case
     Engineer -> EngineerFlow
     TenX -> TenXFlow
     Architect -> ArchitectFlow
-    Chief -> ChiefFlow
 
 -- | The led flow a name is, unless it names the review flow: 'ledFlow' inverted.
 ledOf :: FlowName -> Maybe LedFlow
@@ -67,7 +64,6 @@ flowText = \case
     EngineerFlow -> "engineer"
     TenXFlow -> "10x"
     ArchitectFlow -> "architect"
-    ChiefFlow -> "chief"
     ReviewFlow -> "review"
 
 {- | Its wire name, unless it is 'defaultFlow', which a line or an encoding

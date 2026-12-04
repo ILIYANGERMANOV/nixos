@@ -41,7 +41,6 @@ import State.Cli.Command (
     Origin (..),
     RunCommand (..),
     architectInitFix,
-    chiefInitFix,
     failureText,
     initFix,
     parseCommand,
@@ -95,7 +94,6 @@ stateCalls steps cwd command =
         Next -> True
         HandbackOf {} -> True
         Move _ -> True
-        Focus _ _ -> True
         Tasks -> True
         -- It names its run and writes nothing, whatever directory it runs in.
         Dump _ -> False
@@ -127,6 +125,7 @@ reachOf = \case
         Answer {} -> OwnOrChildRun
         RecordUnknown _ -> OwnRun
         Brief _ _ -> OwnRun
+        BriefSelf -> OwnRun
         ShowRun -> OwnRun
         Override _ _ -> OwnRun
         Void _ _ -> OwnRun
@@ -151,7 +150,6 @@ reachOf = \case
     ListRoles -> OwnRun
     Move _ -> OwnRun
     Dump _ -> OwnRun
-    Focus _ _ -> OwnRun
     Tasks -> OwnRun
     HandOver _ -> OwnRun
     ShowArtifact _ -> OwnRun
@@ -336,7 +334,6 @@ skillInit = \case
     EngineerSkill -> initFix
     TenXSkill -> tenXInitFix <> ", in the run directory Intake or Resume names"
     ArchitectSkill -> architectInitFix
-    ChiefSkill -> chiefInitFix
 
 -- | A write a run must see, as a denial names it; 'Nothing' for any other call.
 writeOf :: Gate -> Maybe Text

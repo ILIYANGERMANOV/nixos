@@ -66,6 +66,8 @@ module State.Cli.Shell.World (
     spawnedSlice,
     spawnedSliceBy,
     agentStarted,
+    agentStartedAs,
+    contextOf,
     stateCall,
     editCall,
     spawnResult,
@@ -99,7 +101,7 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -481,20 +483,26 @@ childJudged world parent groups judgement = do
         "reviewer" : reviewer : _ -> [reviewer]
         _ -> []
 
--- | A chief run whose first request is routed to a child run: at the fork that hands it on.
+-- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
 delegating world = do
-    chief <- startedIn world ["--flow", "chief"]
+    architect <- startedIn world ["--flow", "architect"]
     mapM_
         (succeeded <=< state world)
-        ([["record", "fuel.set", "balanced"], ["record", "route.delegate"]] :: [[Text]])
-    pure chief
+        ( [["record", "fuel.set", "balanced"], ["record", "architect.engineer"]] ::
+            [[Text]]
+        )
+    qid <- askedQId world ["--kind", "Confirm", "the", "brief?"]
+    mapM_
+        (succeeded <=< state world)
+        ([["answer", qid, "yes"], ["record", "brief.confirmed"]] :: [[Text]])
+    pure architect
 
--- | A child run of the chief that names no task, in 'childWorktree', where later calls run; its id.
+-- | A child run of the parent that names no task, in 'childWorktree', where later calls run; its id.
 untaskedChild :: IORef World -> Text -> IO Text
-untaskedChild world chief = do
+untaskedChild world parent = do
     atWorktree world childWorktree
-    startedIn world ["--notes", "/child", "--parent", chief]
+    startedIn world ["--notes", "/child", "--parent", parent]
 
 -- | The worktree a child runs in, apart from the parent's at @/work@.
 childWorktree :: FilePath
@@ -772,9 +780,19 @@ spawnCall agent = "toolu_" <> agent
 
 -- | A subagent @a1@ of this role starting in the worktree.
 agentStarted :: Text -> LBS.ByteString
-agentStarted role =
+agentStarted role = agentStartedAs role "a1"
+
+-- | The @context@ of a hook's reply printed, if any.
+contextOf :: Ran -> Maybe Text
+contextOf said = case decodeStrictText (Text.concat said.out) of
+    Just (Object reply) | Just (String context) <- KeyMap.lookup "context" reply -> Just context
+    _ -> Nothing
+
+-- | A subagent of this role and id starts.
+agentStartedAs :: Text -> Text -> LBS.ByteString
+agentStartedAs role agent =
     hookEvent
-        (object ["id" .= String "a1", "role" .= role])
+        (object ["id" .= agent, "role" .= role])
         ["event" .= String "agentStart"]
 
 -- | The lead about to edit a file in the worktree.

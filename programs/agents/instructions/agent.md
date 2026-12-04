@@ -17,6 +17,19 @@ Balanced or Max (the default), the tokens and time the user will spend. It sets
 loop budgets and the steps a trivial task may skip. A role that varies by Fuel
 gets the Fuel table.
 
+## Gaps
+
+A gap is a flaw you hit in the flow, its prose or its tools. Hand back each
+one as its own line after line 1, so the run logs it and the next agent does
+not hit it. The kind names the part at fault. The severity says how much it
+hurt.
+
+`Gap: <kind> <severity> <text>, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`
+
+- `blocker`: the run could not go on.
+- `slowdown`: it cost time or tokens.
+- `papercut`: an annoyance.
+
 ## Checks
 
 A full check (`just check`, the whole test suite) takes minutes. Spend it once.
@@ -35,11 +48,10 @@ A full check (`just check`, the whole test suite) takes minutes. Spend it once.
 
 ## Context budget
 
-- Stay under the budget the context guard names (300k-400k by role). Past
-  it: if you changed files, commit, and push if the branch is pushed. Then hand
-  back a short note - files touched, decisions, what remains, how to verify -
-  and stop. The orchestrator continues with a fresh agent briefed from that
-  note.
+- Stay under the budget the context guard names. Past it: if you changed
+  files, commit, and push if the branch is pushed. Then hand back a short
+  note - files touched, decisions, what remains, how to verify - and stop.
+  Your caller continues with a fresh agent briefed from that note.
 
 ## Writing for people
 

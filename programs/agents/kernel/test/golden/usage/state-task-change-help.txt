@@ -6,7 +6,7 @@ Usage: state task change <id> [--title <title>]
                          [--shape own_pr|round_on:<url>]
                          [--plan child_confirms|parent_decided]
                          [--repo <owner/name>] [--worktree <path>]
-                         [--flow engineer|10x|architect|chief|review]
+                         [--flow engineer|10x|architect|review]
 
   Change a task at any step: each option given replaces its field
 
@@ -27,6 +27,6 @@ Available options:
                            who settles its plan: its child, or you already
   --repo <owner/name>      the GitHub repo its work lands in
   --worktree <path>        the worktree its child run starts in
-  --flow engineer|10x|architect|chief|review
+  --flow engineer|10x|architect|review
                            the flow its child run follows
   -h,--help                Show this help text

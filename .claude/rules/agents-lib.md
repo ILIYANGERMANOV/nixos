@@ -12,11 +12,13 @@ paths:
   What only a subagent needs (asking its caller, hand-back, its checks) is in
   `roles/shared/common.md`, the base profile's `forRole`, so a lead never
   reads it.
-  `lead.md`, `topics/fuel.md` and `topics/fuel-lead.md` are for the agent
-  leading a session, with `fuel.md` also in the roles that vary by Fuel:
-  `engineer`, `researcher`, `refactorer`, `review-lead`, `reviewer`, and
-  `fuel-lead.md` (the run rules: Confirm, skips, `extend`) also in `engineer`,
-  which runs a flow. Plain committed markdown.
+  `lead.md`, `topics/fuel.md`, `topics/fuel-lead.md`, `topics/glossary.md`
+  and `topics/state-lead.md` are for the agent leading a session, with
+  `fuel.md` also in the roles that vary by Fuel: `engineer`, `researcher`,
+  `refactorer`, `review-lead`, `reviewer`, and `fuel-lead.md` (the run rules:
+  Confirm, skips, `extend`) and `state-lead.md` (the lead's run log: gaps)
+  also in `engineer`, which runs a flow. `glossary.md` (the harness's terms)
+  is in every role but `checker` and `qa-runner`. Plain committed markdown.
 - `topics/engineering.md` - the coding style and engineering principles, in
   the lead and every role that writes, reviews or researches code (all but
   `checker`). Its `@tests@` becomes the store path of
@@ -50,6 +52,14 @@ paths:
   a role, skill, instruction, profile or `flows/steps.nix` says to read only a
   section of one, or an allowlist entry (`{ file; phrase; task; }`) is stale.
 - `passes/walk.nix` - the file walk over the roots both guards read.
+- `passes/owned.nix` - a guard: it throws if a rule's fingerprint phrase
+  shows up outside its owner file, a banned phrase (an owner of null) shows
+  up anywhere, kernel code included, an allowlist entry's phrase left its
+  file, or an owner lost its phrase. Phrases match case-insensitively across
+  line breaks. The guard limits are owned phrases built from
+  `hooks/guards/limits.nix`, so the prose follows the guards.
+- `passes/glossary.nix` - a guard: it throws naming each seed term
+  `topics/glossary.md` has no `**Term**:` entry for.
 - `passes/budget.nix` - the agnostic size budget (`agents-frontend.md`).
 - `role.nix` - `mkRole` throws on any unknown field, capability, operation,
   tier, effort or cache: a backend's format may ignore a misspelled field, and a dropped

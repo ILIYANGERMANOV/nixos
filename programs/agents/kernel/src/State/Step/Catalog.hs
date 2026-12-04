@@ -40,7 +40,6 @@ import State.Category.Flow (
         Fork,
         Handle,
         Id,
-        Into,
         Loop,
         Scope,
         (:>)
@@ -82,7 +81,6 @@ import State.Step.Fuel (FuelStep, Sing (Skip), skipOutcomes)
 import State.Step.Gather (GatherStep)
 import State.Step.Pick (PickStep, pickOutcomes)
 import State.Step.Plan (PlanStep)
-import State.Step.Request (RequestStep)
 import State.Step.Review (ReviewStep, Sing (Review))
 import State.Step.ReviewRun (ReviewRunStep)
 import State.Step.Ship (ShipStep)
@@ -97,7 +95,6 @@ data Layer k where
     ReviewRunLayer :: Layer ReviewRunStep
     ShipLayer :: Layer ShipStep
     TicketLayer :: Layer TicketStep
-    RequestLayer :: Layer RequestStep
     FanLayer :: Layer FanStep
     PickLayer :: Layer PickStep
     FuelLayer :: Layer FuelStep
@@ -115,7 +112,6 @@ instance KnownLayer ReviewStep where layer = ReviewLayer
 instance KnownLayer ReviewRunStep where layer = ReviewRunLayer
 instance KnownLayer ShipStep where layer = ShipLayer
 instance KnownLayer TicketStep where layer = TicketLayer
-instance KnownLayer RequestStep where layer = RequestLayer
 instance KnownLayer FanStep where layer = FanLayer
 instance KnownLayer PickStep where layer = PickLayer
 instance KnownLayer FuelStep where layer = FuelLayer
@@ -130,7 +126,6 @@ layers =
     , SomeLayer ReviewRunLayer
     , SomeLayer ShipLayer
     , SomeLayer TicketLayer
-    , SomeLayer RequestLayer
     , SomeLayer FanLayer
     , SomeLayer PickLayer
     , SomeLayer FuelLayer
@@ -145,7 +140,6 @@ layers =
         ReviewRunLayer -> ()
         ShipLayer -> ()
         TicketLayer -> ()
-        RequestLayer -> ()
         FanLayer -> ()
         PickLayer -> ()
         FuelLayer -> ()
@@ -235,7 +229,6 @@ termSteps = \case
     -- The forked step is the child's: no pick or skip of this flow.
     Capped _ _ (ForkOf _ _) -> []
     Id -> []
-    Into -> []
     f :> g -> termSteps f <> termSteps g
     Loop _ body -> termSteps body
     Case branches -> concat (branchesWith termSteps branches)
@@ -274,7 +267,6 @@ flowOutcomes (AnyStep l (SomeStep s)) = case l of
     ReviewRunLayer -> []
     ShipLayer -> []
     TicketLayer -> []
-    RequestLayer -> []
     FanLayer -> []
 
 -- | The step a state is named after; a fan-out's state names none.

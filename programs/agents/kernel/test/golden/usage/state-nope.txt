@@ -18,7 +18,7 @@ Available commands:
   record                   Record an event: 'state record --help' lists them
   handback                 Record a role's hand-back, read from stdin
   next                     Print the next action, its facts and the step's task
-  brief                    Print a role's brief, one section, or a child's task
+  brief                    Print a role's brief, a part of it, or this worker's
   show                     Print where the run is and what it holds
   override                 Move the run to a state by hand, saying why
   void                     Void a line logged in error, by its seq, saying why
@@ -32,8 +32,7 @@ Available commands:
   answer                   Record the answer to a question, or park it
   stop                     Stop the run, with a reason and why
   pending                  List the questions awaiting an answer
-  focus                    Turn to a waiting request, else a new one
-  tasks                    Print each request's card and each child run
+  tasks                    Print the run's reviewers and each child run
   artifact                 Register a file or URL; 'artifact show' prints one
   note                     Note context for a fresh agent, under a topic
   epic                     Open an epic, mark it ready for review, or merged

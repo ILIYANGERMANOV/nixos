@@ -51,6 +51,7 @@ import State.Protocol.Record (
     recordables,
     usageOf,
  )
+import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),
@@ -91,7 +92,6 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     StopReason (..),
-    Target (..),
     TaskId (..),
     TaskRef (..),
     stepTook,
@@ -139,8 +139,7 @@ import State.Step.Catalog (
     outcomeEvent,
     unrecordedEvents,
  )
-import State.Step.Plan (Outcome (..))
-import State.Step.Request (Outcome (..))
+import State.Step.Plan (Outcome (..), parseCorrection)
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
 import System.Exit (ExitCode (..))
@@ -197,6 +196,24 @@ spec = describe "State.Cli.Command" $ do
                 Right (OnRun (Brief (AgentRole "engineer") (Whole (Just (TaskId "t1"))))) -> pure ()
                 _ -> expectationFailure "not the task's brief"
 
+        it "takes a reviewer's brief by its id" $
+            case parse ["brief", "reviewer", "--reviewer", "G2"] of
+                Right (OnRun (Brief (AgentRole "reviewer") (OfReviewer (GroupId 2)))) -> pure ()
+                _ -> expectationFailure "not G2's brief"
+
+        it "takes --self alone, naming no role" $
+            case parse ["brief", "--self"] of
+                Right (OnRun BriefSelf) -> pure ()
+                _ -> expectationFailure "not --self"
+
+        it "refuses --self with a role" $
+            fromLeft "parsed" (parse ["brief", "--self", "implementer"])
+                `shouldSatisfy` Text.isInfixOf "implementer"
+
+        it "refuses a reviewer id that is no lane and no G<n>" $
+            fromLeft "parsed" (parse ["brief", "reviewer", "--reviewer", "nope"])
+                `shouldSatisfy` Text.isInfixOf "reviewer nope"
+
         it "refuses a section and a task together" $
             fromLeft
                 "parsed"
@@ -206,25 +223,6 @@ spec = describe "State.Cli.Command" $ do
     describe "record" $ do
         it "parses the Fuel step's level" $
             recorded ["fuel.set", "low"] `shouldBe` Right (fuelSet Low)
-
-        it "parses a request's target: a PR by its GitHub url, a branch, a ticket" $
-            map
-                recorded
-                [ ["target", "pr", "https://github.com/o/r/pull/7"]
-                , ["target", "branch", "feat"]
-                , ["target", "ticket", "https://github.com/o/r/issues/3"]
-                ]
-                `shouldBe` map
-                    (Right . Targeted)
-                    [ OnPr (Url "https://github.com/o/r/pull/7")
-                    , OnBranch (Branch "feat")
-                    , OnTicket (Url "https://github.com/o/r/issues/3")
-                    ]
-
-        it "refuses a PR target that is no GitHub PR url" $
-            case parseCommand steps ["record", "target", "pr", "https://github.com/o/r/issues/3"] of
-                Right (_, Left failure) -> failure.why `shouldSatisfy` Text.isInfixOf "is not a GitHub PR URL"
-                _ -> expectationFailure "not a refusal"
 
         -- 'recordables' is a hand-kept list: a step whose outcome it misses still builds.
         it
@@ -364,18 +362,21 @@ spec = describe "State.Cli.Command" $ do
                     (stepTook (PickFinal (Picks (Set.fromList [Label "R1", Label "R2"]) Map.empty)))
 
         it "keeps an event's free words that start with a dash" $
-            recorded ["direct.done", "-x", "--flag", "added"]
-                `shouldBe` Right (stepTook (DirectDone "-x --flag added"))
+            recorded ["adjust.done", "-x", "--flag", "added"]
+                `shouldBe` maybe
+                    (Left "no correction")
+                    (Right . stepTook . AdjustDone)
+                    (parseCorrection "-x --flag added")
 
         it "records a step's outcome named inside a scope in that scope" $
             recorded ["security/re_review.rows"]
                 `shouldBe` Right (tookIn securityScope (ReReviewRows sha))
 
         it "refuses a run's event named inside a scope" $
-            case parseCommand steps ["record", "security/target", "branch", "b"] of
+            case parseCommand steps ["record", "security/gap", "a", "gap"] of
                 Right (_, Left failure) ->
                     (failure.what, failure.why)
-                        `shouldBe` ("record security/target", "only a step's outcome is named inside a scope")
+                        `shouldBe` ("record security/gap", "only a step's outcome is named inside a scope")
                 _ -> expectationFailure "not a refusal"
 
         it "refuses a scoped event's usage with its qualified name" $
@@ -1171,6 +1172,8 @@ spec = describe "State.Cli.Command" $ do
             golden "usage/state-nope.txt" (usageError "state" (parseCommand steps ["nope"]))
         it "of state rule" $
             golden "usage/state-rule-help.txt" (helpOf ["rule", "--help"])
+        it "of state brief" $
+            golden "usage/state-brief-help.txt" (helpOf ["brief", "--help"])
         it "of state task" $
             golden "usage/state-task-help.txt" (helpOf ["task", "--help"])
         it "of state task add" $

@@ -67,12 +67,12 @@ and skills derive from it (`lib/derive.nix`). Why: the ADR table in
 `docs/harness/ARCHITECTURE.md#the-adrs`.
 
 A flow is a term of `Flow s i e o` (`State/Category/Flow.hs`), `s` its
-structure (`Shape`), built from a small core (`Do`, `Id`, `Into`, `:>`,
+structure (`Shape`), built from a small core (`Do`, `Id`, `:>`,
 `Case`, `Exit`, `Catch`, `Loop`, `Capped`, `Fork`, `Await`, `Each`,
 `Scope`, `Handle`), each word with a law in `LawsSpec`. A named flow
 composes the blocks of `State/Flow/Block.hs`, glued by the library in
 `State/Flow/Combinator.hs` (`choice`, `choiceLoop`, `skippable`,
-`parallel`, `upTo`). A flow effect (Pick, Ask, Focus, Await) is an `Eff`
+`parallel`, `upTo`). A flow effect (Pick, Ask, Await) is an `Eff`
 with its `Handler`, answered purely in `State/Run/Fold.hs`; an IO effect
 is `src/Effects/*`, run by `State/Cli/Shell.hs`. The words, their laws and
 the drawn flows: `docs/harness/FLOWS.md` and
