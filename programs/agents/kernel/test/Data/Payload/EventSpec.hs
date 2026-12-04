@@ -17,6 +17,7 @@ import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Payload.Event (
     Decoded (..),
     RetiredEvent (..),
@@ -192,6 +193,17 @@ import State.Run.Gap (
 import State.Run.Gap qualified as Gap
 import State.Run.IJson (repeatedKeys)
 import State.Run.Id (EventRef (..))
+import State.Run.Observation (
+    AgentKey (..),
+    ErrorKind (..),
+    Observation (..),
+    SessionEndReason (..),
+    errorKindText,
+    parseAttempts,
+    parseHttpStatus,
+    sessionEndReasonText,
+    watchdogWait,
+ )
 import State.Run.RunGen (pickOf, plainTask, securityScope)
 import State.Run.Stopgap (StopgapAt (..))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
@@ -804,6 +816,8 @@ enumSpellings =
         , map gapKindText [minBound ..]
         , map severityText [minBound ..]
         , map tokenWordName [minBound ..]
+        , map errorKindText [minBound ..]
+        , map sessionEndReasonText [minBound ..]
         ]
 
 -- | Lowercase snake_case: words of @a-z@ and @0-9@, joined by single underscores.
@@ -1116,6 +1130,13 @@ eventGoldens =
                 (StopgapAt (Just t1) (stopgapKey "review.focus_area"))
                 (titled "reviewed")
            ]
+    , Observed (AgentErrored MainAgent RateLimited "You've hit your limit")
+        :| [ Observed (AgentErrored (SubagentId agent) kind "the error text")
+           | kind <- [AuthFailed ..]
+           ]
+    , Observed (SessionEnded EndedByClear)
+        :| map (Observed . SessionEnded) [EndedByResume ..]
+    , Observed (WatchdogWaited waited) :| []
     ]
   where
     qid = QId child 3
@@ -1125,6 +1146,12 @@ eventGoldens =
     researcher = AgentRole "researcher"
     implementer = AgentRole "implementer"
     agent = AgentId "a1b2"
+    waited =
+        fromMaybe (error "a test's wait: 5 attempts, HTTP 429, 150.25 s") $ do
+            tries <- parseAttempts 5
+            got <- parseHttpStatus 429
+            watchdogWait (on 36000) (on 36150.25) tries got
+    on = UTCTime (fromGregorian 2026 12 4)
     payments = epicNamed "payments"
     ruled =
         RuledOn qid

@@ -69,6 +69,7 @@ module State.Run.EventGen (
     genArtifact,
     genSpanEnding,
     genUsage,
+    genObservation,
     genGap,
     genGapMove,
     genNonBlank,
@@ -152,6 +153,14 @@ import State.Run.Gap (
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
 import State.Run.Id (EventRef (..), breaksLine, newSliceId, parseEventId)
+import State.Run.Observation (
+    AgentKey (..),
+    Observation (..),
+    WatchdogWait,
+    parseAttempts,
+    parseHttpStatus,
+    watchdogWait,
+ )
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
@@ -291,7 +300,30 @@ genEvent =
         , ReviewerMoved . reviewerId
             <$> genReviewer
             <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
+        , Observed <$> genObservation
         ]
+
+-- | Any observation, of every case.
+genObservation :: Gen Observation
+genObservation =
+    Gen.choice
+        [ AgentErrored
+            <$> Gen.choice [pure MainAgent, SubagentId . AgentId <$> genText]
+            <*> Gen.enumBounded
+            <*> genText
+        , SessionEnded <$> Gen.enumBounded
+        , WatchdogWaited <$> genWatchdogWait
+        ]
+
+-- | A wait of whole milliseconds, its end at or after its start.
+genWatchdogWait :: Gen WatchdogWait
+genWatchdogWait = do
+    from <- genTime
+    lasted <- Gen.integral (Range.linear 0 (6 * 3600 * 1000))
+    tries <- Gen.mapMaybe parseAttempts (Gen.integral (Range.linear 1 1000))
+    got <- Gen.mapMaybe parseHttpStatus (Gen.integral (Range.linear 100 599))
+    Gen.just
+        (pure (watchdogWait from (addUTCTime (fromInteger lasted / 1000) from) tries got))
 
 -- | An instruction of any kind, its words not blank.
 genInstruction :: Gen Instruction

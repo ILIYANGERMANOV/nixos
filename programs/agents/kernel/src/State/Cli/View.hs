@@ -99,6 +99,7 @@ import State.Run.Event (
     Asking (..),
     Branch,
     Envelope (..),
+    Event (Observed),
     Note (..),
     Repo (..),
     RunLabel,
@@ -139,6 +140,7 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Id (SliceId, eventRefText, numberedText)
+import State.Run.Observation (observationLine)
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -159,8 +161,8 @@ import State.Table (Row (..), Steps, agentRoles, row, stepsRunBy)
 
 {- | Where the run is and what it carries: step, mode, rounds, tasks,
 the tasks of each breakdown a later one replaced, questions, rulings, the
-lines each label is on, gaps; and which hook records which of the flow's
-events. The lines are the run's log, voided ones left out.
+lines each label is on, gaps, what the harness was observed doing; and which
+hook records which of the flow's events. The lines are the run's log, voided ones left out.
 -}
 showRun :: Steps -> OpenGraph -> RunState -> [Envelope] -> Text
 showRun steps g state kept =
@@ -200,6 +202,12 @@ showRun steps g state kept =
                 | (label, seqs) <- Map.toList (labelled kept)
                 ]
             <> section "gaps:" [gapShown n tracked | (n, tracked) <- state.gaps]
+            <> section
+                "observed:"
+                [ tshow e.seq <> " " <> observationLine seen
+                | e <- kept
+                , Observed seen <- [e.event]
+                ]
             <> section "hooks:" (hookLines steps g)
   where
     linkLine = \case

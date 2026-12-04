@@ -199,6 +199,18 @@ import State.Run.Id (
     parseEventRef,
     sliceIdText,
  )
+import State.Run.Observation (
+    AgentKey (..),
+    Attempts (..),
+    HttpStatus (..),
+    Observation (..),
+    WatchdogWait (..),
+    errorKindText,
+    parseAttempts,
+    parseHttpStatus,
+    sessionEndReasonText,
+    watchdogWait,
+ )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
@@ -496,6 +508,7 @@ eventData = \case
         reviewerIdData reviewer <> case move of
             ReviewerSent -> mempty
             ReviewerHandedBack word -> "handback_token" .= tokenWordName word
+    Observed observation -> observationData observation
   where
     qidData qid = "qid" .= qidText qid
 
@@ -676,6 +689,18 @@ eventOf kind obj = case kind of
             <*> ( ReviewerHandedBack
                     <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                 )
+    "agent_error" ->
+        fmap Observed $
+            AgentErrored . maybe MainAgent (SubagentId . AgentId)
+                <$> obj .:? "agent"
+                <*> (obj .: "error_type" >>= named "error type" (parseByName errorKindText))
+                <*> obj .: "detail"
+    "session_ended" ->
+        Observed . SessionEnded
+            <$> ( obj .: "reason"
+                    >>= named "session end reason" (parseByName sessionEndReasonText)
+                )
+    "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -742,6 +767,39 @@ endingOf obj =
         (obj .:? key :: Parser (Maybe Value)) >>= \case
             Nothing -> pure ()
             Just _ -> fail (show key <> " has no place beside this status_code")
+
+{- | An observation's payload: the main agent is the one with no @agent@
+key, as a hook names no id for it.
+-}
+observationData :: Observation -> Series
+observationData = \case
+    AgentErrored agent kind detail ->
+        agentData agent <> "error_type" .= errorKindText kind <> "detail" .= detail
+    SessionEnded reason -> "reason" .= sessionEndReasonText reason
+    -- The status is OpenTelemetry's @http.response.status_code@.
+    WatchdogWaited wait ->
+        "start_time" .= Field.encode Field.time wait.start
+            <> "end_time" .= Field.encode Field.time wait.end
+            <> "attempts" .= wait.attempts.attemptCount
+            <> "http_response_status_code" .= wait.status.statusCode
+  where
+    agentData = \case
+        MainAgent -> mempty
+        SubagentId agent -> "agent" .= agent.agentIdText
+
+watchdogWaitOf :: Object -> Parser WatchdogWait
+watchdogWaitOf obj = do
+    from <- timeAt "start_time"
+    to <- timeAt "end_time"
+    tries <- countAt "attempts" >>= orFail "no attempt" . parseAttempts
+    got <-
+        countAt "http_response_status_code"
+            >>= orFail "no HTTP status code" . parseHttpStatus
+    orFail "a watchdog wait ends before it starts" (watchdogWait from to tries got)
+  where
+    timeAt key = obj .: key >>= named "time" (Field.decode Field.time)
+    countAt key = obj .: key >>= ijsonNatural
+    orFail why = maybe (fail why) pure
 
 -- | A stop, and a child's hand-back that ended so: its reason and its detail.
 stopData :: Stop -> Series

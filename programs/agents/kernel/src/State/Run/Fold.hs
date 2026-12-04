@@ -798,6 +798,7 @@ runStart = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    Observed _ -> Nothing
 
 -- | The outcome an event records, in its scope: none for any other event.
 outcomeOf :: Event -> Maybe (ScopePath, AnyOutcome)
@@ -859,6 +860,7 @@ outcomeOf = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    Observed _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -934,6 +936,8 @@ applyEvent g state n = \case
     Refused note -> Right state {refused = Just note}
     -- Feedback is logged only, at any step and after a stop too: the run reads it nowhere.
     FedBack _ _ -> Right state
+    -- An observation is logged only, as feedback is: a session can end after the run stopped.
+    Observed _ -> Right state
     Started _ -> going (Left StartedTwice)
     Targeted target -> going (targeted state target)
     Extended _ -> going (extended g state)

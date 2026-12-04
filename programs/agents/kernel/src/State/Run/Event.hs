@@ -164,6 +164,7 @@ import State.Run.Id (
     runIdText,
     taskNoText,
  )
+import State.Run.Observation (Observation)
 import State.Run.Stopgap (StopgapAt)
 import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
@@ -406,6 +407,8 @@ data Event
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
       ReviewerMoved ReviewerId ReviewerMove
+    | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
+      Observed Observation
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -718,6 +721,7 @@ labelsOf = \case
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
+    Observed _ -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

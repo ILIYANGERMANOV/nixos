@@ -64,6 +64,7 @@ import State.Run.Event (
         Gapped,
         HandedOver,
         Noted,
+        Observed,
         Overridden,
         QuestionParked,
         RuledOn,
@@ -97,6 +98,7 @@ import State.Run.EventGen (
     genGapMove,
     genIJson,
     genNonBlank,
+    genObservation,
     genOneLine,
     genProposal,
     genReply,
@@ -181,6 +183,7 @@ asking events = do
         Gen.choice
             ( [ Noted <$> genText <*> genText <*> genRunLabels
               , FedBack <$> Gen.enumBounded <*> genNonBlank
+              , Observed <$> genObservation
               , ArtifactLogged
                     <$> genArtifact
                     <*> Gen.maybe (Gen.element (dangling : artifacts))

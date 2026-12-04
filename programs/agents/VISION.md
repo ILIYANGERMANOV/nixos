@@ -131,6 +131,9 @@ Unranked, save the first: easy work through tools is the core principle, and the
 - **A run is its log** *(law)*: what a run knows is a pure fold over its events, so the same log gives the same state.
   Replay rebuilds and inspects a run with maximum reproducibility and shows its bottlenecks.
   Example: a fresh agent of any role resumes a run from the store alone. (`State/Run/Fold.hs`, ADR 0014)
+- **A run is observable** *(law)*: every run logs enough events to tell roughly what happened and where the bottlenecks were.
+  An observation-only event is part of the log and folds to a no-op: it never changes what the run knows.
+  Example: an agent's error, a session's end and a watchdog wait are observations. (`State/Run/Observation.hs`)
 - **Every loop is bounded** *(law)*: every loop has a budget or a cap, and past it the run ends or asks the user.
   Example: "Researchers: 5 of 30 used". (`State/Category/Meter.hs`)
 - **Flows compose lawfully** *(law)*: flows are terms built from small flows, and every rule of the algebra has a test.
@@ -163,6 +166,7 @@ They hold whatever model drives the flow: a cheaper model lowers only the qualit
 |---|---|---|---|
 | Replayable | `fold s (a ++ b) = fold (fold s a) b` | a run is its log | `State/Run/Fold.hs` |
 | Resumable | the next action is a function of the log alone | a run is its log | `State/Cli/Resume.hs`, `state handover` |
+| Observable | an observation folds to a no-op in any run state: `fold s [Observed o] = s` | a run is observable | `State/Run/Fold.hs`, `kernel/test/State/Run/FoldSpec.hs` |
 | Bounded | every cap refuses the spend past it; a higher Fuel never allows less | every loop is bounded | `State/Category/Meter.hs`, `kernel/test/State/Category/FuelSpec.hs` |
 | Lawful composition | `Id :> f = f = f :> Id`; `Loop n f = Catch (f :> Loop n f)` | flows compose lawfully | `kernel/test/State/Category/LawsSpec.hs` |
 | Authority as code | `authority :: Rung -> Kind -> Rule`, total | authority is code | `State/Run/Ask.hs` |

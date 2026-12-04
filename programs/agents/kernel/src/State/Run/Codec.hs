@@ -62,6 +62,7 @@ import State.Run.Event (
  )
 import State.Run.Gap (Closure (..), GapMove (..))
 import State.Run.IJson (maxIJsonInteger)
+import State.Run.Observation (observationType)
 import State.Step.Artifact (
     areaText,
     branchText,
@@ -144,6 +145,7 @@ eventType = \case
     ReviewerMoved _ move -> case move of
         ReviewerSent -> "reviewer_spawned"
         ReviewerHandedBack _ -> "reviewer_handed_back"
+    Observed observation -> observationType observation
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text

@@ -11,9 +11,20 @@ import State.Cli.View (beginText, brief, briefOf, briefSection, showRun)
 import State.FlowName (FlowName (ReviewFlow))
 import State.Protocol.Handback (tokenWords)
 import State.Protocol.Hook (Begin (..), LeadSkill (..))
-import State.Run.Event (AgentRole (..), Event (Gapped, Noted), StateName (..))
+import State.Run.Event (
+    AgentId (..),
+    AgentRole (..),
+    Event (Gapped, Noted, Observed),
+    StateName (..),
+ )
 import State.Run.EventGen (bareGap, fuelSet, logOf, runLabels, started)
 import State.Run.Fold (replay)
+import State.Run.Observation (
+    AgentKey (..),
+    ErrorKind (..),
+    Observation (..),
+    SessionEndReason (..),
+ )
 import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt)
 import State.Table (agentRoles)
 import Test.Hspec (
@@ -116,6 +127,17 @@ spec = describe "the texts that need no run" $ do
                     ]
             showRun steps g (runAt events) (toList (logOf (started :| events)))
                 `shouldSatisfy` Text.isInfixOf "labels:\n  code: r7f2:4\n  design: r7f2:2, r7f2:4\n"
+
+        it "lists what the harness was observed doing, each after its seq" $ do
+            let events =
+                    [ fuelSet Balanced
+                    , Observed
+                        (AgentErrored (SubagentId (AgentId "a1b2")) RateLimited "You've hit\nyour limit")
+                    , Observed (SessionEnded EndedByExit)
+                    ]
+            showRun steps g (runAt events) (toList (logOf (started :| events)))
+                `shouldSatisfy` Text.isInfixOf
+                    "observed:\n  2 agent error rate_limited (subagent a1b2): You've hit your limit\n  3 session ended: exited\n"
 
         it "lists no labels when no line carries one" $
             showRun steps g (runAt [fuelSet Balanced, Noted "traps" "cold cache" mempty]) []

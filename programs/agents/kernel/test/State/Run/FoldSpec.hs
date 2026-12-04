@@ -105,6 +105,7 @@ import State.Run.EventGen (
     fuelSet,
     genInstruction,
     genNonBlank,
+    genObservation,
     genOneLine,
     genProposal,
     genQuestion,
@@ -826,10 +827,11 @@ spec = describe "State.Run.Fold" $ do
         cover 1 "a used-up budget" (any usedUp held)
         for_ held $ \budget -> assert (all (budget.spent <=) budget.allows)
 
-    {- Feedback is logged only: at any reachable state, a refused or stopped
-    run's included, it leaves the run as it was, its line's id seen.
+    {- Feedback and an observation are logged only: at any reachable state,
+    a refused or stopped run's included, each leaves the run as it was, its
+    line's id seen.
     -}
-    it "a_feedback_leaves_the_run_state_unchanged" . hedgehog $ do
+    it "a_logged_only_event_leaves_the_run_state_unchanged" . hedgehog $ do
         flow <- forAll (Gen.element [g, tenXGraph])
         events <- forAll (genAcceptedOn [] flow)
         cut <- forAll (Gen.int (Range.linear 0 (length events)))
@@ -843,8 +845,14 @@ spec = describe "State.Run.Fold" $ do
                 )
         let walked = take cut events <> settled
         state <- evalEither (replay flow (logOf (started :| walked)))
-        feedback <- forAll (FedBack <$> Gen.enumBounded <*> genNonBlank)
-        case append flow state (line (fromIntegral (length walked) + 1) feedback) of
+        loggedOnly <-
+            forAll
+                ( Gen.choice
+                    [ FedBack <$> Gen.enumBounded <*> genNonBlank
+                    , Observed <$> genObservation
+                    ]
+                )
+        case append flow state (line (fromIntegral (length walked) + 1) loggedOnly) of
             Right (Appended after) -> after {seen = state.seen} === state
             other -> annotateShow other >> failure
 
