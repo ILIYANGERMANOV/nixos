@@ -84,7 +84,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Asked to hand over, an agent fills the last gaps, and the kernel refuses an incomplete handover.
   A successor starts small and focused and loads big files on demand; a handover never fills most of its context.
   Example: a handover that lacks the run's goal or plan is refused. (`State/Cli/Resume.hs`)
-- **A limit never kills a run** *(law)*: a vendor limit pauses a run, never ends it, so every pause ends in a resume or a handover, never an end.
+- **A limit never kills a run** *(law)*: a vendor limit pauses a run, never ends it: every pause ends in a resume or a handover.
   A vendor limit is the context window, which our context guard watches, or a 5-hour or weekly usage limit.
   The goal: at the guard the lead starts nothing new, lets in-flight work finish and records a handover; a successor then resumes from it in fresh context.
   The goal: a usage limit waits for its reset, then the run resumes the same way.
@@ -113,14 +113,14 @@ Unranked, save the first: easy work through tools is the core principle, and the
 - **Ask, never guess** *(guide)*: before the plan is confirmed, an open decision goes to the user, never to a guess.
   Planning is always driven: an interview and a plan the user confirms.
 - **Never block after confirm** *(guide)*: after the plan is confirmed, the run decides alone and logs each decision.
+  It is one simple rule, easy for a weak model to follow.
   Work outside the scope becomes a follow-up issue.
   A dangerous decision is still made: an irreversible data or stored-format change, auth, secrets or a deploy.
   It is flagged IMPORTANT, and its PR is left unmerged for the user.
   The end report lists all decisions, IMPORTANT first.
   The user may check in and correct a decision; nobody has to watch.
   The goal: each decision is visible in the PR body and in `state`.
-  It is one simple rule, easy for a weak model to follow.
-  A Fuel cap still ends the run or asks the user (Every loop is bounded).
+  A Fuel cap still applies (Every loop is bounded).
 - **House rules first** *(guide)*: in a foreign repo, its explicit rules win over ours on a conflict; on a contradiction the agent may ask.
   Where the repo is silent, unclear or unset, our engineering rules apply, and the harness suggests the missing setup.
   A consistent, well-thought existing pattern is followed; else ours.
@@ -140,8 +140,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
 - **Nothing waits silently** *(law)*: every wait is named, and a loop that repeats itself becomes a question.
   Example: `state next` prints `AWAIT ci <PR>`. (`State/Protocol/Advice.hs`)
 - **No agent stays stuck** *(law)*: a lead that falls silent is woken within 30 minutes and runs `state next`.
-  The goal: it then continues, or it hands over to a successor.
-  The same timer keeps the 1-hour prompt cache warm.
+  The goal: it then continues or hands over to a successor, and the same timer keeps the 1-hour prompt cache warm.
   A wake with nothing to do is a no-op, so a healthy run never notices it.
   It covers a stalled worker and a CI event that never arrives.
 - **Judgment stays in prose** *(guide)*: taste and judgment live in prose, where the model weighs each case.
