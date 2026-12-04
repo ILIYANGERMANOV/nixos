@@ -260,9 +260,9 @@ spawnsInHandover = (== Just (AgentRole "researcher"))
 spawnHeldText :: SpawnRefusal -> Text
 spawnHeldText = \case
     Draining ->
-        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, record the handover once with "
+        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, run "
             <> quotedHandover
-            <> ", then end this session"
+            <> " unless it is recorded, then run what `state next` prints: it ends this session"
     AtCap ->
         "state: "
             <> tshow maxChildLeads
