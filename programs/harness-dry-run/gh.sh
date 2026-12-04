@@ -10,7 +10,9 @@
 # `pr checks` is green, or with HARNESS_DRY_RUN_CI=red-once red while the head
 # is still the first commit it checked, so a fix pushed after turns it green.
 # It answers at once, so --watch changes nothing. Each answer is logged to
-# checks.log as `<pass|fail> <sha>`.
+# checks.log as `<pass|fail> <sha>`. Its one run, 1, fails as a runner lost
+# mid-job does: `run view 1 --log-failed` shows that, and `run rerun 1` turns
+# it green on the same head.
 #
 # Any other call or flag fails loudly: a flow that needs it has to teach it
 # here, never get a silent success.
@@ -57,6 +59,18 @@ main() {
       resolve_pr
       checks
       ;;
+    "run view")
+      parse_flags "$@"
+      [[ $log == true && -z $fields$jq_filter ]] || no_fake "$@"
+      resolve_run
+      run_log
+      ;;
+    "run rerun")
+      parse_flags "$@"
+      resolve_run
+      touch "$dir/rerun"
+      echo "Requested rerun of run 1"
+      ;;
     "issue create")
       echo https://github.com/harness-dry-run/toy/issues/1
       ;;
@@ -69,13 +83,13 @@ no_fake() {
   exit 1
 }
 
-# Sets target, fields, jq_filter, title, body, base, head and draft from the flags
-# the faked `pr` calls share, after the two words naming the call. A flag none
-# of them knows is no fake.
+# Sets target, fields, jq_filter, title, body, base, head, draft and log from
+# the flags the faked calls share, after the two words naming the call. A flag
+# none of them knows is no fake.
 parse_flags() {
   local call=("$@")
   shift 2
-  target="" fields="" jq_filter="" title="" body="" base="" head="" draft=false
+  target="" fields="" jq_filter="" title="" body="" base="" head="" draft=false log=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
     case "$1" in
@@ -88,7 +102,8 @@ parse_flags() {
       --base | -B) base=$2 ;;
       --head | -H) head=$2 ;;
       --draft | -d) draft=true && shift && continue ;;
-      --watch) shift && continue ;;
+      --log | --log-failed) log=true && shift && continue ;;
+      --watch | --failed) shift && continue ;;
       -*) no_fake "${call[@]}" ;;
       *) target=$1 && shift && continue ;;
     esac
@@ -122,6 +137,16 @@ resolve_pr() {
       fi
       ;;
     *) not_found ;;
+  esac
+}
+
+resolve_run() {
+  case "$target" in
+    1 | */runs/1) ;;
+    *)
+      echo "failed to get run: HTTP 404: Not Found (https://api.github.com/repos/harness-dry-run/toy/actions/runs/$target)" >&2
+      exit 1
+      ;;
   esac
 }
 
@@ -188,28 +213,43 @@ update() {
 }
 
 checks() {
-  local sha first verdict
+  local sha verdict
   sha=$(head_oid)
   if [[ ! -f $dir/first-checked-sha ]]; then
     echo "$sha" >"$dir/first-checked-sha"
   fi
-  first=$(cat "$dir/first-checked-sha")
-  case "${HARNESS_DRY_RUN_CI-green}" in
-    green) verdict=pass ;;
-    red-once) verdict=$(red_once "$sha" "$first") ;;
-    *)
-      echo "fake gh: HARNESS_DRY_RUN_CI is green or red-once, not $HARNESS_DRY_RUN_CI" >&2
-      exit 1
-      ;;
-  esac
+  verdict=$(verdict "$sha")
   echo "$verdict $sha" >>"$dir/checks.log"
   printf 'ci\t%s\t0s\thttps://github.com/harness-dry-run/toy/actions/runs/1\n' "$verdict"
   # gh pr checks exits 1 on a failed check, with or without --watch.
   [[ $verdict == pass ]] || exit 1
 }
 
+# The failed steps' log, as gh prints it: job, step, then the line. Nothing
+# while the run is green.
+run_log() {
+  local now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
+  now=$(verdict "$(head_oid)")
+  [[ $now == fail ]] || return 0
+  printf '%s ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.\n' "$at"
+  printf '%s ##[error]The operation was canceled.\n' "$at"
+}
+
+# The CI verdict on the head commit $1.
+verdict() {
+  case "${HARNESS_DRY_RUN_CI-green}" in
+    green) echo pass ;;
+    red-once) red_once "$1" ;;
+    *)
+      echo "fake gh: HARNESS_DRY_RUN_CI is green or red-once, not $HARNESS_DRY_RUN_CI" >&2
+      exit 1
+      ;;
+  esac
+}
+
+# Red on the first head checked until a rerun, green on any later head.
 red_once() {
-  if [[ $1 == "$2" ]]; then
+  if [[ $1 == "$(cat "$dir/first-checked-sha" 2>/dev/null)" && ! -f $dir/rerun ]]; then
     echo fail
   else
     echo pass

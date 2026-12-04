@@ -174,6 +174,45 @@ fail $red
 pass $(git rev-parse HEAD)" ]
 }
 
+@test "with red-once, the red run's failed log tells why it failed" {
+  gh pr create --draft --title t --body b
+  red_once pr checks 1 || true
+
+  run red_once run view 1 --repo harness-dry-run/toy --log-failed
+
+  [ "$status" -eq 0 ]
+  [[ $output == ci$'\t'*'##[error]'* ]]
+}
+
+@test "a green run has no failed log" {
+  gh pr create --draft --title t --body b
+
+  run gh run view 1 --log-failed
+
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "with red-once, a rerun turns checks green on the same head" {
+  gh pr create --draft --title t --body b
+  red_once pr checks 1 || true
+
+  red_once run rerun 1 --failed
+  run red_once pr checks 1
+
+  [ "$status" -eq 0 ]
+  [[ $output == ci$'\t'pass$'\t'* ]]
+}
+
+@test "run view of another run fails as gh words it" {
+  gh pr create --draft --title t --body b
+
+  run --separate-stderr gh run view 2 --log-failed
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'failed to get run: HTTP 404: Not Found'* ]]
+}
+
 @test "an unknown CI mode fails naming it" {
   gh pr create --draft --title t --body b
 
