@@ -35,7 +35,9 @@ module State.Run.Observation (
     SleepReason (..),
     sleepReasonText,
     decisionText,
+    decisionReasonText,
     Quiet (..),
+    quietText,
 ) where
 
 import Data.Text (Text)
@@ -101,14 +103,10 @@ observationLine = \case
         "wake checked: "
             <> decisionText decision
             <> " ("
-            <> ( case decision of
-                    Woke reason -> wakeReasonText reason
-                    Slept reason -> sleepReasonText reason
-               )
+            <> decisionReasonText decision
             <> "), quiet "
             <> quietText quiet
   where
-    quietText quiet = Text.pack (show (quiet.quietSeconds `div` 60)) <> "m"
     agentKeyText = \case
         Main -> "main agent"
         AgentKey agent -> "subagent " <> agent.agentIdText
@@ -231,6 +229,16 @@ decisionText = \case
     Woke _ -> "woke"
     Slept _ -> "slept"
 
+-- | As the log spells a decision's reason.
+decisionReasonText :: WakeDecision -> Text
+decisionReasonText = \case
+    Woke reason -> wakeReasonText reason
+    Slept reason -> sleepReasonText reason
+
 -- | How long a run logs no event, in whole seconds.
 newtype Quiet = Quiet {quietSeconds :: Natural}
     deriving stock (Eq, Show)
+
+-- | A quiet in whole minutes, as a line shows it: @31m@.
+quietText :: Quiet -> Text
+quietText quiet = Text.pack (show (quiet.quietSeconds `div` 60)) <> "m"

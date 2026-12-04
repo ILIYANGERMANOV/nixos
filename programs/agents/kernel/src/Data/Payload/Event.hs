@@ -208,6 +208,7 @@ import State.Run.Observation (
     Observation (..),
     Quiet (..),
     WakeDecision (..),
+    decisionReasonText,
     decisionText,
     errorKindText,
     sessionEndReasonText,
@@ -841,11 +842,7 @@ observationData = \case
     WakeArmed after -> "after_seconds" .= after.quietSeconds
     WakeChecked decision quiet ->
         "decision" .= decisionText decision
-            <> "reason"
-                .= ( case decision of
-                        Woke reason -> wakeReasonText reason
-                        Slept reason -> sleepReasonText reason
-                   )
+            <> "reason" .= decisionReasonText decision
             <> "quiet_seconds" .= quiet.quietSeconds
   where
     agentData = \case

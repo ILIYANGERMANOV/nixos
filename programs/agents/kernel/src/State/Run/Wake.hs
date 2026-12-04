@@ -31,9 +31,9 @@ import State.Run.Observation (
     SleepReason (..),
     WakeDecision (..),
     WakeReason (..),
+    quietText,
  )
 import State.Run.Stall (lastActivity)
-import State.Show (tshow)
 
 -- | What a check reads of the run: where it stands, the questions it waits on, its log.
 data WakeInputs = WakeInputs
@@ -101,8 +101,8 @@ was quiet, and for a usage limit, that the next wake retries.
 reminder :: Quiet -> WakeReason -> Text
 reminder quiet reason =
     "No run event for "
-        <> tshow (quiet.quietSeconds `div` 60)
-        <> "m. Run state next."
+        <> quietText quiet
+        <> ". Run state next."
         <> case reason of
             Silent -> ""
             UsageLimit ->

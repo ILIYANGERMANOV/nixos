@@ -98,10 +98,8 @@ let
     command = "claude-wake";
     timeout = 1980;
   };
-  wakeHook = {
+  wakeHook = wake // {
     type = "command";
-    command = "claude-wake";
-    timeout = 1980;
     asyncRewake = true;
   };
   # A copy of programs/agents/lib/throws.nix: a program reaches another only
