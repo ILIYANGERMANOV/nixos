@@ -26,9 +26,7 @@ import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
 
 {- | Types are references, not values: a plan file, a commit, a PR number.
 'Findings' are a review's rows on a diff, the rows a fix takes. A 'Ticket'
-is a design written into an issue tracker's ticket, by its url. 'Result' is
-any request's result, the type every branch of the chief's route joins at:
-its value is the run's latest recorded url, never a typed payload.
+is a design written into an issue tracker's ticket, by its url.
 @'Sum' ss@ is #351's sum, n-ary and labelled: one of the summands, as a
 step that branches hands on. Each label is the event of its branch.
 
@@ -43,7 +41,6 @@ data TyOf label
     | Findings
     | PR
     | Ticket
-    | Result
     | List (TyOf label)
     | Sum [(label, TyOf label)]
     deriving stock (Eq, Ord, Show)
@@ -64,7 +61,6 @@ instance KnownTy 'Diff where tyVal = Diff
 instance KnownTy 'Findings where tyVal = Findings
 instance KnownTy 'PR where tyVal = PR
 instance KnownTy 'Ticket where tyVal = Ticket
-instance KnownTy 'Result where tyVal = Result
 instance (KnownTy t) => KnownTy ('List t) where tyVal = List (tyVal @t)
 instance (Summands ss) => KnownTy ('Sum ss) where tyVal = Sum (labelledTys @ss)
 
@@ -86,7 +82,6 @@ instance NotSum 'Diff
 instance NotSum 'Findings
 instance NotSum 'PR
 instance NotSum 'Ticket
-instance NotSum 'Result
 instance NotSum ('List t)
 
 instance

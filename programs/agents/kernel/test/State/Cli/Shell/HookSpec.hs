@@ -963,32 +963,6 @@ spec = describe "state-hook over the doubles" $ do
 
                         map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
 
-            it
-                "lets a session bound to a chief run edit, commit and push at its Fuel, its hub and in every branch, its discussion and architect too"
-                $ \_ ->
-                    for_
-                        [ []
-                        , [["fuel.set", "balanced"]]
-                        , [["fuel.set", "balanced"], ["route.engineer"]]
-                        , [["fuel.set", "balanced"], ["route.10x"]]
-                        , [["fuel.set", "balanced"], ["route.blocks"]]
-                        , [["fuel.set", "balanced"], ["route.other"]]
-                        , [["fuel.set", "balanced"], ["route.discussion"]]
-                        , [["fuel.set", "balanced"], ["route.architect"]]
-                        ]
-                        $ \picks -> do
-                            world <- newWorld
-                            run <- startedIn world ["--flow", "chief"]
-                            for_ picks $ \pick -> succeeded =<< state world ("record" : pick)
-                            putFile
-                                world
-                                (bindings <> "/main")
-                                ("run " <> run <> "\n")
-
-                            said <- traverse (hook world "route") (editCall : map stateCall writing)
-
-                            map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
-
             it "denies a bound session's state call at another run, naming its own" $ \world -> do
                 atWorktree world "/other"
                 run <- startedIn world ["--notes", "/other-notes"]

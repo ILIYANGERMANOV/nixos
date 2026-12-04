@@ -50,6 +50,10 @@ _Avoid_: password
 
 ### Agents
 
+The agents' own words (brief, slice, profile, tier and the rest) are their
+own context: `programs/agents/instructions/topics/glossary.md`, which every
+lead loads. It may use a word this file avoids.
+
 **Skill**:
 A `SKILL.md` directory installed into an agent's skill directory, sourced either
 from a pinned third-party set or from `programs/agents/skills/custom/`.

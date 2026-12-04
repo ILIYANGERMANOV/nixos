@@ -162,7 +162,6 @@ First we make the harness really good and robust: context, replay, handover and 
 - Today: fixed flows, and that is good.
   `/engineer`, `/10x-engineer` and `/architect` do their jobs well (`State/Flow/Role/Engineer.hs`, `State/Flow/Role/TenX.hs`, `State/Flow/Role/Architect.hs`) and stay fixed.
 - `/engineer` is the recommended entry for one task.
-  The general-purpose chief flow (`State/Flow/Role/Chief.hs`) routes many requests: each to a flow, a block, a discussion or a direct fix.
 - Models today: frontier only, while the harness is made robust.
   Long flows make a frontier model slow and expensive; that is the cost of robustness now.
 - Then: cheap, fast models on the steps that are safe for them.

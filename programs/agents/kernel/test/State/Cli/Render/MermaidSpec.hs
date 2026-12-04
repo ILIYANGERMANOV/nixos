@@ -9,7 +9,6 @@ import State.Category.Ty (NotSum)
 import State.Cli.Render.Mermaid (mermaid)
 import State.Flow.Combinator (parallel)
 import State.Flow.Role.Architect (architect)
-import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
@@ -35,9 +34,6 @@ spec = describe "State.Cli.Render.Mermaid" $ do
 
     it "draws the review flow" $
         golden "review.mmd" (render reviewRun)
-
-    it "draws the chief flow" $
-        golden "chief.mmd" (render chief)
 
     it "draws a flow that branches, one edge per summand" $
         golden "triage.mmd" (render triaged)
@@ -85,7 +81,7 @@ spec = describe "State.Cli.Render.Mermaid" $ do
     it "classes each state of every flow at most once, and only its own states" $
         mapM_
             ((`shouldSatisfy` classedOnceAmongOwn) . Text.lines)
-            [render engineer, render tenX, render architect, render reviewRun, render chief]
+            [render engineer, render tenX, render architect, render reviewRun]
   where
     implementers = Group Fan.implementers (Agents Fan.implementer)
     reviews = Group "review" (ChildRuns ReviewFlow)

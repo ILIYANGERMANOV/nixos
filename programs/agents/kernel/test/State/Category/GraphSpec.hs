@@ -283,7 +283,6 @@ arrows = \case
     Capped _ _ (ForkOf _ _) -> 1
     f :> g -> arrows f + arrows g
     Id -> 0
-    Into -> 0
     Loop _ body -> arrows body
     Case branches -> sum (branchesWith arrows branches)
     Flow.Exit -> 0

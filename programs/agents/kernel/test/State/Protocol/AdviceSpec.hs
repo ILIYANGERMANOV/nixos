@@ -11,9 +11,7 @@ import Doubles.Gh (printedPr)
 import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import State.Category.Flow (scopePath)
 import State.Category.Fuel (Fuel (..))
-import State.Flow.Role.TenX (tenX)
 import State.Protocol.Advice
 import State.Protocol.Record (Option (..), commandOption)
 import State.Role (Rung (Lead))
@@ -30,7 +28,6 @@ import State.Run.Ask (
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
-    absolutePath,
     corrected,
     fuelSet,
     genSaid,
@@ -54,7 +51,6 @@ import State.Run.Fold (
  )
 import State.Run.RunGen (
     architectGraph,
-    chiefGraph,
     childOf,
     commit,
     enoughIn,
@@ -69,7 +65,6 @@ import State.Run.RunGen (
     runAt,
     runOf,
     runUnder,
-    scopedIn,
     securityGraph,
     securityScope,
     sha,
@@ -80,13 +75,10 @@ import State.Run.RunGen (
     tenXReplay,
     ticketUrl,
     ticketWritten,
-    within,
  )
 import State.Step.Build (Outcome (..))
-import State.Step.Catalog (outcome)
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import Test.Hspec (
@@ -95,7 +87,6 @@ import Test.Hspec (
     it,
     runIO,
     shouldBe,
-    shouldNotSatisfy,
     shouldSatisfy,
  )
 import Test.Hspec.Hedgehog (hedgehog)
@@ -174,165 +165,6 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` ( offering ["state record fuel.set <low|balanced|max>"]
                            , "No Fuel given yet: take your brief's or the request's Fuel line; with none, ask the user once."
                            )
-
-        it
-            "records a given Fuel at a whole flow's root as given, asking nothing: the chief's request gave it"
-            $ last
-                ( Text.lines
-                    ( advise
-                        steps
-                        chiefGraph
-                        noFacts
-                        ( either
-                            (error . show)
-                            id
-                            ( replay
-                                chiefGraph
-                                ( logOf
-                                    ( Started
-                                        ( Event.Start
-                                            (Leads Chief)
-                                            "notes"
-                                            (ByUser OwnPr)
-                                            Set.empty
-                                            (absolutePath "/work")
-                                            Nothing
-                                        )
-                                        :| [fuelSet Max, Took mempty (pickOf "route" "engineer")]
-                                    )
-                                )
-                            )
-                        )
-                    ).prompt
-                )
-                `shouldBe` "The Fuel given: max. Record it, unless the request names another."
-
-        it
-            "names no target at the Fuel of a flow run on its own: only a chief request names one"
-            $ (advise steps g noFacts (runAt [])).prompt
-                `shouldNotSatisfy` Text.isInfixOf "target"
-
-    describe "the chief" $ do
-        let chiefAt events =
-                either
-                    (error . show)
-                    id
-                    ( replay
-                        chiefGraph
-                        ( logOf
-                            ( Started
-                                ( Event.Start
-                                    (Leads Chief)
-                                    "notes"
-                                    (ByUser OwnPr)
-                                    Set.empty
-                                    (absolutePath "/work")
-                                    Nothing
-                                )
-                                :| events
-                            )
-                        )
-                    )
-            atChief events = advise steps chiefGraph noFacts (chiefAt events)
-            -- A request's Fuel, then its pick.
-            routed branch = [fuelSet Balanced, Took mempty (pickOf "route" branch)]
-            onPr = Targeted (OnPr prUrl)
-            designAsked =
-                Asked
-                    ( Asking
-                        (Question (QId run 1) Design (oneLine "which store?"))
-                        (StateName "engineer/gather")
-                        Itself
-                    )
-                    mempty
-            -- A whole flow's events in its scope, past its root's Fuel.
-            inScope scope events = within scope (fuelSet Balanced : events)
-            pickAsked =
-                [ Asked
-                    ( Asking
-                        (Question (QId run 1) Pick (oneLine "which branch?"))
-                        (StateName "route")
-                        Itself
-                    )
-                    mempty
-                , Forwarded (QId run 1) TheUser
-                , Answered (QId run 1) (Chose "engineer") TheUser
-                ]
-        it "sets each request's Fuel first, its target named before it" $
-            (\advice -> (commandsOnly advice.action, advice.at)) (atChief [])
-                `shouldBe` ( offering ["state record fuel.set <low|balanced|max>"]
-                           , "at fuel: a step you run - do the task below, run the option that fits its result, then state next"
-                                :| []
-                           )
-        it "names the target a request may record before its Fuel" $
-            (atChief []).prompt `shouldSatisfy` Text.isInfixOf "`target pr <url>`"
-        it "then offers one pick per branch" $
-            Set.fromList
-                [ option.command
-                | Run options <- [(atChief [fuelSet Balanced]).action]
-                , option <- toList options
-                ]
-                `shouldBe` Set.fromList
-                    [ "state record route." <> branch
-                    | branch <-
-                        ["architect", "engineer", "10x", "blocks", "discussion", "other", "delegate"]
-                    ]
-        it "names the pick a branch the agent picks" $
-            (atChief [fuelSet Balanced]).at
-                `shouldBe` ("at route: a branch you pick - take one option below, then state next" :| [])
-        it
-            "tells the agent at the pick to guess the branch and ask the user once only when the request is ambiguous"
-            $ (atChief [fuelSet Balanced]).prompt
-                `shouldSatisfy` Text.isPrefixOf "Guess the branch from the request"
-        it "asks no more once the user was asked the branch" $
-            (atChief (fuelSet Balanced : pickAsked)).prompt
-                `shouldBe` "The user was asked the branch once: record the branch the answer names."
-        it
-            "names the url the request recorded last at next, the PR an engineer request ended in"
-            $ (atChief (routed "engineer" <> inScope "engineer" happyPath)).prompt
-                `shouldSatisfy` Text.isSuffixOf "\nThe last result: u"
-        it "names no url at next after a request that recorded none" $
-            (atChief (routed "other" <> [stepTook (DirectDone "renamed a file")])).prompt
-                `shouldSatisfy` Text.isSuffixOf "\nThe last result: none recorded"
-        it
-            "settles a targeted request's plan itself: skips its refine passes, presents and confirms it"
-            $ map
-                ( \n ->
-                    due
-                        noFacts
-                        (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take n happyPath)))
-                )
-                [6, 10, 11]
-                `shouldBe` [ Just (Took (scopePath "engineer") (skipOf "refine"))
-                           , Just (Took (scopePath "engineer") (outcome PresentDone))
-                           , Just (Took (scopePath "engineer") (outcome ConfirmConfirmed))
-                           ]
-        it
-            "leaves a targeted request's plan to the user once a Design question was asked"
-            $ due
-                noFacts
-                ( chiefAt
-                    ( onPr
-                        : routed "engineer" <> [designAsked] <> inScope "engineer" (take 11 happyPath)
-                    )
-                )
-                `shouldBe` Nothing
-        it "asks the user to confirm a request's plan with no target, as before targets" $
-            next
-                noFacts
-                (chiefAt (routed "engineer" <> inScope "engineer" (take 11 happyPath)))
-                `shouldSatisfy` \case
-                    Ask Confirm _ -> True
-                    _ -> False
-        it "skips ready on a targeted PR, as GitHub reads it by its url" $
-            due
-                withPr
-                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 25 happyPath)))
-                `shouldBe` Just (Took (scopePath "engineer") (outcome (ReadySkipped prUrl)))
-        it
-            "explains each discussion question before it is asked, as the architect's discussion does"
-            $ (atChief (routed "discussion")).prompt
-                `shouldSatisfy` Text.isInfixOf "First send the Explain message"
 
     describe "gather" $ do
         it
@@ -625,28 +457,6 @@ spec = describe "State.Protocol.Advice" $ do
                     (replanned . runAt)
                     [adjusted, adjusted <> take 5 happyPath, adjusted <> take 6 happyPath]
                     `shouldBe` [[shownFewer], [shownFewer], []]
-
-        it "shows no correction of an earlier request at the next one's gather" $ do
-            let request =
-                    [ fuelSet Balanced
-                    , Took mempty (pickOf "route" "blocks")
-                    , Took mempty (pickOf "block" "agreeing")
-                    ]
-                adjusted =
-                    request
-                        <> within
-                            "agreeing"
-                            (take 11 happyPath <> [stepTook ConfirmAdjusted, stepTook (AdjustDone fewer)])
-                confirmed = within "agreeing" (take 11 happyPath <> [stepTook ConfirmConfirmed])
-                chiefAt =
-                    either (error . show) id
-                        . replay chiefGraph
-                        . logOf
-                        . (Started start {Event.flow = Leads Chief} :|)
-            map
-                (replanned' chiefGraph . chiefAt)
-                [adjusted, adjusted <> confirmed <> [stepTook NextRequest] <> request]
-                `shouldBe` [[shownFewer], []]
 
     describe "the architect" $ do
         let architectRun = architectOf . (knobs Balanced <>)
@@ -1301,14 +1111,6 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` concat
                     (replicate 3 [askUser, "HANDBACK NEEDS_DECISION Confirm r7f2:1: the plan holds?"])
 
-        it
-            "answers a Design question itself inside a 10x scope, where the unscoped run forwards it"
-            $ [ line
-              | state <- [atImplement, inTenXScope]
-              , let (_, _, line) = byRow state Design (oneLine "which store?")
-              ]
-                `shouldBe` [askUser, "ANSWER yourself"]
-
         it "leaves a Pick question to the run itself" $
             byRow atImplement Pick (oneLine "which rows?")
                 `shouldBe` ( Question (QId run 1) Pick (oneLine "which rows?")
@@ -1360,9 +1162,6 @@ spec = describe "State.Protocol.Advice" $ do
             Nothing
     slicesAwait = StateName "implementers"
     atImplement = runAt (knobs Balanced <> take 15 happyPath)
-    -- An engineer run inlining 10x, at the scope's first state.
-    inTenXScope =
-        either (error . show) id (replay (scopedIn "10x" tenX) (logOf (started :| [])))
     atConfirm = runAt (knobs Balanced <> take 11 happyPath)
     fewer = corrected "fewer files, one module"
     shownFewer = "Re-plan for: fewer files, one module"

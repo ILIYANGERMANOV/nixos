@@ -7,7 +7,6 @@ not_skippable
 out_of_budget
 still_open
 nothing_to_extend
-target_off_fuel
 no_single_state
 asked_twice
 not_pending
@@ -70,10 +69,6 @@ swept_alone
 not_at_fan
 not_voidable
 void_breaks
-no_focus
-not_in_focus
-not_suspended
-focus_recorded
 unknown_gap
 gap_closed
 span_not_open

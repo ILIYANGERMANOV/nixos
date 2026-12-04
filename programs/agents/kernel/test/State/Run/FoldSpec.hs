@@ -55,7 +55,6 @@ import State.Category.Graph (
     Arrow (..),
     Cap (..),
     Edge (..),
-    Metered (..),
     Node (..),
     OpenGraph (..),
     Place (..),
@@ -77,7 +76,6 @@ import State.Flow.Block qualified as Block
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
-import State.Flow.Role.TenX (tenX)
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -129,13 +127,12 @@ import State.Run.EventGen (
     unlabelled,
     verbatim,
  )
-import State.Run.Fold hiding (Answer (..), Stage (..))
+import State.Run.Fold hiding (Answer (..))
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.RunGen (
     architectGraph,
-    chiefGraph,
     childOf,
     commit,
     enoughIn,
@@ -153,7 +150,6 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
-    scopedIn,
     securityGraph,
     securityScope,
     sha,
@@ -163,7 +159,6 @@ import State.Run.RunGen (
     tenXGraph,
     ticketUrl,
     ticketWritten,
-    within,
  )
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
@@ -191,7 +186,6 @@ import State.Step.Fan (
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (PlanS))
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..), Sing (SimplifyPR))
 import State.Step.Ticket (Outcome (..))
@@ -201,7 +195,7 @@ import Test.Hspec.Hedgehog (hedgehog)
 spec :: Spec
 spec = describe "State.Run.Fold" $ do
     it
-        "names every edge of the engineer, 10x, architect, chief and review flows by exactly one kind of outcome"
+        "names every edge of the engineer, 10x, architect and review flows by exactly one kind of outcome"
         $
         -- A fan-out's stays are its children's events, as is a fork of child runs' spawn: the
         -- child's init. A scope's are named bare. An await and a pure join go on by no event, a
@@ -222,7 +216,7 @@ spec = describe "State.Run.Fold" $ do
             )
             `shouldBe` Set.fromList
                 [ EventName (StateName (snd (unqualify (stateNameText name.step)))) name.outcome
-                | flow <- [g, tenXGraph, architectGraph, chiefGraph, reviewGraph]
+                | flow <- [g, tenXGraph, architectGraph, reviewGraph]
                 , ((place, name), edge) <- Map.toList flow.edges
                 , edge.arrow /= Stay
                 , isNothing (unrecorded flow place)
@@ -738,8 +732,8 @@ spec = describe "State.Run.Fold" $ do
         it "moves into the branch the pick names" $
             atName <$> routeRun threeWayGraph [picked mempty "big"]
                 `shouldBe` Right (Just (StateName "big/refactor"))
-        it "refuses a pick of a label the choice lacks: the chief's route.engineer" $
-            routeRun threeWayGraph [Took mempty (pickOf "route" "engineer")] `shouldSatisfy` \case
+        it "refuses a pick of a label the choice lacks" $
+            routeRun threeWayGraph [Took mempty (pickOf "architect" "issue")] `shouldSatisfy` \case
                 Left (NoEdge _ _) -> True
                 _ -> False
         it "runs a scoped choice from its scoped pick to the end" $
@@ -1027,8 +1021,6 @@ spec = describe "State.Run.Fold" $ do
     proposeWalk
     tenXRounds
     architectRun
-    chiefRequests
-    waitingFanOuts
     taskIds
 
     it "append_is_idempotent_by_id" . hedgehog $ do
@@ -1160,120 +1152,6 @@ spec = describe "State.Run.Fold" $ do
                 Left (NotPending qid) -> qid === unasked
                 Left (AfterStop _) -> state.stopped /== Nothing
                 refused -> annotateShow refused >> failure
-
-    describe "a request switch" $ do
-        it
-            "turning_away_from_a_request_and_back_lands_where_the_log_without_the_turn_does"
-            . hedgehog
-            $ do
-                events <- forAll (genAcceptedOn [] chiefGraph)
-                split <- forAll (Gen.int (Range.linear 0 (length events)))
-                summary <- forAll genOneLine
-                let (prefix, rest) = splitAt split events
-                before <- evalEither (chief prefix)
-                if over before then discard else success
-                cover 10 "turned away mid-request" (stage chiefGraph before == Fold.Underway)
-                cover 5 "more of the request after the turn" (not (null rest))
-                ( landing
-                        <$> chief (prefix <> [Suspended before.focus summary, Focused before.focus] <> rest)
-                    )
-                    === (landing <$> chief (prefix <> rest))
-
-        it
-            "a_turn_away_opens_a_new_request_at_the_start_and_parks_the_waiting_requests_forwarded_question"
-            $ do
-                let asking =
-                        Asking
-                            (Question (QId run 1) Design (oneLine "which store?"))
-                            (StateName "fuel")
-                            Itself
-                away <-
-                    either
-                        (fail . show)
-                        pure
-                        ( chief
-                            [ fuelSet Balanced
-                            , Asked asking mempty
-                            , Forwarded (QId run 1) TheUser
-                            , Suspended (TaskNo 1) (oneLine "asked the store")
-                            ]
-                        )
-                (away.focus, away.at, Map.keys away.suspended, (.waits) <$> away.pending)
-                    `shouldBe` ( TaskNo 2
-                               , At chiefGraph.inPort
-                               , [TaskNo 1]
-                               , [ForLater (oneLine "suspended r1")]
-                               )
-
-        it "refuses a turn to a request that is not waiting" $
-            chief [Focused (TaskNo 1)] `shouldBe` Left (NotSuspended (TaskNo 1))
-
-        it "refuses a turn away from a request that recorded work without suspending it" $
-            chief
-                [ fuelSet Balanced
-                , Suspended (TaskNo 1) (oneLine "x")
-                , fuelSet Max
-                , Focused (TaskNo 1)
-                ]
-                `shouldBe` Left (FocusRecorded (TaskNo 2))
-
-        it "drops a finished request, at next, on the turn back to a waiting one" $ do
-            back <-
-                either
-                    (fail . show)
-                    pure
-                    ( chief
-                        [ fuelSet Balanced
-                        , Suspended (TaskNo 1) (oneLine "x")
-                        , fuelSet Max
-                        , Took mempty (pickOf "route" "other")
-                        , stepTook (DirectDone "done")
-                        , Focused (TaskNo 1)
-                        ]
-                    )
-            (back.focus, nodeName back.at, Map.keys back.suspended)
-                `shouldBe` (TaskNo 1, StateName "route", [])
-
-        it "keeps the requests finished while one waited on the turn back to it" $ do
-            back <-
-                either
-                    (fail . show)
-                    pure
-                    ( chief
-                        [ fuelSet Balanced
-                        , Suspended (TaskNo 1) (oneLine "x")
-                        , fuelSet Max
-                        , Took mempty (pickOf "route" "other")
-                        , stepTook (DirectDone "done")
-                        , stepTook NextRequest
-                        , Focused (TaskNo 1)
-                        ]
-                    )
-            Map.elems
-                (Map.filterWithKey (\metered _ -> metered.step == StateName "next") back.meters)
-                `shouldBe` [1]
-
-        it "shows no url of a later request on the turn back to a waiting one" $ do
-            let engineered =
-                    Took mempty (pickOf "route" "engineer")
-                        : within "engineer" (fuelSet Balanced : happyPath)
-            back <-
-                either
-                    (fail . show)
-                    pure
-                    ( chief
-                        ( [fuelSet Balanced, Suspended (TaskNo 1) (oneLine "x"), fuelSet Max]
-                            <> engineered
-                            <> [Focused (TaskNo 1)]
-                        )
-                    )
-            back.latest `shouldBe` Nothing
-
-        it "refuses a request switch in a run of a flow that does not switch requests" $
-            replay
-                g
-                (logOf (started :| [fuelSet Balanced, Suspended (TaskNo 1) (oneLine "x")]))
-                `shouldBe` Left NoFocus
 
     describe "a void" $ do
         it "a_void_replays_as_the_line_never_logged" . hedgehog $ do
@@ -1835,7 +1713,7 @@ architectRun = describe "the architect's run" $ do
     it "edits the ticket after more discussion, keeping the url recorded last" $ do
         let edited = Url "https://github.com/o/r/issues/2"
             discussed = [Took mempty (pickOf "architect" "discuss"), stepTook DiscussAsked]
-        (\state -> (nameAt state, state.ticket, state.latest))
+        (\state -> (nameAt state, state.ticket))
             <$> architect
                 ( ticketWritten
                     <> researchedIn "architect"
@@ -1843,7 +1721,7 @@ architectRun = describe "the architect's run" $ do
                     <> ticketWritten
                     <> [Took mempty (pickOf "architect" "issue"), stepTook (TicketWritten edited)]
                 )
-            `shouldBe` Right (Just "architect", Just edited, Just edited)
+            `shouldBe` Right (Just "architect", Just edited)
 
     it "ends on enough with no ticket" $
         (\state -> (state.at, state.ticket))
@@ -1856,242 +1734,6 @@ architectRun = describe "the architect's run" $ do
             ( logOf
                 (Started (startOf Architect (ByUser OwnPr)) :| fuelSet Balanced : events)
             )
-
-{- | The chief's requests: each is picked at the hub, runs inline in its
-branch's scope by the events its own skill records bare, and ends at @next@,
-which takes the next request at the hub or ends the run.
--}
-chiefRequests :: Spec
-chiefRequests = describe "the chief's requests" $ do
-    it
-        "routes a request to the engineer, runs it inline to its PR, and names that PR at next"
-        $ (\state -> (nameAt state, state.latest))
-            <$> chief (request "engineer" <> engineered)
-            `shouldBe` Right (Just "next", Just (Url "u"))
-
-    it "takes the next request at its Fuel, and ends the run at next.done" $
-        map
-            (fmap nameAt . chief)
-            [ request "engineer" <> engineered <> [stepTook NextRequest]
-            , request "engineer" <> engineered <> [stepTook NextDone]
-            ]
-            `shouldBe` [Right (Just "fuel"), Right Nothing]
-
-    it
-        "discusses a request in its scope and moves on to next when the discussion has enough"
-        $ nameAt
-            <$> chief
-                ( request "discussion"
-                    <> within "discussion" (researchedIn "discussing" <> enoughIn "discussing")
-                )
-            `shouldBe` Right (Just "next")
-
-    it "does a request no flow fits directly, keeping no url" $
-        (\state -> (nameAt state, state.latest))
-            <$> chief (request "other" <> [stepTook (DirectDone "renamed a file")])
-            `shouldBe` Right (Just "next", Nothing)
-
-    it "takes a new Fuel at each request's Fuel step" $
-        fuelOf <$> chief (firstRequest <> [stepTook NextRequest, fuelSet Low])
-            `shouldBe` Right Low
-
-    it "refuses a new Fuel inside a request" $
-        chief (firstRequest <> [fuelSet Low]) `shouldSatisfy` \case
-            Left (NoEdge _ event) -> event == outcomeEvent (outcome (LevelSet Low))
-            _ -> False
-
-    it
-        "runs a whole flow's branch from its own Fuel step, the request's given again"
-        $ (\state -> (nameAt state, fuelOf state))
-            <$> chief [fuelSet Max, pick "engineer"]
-            `shouldBe` Right (Just "engineer/fuel", Max)
-
-    it
-        "takes a target at a request's Fuel, the PR an earlier request recorded not its own"
-        $ (\state -> (state.drafted, state.published, shape state))
-            <$> chief
-                (request "engineer" <> engineered <> [stepTook NextRequest, Targeted (OnPr pr)])
-            `shouldBe` Right (Nothing, Nothing, RoundOn pr)
-
-    it "refuses a target off a Fuel step" $
-        chief (request "other" <> [Targeted (OnPr pr)]) `shouldBe` Left TargetOffFuel
-
-    it
-        "refuses a target at the Fuel of a flow run on its own: only a chief request names one"
-        $ replay g (logOf (started :| [Targeted (OnPr pr)])) `shouldBe` Left TargetOffFuel
-
-    it "drops the target at the next request, which is new work again" $
-        (\state -> (state.onTarget, shape state))
-            <$> chief
-                ( Targeted (OnPr pr)
-                    : request "other" <> [stepTook (DirectDone "done"), stepTook NextRequest]
-                )
-            `shouldBe` Right (Nothing, OwnPr)
-
-    it
-        "lets a request on a PR skip ready, as a round does, and refuses the skip with no target"
-        $ map (fmap nameAt . chief) [Targeted (OnPr pr) : toReadySkipped, toReadySkipped]
-            `shouldBe` [Right (Just "next"), Left (NotSkippable "engineer/ready")]
-
-    it
-        "settles a targeted request's plan without the user until a Design or Scope question is asked"
-        $ map
-            (fmap planSettled . chief)
-            ( [Targeted (OnPr pr)]
-                : []
-                : [ Targeted (OnPr pr)
-                        : request "engineer" <> within "engineer" [fuelSet Balanced, askIn kind]
-                  | kind <- [Fact, Design, Ask.Scope]
-                  ]
-            )
-            `shouldBe` [Right True, Right False, Right True, Right False, Right False]
-
-    it
-        "keeps a request on a branch its own PR: ready not skipped, its plan settled without the user"
-        $ let onBranch = Targeted (OnBranch (Branch "feature"))
-           in ( (\state -> (shape state, planSettled state)) <$> chief [onBranch]
-              , nameAt <$> chief (onBranch : toReadySkipped)
-              )
-                `shouldBe` (Right (OwnPr, True), Left (NotSkippable "engineer/ready"))
-
-    it
-        "chains architect, a block and architect again through next, naming the newest url each time"
-        $ do
-            let designed =
-                    request "architect"
-                        <> within "architect" (fuelSet Balanced : ticketWritten <> enoughIn "architect")
-                researched =
-                    request "blocks"
-                        <> [Took mempty (pickOf "block" "researching")]
-                        <> within "researching" (researchedIn "exploring" <> enoughIn "exploring")
-                shipped =
-                    request "blocks"
-                        <> [Took mempty (pickOf "block" "shipping")]
-                        <> within
-                            "shipping"
-                            [stepTook (OpenPrDone pr), stepTook (AwaitCiGreen sha), stepTook (ReadyDone pr)]
-                andThen first later = first <> [stepTook NextRequest] <> later
-            map
-                (fmap (\state -> (nameAt state, state.latest)) . chief)
-                [ designed
-                , designed `andThen` researched
-                , designed `andThen` shipped
-                , shipped `andThen` designed
-                ]
-                `shouldBe` [ Right (Just "next", Just ticketUrl)
-                           , Right (Just "next", Just ticketUrl)
-                           , Right (Just "next", Just pr)
-                           , Right (Just "next", Just ticketUrl)
-                           ]
-
-    it "starts a second request with its path's caps unused" $ do
-        let secondRequest = spentDiscussion <> lowRequest "discussion"
-        chief (secondRequest <> discussed 10) `shouldSatisfy` isRight
-        chief (secondRequest <> discussed 11) `shouldSatisfy` outOf "Researchers" 10
-
-    it "counts the Requests guard on across requests" $
-        Map.elems
-            . Map.filterWithKey (\metered _ -> metered.step == StateName "next")
-            . (.meters)
-            <$> chief (spentDiscussion <> spentDiscussion)
-            `shouldBe` Right [2]
-
-    it "gives a suspended request its meters back on the turn back to it" $
-        chief
-            ( lowRequest "discussion"
-                <> discussed 10
-                <> [ Suspended (TaskNo 1) (oneLine "researched")
-                   , fuelSet Low
-                   , pick "other"
-                   , stepTook (DirectDone "done")
-                   , Focused (TaskNo 1)
-                   ]
-                <> discussed 1
-            )
-            `shouldSatisfy` outOf "Researchers" 10
-  where
-    -- A request: its Fuel, then its pick.
-    request branch = [fuelSet Balanced, pick branch]
-    -- At Low, where a discussion allows 10 researchers.
-    lowRequest branch = [fuelSet Low, pick branch]
-    discussed n = within "discussion" (concat (replicate n (researchedIn "discussing")))
-    -- A Low discussion that spent its 10 researchers, then went on to the next request.
-    spentDiscussion =
-        lowRequest "discussion"
-            <> discussed 10
-            <> within "discussion" (enoughIn "discussing")
-            <> [stepTook NextRequest]
-    pick branch = Took mempty (pickOf "route" branch)
-    engineered = within "engineer" (fuelSet Balanced : happyPath)
-    pr = Url "https://github.com/o/r/pull/7"
-    firstRequest = [fuelSet Max, pick "other", stepTook (DirectDone "done")]
-    toReadySkipped =
-        request "engineer"
-            <> within
-                "engineer"
-                (fuelSet Balanced : init happyPath <> [stepTook (ReadySkipped pr)])
-    askIn kind =
-        Asked
-            ( Asking
-                (Question (QId run 1) kind (oneLine "a question"))
-                (StateName "engineer/gather")
-                Itself
-            )
-            mempty
-
-{- | A task's events while another request has focus: they reach the
-waiting request's fan-out that holds the task, the focus staying put.
--}
-waitingFanOuts :: Spec
-waitingFanOuts = describe "a waiting request's fan-out" $ do
-    it "ties a child to its task while another request has focus" $
-        (\state -> (state.focus, nameAt state, childTasks state))
-            <$> chief (waiting <> [Spawned (childOf "c1" "t1")])
-            `shouldBe` Right (TaskNo 2, Just "fuel", [Just t1])
-
-    it
-        "records the child's resume and the task's merge while another request has focus"
-        $ mergedIn
-            <$> chief
-                ( waiting
-                    <> [ Spawned (childOf "c1" "t1")
-                       , HandedBack (runId "c1") Nothing (AsksUp (QId (runId "c1") 1))
-                       , Resumed (runId "c1") Nothing
-                       , TaskMoved (refTo "t1") (Merged pr)
-                       ]
-                )
-            `shouldBe` Right [True]
-
-    it "refuses a task no fan-out holds" $
-        chief (waiting <> [TaskMoved (refTo "t9") (Merged pr)])
-            `shouldBe` Left
-                (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown (TaskId "t9")))))
-
-    it "refuses a task id another request's breakdown holds" $
-        replay
-            scopedFans
-            ( logOf
-                ( Started (startOf Chief (ByUser OwnPr)) :| within "a" [stepTook broken]
-                    <> [ Suspended (TaskNo 1) (oneLine "a at work")
-                       , Overridden (StateName "b/breakdown") "to b"
-                       ]
-                    <> within "b" [stepTook broken]
-                )
-            )
-            `shouldBe` Left (FanRefused (Task.Taken t1 1))
-  where
-    t1 = TaskId "t1"
-    pr = Url "https://github.com/o/r/pull/1"
-    broken = BreakdownDone engineers (listedOf (plainTask "t1" [] :| []))
-    waiting =
-        [ fuelSet Balanced
-        , Took mempty (pickOf "route" "10x")
-        , Overridden (StateName "10x/breakdown") "the plan is agreed"
-        ]
-            <> within "10x" [stepTook broken]
-            <> [Suspended (TaskNo 1) (oneLine "engineers at work")]
-    childTasks state = [(.id) <$> Task.childTask fan (runId "c1") | fan <- Map.elems state.fans]
-    mergedIn state = [Task.merged fan t1 | fan <- Map.elems state.fans]
 
 {- | #527: a task id is used once per run. Breakdowns follow one another
 by re-plans, each adding its tasks at the breakdown step.
@@ -2482,25 +2124,6 @@ questions = describe "questions" $ do
             `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
 
     it
-        "rules as the Orchestrator on a question asked inside a scoped 10x, under an engineer run"
-        $ length . (.rulings)
-            <$> replay
-                (scopedIn "10x" tenX)
-                (logOf (started :| [askIn "10x/gather" Design, RuledOn (q 1) proposal]))
-            `shouldBe` Right 1
-
-    it
-        "refuses a ruling as the Lead on a question asked inside a scoped engineer, under a 10x run"
-        $ replay
-            (scopedIn "engineer" engineer)
-            ( logOf
-                ( Started (startOf TenX (ByUser OwnPr))
-                    :| [askIn "engineer/gather" Design, RuledOn (q 1) proposal]
-                )
-            )
-            `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
-
-    it
         "refuses a forward of a question the run's row must answer, so no Fact climbs"
         $ replay
             g
@@ -2705,10 +2328,6 @@ questions = describe "questions" $ do
                 Itself
             )
             mempty
-    askIn at kind =
-        Asked
-            (Asking (Question (q 1) kind (oneLine "a question")) (StateName at) Itself)
-            mempty
     proposal = Proposal (oneLine "yes") (oneLine "reversible") (oneLine "an hour") Nothing
     -- A question asked on a hook's line, after the run's own lines 0 and 1.
     asked =
@@ -2902,33 +2521,6 @@ atName state = case state.at of
     Out -> Nothing
     Graph.Exit -> Nothing
 
--- | Where a run stands, less the line numbers it holds, which a log with more lines shifts.
-landing ::
-    RunState ->
-    ( Node
-    , Map.Map Name (NonEmpty (Set Problem))
-    , Map.Map Metered Natural
-    , Maybe Fuel
-    , [Pending]
-    , [Ask.Question]
-    , TaskNo
-    , Map.Map TaskNo Suspension
-    , Maybe OnTarget
-    , Maybe Stop
-    )
-landing s =
-    ( s.at
-    , problems s
-    , s.meters
-    , s.fuel
-    , s.pending
-    , s.askedHere
-    , s.focus
-    , s.suspended
-    , s.onTarget
-    , s.stopped
-    )
-
 {- | Each loop's rounds by their problems: two logs that reach the same
 rounds open them at lines of their own seqs.
 -}
@@ -2938,10 +2530,6 @@ problems s = Map.map (fmap (.found)) s.rounds
 -- | A run of this flow under this principal, with no ops.
 startOf :: LedFlow -> Principal -> Start
 startOf flow principal = Start (Leads flow) "notes" principal Set.empty (absolutePath "/work") Nothing
-
--- | The chief run a user started, replayed over these lines.
-chief :: [Event] -> Either Fold.Refusal RunState
-chief = replay chiefGraph . logOf . (Started (startOf Chief (ByUser OwnPr)) :|)
 
 {- | Up to 60 tries at an ask event on a run of the engineer or the 10x flow,
 one per rung that rules, under the user or a parent, keeping those the fold
@@ -3097,9 +2685,9 @@ unseenIn = \case
     Appended state -> Appended (unseen state)
     AlreadyLogged -> AlreadyLogged
 
--- | The graphs of the engineer, 10x, architect and chief flows.
+-- | The graphs of the engineer, 10x and architect flows.
 roleGraphs :: [OpenGraph]
-roleGraphs = [g, tenXGraph, architectGraph, chiefGraph]
+roleGraphs = [g, tenXGraph, architectGraph]
 
 {- | An accepted log with the graph it replays on: a role's steps and
 picks, or the engineer's questions. Picks come from the first only, so it

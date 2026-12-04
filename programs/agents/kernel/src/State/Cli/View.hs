@@ -15,7 +15,6 @@ module State.Cli.View (
     sliceBrief,
     briefOf,
     beginText,
-    cardLines,
     minutesSince,
     epicRow,
 ) where
@@ -82,7 +81,6 @@ import State.Run.Ask (
     replyText,
     rulingLine,
  )
-import State.Run.Card (Card (..), Standing (..))
 import State.Run.Codec (
     branchText,
     flowText,
@@ -113,7 +111,6 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     runLabelText,
-    taskNoText,
  )
 import State.Run.Fold (
     Answer (..),
@@ -319,35 +316,6 @@ hookLines steps g = case hooked of
             ]
         ]
 
-{- | A request's resume card at this time: where it stands, what was
-decided in it and what it still asks.
--}
-cardLines :: UTCTime -> Card -> [Text]
-cardLines now card =
-    headline
-        : [ "  decided " <> qidText qid <> " - " <> replyText kind reply
-          | (qid, kind, reply) <- card.decisions
-          ]
-            <> [ "  open "
-                    <> qidText q.qid
-                    <> " "
-                    <> kindName q.kind
-                    <> ": "
-                    <> oneLineText q.text
-               | q <- card.open
-               ]
-  where
-    headline = case card.standing of
-        InFocus -> taskNoText card.task <> " in focus at " <> stateNameText card.node
-        Paused at summary ->
-            taskNoText card.task
-                <> " paused "
-                <> minutesSince now at
-                <> " at "
-                <> stateNameText card.node
-                <> ": "
-                <> oneLineText summary
-
 -- | Whole minutes from then to now: @5m@.
 minutesSince :: UTCTime -> UTCTime -> Text
 minutesSince now at = tshow (floor (diffUTCTime now at / 60) :: Integer) <> "m"
@@ -443,7 +411,6 @@ untaskedBrief state = \case
     flow@EngineerFlow -> requestBrief state flow
     flow@TenXFlow -> requestBrief state flow
     flow@ArchitectFlow -> requestBrief state flow
-    flow@ChiefFlow -> requestBrief state flow
 
 {- | A child review run's brief: the parent's Fuel, and the line that starts
 its run on the parent's PR, else its diff from the base: it reviews the

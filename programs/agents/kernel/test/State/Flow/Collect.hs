@@ -1,8 +1,8 @@
 {-# LANGUAGE TypeData #-}
 
 {- | A pure join, for the tests only: the laws of a pure join need one
-before a flow marks its own. Like "State.Flow.Attend", it is in no
-catalog, no @steps.nix@ row and no wire format.
+before a flow marks its own. It is in no catalog, no @steps.nix@ row
+and no wire format.
 -}
 module State.Flow.Collect (
     CollectStep (..),
