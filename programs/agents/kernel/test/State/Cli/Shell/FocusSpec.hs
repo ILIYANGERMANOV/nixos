@@ -257,7 +257,7 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
 
                 ( take 1 next
                     , any
-                        ( "record nothing - the child's state init --parent moves this run on"
+                        ( "record nothing, as the child's state init --parent moves this run on"
                             `Text.isInfixOf`
                         )
                         next
