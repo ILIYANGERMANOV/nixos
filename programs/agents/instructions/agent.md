@@ -24,6 +24,8 @@ gets the Fuel table.
   decision does not block rather than guessing, unless its brief says to stop.
 - A subagent waits for the agents it spawned: ending its turn is its
   hand-back.
+- A worker in a `state` run gets its brief as `state:` context at its start.
+  When it is missing or names `state brief --self`, run that command.
 - A subagent works with `git -C <path>` or on its own branch. It never checks
   out the branch the lead's worktree holds: git refuses a branch another
   worktree has checked out.

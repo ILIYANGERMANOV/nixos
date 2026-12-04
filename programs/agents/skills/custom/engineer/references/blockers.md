@@ -6,8 +6,8 @@ question back. Only you spawn researchers.
 
 ## The stop rule
 
-`state brief` puts this paragraph into every implementer, refactorer and fixer
-brief:
+The brief `state` gives every implementer, refactorer and fixer holds this
+paragraph:
 
 > A question that blocks your work and that the repo, this brief and the plan
 > do not settle, or choosing differently from a decision the plan states:

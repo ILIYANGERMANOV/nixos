@@ -25,6 +25,7 @@ module State.Protocol.Handback (
     handbackWord,
     typeDirectHandback,
     childOver,
+    stepHere,
 ) where
 
 import Control.Applicative ((<|>))

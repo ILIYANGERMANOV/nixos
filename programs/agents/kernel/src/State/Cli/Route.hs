@@ -125,6 +125,7 @@ reachOf = \case
         Answer {} -> OwnOrChildRun
         RecordUnknown _ -> OwnRun
         Brief _ _ -> OwnRun
+        BriefSelf -> OwnRun
         ShowRun -> OwnRun
         Override _ _ -> OwnRun
         Void _ _ -> OwnRun
