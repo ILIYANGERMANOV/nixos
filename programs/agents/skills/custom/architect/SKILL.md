@@ -312,9 +312,6 @@ whether to go on: yes is `state record extend <why>`, no is
   matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line and rerun it. Then tell the user
   `/architect resume <run>`.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) when you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known.
 - **Facts.** Record `user_needed '<text>'` the moment the user must act
   by hand, `instructed <kind> '<words>'` for the user's words. `stopgap`
   comes last, only when no typed command fits. `state record --help` says

@@ -405,6 +405,7 @@ data Block
     | PlanWrong
     | HooksRule
     | InitLine
+    | Gaps
     deriving stock (Eq, Show, Enum, Bounded)
 
 {- | Why a command did nothing, as @state <sub>: what - why@ and a @fix:@
@@ -1720,6 +1721,7 @@ blockName = \case
     PlanWrong -> "plan-wrong"
     HooksRule -> "hooks"
     InitLine -> "init"
+    Gaps -> "gaps"
 
 -- | A log whose first line starts no run: it has no flow to explain against.
 notStarted :: Failure

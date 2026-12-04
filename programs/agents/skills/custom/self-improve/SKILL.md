@@ -20,10 +20,10 @@ python3 -I ${CLAUDE_SKILL_DIR}/scripts/analyze.py [--since ISO] [--project SUBST
 
 `$run` below means that directory's path, written out: shell state does not
 persist between calls. The default window starts at the previous
-`/self-improve` invocation. Read the head with
-`sed -n '1,/^## sessions$/p' $run/report.md`, then by their index range the
-sections whose headline shows the largest cost (effective tokens or
-minutes), about the top 5. `${CLAUDE_SKILL_DIR}/references/metrics.md` says how to
+`/self-improve` invocation. Read `$run/report.md` with limit 2: its legend
+gives the head's limit. Read the head with it. Then Read, with their index
+row's offset and limit, the sections whose headline shows the largest cost
+(effective tokens or minutes), about the top 5. `${CLAUDE_SKILL_DIR}/references/metrics.md` says how to
 read them.
 
 Its `state-log` section reads the run store's projection tables read-only.

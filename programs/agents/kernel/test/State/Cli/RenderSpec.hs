@@ -72,3 +72,13 @@ spec = describe "State.Cli.Render" $ do
                 , "| Security | forwards | forwards | answers if the user already answered it, or it is obvious | answers |"
                 , "| Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |"
                 ]
+
+    it "renders the Gap: line's words, then when each severity fits" $
+        gaps
+            `shouldBe` Text.unlines
+                [ "`Gap: <kind> <severity> <text>, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`"
+                , ""
+                , "- `blocker`: the run could not go on."
+                , "- `slowdown`: it cost time or tokens."
+                , "- `papercut`: an annoyance."
+                ]

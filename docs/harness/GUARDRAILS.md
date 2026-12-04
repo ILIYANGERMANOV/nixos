@@ -114,6 +114,19 @@ A higher Fuel never allows less than a lower one
 - No skill, role or instruction may repeat a Fuel row: the
   [`modes`](../../programs/agents/lib/passes/modes.nix) pass fails the build.
 
+### One owner per rule
+
+- Each rule lives in one file, found by its fingerprint phrases: the
+  [`owned`](../../programs/agents/lib/passes/owned.nix) pass fails the build
+  when a phrase shows up in another skill, role, instruction or profile file.
+- A rule with no owner bans its phrases, kernel code included: `delegated`
+  (#360's law Principal-blind).
+- Restatements a later task rewrites sit on an allowlist with that task's id.
+  An entry whose phrase left its file fails too, so each task drops its own.
+- The harness's terms live in one
+  [`glossary`](../../programs/agents/instructions/topics/glossary.md); its
+  pass fails when a seed term has no entry.
+
 ## The stuck rule
 
 ```text
@@ -237,7 +250,7 @@ command that writes the same event, and hook plus lead append it once:
 | Guard | When | Denies |
 |---|---|---|
 | [secret](../../programs/agents/hooks/guards/secret-guard/secret-guard.py) | before a shell call, on a host with secret files | a command that names a secret file or its directory, expands a secret variable, or runs `printenv`/`env` inside a substitution |
-| [read](../../programs/agents/hooks/guards/read-guard/read-guard.py) | before a shell call or a read | `cat` or `git show` of over 16 KiB to the screen, or an unlimited read of a text file over 16 KiB; skills and instruction files are exempt |
+| [read](../../programs/agents/hooks/guards/read-guard/read-guard.py) | before a shell call or a read | `cat` or `git show` over the read limit to the screen, or an unlimited read of a text file over it; skills and instruction files are exempt. Also a `sed -n`, `head` or `tail` of a git-tracked file to the screen: the hint gives the Read call, since Edit needs a Read |
 | [wait](../../programs/agents/hooks/guards/wait-guard/wait-guard.py) | before a shell call | a foreground sleep of 10 s or more, a sleep loop, `tail -f`; in a subagent also CI watches and repeated status reads |
 | [context](../../programs/agents/hooks/guards/context-guard/context-guard.py) | after every tool | nothing: it only tells the agent its context size |
 
@@ -245,9 +258,15 @@ Guards stop common accidents before a tool runs
 ([`guards/hooks.nix`](../../programs/agents/hooks/guards/hooks.nix)).
 When several deny, each reason is told, in the order above.
 
+The limits (the read limit, the check hand-back size, the long-check
+minutes) live once in
+[`limits.nix`](../../programs/agents/hooks/guards/limits.nix). The scripts get
+them as placeholders, and the [`owned`](../../programs/agents/lib/passes/owned.nix)
+pass fails the build when `agent.md` or `engineering.md` stops naming them.
+
 The context guard speaks at the warn limit, at the stop limit, then every
-10k tokens past it. At the warn limit it also says: never run a check over
-about 4 minutes yourself. Past the stop:
+10k tokens past it. At the warn limit it also says: never run a long check
+yourself, with the minutes from `limits.nix`. Past the stop:
 
 - **A subagent** commits, pushes and hands back a short note, so a fresh
   agent continues from the log. An `engineer` first runs `state note` and

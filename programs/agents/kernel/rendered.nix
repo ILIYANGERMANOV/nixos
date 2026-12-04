@@ -17,6 +17,8 @@
   architect,
   review,
   fuel,
+  # The instructions every agent loads.
+  agent,
   # The harness docs' flow page, which embeds each flow's diagram.
   flows,
 }:
@@ -55,6 +57,7 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   block ${tenX}/SKILL.md "states --flow 10x"
   block ${tenX}/SKILL.md kinds
   lines ${fuel} fuel
+  block ${agent} gaps
   inline ${engineer}/SKILL.md "init --flow engineer"
   inline ${tenX}/SKILL.md "init --flow 10x"
   block ${architect}/SKILL.md "states --flow architect"

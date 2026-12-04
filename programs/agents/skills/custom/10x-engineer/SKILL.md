@@ -100,11 +100,6 @@ Intake -> Gather -> Propose the breakdown -> user confirms
 
   A child's `state` records its hand-back in your run; `state next` names
   any it missed.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) when you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known
-  (`state record --help`). Refusals, overrides, voids and stuck questions
-  are logged as events.
 - **Facts.** Record `user_needed '<text>'` the moment the user must act
   by hand, `instructed <kind> '<words>'` for the user's words. `stopgap`
   comes last, only when no typed command fits. `state record --help` says
