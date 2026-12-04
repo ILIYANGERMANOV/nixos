@@ -5,6 +5,7 @@ and every failure in the shape the @/self-improve@ analyzer parses:
 -}
 module State.Cli.Command (
     Command (..),
+    WakeStep (..),
     Until (seq),
     RunCommand (..),
     Location (..),
@@ -299,6 +300,8 @@ data Command
       RelaySuccessor Successor
     | -- | The predecessor session of the worktree's run ended, after its successor started.
       RelayEnded
+    | -- | A sleeper the lead's turn end armed: its arming, or its check ("State.Run.Wake").
+      Wake WakeStep
     | -- | The artifact a run logged at this seq: its bytes, its URL, or why neither.
       ShowArtifact EventRef
     | {- | A file or URL the worktree's run registers, derived from its
@@ -329,6 +332,10 @@ data Command
 counts from 1, as the log's first line is its @started@.
 -}
 newtype Until = Until {seq :: Natural}
+    deriving stock (Eq, Show)
+
+-- | A sleeper's two moves: armed as the lead's turn ends, then its check.
+data WakeStep = Arm | Check
     deriving stock (Eq, Show)
 
 -- | A command on the worktree's run, read and written under the log's lock.
@@ -889,6 +896,10 @@ commandInfo steps scope =
                 "relay"
                 "Let a fresh session take the run on after its handover, or record its predecessor ended"
                 (Optparse.hsubparser (relaySuccessor <> relayEnded))
+            , sub
+                "wake"
+                "Arm a sleeper as the lead's turn ends, or check whether it wakes the lead"
+                (Optparse.hsubparser (wakeArm <> wakeCheck))
             , sub "resume" "Print the packet a fresh agent resumes the run from" $
                 (\run k -> Resume <$> traverse runId run <*> traverse untilOf k)
                     <$> optional (textArgument "<run>")
@@ -1172,6 +1183,16 @@ commandInfo steps scope =
                 <*> launcherField "tmux-session" "<session>" "the tmux session it runs in"
                 <*> launcherField "platform" "<platform>" "the platform it starts on"
             )
+    wakeArm =
+        sub
+            "arm"
+            "Arm the sleeper: exit 0 for a live run, logged; exit 1 for none, which needs no sleeper"
+            (pure (Right (Wake Arm)))
+    wakeCheck =
+        sub
+            "check"
+            "Check the run, logged: exit 2 wakes the lead, with what to tell it on stderr; exit 0 lets it sleep"
+            (pure (Right (Wake Check)))
     relayEnded =
         sub
             "ended"

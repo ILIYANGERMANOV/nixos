@@ -206,8 +206,14 @@ import State.Run.Id (
  )
 import State.Run.Observation (
     Observation (..),
+    Quiet (..),
+    WakeDecision (..),
+    decisionReasonText,
+    decisionText,
     errorKindText,
     sessionEndReasonText,
+    sleepReasonText,
+    wakeReasonText,
  )
 import State.Run.SelfResume (
     Launch (..),
@@ -712,6 +718,20 @@ eventOf kind obj = case kind of
                     )
                 <*> (obj .:? "context_peak_tokens" >>= traverse ijsonNatural)
     "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
+    "wake_armed" -> Observed . WakeArmed . Quiet <$> (obj .: "after_seconds" >>= ijsonNatural)
+    "wake_checked" ->
+        fmap Observed $
+            WakeChecked
+                <$> ( obj .: "decision" >>= \case
+                        "woke" ->
+                            Woke
+                                <$> (obj .: "reason" >>= named "wake reason" (parseByName wakeReasonText))
+                        "slept" ->
+                            Slept
+                                <$> (obj .: "reason" >>= named "sleep reason" (parseByName sleepReasonText))
+                        other -> unknownCase "wake decision" other
+                    )
+                <*> (Quiet <$> (obj .: "quiet_seconds" >>= ijsonNatural))
     "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
     "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
     "spawn_refused" ->
@@ -819,6 +839,11 @@ observationData = \case
         "reason" .= sessionEndReasonText reason
             <> foldMap ("context_peak_tokens" .=) peak
     WatchdogWaited wait -> watchdogWaitData wait
+    WakeArmed after -> "after_seconds" .= after.quietSeconds
+    WakeChecked decision quiet ->
+        "decision" .= decisionText decision
+            <> "reason" .= decisionReasonText decision
+            <> "quiet_seconds" .= quiet.quietSeconds
   where
     agentData = \case
         Main -> mempty

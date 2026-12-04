@@ -58,9 +58,12 @@ costs rework, tech debt and bugs.
 - The exception: when exploring feeds directly into a change, one subagent both
   explores and implements. Splitting them makes the implementer re-read
   everything the explorer already read.
-- Run subagents in the background by default. Use the foreground only when your
-  very next step needs the result and nothing else can usefully happen
-  meanwhile, so you stay free to do other work and the person can steer.
+- In the top-level session, run subagents in the background by default. Use
+  the foreground only when your very next step needs the result and nothing
+  else can usefully happen meanwhile, so you stay free to do other work and the
+  person can steer.
+- As a subagent, spawn every child in the foreground: a background child dies
+  at your hand-back, and nothing wakes you to await it.
 - Trust a subagent's verified report and the CI results, and never re-fetch
   package indexes.
 - Relay a hand-back to the user only when it changes what they need to know.

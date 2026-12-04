@@ -3443,6 +3443,42 @@ spec = describe "the state binary" $ do
                     map fst <$> eventsOf ["watchdog_wait", "session_ended"] repo run
                         `shouldReturn` ["watchdog_wait", "session_ended"]
 
+                it "arms no sleeper without a run, logging nothing" $ \repo -> do
+                    armed <- state bin repo ["wake", "arm"]
+                    (armed.code, armed.err) `shouldBe` (1, ["no run here: no lead to wake"])
+
+                it
+                    "arms the lead's sleeper and lets a fresh run's lead sleep, both listed in state show"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        armed <- state bin repo ["wake", "arm"]
+                        checked <- state bin repo ["wake", "check"]
+                        shown <- succeeded =<< state bin repo ["show"]
+                        observed <- eventsOf ["wake_armed", "wake_checked"] repo run
+                        ( (armed.code, armed.out)
+                            , (checked.code, checked.out)
+                            , [Text.dropWhile (/= 'w') line | line <- shown, "wake " `Text.isInfixOf` line]
+                            , observed
+                            )
+                            `shouldBe` ( (0, ["wake armed: wakes the lead past 30m quiet"])
+                                       , (0, ["wake checked: slept (recent), quiet 0m"])
+                                       ,
+                                           [ "wake armed: wakes the lead past 30m quiet"
+                                           , "wake checked: slept (recent), quiet 0m"
+                                           ]
+                                       ,
+                                           [ ("wake_armed", object ["after_seconds" .= (1800 :: Int)])
+                                           ,
+                                               ( "wake_checked"
+                                               , object
+                                                    [ "decision" .= String "slept"
+                                                    , "reason" .= String "recent"
+                                                    , "quiet_seconds" .= (0 :: Int)
+                                                    ]
+                                               )
+                                           ]
+                                       )
+
                 it "runs each state sql load line the resume packet prints, each returning rows" $ \repo -> do
                     _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
                     _ <-

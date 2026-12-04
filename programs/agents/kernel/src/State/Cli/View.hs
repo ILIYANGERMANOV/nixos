@@ -19,6 +19,7 @@ module State.Cli.View (
     cardLines,
     minutesSince,
     stallLine,
+    limitLine,
     epicRow,
 ) where
 
@@ -374,15 +375,23 @@ minutesSince :: UTCTime -> UTCTime -> Text
 minutesSince now at = tshow (floor (diffUTCTime now at / 60) :: Integer) <> "m"
 
 {- | A stall as @state next@ lists it: what, then how long it logged no
-event, never a verdict on it.
+event, never a verdict on it; for the run, what to look at, and the way out
+if it is stuck.
 -}
 stallLine :: UTCTime -> Stall -> Text
-stallLine now stall = subject <> ": no events for " <> minutesSince now stall.quietSince
+stallLine now stall = case stall.subject of
+    ThisRun -> quiet "the run" <> " - check its workers; if stuck, state handover"
+    Span role spanSeq -> quiet (roleText role <> " span " <> tshow spanSeq)
+    Child run -> quiet ("child " <> runIdText run)
   where
-    subject = case stall.subject of
-        ThisRun -> "the run"
-        Span role spanSeq -> roleText role <> " span " <> tshow spanSeq
-        Child run -> "child " <> runIdText run
+    quiet subject = subject <> ": no events for " <> minutesSince now stall.quietSince
+
+-- | The usage limit that stopped the lead's last turn, as @state next@ lists it ("State.Run.Wake").
+limitLine :: UTCTime -> Text
+limitLine at =
+    "a usage limit stopped the lead at "
+        <> timeText at
+        <> "; go on with the step below"
 
 -- | One line per open question, oldest first.
 pendingLines :: RunState -> [Text]

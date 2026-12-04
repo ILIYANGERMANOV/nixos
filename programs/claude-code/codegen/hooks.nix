@@ -96,7 +96,31 @@ let
       lib.recursiveUpdate settings {
         hooks = lib.listToAttrs (lib.concatLists (lib.mapAttrsToList entries used));
       };
+
+  # The lead's sleeper (wake/), on Claude's own entry: asyncRewake is Claude's,
+  # so the vendor-free adapter cannot carry it, and an entry of its own keeps
+  # the adapter's sync. Both of the lead's turn ends arm it; Stop takes no
+  # matcher and StopFailure needs none. `wake` is its command and timeout.
+  withWake =
+    wake: settings:
+    lib.recursiveUpdate settings {
+      hooks = lib.genAttrs [ "Stop" "StopFailure" ] (
+        event:
+        settings.hooks.${event} or [ ]
+        ++ [
+          {
+            hooks = [
+              {
+                type = "command";
+                inherit (wake) command timeout;
+                asyncRewake = true;
+              }
+            ];
+          }
+        ]
+      );
+    };
 in
 {
-  inherit tools withHooks;
+  inherit tools withHooks withWake;
 }

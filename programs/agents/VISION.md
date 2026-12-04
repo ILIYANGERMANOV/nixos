@@ -133,7 +133,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Example: a fresh agent of any role resumes a run from the store alone. (`State/Run/Fold.hs`, ADR 0014)
 - **A run is observable** *(law)*: every run logs enough events to tell roughly what happened and where the bottlenecks were.
   An observation-only event is part of the log and folds to a no-op: it never changes what the run knows.
-  Example: an agent's error, a session's end and a watchdog wait are observations. (`State/Run/Observation.hs`)
+  Example: an agent's error, a session's end, a watchdog wait and a wake decision are observations. (`State/Run/Observation.hs`)
 - **Every loop is bounded** *(law)*: every loop has a budget or a cap, and past it the run ends or asks the user.
   Example: "Researchers: 5 of 30 used". (`State/Category/Meter.hs`)
 - **Flows compose lawfully** *(law)*: flows are terms built from small flows, and every rule of the algebra has a test.

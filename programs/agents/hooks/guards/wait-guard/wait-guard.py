@@ -1,4 +1,5 @@
-"""beforeTool hook on shell: deny a foreground shell call that waits.
+"""beforeTool hook on shell and delegate: deny a foreground shell call that
+waits, and a subagent's background spawn.
 
 Reads a neutral event (agent_hook.py) on stdin. A call not sent with
 run_in_background whose command sleeps MIN_SLEEP seconds or more in one go,
@@ -22,6 +23,9 @@ history or not: a subagent resumed after its caller waited reads the result
 once. So does a log read, in a loop too: `gh run view --log` of a finished run
 returns the same log, and only the filter after it changes. This guards
 accidents, not an adversary: `gh api` goes unseen.
+
+A subagent's background child dies at its hand-back, so a subagent's delegate
+call with run_in_background is denied. The lead's is its default and allowed.
 """
 
 import re
@@ -31,7 +35,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from itertools import dropwhile, pairwise
 
-from agent_hook import BeforeTool, Deny, Tool, emit_result, parse_event
+from agent_hook import Agent, BeforeTool, Deny, Tool, emit_result, parse_event
 from bash_commands import Loop, Parsed, Simple, Unparsable, parse
 
 MIN_SLEEP = 10
@@ -50,6 +54,10 @@ HINT = (
 CI_HINT = (
     "Blocked: a subagent never waits on CI. Hand back now and your caller waits "
     "on the PR. A one-shot `gh pr checks <n>` read is allowed."
+)
+SPAWN_HINT = (
+    "A subagent's background child dies at its hand-back: "
+    "re-call with run_in_background: false."
 )
 # GNU sleep: a number with an optional unit suffix.
 DURATION = re.compile(r"(\d+(?:\.\d*)?|\.\d+)([smhd]?)")
@@ -92,6 +100,13 @@ def main() -> None:
                 background = shell.get("run_in_background") is True
                 waits = is_wait(command)
                 polls = agent is not None and polls_ci(command, history)
+            case BeforeTool(
+                tool=Tool.DELEGATE,
+                agent=Agent(),
+                input={"run_in_background": True},
+            ):
+                print(emit_result(Deny(SPAWN_HINT)))
+                return
             case _:
                 return
     except Exception:  # noqa: BLE001 - any failure must let the call through

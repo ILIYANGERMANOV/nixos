@@ -5,8 +5,8 @@
 # It also holds the rendered subagents to their contract: an allowlist of tools
 # with no MCP, only fields that are known, every preload installed, and the
 # factory section in the factory's render alone, and every flavor's settings to
-# running the state hooks and the guards through the adapter, and nothing else,
-# and to denying the picker, as every question is text. Every flavor's lead
+# running the state hooks and the guards through the adapter, and nothing else
+# but the lead's sleeper, and to denying the picker, as every question is text. Every flavor's lead
 # instructions carry the engineering topic.
 #
 # Sizes are programs/agents' budget and budget/'s, each `<ceiling key> <subject>
@@ -26,6 +26,8 @@
   factoryAgentSources,
   # Each flavor's settings.json as its wrapper writes it, by flavor name.
   flavorSettings,
+  # Seconds the lead's sleeper (wake/) sleeps before its check.
+  wakeSleep,
   # Each flavor's lead instructions (~/.claude/CLAUDE.md), by flavor name.
   flavorInstructions,
   # budget-compare, see budget/.
@@ -107,10 +109,18 @@ pkgs.runCommand "claude-config-check"
 
     # The base profile's hooks reach every flavor: one adapter entry per event,
     # matched on the hooks' tools, every tool after one (the context guard),
-    # all running one manifest, and no hook beside them. The secret guard runs
-    # where a secret file is exported, which its Read deny rules mark.
-    entries='.hooks | to_entries[] | .key as $event | .value[]'
+    # all running one manifest, and no hook beside them but the lead's
+    # sleeper. The secret guard runs where a secret file is exported, which
+    # its Read deny rules mark.
+    all='.hooks | to_entries[] | .key as $event | .value[]'
+    wakes="$all | select(any(.hooks[]; .asyncRewake))"
+    entries="$all | select(any(.hooks[]; .asyncRewake) | not)"
     check_hooks() {
+      # The sleeper: its own entry on each of the lead's turn ends, killed
+      # only after its sleep.
+      [ "$(jq -c --argjson sleep ${toString wakeSleep} "[$wakes | {event: \$event, matcher, hooks: (.hooks | map({type, wake: (.command | test(\"/bin/claude-wake$\")), asyncRewake, outlives: (.timeout > \$sleep)}))}]" "$2")" = \
+        '[{"event":"Stop","matcher":null,"hooks":[{"type":"command","wake":true,"asyncRewake":true,"outlives":true}]},{"event":"StopFailure","matcher":null,"hooks":[{"type":"command","wake":true,"asyncRewake":true,"outlives":true}]}]' ] ||
+        { echo "$1 settings: the sleeper's entries differ" >&2; exit 1; }
       [ "$(jq -c "[$entries | {event: \$event, matcher}]" "$2")" = \
         '[{"event":"PostToolUse","matcher":null},{"event":"PreToolUse","matcher":"Agent|Bash|Edit|Read|Skill|SubagentHandback|Write"},{"event":"SessionEnd","matcher":null},{"event":"SessionStart","matcher":"startup|resume|compact|clear"},{"event":"Stop","matcher":null},{"event":"StopFailure","matcher":null},{"event":"SubagentStart","matcher":null},{"event":"SubagentStop","matcher":null},{"event":"UserPromptExpansion","matcher":null}]' ] ||
         { echo "$1 settings: the hook entries differ" >&2; exit 1; }

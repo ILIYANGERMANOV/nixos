@@ -121,6 +121,7 @@ library
     State.Run.Stall
     State.Run.Stopgap
     State.Run.Trigger
+    State.Run.Wake
     State.Run.Work
     State.Run.Work.Reviewer
     State.Run.Work.Slice
@@ -234,6 +235,7 @@ test-suite state-test
     State.Cli.Shell.ReviewRunSpec
     State.Cli.Shell.SelfResumeSpec
     State.Cli.Shell.SliceSpec
+    State.Cli.Shell.WakeSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
     State.Cli.ViewSpec
@@ -272,6 +274,7 @@ test-suite state-test
     State.Run.RunGen
     State.Run.StallSpec
     State.Run.StopgapSpec
+    State.Run.WakeSpec
     State.Run.Work.ReviewerSpec
     State.Run.Work.SliceSpec
     State.Run.Work.TaskSpec

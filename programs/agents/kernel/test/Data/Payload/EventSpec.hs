@@ -197,7 +197,10 @@ import State.Run.Id (EventRef (..), Key (..))
 import State.Run.Observation (
     ErrorKind (..),
     Observation (..),
+    Quiet (..),
     SessionEndReason (..),
+    WakeDecision (..),
+    WakeReason (..),
     errorKindText,
     sessionEndReasonText,
  )
@@ -1200,6 +1203,10 @@ eventGoldens =
     , Observed (SessionEnded EndedByClear (Just 180000))
         :| [Observed (SessionEnded reason Nothing) | reason <- [EndedByResume ..]]
     , Observed (WatchdogWaited waited) :| []
+    , Observed (WakeArmed (Quiet 1800)) :| []
+    , Observed (WakeChecked (Woke Silent) (Quiet 1925))
+        :| [Observed (WakeChecked (Woke UsageLimit) (Quiet 1860))]
+        <> [Observed (WakeChecked (Slept reason) (Quiet 300)) | reason <- [minBound ..]]
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)

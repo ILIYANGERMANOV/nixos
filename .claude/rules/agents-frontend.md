@@ -133,7 +133,8 @@ or read call, in that order, and `context-guard` adds the context budget
 notice after any tool. `guards/hooks.nix` is the hook module the base profile
 lists; a host with no secret files gets no `secret-guard`. Each guard's rules
 and hint are its docstring, its scenarios its test. They fail open: input a
-guard cannot read prints nothing.
+guard cannot read prints nothing. A guard denies with a reason and never
+rewrites the call (`updatedInput`): why in `claude-code-hooks.md`.
 
 ### Laws
 

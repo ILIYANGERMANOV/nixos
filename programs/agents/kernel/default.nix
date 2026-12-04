@@ -14,7 +14,9 @@
 # `steps` is the flows' step table as JSON (programs/agents/flows), which the
 # suite holds equal to the kernel's steps. `vocabulary` is the hook contract's
 # names (programs/agents/hooks/vocabulary.json), which the suite holds the hook's
-# enums to.
+# enums to. `stall.json` is how long a run may log no event before its stall
+# report names it and a sleeper wakes its lead: the suite holds the kernel's
+# `stallAfter` equal to it, and `passthru.stall` hands it to the wake hook.
 {
   pkgs,
   # programs/haskell: the dev shell, runners and lint check.
@@ -33,6 +35,7 @@ let
     env = {
       STATE_STEPS = steps;
       HOOK_VOCABULARY = vocabulary;
+      STATE_STALL = ./stall.json;
     };
     bins = {
       STATE_BIN = "state";
@@ -155,6 +158,7 @@ pkgs.runCommand "state"
     meta.mainProgram = "state";
     passthru = {
       hooks = ./hooks.nix;
+      stall = ./stall.json;
       package = built;
       # The dev shell, runners and lint check (programs/haskell). Not `dev`:
       # stdenv takes a dependency's `dev` attribute as its dev output.
