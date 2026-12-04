@@ -112,9 +112,8 @@ task='Add hello.txt at the repo root holding exactly the line `hello`.'
 # The context limits, in tokens, of the lead's main session. Tuned on Haiku at
 # Low: a lead holds about 43k at `state init` or `state init --resume` and
 # about 54k by its slice, and the run peaks near 71k. warn sits above the
-# first, since a crossing before the lead is bound to its run is lost and never
-# fires again, and below the slice, so the first lead drains before its
-# implementer. A successor crosses it too, so a run hands over two or three
+# first, since a lead already past it drains at its first call once bound,
+# and below the slice, so the first lead drains before its implementer. A successor crosses it too, so a run hands over two or three
 # times. Workers' limits are out of reach: only the lead drains.
 warn_tokens=50000
 stop_tokens=60000
