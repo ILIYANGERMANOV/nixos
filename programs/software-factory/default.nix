@@ -108,6 +108,7 @@ let
             ${text}
             ${settings}
             ${fragment ./lock.sh}
+            ${fragment ./trust.sh}
             ${fragment ./serve.sh}
             main "$@"
           '';
@@ -423,4 +424,7 @@ in
     ;
 
   shellTests = import ./check.nix { inherit pkgs lib; };
+
+  # Claude Code's trust records (trust.sh), as a fragment for claude-relay.
+  trustFragment = fragment ./trust.sh;
 }

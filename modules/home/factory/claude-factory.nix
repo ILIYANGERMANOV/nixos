@@ -73,6 +73,9 @@ let
       "PATH=${path}"
       # Nobody watches a session: wait out 429s and usage limits, never end the turn (#473).
       "CLAUDE_CODE_RETRY_WATCHDOG=1"
+      # The launcher `state next` names after a context handover: it starts
+      # the successor session and ends this one. By name, from the profile.
+      "AGENT_RELAY=claude-relay"
     ]
     ++ lib.mapAttrsToList (name: value: "${name}=${value}") (
       playwright.env // kotlin.android.env // gitOverrides
@@ -100,6 +103,7 @@ in
   home = {
     packages = [
       claude.factory.wrapper
+      claude.factory.relay
       ctl
       harnessDryRun.cli
     ]

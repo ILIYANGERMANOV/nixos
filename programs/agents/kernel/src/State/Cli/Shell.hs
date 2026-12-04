@@ -243,6 +243,7 @@ import State.Protocol.Hook (
     delivery,
     drainOf,
     encodeReply,
+    flowSkill,
     followedAt,
     hookName,
     hookSources,
@@ -3441,6 +3442,7 @@ settledAdvice steps facts stamp run =
         Relay.Leads -> advice
         Relay.HandsOver handing ->
             Advice.drained
+                (relayEnding facts.launcher settled)
                 handing
                 (Hook.atWork steps settled.state)
                 [task | fan <- Map.elems settled.state.fans, task <- Set.toList fan.atWork]
@@ -3458,6 +3460,28 @@ settledAdvice steps facts stamp run =
                     ]
                 )
             Right (lines', after) -> let (more, final, notes) = settle after in (lines' <> more, final, notes)
+
+{- | How the session ends once it handed its run over: the launcher starts
+the successor of a run the user started, under the skill its flow begins
+with; a spawned lead's caller resumes it, and with no launcher the user does.
+-}
+relayEnding :: Maybe Text -> Loaded -> Relay.Ending
+relayEnding launcher run =
+    case ( launcher
+         , Ask.deliver run.state.start.principal
+         , ledOf (runFlowName run.state.start.flow)
+         ) of
+        (Just command, Ask.TheUser, Just flow) ->
+            Relay.Launches
+                ( Relay.launchLine
+                    command
+                    id'
+                    (Relay.restarts (map (.event) (keptLines run)))
+                    ("/" <> leadSkillName (flowSkill flow) <> " resume " <> id')
+                )
+        _ -> Relay.EndsByHand
+  where
+    id' = runIdText run.state.run
 
 {- | A hand-back line under a parent carries the run, a line per task ruled
 IMPORTANT and its rulings (law Audit), and is delivered.
@@ -4717,7 +4741,9 @@ readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
     reply <- Gh.prView =<< runShape
     (ended, lastLogged) <- partitionEithers <$> childLogs
-    let facts changed pr = Facts changed pr ended lastLogged
+    launcher <-
+        fmap Text.pack . Monad.mfilter (not . null) <$> lookupEnv "AGENT_RELAY"
+    let facts changed pr = Facts changed pr ended lastLogged launcher
     case pullRequestOf reply of
         Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
         Right Nothing -> pure (facts Nothing Nothing, [])

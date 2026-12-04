@@ -63,6 +63,7 @@ module State.Protocol.Hook (
     typedOf,
     leadSkill,
     leadSkillName,
+    flowSkill,
     Gate (..),
     wants,
     keyOf,
@@ -130,6 +131,7 @@ import State.Category.Graph (
     outOf,
  )
 import State.Category.Step (Sing, SomeOutcome (..), SomeStep (..), stepName)
+import State.FlowName (LedFlow (..))
 import State.Protocol.Advice (Readiness (..), pickInto)
 import State.Protocol.Binding (
     AgentId (..),
@@ -739,6 +741,14 @@ leadSkillName = \case
     TenXSkill -> "10x-engineer"
     ArchitectSkill -> "architect"
     ChiefSkill -> "chief"
+
+-- | The lead skill a led flow's run begins under: a fresh session resumes the run with it.
+flowSkill :: LedFlow -> LeadSkill
+flowSkill = \case
+    Engineer -> EngineerSkill
+    TenX -> TenXSkill
+    Architect -> ArchitectSkill
+    Chief -> ChiefSkill
 
 {- | What a tool's result binds: a shell command that ran @state init@ binds
 its caller to the run init printed, a rerun (a resume) again; a spawn links

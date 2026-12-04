@@ -1535,6 +1535,7 @@ genFacts =
         <*> Gen.maybe genPullRequest
         <*> pure []
         <*> pure []
+        <*> pure Nothing
 
 genPullRequest :: Gen PullRequest
 genPullRequest =

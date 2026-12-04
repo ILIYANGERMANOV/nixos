@@ -2,7 +2,9 @@
 # Points Claude Code at ~/<config_dir> and writes what Nix owns there: the
 # skill and role links and CLAUDE.md. Everything else in it is the user's:
 # settings.json, .claude.json with its MCP servers, the login, plugins and
-# projects are never written. The harness settings go in as `--settings`, a
+# projects are never written here. claude-relay alone writes .claude.json,
+# two keys only: a worktree's trust once its repository's is given, and
+# remoteDialogSeen (programs/software-factory/trust.sh). The harness settings go in as `--settings`, a
 # layer above the user's settings.json that Claude Code merges hooks and
 # permission lists across, so the user's own file stays theirs.
 

@@ -291,19 +291,22 @@ import System.FilePath ((</>))
 
 {- | What GitHub, git and the children's logs say, read by the shell before
 it advises. @ended@ is the running children whose own log shows their run
-over; @lastLogged@ the others, each with its log's newest line's time.
+over; @lastLogged@ the others, each with its log's newest line's time;
+@launcher@ the command @AGENT_RELAY@ names, which starts a successor session
+after a context handover ("State.Protocol.Relay").
 -}
 data Facts = Facts
     { changedLines :: Maybe Natural
     , pr :: Maybe PullRequest
     , ended :: [RunId]
     , lastLogged :: [(RunId, UTCTime)]
+    , launcher :: Maybe Text
     }
     deriving stock (Eq, Show)
 
--- | The facts of a command that reads none: no PR, no changed lines, no child's log.
+-- | The facts of a command that reads none: no PR, no changed lines, no child's log, no launcher.
 nothingRead :: Facts
-nothingRead = Facts Nothing Nothing [] []
+nothingRead = Facts Nothing Nothing [] [] Nothing
 
 {- | @git diff --numstat@'s added plus deleted lines, as the Quality table
 counts them: generated lockfiles and binary files add none.
@@ -1632,8 +1635,9 @@ becomes a wait on a worker or the child leads at work; once none is, the
 handover while the lead drains, its session's end once it handed over. The
 run's other lines, such as recording a hand-back, stand.
 -}
-drained :: Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
-drained handing workers tasks advice =
+drained ::
+    Relay.Ending -> Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
+drained ending handing workers tasks advice =
     advice
         { action = if starts advice.action then waited else advice.action
         , more = filter (not . starts) advice.more
@@ -1649,16 +1653,21 @@ drained handing workers tasks advice =
                     "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
                     "no agent is at work: hand the run over, a fresh session takes it on"
                 )
-        ([], Nothing, Relay.HandedOn) ->
-            Run
-                ( one
-                    "state show"
-                    "the handover is recorded: end this session, a fresh one takes the run on"
-                )
+        ([], Nothing, Relay.HandedOn) -> Run (one command why)
+    (command, why) = case ending of
+        Relay.Launches line ->
+            ( line
+            , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
+            )
+        Relay.EndsByHand ->
+            ( "state show"
+            , "the handover is recorded: end this session, a fresh one takes the run on"
+            )
     drainFact =
         "handover mode: the lead's context is past its final limit, so it starts no new work, a researcher at most"
     starts = \case
-        Spawn role _ -> not (Relay.spawnsInHandover (Just role))
+        -- Once handed over, a researcher's findings would reach no handover.
+        Spawn role _ -> handing == Relay.HandedOn || not (Relay.spawnsInHandover (Just role))
         Resume _ _ -> True
         Ask _ _ -> False
         Triage _ _ -> False

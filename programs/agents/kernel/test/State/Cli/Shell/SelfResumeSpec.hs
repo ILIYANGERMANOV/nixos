@@ -72,6 +72,27 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
             (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
+    it
+        "names the launcher AGENT_RELAY names once handed over, else the session's end"
+        $ \world -> do
+            run <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            -- The lead's shell names its session, as the SessionStart hook exports it.
+            modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+
+            byHand <- succeeded =<< state world ["next"]
+            modifyIORef'
+                world
+                (\w -> w {env = Map.insert "AGENT_RELAY" "fake-relay" w.env})
+            launched <- succeeded =<< state world ["next"]
+
+            (take 1 byHand, take 1 launched)
+                `shouldBe` ( ["RUN state show"]
+                           , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+                           )
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")

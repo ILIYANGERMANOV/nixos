@@ -19,6 +19,8 @@ resumes by hand. The 10x runs at most 'maxChildLeads' child leads at once.
 module State.Protocol.Relay (
     Relay (..),
     relay,
+    Ending (..),
+    launchLine,
     relayLogged,
     predecessorEnded,
     restarts,
@@ -81,6 +83,22 @@ step's workers. A successor would lose them, so the lead waits for them.
 -}
 data Drain = Drained | Busy
     deriving stock (Eq, Show)
+
+{- | How a session that handed its run over ends: a launcher (@AGENT_RELAY@)
+starts its successor session and ends this one, or the session just ends and
+the run is resumed by hand (a spawned lead's caller resumes it).
+-}
+data Ending = Launches Text | EndsByHand
+    deriving stock (Eq, Show)
+
+{- | The line that runs the launcher: @<launcher> <run> <restart> '<prompt>'@,
+the prompt the successor starts with (@/engineer resume <run>@). The
+launcher names the successor after the run and its restart, and asks
+@state relay successor@ before it starts one. The prompt holds no quote.
+-}
+launchLine :: Text -> Text -> Natural -> Text -> Text
+launchLine launcher run restart prompt =
+    launcher <> " " <> run <> " " <> tshow restart <> " '" <> prompt <> "'"
 
 -- | The handovers a run may relay: the next asks the user.
 maxRestarts :: Natural
