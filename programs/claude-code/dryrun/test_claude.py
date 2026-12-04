@@ -12,10 +12,13 @@ from claude import (
     RunFailed,
     SessionId,
     Subtype,
+    Tool,
     argv,
+    events_of,
     last_result,
     run,
     total_cost,
+    turn_of,
 )
 from hypothesis import given
 from hypothesis import strategies as st
@@ -44,6 +47,22 @@ def test_a_run_capped_on_turns_ends_with_max_turns() -> None:
             assert subtype is Subtype.MAX_TURNS
         case RunFailed(detail):
             raise AssertionError(detail)
+
+
+def test_a_recorded_stream_reads_as_its_tool_calls_and_final_text() -> None:
+    turn = turn_of(events_of(SUCCESS.read_text().splitlines()))
+
+    assert turn.tools == (
+        Tool(
+            "Bash",
+            {
+                "command": "state --help | head -1",
+                "description": "Run state help and show first line",
+            },
+            "state - the run of an agent flow, kept in its run store",
+        ),
+    )
+    assert turn.final.endswith("ZEBRA")
 
 
 def test_output_without_a_result_is_a_failed_run() -> None:

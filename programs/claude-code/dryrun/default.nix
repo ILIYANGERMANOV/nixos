@@ -23,6 +23,7 @@ let
       ./advice.py
       ./first.py
       ./flow.py
+      ./shim.py
     ];
   };
 

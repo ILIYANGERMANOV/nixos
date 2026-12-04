@@ -1,5 +1,5 @@
-"""Mode `flow`: the simulated user, the checks over a run's tool calls, the
-shims' environment, and a replay of the whole mode through a fake Claude that
+"""Mode `flow`: the simulated user, the checks over a run's tool calls, and a
+replay of the whole mode through a fake Claude that
 plays scripted turns, running their Bash commands for real in the sandbox.
 No live Claude run."""
 
@@ -25,38 +25,27 @@ from advice import (
     Unknown,
     Waiting,
 )
-from claude import Result, RunFailed, SessionId, Subtype
+from claude import Result, RunFailed, SessionId, Subtype, Tool, Turn
 from dryrun import Exit, main
 from flow import (
     FLOW_CAP,
     REPEATS,
-    SPAWN_NOTE,
     Active,
     Finished,
     Fuel,
     NoRun,
     Reached,
     Say,
-    Shim,
     Stopped,
-    Tool,
-    Turn,
-    Worker,
     after_turn,
-    shim_env,
-    shim_of,
     task_prompt,
     turn_findings,
-    turn_of,
     user_reply,
     worker_end,
 )
-from hypothesis import given
-from hypothesis import strategies as st
-from sandbox import Bundle, Sandbox
+from shim import SPAWN_NOTE
 
 GOLDENS = Path(os.environ.get("DRYRUN_GOLDENS", ""))
-SUCCESS = Path(__file__).parent / "fixtures" / "run-success.jsonl"
 CONFIRM = Ask(Kind.CONFIRM, "the presented plan: confirmed, or adjusted, or questions?")
 OPTIONS = 'Build it?\n1. "Yes, build it" (Recommended)\n2. "No, adjust"'
 GATHER = (
@@ -240,50 +229,6 @@ def test_advice_between_repeats_resets_the_count() -> None:
     turns = [Turn(first * (REPEATS - 1) + other + first, "")]
 
     assert turn_findings(turns, ["p"] * 2) == []
-
-
-def test_a_recorded_stream_reads_as_its_tool_calls_and_final_text() -> None:
-    turn = turn_of(
-        json.loads(line) for line in SUCCESS.read_text().splitlines() if line
-    )
-
-    assert turn.tools == (
-        Tool(
-            "Bash",
-            {
-                "command": "state --help | head -1",
-                "description": "Run state help and show first line",
-            },
-            "state - the run of an agent flow, kept in its run store",
-        ),
-    )
-    assert turn.final.endswith("ZEBRA")
-
-
-WORDS = st.text(st.characters(categories=["L", "N"]), min_size=1, max_size=12)
-
-
-@given(
-    WORDS,
-    st.none() | st.builds(Worker, WORDS, WORDS),
-    st.floats(0, 100, allow_nan=False),
-)
-def test_the_shims_read_back_the_environment_a_run_is_given(
-    session: str, agent: Worker | None, cap: float
-) -> None:
-    shim = Shim(
-        claude="/bin/claude",
-        tools=Bundle(Path("/s/bin"), Path("/files"), Path("/goldens"), Path("/gh")),
-        sandbox=Sandbox(Path("/sandbox/engineer")),
-        path="/usr/bin",
-        config_dir=Path("/home/u/.claude"),
-        session=SessionId(session),
-        caller=SessionId(session + "c"),
-        agent=agent,
-        cap=cap,
-    )
-
-    assert shim_of(shim_env(shim)) == shim
 
 
 class Scene(TypedDict):

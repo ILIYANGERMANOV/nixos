@@ -147,6 +147,77 @@ def events_of(lines: Iterable[str]) -> list[dict[str, object]]:
     return [cast("dict[str, object]", json.loads(line)) for line in lines if line]
 
 
+def final_text(output: Output | RunFailed) -> str:
+    match output:
+        case Output(lines=lines):
+            return turn_of(events_of(lines)).final
+        case RunFailed():
+            return ""
+
+
+# The tool calls of one Claude call, as its stream shows them.
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    input: Mapping[str, object]
+    output: str
+
+
+@dataclass(frozen=True)
+class Turn:
+    tools: tuple[Tool, ...]
+    final: str
+
+
+def turn_of(events: Iterable[Mapping[str, object]]) -> Turn:
+    """A call's tool uses in order, each with its result, and its final text."""
+    uses: list[tuple[str, str, Mapping[str, object]]] = []
+    outputs: dict[str, str] = {}
+    final = ""
+    for event in events:
+        match event:
+            # The JSON's lists hold objects: the casts state it.
+            case {"type": "assistant", "message": {"content": list(content)}}:  # pyright: ignore[reportUnknownVariableType]
+                for block in cast("list[dict[str, object]]", content):
+                    match block:
+                        case {"type": "tool_use", "id": str(at), "name": str(name)}:
+                            fields = cast("dict[str, object]", block.get("input", {}))
+                            uses.append((at, name, fields))
+                        case {"type": "text", "text": str(text)}:
+                            final = text
+                        case _:
+                            pass
+            case {"type": "user", "message": {"content": list(content)}}:  # pyright: ignore[reportUnknownVariableType]
+                for block in cast("list[dict[str, object]]", content):
+                    match block:
+                        case {"type": "tool_result", "tool_use_id": str(at)}:
+                            outputs[at] = result_text(block.get("content"))
+                        case _:
+                            pass
+            case {"type": "result", "result": str(text)} if text:
+                final = text
+            case _:
+                pass
+    return Turn(
+        tuple(Tool(name, fields, outputs.get(at, "")) for at, name, fields in uses),
+        final,
+    )
+
+
+def result_text(content: object) -> str:
+    """A tool result's text: a string, or a list of text blocks."""
+    match content:
+        case str(text):
+            return text
+        case list(blocks):  # pyright: ignore[reportUnknownVariableType]
+            return "\n".join(
+                str(block.get("text", ""))
+                for block in cast("list[dict[str, object]]", blocks)
+            )
+        case _:
+            return ""
+
+
 def parse_result(event: Mapping[str, object]) -> Result | RunFailed:
     match event:
         case {

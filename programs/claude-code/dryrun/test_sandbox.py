@@ -78,6 +78,14 @@ def test_a_run_sees_the_sandbox_home_and_store_and_only_the_real_login(
     assert "USER" not in run_env
 
 
+def test_a_runs_temp_files_go_in_the_sandbox(tmp_path: Path) -> None:
+    sandbox = new_sandbox(tmp_path, {})
+
+    run_env = env(sandbox, "/usr/bin", Path("/real/.claude"))
+
+    assert run_env["TMPDIR"] == run_env["CLAUDE_CODE_TMPDIR"] == str(sandbox.tmp)
+
+
 def test_an_untouched_home_passes(home: Path, tmp_path: Path) -> None:
     before = guard(places(home, home / "no-store.db"))
 

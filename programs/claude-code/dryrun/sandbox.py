@@ -176,6 +176,7 @@ def env(sandbox: Sandbox, path: str, config_dir: Path) -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_TMPDIR": str(sandbox.tmp),
+        "TMPDIR": str(sandbox.tmp),
         "CLAUDE_ENV_FILE": str(sandbox.env_file),
         "DRYRUN_GH_DIR": str(sandbox.gh),
         "GIT_CONFIG_NOSYSTEM": "1",
