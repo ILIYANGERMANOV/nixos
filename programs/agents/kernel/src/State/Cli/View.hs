@@ -15,6 +15,7 @@ module State.Cli.View (
     sliceBrief,
     briefOf,
     beginText,
+    forkedFlowOf,
     cardLines,
     minutesSince,
     epicRow,

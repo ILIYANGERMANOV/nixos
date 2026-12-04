@@ -29,13 +29,14 @@ import Effects.Store.Connection (Durability (Unsynced), withStore)
 import Effects.Store.Events qualified as Store
 import Effects.Store.Projected (projectionRows, projectionTables)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
-import State.Category.Flow (Runner (ChildRuns), qualify)
+import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
-import State.Category.Graph (OpenGraph (..), Place (..), placeName)
+import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
+import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
-import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
+import State.Run.Event (Base (OnEpic), FlowName (..), Task (..))
 import State.Run.Event qualified as Event
 import State.Run.EventGen (epicNamed)
 import State.Run.Fold qualified as Fold
@@ -2734,7 +2735,7 @@ spec = describe "the state binary" $ do
                     take 1 topAwait `shouldBe` ["AWAIT ci " <> prUrl]
 
         describe "a child run's own worktree" $ do
-            for_ childRunForks $ \(flow, place, child) ->
+            for_ childRunForks $ \(flow, place, role, child) ->
                 it
                     ( "is made where a "
                         <> Text.unpack (flowText flow)
@@ -2758,9 +2759,9 @@ spec = describe "the state binary" $ do
                                 repo
                                 ( map
                                     Text.unpack
-                                    (["brief", roleText (runnerRole (ChildRuns child))] <> task)
+                                    (["brief", roleText role] <> task)
                                 )
-                                repo
+                                (initLineRunsIn child repo)
                                 (repo.root </> "child")
                         home <- canonicalizePath (repo.root </> ".local" </> "state")
                         own.work `shouldBe` home </> "state" </> "worktrees" </> Text.unpack run
@@ -4232,16 +4233,21 @@ shellLine bin repo line = do
             ExitFailure n -> n
     pure (Ran code (Text.lines (Text.pack out)) (Text.lines (Text.pack err)))
 
-{- | Every fork of child runs a run of each flow reaches: the run's flow,
-the fork's place and the children's flow.
+{- | Every fork a run of each flow reaches whose children each start a run
+of their own, as the brief's init line starts it ('View.forkedFlowOf'):
+child runs, or agents whose role leads a flow, as the architect's
+review-leads. The run's flow, the fork's place, the children's role and
+their flow.
 -}
-childRunForks :: [(FlowName, Place, FlowName)]
+childRunForks :: [(FlowName, Place, AgentRole, FlowName)]
 childRunForks =
-    [ (flow, place, child)
+    [ (flow, place, role, child)
     | flow <- [minBound .. maxBound]
     , let g = graphOf flow
     , place <- Map.keys g.groupStates
-    , Just child <- [Fold.childFlowAt g place]
+    , Just runner <- [Fold.forkingRunner g (At place)]
+    , let role = runnerRole runner
+    , Just child <- [View.forkedFlowOf g (At place) role]
     ]
 
 {- | How a run of this graph gets to the fork at this place, and what
@@ -4264,6 +4270,18 @@ reachingFork g place = case Fold.childFork g place of
         ( [["override", stateNameText (placeName place), "the", "test", "starts", "here"]]
         , []
         )
+
+{- | Where the lead runs a child's init line of this flow, from this repo:
+a review run's line names the parent's worktree and cds there, so it runs
+from outside it; any other starts where it runs, in the parent's worktree.
+-}
+initLineRunsIn :: FlowName -> Repo -> Repo
+initLineRunsIn child repo = case child of
+    ReviewFlow -> repo {work = repo.root}
+    EngineerFlow -> repo
+    TenXFlow -> repo
+    ArchitectFlow -> repo
+    ChiefFlow -> repo
 
 lastMaybe :: [a] -> Maybe a
 lastMaybe = foldl (\_ line -> Just line) Nothing
