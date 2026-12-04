@@ -229,7 +229,7 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    `state ask`. The user confirms: `state record brief.confirmed`. They
    change it: `state record brief.adjusted`, back to the talk.
 2. **Spawn.** At `spawn_delegates` record nothing: spawn the engineer as its
-   `SPAWN` says, with the brief filled at `brief`, its prompt naming its
+   option says (in the background or the foreground), with the brief filled at `brief`, its prompt naming its
    worktree. Only `engineer` applies here. The advice also names
    `state brief 10x`, shared with the 10x's fan-out: never spawn a 10x.
    - `Base:` the branch its PR merges into, `main` unless the talk names one.
