@@ -109,15 +109,15 @@ Unranked, save the first: easy work through tools is the core principle, and the
   A change whose effect is uncertain is an experiment: a dry run, the harness run unmerged, or merge, test and revert; it stays only when the user's verdicts show it better.
 - **Speed over quota** *(guide)*: a confirmed run takes the fastest efficient path from A to B and ignores quota.
   Running out of quota is the user's call.
-  It runs independent tasks in parallel from the dependency graph, at most 10 engineers at once.
+  The goal: it runs independent tasks in parallel from the dependency graph, at most 10 engineers at once.
 - **Ask, never guess** *(guide)*: before the plan is confirmed, an open decision goes to the user, never to a guess.
   Planning is always driven: an interview and a plan the user confirms.
 - **Never block after confirm** *(guide)*: after the plan is confirmed, the run decides alone and logs each decision.
   It is one simple rule, easy for a weak model to follow.
-  Work outside the scope becomes a follow-up issue.
+  The goal: work outside the scope becomes a follow-up issue.
   A dangerous decision is still made: an irreversible data or stored-format change, auth, secrets or a deploy.
-  It is flagged IMPORTANT, and its PR is left unmerged for the user.
-  The end report lists all decisions, IMPORTANT first.
+  The goal: it is flagged IMPORTANT, and its PR is left unmerged for the user.
+  The goal: the end report lists all decisions, IMPORTANT first.
   The user may check in and correct a decision; nobody has to watch.
   The goal: each decision is visible in the PR body and in `state`.
   A Fuel cap still applies (Every loop is bounded).
