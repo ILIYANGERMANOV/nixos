@@ -622,18 +622,7 @@ jobReply steps name input call job = case job of
                 Edits _ -> pure Quiet
                 Writes _ -> pure Quiet
                 Spawns spawned -> maybe Quiet Deny <$> spawnHeld call.session run spawned
-            Nothing -> do
-                began <-
-                    maybe
-                        (pure Nothing)
-                        (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
-                        slot
-                let lead = leadOf ((.role) =<< call.agent) began
-                resumable <- case lead of
-                    SkillLead _ -> liveHere call.cwd
-                    RoleLead -> pure Nothing
-                    NotLead -> pure Nothing
-                pure (maybe Quiet Deny (Route.gate lead resumable gate))
+            Nothing -> maybe Quiet Deny <$> unboundGate call slot gate
     Asks want ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
@@ -646,6 +635,23 @@ jobReply steps name input call job = case job of
             replyOf job
                 <$> telling name bound (bindAnswer steps name call bind slot bound)
     Ends end -> replyOf job <$> agentsEnded steps input call end
+
+{- | Why the gate denies a call of a caller bound to no run ('Route.gate'):
+none for an agent that leads nothing.
+-}
+unboundGate :: (Shell es) => Call -> Maybe Slot -> Gate -> Eff es (Maybe Text)
+unboundGate call slot gate = do
+    began <-
+        maybe
+            (pure Nothing)
+            (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
+            slot
+    let lead = leadOf ((.role) =<< call.agent) began
+    resumable <- case lead of
+        SkillLead _ -> liveHere call.cwd
+        RoleLead -> pure Nothing
+        NotLead -> pure Nothing
+    pure (Route.gate lead resumable gate)
 
 {- | The context limits @AGENT_CONTEXT_LIMITS@ names (@hooks/context.json@):
 none when it names no file, so the hook records nothing. A file that does not
@@ -835,7 +841,15 @@ wantAt steps name call want bound linked = case want of
         maybe (pure "") (endLinked call.session (endingOf message) usage) linked
     Hook.HandedBack {} -> atRun steps name call want bound
     ResumeRun _ -> atRun steps name call want bound
-    SpawnRole _ _ -> atRun steps name call want bound
+    -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
+    SpawnRole role _ -> case bound of
+        Just _ -> atRun steps name call want bound
+        Nothing ->
+            slotFor call.session (keyOf call.agent)
+                >>= \slot ->
+                    unboundGate call slot (Spawns role) >>= \case
+                        Just _ -> pure ""
+                        Nothing -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
     ContextGrew _ _ -> atRun steps name call want bound
 

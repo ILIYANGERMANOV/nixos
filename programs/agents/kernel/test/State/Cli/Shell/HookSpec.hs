@@ -9,6 +9,7 @@ import Data.Aeson (object, (.=))
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -528,6 +529,17 @@ spec = describe "state-hook over the doubles" $ do
                 length after `shouldBe` length before'
 
         describe "spawn" $ do
+            it "records no spawn of a lead its run binds none of, as the route denies it" $ \world -> do
+                _ <- drive world atResearch
+                before' <- loggedEvents world
+                _ <- succeeded =<< hook world "begin" (typedSkill "engineer" Nothing)
+
+                routed <- hook world "route" (spawned "researcher")
+                said <- hook world "spawn" (spawned "researcher")
+
+                after <- loggedEvents world
+                (isJust (denialOf routed), said.code, after) `shouldBe` (True, 0, before')
+
             it
                 "names the record by hand on a log of another version, as it records nothing there"
                 $ \world -> do
