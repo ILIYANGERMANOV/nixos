@@ -311,7 +311,7 @@ genObservation =
             <$> Gen.choice [pure MainAgent, SubagentId . AgentId <$> genText]
             <*> Gen.enumBounded
             <*> genText
-        , SessionEnded <$> Gen.enumBounded
+        , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
         , WatchdogWaited <$> genWatchdogWait
         ]
 
@@ -449,6 +449,7 @@ genUsage :: Gen Usage
 genUsage =
     Usage
         <$> Gen.maybe genIJsonNatural
+        <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural

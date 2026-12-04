@@ -6,7 +6,7 @@ as JSON on stdout, or nothing, which allows:
     stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
              tool, call, input, output, source, request_model, history, context,
              skill, running, usage, final_message, error_type, detail, reason,
-             waits}
+             context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
             sessionStart, afterTool, agentStart, promptExpansion: {context}
             agentStop, agentError, sessionEnded: dropped
@@ -36,10 +36,11 @@ agentStop carry the tokens the agent's own requests used, its subagents' aside
 (`usage`), `null` when unknown and on every other beforeTool:
 
     usage: {input_tokens?, output_tokens?, cache_read_input_tokens?,
-            cache_write_input_tokens?} | null
+            cache_write_input_tokens?, context_peak_tokens?} | null
 
-`input_tokens` counts the cached ones too. A count the harness does not report
-is left out, never 0.
+`input_tokens` counts the cached ones too. `context_peak_tokens` is the most
+context one of those requests sent, its cached tokens too: how full the
+agent's context got. A count the harness does not report is left out, never 0.
 
 `agentStart` is a subagent starting, its `agent` never null; `promptExpansion`
 is a typed `/skill` expanding into the prompt, `skill` its name. `agentStop`
@@ -61,7 +62,8 @@ request failed for good, the lead too: no agentStop follows it. Its
 harness's errors to (`unknown` for one it does not know), and `detail` the
 harness's error text, "" when it gives none. `sessionEnded` is the session
 ending, its `agent` null and its `reason` one of the vocabulary's
-`endReasons`. None of these has a tool, so none has `tool`, `input` or
+`endReasons`, its `context_peak_tokens` that of the session's main agent,
+`null` when unknown. None of these has a tool, so none has `tool`, `input` or
 `output`.
 
 A sessionStart, afterTool, agentStart or promptExpansion hook only adds
@@ -184,12 +186,14 @@ class ContextSize:
 @dataclass(frozen=True, slots=True)
 class Usage:
     """The tokens an agent's own requests used; a count not reported is None,
-    never 0. `input` includes the cached tokens."""
+    never 0. `input` includes the cached tokens; `context_peak` is the most
+    context one request sent, its cached tokens too."""
 
     input: int | None = None
     output: int | None = None
     cache_read: int | None = None
     cache_write: int | None = None
+    context_peak: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,13 +329,16 @@ class AgentError:
 
 @dataclass(frozen=True, slots=True)
 class SessionEnded:
-    """The session ended. It is no agent's: the wire's `agent` is null."""
+    """The session ended. It is no agent's: the wire's `agent` is null.
+    `context_peak` is the most context one of its main agent's requests sent,
+    None when unknown."""
 
     session: SessionId
     cwd: Path
     reason: EndReason
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    context_peak: int | None = field(default=None, kw_only=True)
 
 
 type Event = (
@@ -745,6 +752,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "harness": str(harness),
             "transcript_path": transcript,
             "reason": str(reason),
+            "context_peak_tokens": peak,
         }:
             return SessionEnded(
                 SessionId(session),
@@ -752,6 +760,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 EndReason(reason),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                context_peak=parse_count(peak),
             )
         case _:
             raise ValueError(
@@ -808,6 +817,7 @@ USAGE_KEYS = (
     "output_tokens",
     "cache_read_input_tokens",
     "cache_write_input_tokens",
+    "context_peak_tokens",
 )
 
 
@@ -895,8 +905,10 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
             return json.dumps(common)
         case AgentError(kind=kind, detail=detail):
             return json.dumps(common | {"error_type": kind.value, "detail": detail})
-        case SessionEnded(reason=reason):
-            return json.dumps(common | {"reason": reason.value})
+        case SessionEnded(reason=reason, context_peak=peak):
+            return json.dumps(
+                common | {"reason": reason.value, "context_peak_tokens": peak}
+            )
         case PromptExpansion(skill=skill, args=args):
             return json.dumps(common | {"skill": skill, "args": args})
         case AgentStop(
@@ -971,7 +983,13 @@ def emit_usage(usage: Usage | None) -> Json:
         case None:
             return None
         case Usage():
-            counts = (usage.input, usage.output, usage.cache_read, usage.cache_write)
+            counts = (
+                usage.input,
+                usage.output,
+                usage.cache_read,
+                usage.cache_write,
+                usage.context_peak,
+            )
             return {
                 key: count
                 for key, count in zip(USAGE_KEYS, counts, strict=True)

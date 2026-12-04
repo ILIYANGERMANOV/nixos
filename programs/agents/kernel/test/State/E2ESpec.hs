@@ -2946,7 +2946,12 @@ spec = describe "the state binary" $ do
                             handBack agent usage message =
                                 succeeded
                                     =<< hook hookBin repo "handback" (reportedUsing repo (explorer agent) usage message)
-                            tokens = object ["input_tokens" .= (1200 :: Int), "output_tokens" .= (300 :: Int)]
+                            tokens =
+                                object
+                                    [ "input_tokens" .= (1200 :: Int)
+                                    , "output_tokens" .= (300 :: Int)
+                                    , "context_peak_tokens" .= (900 :: Int)
+                                    ]
                         for_ ["e1", "e2", "e3", "e4", "e1"] spawn
                         for_ ["e1", "e2", "e3"] bind
                         _ <- handBack "e1" tokens (ready "")
@@ -2972,10 +2977,23 @@ spec = describe "the state binary" $ do
                                        ]
                         [ map
                             (`field` payload)
-                            ["input_tokens", "output_tokens", "cache_read_input_tokens"]
+                            [ "input_tokens"
+                            , "output_tokens"
+                            , "cache_read_input_tokens"
+                            , "context_peak_tokens"
+                            ]
                           | ("span_ended", payload) <- take 5 spans
                           ]
-                            `shouldBe` [[Just (Number 1200), Just (Number 300), Nothing]]
+                            `shouldBe` [[Just (Number 1200), Just (Number 300), Nothing, Just (Number 900)]]
+                        ( succeeded
+                                =<< state
+                                    bin
+                                    repo
+                                    [ "sql"
+                                    , "SELECT agent_role, count(*) AS spans, max(context_peak_tokens) AS peak FROM spans GROUP BY agent_role"
+                                    ]
+                            )
+                            `shouldReturn` ["agent_role\tspans\tpeak", "Explore\t4\t900"]
                         [field "brief" payload | ("span_started", payload) <- take 1 spans]
                             `shouldBe` [Just "state brief"]
 
@@ -3079,7 +3097,7 @@ spec = describe "the state binary" $ do
                             )
                             `shouldBe` ( [Just "e7", Just "e8"]
                                        , [Just "no_handback", Just "no_handback"]
-                                       , [object ["reason" .= String "exited"]]
+                                       , [object ["reason" .= String "exited", "context_peak_tokens" .= (180000 :: Int)]]
                                        )
                         take 1 [payload | ("agent_error", payload) <- observed]
                             `shouldBe` [ object
@@ -3718,10 +3736,16 @@ erredWith repo agent kind detail =
         agent
         ["event" .= String "agentError", "error_type" .= kind, "detail" .= detail]
 
--- | The session ending for this neutral reason.
+-- | The session ending for this neutral reason, its lead's context peak 180000 tokens.
 sessionEndedFor :: Repo -> Text -> String
 sessionEndedFor repo reason =
-    hookEvent repo Null ["event" .= String "sessionEnded", "reason" .= reason]
+    hookEvent
+        repo
+        Null
+        [ "event" .= String "sessionEnded"
+        , "reason" .= reason
+        , "context_peak_tokens" .= (180000 :: Int)
+        ]
 
 -- | The run's span events, each its type and payload, in log order.
 spanEvents :: Repo -> Text -> IO [(Text, Value)]

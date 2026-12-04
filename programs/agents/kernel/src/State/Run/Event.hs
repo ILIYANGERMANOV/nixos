@@ -502,19 +502,21 @@ data TokenWord = ReadyWord | NeedsDecisionWord | AwaitWord | BlockedWord | Faile
 
 {- | The tokens a span's own requests used, its children's aside. A count the
 harness did not report is 'Nothing', never 0. @inputTokens@ includes the
-two cache counts.
+two cache counts. @contextPeakTokens@ is the most context one request sent,
+its input with both cache counts: how full the agent's context got.
 -}
 data Usage = Usage
     { inputTokens :: Maybe Natural
     , outputTokens :: Maybe Natural
     , cacheReadTokens :: Maybe Natural
     , cacheWriteTokens :: Maybe Natural
+    , contextPeakTokens :: Maybe Natural
     }
     deriving stock (Eq, Show)
 
 -- | No count reported: what a hand-back piped in by hand knows.
 unreported :: Usage
-unreported = Usage Nothing Nothing Nothing Nothing
+unreported = Usage Nothing Nothing Nothing Nothing Nothing
 
 -- | A question as it reached this run, and the step the run was at.
 data Asking = Asking {question :: Question, step :: StateName, from :: Asker}

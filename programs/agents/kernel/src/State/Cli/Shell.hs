@@ -1020,7 +1020,7 @@ agentsEnded steps input call = \case
                     <*> agentEnded steps call.session (const True) agent
             Main -> pure ""
         pure (observed <> own)
-    EndsSession reason -> observedInSession call.session (pure (Observation.SessionEnded reason))
+    EndsSession reason peak -> observedInSession call.session (pure (Observation.SessionEnded reason peak))
   where
     stopped also under agent =
         (<>)

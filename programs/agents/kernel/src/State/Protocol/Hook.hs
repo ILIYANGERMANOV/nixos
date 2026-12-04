@@ -136,7 +136,7 @@ import State.Protocol.Binding (
     bindingIn,
  )
 import State.Role (drawnOutcomes, leads)
-import State.Run.Codec (usageOf, watchdogWaitOf)
+import State.Run.Codec (ijsonNatural, usageOf, watchdogWaitOf)
 import State.Run.Event (
     AgentRole (..),
     Branch,
@@ -250,8 +250,10 @@ data HookEvent
       follows.
       -}
       AgentError Call ErrorKind Text
-    | -- | The caller's session ended, and why.
-      SessionEnded Call SessionEndReason
+    | {- | The caller's session ended, and why, with the most context one of
+      its main agent's requests sent, when the harness reports it.
+      -}
+      SessionEnded Call SessionEndReason (Maybe Natural)
     deriving stock (Eq, Show)
 
 {- | A hook's caller; a hook naming an empty session names none. The harness
@@ -275,7 +277,7 @@ callOf = \case
     PromptExpansion call _ _ -> call
     AgentStop call _ _ _ _ -> call
     AgentError call _ _ -> call
-    SessionEnded call _ -> call
+    SessionEnded call _ _ -> call
 
 {- | The harness's id of one tool call (OpenTelemetry's
 @gen_ai.tool.call.id@): a spawn's before and after events share it.
@@ -399,7 +401,9 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     <$> (o .: "error_type" >>= named "error_type" errorKindText)
                     <*> o .: "detail"
             "sessionEnded" ->
-                SessionEnded call <$> (o .: "reason" >>= named "reason" sessionEndReasonText)
+                SessionEnded call
+                    <$> (o .: "reason" >>= named "reason" sessionEndReasonText)
+                    <*> (o .: "context_peak_tokens" >>= traverse ijsonNatural)
             other ->
                 fail
                     ( "no event "
@@ -530,8 +534,8 @@ data End
       text: it stopped with no hand-back.
       -}
       Fails Key ErrorKind Text
-    | -- | The caller's session ended, and why.
-      EndsSession SessionEndReason
+    | -- | The caller's session ended, and why, with its main agent's context peak.
+      EndsSession SessionEndReason (Maybe Natural)
     deriving stock (Eq, Show)
 
 {- | What the hook asks of the run, 'Nothing' when it has nothing to do: a
@@ -635,7 +639,7 @@ wants steps hook event = case hook of
     StopHook -> case event of
         AgentStop call running usage message waits -> Right (Just (Ends (Stops (keyOf call.agent) running usage message waits)))
         AgentError call kind detail -> Right (Just (Ends (Fails (keyOf call.agent) kind detail)))
-        SessionEnded _ reason -> Right (Just (Ends (EndsSession reason)))
+        SessionEnded _ reason peak -> Right (Just (Ends (EndsSession reason peak)))
         -- The id of the agent a call stopped is in its input, as @agent_hook.py@ passes it.
         AfterTool _ tool _ input _ ->
             Right
@@ -1091,7 +1095,7 @@ toldOf job said = case job of
     Ends (StopsAgent _) -> Note said
     -- The harness drops what a hook says at an error or a session's end.
     Ends (Fails {}) -> Quiet
-    Ends (EndsSession _) -> Quiet
+    Ends (EndsSession {}) -> Quiet
 
 -- | @agent_hook.py@'s @emit_result@: nothing when there is nothing to say.
 encodeReply :: Reply -> Maybe LBS.ByteString

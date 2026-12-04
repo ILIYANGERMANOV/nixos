@@ -121,6 +121,7 @@ usages = st.none() | st.builds(
     st.none() | counts,
     st.none() | counts,
     st.none() | counts,
+    st.none() | counts,
 )
 # Times as the wire carries them: UTC, to the millisecond.
 times = st.datetimes(
@@ -219,6 +220,7 @@ events: st.SearchStrategy[Event] = st.one_of(
         st.sampled_from(EndReason),
         harness=harnesses,
         transcript=st.none() | transcripts,
+        context_peak=st.none() | counts,
     ),
 )
 contexts = st.none() | texts
@@ -308,7 +310,11 @@ AGENT_ERROR: dict[str, Json] = ANY | {
     "error_type": "rate_limited",
     "detail": "",
 }
-SESSION_ENDED: dict[str, Json] = ANY | {"event": "sessionEnded", "reason": "exited"}
+SESSION_ENDED: dict[str, Json] = ANY | {
+    "event": "sessionEnded",
+    "reason": "exited",
+    "context_peak_tokens": None,
+}
 
 
 def without(wire: dict[str, Json], key: str) -> Json:
@@ -393,6 +399,14 @@ def without(wire: dict[str, Json], key: str) -> Json:
         pytest.param(
             SESSION_ENDED | {"agent": {"id": "a", "role": None}},
             id="a session end of an agent",
+        ),
+        pytest.param(
+            without(SESSION_ENDED, "context_peak_tokens"),
+            id="a session end with no context peak key",
+        ),
+        pytest.param(
+            SESSION_ENDED | {"context_peak_tokens": -1},
+            id="a negative context peak",
         ),
         pytest.param(without(AGENT_STOP, "waits"), id="agent stop with no waits key"),
         pytest.param(
@@ -593,10 +607,15 @@ def test_an_agent_error_reads_as_the_wire_names_it() -> None:
 
 
 def test_a_session_end_reads_as_the_wire_names_it_with_no_agent() -> None:
-    wire = COMMON | {"event": "sessionEnded", "agent": None, "reason": "cleared"}
+    wire = COMMON | {
+        "event": "sessionEnded",
+        "agent": None,
+        "reason": "cleared",
+        "context_peak_tokens": 180_000,
+    }
 
     assert parse_event(json.dumps(wire)) == SessionEnded(
-        SESSION, CWD, EndReason.CLEARED, harness=CLAUDE
+        SESSION, CWD, EndReason.CLEARED, harness=CLAUDE, context_peak=180_000
     )
 
 

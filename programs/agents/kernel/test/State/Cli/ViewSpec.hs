@@ -133,7 +133,7 @@ spec = describe "the texts that need no run" $ do
                     [ fuelSet Balanced
                     , Observed
                         (AgentErrored (SubagentId (AgentId "a1b2")) RateLimited "You've hit\nyour limit")
-                    , Observed (SessionEnded EndedByExit)
+                    , Observed (SessionEnded EndedByExit Nothing)
                     ]
             showRun steps g (runAt events) (toList (logOf (started :| events)))
                 `shouldSatisfy` Text.isInfixOf

@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from random import Random
 from typing import cast
 
 import pytest
@@ -768,6 +769,7 @@ def test_a_hand_back_carries_the_sum_of_its_agents_requests() -> None:
         output=3 * 99,
         cache_read=39_987 + 59_987 + 69_987,
         cache_write=3 * 10,
+        context_peak=70_000,
     )
 
 
@@ -780,7 +782,9 @@ def test_a_request_written_over_several_lines_counts_once_by_its_last() -> None:
 
     usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
 
-    assert usage == Usage(input=66, output=47, cache_read=22, cache_write=33)
+    assert usage == Usage(
+        input=66, output=47, cache_read=22, cache_write=33, context_peak=60
+    )
 
 
 def test_a_count_one_request_does_not_report_is_missing_not_zero() -> None:
@@ -799,7 +803,9 @@ def test_a_count_one_request_does_not_report_is_missing_not_zero() -> None:
 
     usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
 
-    assert usage == Usage(input=None, output=12, cache_read=None, cache_write=33)
+    assert usage == Usage(
+        input=None, output=12, cache_read=None, cache_write=33, context_peak=6
+    )
 
 
 claude_counts = st.none() | st.integers(min_value=0, max_value=10**9)
@@ -840,6 +846,48 @@ def test_a_summed_count_is_present_iff_every_request_reports_it(
     assert (usage.input is None) == (None in fresh + read + written)
 
 
+def test_a_repeated_request_counts_once_toward_the_peak_and_the_sum() -> None:
+    lines = [
+        *model_call("m1", 1_000),
+        *model_call("m2", 9_000, THINKING, bash("t1", "ls"), read("t2")),
+        *model_call("m1", 1_000),
+    ]
+
+    usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
+
+    assert usage is not None
+    assert (usage.context_peak, usage.input) == (9_000, 10_000)
+
+
+@given(
+    st.dictionaries(
+        st.text(min_size=1, max_size=4),
+        st.tuples(
+            st.integers(min_value=0, max_value=10**9),
+            st.integers(min_value=1, max_value=3),
+        ),
+        min_size=1,
+        max_size=6,
+    ),
+    st.randoms(use_true_random=False),
+)
+def test_the_peak_is_the_largest_request_whatever_its_repeats_and_order(
+    requests: dict[str, tuple[int, int]], order: Random
+) -> None:
+    lines = [
+        line
+        for message_id, (tokens, repeats) in requests.items()
+        for _ in range(repeats)
+        for line in model_call(message_id, tokens + 13)
+    ]
+    order.shuffle(lines)
+
+    usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
+
+    assert usage is not None
+    assert usage.context_peak == max(tokens + 13 for tokens, _ in requests.values())
+
+
 def test_an_agent_whose_transcript_cannot_be_read_has_no_usage() -> None:
     assert usage_of(HANDBACK, NO_TRANSCRIPT) is None
 
@@ -854,8 +902,8 @@ def test_a_nested_spawns_tokens_are_its_own_not_its_parents() -> None:
     )
     nested_handback = HANDBACK | {"agent_id": "c3d4", "agent_type": "researcher"}
 
-    assert usage_of(HANDBACK, disk) == Usage(1_000, 99, 987, 10)
-    assert usage_of(nested_handback, disk) == Usage(50_000, 99, 49_987, 10)
+    assert usage_of(HANDBACK, disk) == Usage(1_000, 99, 987, 10, 1_000)
+    assert usage_of(nested_handback, disk) == Usage(50_000, 99, 49_987, 10, 50_000)
 
 
 SUBAGENT_STOP: JsonObject = {
@@ -875,7 +923,7 @@ def test_a_subagents_stop_carries_its_usage_and_the_leads_none() -> None:
         }
     )
 
-    assert usage_of(SUBAGENT_STOP, disk) == Usage(1_000, 99, 987, 10)
+    assert usage_of(SUBAGENT_STOP, disk) == Usage(1_000, 99, 987, 10, 1_000)
     assert usage_of(LEAD_STOP, disk) is None
 
 
@@ -1266,6 +1314,7 @@ def test_the_built_adapter_sums_a_hand_backs_whole_transcript(
         "output_tokens": 4 * 99,
         "cache_read_input_tokens": 987 + 169_961,
         "cache_write_input_tokens": 4 * 10,
+        "context_peak_tokens": 70_000,
     }
 
 
@@ -1459,6 +1508,9 @@ def detail_of(payload: JsonObject) -> str:
             raise AssertionError(f"not an agent error: {other!r}")
 
 
+SESSION_END_TRANSCRIPT = Path(cast("str", SESSION_END["transcript_path"]))
+
+
 def test_a_session_end_is_the_sessions_end_with_no_agent() -> None:
     assert parse_claude(SESSION_END, TOOLS, NO_TRANSCRIPT) == SessionEnded(
         SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
@@ -1469,6 +1521,27 @@ def test_a_session_end_is_the_sessions_end_with_no_agent() -> None:
             "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl"
         ),
     )
+
+
+def test_a_session_end_carries_the_leads_context_peak_not_a_subagents() -> None:
+    disk = transcripts(
+        {
+            SESSION_END_TRANSCRIPT: [
+                *model_call("l1", 9_000),
+                *model_call("l2", 180_000),
+                *model_call("l3", 20_000),
+            ],
+            SESSION_END_TRANSCRIPT.with_suffix("")
+            / "subagents"
+            / "agent-a1.jsonl": model_call("s1", 500_000),
+        }
+    )
+
+    match parse_claude(SESSION_END, TOOLS, disk):
+        case SessionEnded(context_peak=peak):
+            assert peak == 180_000
+        case other:
+            raise AssertionError(f"not a session end: {other!r}")
 
 
 @pytest.mark.parametrize(
@@ -1509,7 +1582,12 @@ def test_each_session_end_reason_is_its_neutral_reason(
         pytest.param(
             "sessionEnded",
             SESSION_END,
-            {"event": "sessionEnded", "agent": None, "reason": "other"},
+            {
+                "event": "sessionEnded",
+                "agent": None,
+                "reason": "other",
+                "context_peak_tokens": None,
+            },
             id="a session's end",
         ),
     ],

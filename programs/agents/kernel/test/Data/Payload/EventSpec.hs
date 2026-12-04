@@ -152,6 +152,7 @@ import State.Run.Event (
     labelsOf,
     stepTook,
     tookIn,
+    unreported,
  )
 import State.Run.EventGen (
     absolutePath,
@@ -370,7 +371,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) NoHandback (Usage Nothing Nothing Nothing Nothing)))
+                    (line 2 (SpanEnded (SpanId 1) NoHandback unreported))
             reads' payload =
                 either
                     (const False)
@@ -416,6 +417,7 @@ spec = describe "Data.Payload.Event" $ do
                         , ("output_tokens", usage.outputTokens)
                         , ("cache_read_input_tokens", usage.cacheReadTokens)
                         , ("cache_write_input_tokens", usage.cacheWriteTokens)
+                        , ("context_peak_tokens", usage.contextPeakTokens)
                         ]
                     ]
             case payloadValue (eventRow (line 2 (SpanEnded (SpanId 1) NoHandback usage))).payload of
@@ -1086,16 +1088,16 @@ eventGoldens =
     , SpanEnded
         (SpanId 5)
         (WithHandback ReadyWord "READY built\nTouches: none")
-        (Usage (Just 1200) (Just 300) (Just 800) (Just 100))
+        (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
         :| [ SpanEnded
                 (SpanId 5)
                 (WithHandback BlockedWord "BLOCKED no access")
-                (Usage (Just 10) Nothing Nothing Nothing)
-           , SpanEnded (SpanId 6) NoHandback (Usage Nothing Nothing Nothing Nothing)
+                (Usage (Just 10) Nothing Nothing Nothing Nothing)
+           , SpanEnded (SpanId 6) NoHandback unreported
            , SpanEnded
                 (SpanId 7)
                 (FinalMessage "Built it.\nAll green.")
-                (Usage (Just 50) Nothing Nothing Nothing)
+                (Usage (Just 50) Nothing Nothing Nothing Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []
@@ -1152,8 +1154,8 @@ eventGoldens =
         :| [ Observed (AgentErrored (SubagentId agent) kind "the error text")
            | kind <- [AuthFailed ..]
            ]
-    , Observed (SessionEnded EndedByClear)
-        :| map (Observed . SessionEnded) [EndedByResume ..]
+    , Observed (SessionEnded EndedByClear (Just 180000))
+        :| [Observed (SessionEnded reason Nothing) | reason <- [EndedByResume ..]]
     , Observed (WatchdogWaited waited) :| []
     ]
   where

@@ -692,10 +692,12 @@ eventOf kind obj = case kind of
                 <*> (obj .: "error_type" >>= named "error type" (parseByName errorKindText))
                 <*> obj .: "detail"
     "session_ended" ->
-        Observed . SessionEnded
-            <$> ( obj .: "reason"
-                    >>= named "session end reason" (parseByName sessionEndReasonText)
-                )
+        fmap Observed $
+            SessionEnded
+                <$> ( obj .: "reason"
+                        >>= named "session end reason" (parseByName sessionEndReasonText)
+                    )
+                <*> (obj .:? "context_peak_tokens" >>= traverse ijsonNatural)
     "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
@@ -776,7 +778,9 @@ observationData :: Observation -> Series
 observationData = \case
     AgentErrored agent kind detail ->
         agentData agent <> "error_type" .= errorKindText kind <> "detail" .= detail
-    SessionEnded reason -> "reason" .= sessionEndReasonText reason
+    SessionEnded reason peak ->
+        "reason" .= sessionEndReasonText reason
+            <> foldMap ("context_peak_tokens" .=) peak
     WatchdogWaited wait -> watchdogWaitData wait
   where
     agentData = \case

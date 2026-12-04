@@ -44,8 +44,11 @@ data Observation
       harness's error text: no hand-back follows.
       -}
       AgentErrored AgentKey ErrorKind Text
-    | -- | A harness session bound to the run ended, and why.
-      SessionEnded SessionEndReason
+    | {- | A harness session bound to the run ended, and why, with the most
+      context one of its main agent's requests sent ('Nothing' when the
+      harness did not report it).
+      -}
+      SessionEnded SessionEndReason (Maybe Natural)
     | -- | The harness's watchdog retried a failing request until it went through.
       WatchdogWaited WatchdogWait
     deriving stock (Eq, Show)
@@ -54,7 +57,7 @@ data Observation
 observationType :: Observation -> Text
 observationType = \case
     AgentErrored {} -> "agent_error"
-    SessionEnded _ -> "session_ended"
+    SessionEnded {} -> "session_ended"
     WatchdogWaited _ -> "watchdog_wait"
 
 -- | An observation as @state show@ lists it: one line.
@@ -69,7 +72,7 @@ observationLine = \case
             <> case Text.words detail of
                 [] -> ""
                 said -> ": " <> Text.unwords said
-    SessionEnded reason -> "session ended: " <> sessionEndReasonText reason
+    SessionEnded reason _ -> "session ended: " <> sessionEndReasonText reason
     WatchdogWaited wait ->
         "watchdog wait "
             <> timeText wait.start

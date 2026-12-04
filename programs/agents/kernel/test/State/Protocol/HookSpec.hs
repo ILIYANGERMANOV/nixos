@@ -253,7 +253,19 @@ spec = describe "the hooks" $ do
 
         it "reads a session's end and why" $
             parseHookEvent (sessionEnded "cleared")
-                `shouldBe` Right (SessionEnded (called Nothing) EndedByClear)
+                `shouldBe` Right (SessionEnded (called Nothing) EndedByClear Nothing)
+
+        it "reads a session's end with its main agent's context peak" $
+            parseHookEvent
+                ( edited
+                    (KeyMap.insert "context_peak_tokens" (Number 180000))
+                    (sessionEnded "exited")
+                )
+                `shouldBe` Right (SessionEnded (called Nothing) EndedByExit (Just 180000))
+
+        it "refuses a session end that leaves its context peak out" $
+            parseHookEvent (without "context_peak_tokens" (sessionEnded "exited"))
+                `shouldSatisfy` isLeft
 
         it "refuses a session end of a reason the vocabulary has not" $
             parseHookEvent (sessionEnded "logout") `shouldSatisfy` isLeft
@@ -445,11 +457,11 @@ spec = describe "the hooks" $ do
                            ]
 
         it "ends the session, and runs no other hook at an error or a session's end" $
-            ( wants steps StopHook (SessionEnded (called Nothing) EndedByExit)
-            , wants steps ResumeHook (SessionEnded (called Nothing) EndedByExit)
+            ( wants steps StopHook (SessionEnded (called Nothing) EndedByExit (Just 7))
+            , wants steps ResumeHook (SessionEnded (called Nothing) EndedByExit Nothing)
             , wants steps BindHook (AgentError (called Nothing) UnknownError "")
             )
-                `shouldBe` ( Right (Just (Ends (EndsSession EndedByExit)))
+                `shouldBe` ( Right (Just (Ends (EndsSession EndedByExit (Just 7))))
                            , Left "state-hook resume does not run at sessionEnded"
                            , Left "state-hook bind does not run at agentError"
                            )
@@ -911,7 +923,7 @@ explored = Spawn spawnCall (AgentRole "Explore") "find the hooks" Nothing
 
 -- | Tokens an agent reports, the cache writes not.
 tokens :: Usage
-tokens = Usage (Just 1200) (Just 300) (Just 1000) Nothing
+tokens = Usage (Just 1200) (Just 300) (Just 1000) Nothing (Just 700)
 
 message :: Text -> Object
 message text = KeyMap.fromList [("message", String text)]
@@ -990,7 +1002,11 @@ sessionEnded :: Text -> LBS.ByteString
 sessionEnded reason =
     encodeObject
         ( common Null
-            <> KeyMap.fromList [("event", "sessionEnded"), ("reason", String reason)]
+            <> KeyMap.fromList
+                [ ("event", "sessionEnded")
+                , ("reason", String reason)
+                , ("context_peak_tokens", Null)
+                ]
         )
 
 -- | This agent stopping, these agents running.
@@ -1146,7 +1162,7 @@ errorOf = \case
 
 reasonOf :: HookEvent -> Maybe SessionEndReason
 reasonOf = \case
-    SessionEnded _ reason -> Just reason
+    SessionEnded _ reason _ -> Just reason
     SessionStart _ _ -> Nothing
     BeforeTool {} -> Nothing
     AfterTool {} -> Nothing

@@ -11,7 +11,8 @@ name is `other`, which only hooks naming no tools see.
 
 A shell call's `history` and a tool result's `context` come from the calling
 agent's own transcript, its last TAIL_BYTES only. A subagent's hand-back and
-its stop carry the `usage` of its whole transcript. A stop's `final_message`
+its stop carry the `usage` of its whole transcript, and a session's end the
+context peak of the lead's. A stop's `final_message`
 is Claude's `last_assistant_message`, else the last text in that tail. The
 lead's stop carries the watchdog's `waits` in its last turn, read back from
 the end of its transcript to the turn's prompt. A transcript it cannot read
@@ -315,6 +316,9 @@ def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
                 end_reason(payload.get("reason")),
                 harness=HARNESS,
                 transcript=session_transcript,
+                context_peak=context_peak(
+                    transcript(payload.get("transcript_path"), None, read.whole)
+                ),
             )
         case _:
             raise ValueError(
@@ -585,10 +589,10 @@ def last_text(lines: list[ModelLine]) -> str | None:
 
 
 def agent_usage(lines: list[ModelLine]) -> Usage | None:
-    """The sum over the agent's requests, each counted once by its last line.
-    A count is summed only when every request reports it, and there is none
-    with no request. A line with no message id names no request: Claude
-    writes one on every model call's line."""
+    """The sum over the agent's requests, each counted once by its last line,
+    and their context peak. A count is summed only when every request reports
+    it, and there is none with no request. A line with no message id names no
+    request: Claude writes one on every model call's line."""
     requests = {
         line.message_id: line.usage for line in lines if line.message_id is not None
     }
@@ -601,7 +605,22 @@ def agent_usage(lines: list[ModelLine]) -> Usage | None:
                 summed([usage.output for usage in usages]),
                 summed([usage.cache_read for usage in usages]),
                 summed([usage.cache_write for usage in usages]),
+                context_peak(lines),
             )
+
+
+def context_peak(lines: list[ModelLine]) -> int | None:
+    """The most context one request sent: the largest `input` of a line
+    that names its request, None when none reports it. A request's lines
+    may repeat: a max counts each request once whatever the repeats."""
+    return max(
+        (
+            line.usage.input
+            for line in lines
+            if line.message_id is not None and line.usage.input is not None
+        ),
+        default=None,
+    )
 
 
 def summed(counts: list[int | None]) -> int | None:

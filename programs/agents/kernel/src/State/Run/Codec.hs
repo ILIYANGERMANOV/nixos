@@ -301,13 +301,17 @@ ijsonNatural n
     | toInteger n <= maxIJsonInteger = pure n
     | otherwise = fail (show n <> " is no I-JSON integer: it is 2^53 or more")
 
--- | A span's token counts, GenAI's @gen_ai.usage.*@: a count not reported is left out, never 0.
+{- | A span's token counts, GenAI's @gen_ai.usage.*@: a count not reported is
+left out, never 0. GenAI names no context peak, so @context_peak_tokens@ is
+our own name, after its usage keys.
+-}
 usageData :: Usage -> Series
 usageData usage =
     foldMap ("input_tokens" .=) usage.inputTokens
         <> foldMap ("output_tokens" .=) usage.outputTokens
         <> foldMap ("cache_read_input_tokens" .=) usage.cacheReadTokens
         <> foldMap ("cache_write_input_tokens" .=) usage.cacheWriteTokens
+        <> foldMap ("context_peak_tokens" .=) usage.contextPeakTokens
 
 {- | A span's token counts from the hook's @usage@ or the log's payload: a
 count left out is not reported; one that is no I-JSON integer is refused.
@@ -319,6 +323,7 @@ usageOf obj =
         <*> count "output_tokens"
         <*> count "cache_read_input_tokens"
         <*> count "cache_write_input_tokens"
+        <*> count "context_peak_tokens"
   where
     count key = obj .:? key >>= traverse ijsonNatural
 

@@ -691,6 +691,9 @@ CREATE TABLE spans (
   cache_read_input_tokens  INTEGER,
   -- gen_ai.usage.cache_write.input_tokens: the part of input_tokens written to a cache.
   cache_write_input_tokens INTEGER,
+  -- The most context one of the agent's requests sent, cached tokens included: how full its context got.
+  -- Not a GenAI attribute: GenAI counts each request's input_tokens and names no peak.
+  context_peak_tokens      INTEGER,
   -- The brief the agent was given, in full.
   brief                    TEXT    NOT NULL,
   -- The agent's hand-back text, in full. NULL while running, and when it ended with none.
