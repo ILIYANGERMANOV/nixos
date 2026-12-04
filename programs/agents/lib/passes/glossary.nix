@@ -14,7 +14,7 @@ let
   glossary =
     seeds: file:
     let
-      defined = entries (builtins.readFile file);
+      defined = entries (lib.fileContents file);
       missing = lib.filter (term: !lib.elem (lib.toLower term) defined) seeds;
     in
     if missing == [ ] then

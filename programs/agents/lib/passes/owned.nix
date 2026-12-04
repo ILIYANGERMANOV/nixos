@@ -91,7 +91,7 @@ let
       )
     ) (lib.filter (rule: rule.owner != null) rules);
 
-  contents = file: normal (builtins.readFile file);
+  contents = file: normal (lib.fileContents file);
 
   holds =
     text: phrase:
@@ -122,8 +122,9 @@ let
 
   sameFile = a: b: toString a == toString b;
 
-  # A path as a reader finds it, below programs/agents.
-  name = file: lib.removePrefix "${toString ../..}/" (toString file);
+  # A path as a reader finds it, below programs/agents. A path literal to that
+  # folder would read to Deslop as an import cycle through its default.nix.
+  name = file: lib.last (lib.splitString "/programs/agents/" (toString file));
 
   filesIn = lib.concatMap lib.filesystem.listFilesRecursive;
 
