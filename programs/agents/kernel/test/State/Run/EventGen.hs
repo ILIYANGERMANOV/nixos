@@ -486,7 +486,7 @@ genPath = Gen.string (Range.linear 1 30) Gen.unicode
 genSaid :: Gen Said
 genSaid =
     Gen.choice
-        [ Finished <$> genOneLine
+        [ Finished <$> genOneLine <*> Gen.enumBounded
         , AsksUp <$> genQId
         , Awaits <$> Gen.enumBounded <*> genOneLine
         , Ended <$> (Stop <$> Gen.enumBounded <*> genText)
@@ -1026,9 +1026,16 @@ genReading =
             <*> genOneLine
             <*> genOneLine
             <*> Gen.maybe (Obvious <$> genOneLine)
+            <*> Gen.enumBounded
 
 genProposal :: Gen Proposal
-genProposal = Proposal <$> genOneLine <*> genOneLine <*> genOneLine <*> Gen.maybe genBasis
+genProposal =
+    Proposal
+        <$> genOneLine
+        <*> genOneLine
+        <*> genOneLine
+        <*> Gen.maybe genBasis
+        <*> Gen.enumBounded
 
 genBasis :: Gen Basis
 genBasis = Gen.choice [AnsweredBy <$> genEventId, Obvious <$> genOneLine]

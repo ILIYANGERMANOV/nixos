@@ -78,6 +78,7 @@ import State.Run.Ask (
     Parent (..),
     Principal (ByRole),
     Question (..),
+    byWeight,
     kindName,
     oneLineText,
     qidText,
@@ -192,7 +193,7 @@ showRun steps g state kept =
                ]
             <> section "reviewers:" (reviewerLines state)
             <> section "pending:" (pendingLines state)
-            <> section "rulings:" (map rulingLine state.rulings)
+            <> section "rulings:" (map rulingLine (byWeight state.rulings))
             <> section "answered:" (map answerLine state.answers)
             <> section
                 "labels:"

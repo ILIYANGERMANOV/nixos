@@ -23,6 +23,7 @@ import State.Protocol.Advice (
  )
 import State.Protocol.Record (Option (..))
 import State.Role (AgentRole (..))
+import State.Run.Ask (Weight (..))
 import State.Run.Event (
     Event (..),
     LedFlow (..),
@@ -109,7 +110,7 @@ spec = describe "a 10x run inline under a Scope" $ do
         toFanOut
             <> [ logged (Spawned (childOf "c1" "t1"))
                , logged
-                    (HandedBack (runId "c1") (Just (refTo "t1")) (Finished (oneLine "PR #1")))
+                    (HandedBack (runId "c1") (Just (refTo "t1")) (Finished (oneLine "PR #1") Routine))
                ]
     held = bare ["held", "t1", wake]
     merged = handedBack <> [bare ["task", "t1", "merged", pr]]

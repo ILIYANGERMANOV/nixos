@@ -40,7 +40,7 @@ spec = describe "State.Run.Ask" $ do
     -- refuses decides alone; one that passes on, and may, hands the parent the
     -- question raised to its reading.
     it "handlers_compose" . hedgehog $ do
-        (child@(_, reading), parent) <- forAll ((,) <$> genRung <*> genRung)
+        (child@(_, _, _, reading), parent) <- forAll ((,) <$> genRung <*> genRung)
         question <- forAll genQuestion
         let raised = Question question.qid (raise question.kind reading.kind) question.text
             expected = case (reading.choice, rung child question) of
@@ -76,49 +76,53 @@ spec = describe "State.Run.Ask" $ do
 
     describe "triage" $ do
         it "refuses a ruling where the row forwards" $
-            triage Lead (Reading Design (RuleOn proposal)) (asking Design)
+            beforeConfirm Lead (Reading Design (RuleOn proposal)) (asking Design)
                 `shouldBe` Left (MayNotRule Lead Design)
 
         it "refuses a Security ruling with no basis" $
-            triage Orchestrator (Reading Security (RuleOn proposal)) (asking Security)
+            beforeConfirm
+                Orchestrator
+                (Reading Security (RuleOn proposal))
+                (asking Security)
                 `shouldBe` Left (NoBasis qid)
 
         it "accepts a Security ruling that names its basis" $
             fmap
                 ruledBasis
-                (triage Orchestrator (Reading Security (RuleOn based)) (asking Security))
+                (beforeConfirm Orchestrator (Reading Security (RuleOn based)) (asking Security))
                 `shouldBe` Right (Just (Obvious (oneLine "the user named the key")))
 
         it "never re-tags away from Security" $
-            triage Orchestrator (Reading Pick PassOn) (asking Security)
+            beforeConfirm Orchestrator (Reading Pick PassOn) (asking Security)
                 `shouldBe` Right (Forward (asking Security))
 
         it "raises a question to Security, so the raised row decides" $
-            triage Lead (Reading Security PassOn) (asking Design)
+            beforeConfirm Lead (Reading Security PassOn) (asking Design)
                 `shouldBe` Right (Forward (asking Security))
 
         it "refuses a forward of a Fact at the 10x, so no Fact reaches the user" $
-            triage Orchestrator (Reading Fact PassOn) (asking Fact)
+            beforeConfirm Orchestrator (Reading Fact PassOn) (asking Fact)
                 `shouldBe` Left (MustAnswer Orchestrator Fact)
 
         it
             "lets the engineer and the 10x forward a Pick, so the user's may cell is reachable"
             $ map
-                (\role -> triage role (Reading Pick PassOn) (asking Pick))
+                (\role -> beforeConfirm role (Reading Pick PassOn) (asking Pick))
                 [Lead, Orchestrator]
                 `shouldBe` [Right (Forward (asking Pick)), Right (Forward (asking Pick))]
 
         it "refuses a forward at the user, the top of the chain" $
-            triage User (Reading Pick PassOn) (asking Pick)
+            beforeConfirm User (Reading Pick PassOn) (asking Pick)
                 `shouldBe` Left (MustAnswer User Pick)
 
         it "refuses any choice on a kind the row never sees" $
-            triage User (Reading Fact (RuleOn proposal)) (asking Fact)
+            beforeConfirm User (Reading Fact (RuleOn proposal)) (asking Fact)
                 `shouldBe` Left (NeverAskedOf User Fact)
 
         it "lets the LLM rule or forward where the row answers under a condition" $
             map
-                (\choice -> isRuled (triage Orchestrator (Reading Design choice) (asking Design)))
+                ( \choice -> isRuled (beforeConfirm Orchestrator (Reading Design choice) (asking Design))
+                )
                 [RuleOn proposal, PassOn]
                 `shouldBe` [True, False]
 
@@ -126,8 +130,8 @@ spec = describe "State.Run.Ask" $ do
         it "lets the parent rule on what the child forwards" $
             fmap
                 ruledQid
-                ( ( triage Lead (Reading Design PassOn)
-                        `andThen` triage Orchestrator (Reading Design (RuleOn proposal))
+                ( ( beforeConfirm Lead (Reading Design PassOn)
+                        `andThen` beforeConfirm Orchestrator (Reading Design (RuleOn proposal))
                   )
                     (asking Design)
                 )
@@ -136,8 +140,8 @@ spec = describe "State.Run.Ask" $ do
         it "stops at the first ruling, so the parent never sees it" $
             fmap
                 ruledQid
-                ( ( triage Lead (Reading Fact (RuleOn proposal))
-                        `andThen` triage User (Reading Fact PassOn)
+                ( ( beforeConfirm Lead (Reading Fact (RuleOn proposal))
+                        `andThen` beforeConfirm User (Reading Fact PassOn)
                   )
                     (asking Fact)
                 )
@@ -146,24 +150,103 @@ spec = describe "State.Run.Ask" $ do
     describe "ask" $ do
         it
             "sends a role's own question its row forwards to the user who started the run"
-            $ ask (ByUser OwnPr) Lead Design `shouldBe` Up TheUser
+            $ ask (upFrom Planning (ByUser OwnPr)) Lead Design `shouldBe` Up TheUser
 
         it "hands a forwarded question back to the parent run" $
             ask
-                (ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
+                ( upFrom
+                    Planning
+                    (ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
+                )
                 Lead
                 Design
                 `shouldBe` Up (ParentRun (runId "p1"))
 
         it "leaves a question the role's row may answer to the role" $
-            ask (ByUser OwnPr) Lead Fact `shouldBe` AnswerSelf
+            ask (upFrom Planning (ByUser OwnPr)) Lead Fact `shouldBe` AnswerSelf
 
         it "forwards the engineer's Confirm at every Fuel: its row never answers it" $
-            ask (ByUser OwnPr) Lead Confirm `shouldBe` Up TheUser
+            ask (upFrom Planning (ByUser OwnPr)) Lead Confirm `shouldBe` Up TheUser
 
         it
             "forwards the 10x's own Confirm: no confirmed breakdown exists yet for it to fit"
-            $ ask (ByUser OwnPr) Orchestrator Confirm `shouldBe` Up TheUser
+            $ ask (upFrom Planning (ByUser OwnPr)) Orchestrator Confirm `shouldBe` Up TheUser
+
+        it "keeps a question bound for the user with the run once its plan is confirmed" $
+            map
+                (ask (upFrom Confirmed (ByUser OwnPr)) Lead)
+                [Design, Scope, Confirm, Security, Stuck]
+                `shouldBe` replicate 5 AnswerSelf
+
+        it "still hands a confirmed run's question to the parent run or the caller" $
+            map
+                (\principal -> ask (upFrom Confirmed principal) Lead Design)
+                [ ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
+                , ByCaller OwnPr
+                ]
+                `shouldBe` [Up (ParentRun (runId "p1")), Up TheCaller]
+
+        it
+            "never sends a confirmed run's question to the user, and changes nothing else"
+            . hedgehog
+            $ do
+                principal <- forAll genPrincipal
+                role <- forAll Gen.enumBounded
+                kind <- forAll Gen.enumBounded
+                let planning = ask (upFrom Planning principal) role kind
+                cover 5 "bound for the user while planning" (planning == Up TheUser)
+                ask (upFrom Confirmed principal) role kind === case planning of
+                    Up TheUser -> AnswerSelf
+                    other -> other
+
+    describe "route" $ do
+        it "keeps a question put to the user with the run once its plan is confirmed" $
+            route ToUser (upFrom Confirmed (ByUser OwnPr)) Lead (asking Pick)
+                `shouldBe` Right AnswerSelf
+
+        it "still refuses a Fact put to the user, which the row answers" $
+            route ToUser (upFrom Confirmed (ByUser OwnPr)) Lead (asking Fact)
+                `shouldBe` Left (MustAnswer Lead Fact)
+
+    describe "once the run's plan is confirmed under the user" $ do
+        it "accepts a ruling the row forwards" $
+            fmap
+                ruledQid
+                ( triage
+                    (sendUp Confirmed TheUser)
+                    Lead
+                    (Reading Design (RuleOn proposal))
+                    (asking Design)
+                )
+                `shouldBe` Right (Just qid)
+
+        it "still refuses a Security ruling with no basis" $
+            triage
+                (sendUp Confirmed TheUser)
+                Lead
+                (Reading Security (RuleOn proposal))
+                (asking Security)
+                `shouldBe` Left (NoBasis qid)
+
+        it "refuses a forward to the user" $
+            triage (sendUp Confirmed TheUser) Lead (Reading Design PassOn) (asking Design)
+                `shouldBe` Left (ConfirmedRules qid Design)
+
+        it "still forwards to a parent run, which is not the user" $
+            triage
+                (sendUp Confirmed (ParentRun (runId "p1")))
+                Lead
+                (Reading Design PassOn)
+                (asking Design)
+                `shouldBe` Right (Forward (asking Design))
+
+        it "still refuses a ruling the row forwards to a parent run" $
+            triage
+                (sendUp Confirmed (ParentRun (runId "p1")))
+                Lead
+                (Reading Design (RuleOn proposal))
+                (asking Design)
+                `shouldBe` Left (MayNotRule Lead Design)
 
     it "spells a question on one line as #360's wire format" $
         questionLine (Question qid Design (oneLine "change the data model?"))
@@ -171,10 +254,51 @@ spec = describe "State.Run.Ask" $ do
 
     it "writes a hand-back's first line, its run, then a line per ruling" $
         fmap
-            (\ruling -> handback "READY https://example.test/pr/1" (runId "r7f2") [ruling])
-            (rule Orchestrator Security (asking Security) based)
+            (\ruling -> handback "READY https://example.test/pr/1" (runId "r7f2") [] [ruling])
+            (rule (Up TheUser) Orchestrator Security (asking Security) based)
             `shouldBe` Right
                 "READY https://example.test/pr/1\nRun: r7f2\nRuling r7f2:3 Security: yes - reversible - an hour - basis: obvious: the user named the key\n"
+
+    it
+        "lists a hand-back's IMPORTANT rulings first, marked, each weight in its order"
+        $ fmap
+            (handback "READY ref" (runId "r7f2") [])
+            ( traverse
+                (\(n, weight) -> rule (Up TheUser) Orchestrator Pick (pick n) proposal {weight})
+                [(1, Routine), (2, Important), (3, Routine), (4, Important)]
+            )
+            `shouldBe` Right
+                ( Text.unlines
+                    [ "READY ref"
+                    , "Run: r7f2"
+                    , "Ruling IMPORTANT r7f2:2 Pick: yes - reversible - an hour"
+                    , "Ruling IMPORTANT r7f2:4 Pick: yes - reversible - an hour"
+                    , "Ruling r7f2:1 Pick: yes - reversible - an hour"
+                    , "Ruling r7f2:3 Pick: yes - reversible - an hour"
+                    ]
+                )
+
+    it "orders rulings by weight, Important first, each weight's order kept"
+        . hedgehog
+        $ do
+            rulings <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 0 6)
+                        ( Gen.mapMaybe
+                            (either (const Nothing) Just)
+                            (rule (Up TheUser) Orchestrator Pick <$> genQuestion <*> genProposal)
+                        )
+                    )
+            let weighing weight = filter ((== weight) . (.proposal.weight))
+                weights = map (.proposal.weight) (byWeight rulings)
+            cover
+                10
+                "both weights"
+                (all (\w -> not (null (weighing w rulings))) [Routine, Important])
+            map (`weighing` byWeight rulings) [Important, Routine]
+                === map (`weighing` rulings) [Important, Routine]
+            assert (and (zipWith (>=) weights (drop 1 weights)))
 
     it "keeps every hand-back line one line" . hedgehog $ do
         question <- forAll genQuestion
@@ -182,10 +306,10 @@ spec = describe "State.Run.Ask" $ do
             forAll
                 ( Gen.mapMaybe
                     (either (const Nothing) Just)
-                    (rule Orchestrator Pick <$> genQuestion <*> genProposal)
+                    (rule (Up TheUser) Orchestrator Pick <$> genQuestion <*> genProposal)
                 )
         assert (not (Text.any breaksLine (questionLine question)))
-        let handbackLines = Text.lines (handback "READY ref" (runId "r7f2") [ruling])
+        let handbackLines = Text.lines (handback "READY ref" (runId "r7f2") [] [ruling])
         length handbackLines === 3
         filter (Text.any breaksLine) handbackLines === []
 
@@ -213,7 +337,16 @@ spec = describe "State.Run.Ask" $ do
   where
     qid = QId (runId "r7f2") 3
     asking kind = Question qid kind (oneLine "a question")
-    proposal = Proposal (oneLine "yes") (oneLine "reversible") (oneLine "an hour") Nothing
+    pick n = Question (QId (runId "r7f2") n) Pick (oneLine "a question")
+    beforeConfirm = triage (sendUp Planning TheUser)
+    upFrom stage principal = sendUp stage (deliver principal)
+    proposal =
+        Proposal
+            (oneLine "yes")
+            (oneLine "reversible")
+            (oneLine "an hour")
+            Nothing
+            Routine
     based = proposal {basis = Just (Obvious (oneLine "the user named the key"))}
 
 -- | #360's table, a row per kind, a column per rung: Worker, Lead, Orchestrator, User.
@@ -231,15 +364,26 @@ table =
 genSecurity :: Gen Question
 genSecurity = (\q -> Question q.qid Security q.text) <$> genQuestion
 
--- | A role and how it reads every question it gets: a handler, shown.
-genRung :: Gen (Rung, Reading)
-genRung = (,) <$> Gen.enumBounded <*> genReading
+-- | A role at its run's stage, under whoever is above it, and how it reads every question it gets: a handler, shown.
+genRung :: Gen (PlanStage, Above, Rung, Reading)
+genRung = (,,,) <$> Gen.enumBounded <*> genAbove <*> Gen.enumBounded <*> genReading
 
-rung :: (Rung, Reading) -> Handler
-rung (role, reading) = triage role reading
+genAbove :: Gen Above
+genAbove = Gen.element [TheUser, ParentRun (runId "p1"), TheCaller]
+
+genPrincipal :: Gen Principal
+genPrincipal =
+    Gen.element
+        [ ByUser OwnPr
+        , ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
+        , ByCaller OwnPr
+        ]
+
+rung :: (PlanStage, Above, Rung, Reading) -> Handler
+rung (stage, above, role, reading) = triage (sendUp stage above) role reading
 
 -- | A question climbing these rungs, the asker's own first.
-chain :: [(Rung, Reading)] -> Handler
+chain :: [(PlanStage, Above, Rung, Reading)] -> Handler
 chain = foldr (andThen . rung) forwardAll
 
 holdsBasis :: Either Refusal Verdict -> PropertyT IO ()

@@ -362,6 +362,54 @@ spec = describe "the state binary" $ do
                                , ["one store"]
                                )
 
+        it
+            "rules on its child's Design question once the brief is confirmed, and still asks the user its own"
+            $ \repo -> do
+                architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                _ <-
+                    driveOn
+                        bin
+                        repo
+                        [ Record ["fuel.set", "low"]
+                        , Record ["architect.engineer"]
+                        , AskUser "Confirm" ["the", "brief?"]
+                        , Record ["brief.confirmed"]
+                        ]
+                w1 <- worktree repo "w1"
+                child <- directChild bin w1 architect "n1"
+                qid <-
+                    askedQid bin repo "Design" ["--from", Text.unpack child, "which", "store?"]
+                triage <- succeeded =<< state bin repo ["next"]
+                ruled <-
+                    state
+                        bin
+                        repo
+                        [ "rule"
+                        , Text.unpack qid
+                        , "--answer"
+                        , "sqlite"
+                        , "--why"
+                        , "one file"
+                        , "--cost"
+                        , "none"
+                        ]
+                _ : own <-
+                    succeeded =<< state bin repo ["ask", "--kind", "Design", "which", "queue?"]
+                ( take 1 triage
+                    , ruled.code
+                    , map ("ASK user" `Text.isPrefixOf`) own
+                    )
+                    `shouldBe` (
+                                   [ "RUN state rule "
+                                        <> qid
+                                        <> " --answer <a> --why <w> --cost <c> - Design "
+                                        <> qid
+                                        <> ": which store?"
+                                   ]
+                               , 0
+                               , [True]
+                               )
+
         it "refuses init --pr of no GitHub PR URL in the house format" $ \repo -> do
             refused <-
                 state
@@ -498,6 +546,49 @@ spec = describe "the state binary" $ do
             shown <- succeeded =<< state bin w1 ["show"]
             shown
                 `shouldContain` ["  Ruling " <> qid <> " Pick: use Y - it is simpler - none"]
+
+        it
+            "asks the user a Design question before the plan is confirmed, and rules on one after"
+            $ \repo -> do
+                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                    askDesign what = succeeded =<< state bin repo ["ask", "--kind", "Design", "which", what]
+                _ <- drive bin repo (Record ["fuel.set", "low"] : proposed)
+                _ : planning <- askDesign "store?"
+                _ <- driveOn bin repo [Record ["confirm.confirmed"]]
+                asked : confirmed <- askDesign "queue?"
+                let qid = Text.drop (Text.length "asked ") asked
+                forward <- state bin repo ["forward", Text.unpack qid]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "rule"
+                            , Text.unpack qid
+                            , "--answer"
+                            , "sqlite"
+                            , "--why"
+                            , "one file"
+                            , "--cost"
+                            , "none"
+                            ]
+                shown <- succeeded =<< state bin repo ["show"]
+                ( map ("ASK user" `Text.isPrefixOf`) planning
+                    , confirmed
+                    , (forward.code, forward.err)
+                    , filter (Text.isInfixOf ("Ruling " <> qid)) shown
+                    )
+                    `shouldBe` ( [True]
+                               , ["ANSWER yourself"]
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state forward: a forward of Design to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
+                                       , "fix: state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
+                                       ]
+                                   )
+                               , ["  Ruling " <> qid <> " Design: sqlite - one file - none"]
+                               )
 
         it "refuses a question id that is not open, listing the open ones" $ \repo -> do
             run <- startedRun bin repo
@@ -1628,6 +1719,61 @@ spec = describe "the state binary" $ do
                 stopped
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
 
+            it
+                "lists a child's IMPORTANT ruling first, and delivers its task instead of merging it"
+                $ \repo -> do
+                    parent <- tenXAtFanOut bin repo
+                    _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
+                    w1 <- worktree repo "w1"
+                    child <- childRun bin w1 parent "child" "t1"
+                    routine <- askedQid bin w1 "Pick" ["which", "lib?"]
+                    important <- askedQid bin w1 "Pick" ["which", "store?"]
+                    for_
+                        [
+                            [ "rule"
+                            , Text.unpack routine
+                            , "--answer"
+                            , "zod"
+                            , "--why"
+                            , "already used"
+                            , "--cost"
+                            , "none"
+                            ]
+                        ,
+                            [ "rule"
+                            , Text.unpack important
+                            , "--important"
+                            , "--answer"
+                            , "sqlite"
+                            , "--why"
+                            , "one file"
+                            , "--cost"
+                            , "a migration"
+                            ]
+                        ]
+                        (succeeded <=< state bin w1)
+                    shown <- succeeded =<< state bin w1 ["show"]
+                    let rulings = takeWhile ("  " `Text.isPrefixOf`) (drop 1 (dropWhile (/= "rulings:") shown))
+                    _ <-
+                        succeeded
+                            =<< stateIn
+                                bin
+                                repo
+                                ( Text.unpack
+                                    (Text.unlines (["READY " <> prUrl, "Run: " <> child] <> map Text.strip rulings))
+                                )
+                                ["handback", "engineer"]
+                    fix <- fixOf bin repo ["record", "task", "t1", "merged", prUrlString]
+                    advised <- succeeded =<< state bin repo ["next"]
+                    (rulings, fix, take 1 advised)
+                        `shouldBe` (
+                                       [ "  Ruling IMPORTANT " <> important <> " Pick: sqlite - one file - a migration"
+                                       , "  Ruling " <> routine <> " Pick: zod - already used - none"
+                                       ]
+                                   , "state record task t1 delivered " <> prUrl
+                                   , ["RUN state record task t1 delivered " <> prUrl]
+                                   )
+
         describe "an engineer's slices" $ do
             it
                 "plans slices at any step, logs a spawn recorded twice once, and refuses a cycle with a fix"
@@ -2025,6 +2171,36 @@ spec = describe "the state binary" $ do
                             ]
                 retry <- succeeded =<< state bin repo ["next"]
                 take 1 retry `shouldBe` ["SPAWN engineer --task t1 background: yes"]
+
+            it
+                "offers a child's Stuck question no forward to the user once the plan is confirmed, and refuses one"
+                $ \repo -> do
+                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
+                    for_
+                        ( ["override", "confirm", "the", "plan", "is", "written"]
+                            : ["record", "confirm.confirmed"]
+                            : drop 1 (brokenDownTo [plainTask "t1" []])
+                        )
+                        (succeeded <=< state bin repo)
+                    w1 <- worktree repo "w1"
+                    c1 <- childRun bin w1 parent "n1" "t1"
+                    relay bin repo ["HANDBACK BLOCKED no access to the registry", "Run: " <> c1]
+                    qid <- askedQid bin repo "Stuck" ["--from", Text.unpack c1, "retry?"]
+                    triage <- succeeded =<< state bin repo ["next"]
+                    forward <- state bin repo ["forward", Text.unpack qid]
+                    take 1 triage
+                        `shouldBe` [ "RUN state rule "
+                                        <> qid
+                                        <> " --answer <a> --why <w> --cost <c> - Stuck "
+                                        <> qid
+                                        <> ": retry?"
+                                   ]
+                    (forward.code, take 1 forward.err)
+                        `shouldBe` ( 2
+                                   ,
+                                       [ "state forward: a forward of Stuck to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
+                                       ]
+                                   )
 
             it "retries a stopped child's task under a fresh notes dir, once" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]

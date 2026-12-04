@@ -69,12 +69,14 @@ import State.Run.Ask (
     OneLine,
     QId (..),
     Question (..),
+    Weight (..),
     flattened,
     oneLineText,
     parseKind,
     parseOneLine,
     parseQId,
     questionLine,
+    rulingPrefix,
  )
 import State.Run.Codec (
     areaText,
@@ -162,6 +164,8 @@ data Handback = Handback
     -}
     , gaps :: [GapLine]
     -- ^ Every @Gap:@ line, in order: unlike the other trailers, each one counts.
+    , important :: [Text]
+    -- ^ Every @Ruling IMPORTANT@ line past its mark, in order: the run's rulings the user should see.
     }
     deriving stock (Eq, Show)
 
@@ -216,8 +220,19 @@ parseHandback message = do
     brief <- traverse parseBrief (trailer "Brief:")
     let remaining = Text.strip <$> trailer "Remaining:"
         gaps = mapMaybe parseGapLine rest
+        important = values (rulingPrefix Important)
     Right
-        Handback {token, run, reviewedHead, simplified, touches, brief, remaining, gaps}
+        Handback
+            { token
+            , run
+            , reviewedHead
+            , simplified
+            , touches
+            , brief
+            , remaining
+            , gaps
+            , important
+            }
   where
     (first, rest) = case Text.lines message of
         [] -> ("", [])
@@ -318,6 +333,7 @@ renderHandback handback =
                 , ("Remaining: " <>) <$> handback.remaining
                 ]
                 <> map (("Gap: " <>) . gapLineText) handback.gaps
+                <> map (rulingPrefix Important <>) handback.important
 
 -- | Line 1 of a hand-back.
 tokenLine :: Token -> Text
@@ -503,7 +519,9 @@ fromChild state fan handback = case handback.run of
     Nothing -> Left (Why "a child's hand-back names its run: add Run: <run id> as line 2")
     Just child -> case handback.token of
         Nothing -> Left NoToken
-        Just (Ready summary) -> Right (Typed (said (Finished summary) : prMoved summary) Nothing)
+        Just (Ready summary) ->
+            Right
+                (Typed (said (Finished summary (weightOf handback)) : prMoved summary) Nothing)
         Just token@(NeedsDecision need) -> case need of
             Asks question ->
                 Right
@@ -529,6 +547,12 @@ fromChild state fan handback = case handback.run of
                 Typed [said (Ended stop)] . Just
                     <$> Bifunctor.first Why (oneLine (tokenLine token))
             Nothing -> Left (Why ("line 1 is no stop: " <> tokenLine token))
+
+-- | A hand-back's weightiest ruling: 'Important' when it carries any such line.
+weightOf :: Handback -> Weight
+weightOf handback = case handback.important of
+    [] -> Routine
+    _ : _ -> Important
 
 -- | A child of a fan-out that finished or stopped: its end is heard, it hands back nothing more.
 childOver :: RunState -> RunId -> Bool

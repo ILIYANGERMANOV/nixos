@@ -122,6 +122,7 @@ import State.Run.Ask (
     QId (..),
     Question (..),
     Reply (..),
+    Weight (..),
  )
 import State.Run.Codec (taskStateKind)
 import State.Run.Epic (
@@ -1287,7 +1288,8 @@ tenXRun =
         Asked
             (Asking (Question (q n) kind (oneLine "which way?")) (StateName "engineers") from)
             mempty
-    ruling = Proposal (oneLine "this way") (oneLine "it fits") (oneLine "none")
+    ruling basis =
+        Proposal (oneLine "this way") (oneLine "it fits") (oneLine "none") basis Routine
 
 -- | The store's text of the time of 'contextRun''s line at this seq.
 at' :: Natural -> Maybe Value

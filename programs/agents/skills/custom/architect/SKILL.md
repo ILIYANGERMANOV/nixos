@@ -250,8 +250,11 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
 
    Its `state init --parent <run>` moves this run back to the talk.
 3. **Manage.** The talk goes on while it builds.
-   - Its questions come to your `state pending`: answer, park or rule each.
-     A Design or Scope call is the user's: ask it as for any `ASK`.
+   - Its questions come to your `state pending`: rule each. Its brief is
+     confirmed, so `state pending` offers only `state rule`, with its why and
+     cost, `--important` on a dangerous one, as
+     `~/.claude/skills/engineer/references/blockers.md` lists. Your own
+     `discuss` questions still go to the user.
    - CI and an answer that could not reach its run: as the **Delegate**
      rule's CI and Answers bullets in `~/.claude/skills/chief/SKILL.md`
      say.

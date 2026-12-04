@@ -10,6 +10,7 @@ import State.Run.Ask (
     Proposal (..),
     QId (..),
     Question (..),
+    Weight (..),
  )
 import State.Run.Card (Card (..), Standing (..), cards)
 import State.Run.Event
@@ -55,7 +56,13 @@ spec = do
                                , Asked (asked 5 Pick) mempty
                                , RuledOn
                                     (QId run 5)
-                                    (Proposal (oneLine "sqlite") (oneLine "one user") (oneLine "none") Nothing)
+                                    ( Proposal
+                                        (oneLine "sqlite")
+                                        (oneLine "one user")
+                                        (oneLine "none")
+                                        Nothing
+                                        Routine
+                                    )
                                , fuelSet Balanced
                                ]
                         )

@@ -19,6 +19,7 @@ may_not_rule
 must_answer
 never_asked_of
 no_basis
+confirmed_rules
 not_above
 unknown_basis
 unknown_task
@@ -35,6 +36,7 @@ not_a_round
 not_its_round
 task_exists
 task_merged
+ruled_important
 no_task_added
 task_id_taken
 task_cycle

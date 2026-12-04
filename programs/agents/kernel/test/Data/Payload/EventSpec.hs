@@ -78,6 +78,7 @@ import State.Run.Ask (
     Proposal (..),
     QId (..),
     Question (..),
+    Weight (..),
  )
 import State.Run.Codec (
     eventType,
@@ -484,6 +485,30 @@ spec = describe "Data.Payload.Event" $ do
            in map (decodeRow shipped . row) misfits
                 `shouldBe` map (Unknown . unknownOf . row) misfits
 
+    it "reads a ruling and a READY logged before weights came as routine" $
+        [ e.event
+        | (kind, payload) <-
+            [
+                ( "ruled"
+                , "{\"qid\":\"c1:3\",\"answer\":\"v2\",\"reason\":\"why\",\"cost\":\"none\",\"basis\":{\"kind\":\"none\"}}"
+                )
+            ,
+                ( "handed_back"
+                , "{\"child\":\"c1\",\"kind\":\"finished\",\"summary\":\"READY\"}"
+                )
+            ]
+        , Known e <-
+            [ decodeRow
+                shipped
+                (eventRow refused) {Row.eventType = kind, Row.payload = payload}
+            ]
+        ]
+            `shouldBe` [ RuledOn
+                            (QId (runId "c1") 3)
+                            (Proposal (oneLine "v2") (oneLine "why") (oneLine "none") Nothing Routine)
+                       , HandedBack (runId "c1") Nothing (Finished (oneLine "READY") Routine)
+                       ]
+
     it "reads an aliased type as the type it names" $
         decodeRow retiring (eventRow refused) {Row.eventType = "refusal"}
             `shouldBe` Known refused
@@ -631,7 +656,7 @@ spec = describe "Data.Payload.Event" $ do
                     { event =
                         RuledOn
                             (QId (runId "c1") 3)
-                            (Proposal (oneLine "v2") (oneLine "why") (oneLine "cost") Nothing)
+                            (Proposal (oneLine "v2") (oneLine "why") (oneLine "cost") Nothing Routine)
                     }
                 `replacing` ("\"answer\":\"v2\"", "\"answer\":\"v2\\nREADY\"")
             )
@@ -944,10 +969,11 @@ eventGoldens =
                 (runLabels ["code", "Design"])
            ]
     , RetaggedSecurity qid :| []
-    , ruled Nothing
-        :| [ ruled (Just (AnsweredBy (Numbered parent 4)))
-           , ruled (Just (AnsweredBy (Hashed (Digest "0123456789abcdef"))))
-           , ruled (Just (Obvious (oneLine "the docs say so")))
+    , ruled Nothing Routine
+        :| [ ruled (Just (AnsweredBy (Numbered parent 4))) Routine
+           , ruled (Just (AnsweredBy (Hashed (Digest "0123456789abcdef")))) Routine
+           , ruled (Just (Obvious (oneLine "the docs say so"))) Routine
+           , ruled Nothing Important
            ]
     , Forwarded qid TheUser
         :| [Forwarded qid (ParentRun parent), Forwarded qid TheCaller]
@@ -963,7 +989,7 @@ eventGoldens =
     , HandedBack
         child
         (Just t1)
-        (Finished (oneLine "READY https://github.com/o/r/pull/7"))
+        (Finished (oneLine "READY https://github.com/o/r/pull/7") Routine)
         :| [ HandedBack child (Just t1) (AsksUp qid)
            , HandedBack child (Just t1) (Awaits Ci (oneLine "https://github.com/o/r/pull/7"))
            , HandedBack
@@ -974,7 +1000,11 @@ eventGoldens =
            , HandedBack
                 child
                 Nothing
-                (Finished (oneLine "READY https://github.com/o/r/pull/7"))
+                (Finished (oneLine "READY https://github.com/o/r/pull/7") Routine)
+           , HandedBack
+                child
+                (Just t1)
+                (Finished (oneLine "READY https://github.com/o/r/pull/7") Important)
            ]
     , TaskMoved t1 (InCi pr)
         :| [ TaskMoved t1 (InReview pr)
@@ -1126,9 +1156,9 @@ eventGoldens =
     implementer = AgentRole "implementer"
     agent = AgentId "a1b2"
     payments = epicNamed "payments"
-    ruled =
+    ruled basis =
         RuledOn qid
-            . Proposal (oneLine "v2") (oneLine "the docs say so") (oneLine "an hour")
+            . Proposal (oneLine "v2") (oneLine "the docs say so") (oneLine "an hour") basis
 
 {- | A step outcome of each payload shape, named by the shape: its golden
 is @payload/outcome-<shape>.json@. Outcomes of one shape write the same keys.

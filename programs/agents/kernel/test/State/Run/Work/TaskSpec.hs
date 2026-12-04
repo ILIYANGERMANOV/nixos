@@ -14,7 +14,8 @@ import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
-import State.Run.Ask (QId (..))
+import State.Protocol.Handback (Handback (..), parseHandback)
+import State.Run.Ask (QId (..), Weight (..), handback)
 import State.Run.Event
 import State.Run.EventGen (
     genDepsEdit,
@@ -118,7 +119,7 @@ spec = describe "State.Run.Work.Task" $ do
     it "settles a task whose child finished" $
         settledAfter
             [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Finished (oneLine "PR #1"))
+            , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
             ]
             `shouldBe` Right True
 
@@ -128,7 +129,7 @@ spec = describe "State.Run.Work.Task" $ do
             let fan =
                     applied
                         [ spawned 2 [] (childFor "c1" t1)
-                        , handedBack (runId "c1") (Finished (oneLine "PR #1"))
+                        , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
                         , moved 3 t1 (InCi (Url "pr"))
                         ]
             (\f -> (settled f t1, map (.id) (spawnable [] f), ciAwaited f)) <$> fan
@@ -137,7 +138,7 @@ spec = describe "State.Run.Work.Task" $ do
     it "settles a task in CI once it is recorded in review" $
         settledAfter
             [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Finished (oneLine "PR #1"))
+            , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
             , moved 3 t1 (InCi (Url "pr"))
             , moved 4 t1 (InReview (Url "pr"))
             ]
@@ -216,7 +217,7 @@ spec = describe "State.Run.Work.Task" $ do
             asked = [spawned 2 [] (childFor "c1" t1), handedBack (runId "c1") (AsksUp asks)]
         map
             (fmap (fmap (.child.run) . (`askedBy` asks)) . applied)
-            [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1"))]]
+            [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)]]
             `shouldBe` [Right (Just (runId "c1")), Right Nothing]
 
     it
@@ -230,7 +231,7 @@ spec = describe "State.Run.Work.Task" $ do
                     ]
             map
                 (fmap (fmap (.child.run) . (`askerOf` first)) . applied)
-                [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1"))]]
+                [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)]]
                 `shouldBe` [Right (Just (runId "c1")), Right Nothing]
 
     it "settles a parked task, so the fan-out may leave" $
@@ -294,13 +295,13 @@ spec = describe "State.Run.Work.Task" $ do
     it "refuses a hand-back from a child that finished" $
         applied
             [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Finished (oneLine "PR"))
-            , handedBack (runId "c1") (Finished (oneLine "PR"))
+            , handedBack (runId "c1") (Finished (oneLine "PR") Routine)
+            , handedBack (runId "c1") (Finished (oneLine "PR") Routine)
             ]
             `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
 
     it "refuses a hand-back from a child never spawned" $
-        applied [handedBack (runId "c9") (Finished (oneLine "PR"))]
+        applied [handedBack (runId "c9") (Finished (oneLine "PR") Routine)]
             `shouldBe` Left (WorkRefused (UnknownChild (runId "c9")))
 
     it "refuses a task the breakdown lacks" $
@@ -310,7 +311,7 @@ spec = describe "State.Run.Work.Task" $ do
     it "spawns a task only once its dependency merged, not while it is in review" $ do
         let reviewed =
                 spawned 2 [] (childFor "c1" t1) twoTasks
-                    >>= handedBack (runId "c1") (Finished (oneLine "PR"))
+                    >>= handedBack (runId "c1") (Finished (oneLine "PR") Routine)
                     >>= moved 3 t1 (InReview (Url "pr"))
         map (.id) (spawnable [] twoTasks) `shouldBe` [t1]
         map (.id) . spawnable [] <$> reviewed `shouldBe` Right []
@@ -418,6 +419,42 @@ spec = describe "State.Run.Work.Task" $ do
         it "names its PR" $
             (`pullRequest` t1) <$> delivered `shouldBe` Right (Just (Url "pr"))
 
+    describe "a task whose child ruled IMPORTANT" $ do
+        let finishedAs weight =
+                applied
+                    [ spawned 2 [] (childFor "c1" t1)
+                    , handedBack (runId "c1") (Finished (oneLine "https://pr/1") weight)
+                    , moved 3 t1 (InReview (Url "https://pr/1"))
+                    ]
+        it "is ruled important only when its child's READY carried such a ruling" $
+            map (fmap (`ruledImportant` t1) . finishedAs) [Routine, Important]
+                `shouldBe` [Right False, Right True]
+        it "is refused a merge, the fix its delivery" $
+            (finishedAs Important >>= moved 4 t1 (Merged (Url "https://pr/1")))
+                `shouldBe` Left (RuledImportant t1 (Just (Url "https://pr/1")))
+        it "keeps the round from ending until it is delivered" $
+            map
+                (>>= closed)
+                [ finishedAs Important
+                , finishedAs Important >>= moved 4 t1 (Delivered (Url "https://pr/1"))
+                ]
+                `shouldBe` [Left (RuledImportant t1 (Just (Url "https://pr/1"))), Right ()]
+        it
+            "makes its run's READY important to the run above, naming the task and its PR"
+            $ map
+                ( fmap
+                    ( \fan ->
+                        (.important)
+                            <$> parseHandback
+                                (handback "READY done" (runId "sub") (importantLines fan) [])
+                    )
+                    . finishedAs
+                )
+                [Routine, Important]
+                `shouldBe` [ Right (Right [])
+                           , Right (Right ["task t1 https://pr/1: " <> deliveredWhy])
+                           ]
+
     describe "a base change" $ do
         it "replaces the task's base, and only its" $
             map (.base) . listedTasks <$> rebased t2 (OnTask t1) DepsKept twoTasks
@@ -496,7 +533,7 @@ spec = describe "State.Run.Work.Task" $ do
         let finishedInReview =
                 applied
                     [ spawned 2 [] (childFor "c1" t1)
-                    , handedBack (runId "c1") (Finished (oneLine "PR"))
+                    , handedBack (runId "c1") (Finished (oneLine "PR") Routine)
                     , moved 3 t1 (InReview (Url "pr"))
                     ]
             round1 = finishedInReview >>= moved 4 t1 (Round (Url "pr"))
@@ -511,7 +548,7 @@ spec = describe "State.Run.Work.Task" $ do
             ( (`settled` t1)
                     <$> ( round1
                             >>= spawned 5 [] (childFor "c2" t1)
-                            >>= handedBack (runId "c2") (Finished (oneLine "READY"))
+                            >>= handedBack (runId "c2") (Finished (oneLine "READY") Routine)
                             >>= moved 6 t1 (Kept (Url "pr"))
                         )
                 )
@@ -562,7 +599,7 @@ spec = describe "State.Run.Work.Task" $ do
         it "starts a fresh fan-out, the old breakdown kept as it ended" $ do
             let old =
                     spawned 2 [] (childFor "c1" t1) independent
-                        >>= handedBack (runId "c1") (Finished (oneLine "PR"))
+                        >>= handedBack (runId "c1") (Finished (oneLine "PR") Routine)
                         >>= moved 3 t1 (Merged (Url "pr"))
                         >>= held t2 (Url "pull/2")
                         >>= headed t1 (Sha "a")
@@ -654,7 +691,7 @@ awaitsCi :: TaskWork -> TaskId -> Bool
 awaitsCi fan task = case ( Work.statusOf fan task
                          , latest =<< listToMaybe (reverse (childrenOf fan task))
                          ) of
-    (Just (InCi _), Just (Finished _)) -> True
+    (Just (InCi _), Just (Finished _ _)) -> True
     _ -> False
 
 tshow :: Natural -> Text.Text
