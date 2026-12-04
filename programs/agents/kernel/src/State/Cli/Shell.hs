@@ -132,6 +132,7 @@ import State.Cli.Command (
     resumeInit,
     retryOf,
     reviewInitFix,
+    roleFamilies,
     sqlRefused,
     tenXInitFix,
     unknownEvent,
@@ -380,7 +381,7 @@ import State.Step.Artifact (
  )
 import State.Step.Catalog (outcome, termSkips)
 import State.Step.Fuel (Outcome (LevelSet))
-import State.Table (Steps, parseSteps)
+import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (equalFilePath, takeDirectory)
 import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
@@ -1372,7 +1373,7 @@ runAnswer steps call found want = case want of
                             message
                         )
              in case ( loggedAlready run.logged sources || pipedFirst
-                     , Fold.childRunsAwaited run.g run.state role
+                     , Fold.childRunsAwaited run.g run.state (familyOf steps role)
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
                        Fold.returnOf run.state role agent.agentId Nothing (endingOf message)
@@ -1395,7 +1396,7 @@ runAnswer steps call found want = case want of
     sliceSent run spawn =
         [ (sliceSentSource run.state.run started.toolCall, SliceMoved slice sent)
         | Just started <- [spawn]
-        , Just slice <- [Slice.briefSlice started.role started.brief]
+        , Just slice <- [Slice.briefSlice (familyOf steps started.role) started.brief]
         , let sent =
                 WorkerSent
                     ( fromMaybe
@@ -1407,7 +1408,7 @@ runAnswer steps call found want = case want of
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
-          , SpanStarted (spanStartOf call.harness parentIn started)
+          , SpanStarted (spanStartOf steps call.harness parentIn started)
           )
         | Just started <- [spawn]
         ]
@@ -1478,37 +1479,51 @@ outageAware act =
                     )
                 )
 
--- | The flows' step table, which the installed @state@ names in @STATE_STEPS@.
+{- | The flows' step table and the roles' families, which the installed
+@state@ names in @STATE_STEPS@ and @STATE_ROLES@: its wrapper sets both, so
+a hook, a sandbox or a bare @env -i@ call reads them as any other.
+-}
 loadSteps ::
     (Environment :> es, RoFileSystem :> es) => Eff es (Either Failure Steps)
-loadSteps =
-    lookupEnv "STATE_STEPS" >>= \case
-        Nothing ->
-            pure
-                ( Left
-                    ( Failure
-                        Outage
-                        "STATE_STEPS is not set"
-                        "it names the flows' step table"
-                        "run the installed state, which sets it"
-                    )
-                )
-        Just path -> do
-            table <- FileSystem.readBytes path
-            pure $ case parseSteps (LBS.fromStrict table) of
-                Right steps -> Right steps
-                Left whys ->
-                    Left
+loadSteps = do
+    roles <- table "STATE_ROLES" "the roles' families" parseRoles
+    either
+        (pure . Left)
+        (table "STATE_STEPS" "the flows' step table" . parseSteps)
+        roles
+  where
+    table ::
+        (Environment :> es, RoFileSystem :> es) =>
+        Text -> Text -> (LBS.ByteString -> Either [Text] a) -> Eff es (Either Failure a)
+    table name what parse =
+        lookupEnv (Text.unpack name) >>= \case
+            Nothing ->
+                pure
+                    ( Left
                         ( Failure
                             Outage
-                            ("the step table " <> Text.pack path)
-                            (Text.intercalate "; " whys)
-                            "rebuild the installed state"
+                            (name <> " is not set")
+                            ("it names " <> what)
+                            "run the installed state, which sets it"
                         )
+                    )
+            Just path -> do
+                raw <- FileSystem.readBytes path
+                pure $ case parse (LBS.fromStrict raw) of
+                    Right parsed -> Right parsed
+                    Left whys ->
+                        Left
+                            ( Failure
+                                Outage
+                                (what <> " " <> Text.pack path)
+                                (Text.intercalate "; " whys)
+                                "rebuild the installed state"
+                            )
 
 execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Text)
 execute steps = \case
     Help -> pure (Right (help steps))
+    ListRoles -> pure (Right (roleFamilies steps))
     Render block flow -> pure (Right (rendered steps block flow))
     Reviewers fuel tiered groups ->
         pure
@@ -3097,7 +3112,7 @@ settledAdvice steps facts stamp run =
         settled.state.start
         -- A child run's lead holds the run by its child run alone: its span is telemetry.
         ( filter
-            (not . Fold.leadsChildRuns settled.g . (.role))
+            (not . Fold.leadsChildRuns settled.g . (.family))
             (Hook.atWork steps settled.state)
         )
         (advise steps settled.g facts settled.state)

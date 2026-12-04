@@ -193,7 +193,10 @@ asking events = do
                             <*> Gen.nonEmpty (Range.linear 1 3) genVerbatim
                         )
               , SpanStarted
-                    <$> ( SpanStart (AgentRole "researcher") (Harness "claude-code")
+                    <$> ( SpanStart
+                            (AgentRole "researcher")
+                            (AgentRole "researcher")
+                            (Harness "claude-code")
                             <$> genText
                             <*> Gen.maybe (SpanId <$> Gen.element (dangling : spans'))
                             <*> Gen.maybe genText
@@ -341,6 +344,7 @@ contextRun =
     s1 = Just (SessionId "s1")
     spanStart parent =
         SpanStart
+            (AgentRole "researcher")
             (AgentRole "researcher")
             (Harness "claude-code")
             "a brief"

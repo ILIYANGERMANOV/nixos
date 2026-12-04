@@ -1782,7 +1782,7 @@ atLine steps g state = case state.at of
 -- | The implementers the run waits on: on a live slice, a dropped one or none.
 implementersRunning :: RunState -> Int
 implementersRunning state =
-    length (filter ((== Slice.kind.worker) . (.role)) state.workers)
+    length (filter ((== Slice.kind.worker) . (.family)) state.workers)
 
 -- | What a review run reviews, in words.
 reviewsLines :: RunFlow -> [Text]

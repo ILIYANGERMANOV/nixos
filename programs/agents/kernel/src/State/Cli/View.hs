@@ -161,7 +161,17 @@ import State.Step.Artifact (
     slugChar,
  )
 import State.Step.Catalog (AnyStep (..))
-import State.Table (Row (..), Steps, agentRoles, row, stepsRunBy)
+import State.Step.Fan qualified as Fan
+import State.Table (
+    Row (..),
+    Steps,
+    agentRoles,
+    familyOf,
+    fixer,
+    refactorer,
+    row,
+    stepsRunBy,
+ )
 
 {- | Where the run is and what it carries: step, mode, rounds, tasks,
 the tasks of each breakdown a later one replaced, questions, rulings, the
@@ -648,7 +658,7 @@ the rules its hand-back follows; the role's step names when it runs no such step
 briefSection :: Steps -> AgentRole -> StateName -> Either [StateName] Text
 briefSection steps agent name = case filter ((== name) . fst) runs of
     [] -> Left (map fst runs)
-    named -> Right (sections named <> rulesOf agent)
+    named -> Right (sections named <> rulesOf steps agent)
   where
     runs = runsOf steps agent
 
@@ -662,16 +672,16 @@ sections steps =
     Text.concat
         ["## " <> stateNameText name <> "\n\n" <> r.task <> "\n\n" | (name, r) <- steps]
 
--- | The rules every step runner's hand-back follows: the token line, then its role's 'ruleOf'.
-rulesOf :: AgentRole -> Text
-rulesOf agent = Render.handbackRule <> "\n" <> ruleOf agent
+-- | The rules every step runner's hand-back follows: the token line, then its family's 'ruleOf'.
+rulesOf :: Steps -> AgentRole -> Text
+rulesOf steps agent = Render.handbackRule <> "\n" <> ruleOf (familyOf steps agent)
 
--- | The rule a role's hand-back follows: the stop rule, a fixer's with its Touches line, or a review-lead's plan-wrong line.
+-- | The rule a family's hand-back follows: the stop rule, a fixer's with its Touches line, or a review-lead's plan-wrong line.
 ruleOf :: AgentRole -> Text
-ruleOf (AgentRole role)
-    | role `elem` ["implementer", "refactorer"] = Render.stopRule
-    | role == "fixer" = Render.stopRule <> Render.touchesRule
-    | role == "review-lead" = Render.planWrong
+ruleOf family
+    | family `elem` [Fan.implementer, refactorer] = Render.stopRule
+    | family == fixer = Render.stopRule <> Render.touchesRule
+    | family == Fan.reviewLead = Render.planWrong
     | otherwise = ""
 
 {- | How a spawned agent stands toward the run's spans as it starts: linked

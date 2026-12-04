@@ -22,9 +22,9 @@ spec = describe "State.Run.Job" $ do
         it "is its slice, its reviewer's, or the step its role runs where the run is" $
             jobsOf
                 (\role -> if role == researcher then Just (StateName "research") else Nothing)
-                [ Worker implementer 4 (OnSlice (sliceId "s1"))
-                , Worker researcher 5 OnNoNode
-                , Worker fixer 6 OnNoNode
+                [ Worker implementer implementer 4 (OnSlice (sliceId "s1"))
+                , Worker researcher researcher 5 OnNoNode
+                , Worker fixer fixer 6 OnNoNode
                 ]
                 `shouldBe` [ Job (SpanId 4) implementer (Just (OfSlice (sliceId "s1")))
                            , Job (SpanId 5) researcher (Just (Section (StateName "research")))

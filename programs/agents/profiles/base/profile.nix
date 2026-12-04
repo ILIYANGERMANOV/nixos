@@ -1,6 +1,6 @@
 # What every setup gets. agent.md reaches every agent, subagent roles included;
-# lead.md is the lead's own role, and the lead also gets the engineering, Fuel,
-# glossary and state-lead topics.
+# common.md every subagent role and no lead; lead.md is the lead's own role, and
+# the lead also gets the engineering, Fuel, glossary and state-lead topics.
 {
   mkFragment,
   mkInstructions,
@@ -35,6 +35,13 @@
       (mkFragment {
         layer = "agent";
         file = ../../instructions/agent.md;
+      })
+    ];
+    # What every subagent role needs and no lead does (roles/shared/common.md).
+    forRole = [
+      (mkFragment {
+        layer = "agent";
+        file = ../../roles/shared/common.md;
       })
     ];
     forLead = [

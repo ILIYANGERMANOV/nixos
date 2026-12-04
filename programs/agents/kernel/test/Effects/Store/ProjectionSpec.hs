@@ -1178,6 +1178,7 @@ spanRow n parent =
         n
         ( SpanStart
             (AgentRole "researcher")
+            (AgentRole "researcher")
             (Harness "claude-code")
             "a brief"
             parent

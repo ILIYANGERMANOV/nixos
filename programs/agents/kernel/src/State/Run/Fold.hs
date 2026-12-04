@@ -372,11 +372,13 @@ data RunState = RunState
     }
     deriving stock (Eq, Show)
 
-{- | A worker at work: its role, the seq of the @span_started@ that
-opened it, its span's id ('SpanId'), and the node its brief names.
+{- | A worker at work: its role and that role's family, the seq of the
+@span_started@ that opened it, its span's id ('SpanId'), and the node its
+brief names. A fan waits on its family; a hand-back names its role.
 -}
 data Worker = Worker
     { role :: AgentRole
+    , family :: AgentRole
     , spawnedAt :: Natural
     , node :: WorkerNode
     }
@@ -389,9 +391,9 @@ or none, any other worker's or a brief naming no node of the plan.
 data WorkerNode = OnSlice SliceId | OnReviewer ReviewerId | OnNoNode
     deriving stock (Eq, Show)
 
--- | The node a span's brief names: each kind's worker role reads only its own prefix.
+-- | The node a span's brief names: each kind's worker family reads only its own prefix.
 briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode role brief = case (Slice.briefSlice role brief, Reviewer.briefReviewer role brief) of
+briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefReviewer family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -407,8 +409,8 @@ workerSlice worker = case worker.node of
 data ChildId = RunChild RunId | SpanChild SpanId
     deriving stock (Eq, Show)
 
--- | A child of the run spawned and yet to return or hand back its end, and the role that runs it.
-data Open = Open {child :: ChildId, role :: AgentRole}
+-- | A child of the run spawned and yet to return or hand back its end, and the family of the role that runs it.
+data Open = Open {child :: ChildId, family :: AgentRole}
     deriving stock (Eq, Show)
 
 {- | The run's open children, agents first, each oldest first: what a group's
@@ -420,7 +422,8 @@ book holds each child's hand-backs, its last one says whether it runs on.
 -}
 ledger :: OpenGraph -> RunState -> [Open]
 ledger g state =
-    [ Open (SpanChild (SpanId worker.spawnedAt)) worker.role | worker <- state.workers
+    [ Open (SpanChild (SpanId worker.spawnedAt)) worker.family
+    | worker <- state.workers
     ]
         <> [ Open (RunChild childRun.child.run) (Role.runnerRole group.runner)
            | (scoped, fan) <- Map.toList state.fans
@@ -945,7 +948,7 @@ applyEvent g state n = \case
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
-        let worker = Worker start.role n (briefedNode start.role start.brief)
+        let worker = Worker start.role start.family n (briefedNode start.family start.brief)
          in going
                 ( (\moved -> moved {workers = state.workers <> [worker]})
                     <$> case worker.node of
@@ -2008,34 +2011,34 @@ and a tasked child's task is 'unworked' until it runs.
 -}
 awaitedBy :: Runner -> Open -> Bool
 awaitedBy runner open =
-    open.role == Role.runnerRole runner && case (runner, open.child) of
+    open.family == Role.runnerRole runner && case (runner, open.child) of
         (Agents _, SpanChild _) -> True
         (Agents _, RunChild _) -> False
         (ChildRuns _, RunChild _) -> True
         (ChildRuns _, SpanChild _) -> False
 
-{- | Whether the role leads the child runs of a fork of the graph: its
+{- | Whether the family leads the child runs of a fork of the graph: its
 spans are telemetry, so a run's hand-back waits on none of them.
 -}
 leadsChildRuns :: OpenGraph -> AgentRole -> Bool
-leadsChildRuns g role =
+leadsChildRuns g family =
     or
-        [ Role.runnerRole group.runner == role
+        [ Role.runnerRole group.runner == family
         | Awaiting group <- Map.elems g.groupStates
         , ChildRuns _ <- [group.runner]
         ]
 
-{- | At an await of child runs this role leads, the child runs still open,
-oldest first: the role's hand-back there is a child run's lead's, which no
-step of this run's takes. None off such an await.
+{- | At an await of child runs this family leads, the child runs still open,
+oldest first: a hand-back there by a role of the family is a child run's
+lead's, which no step of this run's takes. None off such an await.
 -}
 childRunsAwaited :: OpenGraph -> RunState -> AgentRole -> Maybe [RunId]
-childRunsAwaited g state role = case state.at of
+childRunsAwaited g state family = case state.at of
     At place -> case Map.lookup place g.groupStates of
         Just (Awaiting group) -> case group.runner of
             ChildRuns _
-                | Role.runnerRole group.runner == role ->
-                    Just [run | Open (RunChild run) runs <- ledger g state, runs == role]
+                | Role.runnerRole group.runner == family ->
+                    Just [run | Open (RunChild run) runs <- ledger g state, runs == family]
             ChildRuns _ -> Nothing
             Agents _ -> Nothing
         Just (Forking _) -> Nothing
