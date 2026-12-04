@@ -5,8 +5,7 @@ binary.
 module State.Cli.Shell.HookSpec (spec) where
 
 import Control.Monad (void)
-import Data.Aeson (Value (..), decodeStrictText, object, (.=))
-import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson (object, (.=))
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
@@ -527,6 +526,114 @@ spec = describe "state-hook over the doubles" $ do
 
                 after <- logged world
                 length after `shouldBe` length before'
+
+        describe "begin" $ do
+            let twoSlices =
+                    Record ["fuel.set", "balanced"]
+                        : toSliceStep
+                            <> [ Slicing ["add", "s1", "Build", "one"]
+                               , Slicing ["add", "s2", "Build", "two"]
+                               , Record ["slice.done"]
+                               ]
+                sliceBrief world slice =
+                    Text.unlines
+                        <$> (succeeded =<< state world ["brief", "implementer", "--slice", slice])
+                started world agent = hook world "begin" (agentStartedAs "implementer" agent)
+
+            it "tells a reviewer started with no run in its worktree nothing" $ \world -> do
+                said <- hook world "begin" (agentStarted "reviewer")
+
+                (said.code, contextOf said) `shouldBe` (0, Nothing)
+
+            it "gives each of two implementers spawned one at a time its own slice's brief" $ \world -> do
+                _ <- drive world twoSlices
+                _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")
+                first <- started world "i1"
+                _ <- hook world "spawn" (spawnedSliceBy "s2" "i2")
+                second <- started world "i2"
+
+                briefs <- traverse (sliceBrief world) ["s1", "s2"]
+                [contextOf first, contextOf second] `shouldBe` map Just briefs
+
+            it
+                "gives an implementer started while two slices' spans are open and unheld the line naming state brief --self"
+                $ \world -> do
+                    _ <- drive world twoSlices
+                    _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")
+                    _ <- hook world "spawn" (spawnedSliceBy "s2" "i2")
+
+                    said <- started world "i1"
+
+                    contextOf said
+                        `shouldSatisfy` maybe False ("`state brief --self`" `Text.isInfixOf`)
+
+            it
+                "keeps a resumed implementer's own slice while another span of its role is open"
+                $ \world -> do
+                    _ <- drive world twoSlices
+                    _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")
+                    _ <- started world "i1"
+                    _ <- hook world "spawn" (spawnedSliceBy "s2" "i2")
+
+                    resumed <- started world "i1"
+
+                    brief <- sliceBrief world "s1"
+                    contextOf resumed `shouldBe` Just brief
+
+            it "links a worker by its spawn's call over the job its start took" $ \world -> do
+                _ <- drive world twoSlices
+                _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")
+                -- The one open span is s1's, so i2's start takes it.
+                _ <- started world "i2"
+                _ <- hook world "spawn" (spawnedSliceBy "s2" "i2")
+                _ <- hook world "bind" (spawnResultOf "implementer" "i2")
+
+                resumed <- started world "i2"
+
+                brief <- sliceBrief world "s2"
+                contextOf resumed `shouldBe` Just brief
+
+            it
+                "prints with state brief --self what a lone implementer's start was given, logging nothing"
+                $ \world -> do
+                    _ <- drive world twoSlices
+                    _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")
+                    said <- started world "i1"
+                    before' <- logged world
+
+                    self <- succeeded =<< state world ["brief", "--self"]
+
+                    after <- logged world
+                    (contextOf said, length after)
+                        `shouldBe` (Just (Text.unlines self), length before')
+
+            it "refuses state brief --self with two slices open, with a fix line per slice" $ \world -> do
+                _ <- drive world twoSlices
+                _ <- hook world "spawn" (spawnedSliceBy "s1" "i1")
+                _ <- hook world "spawn" (spawnedSliceBy "s2" "i2")
+
+                refused <- state world ["brief", "--self"]
+
+                (refused.code, filter ("fix: " `Text.isPrefixOf`) refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "fix: state brief implementer --slice s1"
+                                   , "fix: state brief implementer --slice s2"
+                                   ]
+                               )
+
+            it "refuses state brief --self with no worker open, pointing at the prompt" $ \world -> do
+                _ <- drive world twoSlices
+
+                refused <- state world ["brief", "--self"]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state brief: brief --self - no open worker in this run has a brief to print: your prompt holds your brief"
+                                   , "fix: follow your prompt"
+                                   ]
+                               )
 
         describe "spawn" $ do
             it
@@ -1261,12 +1368,6 @@ spec = describe "state-hook over the doubles" $ do
 -- | Calls that change code: a commit, a push, a PR opened.
 writing :: [Text]
 writing = ["git commit -m x", "git push -u origin HEAD", "gh pr create --draft"]
-
--- | The @context@ of the reply printed, if any.
-contextOf :: Ran -> Maybe Text
-contextOf said = case decodeStrictText (Text.concat said.out) of
-    Just (Object reply) | Just (String context) <- KeyMap.lookup "context" reply -> Just context
-    _ -> Nothing
 
 {- | A direct child of this run, started in 'childWorktree' beside the
 parent's @/work@, where later calls run; its id.

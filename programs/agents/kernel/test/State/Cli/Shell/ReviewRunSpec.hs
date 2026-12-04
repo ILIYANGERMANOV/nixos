@@ -17,6 +17,7 @@ import Test.Hspec (
     shouldBe,
     shouldContain,
     shouldReturn,
+    shouldSatisfy,
  )
 
 spec :: Spec
@@ -240,6 +241,58 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                [ "state record: the requirement groups - R3 sit in no group: each live requirement sits in one"
                                ]
                            )
+
+    describe "each reviewer's brief" $ do
+        let spawn world agent reviewer =
+                hook
+                    world
+                    "spawn"
+                    (spawnedWith "reviewer" agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+            started world agent = contextOf <$> hook world "begin" (agentStartedAs "reviewer" agent)
+            briefOf world reviewer =
+                Text.unlines
+                    <$> (succeeded =<< state world ["brief", "reviewer", "--reviewer", reviewer])
+
+        it "prints a reviewer's id line, what it reviews, then review_group's task" $ \world -> do
+            grouped world
+
+            brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
+
+            (take 3 brief, filter ("## " `Text.isPrefixOf`) brief)
+                `shouldBe` (["Reviewer: G1", "Reviews: group of R1 R2", ""], ["## review_group"])
+
+        it "refuses a reviewer the plan lacks" $ \world -> do
+            grouped world
+
+            refused <- state world ["brief", "reviewer", "--reviewer", "G9"]
+
+            refused.code `shouldBe` 2
+
+        it "gives each of two reviewers spawned one at a time its own reviewer's brief" $ \world -> do
+            grouped world
+            _ <- spawn world "r1" "blockers"
+            first <- started world "r1"
+            _ <- spawn world "r2" "G1"
+            second <- started world "r2"
+
+            briefs <- traverse (briefOf world) ["blockers", "G1"]
+            [first, second] `shouldBe` map Just briefs
+
+        it
+            "gives a reviewer started while two reviewers' spans are open the line naming state brief --self"
+            $ \world -> do
+                grouped world
+                _ <- spawn world "r1" "blockers"
+                _ <- spawn world "r2" "G1"
+
+                said <- started world "r1"
+                self <- state world ["brief", "--self"]
+
+                said `shouldSatisfy` maybe False ("`state brief --self`" `Text.isInfixOf`)
+                filter ("fix: " `Text.isPrefixOf`) self.err
+                    `shouldBe` [ "fix: state brief reviewer --reviewer blockers"
+                               , "fix: state brief reviewer --reviewer G1"
+                               ]
 
     describe "the lead's records when a hook misses" $ do
         it "names state reviewer spawned at review_agents" $ \world -> do

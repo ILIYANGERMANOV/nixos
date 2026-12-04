@@ -9,11 +9,16 @@ module State.Cli.View (
     pendingLines,
     answerLine,
     gapHeadline,
+    BriefRefusal (..),
+    briefPart,
+    briefCommand,
     brief,
     briefSection,
     taskBrief,
-    sliceBrief,
-    briefOf,
+    Holding (..),
+    WorkerBegin (..),
+    jobsAt,
+    workerBegin,
     beginText,
     cardLines,
     minutesSince,
@@ -24,11 +29,12 @@ import Control.Applicative ((<|>))
 import Control.Monad (mfilter)
 import Data.Bifunctor qualified as Bifunctor
 import Data.Bool (bool)
-import Data.Foldable (toList)
+import Data.Foldable (find, fold, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -62,13 +68,14 @@ import State.Protocol.Advice (
     missedStepSpawn,
     taskLine,
  )
+import State.Protocol.Handback qualified as Handback
 import State.Protocol.Hook (
     Begin (..),
     HookName (HandbackHook, SpawnHook),
-    beside,
     hookName,
     opensChild,
  )
+import State.Review.Reviewer (ReviewerId, originText, reviewerIdText)
 import State.Role (leads, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
@@ -138,7 +145,9 @@ import State.Run.Gap (
     gapTextText,
     severityText,
  )
-import State.Run.Id (SliceId, eventRefText, numberedText)
+import State.Run.Id (SliceId, SpanId, eventRefText, numberedText, sliceIdText)
+import State.Run.Job (BriefPart (..), Found (..), Job (..), Seeker (..))
+import State.Run.Job qualified as Job
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -375,12 +384,50 @@ pendingLines state = map line state.pending
         Subagent (AgentRole role) -> role
         ChildRun run -> runIdText run
 
+{- | Why a brief is not printed: the breakdown lacks the task, the plan
+the slice or reviewer, the role runs no step so named, or none where the
+run is. The last two give the steps the role runs.
+-}
+data BriefRefusal
+    = NoTask TaskId
+    | NoNode Fold.Refusal
+    | NoSuchSection StateName [StateName]
+    | NoStepHere [StateName]
+    deriving stock (Eq, Show)
+
+{- | The part of a role's brief named: the one renderer @state brief@,
+@state brief --self@ and a worker's start share.
+-}
+briefPart ::
+    Steps ->
+    OpenGraph ->
+    RunState ->
+    AgentRole ->
+    BriefPart ->
+    Either BriefRefusal Text
+briefPart steps g state agent = \case
+    Whole task -> brief steps g state agent task
+    OfSlice slice -> sliceBrief steps g state agent slice
+    OfReviewer reviewer -> reviewerBrief steps g state agent reviewer
+    Section name -> Bifunctor.first (NoSuchSection name) (briefSection steps agent name)
+
+{- | The @state brief@ line that prints this part of a role's brief, as a
+refusal's @fix:@ names it.
+-}
+briefCommand :: AgentRole -> BriefPart -> Text
+briefCommand agent part =
+    "state brief " <> roleText agent <> case part of
+        Whole task -> foldMap ((" --task " <>) . taskIdText) task
+        OfSlice slice -> " --slice " <> sliceIdText slice
+        OfReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        Section name -> " --section " <> stateNameText name
+
 {- | A role's brief skeleton: its 'stepBrief'; then the rule its hand-back
 follows. A role that leads a flow, or whose flow's child runs the run's
 fork starts (a review-lead at a review fork), a child run, gets its task's
 fields and the line that starts its run under this one, on the task's flow:
-in the task's worktree and notes dir when the breakdown names them; a task
-the breakdown lacks is returned as the failure.
+in the task's worktree and notes dir when the breakdown names them. A task
+the breakdown lacks, or a step runner off every step it runs, is refused.
 -}
 brief ::
     Steps ->
@@ -388,21 +435,25 @@ brief ::
     RunState ->
     AgentRole ->
     Maybe TaskId ->
-    Either TaskId Text
+    Either BriefRefusal Text
 brief steps g state agent task = case (leads agent <|> forkedFlowOf g state.at agent, task, fanAt state.at) of
     (Just flow, Nothing, Just _) -> Right (initLine state flow "<dir>" (Just "<id>"))
     -- At no fan-out the child takes no task: it names --parent alone.
     (Just flow, Nothing, Nothing) -> Right (untaskedBrief state flow)
     (Just _, Just taskId, _) ->
         maybe
-            (Left taskId)
+            (Left (NoTask taskId))
             (\holder -> Right (taskBrief state (fanIn state.fans holder.fan) holder.held))
             (taskHolder state taskId)
-    (Nothing, _, _) -> Right (stepBrief steps g state.at agent)
+    (Nothing, _, _) ->
+        maybe
+            (Left (NoStepHere (map fst (runsOf steps agent))))
+            Right
+            (stepBrief steps g state agent)
 
 {- | An implementer's brief for a slice: the slice and its live version,
 which its hand-back names on a @Brief:@ line, the slice's own brief, then
-the step's. Refused for a slice the plan lacks.
+the step's where the run is. Refused for a slice the plan lacks.
 -}
 sliceBrief ::
     Steps ->
@@ -410,7 +461,7 @@ sliceBrief ::
     RunState ->
     AgentRole ->
     SliceId ->
-    Either Fold.Refusal Text
+    Either BriefRefusal Text
 sliceBrief steps g state agent slice =
     ( \found ->
         Text.unlines
@@ -423,13 +474,37 @@ sliceBrief steps g state agent slice =
                    , ""
                    ]
             )
-            <> stepBrief steps g state.at agent
+            <> fold (stepBrief steps g state agent)
     )
         <$> Bifunctor.first
-            (Fold.SliceRefused . Work.SpanGraph)
+            (NoNode . Fold.SliceRefused . Work.SpanGraph)
             (Work.known Slice.kind slice state.slices)
   where
     version = Slice.liveVersion state.slices slice
+
+{- | A reviewer's brief for a reviewer of the plan: the @Reviewer:@ line its
+spawn and hand-back hooks read, what it reviews, then the step's where the
+run is. Refused for a reviewer the plan lacks.
+-}
+reviewerBrief ::
+    Steps ->
+    OpenGraph ->
+    RunState ->
+    AgentRole ->
+    ReviewerId ->
+    Either BriefRefusal Text
+reviewerBrief steps g state agent reviewer =
+    ( \found ->
+        Text.unlines
+            [ Reviewer.briefPrefix <> " " <> reviewerIdText reviewer
+            , "Reviews: " <> originText found
+            , ""
+            ]
+            <> fold (stepBrief steps g state agent)
+    )
+        <$> Bifunctor.first
+            (NoNode . Fold.ReviewerRefused . Reviewer.SpanRefused . Work.SpanGraph)
+            (Work.known Reviewer.kind reviewer state.reviewers)
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
 would give it, where its run starts as to Fuel, the request in the user's
@@ -487,28 +562,34 @@ requestBrief state flow =
         ]
         <> initLine state flow "<dir>" Nothing
 
-{- | A step runner's brief where the run is: the task text of the step the
-run is at, else of the step whose spawn led there, as a researcher's leads
-back to the gather's pick before it starts; else, where the role runs
-neither, of each step it runs.
+{- | A step runner's brief where the run is: the section of the step
+'roleStep' names; none where the role runs none.
 -}
-stepBrief :: Steps -> OpenGraph -> Node -> AgentRole -> Text
-stepBrief steps g at agent = case briefHere steps g at agent of
-    [] -> briefOf steps agent
-    here : _ -> here
+stepBrief :: Steps -> OpenGraph -> RunState -> AgentRole -> Maybe Text
+stepBrief steps g state agent =
+    roleStep steps g state agent
+        >>= either (const Nothing) Just . briefSection steps agent
 
--- | The brief sections of the steps 'stepBrief' tries, in its order.
-briefHere :: Steps -> OpenGraph -> Node -> AgentRole -> [Text]
-briefHere steps g at agent =
-    [text | name <- named, Right text <- [briefSection steps agent name]]
+{- | The step a role runs where the run is: the step the run is at, else
+the step whose spawn led there, as a researcher's leads back to the
+gather's pick before it starts, else the step a worker of the role hands
+back to there ('Handback.stepHere'), as an implementer's @implement_slice@
+at the slices' await.
+-}
+roleStep :: Steps -> OpenGraph -> RunState -> AgentRole -> Maybe StateName
+roleStep steps g state agent = find (`elem` map fst (runsOf steps agent)) (named <> worked)
   where
-    named = case at of
+    worked =
+        [ stepName s
+        | Just (_, AnyStep _ (SomeStep s)) <- [Handback.stepHere steps g state agent]
+        ]
+    named = case state.at of
         At place ->
             place.name
                 : [ from.name
                   | ((from, event), edge) <- Map.toList g.edges
                   , event.outcome == spawnedOutcome
-                  , edge.to == at
+                  , edge.to == state.at
                   ]
         Out -> []
         Exit -> []
@@ -604,15 +685,6 @@ briefSection steps agent name = case filter ((== name) . fst) runs of
   where
     runs = runsOf steps agent
 
-{- | A role's brief wherever a run is: the task text of each step it runs,
-then the rules its hand-back follows. 'brief' gives it at a step the role
-does not run.
--}
-briefOf :: Steps -> AgentRole -> Text
-briefOf steps agent = case runsOf steps agent of
-    [] -> ""
-    runs -> sections runs <> rulesOf agent
-
 -- | Each step a role runs, by name, with its row.
 runsOf :: Steps -> AgentRole -> [(StateName, Row)]
 runsOf steps agent =
@@ -635,29 +707,64 @@ ruleOf (AgentRole role)
     | role == "review-lead" = Render.planWrong
     | otherwise = ""
 
-{- | What a hook tells as work begins (#403): a spawned lead and a lead
-skill how its run starts, a step runner its brief: at the worktree's run,
-when read, its 'stepBrief', none for one spawned beside at no step it runs.
-The hook names a role a worker when the role leads no flow ('leads'), so a
-worker of a role whose run is at a fork of child runs of that role's flow
-('ChildRuns') is told the lead's start: a review-lead at a review fork.
-Stated as facts, as imperative text in a hook's context can read as an
-injected order.
+{- | How a spawned agent stands toward the run's spans as it starts: linked
+to its span already (a resume, a teammate's message, or a spawn hook that
+ran first), or unlinked, while other agents hold these spans.
 -}
-beginText :: Steps -> Maybe (OpenGraph, RunState) -> Begin -> Text
+data Holding = Linked SpanId | Unlinked (Set SpanId)
+    deriving stock (Eq, Show)
+
+{- | A spawned worker's start at its run: told a lead's start at a fork of
+child runs of the flow its role leads; its job, kept from its link or taken
+as the one that fits ('Job.found'); none, its span closed; or neither one
+job nor a lead's start, as none or several fit.
+-}
+data WorkerBegin = LeadsFork | Keeps Job | Takes Job | SpanClosed | Unresolved
+    deriving stock (Eq, Show)
+
+{- | The open workers of the run as jobs ('Job.jobsOf'): a worker whose
+brief names no node works the step its role runs where the run is.
+-}
+jobsAt :: Steps -> OpenGraph -> RunState -> [Job]
+jobsAt steps g state = Job.jobsOf (roleStep steps g state) state.workers
+
+{- | A spawned worker's start at the run its worktree holds: a worker
+linked already keeps its span's job, never taking another; an unlinked one
+takes the one open span of its role no other agent holds.
+-}
+workerBegin ::
+    Steps -> OpenGraph -> RunState -> AgentRole -> Holding -> WorkerBegin
+workerBegin steps g state role holding
+    | isJust (forkedFlowOf g state.at role) = LeadsFork
+    | otherwise = case holding of
+        Linked spanId -> maybe SpanClosed Keeps (find ((== spanId) . (.spanId)) jobs)
+        Unlinked held -> case Job.found (Starting role held) jobs of
+            OneJob job -> Takes job
+            NoJob -> Unresolved
+            Jobs {} -> Unresolved
+  where
+    jobs = jobsAt steps g state
+
+{- | What a hook tells as work begins (#403): a spawned lead and a lead
+skill how its run starts. A step runner with no run in its worktree is told
+nothing: its spawner's prompt is its brief. At a run, its one job's brief
+('workerBegin'), or the line naming @state brief --self@ when no one job is
+found or its brief passes 'contextCap'. A worker of a role whose run is at a
+fork of child runs of that role's flow ('ChildRuns') is told the lead's
+start: a review-lead at a review fork. Stated as facts, as imperative text
+in a hook's context can read as an injected order.
+-}
+beginText :: Steps -> Maybe (OpenGraph, RunState, WorkerBegin) -> Begin -> Text
 beginText steps run = \case
     SpawnedLead -> leadBegins
-    SpawnedWorker role -> case run of
-        Nothing -> briefOf steps role
-        Just (g, state)
-            | isJust (forkedFlowOf g state.at role) -> leadBegins
-            | otherwise -> case briefHere steps g state.at role of
-                here : _ -> here
-                -- Spawned beside the advice, as a review-lead's reviewer: its
-                -- spawner's prompt is its brief, no step's of the run.
-                []
-                    | role `elem` beside -> ""
-                    | otherwise -> briefOf steps role
+    SpawnedWorker _ -> case run of
+        Nothing -> ""
+        Just (g, state, begun) -> case begun of
+            LeadsFork -> leadBegins
+            Keeps job -> jobText g state job
+            Takes job -> jobText g state job
+            SpanClosed -> ""
+            Unresolved -> selfLine
     TypedSkill _ _ -> skillBegins
     CalledSkill _ -> skillBegins
   where
@@ -666,6 +773,33 @@ beginText steps run = \case
             <> "then `state next`, until it prints DONE.\n"
     skillBegins =
         "state: this skill begins with `state`: `state init ...`, then `state next`.\n"
+    -- A job whose brief does not render, or names no part, leaves the spawner's prompt the brief.
+    jobText g state job = case briefPart steps g state job.role <$> job.part of
+        Just (Right text)
+            | utf16Units text <= contextCap -> text
+            | otherwise -> selfLine
+        Just (Left _) -> ""
+        Nothing -> ""
+
+{- | The line a worker's start gives in place of a brief: where its brief
+is printed.
+-}
+selfLine :: Text
+selfLine =
+    "state: this worker's brief is printed by `state brief --self`: "
+        <> "with several open jobs, it lists a `state brief` line for each, and the id in the prompt names the one.\n"
+
+{- | The most a hook's context may hold, in UTF-16 code units: past it,
+Claude Code shows the model only a 2,000-character preview
+(code.claude.com/docs/en/hooks#json-output). The docs say characters; the
+client is JavaScript, whose string length counts UTF-16 units.
+-}
+contextCap :: Int
+contextCap = 10000
+
+-- | A text's length in UTF-16 code units: a character past the BMP takes two.
+utf16Units :: Text -> Int
+utf16Units = Text.foldl' (\n c -> n + if fromEnum c > 0xFFFF then 2 else 1) 0
 
 -- | The flow the role leads, when the run is at a fork whose children are runs of it.
 forkedFlowOf :: OpenGraph -> Node -> AgentRole -> Maybe FlowName

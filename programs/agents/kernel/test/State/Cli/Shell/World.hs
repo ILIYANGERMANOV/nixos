@@ -65,6 +65,8 @@ module State.Cli.Shell.World (
     spawnedSlice,
     spawnedSliceBy,
     agentStarted,
+    agentStartedAs,
+    contextOf,
     stateCall,
     editCall,
     spawnResult,
@@ -98,7 +100,7 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -741,9 +743,19 @@ spawnCall agent = "toolu_" <> agent
 
 -- | A subagent @a1@ of this role starting in the worktree.
 agentStarted :: Text -> LBS.ByteString
-agentStarted role =
+agentStarted role = agentStartedAs role "a1"
+
+-- | The @context@ of a hook's reply printed, if any.
+contextOf :: Ran -> Maybe Text
+contextOf said = case decodeStrictText (Text.concat said.out) of
+    Just (Object reply) | Just (String context) <- KeyMap.lookup "context" reply -> Just context
+    _ -> Nothing
+
+-- | A subagent of this role and id starts.
+agentStartedAs :: Text -> Text -> LBS.ByteString
+agentStartedAs role agent =
     hookEvent
-        (object ["id" .= String "a1", "role" .= role])
+        (object ["id" .= agent, "role" .= role])
         ["event" .= String "agentStart"]
 
 -- | The lead about to edit a file in the worktree.

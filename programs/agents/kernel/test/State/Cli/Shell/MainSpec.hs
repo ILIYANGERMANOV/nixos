@@ -2020,7 +2020,8 @@ spec = describe "state over the doubles" $ do
                 _ <- drive world []
 
                 stopRule <- succeeded =<< state world ["render", "stop-rule"]
-                brief <- succeeded =<< state world ["brief", "refactorer"]
+                brief <-
+                    succeeded =<< state world ["brief", "refactorer", "--section", "refactor"]
 
                 take 1 brief `shouldBe` ["## refactor"]
                 brief `shouldSatisfy` (stopRule `isSuffixOf`)
@@ -2033,8 +2034,12 @@ spec = describe "state over the doubles" $ do
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
                         traverse
-                            (\role -> succeeded =<< state world ["brief", role])
-                            ["researcher", "implementer", "refactorer", "fixer"]
+                            (\(role, step) -> succeeded =<< state world ["brief", role, "--section", step])
+                            [ ("researcher", "research")
+                            , ("implementer", "implement_slice")
+                            , ("refactorer", "refactor")
+                            , ("fixer", "fix")
+                            ]
 
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
                     concat workers
@@ -2045,10 +2050,26 @@ spec = describe "state over the doubles" $ do
 
                 planWrong <- succeeded =<< state world ["render", "plan-wrong"]
                 stopRule <- succeeded =<< state world ["render", "stop-rule"]
-                brief <- succeeded =<< state world ["brief", "review-lead"]
+                brief <-
+                    succeeded =<< state world ["brief", "review-lead", "--section", "review_code"]
 
                 brief `shouldSatisfy` (planWrong `isSuffixOf`)
                 brief `shouldSatisfy` (not . any (`elem` stopRule))
+
+            it "refuses a step runner at no step it runs, with a fix line per step it runs" $ \world -> do
+                _ <- drive world []
+
+                refused <- state world ["brief", "researcher"]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state brief: brief researcher - the run is at no step the role runs: name the step its prompt works"
+                                   , "fix: state brief researcher --section research"
+                                   , "fix: state brief researcher --section simplify_plan"
+                                   , "fix: state brief researcher --section standards_plan"
+                                   ]
+                               )
 
             it "refuses a section the role does not run, naming its sections" $ \world -> do
                 _ <- drive world []

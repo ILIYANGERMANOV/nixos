@@ -114,6 +114,7 @@ library
     State.Run.Gap
     State.Run.Id
     State.Run.IJson
+    State.Run.Job
     State.Run.Place
     State.Run.Stopgap
     State.Run.Trigger
@@ -260,6 +261,7 @@ test-suite state-test
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
+    State.Run.JobSpec
     State.Run.PlaceSpec
     State.Run.ReplaySpec
     State.Run.RunGen

@@ -51,6 +51,7 @@ import State.Protocol.Record (
     recordables,
     usageOf,
  )
+import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Review.Seed (
     DiffFacts (..),
     Sweep (..),
@@ -196,6 +197,24 @@ spec = describe "State.Cli.Command" $ do
             case parse ["brief", "engineer", "--task", "t1"] of
                 Right (OnRun (Brief (AgentRole "engineer") (Whole (Just (TaskId "t1"))))) -> pure ()
                 _ -> expectationFailure "not the task's brief"
+
+        it "takes a reviewer's brief by its id" $
+            case parse ["brief", "reviewer", "--reviewer", "G2"] of
+                Right (OnRun (Brief (AgentRole "reviewer") (OfReviewer (GroupId 2)))) -> pure ()
+                _ -> expectationFailure "not G2's brief"
+
+        it "takes --self alone, naming no role" $
+            case parse ["brief", "--self"] of
+                Right (OnRun BriefSelf) -> pure ()
+                _ -> expectationFailure "not --self"
+
+        it "refuses --self with a role" $
+            fromLeft "parsed" (parse ["brief", "--self", "implementer"])
+                `shouldSatisfy` Text.isInfixOf "implementer"
+
+        it "refuses a reviewer id that is no lane and no G<n>" $
+            fromLeft "parsed" (parse ["brief", "reviewer", "--reviewer", "nope"])
+                `shouldSatisfy` Text.isInfixOf "reviewer nope"
 
         it "refuses a section and a task together" $
             fromLeft
@@ -1171,6 +1190,8 @@ spec = describe "State.Cli.Command" $ do
             golden "usage/state-nope.txt" (usageError "state" (parseCommand steps ["nope"]))
         it "of state rule" $
             golden "usage/state-rule-help.txt" (helpOf ["rule", "--help"])
+        it "of state brief" $
+            golden "usage/state-brief-help.txt" (helpOf ["brief", "--help"])
         it "of state task" $
             golden "usage/state-task-help.txt" (helpOf ["task", "--help"])
         it "of state task add" $

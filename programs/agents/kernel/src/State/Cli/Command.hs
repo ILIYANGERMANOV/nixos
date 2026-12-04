@@ -231,6 +231,7 @@ import State.Run.Id (
     parseEventRef,
     sliceIdText,
  )
+import State.Run.Job (BriefPart (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -330,6 +331,10 @@ data RunCommand
     | -- | An event the grammar lacks, refused with the events the run takes where it is.
       RecordUnknown Text
     | Brief AgentRole BriefPart
+    | {- | The brief of the one open worker of the run, as a worker's start
+      is given it; refused with a @state brief@ line per job when several are open.
+      -}
+      BriefSelf
     | ShowRun
     | Override StateName Text
     | -- | The line of this seq is void, and why.
@@ -364,12 +369,6 @@ data Location path = AtUrl UrlKind Uri | AtPath FileKind path
 
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
 data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
-    deriving stock (Eq, Show)
-
-{- | What of a role's brief to print: all of it, with a child engineer's
-task or an implementer's slice, or one step's section.
--}
-data BriefPart = Whole (Maybe TaskId) | OfSlice SliceId | Section StateName
     deriving stock (Eq, Show)
 
 {- | A child's flow, when not named, is its parent's fan-out's; a top run's
@@ -641,16 +640,28 @@ commandInfo steps scope =
                 "next"
                 "Print the next action, its facts and the step's task"
                 (pure (Right Next))
-            , sub "brief" "Print a role's brief, one section, or a child's task" $
-                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> part))
-                    <$> textArgument "<role>"
-                    <*> ( Right . Section . StateName
-                            <$> textOption "section" "<step>" "only the section of this step"
-                            <|> fmap OfSlice . sliceIdOf
-                                <$> textOption "slice" "<id>" "the slice an implementer works"
-                            <|> Right . Whole . fmap TaskId
-                                <$> optional (textOption "task" "<id>" "the task of the breakdown")
+            , sub
+                "brief"
+                "Print a role's brief, a part of it, or this worker's"
+                ( Right (OnRun BriefSelf)
+                    <$ Optparse.flag'
+                        ()
+                        ( Optparse.long "self"
+                            <> Optparse.help
+                                "the brief of the run's one open worker, else a state brief line per open job"
                         )
+                    <|> (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> part))
+                        <$> textArgument "<role>"
+                        <*> ( Right . Section . StateName
+                                <$> textOption "section" "<step>" "only the section of this step"
+                                <|> fmap OfSlice . sliceIdOf
+                                    <$> textOption "slice" "<id>" "the slice an implementer works"
+                                <|> fmap OfReviewer . reviewerIdOf
+                                    <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
+                                <|> Right . Whole . fmap TaskId
+                                    <$> optional (textOption "task" "<id>" "the task of the breakdown")
+                            )
+                )
             , sub
                 "show"
                 "Print where the run is and what it holds"
