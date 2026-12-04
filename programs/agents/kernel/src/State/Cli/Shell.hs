@@ -362,7 +362,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
-import State.Run.Job (Found (..), Seeker (Self))
+import State.Run.Job (Found (..))
 import State.Run.Job qualified as Job
 import State.Run.Place (
     Liveness (..),
@@ -2689,9 +2689,8 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
     Brief role part -> briefPrinted role part
-    BriefSelf -> case Job.found Self (jobsAt steps g state) of
-        -- 'Self' finds only jobs with a part.
-        OneJob job -> maybe (Left (Told noJob)) (briefPrinted job.role) job.part
+    BriefSelf -> case Job.briefed (jobsAt steps g state) of
+        OneJob (role, part) -> briefPrinted role part
         NoJob -> Left (Told noJob)
         Jobs first second rest ->
             Left
@@ -2704,10 +2703,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                         )
                         ( Text.intercalate
                             "\nfix: "
-                            [ briefCommand job.role part
-                            | job <- first : second : rest
-                            , Just part <- [job.part]
-                            ]
+                            (map (uncurry briefCommand) (first : second : rest))
                         )
                     )
                 )

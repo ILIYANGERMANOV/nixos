@@ -146,7 +146,7 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Id (SliceId, SpanId, eventRefText, numberedText, sliceIdText)
-import State.Run.Job (BriefPart (..), Found (..), Job (..), Seeker (..))
+import State.Run.Job (BriefPart (..), Found (..), Job (..))
 import State.Run.Job qualified as Job
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
@@ -716,7 +716,7 @@ data Holding = Linked SpanId | Unlinked (Set SpanId)
 
 {- | A spawned worker's start at its run: told a lead's start at a fork of
 child runs of the flow its role leads; its job, kept from its link or taken
-as the one that fits ('Job.found'); none, its span closed; or neither one
+as the one that fits ('Job.starting'); none, its span closed; or neither one
 job nor a lead's start, as none or several fit.
 -}
 data WorkerBegin = LeadsFork | Keeps Job | Takes Job | SpanClosed | Unresolved
@@ -738,7 +738,7 @@ workerBegin steps g state role holding
     | isJust (forkedFlowOf g state.at role) = LeadsFork
     | otherwise = case holding of
         Linked spanId -> maybe SpanClosed Keeps (find ((== spanId) . (.spanId)) jobs)
-        Unlinked held -> case Job.found (Starting role held) jobs of
+        Unlinked held -> case Job.starting role held jobs of
             OneJob job -> Takes job
             NoJob -> Unresolved
             Jobs {} -> Unresolved

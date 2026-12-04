@@ -8,13 +8,12 @@ several, which the asker picks from by the id its prompt names.
 module State.Run.Job (
     BriefPart (..),
     Job (..),
-    Seeker (..),
     Found (..),
     jobsOf,
-    found,
+    starting,
+    briefed,
 ) where
 
-import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import State.Category.Flow (AgentRole)
@@ -41,15 +40,8 @@ step where the run is.
 data Job = Job {spanId :: SpanId, role :: AgentRole, part :: Maybe BriefPart}
     deriving stock (Eq, Show)
 
-{- | Who asks which job is theirs: an agent at its start, by its role and
-the spans other agents hold; or a worker's own @state brief --self@, which
-knows neither.
--}
-data Seeker = Starting AgentRole (Set SpanId) | Self
-    deriving stock (Eq, Show)
-
--- | The jobs that fit a seeker: none, one, or two and more.
-data Found = NoJob | OneJob Job | Jobs Job Job [Job]
+-- | What fits an asker: none, one, or two and more.
+data Found a = NoJob | OneJob a | Jobs a a [a]
     deriving stock (Eq, Show)
 
 {- | The run's open workers as jobs, oldest first, given the step a role
@@ -64,16 +56,22 @@ jobsOf stepOf = map job
         OnReviewer reviewer -> Just (OfReviewer reviewer)
         OnNoNode -> Section <$> stepOf worker.role
 
-{- | The jobs a seeker may hold: a starting agent the open spans of its role
-no other agent holds, so it never takes a held one; @--self@ every job with
-a part to print.
+{- | The jobs an agent of this role may take at its start, other agents
+holding these spans: the open spans of its role none holds, so it never
+takes a held one.
 -}
-found :: Seeker -> [Job] -> Found
-found seeker jobs = case filter fits jobs of
+starting :: AgentRole -> Set SpanId -> [Job] -> Found Job
+starting role held jobs =
+    foundOf [job | job <- jobs, job.role == role, Set.notMember job.spanId held]
+
+{- | The briefs a worker's own @state brief --self@ may print, knowing
+neither its role nor its span: each job's with a part to print.
+-}
+briefed :: [Job] -> Found (AgentRole, BriefPart)
+briefed jobs = foundOf [(job.role, part) | job <- jobs, Just part <- [job.part]]
+
+foundOf :: [a] -> Found a
+foundOf = \case
     [] -> NoJob
     [one] -> OneJob one
     first : second : rest -> Jobs first second rest
-  where
-    fits job = case seeker of
-        Starting role held -> job.role == role && Set.notMember job.spanId held
-        Self -> isJust job.part

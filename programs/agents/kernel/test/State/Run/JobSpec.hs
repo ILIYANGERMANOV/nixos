@@ -2,9 +2,9 @@
 module State.Run.JobSpec (spec) where
 
 import Data.List (nub)
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (isJust)
 import Data.Set qualified as Set
-import Hedgehog (Gen, assert, forAll)
+import Hedgehog (Gen, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (AgentRole (..))
@@ -33,36 +33,37 @@ spec = describe "State.Run.Job" $ do
 
     describe "the job an agent starting holds" $ do
         it "is the one open span of its role no other agent holds" $
-            found (Starting implementer (Set.singleton (SpanId 4))) twoSlices
+            starting implementer (Set.singleton (SpanId 4)) twoSlices
                 `shouldSatisfy` \case
                     OneJob job -> job.spanId == SpanId 5
                     _ -> False
 
         it "is none of two spans of its role both unheld" $
-            found (Starting implementer mempty) twoSlices `shouldSatisfy` \case
+            starting implementer mempty twoSlices `shouldSatisfy` \case
                 Jobs {} -> True
                 _ -> False
 
         it "is none where no span of its role is open" $
-            found (Starting fixer mempty) twoSlices `shouldBe` NoJob
+            starting fixer mempty twoSlices `shouldBe` NoJob
 
         it "binds each span to at most one agent, however agents start" . hedgehog $ do
             jobs <- forAll genJobs
-            starting <- forAll (Gen.list (Range.linear 0 8) genRole)
-            let taken = snd (foldl' start (mempty, []) starting)
-                start (held, took) role = case found (Starting role held) jobs of
+            arrivals <- forAll (Gen.list (Range.linear 0 8) genRole)
+            let taken = snd (foldl' start (mempty, []) arrivals)
+                start (held, took) role = case starting role held jobs of
                     OneJob job -> (Set.insert job.spanId held, job.spanId : took)
                     NoJob -> (held, took)
                     Jobs {} -> (held, took)
             assert (nub taken == taken)
 
     describe "the job --self holds" $ do
-        it "is one with a part to print, of any role" . hedgehog $ do
+        it "is each one with a part to print, of any role" . hedgehog $ do
             jobs <- forAll genJobs
-            assert $ case found Self jobs of
-                NoJob -> all (\job -> isNothing job.part) jobs
-                OneJob job -> isJust job.part
-                Jobs first second rest -> all (\job -> isJust job.part) (first : second : rest)
+            let listed = case briefed jobs of
+                    NoJob -> []
+                    OneJob one -> [one]
+                    Jobs first second rest -> first : second : rest
+            length listed === length (filter (isJust . (.part)) jobs)
   where
     implementer = AgentRole "implementer"
     researcher = AgentRole "researcher"
