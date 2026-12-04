@@ -86,7 +86,6 @@ import State.Run.Ask (
     Basis (..),
     Decision (..),
     Kind (Design, Fact, Pick, Security),
-    PlanStage (..),
     Proposal (..),
     QId (..),
     Question (..),
@@ -1851,6 +1850,29 @@ architectRun = describe "the architect's run" $ do
         (\state -> (state.at, state.ticket))
             <$> architect (researchedIn "architect" <> enoughIn "architect")
             `shouldBe` Right (Out, Nothing)
+
+    it
+        "rules on its child's Design question once the brief is confirmed, and refuses its forward to the user"
+        $ do
+            let qid = QId run 9
+                childAsks =
+                    Asked
+                        ( Asking
+                            (Question qid Design (oneLine "which store?"))
+                            (StateName "architect")
+                            (ChildRun (runId "c1"))
+                        )
+                        mempty
+                briefed =
+                    [ Took mempty (pickOf "architect" "engineer")
+                    , stepTook BriefConfirmed
+                    , childAsks
+                    ]
+                ruling = Proposal (oneLine "sqlite") (oneLine "one file") (oneLine "none") Nothing
+            map
+                (void . architect . (briefed <>) . pure)
+                [RuledOn qid ruling, Forwarded qid TheUser]
+                `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules qid Design))]
   where
     architect events =
         replay
@@ -2279,8 +2301,8 @@ tenXRounds = describe "the 10x's rounds" $ do
                 )
 
     it "confirms a round's plan, and plans anew at the next round" $
-        map (fmap (.planStage) . tenXRun) [toRound1Engineers, round1]
-            `shouldBe` [Right Confirmed, Right Planning]
+        map (fmap (.agreed) . tenXRun) [toRound1Engineers, round1]
+            `shouldBe` [Right PlanAgreed, Right NothingAgreed]
 
     it
         "rules on a child's Stuck question once the round's plan is confirmed, its retry spent, and refuses its forward to the user"

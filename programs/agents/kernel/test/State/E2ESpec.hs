@@ -351,6 +351,54 @@ spec = describe "the state binary" $ do
                                , ["one store"]
                                )
 
+        it
+            "rules on its child's Design question once the brief is confirmed, and still asks the user its own"
+            $ \repo -> do
+                architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                _ <-
+                    driveOn
+                        bin
+                        repo
+                        [ Record ["fuel.set", "low"]
+                        , Record ["architect.engineer"]
+                        , AskUser "Confirm" ["the", "brief?"]
+                        , Record ["brief.confirmed"]
+                        ]
+                w1 <- worktree repo "w1"
+                child <- directChild bin w1 architect "n1"
+                qid <-
+                    askedQid bin repo "Design" ["--from", Text.unpack child, "which", "store?"]
+                triage <- succeeded =<< state bin repo ["next"]
+                ruled <-
+                    state
+                        bin
+                        repo
+                        [ "rule"
+                        , Text.unpack qid
+                        , "--answer"
+                        , "sqlite"
+                        , "--why"
+                        , "one file"
+                        , "--cost"
+                        , "none"
+                        ]
+                _ : own <-
+                    succeeded =<< state bin repo ["ask", "--kind", "Design", "which", "queue?"]
+                ( take 1 triage
+                    , ruled.code
+                    , map ("ASK user" `Text.isPrefixOf`) own
+                    )
+                    `shouldBe` (
+                                   [ "RUN state rule "
+                                        <> qid
+                                        <> " --answer <a> --why <w> --cost <c> - Design "
+                                        <> qid
+                                        <> ": which store?"
+                                   ]
+                               , 0
+                               , [True]
+                               )
+
         it "refuses init --pr of no GitHub PR URL in the house format" $ \repo -> do
             refused <-
                 state

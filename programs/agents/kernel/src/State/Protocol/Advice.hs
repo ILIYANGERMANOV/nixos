@@ -234,6 +234,7 @@ import State.Run.Fold (
     recordedPr,
     settledSkips,
     shape,
+    stageFor,
     stuck,
     stuckExits,
     suspendedAsks,
@@ -1695,7 +1696,7 @@ ownAsk state qid how kind text labels =
     sent
         <$> Ask.route
             how
-            state.planStage
+            (stageFor state.agreed Itself)
             state.start.principal
             (Role.rungAt (runFlowName state.start.flow) (askedAt state))
             question

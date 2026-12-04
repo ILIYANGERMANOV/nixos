@@ -48,6 +48,8 @@ module State.Run.Fold (
     Waits (..),
     Triaging (..),
     triaging,
+    Agreed (..),
+    stageFor,
     Refusal (..),
     RequirementsAt (..),
     requirementsAt,
@@ -394,12 +396,31 @@ data RunState = RunState
     -}
     , corrections :: Map Natural Correction
     -- ^ Every correction @adjust@ recorded, by its line's seq: 'correction' reads the current one.
-    , planStage :: PlanStage
-    {- ^ Whether the request's plan round is confirmed: a @confirm.confirmed@
-    confirms it; the 10x's next round and a new request plan anew.
+    , agreed :: Agreed
+    {- ^ What the user confirmed of the request's plan round: the 10x's next
+    round and a new request plan anew.
     -}
     }
     deriving stock (Eq, Show)
+
+{- | What the user confirmed of a plan round: nothing yet, the architect's
+brief to its child (@brief.confirmed@), or the plan (@confirm.confirmed@).
+-}
+data Agreed = NothingAgreed | BriefAgreed | PlanAgreed
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | The plan stage a question from this asker meets. A confirmed brief
+binds only the architect's child: the architect's own questions, and its
+subagents', are still part of its talk with the user.
+-}
+stageFor :: Agreed -> Asker -> PlanStage
+stageFor agreed asker = case agreed of
+    NothingAgreed -> Planning
+    PlanAgreed -> Confirmed
+    BriefAgreed -> case asker of
+        ChildRun _ -> Confirmed
+        Itself -> Planning
+        Subagent _ -> Planning
 
 {- | A waiting request: where it stood, where it stands in the lead's words,
 and its own questions then open, with how each waited. Those wait apart,
@@ -422,7 +443,7 @@ data Position
         [Question]
         (Maybe OnTarget)
         (Maybe Url)
-        PlanStage
+        Agreed
     deriving stock (Eq, Show)
 
 -- | The node a waiting request stands at.
@@ -742,7 +763,7 @@ begin g envelope = case runStart envelope.event of
                 , needs = Map.empty
                 , stopgaps = Map.empty
                 , corrections = Map.empty
-                , planStage = Planning
+                , agreed = NothingAgreed
                 }
 
 -- | The run an event starts: a log's first line must start one.
@@ -1572,8 +1593,8 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , latest =
                     (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
-                , planStage =
-                    if effect.anew then Planning else fromMaybe state.planStage effect.staged
+                , agreed =
+                    if effect.anew then NothingAgreed else fromMaybe state.agreed effect.staged
                 }
     Right moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
 
@@ -1644,8 +1665,8 @@ data Effect = Effect
     -- ^ The bases of the tasks a breakdown lists: each epic they name, the run opened.
     , corrected :: Maybe Correction
     -- ^ The user's correction the next plan round is for.
-    , staged :: Maybe PlanStage
-    -- ^ The plan round confirmed, or a new one begun.
+    , staged :: Maybe Agreed
+    -- ^ The plan round or brief confirmed, or a new round begun.
     , slicing :: Maybe Slicing
     -- ^ What the outcome needs of the engineer's slices.
     , judged :: Maybe (Set VerdictKey)
@@ -1694,7 +1715,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     ShipLayer ->
         let (found, url) = shipped o
          in none {problems = found, pr = url, skip = keeps o}
-    TicketLayer -> none {written = ticketOf o}
+    TicketLayer -> none {written = ticketOf o, staged = briefed o}
     RequestLayer -> none {pr = openedPr o, anew = startsRequest o}
     FanLayer -> none {fanned = fanOutcome n scope o, bases = basesOf o, staged = replans o}
     PickLayer -> none
@@ -1820,9 +1841,9 @@ correctedBy = \case
     ConfirmQuestions -> Nothing
 
 -- | A @confirm.confirmed@ confirms the plan round.
-stagedBy :: Outcome (s :: PlanStep) l -> Maybe PlanStage
+stagedBy :: Outcome (s :: PlanStep) l -> Maybe Agreed
 stagedBy = \case
-    ConfirmConfirmed -> Just Confirmed
+    ConfirmConfirmed -> Just PlanAgreed
     PlanDone _ -> Nothing
     SimplifyPlanDone -> Nothing
     StandardsPlanDone -> Nothing
@@ -1857,6 +1878,17 @@ keeps = \case
     AwaitCiGreen _ -> Nothing
     AwaitCiRed _ _ -> Nothing
     FixPrDone _ -> Nothing
+
+-- | A @brief.confirmed@ confirms the architect's brief to its child.
+briefed :: Outcome (s :: TicketStep) l -> Maybe Agreed
+briefed = \case
+    BriefConfirmed -> Just BriefAgreed
+    TicketWritten _ -> Nothing
+    ExplainDone -> Nothing
+    DocWritten _ -> Nothing
+    BriefAdjusted -> Nothing
+    ReviewCodeSpawned -> Nothing
+    ReviewCodeHandedBack -> Nothing
 
 -- | The ticket written or edited.
 ticketOf :: Outcome (s :: TicketStep) l -> Maybe Url
@@ -1976,9 +2008,9 @@ fanOutcome n scope outcome fans = case outcome of
     here = ScopedFan scope
 
 -- | The 10x's next round agrees on its plan anew.
-replans :: Outcome (s :: FanStep) l -> Maybe PlanStage
+replans :: Outcome (s :: FanStep) l -> Maybe Agreed
 replans = \case
-    MergeNextRound _ -> Just Planning
+    MergeNextRound _ -> Just NothingAgreed
     BreakdownDone _ _ -> Nothing
     MergeDone _ _ -> Nothing
 
@@ -2386,7 +2418,11 @@ ruledOn state qid proposal = do
     asking <- forTriage qid state.pending
     knownBasis state.run state.seen qid proposal.basis
     let rung = Role.rungAt (runFlowName state.start.flow) asking.step
-        ruled = Ask.rule state.planStage (deliver state.start.principal) rung
+        ruled =
+            Ask.rule
+                (stageFor state.agreed asking.from)
+                (deliver state.start.principal)
+                rung
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> ruled asking.question.kind asking.question proposal
         RulesOnly -> ruled asking.question.kind asking.question proposal
@@ -2421,7 +2457,9 @@ run's own tries settle it, not the LLM. That one is only forwarded. Once a
 forward would stay with the run ('Ask.sendUp'), every question is only ruled.
 -}
 triaging :: RunState -> Asking -> Triaging
-triaging state asking = case Ask.sendUp state.planStage (deliver state.start.principal) of
+triaging state asking = case Ask.sendUp
+    (stageFor state.agreed asking.from)
+    (deliver state.start.principal) of
     Ask.AnswerSelf -> RulesOnly
     Ask.Up _ -> byRow state asking
 
@@ -2452,7 +2490,7 @@ forwarded state qid to = do
         ( Bifunctor.first
             NotAllowed
             ( Ask.pass
-                state.planStage
+                (stageFor state.agreed asking.from)
                 (deliver state.start.principal)
                 (Role.rungAt (runFlowName state.start.flow) asking.step)
                 asking.question.kind
@@ -2682,7 +2720,7 @@ opened g n state =
     (movedTo g n state (At g.inPort))
         { onTarget = Nothing
         , focus = nextTask state
-        , planStage = Planning
+        , agreed = NothingAgreed
         }
 
 nextTask :: RunState -> TaskNo
@@ -2717,14 +2755,14 @@ positionOf state =
         state.askedHere
         state.onTarget
         state.latest
-        state.planStage
+        state.agreed
 
 {- | The run at the waiting request's position. A meter whose loop holds the
 request's start counts across requests, as the Requests cap does: it keeps
 its live spend, so the requests finished while this one waited still count.
 -}
 placed :: OpenGraph -> Position -> RunState -> RunState
-placed g (Position at fuel rounds meters askedHere onTarget latest planStage) state =
+placed g (Position at fuel rounds meters askedHere onTarget latest agreed) state =
     state
         { at
         , fuel
@@ -2736,7 +2774,7 @@ placed g (Position at fuel rounds meters askedHere onTarget latest planStage) st
         , askedHere
         , onTarget
         , latest
-        , planStage
+        , agreed
         }
   where
     acrossRequests metered = heldIn g metered.place (At g.inPort)
