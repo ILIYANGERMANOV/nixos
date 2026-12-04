@@ -2730,7 +2730,7 @@ questions = describe "questions" $ do
         (state, logged) <- forAll genAskLog
         let events = NonEmpty.toList logged
         let ruled = [(qid, ruling) | RuledOn qid ruling <- events]
-            sent = Text.lines (handback "READY ref" state.run state.rulings)
+            sent = Text.lines (handback "READY ref" state.run [] state.rulings)
         -- About 37% of runs: a 100-test run misses 15% on about 1 seed in 3 million.
         cover 15 "a ruling" (not (null ruled))
         map (\ruling -> (ruling.qid, ruling.proposal)) state.rulings === ruled

@@ -254,7 +254,7 @@ spec = describe "State.Run.Ask" $ do
 
     it "writes a hand-back's first line, its run, then a line per ruling" $
         fmap
-            (\ruling -> handback "READY https://example.test/pr/1" (runId "r7f2") [ruling])
+            (\ruling -> handback "READY https://example.test/pr/1" (runId "r7f2") [] [ruling])
             (rule (Up TheUser) Orchestrator Security (asking Security) based)
             `shouldBe` Right
                 "READY https://example.test/pr/1\nRun: r7f2\nRuling r7f2:3 Security: yes - reversible - an hour - basis: obvious: the user named the key\n"
@@ -262,7 +262,7 @@ spec = describe "State.Run.Ask" $ do
     it
         "lists a hand-back's IMPORTANT rulings first, marked, each weight in its order"
         $ fmap
-            (handback "READY ref" (runId "r7f2"))
+            (handback "READY ref" (runId "r7f2") [])
             ( traverse
                 (\(n, weight) -> rule (Up TheUser) Orchestrator Pick (pick n) proposal {weight})
                 [(1, Routine), (2, Important), (3, Routine), (4, Important)]
@@ -309,7 +309,7 @@ spec = describe "State.Run.Ask" $ do
                     (rule (Up TheUser) Orchestrator Pick <$> genQuestion <*> genProposal)
                 )
         assert (not (Text.any breaksLine (questionLine question)))
-        let handbackLines = Text.lines (handback "READY ref" (runId "r7f2") [ruling])
+        let handbackLines = Text.lines (handback "READY ref" (runId "r7f2") [] [ruling])
         length handbackLines === 3
         filter (Text.any breaksLine) handbackLines === []
 

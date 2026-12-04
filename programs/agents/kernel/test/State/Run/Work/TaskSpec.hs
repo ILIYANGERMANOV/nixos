@@ -14,7 +14,8 @@ import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
-import State.Run.Ask (QId (..), Weight (..))
+import State.Protocol.Handback (Handback (..), parseHandback)
+import State.Run.Ask (QId (..), Weight (..), handback)
 import State.Run.Event
 import State.Run.EventGen (
     genDepsEdit,
@@ -438,6 +439,21 @@ spec = describe "State.Run.Work.Task" $ do
                 , finishedAs Important >>= moved 4 t1 (Delivered (Url "https://pr/1"))
                 ]
                 `shouldBe` [Left (RuledImportant t1 (Just (Url "https://pr/1"))), Right ()]
+        it
+            "makes its run's READY important to the run above, naming the task and its PR"
+            $ map
+                ( fmap
+                    ( \fan ->
+                        (.important)
+                            <$> parseHandback
+                                (handback "READY done" (runId "sub") (importantLines fan) [])
+                    )
+                    . finishedAs
+                )
+                [Routine, Important]
+                `shouldBe` [ Right (Right [])
+                           , Right (Right ["task t1 https://pr/1: " <> deliveredWhy])
+                           ]
 
     describe "a base change" $ do
         it "replaces the task's base, and only its" $

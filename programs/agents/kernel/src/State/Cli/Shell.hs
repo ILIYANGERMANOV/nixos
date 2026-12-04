@@ -3117,11 +3117,18 @@ settledAdvice steps facts stamp run =
                 )
             Right (lines', after) -> let (more, final, notes) = settle after in (lines' <> more, final, notes)
 
--- | A hand-back line under a parent carries the run and its rulings (law Audit), and is delivered.
+{- | A hand-back line under a parent carries the run, a line per task ruled
+IMPORTANT and its rulings (law Audit), and is delivered.
+-}
 delivered :: RunState -> Text -> Output
 delivered state line
     | handsBack line =
-        let handback = Ask.handback line state.run state.rulings
+        let handback =
+                Ask.handback
+                    line
+                    state.run
+                    (foldMap Task.importantLines state.fans)
+                    state.rulings
          in Output handback (Just handback) Nothing
     | otherwise = printed (line <> "\n")
 

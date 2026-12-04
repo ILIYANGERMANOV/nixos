@@ -535,12 +535,16 @@ questionLine question =
         <> oneLineText question.text
 
 {- | A flow role's hand-back: its first line (#360's wire format), its run,
-then a line per ruling it made, so the reader sees each one (law Audit).
+the @Ruling IMPORTANT@ lines its tasks owe, then a line per ruling it made,
+so the reader sees each one (law Audit).
 -}
-handback :: Text -> RunId -> [Ruling] -> Text
-handback first run rulings =
+handback :: Text -> RunId -> [Text] -> [Ruling] -> Text
+handback first run important rulings =
     Text.unlines
-        (first : ("Run: " <> runIdText run) : map rulingLine (byWeight rulings))
+        ( first
+            : ("Run: " <> runIdText run)
+            : important <> map rulingLine (byWeight rulings)
+        )
 
 -- | The rulings, 'Important' ones first, each weight in the order given.
 byWeight :: [Ruling] -> [Ruling]

@@ -48,6 +48,7 @@ module State.Run.Work.Task (
     unmerged,
     ruledImportant,
     deliveredWhy,
+    importantLines,
     merged,
     allParked,
     rounds,
@@ -77,7 +78,7 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (always)
 import State.FlowName (FlowName (EngineerFlow), flowText)
-import State.Run.Ask (OneLine, Weight (..), oneLineText)
+import State.Run.Ask (OneLine, Weight (..), oneLineText, rulingPrefix)
 import State.Run.Event (
     Base,
     Child (..),
@@ -108,6 +109,7 @@ import State.Run.Work (
     Work (breakdown, children, notes),
  )
 import State.Run.Work qualified as Work
+import State.Step.Artifact (taskIdText, urlText)
 
 type TaskWork = Work TaskId Task TaskState Notes
 
@@ -410,6 +412,22 @@ ruledImportant work task =
 deliveredWhy :: Text
 deliveredWhy =
     "a ruling on its work is IMPORTANT: the user merges its PR, the run delivers it"
+
+{- | A @Ruling IMPORTANT@ line for each task 'ruledImportant', in the
+breakdown's order: a run's hand-back carries them, so the run above reads
+its READY as important and delivers its task too, never merging it.
+-}
+importantLines :: TaskWork -> [Text]
+importantLines work =
+    [ rulingPrefix Important
+        <> "task "
+        <> taskIdText task.id
+        <> foldMap ((" " <>) . urlText) (pullRequest work task.id)
+        <> ": "
+        <> deliveredWhy
+    | task <- Work.nodesOf kind work
+    , ruledImportant work task.id
+    ]
 
 -- | The tasks neither merged, kept, delivered nor parked, in the breakdown's order.
 unmerged :: TaskWork -> [TaskId]
