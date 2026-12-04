@@ -17,8 +17,8 @@ let
     name = "gh";
     runtimeInputs = [
       pkgs.coreutils
-      pkgs.gnused
       pkgs.git
+      pkgs.jq
     ];
     text = shellCheck.fragment ./gh.sh;
   };
