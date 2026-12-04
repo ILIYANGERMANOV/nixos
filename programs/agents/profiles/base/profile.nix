@@ -8,6 +8,8 @@
   qa,
   ctx,
   state,
+  vale-house,
+  ast-grep,
 }:
 {
   # Every flavor gets these. An optional skill stays installed here because
@@ -46,11 +48,15 @@
   };
   # On PATH in every session, whatever the project: /qa's `qa-node` (Playwright,
   # Chromium, viem and the qa-wallet helper) and `qa-mp4` (ffmpeg), `ctx`, the
-  # review diff in a cached folder, and `state`, the engineer flow's event log.
+  # review diff in a cached folder, `state`, the engineer flow's event log,
+  # `vale-house`, vale with the house style for prose (programs/agents/vale),
+  # and `ast-grep`, structural code search and rewrite.
   runtime = [
     qa
     ctx
     state
+    vale-house
+    ast-grep
   ];
   # /qa's wallet key, handed out as the decrypted file's PATH for qa-wallet to
   # read, never as a value. A host without the secret gets no variable.
