@@ -335,7 +335,7 @@ genObservation =
 genSelfResume :: Gen SelfResume
 genSelfResume =
     Gen.choice
-        [ ContextWarned <$> genTokens
+        [ HardStopCrossed <$> genTokens
         , DrainStarted <$> genTokens
         , SpawnRefused <$> Gen.maybe (AgentRole <$> genText) <*> Gen.enumBounded
         , pure DrainFinished

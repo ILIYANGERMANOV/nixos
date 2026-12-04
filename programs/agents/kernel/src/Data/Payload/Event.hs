@@ -712,7 +712,7 @@ eventOf kind obj = case kind of
                     )
                 <*> (obj .:? "context_peak_tokens" >>= traverse ijsonNatural)
     "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
-    "context_warned" -> SelfResumed . ContextWarned <$> tokensAt
+    "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
     "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
     "spawn_refused" ->
         fmap SelfResumed $
@@ -827,7 +827,7 @@ observationData = \case
 -- | A self-resume step's payload ('State.Run.SelfResume').
 selfResumeData :: SelfResume -> Series
 selfResumeData = \case
-    ContextWarned tokens -> "tokens" .= tokens.tokenCount
+    HardStopCrossed tokens -> "tokens" .= tokens.tokenCount
     DrainStarted tokens -> "tokens" .= tokens.tokenCount
     SpawnRefused role why ->
         foldMap (\(AgentRole spawned) -> "role" .= spawned) role

@@ -123,9 +123,10 @@ them:
 | The app driven in a headless browser, the proof posted on the PR | `/qa <PR>` |
 | A branch or PR cleaned up or reviewed | `/refactor`, `/pragmatic-review` |
 
-When a top-level lead's context passes its warn limit (300k), the context
-guard tells it to hand its run over, and a successor session takes the run
-on. Its hard stop (600k) is no dead stop: it is told again to hand over.
+When a top-level lead's context passes its warn limit
+([the limits](GUARDRAILS.md#guards)), the context guard tells it to hand
+its run over, and a successor session takes the run on. Its hard stop is
+no dead stop: it is told again to hand over.
 If no successor starts, it asks you to run `/<role> resume <run>` in a
 fresh session, such as `/engineer resume 3f2a9c1e`.
 

@@ -1451,13 +1451,10 @@ runAnswer steps call found want = case want of
                     ( commit
                         stamp
                         run
-                        [
-                            ( maybe
-                                Cli
-                                (\started -> selfResumeSource run.state.run started.toolCall "spawn_refused")
-                                spawn
-                            , SelfResumed (SpawnRefused spawned why)
-                            )
+                        [ ( selfResumeSource run.state.run ((.toolCall) <$> spawn) refusal
+                          , SelfResumed refusal
+                          )
+                        | let refusal = SpawnRefused spawned why
                         ]
                     )
             Nothing -> spawnLogged stamp run
@@ -1539,13 +1536,11 @@ runAnswer steps call found want = case want of
                 case Relay.crossings (Relay.limitsFor limits ((.role) =<< call.agent)) size of
                     [] -> pure ""
                     crossed -> onHook Nothing $ \stamp run ->
-                        let step = SelfResumed . Relay.crossedStep size.tokens
-                            source crossing =
-                                maybe
-                                    Cli
-                                    (\made -> selfResumeSource run.state.run made (eventType (step crossing)))
-                                    toolCall
-                         in case commit stamp run [(source c, step c) | c <- crossed] of
+                        let logged =
+                                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                                | step <- Relay.crossedStep size.tokens <$> crossed
+                                ]
+                         in case commit stamp run logged of
                                 Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
                                 Right (written, _) ->
                                     ( map (.envelope) written
@@ -2280,7 +2275,7 @@ handOver steps handover = do
                             <> "resume with: "
                             <> resumeInit run.state.run
                             <> "\n"
-                    drained = [SelfResumed DrainFinished | Relay.draining (map (.event) (keptLines run))]
+                    drained = [SelfResumed DrainFinished | Relay.draining (keptEvents run)]
                  in case (missingOf run.state run.logged, handover.reason, drainOf steps run.state) of
                         -- A fresh session would lose the agents at work: the run drains first (#649).
                         ([], Event.Context, Relay.Busy) -> (eventsOnly [], Left stillAtWork)
@@ -2319,7 +2314,7 @@ relaySuccessor steps successor =
     orNoRun
         <$> onRun
             ( \stamp run ->
-                let events = map (.event) (keptLines run)
+                let events = keptEvents run
                     decided = Relay.relay (Fold.standingOf run.state) (drainOf steps run.state) events
                  in case commit
                         stamp
@@ -2383,7 +2378,7 @@ relayEnded =
                     stamp
                     run
                     [ (Cli, SelfResumed step)
-                    | step <- Relay.predecessorEnded (map (.event) (keptLines run))
+                    | step <- Relay.predecessorEnded (keptEvents run)
                     ] of
                     Left refusal -> ([], Left (explainIn run.g run.state refusal))
                     Right ([], _) ->
@@ -3476,7 +3471,7 @@ relayEnding launcher run =
                 ( Relay.launchLine
                     command
                     id'
-                    (Relay.restarts (map (.event) (keptLines run)))
+                    (Relay.restarts (keptEvents run))
                     ("/" <> leadSkillName (flowSkill flow) <> " resume " <> id')
                 )
         _ -> Relay.EndsByHand
@@ -3547,6 +3542,10 @@ data Loaded = Loaded
     , logged :: NonEmpty Envelope
     , rows :: Natural
     }
+
+-- | The events of 'keptLines', as a self-resume reads them ("State.Protocol.Relay").
+keptEvents :: Loaded -> [Event]
+keptEvents = map (.event) . keptLines
 
 -- | The run's log, voided lines left out: what @show@ lists.
 keptLines :: Loaded -> [Envelope]

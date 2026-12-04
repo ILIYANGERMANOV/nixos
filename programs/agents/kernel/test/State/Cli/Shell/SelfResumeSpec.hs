@@ -31,7 +31,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
             events <- loggedEvents world
             (map (.code) [warned, between, final, past], filter selfResume events)
-                `shouldBe` ([0, 0, 0, 0], ["drain_started", "context_warned"])
+                `shouldBe` ([0, 0, 0, 0], ["drain_started", "hard_stop_crossed"])
             (contextOf between, contextOf past) `shouldBe` (Nothing, Nothing)
             contextOf warned
                 `shouldSatisfy` maybe False ("handover mode" `Text.isInfixOf`)
@@ -141,7 +141,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             `shouldBe` [ "drain_started"
                        , "spawn_refused"
                        , "drain_finished"
-                       , "context_warned"
+                       , "hard_stop_crossed"
                        , "successor_launched"
                        , "predecessor_ended"
                        ]
@@ -149,7 +149,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
   where
     selfResume = (`elem` selfResumeTypes)
     selfResumeTypes =
-        [ "context_warned"
+        [ "hard_stop_crossed"
         , "drain_started"
         , "spawn_refused"
         , "drain_finished"

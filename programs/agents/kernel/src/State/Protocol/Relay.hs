@@ -2,11 +2,11 @@
 fills (#649), decided from the run's log alone:
 
 @
-context warn limit   drain_started    handover mode: the lead spawns researchers alone ('spawnRefusal')
-no agent at work     handover         drain_finished, then the handover ('handoverDrain')
+context warn limit   drain_started       handover mode: the lead spawns researchers alone ('spawnRefusal')
+no agent at work     handover            drain_finished, then the handover (@state handover@)
 state relay          successor_launched, or relay_refused ('relay')
 successor started    session_started, then predecessor_ended
-context stop limit   context_warned   past its hard stop: the lead hands over and relays now
+context stop limit   hard_stop_crossed   past its hard stop: the lead hands over and relays now
 @
 
 Handover mode starts at the warn limit and may run past it: the hard stop
@@ -37,6 +37,7 @@ module State.Protocol.Relay (
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    handoverCommand,
     maxChildLeads,
     childLeadsAtWork,
     childLeadRoom,
@@ -187,7 +188,7 @@ marksOf events =
         )
   where
     markOf = \case
-        ContextWarned _ -> Nothing
+        HardStopCrossed _ -> Nothing
         DrainStarted _ -> Just Drain
         SpawnRefused _ _ -> Nothing
         DrainFinished -> Nothing
@@ -251,16 +252,20 @@ spawnHeldText :: SpawnRefusal -> Text
 spawnHeldText = \case
     Draining ->
         "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, record the handover once with "
-            <> handoverCommand
+            <> quotedHandover
             <> ", then end this session"
     AtCap ->
         "state: "
             <> tshow maxChildLeads
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
 
+-- | The command a lead in handover mode records its handover with.
 handoverCommand :: Text
 handoverCommand =
-    "`state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\"`"
+    "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
+
+quotedHandover :: Text
+quotedHandover = "`" <> handoverCommand <> "`"
 
 {- | Tokens of context: what the newest model call sent, and what the last
 earlier one that ran a tool sent (@agent_hook.py@'s @context@).
@@ -317,15 +322,15 @@ crossingText :: Crossing -> Text
 crossingText = \case
     WarnCrossed ->
         "state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note` what a fresh session needs, then run "
-            <> handoverCommand
+            <> quotedHandover
             <> " and the line `state next` names: a successor session takes the run on\n"
     StopCrossed ->
         "state: context past its hard stop: hand over now, never stop dead. Once no agent is at work run "
-            <> handoverCommand
+            <> quotedHandover
             <> " unless it is recorded, then the line `state next` names: it starts the successor session and ends this one\n"
 
 -- | The step a crossing at this size logs: the warn limit starts the drain.
 crossedStep :: Tokens -> Crossing -> SelfResume
 crossedStep tokens = \case
     WarnCrossed -> DrainStarted tokens
-    StopCrossed -> ContextWarned tokens
+    StopCrossed -> HardStopCrossed tokens

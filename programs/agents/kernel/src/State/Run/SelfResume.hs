@@ -31,7 +31,7 @@ data SelfResume
     = {- | The lead's context crossed its hard stop, past its warn limit: it is
       warned to hand over and relay now, never to stop dead.
       -}
-      ContextWarned Tokens
+      HardStopCrossed Tokens
     | {- | The lead's context crossed its warn limit: handover mode. It
       spawns nothing more but researchers and waits for its agents at work,
       then hands over.
@@ -86,7 +86,7 @@ data Launch = Launch {successor :: Successor, restart :: Natural}
 -- | A step's event type, as the log and @state sql@'s @events.type@ spell it.
 selfResumeType :: SelfResume -> Text
 selfResumeType = \case
-    ContextWarned _ -> "context_warned"
+    HardStopCrossed _ -> "hard_stop_crossed"
     DrainStarted _ -> "drain_started"
     SpawnRefused _ _ -> "spawn_refused"
     DrainFinished -> "drain_finished"
@@ -97,7 +97,7 @@ selfResumeType = \case
 -- | A step as @state show@ lists it: one line.
 selfResumeLine :: SelfResume -> Text
 selfResumeLine = \case
-    ContextWarned tokens -> "context warned at " <> tokensText tokens
+    HardStopCrossed tokens -> "hard stop crossed at " <> tokensText tokens
     DrainStarted tokens -> "drain started at " <> tokensText tokens
     SpawnRefused role why ->
         "spawn"

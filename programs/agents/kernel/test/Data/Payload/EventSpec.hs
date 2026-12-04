@@ -546,6 +546,12 @@ spec = describe "Data.Payload.Event" $ do
         decodeRow retiring (eventRow refused) {Row.eventType = "refusal"}
             `shouldBe` Known refused
 
+    it
+        "reads a context_warned row, the hard stop's name before, as hard_stop_crossed"
+        $ let crossed = refused {event = SelfResumed (HardStopCrossed (Tokens 600000))}
+           in decodeRow shipped (eventRow crossed) {Row.eventType = "context_warned"}
+                `shouldBe` Known crossed
+
     it "reads a row of a retired type as retired, its hook digest kept" $
         decodeRow
             retiring
@@ -1194,7 +1200,7 @@ eventGoldens =
     , Observed (SessionEnded EndedByClear (Just 180000))
         :| [Observed (SessionEnded reason Nothing) | reason <- [EndedByResume ..]]
     , Observed (WatchdogWaited waited) :| []
-    , SelfResumed (ContextWarned (Tokens 300000)) :| []
+    , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
         :| [SelfResumed (SpawnRefused Nothing AtCap)]

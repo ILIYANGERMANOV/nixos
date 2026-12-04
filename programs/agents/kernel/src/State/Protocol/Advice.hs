@@ -1650,7 +1650,7 @@ drained ending handing workers tasks advice =
         ([], Nothing, Relay.Drains) ->
             Run
                 ( one
-                    "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
+                    Relay.handoverCommand
                     "no agent is at work: hand the run over, a fresh session takes it on"
                 )
         ([], Nothing, Relay.HandedOn) -> Run (one command why)

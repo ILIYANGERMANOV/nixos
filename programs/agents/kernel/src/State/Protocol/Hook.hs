@@ -20,7 +20,7 @@ stop      agentStop             records span_ended with no hand-back, and a chil
           afterTool stopAgent   records the stopped agent's span and child run ended so, and its slice's worker stopped
           agentError            records agent_error in the runs the session is bound to, and a subagent's span and child run ended as at its stop
           sessionEnded          records session_ended in the runs the session is bound to
-context   afterTool             records context_warned and drain_started as a lead's context crosses its limits
+context   afterTool             records drain_started and hard_stop_crossed as a lead's context crosses its limits
 @
 
 Each finds the caller's run through its binding ("State.Protocol.Binding"),
@@ -184,7 +184,7 @@ import State.Run.Observation (
     errorKindText,
     sessionEndReasonText,
  )
-import State.Run.SelfResume (Tokens (..))
+import State.Run.SelfResume (SelfResume, Tokens (..), selfResumeType)
 import State.Run.Trigger (StartSource (..), Trigger (..), startSourceName)
 import State.Step.Build (Outcome (DraftDone))
 import State.Step.Build qualified as Build
@@ -1072,10 +1072,12 @@ spanReplacedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_replaced"])
 
 {- | The id of a self-resume step a tool's call logged: logged once,
-however often its hook fires.
+however often its hook fires. A call with no id logs it as the CLI does.
 -}
-selfResumeSource :: RunId -> ToolCallId -> Text -> Source
-selfResumeSource run (ToolCallId toolCall) kind = Hook (digestOf [runIdText run, toolCall, kind])
+selfResumeSource :: RunId -> Maybe ToolCallId -> SelfResume -> Source
+selfResumeSource run toolCall step = case toolCall of
+    Just (ToolCallId made) -> Hook (digestOf [runIdText run, made, selfResumeType step])
+    Nothing -> Cli
 
 -- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
 sliceSentSource :: RunId -> ToolCallId -> Source
