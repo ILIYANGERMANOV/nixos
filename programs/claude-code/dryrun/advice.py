@@ -226,8 +226,13 @@ class Unknown:
     line: str
 
 
-END_TURN = "end your turn"
-ONE_OPTION = "one option below"
+class Phrase(StrEnum):
+    """The `RUN` commands that are words, not a command to run."""
+
+    END_TURN = "end your turn"
+    ONE_OPTION = "one option below"
+
+
 RULE_ARGS = "--answer <a> --why <w> --cost <c>"
 SECURITY_BASIS = " --basis <event-id>|obvious:<why>"
 ASK_FROM = "state ask --kind <kind> --from"
@@ -280,9 +285,11 @@ def render(advice: Advice) -> str:  # noqa: C901, PLR0911, PLR0912 - one arm per
             return f"RUN {command}"
         case RunMany(commands):
             options = "".join(f"\n    {command}" for command in commands)
-            return f"RUN {ONE_OPTION}" + (f"\n  options:{options}" if commands else "")
+            return f"RUN {Phrase.ONE_OPTION}" + (
+                f"\n  options:{options}" if commands else ""
+            )
         case EndTurn():
-            return f"RUN {END_TURN}"
+            return f"RUN {Phrase.END_TURN}"
         case Stop(reason, why):
             return f"STOP {reason} {why}"
         case Done(refs):
@@ -405,9 +412,9 @@ def read(  # noqa: C901, PLR0911, PLR0912 - one arm per line form
 
 def run_case(command: str, rest: list[str]) -> Advice:
     match command:
-        case "end your turn":
+        case Phrase.END_TURN:
             return EndTurn()
-        case "one option below":
+        case Phrase.ONE_OPTION:
             return RunMany(options(rest))
         case _:
             return RunOne(command)

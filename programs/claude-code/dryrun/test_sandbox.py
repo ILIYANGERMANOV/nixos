@@ -100,20 +100,24 @@ def test_an_untouched_home_passes(home: Path, tmp_path: Path) -> None:
     [
         ("settings.json", "changed settings.json"),
         ("skills/plan/extra.md", "added skills/plan/extra.md"),
-        ("agents/engineer.md", "removed agents/engineer.md"),
     ],
 )
-def test_a_changed_protected_file_is_a_breach(
+def test_a_written_protected_file_is_a_breach(
     home: Path, tmp_path: Path, change: str, breach: str
 ) -> None:
     before = guard(places(home, home / "no-store.db"))
-    touched = home / ".claude" / change
-    if breach.startswith("removed"):
-        touched.unlink()
-    else:
-        _ = touched.write_text("changed")
+    _ = (home / ".claude" / change).write_text("changed")
 
     assert check_home(before, home, tmp_path / "sandbox").breaches == (breach,)
+
+
+def test_a_removed_protected_file_is_a_breach(home: Path, tmp_path: Path) -> None:
+    before = guard(places(home, home / "no-store.db"))
+    (home / ".claude" / "agents" / "engineer.md").unlink()
+
+    assert check_home(before, home, tmp_path / "sandbox").breaches == (
+        "removed agents/engineer.md",
+    )
 
 
 def test_a_protected_file_rewritten_with_the_same_content_passes(

@@ -258,16 +258,22 @@ def run_facts(result: Result) -> dict[str, object]:
 
 
 def spend(results: Sequence[Result]) -> str:
-    """What a set of runs cost, in dollars and minutes."""
+    """What a set of runs cost, in dollars, turns and minutes. Minutes add up
+    every run: each run's duration is its own process alone."""
+    turns = sum(result.num_turns for result in last_per_session(results))
     minutes = math.fsum(result.duration_ms for result in results) / 60_000
-    return f"${total_cost(results):.2f}, {minutes:.1f} min"
+    return f"${total_cost(results):.2f}, {turns} turns, {minutes:.1f} min"
 
 
 def total_cost(results: Iterable[Result]) -> float:
-    """What a set of runs cost. A resumed session's result already counts its
-    earlier turns, so each session counts by its last result alone."""
-    last = {result.session_id: result.total_cost_usd for result in results}
-    return math.fsum(last.values())
+    """What a set of runs cost."""
+    return math.fsum(result.total_cost_usd for result in last_per_session(results))
+
+
+def last_per_session(results: Iterable[Result]) -> list[Result]:
+    """A resumed session's result already counts its earlier turns and cost,
+    so each session counts by its last result alone."""
+    return list({result.session_id: result for result in results}.values())
 
 
 def tail(text: str) -> str:

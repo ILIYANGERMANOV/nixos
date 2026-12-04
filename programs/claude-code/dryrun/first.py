@@ -59,12 +59,17 @@ class Subagent:
 
 Source = Skill | Subagent
 
+# The lead skills a user starts a run from, by the name their golden and flow
+# go by.
+USER_LEADS: Mapping[str, Skill] = {
+    "architect": Skill("architect"),
+    "engineer": Skill("engineer"),
+    "10x": Skill("10x-engineer"),
+}
 # Each golden's lead, the one reading its advice. The engineer runs as a user
 # lead and as a child lead alike, so it reads `arms.txt`'s both forms.
 LEADS: Mapping[str, Source] = {
-    "10x": Skill("10x-engineer"),
-    "architect": Skill("architect"),
-    "engineer": Skill("engineer"),
+    **USER_LEADS,
     "slices": Skill("engineer"),
     "review": Subagent("review-lead"),
     ARMS: Skill("engineer"),

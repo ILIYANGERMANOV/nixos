@@ -86,16 +86,38 @@ class Shim:
 
 @dataclass(frozen=True)
 class Entry:
-    """One Claude call of a flow, in the order they ended. A spawn refused
-    before its run has no session and no stream. `parent` is the session
-    that spawned it, None for a lead's call."""
+    """One Claude call of a flow, or a spawn refused before its run, in the
+    order they ended. `parent` is the session that spawned it, None for a
+    lead's call."""
 
     who: str
-    session: SessionId | None
     parent: SessionId | None
-    stream: str | None
     prompt: str
-    refused: str | None
+    outcome: "Outcome"
+
+
+@dataclass(frozen=True)
+class Ran:
+    """A call that ran, and its stream's path. `handback_refused` is the
+    reason the kernel refused a worker's hand-back: None for a lead's call
+    and for a hand-back it took."""
+
+    session: SessionId
+    stream: str
+    handback_refused: str | None
+
+
+@dataclass(frozen=True)
+class SpawnRefused:
+    reason: str
+
+
+@dataclass(frozen=True)
+class BudgetSpent:
+    """A spawn refused because the flow's budget was spent."""
+
+
+Outcome = Ran | SpawnRefused | BudgetSpent
 
 
 # A hook's reply, as `state-hook` prints it.
@@ -133,7 +155,7 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
     Prints what the lead would see: the hooks' context and the hand-back."""
     prompt = prompt_file.read_text()
     if spent(shim.sandbox) >= shim.cap:
-        append(shim.sandbox, Entry(role, None, shim.caller, None, prompt, None))
+        append(shim.sandbox, Entry(role, shim.caller, prompt, BudgetSpent()))
         print(f"spawn: the dry run's flow budget of ${shim.cap:.2f} is spent")
         return 1
     worker = Worker(f"a{uuid.uuid4().hex[:12]}", role)
@@ -152,8 +174,7 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
         },
     ):
         case Deny(reason):
-            refusal = f"spawn: {reason}"
-            append(shim.sandbox, Entry(role, None, shim.caller, None, prompt, refusal))
+            append(shim.sandbox, Entry(role, shim.caller, prompt, SpawnRefused(reason)))
             print(f"spawn: refused by the spawn hook: {reason}")
             return 1
         case Allow(spawned):
@@ -196,9 +217,11 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
             "usage": None,
         },
     )
-    refused = f"hand-back: {back.reason}" if isinstance(back, Deny) else None
-    _ = record(
-        shim.sandbox, Entry(role, session, shim.caller, None, prompt, refused), output
+    refused = back.reason if isinstance(back, Deny) else None
+    stream, _ = keep_stream(shim.sandbox, role, output)
+    append(
+        shim.sandbox,
+        Entry(role, shim.caller, prompt, Ran(session, stream, refused)),
     )
     print("\n\n".join(part for part in (spawned, context_of(bound), handed) if part))
     return 0
@@ -335,12 +358,12 @@ def system_file(sandbox: Sandbox, claude_dir: Path, source: Source) -> Path:
     )
 
 
-def record(
-    sandbox: Sandbox, ran: Entry, output: Output | RunFailed
-) -> Result | RunFailed:
-    """Keeps a call's stream, and its entry in the flow's index; its result."""
+def keep_stream(
+    sandbox: Sandbox, who: str, output: Output | RunFailed
+) -> tuple[str, Result | RunFailed]:
+    """Keeps a call's stream: its path and the call's result."""
     streams = sandbox.root / "streams"
-    stream = streams / f"{len(list(streams.iterdir())):03d}-{ran.who}.jsonl"
+    stream = streams / f"{len(list(streams.iterdir())):03d}-{who}.jsonl"
     match output:
         case Output(lines=lines):
             _ = stream.write_text("".join(f"{line}\n" for line in lines))
@@ -348,13 +371,23 @@ def record(
         case RunFailed() as failed:
             _ = stream.write_text("")
             ended = failed
-    append(sandbox, replace(ran, stream=str(stream)))
-    return ended
+    return str(stream), ended
 
 
 def append(sandbox: Sandbox, entry: Entry) -> None:
+    """Adds an entry to the flow's run index: one JSON object a line, its
+    outcome tagged by `kind`."""
+    outcome = {"kind": KINDS[type(entry.outcome)], **asdict(entry.outcome)}
+    line = {**asdict(entry), "outcome": outcome}
     with (sandbox.root / "runs.jsonl").open("a") as index:
-        _ = index.write(json.dumps(asdict(entry)) + "\n")
+        _ = index.write(json.dumps(line) + "\n")
+
+
+KINDS: dict[type[Outcome], str] = {
+    Ran: "ran",
+    SpawnRefused: "spawn-refused",
+    BudgetSpent: "budget-spent",
+}
 
 
 def read_entries(sandbox: Sandbox) -> list[Entry]:
@@ -362,19 +395,58 @@ def read_entries(sandbox: Sandbox) -> list[Entry]:
     if not index.exists():
         return []
     return [
-        Entry(**cast("dict[str, str | None]", json.loads(line)))  # pyright: ignore[reportArgumentType]
+        entry_of(cast("object", json.loads(line)))
         for line in index.read_text().splitlines()
     ]
 
 
+def entry_of(line: object) -> Entry:
+    """An index line back into its entry. Only `append` writes the index, so
+    a line in another form is a bug."""
+    match line:
+        case {
+            "who": str(who),
+            "parent": str() | None as parent,
+            "prompt": str(prompt),
+            "outcome": object() as outcome,
+        }:
+            return Entry(
+                who, SessionId(parent) if parent else None, prompt, outcome_of(outcome)
+            )
+        case _:
+            raise ValueError(f"run index line in no known form: {line}")
+
+
+def outcome_of(outcome: object) -> Outcome:
+    match outcome:
+        case {
+            "kind": "ran",
+            "session": str(session),
+            "stream": str(stream),
+            "handback_refused": str() | None as refused,
+        }:
+            return Ran(SessionId(session), stream, refused)
+        case {"kind": "spawn-refused", "reason": str(reason)}:
+            return SpawnRefused(reason)
+        case {"kind": "budget-spent"}:
+            return BudgetSpent()
+        case _:
+            raise ValueError(f"run outcome in no known form: {outcome}")
+
+
+def runs_of(entries: Sequence[Entry]) -> list[Ran]:
+    """The calls that ran, in order."""
+    return [entry.outcome for entry in entries if isinstance(entry.outcome, Ran)]
+
+
 def spent(sandbox: Sandbox) -> float:
     """The flow's cost so far, each session counted once."""
-    results = [entry_result(entry) for entry in read_entries(sandbox) if entry.stream]
+    results = [run_result(run) for run in runs_of(read_entries(sandbox))]
     return total_cost(result for result in results if isinstance(result, Result))
 
 
-def entry_result(entry: Entry) -> Result | RunFailed:
-    return last_result(Path(entry.stream or "").read_text().splitlines())
+def run_result(run: Ran) -> Result | RunFailed:
+    return last_result(Path(run.stream).read_text().splitlines())
 
 
 if __name__ == "__main__":

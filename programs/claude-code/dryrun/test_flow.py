@@ -11,6 +11,7 @@ from typing import TypedDict, cast
 
 import pytest
 from advice import (
+    Advice,
     Ask,
     Await,
     AwaitAnswer,
@@ -25,6 +26,7 @@ from advice import (
     Unknown,
     Waiting,
 )
+from advice_strategies import ADVICE, LINE, QUESTIONS, WORD
 from claude import Result, RunFailed, SessionId, Subtype, Tool, Turn
 from dryrun import Exit, main
 from flow import (
@@ -43,6 +45,8 @@ from flow import (
     user_reply,
     worker_end,
 )
+from hypothesis import given
+from hypothesis import strategies as st
 from shim import SPAWN_NOTE
 
 GOLDENS = Path(os.environ.get("DRYRUN_GOLDENS", ""))
@@ -130,6 +134,36 @@ def test_a_run_never_started_or_stopped_is_an_early_stop(top: NoRun | Stopped) -
 
 def test_advice_in_no_known_form_is_a_harness_error() -> None:
     assert isinstance(user_reply(Active("x", Unknown("??")), ""), HarnessError)
+
+
+FINALS = st.sampled_from([OPTIONS, "Build it?"]) | LINE
+
+
+@given(WORD, QUESTIONS, FINALS)
+def test_a_forwarded_question_is_answered_as_a_direct_ask_of_its_kind(
+    step: str, question: Question, final: str
+) -> None:
+    forwarded = user_reply(Active(step, AwaitAnswer(question)), final)
+
+    assert isinstance(forwarded, Say)
+    assert forwarded == user_reply(Active(step, Ask(question.kind, "?")), final)
+
+
+# The user answers a question or a wait, and a done run reached DONE.
+PENDING_FREE = ADVICE.filter(
+    lambda advice: not isinstance(advice, (Done, Ask, AwaitAnswer, Await))
+)
+
+
+@given(WORD, PENDING_FREE, FINALS)
+def test_a_turn_ending_on_any_other_advice_stopped_early(
+    step: str, advice: Advice, final: str
+) -> None:
+    match user_reply(Active(step, advice), final):
+        case Stall(stall, _):
+            assert stall is StallClass.EARLY_STOP
+        case other:
+            raise AssertionError(other)
 
 
 def test_a_call_capped_on_turns_stalls_before_the_user_replies() -> None:
@@ -460,7 +494,7 @@ def test_a_worker_capped_on_turns_stopped_early() -> None:
 
 
 def test_a_refused_hand_back_is_a_wrong_action_of_the_worker() -> None:
-    assert worker_end(ok(), "hand-back: no token") == Stall(
+    assert worker_end(ok(), "no token") == Stall(
         StallClass.WRONG_ACTION, "refused hand-back: no token"
     )
 

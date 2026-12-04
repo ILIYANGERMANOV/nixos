@@ -78,18 +78,23 @@ from claude import (
     final_text,
     run_facts,
     spend,
-    total_cost,
     turn_of,
 )
-from first import Skill
+from first import USER_LEADS, Skill
 from sandbox import Bundle, Sandbox, create, env, stdout
 from shim import (
     TIMEOUT,
+    BudgetSpent,
     Entry,
+    Outcome,
+    Ran,
     Shim,
-    entry_result,
+    SpawnRefused,
+    append,
+    keep_stream,
     read_entries,
-    record,
+    run_result,
+    runs_of,
     shim_env,
     spent,
     system_file,
@@ -102,12 +107,6 @@ class Fuel(StrEnum):
     MAX = "max"
 
 
-# The lead skill each flow starts from.
-LEADS: Mapping[str, Skill] = {
-    "architect": Skill("architect"),
-    "engineer": Skill("engineer"),
-    "10x": Skill("10x-engineer"),
-}
 TOY = {
     "calc.py": "def add(a, b):\n    return a + b\n",
     "test_calc.py": (
@@ -150,7 +149,7 @@ def run_flow(  # noqa: PLR0913 - run_first's five, and the Fuel
 ) -> list[FlowRun]:
     """Each lead's flow, each in a sandbox under the empty dir `root`."""
     flows: list[FlowRun] = []
-    for lead, skill in LEADS.items():
+    for lead, skill in USER_LEADS.items():
         print(f"flow {lead}", file=sys.stderr)
         (root / lead).mkdir()
         session = SessionId(str(uuid.uuid4()))
@@ -201,7 +200,7 @@ def run_lead(lead: str, skill: Skill, shim: Shim, task: str) -> FlowRun:
     return FlowRun(
         lead=lead,
         reached=isinstance(outcome, Reached),
-        results=tuple(entry_result(entry) for entry in entries if entry.stream),
+        results=tuple(run_result(run) for run in runs_of(entries)),
         findings=(
             *run_findings(entries),
             *((outcome,) if isinstance(outcome, Finding) else ()),
@@ -224,9 +223,8 @@ def drive(lead: str, skill: Skill, shim: Shim, task: str) -> "Reached | Finding"
             shim_env(shim),
             TIMEOUT,
         )
-        ended = record(
-            shim.sandbox, Entry(lead, shim.session, None, None, prompt, None), output
-        )
+        stream, ended = keep_stream(shim.sandbox, lead, output)
+        append(shim.sandbox, Entry(lead, None, prompt, Ran(shim.session, stream, None)))
         top = snapshot(shim)
         cost = spent(shim.sandbox)
         match after_turn(ended, cost, shim.cap, top, final_text(output)):
@@ -517,9 +515,9 @@ def run_findings(entries: Sequence[Entry]) -> list[Finding]:
     found: list[Finding] = []
     for session, who in sessions(entries):
         turns = [
-            turn_of(events_of(Path(entry.stream).read_text().splitlines()))
-            for entry in entries
-            if entry.session == session and entry.stream
+            turn_of(events_of(Path(run.stream).read_text().splitlines()))
+            for run in runs_of(entries)
+            if run.session == session
         ]
         prompts = [entry.prompt for entry in entries if entry.parent == session]
         found.extend(
@@ -528,7 +526,7 @@ def run_findings(entries: Sequence[Entry]) -> list[Finding]:
     for entry in entries:
         if entry.parent is None:
             continue
-        match worker_end(entry_result(entry) if entry.stream else None, entry.refused):
+        match spawn_end(entry.outcome):
             case Stall() | HarnessError() as verdict:
                 found.append(Finding(entry.who, "its end", verdict))
             case None:
@@ -540,21 +538,36 @@ def sessions(entries: Sequence[Entry]) -> list[tuple[SessionId, str]]:
     """Each session that ran, once, in order, with who ran it."""
     seen: dict[SessionId, str] = {}
     for entry in entries:
-        if entry.session and entry.stream:
-            _ = seen.setdefault(entry.session, entry.who)
+        match entry.outcome:
+            case Ran(session=session):
+                _ = seen.setdefault(session, entry.who)
+            case SpawnRefused() | BudgetSpent():
+                pass
     return list(seen.items())
 
 
+def spawn_end(outcome: Outcome) -> Stall | HarnessError | None:
+    """A spawn the kernel refused, or a worker's run and its end. A spawn
+    past the budget is the lead's stall, which `after_turn` finds."""
+    match outcome:
+        case Ran() as run:
+            return worker_end(run_result(run), run.handback_refused)
+        case SpawnRefused(reason):
+            return Stall(StallClass.WRONG_ACTION, f"refused spawn: {reason}")
+        case BudgetSpent():
+            return None
+
+
 def worker_end(
-    ended: Result | RunFailed | None, refused: str | None
+    ended: Result | RunFailed, handback_refused: str | None
 ) -> Stall | HarnessError | None:
-    """A worker's run that ended early, or whose spawn or hand-back the
-    kernel refused. A lead's ending is `after_turn`'s."""
-    match ended_early(ending(ended)) if ended else None, refused:
+    """A worker's run that ended early, or whose hand-back the kernel
+    refused. A lead's ending is `after_turn`'s."""
+    match ended_early(ending(ended)), handback_refused:
         case Stall() | HarnessError() as verdict, _:
             return verdict
         case None, str(reason):
-            return Stall(StallClass.WRONG_ACTION, f"refused {reason}")
+            return Stall(StallClass.WRONG_ACTION, f"refused hand-back: {reason}")
         case None, None:
             return None
 
@@ -604,7 +617,7 @@ def lines(flows: Sequence[FlowRun]) -> list[str]:
         results = [result for result in flow.results if isinstance(result, Result)]
         reached = "yes" if flow.reached else "no"
         out.append(
-            f"flow {flow.lead}: reached DONE {reached}, {len(flow.results)} runs, ${total_cost(results):.2f}"
+            f"flow {flow.lead}: reached DONE {reached}, {len(flow.results)} runs, {spend(results)}"
         )
     results = [r for flow in flows for r in flow.results if isinstance(r, Result)]
     stalls = sum(isinstance(f.verdict, Stall) for flow in flows for f in flow.findings)

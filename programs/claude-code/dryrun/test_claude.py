@@ -17,6 +17,7 @@ from claude import (
     events_of,
     last_result,
     run,
+    spend,
     total_cost,
     turn_of,
 )
@@ -153,6 +154,18 @@ def test_an_earlier_result_of_a_later_session_never_changes_the_cost(
     first = result(results[-1].session_id, earlier)
 
     assert total_cost([first, *results]) == total_cost(results)
+
+
+def test_spend_shows_cost_turns_and_minutes_with_each_session_counted_once() -> None:
+    lead = SessionId("lead")
+    worker = SessionId("worker")
+    runs = [
+        Result(lead, Subtype.SUCCESS, 0.10, 4, 30_000, None),
+        Result(worker, Subtype.SUCCESS, 0.05, 3, 30_000, None),
+        Result(lead, Subtype.SUCCESS, 0.30, 9, 60_000, None),
+    ]
+
+    assert spend(runs) == "$0.35, 12 turns, 2.0 min"
 
 
 def result(session: SessionId, cost: float) -> Result:
