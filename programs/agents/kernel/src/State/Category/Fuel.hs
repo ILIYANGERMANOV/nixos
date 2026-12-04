@@ -20,6 +20,7 @@ module State.Category.Fuel (
     Area (..),
     everyArea,
     fullReview,
+    largeFixWidens,
 ) where
 
 import Data.Set (Set)
@@ -43,7 +44,7 @@ fuelName = \case
     Balanced -> "balanced"
     Max -> "max"
 
--- | The name a brief's @Fuel:@ line and the Fuel table spell.
+-- | The name a brief's @Fuel:@ line and a role's Fuel rows spell.
 fuelLabel :: Fuel -> Text
 fuelLabel = Text.toTitle . fuelName
 
@@ -118,3 +119,11 @@ fullReview = \case
     Low -> Set.fromList [DataModel, Auth]
     Balanced -> Set.fromList [DataModel, Auth]
     Max -> Set.fromList [Interface, DataModel, Auth]
+
+{- | What makes a re-review of large fixes widen to the whole branch at this
+level, as pragmatic-review's fixes reference reads it: rewritten history
+always, the size and file count only at the top level, like 'fullReview'.
+-}
+largeFixWidens :: PerFuel Text
+largeFixWidens =
+    PerFuel "rewritten history" "rewritten history" "history, size, file count"

@@ -44,6 +44,7 @@ import State.Cli.Command (
     parseHook,
     unknownEvent,
  )
+import State.Cli.Render (fuelRoleName, fuelRoles)
 import State.Golden (golden)
 import State.Protocol.Record (
     Recordable (..),
@@ -683,6 +684,37 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Left "no handover reason bored"
 
     describe "other commands" $ do
+        it "renders a role's Fuel rows by its name, for every role" $
+            [ fuelRole
+            | fuelRole <- fuelRoles
+            , Right (RenderFuel parsed) <-
+                [parse ["render", "fuel", "--role", fuelRoleName fuelRole]]
+            , parsed == fuelRole
+            ]
+                `shouldBe` fuelRoles
+
+        it
+            "refuses fuel with an unknown role, no role or a flow, and a role on any other block"
+            $ map
+                (failureWhat . parse . ("render" :))
+                [ ["fuel", "--role", "nope"]
+                , ["fuel"]
+                , ["fuel", "--role", "engineer", "--flow", "10x"]
+                , ["states", "--role", "engineer"]
+                ]
+                `shouldBe` [ Just "no role nope"
+                           , Just "fuel with no --role"
+                           , Just "fuel --flow 10x"
+                           , Just "--role engineer"
+                           ]
+
+        it "lists every role when it refuses an unknown one" $
+            case parseCommand steps ["render", "fuel", "--role", "nope"] of
+                Right (_, Left refused) ->
+                    refused.why
+                        `shouldBe` "--role is one of engineer|10x|architect|review-lead|researcher|refactorer"
+                _ -> expectationFailure "not a refusal"
+
         it "takes a question's words as one line, asked by the run itself" $
             case parse ["ask", "--kind", "Scope", "include", "docs?"] of
                 Right (OnRun (AskOwn kind how question _)) -> (kind, how, oneLineText question) `shouldBe` (Scope, ByRow, "include docs?")

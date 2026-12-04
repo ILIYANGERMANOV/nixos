@@ -6,8 +6,14 @@ text cannot drift from what the kernel does.
 -}
 module State.Cli.Render (
     states,
+    FuelRole (..),
+    fuelRoles,
+    fuelRoleName,
+    FuelRow (..),
     fuel,
+    fuelRows,
     workCaps,
+    table,
     kinds,
     stopRule,
     touchesRule,
@@ -18,6 +24,7 @@ module State.Cli.Render (
 ) where
 
 import Data.Char (toUpper)
+import Data.Foldable (toList)
 import Data.List (nub, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -27,10 +34,12 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (Name, namedState)
 import State.Category.Fuel (
     Fuel (..),
-    PerFuel,
+    PerFuel (..),
     SkipWhen (..),
     atFuel,
+    fuelLabel,
     fullReview,
+    largeFixWidens,
  )
 import State.Category.Graph (
     Cap (..),
@@ -59,7 +68,17 @@ import State.Protocol.Handback (
     tokenWords,
  )
 import State.Requirement qualified as Requirement
-import State.Role (FlowName (..), RoleDef (..), Rung (..), role, roleText)
+import State.Review.Seed (reviewAgents)
+import State.Role (
+    FlowName (..),
+    RoleDef (..),
+    Rung (Orchestrator, User, Worker),
+    SomeFlow (..),
+    graphOf,
+    role,
+    roleText,
+ )
+import State.Role qualified as Role
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
 import State.Run.Gap (Severity, gapLineRule, severityMeaning, severityText)
@@ -69,14 +88,14 @@ import State.Run.Work.Slice qualified as Slice
 import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Build (Sing (Refactor))
-import State.Step.Catalog (AnyStep (..), shownEdges, stepNamed)
+import State.Step.Catalog (AnyStep (..), shownEdges, stepNamed, termSkips)
 import State.Step.Gather (Sing (Research))
-import State.Step.Review (Sing (PickRows))
+import State.Step.Review (Sing (PickRows), skillDryRun)
 import State.Table (Row (runner), Runner (..), Steps, row)
 
 {- | The flow's states in the term's order: who runs each, and where each of
 its outcomes goes. An optional block's skip is a state of its own, the
-lead's: 'fuel' says when a level takes its @skip@.
+lead's: the lead's 'fuel' rows say when a level takes its @skip@.
 -}
 states :: OpenGraph -> Steps -> Text
 states g steps =
@@ -108,41 +127,72 @@ states g steps =
         Out -> "end"
         Exit -> "exit"
 
-{- | The engineer's rows of the Fuel table: the meters a level caps
-differently, the steps it lets the agent skip, read off the flow's graph,
-which carries its term's budgets, and 'fullReview', with each level's depth prose
-after it. A meter is a row by its name, in the flow's order, a choice's
-actions in the order the term declares them. One
-capped alike at every level is no row. A step the flow draws as optional
-('State.Flow.Combinator.skippable') is skippable by its block's name.
-The work graph's caps ('workCaps') follow the meters.
+{- | Whose Fuel rows a block holds: a lead's, by the flow it leads, or a
+worker's that reads how deep it goes. A lead's rows say how many and
+whether; a worker's say how deep, so each fact shows once. A reviewer
+reads none.
 -}
-fuel :: [(Name, PerFuel SkipWhen)] -> OpenGraph -> Text
-fuel skips g =
-    rows $
-        [ someMeterName cap.meter
-            : map (\level -> meterCell cap.meter level (atFuel level cap.limit)) levels
-        | (_, cap) <- sortOn (uncurry shownOrder) (Map.toList g.caps)
-        , varies cap.limit
-        ]
-            <> [ name : map (\level -> "up to " <> tshow (atFuel level limit)) levels
-               | (name, limit) <- workCaps
-               , varies limit
-               ]
-            <> [ "Requirement groups"
-                    : map (groupsCell . (`atFuel` Requirement.requirementGroups)) levels
-               ]
-            <> [ "Skippable when trivial" : map skippable levels
-               , "Refactor"
-                    : map
-                        (\level -> refactor (skipAt level (stepName Refactor)) <> refactorDepth level)
-                        levels
-               , "Full review of a fix to" : map (areasText . fullReview) levels
-               ]
+data FuelRole = Lead FlowName | Researcher | Refactorer
+    deriving stock (Eq, Show)
+
+-- | Every role that reads Fuel rows, in the order @--role@ offers them.
+fuelRoles :: [FuelRole]
+fuelRoles = map Lead [minBound .. maxBound] <> [Researcher, Refactorer]
+
+-- | As @--role@ takes it: a lead by its role's name, so no name is spelled twice.
+fuelRoleName :: FuelRole -> Text
+fuelRoleName = \case
+    Lead flow -> roleText (role flow).name
+    Researcher -> "researcher"
+    Refactorer -> "refactorer"
+
+-- | A row of a role's Fuel table: its name, then what each level allows.
+data FuelRow = FuelRow {name :: Text, cells :: PerFuel Text}
+    deriving stock (Eq, Show)
+
+-- | The role's Fuel rows under the table's header, as its skill pastes them.
+fuel :: FuelRole -> Text
+fuel fuelRole =
+    table
+        ("Step" : map fuelLabel [minBound .. maxBound])
+        [r.name : toList r.cells | r <- fuelRows fuelRole]
+
+{- | The rows a role reads, each from the one place that owns it. A lead
+reads its flow's meters, its skips, then the caps of the work it spawns.
+-}
+fuelRows :: FuelRole -> [FuelRow]
+fuelRows = \case
+    Lead flow -> meterRows (graphOf flow) <> skipRows (flowSkips flow) <> spawnRows flow
+    Researcher -> [FuelRow "Research depth" (byLevel researchDepth)]
+    Refactorer -> [FuelRow "Refactor depth" (byLevel refactorDepth)]
+
+{- | The meters a level caps differently, read off the flow's graph, which
+carries its term's budgets: a meter is a row by its name, in the flow's
+order, a choice's actions in the order the term declares them. One capped
+alike at every level is no row.
+-}
+meterRows :: OpenGraph -> [FuelRow]
+meterRows g =
+    [ FuelRow
+        (someMeterName cap.meter)
+        (byLevel (\level -> meterCell cap.meter level (atFuel level cap.limit)))
+    | (_, cap) <- sortOn (uncurry shownOrder) (Map.toList g.caps)
+    , varies cap.limit
+    ]
+
+{- | The steps a level lets the lead skip, by its block's name: a step the
+flow draws as optional ('State.Flow.Combinator.skippable'). A flow with no
+optional step has no row, and only a flow with a refactor says when it runs.
+-}
+skipRows :: [(Name, PerFuel SkipWhen)] -> [FuelRow]
+skipRows skips = case optSteps of
+    [] -> []
+    _ ->
+        FuelRow "Skippable when trivial" (byLevel skippable)
+            : [ FuelRow "Refactor" (fmap refactor when)
+              | Just when <- [lookup (stepName Refactor) optSteps]
+              ]
   where
-    levels = [minBound .. maxBound]
-    varies :: (Eq a) => PerFuel a -> Bool
-    varies limit = nub (map (`atFuel` limit) levels) /= [atFuel Low limit]
     optSteps :: [(StateName, PerFuel SkipWhen)]
     optSteps = nub [(namedState name, when) | (name, when) <- skips]
     skippable level = case [ "`" <> stateNameText name <> "`"
@@ -151,11 +201,29 @@ fuel skips g =
                            ] of
         [] -> "none"
         names -> Text.intercalate ", " names
-    skipAt level step = maybe Never (atFuel level) (lookup step optSteps)
     refactor = \case
         Never -> "always"
         AtOrBelow most -> "above about " <> tshow most <> " changed lines"
         Skippable -> "unless trivial"
+
+-- | The rows of the work a lead spawns and reviews itself, past its flow's meters.
+spawnRows :: FlowName -> [FuelRow]
+spawnRows = \case
+    EngineerFlow ->
+        [FuelRow "Skill dry run" skillDryRun]
+            <> capRows (Work.spanCaps Slice.kind)
+            <> [fullReviewRow]
+    TenXFlow -> []
+    ArchitectFlow -> []
+    ReviewFlow ->
+        capRows (Work.spanCaps Reviewer.kind)
+            <> [ FuelRow "Requirement groups" (fmap groupsCell Requirement.requirementGroups)
+               , FuelRow "Review agents" reviewAgents
+               , fullReviewRow
+               , FuelRow "Large fix widens on" largeFixWidens
+               ]
+  where
+    fullReviewRow = FuelRow "Full review of a fix to" (byLevel (areasText . fullReview))
     areasText areas =
         Text.intercalate
             ", "
@@ -164,9 +232,28 @@ fuel skips g =
             , Set.member area areas
             ]
 
-{- | Every work kind's caps per Fuel, named as the Fuel table's rows: the
-engineer's slices, a review's reviewers, then the 10x's tasks. One alike at
-every level is no row.
+-- | A work kind's caps that vary by level, each a row.
+capRows :: [(Text, PerFuel Natural)] -> [FuelRow]
+capRows caps =
+    [ FuelRow name (fmap (("up to " <>) . tshow) limit)
+    | (name, limit) <- caps
+    , varies limit
+    ]
+
+-- | The optional blocks of the flow, with the levels that skip each.
+flowSkips :: FlowName -> [(Name, PerFuel SkipWhen)]
+flowSkips flowName = case (role flowName).flow of
+    SomeFlow flow -> termSkips flow
+
+-- | Whether a level differs from another: a value alike at every level is no Fuel step.
+varies :: (Eq a) => PerFuel a -> Bool
+varies values = length (nub (toList values)) > 1
+
+byLevel :: (Fuel -> a) -> PerFuel a
+byLevel at = PerFuel (at Low) (at Balanced) (at Max)
+
+{- | Every work kind's caps per Fuel, each named as its row: the engineer's
+slices, a review's reviewers, then the 10x's tasks.
 -}
 workCaps :: [(Text, PerFuel Natural)]
 workCaps =
@@ -178,12 +265,12 @@ groupsCell = \case
     UpTo most -> "up to " <> tshow most
     PerGroup -> "all"
 
-{- | A meter's cell: what the level allows, and for researchers and
-re-reviews how deep each goes.
+{- | A meter's cell: what the level allows, and for re-reviews what each
+fixes. How deep a researcher goes is the researcher's own row.
 -}
 meterCell :: SomeMeter -> Fuel -> Limit -> Text
 meterCell meter level limit
-    | meter == SomeMeter Research = researchers limit <> researchDepth level
+    | meter == SomeMeter Research = researchers limit
     | meter == SomeMeter PickRows = upTo limit <> reReviewDepth level
     | otherwise = upTo limit
   where
@@ -194,19 +281,19 @@ meterCell meter level limit
         UpTo most -> "up to " <> tshow most
         PerGroup -> "one per group"
 
--- | How far each researcher goes, beyond how many run.
+-- | How far each researcher goes, in every flow; how many run is its lead's Researchers row.
 researchDepth :: Fuel -> Text
 researchDepth = \case
-    Low -> ", 8 calls, notes past the hand-back limit"
-    Balanced -> ", 15 calls, notes"
-    Max -> ", 30 calls, notes, top 5 facts re-checked"
+    Low -> "8 calls, notes past the hand-back limit"
+    Balanced -> "15 calls, notes"
+    Max -> "30 calls, notes, top 5 facts re-checked"
 
--- | How deep a refactor goes, beyond whether it runs.
+-- | How deep a refactor goes; whether it runs is its lead's Refactor row.
 refactorDepth :: Fuel -> Text
 refactorDepth = \case
-    Low -> ", quick: items 1-3, no `tests.md`"
-    Balanced -> ""
-    Max -> ""
+    Low -> "quick: items 1-3, no `tests.md`"
+    Balanced -> "full"
+    Max -> "full"
 
 -- | What a re-review fixes, beyond how many run.
 reReviewDepth :: Fuel -> Text
@@ -233,7 +320,7 @@ kinds =
     -- A lead's and the orchestrator's column is headed by the role on that rung.
     rungText = \case
         Worker -> "worker"
-        Lead -> roleText (role EngineerFlow).name
+        Role.Lead -> roleText (role EngineerFlow).name
         Orchestrator -> roleText (role TenXFlow).name
         User -> "user"
     condText = \case
@@ -347,5 +434,6 @@ table header body =
 rows :: [[Text]] -> Text
 rows = Text.unlines . map line
 
+-- | A row: a cell's own pipe is escaped, so it cannot split the cell (GFM).
 line :: [Text] -> Text
-line cells = "| " <> Text.intercalate " | " cells <> " |"
+line cells = "| " <> Text.intercalate " | " (map (Text.replace "|" "\\|") cells) <> " |"

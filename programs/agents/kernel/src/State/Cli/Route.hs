@@ -89,6 +89,7 @@ stateCalls steps cwd command =
         InitResume _ -> False
         Help -> False
         Render _ _ -> False
+        RenderFuel _ -> False
         Reviewers {} -> False
         Next -> True
         HandbackOf {} -> True
@@ -143,6 +144,7 @@ reachOf = \case
     HandbackOf {} -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun
+    RenderFuel _ -> OwnRun
     Reviewers {} -> OwnRun
     Help -> OwnRun
     Move _ -> OwnRun
