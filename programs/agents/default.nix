@@ -178,6 +178,8 @@ let
     roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
   };
+  # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
+  vale-house = import ./vale { inherit pkgs; };
   profiles = import ./profiles {
     inherit (profileLib) mkProfile;
     inherit
@@ -188,7 +190,9 @@ let
       qa
       ctx
       state
+      vale-house
       ;
+    inherit (pkgs) ast-grep;
   };
 
   # Law: every role's render holds roles/shared/common.md exactly once, and the
@@ -348,6 +352,10 @@ in
     {
       name = "flows";
       path = flows.check;
+    }
+    {
+      name = "vale";
+      path = vale-house.check;
     }
     {
       name = "derived-roles";

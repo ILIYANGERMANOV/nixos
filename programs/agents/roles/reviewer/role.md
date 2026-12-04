@@ -33,7 +33,8 @@ unproven and the other items as backed.
 2. Check what it asks against its bar or reference.
 3. You change nothing: no edit, commit, push, comment or reply. Bash is for
    reading, for writing notes where your prompt says and for cheap `/tmp`
-   probes, never for changing the repository.
+   probes, never for changing the repository. Search with `rg -n`, or with
+   `ast-grep run -p <pattern> -l <lang>` to match code by its syntax.
 
 ## Output
 

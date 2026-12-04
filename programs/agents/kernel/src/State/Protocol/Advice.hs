@@ -1035,7 +1035,7 @@ atOnce at ended state =
   where
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
-    -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
+    -- A fresh agent resumes the run of a child that lost its own at a restart.
     lost =
         [ ( task.id
           , resumeFresh
@@ -1044,10 +1044,9 @@ atOnce at ended state =
                 (taskRole task)
                 "with its spawn prompt"
           )
-        | c <- waiting
+        | c <- Work.running here
+        , Work.LostAtRestart <- [Work.standing Task.kind here c]
         , Just task <- [Task.childTask here c.child.run]
-        , not (Work.settledAt Task.kind here task.id)
-        , Nothing <- [Work.latest c]
         ]
     taskRole task = (Role.role task.flow).name
     retryable task =
@@ -1491,7 +1490,7 @@ taskLine fan open task =
             [ "child "
                 <> runIdText c.child.run
                 <> " "
-                <> maybe "running" saidText (Work.latest c)
+                <> standingText (Work.standing Task.kind fan c)
             ]
     -- A child that never handed back says "running" already.
     atWork =
@@ -1502,6 +1501,10 @@ taskLine fan open task =
     held =
         [ "held " <> urlText url | (heldTask, url) <- fan.notes.held, heldTask == task.id
         ]
+    standingText = \case
+        Work.Running -> "running"
+        Work.LostAtRestart -> "lost at a restart"
+        Work.HandedBack said -> saidText said
     saidText = \case
         Finished summary -> "finished: " <> oneLineText summary
         AsksUp qid

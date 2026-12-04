@@ -43,6 +43,7 @@ module State.Run.Work (
     Breakdown (..),
     Replaced (..),
     ChildRun (..),
+    Standing (..),
     Heard (..),
     Stamp (..),
     Revision (..),
@@ -103,6 +104,7 @@ module State.Run.Work (
     lookupChild,
     running,
     waiting,
+    standing,
     untriaged,
     latest,
     askedBy,
@@ -301,6 +303,16 @@ newtype Revision = Revision Natural
 key is (node, version, its place among that version's attempts).
 -}
 data Attempt = Attempt {briefed :: Revision, life :: Life}
+    deriving stock (Eq, Show)
+
+-- | Where a child run stands, by 'standing'.
+data Standing
+    = -- | No hand-back yet: its agent at work, or its node settled.
+      Running
+    | -- | No hand-back, and a restart took its agent: a fresh one resumes it.
+      LostAtRestart
+    | -- | What it said last.
+      HandedBack Said
     deriving stock (Eq, Show)
 
 -- | An attempt runs until its hand-back or its stop is recorded.
@@ -982,6 +994,20 @@ waiting kind work =
     , Tasked node <- [kind.childNode childRun.child]
     , Set.notMember node work.atWork
     ]
+
+{- | Where a child stands: what it said last, else whether a restart lost
+its agent. A child that never handed back lost it when its node is
+unsettled and no worker is at work for it. At a settled node it reads
+'Running', since no one resumes it there.
+-}
+standing :: (Ord i) => Kind w i a s -> Work i a s n -> ChildRun -> Standing
+standing kind work childRun = case (latest childRun, kind.childNode childRun.child) of
+    (Just said, _) -> HandedBack said
+    (Nothing, Tasked node)
+        | Set.notMember node work.atWork && not (settledAt kind work node) ->
+            LostAtRestart
+        | otherwise -> Running
+    (Nothing, Untasked) -> Running
 
 -- | The stopped children whose stop the lead has yet to triage, oldest first: each its node's latest child.
 untriaged :: (Ord i) => Kind w i a s -> Work i a s n -> [(Child, Stop)]
