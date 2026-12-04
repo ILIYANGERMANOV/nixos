@@ -40,6 +40,39 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                     False
                     (\said -> all (`Text.isInfixOf` said) ["never stop dead", "`state next` names"])
 
+    it
+        "logs a crossing the hook missed at the next call past the limit, as a stale or failed call skips one"
+        $ \world -> do
+            _ <- drive world atResearch
+            limited world
+
+            below <- hook world "context" (contextAt 80 90)
+            warned <- hook world "context" (contextAt 110 120)
+            stopped <- hook world "context" (contextAt 210 230)
+
+            events <- loggedEvents world
+            (contextOf below, filter selfResume events)
+                `shouldBe` (Nothing, ["drain_started", "hard_stop_crossed"])
+            map (fmap ("handover mode" `Text.isInfixOf`) . contextOf) [warned, stopped]
+                `shouldBe` [Just True, Just False]
+
+    it "logs a successor session's own crossing past the limit" $ \world -> do
+        run <- boundLead world
+        drained world
+        resumed <- succeeded =<< state world ["init", "--resume", run]
+        _ <-
+            succeeded
+                =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+
+        predecessor <- hook world "context" (contextAt 150 160)
+        successor <- hook world "context" (asSession "s2" (contextAt 150 160))
+
+        events <- loggedEvents world
+        (contextOf predecessor, filter selfResume events)
+            `shouldBe` (Nothing, ["drain_started", "drain_started"])
+        contextOf successor
+            `shouldSatisfy` maybe False ("handover mode" `Text.isInfixOf`)
+
     it "records nothing when AGENT_CONTEXT_LIMITS names no file" $ \world -> do
         _ <- drive world atResearch
 

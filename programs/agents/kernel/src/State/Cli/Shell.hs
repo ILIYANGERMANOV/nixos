@@ -274,7 +274,7 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
-import State.Protocol.Relay (ContextLimits, ContextSize (..))
+import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
@@ -1551,25 +1551,29 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
-    -- The log is read only once the context crossed a limit: the hook runs after every tool.
-    ContextGrew toolCall size ->
+    -- The log is read only once the context reached a limit: the hook runs after every tool.
+    ContextGrew toolCall tokens ->
         contextLimits >>= \case
             Left why -> pure why
             Right Nothing -> pure ""
             Right (Just limits) ->
-                case Relay.crossings (Relay.limitsFor limits ((.role) =<< call.agent)) size of
-                    [] -> pure ""
-                    crossed -> onHook Nothing $ \stamp run ->
-                        let logged =
-                                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
-                                | step <- Relay.crossedStep size.tokens <$> crossed
-                                ]
-                         in case commit stamp run logged of
-                                Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                                Right (written, _) ->
-                                    ( map (.envelope) written
-                                    , recordedLines written <> foldMap Relay.crossingText crossed
-                                    )
+                let own = Relay.limitsFor limits ((.role) =<< call.agent)
+                 in case Relay.reached own tokens of
+                        [] -> pure ""
+                        _ -> onHook Nothing $ \stamp run ->
+                            case Relay.crossings own tokens call.session (keptLines run) of
+                                [] -> ([], "")
+                                crossed ->
+                                    let logged =
+                                            [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                                            | step <- Relay.crossedStep tokens <$> crossed
+                                            ]
+                                     in case commit stamp run logged of
+                                            Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                                            Right (written, _) ->
+                                                ( map (.envelope) written
+                                                , recordedLines written <> foldMap Relay.crossingText crossed
+                                                )
   where
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead

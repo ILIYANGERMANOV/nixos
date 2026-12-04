@@ -161,14 +161,31 @@ spec = describe "State.Protocol.Relay" $ do
 
     describe "crossings" $ do
         let limits = Limits (Tokens 100) (Tokens 200)
-            at previous now = crossings limits (ContextSize (Tokens now) (Tokens <$> previous))
-        it "crosses each limit once, as the context passes it" $
-            [at (Just 90) 150, at (Just 150) 180, at (Just 180) 210, at (Just 210) 260]
-                `shouldBe` [[WarnCrossed], [], [StopCrossed], []]
+            -- The context of each call in turn, each crossing logged as the hook logs it.
+            calls session = foldl (call session) ([], [])
+            call session (said, logged) now =
+                let crossed = crossings limits (Tokens now) (Just session) logged
+                    by = map (\envelope -> envelope {session = Just session})
+                 in ( said <> [crossed]
+                    , logged
+                        <> by (zipWith line [fromIntegral (length logged) + 1 ..] (map (SelfResumed . crossedStep (Tokens now)) crossed))
+                    )
+        it "crosses each limit once, at the first call at or past it" $
+            fst (calls predecessor [90, 150, 180, 210, 260])
+                `shouldBe` [[], [WarnCrossed], [], [StopCrossed], []]
         it "crosses both limits in one jump" $
-            at (Just 50) 250 `shouldBe` [WarnCrossed, StopCrossed]
-        it "counts a first call past a limit as its crossing" $
-            at Nothing 150 `shouldBe` [WarnCrossed]
+            fst (calls predecessor [250]) `shouldBe` [[WarnCrossed, StopCrossed]]
+        it "logs each limit the context reached once, whatever calls the hook saw"
+            . hedgehog
+            $ do
+                sizes <- forAll (Gen.list (Range.linear 1 10) (Gen.integral (Range.linear 0 300)))
+                let said = concat (fst (calls predecessor sizes))
+                    top = maximum sizes
+                said === [WarnCrossed | top >= 100] <> [StopCrossed | top >= 200]
+        it "lets a successor session cross a limit its predecessor crossed" $ do
+            let (_, logged) = calls predecessor [150]
+            crossings limits (Tokens 150) (Just successorSession) logged
+                `shouldBe` [WarnCrossed]
         it "takes a role's limits, else other's, and the main session's for no role" $ do
             let own = Limits (Tokens 1) (Tokens 2)
                 other = Limits (Tokens 3) (Tokens 4)

@@ -140,7 +140,7 @@ import State.Protocol.Binding (
     SpanLink,
     bindingIn,
  )
-import State.Protocol.Relay (ContextSize (..), Drain (..), childLeadsAtWork)
+import State.Protocol.Relay (Drain (..), childLeadsAtWork)
 import State.Role (drawnOutcomes, leads)
 import State.Run.Codec (ijsonNatural, usageOf, watchdogWaitOf)
 import State.Run.Event (
@@ -241,7 +241,7 @@ data HookEvent
     | {- | The tool's call, its input, its output as the client gave it, and
       the context the agent's newest model call sent, when the client knows it.
       -}
-      AfterTool Call Tool (Maybe ToolCallId) Object Value (Maybe ContextSize)
+      AfterTool Call Tool (Maybe ToolCallId) Object Value (Maybe Tokens)
     | -- | A subagent starts, before its first turn.
       AgentStart Call
     | {- | A typed @/name@ expanded to its skill or command, by that name, and
@@ -427,10 +427,7 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                     )
   where
     tool o = o .: "tool" >>= named "tool" toolName
-    contextSize c =
-        ContextSize . Tokens
-            <$> c .: "tokens"
-            <*> (fmap Tokens <$> c .: "previous")
+    contextSize c = Tokens <$> c .: "tokens"
     toolCall o = fmap ToolCallId <$> o .: "call"
     -- A usage left out, or a count left out of it, is not reported, never 0.
     usage o = o .: "usage" >>= maybe (pure unreported) (withObject "usage" usageOf)
@@ -504,7 +501,7 @@ data Want
     | -- | Any other subagent's hand-back, its message and tokens: only its span ends.
       SpanHandback Text Usage
     | -- | A lead's context after a tool's call ran: the run records the limits it crossed.
-      ContextGrew (Maybe ToolCallId) ContextSize
+      ContextGrew (Maybe ToolCallId) Tokens
     deriving stock (Eq, Show)
 
 {- | A subagent spawned, as its spawn call names it: the call, its role, its

@@ -42,12 +42,12 @@ module State.Protocol.Relay (
     maxChildLeads,
     childLeadsAtWork,
     childLeadRoom,
-    ContextSize (..),
     Limits (..),
     ContextLimits (..),
     limitsFor,
     Crossing (..),
     crossings,
+    reached,
     crossedStep,
     crossingText,
 ) where
@@ -276,12 +276,6 @@ handoverCommand =
 quotedHandover :: Text
 quotedHandover = "`" <> handoverCommand <> "`"
 
-{- | Tokens of context: what the newest model call sent, and what the last
-earlier one that ran a tool sent (@agent_hook.py@'s @context@).
--}
-data ContextSize = ContextSize {tokens :: Tokens, previous :: Maybe Tokens}
-    deriving stock (Eq, Show)
-
 -- | A caller's context limits: hand over from the warn limit, a hard stop past it.
 data Limits = Limits {warn :: Tokens, stop :: Tokens}
     deriving stock (Eq, Show)
@@ -316,15 +310,41 @@ limitsFor limits = \case
 data Crossing = WarnCrossed | StopCrossed
     deriving stock (Eq, Show, Enum, Bounded)
 
-{- | The limits a context crossed since its previous call, in order: none
-when it crossed none. With no earlier call, the newest one is a crossing,
-as the context guard counts it.
+{- | The limits a context is at or past, in order: none below the warn
+limit. A hook reads no log below it.
 -}
-crossings :: Limits -> ContextSize -> [Crossing]
-crossings limits size =
-    [WarnCrossed | crossed limits.warn] <> [StopCrossed | crossed limits.stop]
+reached :: Limits -> Tokens -> [Crossing]
+reached limits tokens =
+    [WarnCrossed | tokens >= limits.warn] <> [StopCrossed | tokens >= limits.stop]
+
+{- | The limits a session's context is at or past whose crossing it has not
+logged yet, from the run's log: each logged once per session. Level, not
+edge, triggered: a call the hook read stale or never saw (a failed tool
+runs no after-tool hook) leaves the crossing to the next call past it.
+A successor session logs its own.
+-}
+crossings :: Limits -> Tokens -> Maybe SessionId -> [Envelope] -> [Crossing]
+crossings limits tokens session logged =
+    filter (`notElem` loggedBefore) (reached limits tokens)
   where
-    crossed limit = maybe True (< limit) size.previous && size.tokens >= limit
+    loggedBefore =
+        [ crossing
+        | envelope <- logged
+        , envelope.session == session
+        , SelfResumed step <- [envelope.event]
+        , Just crossing <- [crossingOf step]
+        ]
+
+-- | The crossing a self-resume step logs, if it logs one ('crossedStep').
+crossingOf :: SelfResume -> Maybe Crossing
+crossingOf = \case
+    DrainStarted _ -> Just WarnCrossed
+    HardStopCrossed _ -> Just StopCrossed
+    SpawnRefused _ _ -> Nothing
+    DrainFinished -> Nothing
+    SuccessorLaunched _ -> Nothing
+    RelayRefused _ -> Nothing
+    PredecessorEnded -> Nothing
 
 -- | What a crossing tells the lead.
 crossingText :: Crossing -> Text
