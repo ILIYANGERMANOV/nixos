@@ -5,6 +5,7 @@
 
 import os
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -421,9 +422,18 @@ def test_a_print_sent_elsewhere_is_allowed(
         ("head -n20 small-a", "small-a offset=1 limit=20"),
         ("head -20 small-a", "small-a offset=1 limit=20"),
         ("head --lines=20 small-a", "small-a offset=1 limit=20"),
+        ("head -qn 3 small-a", "small-a offset=1 limit=3"),
         ("head -n -5 small-a", "small-a"),
         ("head -c 10 small-a", "small-a"),
-        ("tail -n 5 small-a", "small-a"),
+        ("tail lines", "lines offset=21 limit=10"),
+        ("tail -n 5 lines", "lines offset=26 limit=5"),
+        ("tail -5 lines", "lines offset=26 limit=5"),
+        ("tail --lines=5 lines", "lines offset=26 limit=5"),
+        ("tail -qn 5 lines", "lines offset=26 limit=5"),
+        ("tail -n +25 lines", "lines offset=25 limit=6"),
+        ("tail -n 50 lines", "lines offset=1 limit=50"),
+        ("sed -n '$p' lines", "lines offset=30 limit=1"),
+        ("sed -n '28,$p' lines", "lines offset=28 limit=3"),
         ("cd sub && head -n 2 small-c", "sub/small-c offset=1 limit=2"),
     ],
 )
@@ -434,6 +444,60 @@ def test_a_print_deny_names_the_read_to_make(
 
     assert "Read tool" in told
     assert told.endswith(f"\nfix: Read {project.root}/{fix}")
+
+
+@pytest.mark.parametrize(
+    "command", ["sed -n /x/p huge", "head -n -5 huge", "tail -c 10 huge"]
+)
+def test_a_print_of_a_large_file_with_no_line_range_says_to_rg_first(
+    project: Project, command: str
+) -> None:
+    huge = project.root / "huge"
+
+    told = reason(project.shell(command))
+
+    assert told.endswith(
+        f"\nfix: rg -n <pattern> {huge}, then Read {huge} with offset and limit"
+    )
+
+
+def test_a_print_of_several_tracked_files_names_a_read_for_each(
+    project: Project,
+) -> None:
+    told = reason(project.shell("sed -n 10,20p small-a small-b sub/small-c"))
+
+    assert told.splitlines()[-2:] == [
+        f"fix: Read {project.root}/small-a offset=10 limit=11",
+        f"fix: Read {project.root}/sub/small-c offset=10 limit=11",
+    ]
+
+
+def test_a_print_deny_says_a_piped_print_is_no_read(project: Project) -> None:
+    assert "piping" in reason(project.shell("head small-a"))
+
+
+def test_a_print_of_a_note_under_tmp_is_allowed(project: Project) -> None:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        note = Path(tmp) / "plan.md"
+        _ = note.write_text("note\n")
+
+        assert decision(project.shell(f"head {note}")) == ALLOWED
+
+
+def test_a_print_check_runs_no_command_from_the_repository_config(
+    project: Project, tmp_path: Path
+) -> None:
+    marker = tmp_path / "marker"
+    repo = tmp_path / "repo"
+    sized(1, repo, "tracked")
+    commit(repo, "tracked")
+    _ = subprocess.run(
+        ["git", "config", "core.fsmonitor", f"touch {marker}"], cwd=repo, check=True
+    )
+
+    told = decision(project.shell(f"head {repo}/tracked"))
+
+    assert (told, marker.exists()) == (BLOCKED, False)
 
 
 @guard_cases(READ_CASES)
@@ -520,6 +584,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
     sized(1, root, "small-a", "small-b", "sub/small-c", "sub/small-d")
     sized(1, root, "script.sed", "axb", "a*b", "build.log")
     sized(1, home, "notes.md")
+    _ = (root / "lines").write_text("line\n" * 30)
     (root / "admin/CLAUDE.md").symlink_to("hm_CLAUDE.md")
     skills = home / ".claude/skills"
     skills.mkdir(parents=True)
@@ -530,6 +595,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Project]:
         "small-a",
         "sub/small-c",
         "huge",
+        "lines",
         "repo-docs",
         "script.sed",
         "axb",

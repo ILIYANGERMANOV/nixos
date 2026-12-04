@@ -29,9 +29,8 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from itertools import pairwise
 from pathlib import Path
 
 from agent_hook import BeforeTool, Deny, Tool, emit_result, parse_event
@@ -50,8 +49,9 @@ READ_HINT = (
 PRINT_HINT = (
     "Blocked: this prints a file git tracks. "
     "Read the file with the Read tool (offset and limit for a range): "
-    "Edit refuses a file you did not Read, and a shell print does not count.\n"
-    "fix: {fix}"
+    "Edit refuses a file you did not Read, and a shell print does not count. "
+    "Nor does piping the file through sed or head: use Read.\n"
+    "{fixes}"
 )
 INSTRUCTIONS = {"AGENTS.md", "CLAUDE.md", "SKILL.md"}
 # programs/agents' instruction prose, and each profile's.
@@ -61,20 +61,43 @@ INSTRUCTION_FILE = re.compile(
 SKILL_FILE = re.compile(r"(?:.*/)?skills/[^/]+/.+")
 # The read tool renders these for the model: their bytes are not text in context.
 MEDIA = {".gif", ".jpeg", ".jpg", ".pdf", ".png", ".webp"}
-# GNU sed options by name: a short letter, or a long name without its dashes.
+
+
+@dataclass(frozen=True, slots=True)
+class Syntax:
+    """Which options take a value, by a short letter or a long name without its
+    dashes. A short letter takes the rest of its cluster, else the next word;
+    an `attached` one takes only the rest of its cluster."""
+
+    letters: frozenset[str]
+    names: frozenset[str]
+    attached: frozenset[str] = frozenset()
+
+
+# GNU sed options by name. `i` takes only its backup suffix.
+SED = Syntax(
+    frozenset({"e", "f", "l"}),
+    frozenset({"expression", "file", "line-length"}),
+    frozenset({"i"}),
+)
 SED_QUIET = {"n", "quiet", "silent"}
 SED_IN_PLACE = {"i", "in-place"}
 SED_SCRIPT = {"e", "expression", "f", "file"}
 SED_EXPRESSION = {"e", "expression"}
-# Short letters that take a value: the rest of the cluster, else the next word.
-# `i` takes only an attached one, its backup suffix.
-SED_VALUE_LETTERS = {"e", "f", "l"}
-SED_VALUE_NAMES = {"expression", "file", "line-length"}
 # A sed script printing one line or a range of lines: `5p`, `10,20p`.
 SED_RANGE = re.compile(r"([1-9]\d*)(?:,(\d+))?p")
-# GNU head's line count in one word: `-5`, `-n5` or `--lines=5`.
-HEAD_LINES = re.compile(r"-n?(\d+)|--lines=(\d+)")
-HEAD_DEFAULT_LINES = 10
+# A sed script printing from a line to the last: `5,$p`.
+SED_TO_END = re.compile(r"([1-9]\d*),\$p")
+# GNU head's and tail's options; `s` is tail's sleep interval.
+HEAD_TAIL = Syntax(
+    frozenset({"c", "n", "s"}),
+    frozenset({"bytes", "lines", "max-unchanged-stats", "pid", "sleep-interval"}),
+)
+HEAD_TAIL_LINES = {"n", "lines"}
+HEAD_TAIL_BYTES = {"c", "bytes"}
+# The obsolete `-5` for `-n 5`.
+OBSOLETE_COUNT = re.compile(r"-(\d+)")
+DEFAULT_COUNT = "10"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,19 +109,39 @@ class Span:
 
 
 @dataclass(frozen=True, slots=True)
+class Last:
+    """The last `count` lines: `tail -n 5`, sed's `$p`."""
+
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class From:
+    """From line `start`, 1-based, to the last: `tail -n +5`, sed's `5,$p`."""
+
+    start: int
+
+
+# The lines a print shows. None where no line range says which: a regex, a
+# byte count, all but the last lines.
+type Lines = Span | Last | From | None
+
+
+@dataclass(frozen=True, slots=True)
 class TooBig:
     size: int
 
 
 @dataclass(frozen=True, slots=True)
 class TrackedPrint:
-    """A shell print of a file git tracks. No span: Read the whole file."""
+    """A shell print of a file git tracks."""
 
     path: str
-    span: Span | None
+    lines: Lines
 
 
-type Verdict = TooBig | TrackedPrint
+# Tracked prints come non-empty, in the order the command prints them.
+type Verdict = TooBig | list[TrackedPrint]
 # What one shell read shows: a size, or a print of a tracked file.
 type Shown = int | TrackedPrint
 
@@ -113,51 +156,84 @@ class SedPrint:
 
 def main() -> None:
     try:
-        match parse_event(sys.stdin.read()):
-            case BeforeTool(
-                tool=Tool.READ, cwd=cwd, input={"file_path": str(path)} as read
-            ):
-                verdict = too_big(
-                    read_tool_size(
-                        path, bounded=read.get("limit") is not None, cwd=str(cwd)
-                    )
-                )
-                size_hint = READ_HINT
-            case BeforeTool(tool=Tool.SHELL, cwd=cwd, input={"command": str(command)}):
-                verdict = shell_verdict(command, str(cwd))
-                size_hint = BASH_HINT
-            case _:
-                return
+        reason = deny_reason(sys.stdin.read())
     except Exception:  # noqa: BLE001 - any failure must let the call through
         sys.exit(0)
-
-    match verdict:
-        case TooBig(size):
-            print(emit_result(Deny(size_hint.format(size=size))))
-        case TrackedPrint(path, span):
-            print(emit_result(Deny(PRINT_HINT.format(fix=read_fix(path, span)))))
+    match reason:
+        case str():
+            print(emit_result(Deny(reason)))
         case None:
             pass
+
+
+def deny_reason(event: str) -> str | None:
+    match parse_event(event):
+        case BeforeTool(
+            tool=Tool.READ, cwd=cwd, input={"file_path": str(path)} as read
+        ):
+            bounded = read.get("limit") is not None
+            size = read_tool_size(path, bounded=bounded, cwd=str(cwd))
+            return explain(too_big(size), READ_HINT)
+        case BeforeTool(tool=Tool.SHELL, cwd=cwd, input={"command": str(command)}):
+            return explain(shell_verdict(command, str(cwd)), BASH_HINT)
+        case _:
+            return None
+
+
+def explain(verdict: Verdict | None, size_hint: str) -> str | None:
+    match verdict:
+        case TooBig(size):
+            return size_hint.format(size=size)
+        case [*prints]:
+            fixes = (f"fix: {read_fix(read.path, read.lines)}" for read in prints)
+            return PRINT_HINT.format(fixes="\n".join(dict.fromkeys(fixes)))
+        case None:
+            return None
 
 
 def too_big(size: int) -> TooBig | None:
     return TooBig(size) if size > MAX_BYTES else None
 
 
-def read_fix(path: str, span: Span | None) -> str:
-    match span:
+def read_fix(path: str, lines: Lines) -> str:
+    """The Read to make: never a whole one the size rule would deny."""
+    match span(path, lines):
         case Span(offset, limit):
             return f"Read {path} offset={offset} limit={limit}"
+        case None if whole_read_size(path) > MAX_BYTES:
+            return f"rg -n <pattern> {path}, then Read {path} with offset and limit"
         case None:
             return f"Read {path}"
 
 
+def span(path: str, lines: Lines) -> Span | None:
+    match lines:
+        case Last(count):
+            return Span(max(1, line_count(path) - count + 1), count)
+        case From(start):
+            return Span(start, max(1, line_count(path) - start + 1))
+        case Span() | None:
+            return lines
+
+
+def line_count(path: str) -> int:
+    """The lines as tail counts them: a last one without a newline counts too."""
+    data = Path(path).read_bytes()
+    unterminated = 1 if data and not data.endswith(b"\n") else 0
+    return data.count(b"\n") + unterminated
+
+
 def read_tool_size(file_path: str, *, bounded: bool, cwd: str) -> int:
     """What a read call puts into context, 0 where it is bounded or exempt."""
-    path = resolve(cwd, file_path)
+    return 0 if bounded else whole_read_size(resolve(cwd, file_path))
+
+
+def whole_read_size(path: str) -> int:
+    """What a Read of this normalised path with no limit puts into context, 0
+    where it is exempt."""
     # Not Path.suffix: at Python 3.13 it calls a file named `..png` an image.
     media = os.path.splitext(path)[1].lower() in MEDIA  # noqa: PTH122
-    if media or bounded or is_exempt(path) or not is_file(path):
+    if media or is_exempt(path) or not is_file(path):
         return 0
     return Path(path).stat().st_size
 
@@ -204,10 +280,10 @@ def shell_verdict(command: str, cwd: str) -> Verdict | None:
 def verdict(seen: list[Shown]) -> Verdict | None:
     """A tracked print wins over a size: its Read fix also keeps the size down."""
     match [read for read in seen if isinstance(read, TrackedPrint)]:
-        case [first, *_]:
-            return first
-        case _:
+        case []:
             return too_big(sum(read for read in seen if isinstance(read, int)))
+        case prints:
+            return prints
 
 
 def reads(commands: tuple[Simple, ...], cwd: str) -> Iterator[Shown]:
@@ -242,9 +318,9 @@ def shown(words: list[str], cwd: str) -> Iterator[Shown]:
         case ["sed", *args]:
             yield from sed_prints(cwd, args)
         case ["head", *args]:
-            yield from tracked_prints(cwd, operands(args), head_span(args))
+            yield from count_prints(cwd, args, head_lines)
         case ["tail", *args] if not is_tail_follow(words):
-            yield from tracked_prints(cwd, operands(args), None)
+            yield from count_prints(cwd, args, tail_lines)
         case _:
             pass
 
@@ -284,8 +360,8 @@ def object_size(repo: str, spec: str) -> int:
 def sed_prints(cwd: str, args: list[str]) -> Iterator[TrackedPrint]:
     match sed_print(args):
         case SedPrint(script, inputs):
-            span = None if script is None else sed_span(script)
-            yield from tracked_prints(cwd, inputs, span)
+            lines = None if script is None else sed_lines(script)
+            yield from tracked_prints(cwd, inputs, lines)
         case None:
             pass
 
@@ -296,7 +372,7 @@ def sed_print(args: list[str]) -> SedPrint | None:
 
     Its usage: `sed [OPTION]... {script-only-if-no-other-script} [input-file]...`.
     """
-    options = list(sed_options(args))
+    options = list(parse_options(SED, args))
     given = {name for name, _ in options}
     if given & SED_IN_PLACE or not given & SED_QUIET:
         return None
@@ -311,8 +387,8 @@ def sed_print(args: list[str]) -> SedPrint | None:
             return SedPrint(None, inputs)
 
 
-def sed_options(args: list[str]) -> Iterator[tuple[str, str]]:
-    """GNU sed's words as (option name, value) pairs, an operand named ""."""
+def parse_options(syntax: Syntax, args: list[str]) -> Iterator[tuple[str, str]]:
+    """GNU-style words as (option name, value) pairs, an operand named ""."""
     words = iter(args)
     for word in words:
         match word:
@@ -320,62 +396,92 @@ def sed_options(args: list[str]) -> Iterator[tuple[str, str]]:
                 yield from (("", rest) for rest in words)
             case _ if word.startswith("--"):
                 name, equals, value = word[2:].partition("=")
-                taken = not equals and name in SED_VALUE_NAMES
+                taken = not equals and name in syntax.names
                 yield name, next(words, "") if taken else value
             case _ if word.startswith("-") and word != "-":
-                yield from short_options(word[1:], words)
+                yield from short_options(syntax, word[1:], words)
             case _:
                 yield "", word
 
 
-def short_options(cluster: str, words: Iterator[str]) -> Iterator[tuple[str, str]]:
+def short_options(
+    syntax: Syntax, cluster: str, words: Iterator[str]
+) -> Iterator[tuple[str, str]]:
     """One pair per letter of `-nE`, up to the first that takes a value."""
     for at, letter in enumerate(cluster):
         rest = cluster[at + 1 :]
         match letter:
-            case "i":
+            case _ if letter in syntax.attached:
                 yield letter, rest
                 return
-            case _ if letter in SED_VALUE_LETTERS:
+            case _ if letter in syntax.letters:
                 yield letter, rest or next(words, "")
                 return
             case _:
                 yield letter, ""
 
 
-def sed_span(script: str) -> Span | None:
+def sed_lines(script: str) -> Lines:
     """Past its end line, sed prints the start line alone."""
-    match SED_RANGE.fullmatch(script):
-        case None:
-            return None
-        case found:
+    match script:
+        case "$p":
+            return Last(1)
+        case _ if found := SED_TO_END.fullmatch(script):
+            return From(int(found[1]))
+        case _ if found := SED_RANGE.fullmatch(script):
             start = int(found[1])
             end = max(start, int(found[2] or start))
             return Span(start, end - start + 1)
+        case _:
+            return None
 
 
-def head_span(args: list[str]) -> Span | None:
-    """The lines a GNU head prints, None for bytes or all but the last lines."""
-    for flag, value in pairwise([*args, ""]):
-        match flag:
-            case "-n" | "--lines":
-                return Span(1, int(value)) if value.isdigit() else None
-            case _ if found := HEAD_LINES.fullmatch(flag):
-                return Span(1, int(found[1] or found[2]))
-            case _ if flag.startswith(("-n", "--lines", "-c", "--bytes")):
-                return None
-            case _:
-                pass
-    return Span(1, HEAD_DEFAULT_LINES)
+def count_prints(
+    cwd: str, args: list[str], lines: Callable[[str | None], Lines]
+) -> Iterator[TrackedPrint]:
+    """A head or tail print, `lines` reading its line count."""
+    words = [f"-n{w[1:]}" if OBSOLETE_COUNT.fullmatch(w) else w for w in args]
+    options = list(parse_options(HEAD_TAIL, words))
+    inputs = [value for name, value in options if not name]
+    yield from tracked_prints(cwd, inputs, lines(line_count_given(options)))
+
+
+def line_count_given(options: list[tuple[str, str]]) -> str | None:
+    """The line count as typed, the last one given winning; None for a byte count."""
+    counts = [
+        value if name in HEAD_TAIL_LINES else None
+        for name, value in options
+        if name in HEAD_TAIL_LINES | HEAD_TAIL_BYTES
+    ]
+    return counts[-1] if counts else DEFAULT_COUNT
+
+
+def head_lines(count: str | None) -> Lines:
+    """`-n -5`, all but the last 5, is no range Read takes."""
+    match count:
+        case str() if count.isdigit():
+            return Span(1, int(count))
+        case _:
+            return None
+
+
+def tail_lines(count: str | None) -> Lines:
+    match count:
+        case str() if count.isdigit():
+            return Last(int(count))
+        case str() if count.startswith("+") and count[1:].isdigit():
+            return From(max(1, int(count[1:])))
+        case _:
+            return None
 
 
 def tracked_prints(
-    cwd: str, patterns: list[str], span: Span | None
+    cwd: str, patterns: list[str], lines: Lines
 ) -> Iterator[TrackedPrint]:
     for pattern in patterns:
         for found in files(cwd, pattern):
             if is_tracked(found):
-                yield TrackedPrint(found, span)
+                yield TrackedPrint(found, lines)
 
 
 def is_tracked(path: str) -> bool:
@@ -396,11 +502,18 @@ def is_tracked(path: str) -> bool:
 
 
 def git(repo: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Git in a repository the agent may not trust, running none of its commands.
+
+    `core.fsmonitor` is the one config ls-files and cat-file run: hooks, pagers,
+    textconv and filters do not apply to them. A partial clone's lazy fetch
+    could run a remote helper or `core.sshCommand`, so it is off too.
+    """
     return subprocess.run(
-        ["@git@", "-C", repo, *args],
+        ["@git@", "-c", "core.fsmonitor=false", "-C", repo, *args],
         capture_output=True,
         text=True,
         check=False,
+        env=os.environ | {"GIT_NO_LAZY_FETCH": "1"},
     )
 
 

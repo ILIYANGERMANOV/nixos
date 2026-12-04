@@ -60,7 +60,8 @@ Folder files (ancestor: delta only)
         f"  {name:<9}{text.format(range='from..head')}\n"
         for name, text in MEANINGS.items()
     )
-    + f'Read     index first, then "$d/diff" with {READ_RANGE}\n'
+    + "Read     index first, then diff. Both are files in the folder line 1\n"
+    + f"         prints, an absolute path: <folder>/diff, with {READ_RANGE}\n"
     + """\
 Exit     0 ok (cached reruns too)  2 bad usage or ref  1 git or disk failure
 Errors go to stderr with a fix: line. Same inputs give the same folder.
