@@ -596,7 +596,7 @@ jobReply steps name input call job = case job of
                             Nothing -> pure Quiet
                 Edits _ -> pure Quiet
                 Writes _ -> pure Quiet
-                Spawns spawned -> maybe Quiet Deny <$> spawnHeld run spawned
+                Spawns spawned -> maybe Quiet Deny <$> spawnHeld call.session run spawned
             Nothing -> do
                 began <-
                     maybe
@@ -651,18 +651,21 @@ contextLimits =
 {- | Why the run holds its lead's spawn of this role ("State.Protocol.Relay"),
 naming the run: none for a run whose log does not read.
 -}
-spawnHeld :: (Shell es) => RunId -> Maybe AgentRole -> Eff es (Maybe Text)
-spawnHeld run spawned =
-    onLog (\_ loaded -> ([], Right (spawnRefusalIn loaded spawned))) run
+spawnHeld ::
+    (Shell es) => Maybe SessionId -> RunId -> Maybe AgentRole -> Eff es (Maybe Text)
+spawnHeld session run spawned =
+    onLog (\_ loaded -> ([], Right (spawnRefusalIn session loaded spawned))) run
         <&> either (const Nothing) (fmap (aboutRun run . Relay.spawnHeldText))
 
--- | Why the run refuses its lead's spawn of this role: none once the run is over.
-spawnRefusalIn :: Loaded -> Maybe AgentRole -> Maybe SpawnRefusal
-spawnRefusalIn run spawned
+{- | Why the run refuses this session's spawn of this role: none once the
+run is over.
+-}
+spawnRefusalIn :: Maybe SessionId -> Loaded -> Maybe AgentRole -> Maybe SpawnRefusal
+spawnRefusalIn session run spawned
     | Fold.over run.state = Nothing
     | otherwise =
         Relay.spawnRefusal
-            (map (.event) (keptLines run))
+            (Relay.modeOf session (keptLines run))
             (Relay.childLeadsAtWork run.state)
             spawned
 
@@ -1437,7 +1440,7 @@ runAnswer steps call found want = case want of
                                     <> adviceText
                                     <> foldMap (<> "\n") warning
                                 )
-        onHook facts.pr $ \stamp run -> case spawnRefusalIn run spawned of
+        onHook facts.pr $ \stamp run -> case spawnRefusalIn stamp.session run spawned of
             -- The route hook denies it: the refusal is logged in place of a span, as no agent runs.
             Just why ->
                 either
@@ -3432,14 +3435,15 @@ settledAdvice steps facts stamp run =
     )
   where
     (new, settled, unsynced) = settle run
-    -- A lead past its final context limit starts no agent ("State.Protocol.Relay").
-    drainedIf advice
-        | Relay.draining (map (.event) (keptLines settled)) =
+    -- A lead in handover mode starts no new work ("State.Protocol.Relay").
+    drainedIf advice = case Relay.modeOf stamp.session (keptLines settled) of
+        Relay.Leads -> advice
+        Relay.HandsOver handing ->
             Advice.drained
+                handing
                 (Hook.atWork steps settled.state)
                 [task | fan <- Map.elems settled.state.fans, task <- Set.toList fan.atWork]
                 advice
-        | otherwise = advice
     settle current = case due facts current.state of
         Nothing -> ([], current, [])
         Just event -> case commit stamp current [(Cli, event)] of

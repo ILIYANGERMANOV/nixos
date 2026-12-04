@@ -7,8 +7,8 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Relay
-import State.Run.Event (Event (..), Handover (..), Stop (..))
-import State.Run.EventGen (genSelfResume, genText, genVerbatim)
+import State.Run.Event (Envelope (..), Event (..), Handover (..), SessionId (..), Stop (..))
+import State.Run.EventGen (genSelfResume, genText, genVerbatim, line)
 import State.Run.Fold (Standing (..))
 import State.Run.SelfResume (
     RelayRefusal (..),
@@ -89,21 +89,36 @@ spec = describe "State.Protocol.Relay" $ do
             assert (draining started)
             assert (not (draining (started <> [handover])))
 
-        it "refuses every spawn of a draining lead" . hedgehog $ do
-            events <- forAll genLog
-            leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
-            role <- forAll (Gen.maybe genRole)
-            spawnRefusal
-                (events <> [SelfResumed (DrainStarted (Tokens 1))])
-                leadsAtWork
-                role
-                === Just Draining
+    describe "handover mode" $ do
+        it "drains, then stays handed over in the session that drained until it ends"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                handover <- forAll genHandover
+                let drain = events <> [SelfResumed (DrainStarted (Tokens 1))]
+                    drained = numbered drain
+                    handedOver = numbered (drain <> [handover])
+                    by session = map (\envelope -> envelope {session = Just session})
+                modeOf Nothing drained === HandsOver Drains
+                modeOf (Just predecessor) (by predecessor handedOver) === HandsOver HandedOn
+                modeOf (Just successorSession) (by predecessor handedOver) === Leads
+                modeOf Nothing (by predecessor handedOver) === Leads
+
+        it "allows a researcher and refuses every other role in handover mode"
+            . hedgehog
+            $ do
+                handing <- forAll (Gen.element [Drains, HandedOn])
+                leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
+                role <- forAll (Gen.maybe genRole)
+                cover 10 "a researcher" (role == Just researcher)
+                spawnRefusal (HandsOver handing) leadsAtWork role
+                    === if role == Just researcher then Nothing else Just Draining
 
     describe "the 10x cap" $ do
         it "refuses a child lead past 10 at work, and no other role" . hedgehog $ do
             leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
             role <- forAll genRole
-            let refused = spawnRefusal [] leadsAtWork (Just role)
+            let refused = spawnRefusal Leads leadsAtWork (Just role)
             cover 10 "at the cap" (leadsAtWork >= maxChildLeads)
             refused
                 === if role == AgentRole "engineer" && leadsAtWork >= maxChildLeads
@@ -176,7 +191,29 @@ genDrain = Gen.element [Drained, Busy]
 
 genRole :: Gen AgentRole
 genRole =
-    AgentRole <$> Gen.element ["engineer", "implementer", "reviewer", "researcher"]
+    AgentRole
+        <$> Gen.element
+            [ "engineer"
+            , "implementer"
+            , "fixer"
+            , "reviewer"
+            , "review-lead"
+            , "refactorer"
+            , "checker"
+            , "qa-runner"
+            , "researcher"
+            ]
+
+researcher :: AgentRole
+researcher = AgentRole "researcher"
+
+-- | The lines of these events, from seq 1.
+numbered :: [Event] -> [Envelope]
+numbered = zipWith line [1 ..]
+
+predecessor, successorSession :: SessionId
+predecessor = SessionId "predecessor"
+successorSession = SessionId "successor"
 
 genSuccessor :: Gen Successor
 genSuccessor = Successor <$> nonBlank <*> nonBlank <*> nonBlank

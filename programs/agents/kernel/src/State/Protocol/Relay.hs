@@ -3,13 +3,15 @@ fills (#649), decided from the run's log alone:
 
 @
 context warn limit   context_warned   the lead prepares its handover
-context final limit  drain_started    the lead spawns nothing more ('spawnRefusal')
+context final limit  drain_started    handover mode: the lead spawns researchers alone ('spawnRefusal')
 no agent at work     handover         drain_finished, then the handover ('handoverDrain')
 state relay          successor_launched, or relay_refused ('relay')
 successor started    session_started, then predecessor_ended
 @
 
-A drain lasts from a @drain_started@ to the next handover. A relay lets one
+A drain lasts from a @drain_started@ to the next handover. Handover mode
+('Mode') lasts longer, until the session that drained ends: its successor is
+a new session. A relay lets one
 successor start per handover, and none once the run stopped (@state stop@,
 the kill switch), finished, or restarted 'maxRestarts' times: the user then
 resumes by hand. The 10x runs at most 'maxChildLeads' child leads at once.
@@ -23,7 +25,11 @@ module State.Protocol.Relay (
     maxRestarts,
     Drain (..),
     draining,
+    Mode (..),
+    Handing (..),
+    modeOf,
     spawnRefusal,
+    spawnsInHandover,
     spawnHeldText,
     maxChildLeads,
     childLeadsAtWork,
@@ -49,7 +55,7 @@ import Data.Text (Text)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Role (leads)
-import State.Run.Event (Event (HandedOver, SelfResumed))
+import State.Run.Event (Envelope (..), Event (HandedOver, SelfResumed), SessionId)
 import State.Run.Fold (RunState (..), Standing (..))
 import State.Run.SelfResume (
     Launch (..),
@@ -167,21 +173,60 @@ marksOf events =
 sinceHandover :: [Mark] -> [Mark]
 sinceHandover = takeWhile (/= Handed)
 
-{- | Why the lead may not spawn this role, from its run's log and the child
-leads at work: none while it drains, and no child lead past the cap.
+{- | Where the caller's session stands in a self-resume: it leads, it drains
+for its handover, or it handed the run over and has yet to end. The last two
+are handover mode: the session that crossed its final limit stays in it
+until it ends, so it starts no big work after its handover either.
 -}
-spawnRefusal :: [Event] -> Natural -> Maybe AgentRole -> Maybe SpawnRefusal
-spawnRefusal events leadsAtWork role
-    | draining events = Just Draining
-    | isJust (leads =<< role) && leadsAtWork >= maxChildLeads = Just AtCap
-    | otherwise = Nothing
+data Mode = Leads | HandsOver Handing
+    deriving stock (Eq, Show)
+
+-- | Where a session in handover mode stands: before its handover, or after it.
+data Handing = Drains | HandedOn
+    deriving stock (Eq, Show)
+
+{- | The caller session's 'Mode', from the run's log: draining while a drain
+started and no handover followed, handed over once the session drained
+itself earlier. A caller with no session knows only the drain.
+-}
+modeOf :: Maybe SessionId -> [Envelope] -> Mode
+modeOf session logged = case (draining (map (.event) logged), session) of
+    (True, _) -> HandsOver Drains
+    (False, Just own) | any (drainedBy own) logged -> HandsOver HandedOn
+    (False, _) -> Leads
+  where
+    drainedBy own envelope =
+        envelope.session == Just own
+            && not (null [() | SelfResumed (DrainStarted _) <- [envelope.event]])
+
+{- | Why the lead may not spawn this role, in this mode and with these child
+leads at work: in handover mode, any but a researcher; no child lead past
+the cap.
+-}
+spawnRefusal :: Mode -> Natural -> Maybe AgentRole -> Maybe SpawnRefusal
+spawnRefusal mode leadsAtWork role = case mode of
+    Leads -> capped
+    HandsOver _ -> held
+  where
+    held = if spawnsInHandover role then capped else Just Draining
+    capped
+        | isJust (leads =<< role) && leadsAtWork >= maxChildLeads = Just AtCap
+        | otherwise = Nothing
+
+{- | Whether a lead in handover mode may spawn this role: a researcher may
+find what the handover needs; every other role is new work a fresh session
+would lose.
+-}
+spawnsInHandover :: Maybe AgentRole -> Bool
+spawnsInHandover = (== Just (AgentRole "researcher"))
 
 -- | Why a spawn is denied, and the fix, as the route hook tells the lead.
 spawnHeldText :: SpawnRefusal -> Text
 spawnHeldText = \case
     Draining ->
-        "state: the run drains for its handover, its lead's context past its final limit: it spawns no agent\nfix: wait for the agents at work to hand back, then run "
+        "state: the lead hands its run over, its context past its final limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, record the handover once with "
             <> handoverCommand
+            <> ", then end this session"
     AtCap ->
         "state: "
             <> tshow maxChildLeads
@@ -247,7 +292,7 @@ crossingText = \case
     WarnCrossed ->
         "state: context past its warn limit: prepare the run's handover, `state note` what a fresh agent needs\n"
     StopCrossed ->
-        "state: context past its final limit: the run drains for its handover. Spawn nothing, let the agents at work hand back and record them, then run "
+        "state: context past its final limit: the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, then run "
             <> handoverCommand
             <> ": a fresh session takes the run on\n"
 

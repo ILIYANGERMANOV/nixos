@@ -134,6 +134,7 @@ import State.Protocol.Record (
     spawnChildOption,
  )
 import State.Protocol.Relay (childLeadRoom)
+import State.Protocol.Relay qualified as Relay
 import State.Requirement.Id (requirementIdText)
 import State.Review.Reviewer (
     ReviewerId,
@@ -1625,32 +1626,39 @@ heldBy start workers advice = case workers of
             <> " \"<why>\" for a lost one"
         ]
 
-{- | The advice while the lead drains for its handover ("State.Protocol.Relay"):
-it starts no agent. A spawn or resume becomes a wait on a worker or the
-child leads at work, or the handover once none is; the run's other lines,
-such as recording a hand-back, stand.
+{- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
+no new work, a researcher alone. A spawn of any other role or a resume
+becomes a wait on a worker or the child leads at work; once none is, the
+handover while the lead drains, its session's end once it handed over. The
+run's other lines, such as recording a hand-back, stand.
 -}
-drained :: [Worker] -> [TaskId] -> Advice -> Advice
-drained workers tasks advice =
+drained :: Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
+drained handing workers tasks advice =
     advice
         { action = if starts advice.action then waited else advice.action
         , more = filter (not . starts) advice.more
         , facts = drainFact : advice.facts
         }
   where
-    waited = case (workers, NonEmpty.nonEmpty tasks) of
-        (worker : _, _) -> AwaitWorker worker
-        ([], Just atWork) -> AwaitChildren atWork
-        ([], Nothing) ->
+    waited = case (workers, NonEmpty.nonEmpty tasks, handing) of
+        (worker : _, _, _) -> AwaitWorker worker
+        ([], Just atWork, _) -> AwaitChildren atWork
+        ([], Nothing, Relay.Drains) ->
             Run
                 ( one
                     "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
                     "no agent is at work: hand the run over, a fresh session takes it on"
                 )
+        ([], Nothing, Relay.HandedOn) ->
+            Run
+                ( one
+                    "state show"
+                    "the handover is recorded: end this session, a fresh one takes the run on"
+                )
     drainFact =
-        "draining for a handover: the lead's context is past its final limit, so it starts no agent"
+        "handover mode: the lead's context is past its final limit, so it starts no new work, a researcher at most"
     starts = \case
-        Spawn _ _ -> True
+        Spawn role _ -> not (Relay.spawnsInHandover (Just role))
         Resume _ _ -> True
         Ask _ _ -> False
         Triage _ _ -> False
