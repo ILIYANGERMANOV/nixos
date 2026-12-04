@@ -12,6 +12,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from sandbox import (
     EXCLUDED,
+    Bundle,
     Check,
     Guard,
     Real,
@@ -49,14 +50,19 @@ def test_the_toy_repo_holds_its_files_on_main_pushed_to_origin(tmp_path: Path) -
     assert git(sandbox, "branch", "--show-current").strip() == "main"
 
 
-def test_the_tools_are_on_the_sandbox_path_first(tmp_path: Path) -> None:
-    tool = tmp_path / "state"
-    _ = tool.write_text("#!/bin/sh\n")
-    sandbox = new_sandbox(tmp_path, {}, {"state": tool})
+def test_the_bundled_tools_are_on_the_sandbox_path_first(tmp_path: Path) -> None:
+    tools = Bundle(
+        tmp_path / "bin", tmp_path / "files", tmp_path / "goldens", tmp_path / "gh"
+    )
+    sandbox = new_sandbox(tmp_path, {}, tools)
 
     run_env = env(sandbox, "/usr/bin", Path("/real/.claude"))
 
-    assert (sandbox.bin / "state").resolve() == tool
+    assert {tool.name: tool.readlink() for tool in sandbox.bin.iterdir()} == {
+        "state": tools.state_bin / "state",
+        "state-hook": tools.state_bin / "state-hook",
+        "gh": tools.gh,
+    }
     assert run_env["PATH"] == f"{sandbox.bin}:/usr/bin"
     assert (
         f'export PATH="{sandbox.bin}:$PATH"'
@@ -250,11 +256,17 @@ def real_store(
 
 
 def new_sandbox(
-    tmp_path: Path, files: dict[str, str], tools: dict[str, Path] | None = None
+    tmp_path: Path, files: dict[str, str], tools: Bundle | None = None
 ) -> Sandbox:
     root = tmp_path / "dryrun-test"
     root.mkdir()
-    return create(root, tools or {}, files, os.environ["PATH"])
+    nowhere = Path("/nowhere")
+    return create(
+        root,
+        tools or Bundle(nowhere, nowhere, nowhere, nowhere / "gh"),
+        files,
+        os.environ["PATH"],
+    )
 
 
 def git(sandbox: Sandbox, *args: str) -> str:

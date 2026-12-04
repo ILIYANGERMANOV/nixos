@@ -131,12 +131,11 @@ class Check:
     notices: tuple[str, ...]
 
 
-def create(
-    root: Path, tools: Mapping[str, Path], files: Mapping[str, str], path: str
-) -> Sandbox:
-    """A sandbox in the empty dir `root`: `tools` linked into its bin by name,
-    and a toy repo holding `files` on `main`, pushed to a bare origin. `path`
-    is the system PATH the sandbox's own bin goes in front of."""
+def create(root: Path, tools: Bundle, files: Mapping[str, str], path: str) -> Sandbox:
+    """A sandbox in the empty dir `root`: the bundle's `state`, `state-hook`
+    and fake `gh` linked into its bin, so no mode reaches the system's, and a
+    toy repo holding `files` on `main`, pushed to a bare origin. `path` is the
+    system PATH the sandbox's own bin goes in front of."""
     sandbox = Sandbox(root)
     for directory in (
         sandbox.home,
@@ -147,7 +146,7 @@ def create(
         sandbox.repo,
     ):
         directory.mkdir()
-    for name, target in tools.items():
+    for name, target in linked(tools).items():
         (sandbox.bin / name).symlink_to(target)
     _ = sandbox.env_file.write_text(f'export PATH="{sandbox.bin}:$PATH"\n')
     git_env = env(sandbox, path, sandbox.home)
@@ -161,6 +160,14 @@ def create(
     _ = git(sandbox.repo, git_env, "remote", "add", "origin", str(sandbox.origin))
     _ = git(sandbox.repo, git_env, "push", "-q", "-u", "origin", "main")
     return sandbox
+
+
+def linked(tools: Bundle) -> dict[str, Path]:
+    return {
+        "state": tools.state_bin / "state",
+        "state-hook": tools.state_bin / "state-hook",
+        "gh": tools.gh,
+    }
 
 
 def env(sandbox: Sandbox, path: str, config_dir: Path) -> dict[str, str]:

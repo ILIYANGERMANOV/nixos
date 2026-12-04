@@ -58,11 +58,20 @@ TIMEOUT = 3600
 
 
 @dataclass(frozen=True)
+class Lead:
+    """The top lead's own run, which the hooks name with no agent."""
+
+
+@dataclass(frozen=True)
 class Worker:
     """A subagent as the hooks name it: its agent id and role."""
 
     id: str
     role: str
+
+
+# Whose run a shim is called from.
+Agent = Lead | Worker
 
 
 @dataclass(frozen=True)
@@ -71,7 +80,7 @@ class Shim:
 
     `session` is the top lead's, which every hook names, as a subagent's hooks
     name its lead's session; `caller` is the calling run's own Claude session,
-    and `agent` the calling subagent, None for the lead."""
+    and `agent` the calling run: the lead or a subagent."""
 
     claude: str
     tools: Bundle
@@ -81,7 +90,7 @@ class Shim:
     config_dir: Path
     session: SessionId
     caller: SessionId
-    agent: Worker | None
+    agent: Agent
     cap: float
 
 
@@ -293,14 +302,14 @@ def state(args: Sequence[str], shim: Shim) -> int:
 
 
 def hook(
-    shim: Shim, name: str, agent: Worker | None, fields: Mapping[str, object]
+    shim: Shim, name: str, agent: Agent, fields: Mapping[str, object]
 ) -> HookReply:
     """Fires one kernel hook, as Claude Code's would in the caller's cwd. A
     hook that fails is a harness bug: it throws."""
     event = {
         "session": shim.session,
         "cwd": str(Path.cwd()),
-        "agent": asdict(agent) if agent else None,
+        "agent": hook_agent(agent),
         "harness": "claude-code",
         "transcript_path": None,
         **fields,
@@ -320,6 +329,15 @@ def hook(
             return Allow(context)
         case _:
             return Allow("")
+
+
+def hook_agent(agent: Agent) -> dict[str, str] | None:
+    """The event's `agent`: none for the lead, as Claude Code's hooks."""
+    match agent:
+        case Lead():
+            return None
+        case Worker() as worker:
+            return asdict(worker)
 
 
 def context_of(reply: HookReply) -> str:
@@ -346,18 +364,13 @@ def shim_env(shim: Shim) -> dict[str, str]:
         "DRYRUN_PATH": shim.path,
         "DRYRUN_HOOK_SESSION": shim.session,
         "DRYRUN_SESSION": shim.caller,
-        "DRYRUN_AGENT": f"{shim.agent.id} {shim.agent.role}" if shim.agent else "",
+        "DRYRUN_AGENT": agent_text(shim.agent),
         "DRYRUN_CAP": str(shim.cap),
     }
 
 
 def shim_of(environ: Mapping[str, str]) -> Shim:
     """`shim_env`'s inverse. Set by the harness: a missing key is its bug."""
-    match environ["DRYRUN_AGENT"].split():
-        case [agent_id, role]:
-            agent: Worker | None = Worker(agent_id, role)
-        case _:
-            agent = None
     return Shim(
         claude=environ["DRYRUN_CLAUDE"],
         tools=bundle(environ),
@@ -366,15 +379,38 @@ def shim_of(environ: Mapping[str, str]) -> Shim:
         config_dir=Path(environ["CLAUDE_CONFIG_DIR"]),
         session=SessionId(environ["DRYRUN_HOOK_SESSION"]),
         caller=SessionId(environ["DRYRUN_SESSION"]),
-        agent=agent,
+        agent=agent_of(environ["DRYRUN_AGENT"]),
         cap=float(environ["DRYRUN_CAP"]),
     )
 
 
+def agent_text(agent: Agent) -> str:
+    match agent:
+        case Lead():
+            return ""
+        case Worker(agent_id, role):
+            return f"{agent_id} {role}"
+
+
+def agent_of(text: str) -> Agent:
+    """`agent_text`'s inverse. Any other text is a harness bug: it throws."""
+    match text.split():
+        case []:
+            return Lead()
+        case [agent_id, role]:
+            return Worker(agent_id, role)
+        case _:
+            raise ValueError(
+                f"DRYRUN_AGENT is neither empty nor '<id> <role>': {text!r}"
+            )
+
+
 def write_shims(sandbox: Sandbox) -> None:
-    """`spawn` and `state` in the sandbox's bin: this module, run as each."""
+    """`spawn` and `state` in the sandbox's bin: this module, run as each.
+    The shim `state` replaces the kernel's link, which it calls itself."""
     for name in ("spawn", "state"):
         shim = sandbox.bin / name
+        shim.unlink(missing_ok=True)
         _ = shim.write_text(
             f'#!/bin/sh\nexec {sys.executable} {Path(__file__).resolve()} {name} "$@"\n'
         )
@@ -394,8 +430,10 @@ def system_file(sandbox: Sandbox, claude_dir: Path, source: Source) -> Path:
 def keep_stream(
     sandbox: Sandbox, who: str, output: Output | RunFailed
 ) -> tuple[str, Result | RunFailed]:
-    """Keeps a call's stream: its path and the call's result."""
+    """Keeps a call's stream in the sandbox's `streams` dir: its path and the
+    call's result."""
     streams = sandbox.root / "streams"
+    streams.mkdir(exist_ok=True)
     stream = streams / f"{len(list(streams.iterdir())):03d}-{who}.jsonl"
     match output:
         case Output(lines=lines):

@@ -113,12 +113,7 @@ def run_first(
     claude: str, tools: Bundle, root: Path, path: str, config_dir: Path
 ) -> list[Trial]:
     """Every case's trials, in a sandbox in the empty dir `root`."""
-    sandbox = create(
-        root,
-        {name: tools.state_bin / name for name in ("state", "state-hook")},
-        {},
-        path,
-    )
+    sandbox = create(root, tools, {}, path)
     run_env = env(sandbox, path, config_dir)
     notes = sandbox.root / "notes"
     notes.mkdir()

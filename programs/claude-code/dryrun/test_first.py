@@ -125,11 +125,12 @@ def fake_claude(directory: Path, log: Path, output: Path | None) -> Path:
     script = directory / "fake-claude"
     printed = f"sys.stdout.write(Path({str(output)!r}).read_text())" if output else ""
     _ = script.write_text(f"""#!{sys.executable}
-import json, sys
+import json, os, shutil, sys
 from pathlib import Path
 argv = sys.argv[1:]
 system = Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text()
-call = {{"argv": argv, "system": system[:300], "prompt": sys.stdin.read()}}
+call = {{"argv": argv, "system": system[:300], "prompt": sys.stdin.read(),
+         "gh": os.path.realpath(shutil.which("gh") or "")}}
 with open({str(log)!r}, "a") as log:
     log.write(json.dumps(call) + "\\n")
 {printed}
@@ -138,10 +139,18 @@ with open({str(log)!r}, "a") as log:
     return script
 
 
+def fake_gh(directory: Path) -> Path:
+    gh = directory / "gh"
+    _ = gh.write_text("#!/bin/sh\nexit 1\n")
+    gh.chmod(0o755)
+    return gh
+
+
 class Call(TypedDict):
     argv: list[str]
     system: str
     prompt: str
+    gh: str
 
 
 def calls(log: Path) -> list[Call]:
@@ -164,7 +173,7 @@ def dry_run(
         "DRYRUN_STATE_BIN": os.environ["DRYRUN_STATE_BIN"],
         "DRYRUN_FILES": os.environ["DRYRUN_FILES"],
         "DRYRUN_GOLDENS": str(GOLDENS),
-        "DRYRUN_GH": "/nowhere/gh",
+        "DRYRUN_GH": str(fake_gh(tmp_path)),
     }
     exit_code = main([str(baseline), "first", "--claude", str(claude), *flags], environ)
     return exit_code, baseline, log
@@ -210,6 +219,12 @@ def test_a_worker_sees_its_brief_and_its_agent_text(tmp_path: Path) -> None:
         call for call in calls(log) if "## implement_slice" in call["prompt"]
     )
     assert "name: implementer" in implementer["system"]
+
+
+def test_a_run_finds_the_fake_gh_not_the_systems(tmp_path: Path) -> None:
+    _, _, log = dry_run(tmp_path, ANSWER)
+
+    assert {call["gh"] for call in calls(log)} == {str((tmp_path / "gh").resolve())}
 
 
 def test_runs_with_no_result_are_a_harness_error_and_update_writes_nothing(

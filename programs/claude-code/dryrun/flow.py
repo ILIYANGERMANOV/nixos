@@ -88,6 +88,7 @@ from shim import (
     Entry,
     HandbackOutcome,
     HandbackRefused,
+    Lead,
     LeadCall,
     Ran,
     Run,
@@ -171,7 +172,7 @@ def run_flow(  # noqa: PLR0913 - run_first's five, and the Fuel
                     config_dir=config_dir,
                     session=session,
                     caller=session,
-                    agent=None,
+                    agent=Lead(),
                     cap=FLOW_CAP[fuel],
                 ),
                 task_prompt(lead, fuel),
@@ -193,14 +194,8 @@ def task_prompt(lead: str, fuel: Fuel) -> str:
 
 def run_lead(lead: str, skill: Skill, shim: Shim, task: str) -> FlowRun:
     """The lead's flow in its sandbox, then every run's findings."""
-    _ = create(
-        shim.sandbox.root,
-        {"state-hook": shim.tools.state_bin / "state-hook", "gh": shim.tools.gh},
-        TOY,
-        shim.path,
-    )
+    _ = create(shim.sandbox.root, shim.tools, TOY, shim.path)
     write_shims(shim.sandbox)
-    (shim.sandbox.root / "streams").mkdir()
     outcome = drive(lead, skill, shim, task)
     entries = read_entries(shim.sandbox)
     return FlowRun(
