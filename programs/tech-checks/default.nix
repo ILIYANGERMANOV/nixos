@@ -16,7 +16,13 @@
   # The installed `state`, which python-tests builds a real run store with.
   state,
 }:
-import ./shell.nix { inherit pkgs claude; }
+import ./shell.nix {
+  inherit
+    pkgs
+    claude
+    state
+    ;
+}
 // import ./ts.nix { inherit pkgs; }
 // import ./python.nix {
   inherit

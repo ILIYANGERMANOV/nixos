@@ -26,9 +26,34 @@ let
   # kategory's harness with the fake gh in place of the real one, so hooks and
   # the kernel find it first: kategory's runtime goes ahead of the caller's PATH.
   harness = kategory.override { inherit gh; };
+
+  # The launcher a run's AGENT_RELAY names: see relay.sh. Its `state` is the
+  # harness's, on the lead's PATH.
+  relay = shellCheck.writeShellApplication {
+    name = "harness-dry-run-relay";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = shellCheck.fragment ./relay.sh;
+  };
+
+  # The pass checks over a run dir: see verify.sh. Its `state` is the caller's,
+  # the kernel of the harness under test that wrote the store.
+  verify = shellCheck.writeShellApplication {
+    name = "harness-dry-run-verify";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnugrep
+      pkgs.git
+    ];
+    text = shellCheck.fragment ./verify.sh;
+  };
 in
 {
-  inherit gh harness;
+  inherit
+    gh
+    harness
+    relay
+    verify
+    ;
 
   # Not nix: the host's own, with its daemon and its flake settings.
   cli = shellCheck.writeShellApplication {
@@ -37,6 +62,9 @@ in
       pkgs.coreutils
       pkgs.git
       pkgs.flock
+      # On the world's PATH, which is this one.
+      relay
+      verify
     ];
     text = ''
       ${pkgs.lib.toShellVars { claude_bin = "${claude-code}/bin/claude"; }}

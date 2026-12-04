@@ -1,4 +1,9 @@
-{ pkgs, claude }:
+{
+  pkgs,
+  claude,
+  # The installed `state`: the harness-dry-run suites write a real run store.
+  state,
+}:
 let
   inherit (pkgs) lib;
 
@@ -265,6 +270,7 @@ in
           pkgs.procps
           # harness-dry-run.sh serialises runs with it.
           pkgs.flock
+          state
         ];
       }
       ''
@@ -290,6 +296,8 @@ in
       tempFactory.cli
       (dry harnessDryRun.cli)
       harnessDryRun.gh
+      harnessDryRun.relay
+      harnessDryRun.verify
       handy.apply
       keyedJsonUpdate
       yubikey.ssh
