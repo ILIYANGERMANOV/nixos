@@ -120,6 +120,7 @@ shellCheck.writeShellApplication {
     # The launcher `state next` names after a context handover. A session's
     # own value wins, so a probe names its own.
     ''export AGENT_RELAY="''${AGENT_RELAY:-claude-relay}"''
+    (shellCheck.fragment ./permission-mode.sh)
     (shellCheck.fragment ./link.sh)
     (shellCheck.fragment ../load/load.sh)
   ];

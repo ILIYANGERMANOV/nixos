@@ -100,19 +100,24 @@ platform_of() {
 
 # start_successor <dir> <tmux name> <platform> <session name> <prompt>: the
 # successor, detached. Under systemd its tmux server leaves this session's
-# cgroup, which a Remote Control server's stop would otherwise kill.
+# cgroup, which a Remote Control server's stop would otherwise kill. It starts
+# in CLAUDE_RELAY_PERMISSION_MODE, the mode its flavor's wrapper saw the first
+# session start in, and inherits the variable for the relay after it.
 start_successor() {
   local dir=$1 tmux_name=$2 platform=$3 name=$4 prompt=$5
-  local -a scope=() cleared=()
+  local -a scope=() cleared=() mode=()
   if [ "$platform" = linux-systemd ]; then
     scope=(systemd-run --user --scope --collect --quiet --unit="$tmux_name" --)
+  fi
+  if [ -n "${CLAUDE_RELAY_PERMISSION_MODE-}" ]; then
+    mode=(--permission-mode "$CLAUDE_RELAY_PERMISSION_MODE")
   fi
   session_env
   # Nobody sits at the tmux terminal: without this a question's push is held
   # for the 60 s after any input.
   env "${cleared[@]}" CLAUDE_CODE_DISABLE_NOTIFICATION_PRESENCE_CHECK=1 \
     "${scope[@]}" tmux -L "$tmux_name" new-session -d -s "$tmux_name" -c "$dir" -x 200 -y 50 \
-    "${claude[@]}" --remote-control "$name" "$prompt"
+    "${claude[@]}" "${mode[@]}" --remote-control "$name" "$prompt"
 }
 
 # Sets the caller's `cleared` to the `env -u` arguments for what names the
@@ -121,7 +126,7 @@ start_successor() {
 # successor writes no transcript. Every CLAUDE_CODE_* goes, so a session
 # variable a later version adds goes too, but CLAUDE_CODE_RETRY_WATCHDOG: the
 # factory's sessions wait out rate and usage limits. PATH, GH_TOKEN,
-# CLAUDE_CONFIG_DIR and AGENT_RELAY carry over.
+# CLAUDE_CONFIG_DIR, AGENT_RELAY and CLAUDE_RELAY_PERMISSION_MODE carry over.
 session_env() {
   local var
   for var in "${!CLAUDE_CODE_@}"; do

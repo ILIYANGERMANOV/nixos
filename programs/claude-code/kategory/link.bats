@@ -33,6 +33,7 @@ setup() {
 launch() {
   {
     declare -p secret_files
+    echo "source '$BATS_TEST_DIRNAME/permission-mode.sh'"
     echo "source '$BATS_TEST_DIRNAME/link.sh'"
     echo "source '$BATS_TEST_DIRNAME/../load/load.sh'"
   } >"$WORK/wrapper"
@@ -66,6 +67,31 @@ listing() {
 
   [ "$status" -eq 0 ]
   [ "$output" = "dir: $dir args: --settings $settings_file mcp list" ]
+}
+
+@test "exports the permission mode it starts in for the relay" {
+  stub claude 'echo "mode: $CLAUDE_RELAY_PERMISSION_MODE args: $*"'
+
+  run launch --permission-mode plan
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "mode: plan args: --settings $settings_file --permission-mode plan" ]
+}
+
+@test "exports the permission mode given as one argument" {
+  stub claude 'echo "mode: $CLAUDE_RELAY_PERMISSION_MODE"'
+
+  run launch --permission-mode=acceptEdits
+
+  [ "$output" = "mode: acceptEdits" ]
+}
+
+@test "without the flag no outer session's permission mode carries over" {
+  stub claude 'echo "mode: ${CLAUDE_RELAY_PERMISSION_MODE-unset}"'
+
+  CLAUDE_RELAY_PERMISSION_MODE=plan run launch
+
+  [ "$output" = "mode: unset" ]
 }
 
 @test "a relaunch keeps what the user owns" {

@@ -27,8 +27,8 @@ run=$(state init --notes "$PWD/../notes" | sed -n 's/^run \([^ ]*\).*/\1/p' | he
 state record instructed goal "build it" >/dev/null
 state handover --reason user --summary "where it stands" --next "go on" >/dev/null
 
-# Given: the predecessor, ended by SIGINT with exit 0, and session variables
-# that must not reach the successor.
+# Given: the predecessor, ended by SIGINT with exit 0, started in plan mode,
+# and session variables that must not reach the successor.
 # Job control, so the background predecessor does not ignore SIGINT.
 set -m
 (
@@ -40,13 +40,14 @@ set -m
 predecessor=$!
 set +m
 export CLAUDE_CODE_CHILD_SESSION=1 CLAUDECODE=1 STATE_SESSION=s1 CLAUDE_CODE_RETRY_WATCHDOG=1
+export CLAUDE_RELAY_PERMISSION_MODE=plan
 
 # When: the lead runs the launcher as `state next` names it.
 out=$(CLAUDE_PID=$predecessor "$relay" "$run" 1 "/engineer resume $run")
 echo "$out"
 
-# Then: the successor started in the worktree with the prompt, a clean session
-# environment and the watchdog; the worktree is trusted; the predecessor
+# Then: the successor started in the worktree with the prompt and the
+# predecessor's permission mode, a clean session environment and the watchdog; the worktree is trusted; the predecessor
 # ended and the run's log tells both.
 for _ in $(seq 1 30); do
   state show | grep -q 'predecessor ended' && break
@@ -58,11 +59,12 @@ state show | grep -q 'predecessor ended' || fail "no predecessor_ended in the ru
 ! kill -0 "$predecessor" 2>/dev/null || fail "the predecessor still runs"
 started=$PWD/../successor
 [ "$(cat "$started/cwd")" = "$work" ] || fail "the successor started in $(cat "$started/cwd")"
-[ "$(cat "$started/args")" = "--remote-control worktree · restart 1 /engineer resume $run" ] ||
+[ "$(cat "$started/args")" = "--permission-mode plan --remote-control worktree · restart 1 /engineer resume $run" ] ||
   fail "the successor got: $(cat "$started/args")"
 ! grep -qE '^(CLAUDE_CODE_CHILD_SESSION|CLAUDECODE|STATE_SESSION|CLAUDE_PID)=' "$started/env" ||
   fail "a session variable reached the successor"
 grep -qx 'CLAUDE_CODE_RETRY_WATCHDOG=1' "$started/env" || fail "the watchdog did not carry over"
+grep -qx 'CLAUDE_RELAY_PERMISSION_MODE=plan' "$started/env" || fail "the next relay would lose the permission mode"
 grep -qx 'CLAUDE_CODE_DISABLE_NOTIFICATION_PRESENCE_CHECK=1' "$started/env" || fail "pushes stay held"
 jq -e --arg work "$work" '.projects[$work].hasTrustDialogAccepted and .remoteDialogSeen' \
   "$CLAUDE_CONFIG_DIR/.claude.json" >/dev/null || fail "the worktree is not trusted"
