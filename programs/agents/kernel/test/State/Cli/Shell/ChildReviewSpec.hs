@@ -1,5 +1,5 @@
 {- | A review run started under an engineer run, over the test doubles and
-with no hook: it reviews the parent's requirements, read from the parent's
+with no hook but its lead's stop: it reviews the parent's requirements, read from the parent's
 log, and keeps none of its own; the parent reads the child's judgement
 from the store. The engineer's review forks one, and its hand-back, by the
 child or by the parent's fallback, settles the await on to pick.
@@ -437,6 +437,33 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             ownWorktreeGone w child
 
         it
+            "removes its worktree once its lead ends with it over, its hand-back never made"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                child <-
+                    childJudged
+                        world
+                        engineer
+                        ["R1,R2"]
+                        ["--verdict", "R1=met", "--verdict", "R2=met"]
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                leadBound world child
+                cdInto world "/work"
+                stopped <- hook world "stop" (agentStop "review-lead" "r1" [])
+                w <- readIORef world
+                (stopped.code, stopped.out) `shouldBe` (0, [])
+                ownWorktreeGone w child
+
+        it "keeps its worktree once its lead ends with it live, to resume there" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            leadBound world child
+            cdInto world "/work"
+            _ <- hook world "stop" (agentStop "review-lead" "r1" [])
+            w <- readIORef world
+            w.others `shouldBe` [ownWorktreeOf child]
+
+        it
             "is refused under a parent that does not hold the worktree, told where to start"
             $ \world -> do
                 addWorktree world "/chief-work"
@@ -470,6 +497,17 @@ reviewHere world parent = startedIn world (reviewInit parent)
 -- | The init of a review run of the PR under this run.
 reviewInit :: Text -> [Text]
 reviewInit parent = ["--notes", "/review", "--parent", parent, "--flow", "review", "--pr", prUrl]
+
+-- | The child's lead, review-lead @r1@, bound to it by its init, as the bind hook records it.
+leadBound :: IORef World -> Text -> IO ()
+leadBound world child = do
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "bind"
+                (initRan "review-lead" "r1" ("started " <> child <> "\nrun " <> child <> "\n"))
+    pure ()
 
 -- | A child run's own worktree, under the kernel's directory in @HOME@.
 ownWorktreeOf :: Text -> FilePath

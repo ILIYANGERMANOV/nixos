@@ -1034,7 +1034,8 @@ that parent the child's stop, when the child is untasked
 ('Fold.agentEndedIn'). An agent leading no child run, a plain worker or one
 in a child run, records nothing: a return would fake its hand-back. Nor does
 a child run whose @state next@ hands back now: one over, asking up or
-awaiting made its hand-back, or makes it once resumed.
+awaiting made its hand-back, or makes it once resumed. The run's own
+worktree goes when the run is over ('leaving'): its lead runs no more there.
 -}
 agentEnded ::
     (Shell es) =>
@@ -1046,12 +1047,20 @@ agentEnded steps session under agent =
             onRunLog end run >>= \case
                 NoRun -> pure ""
                 Ran (Left failure) -> pure (failureText "stop" failure)
-                Ran (Right Nothing) -> pure ""
-                Ran (Right (Just parent)) -> either (failureText "stop") (const "") <$> onLog (stopping run) parent
+                Ran (Right (parent, gone)) -> do
+                    told <-
+                        maybe
+                            (pure "")
+                            (fmap (either (failureText "stop") (const "")) . onLog (stopping run))
+                            parent
+                    (told <>) <$> maybe (pure "") ownWorktreeRemoved gone
   where
     sessioned stamp = Stamp stamp.ts stamp.head session
     noted = Right . (`Plan` (\_ _ -> mempty))
-    end stamp run = case run.state.start.principal of
+    end stamp run =
+        let (new, result) = ended stamp run
+         in (new, (,leaving Place.LeadEnded run new) <$> result)
+    ended stamp run = case run.state.start.principal of
         ByRole parent _ _
             | under parent.run && not (handsBackNow steps stamp run) ->
                 fmap
@@ -3287,11 +3296,8 @@ handingBack steps act =
                 gone <- maybe (pure "") ownWorktreeRemoved ended
                 pure (Ran (Right (text <> above <> below <> gone)))
 
-{- | The command, also telling its run when it hands back a run its events
-leave over ('Fold.over'), so its own worktree goes ('ownWorktreeRemoved'):
-its work is done and told. A run that ends at its flow's end hands back at
-its @state next@ after, which still runs in the worktree. A hand-back told
-again tells the run again: a removal that failed is retried.
+{- | The command, also telling its run when its own worktree goes
+('leaving'): when it hands the run back.
 -}
 endedBy ::
     (Stamp -> Loaded -> (Appending, Either Failure Output)) ->
@@ -3300,13 +3306,17 @@ endedBy ::
     (Appending, Either Failure (Output, Maybe RunId))
 endedBy act stamp run =
     let (new, result) = act stamp run
-        over = case replay run.g (NonEmpty.appendList run.logged new.events) of
-            Right after -> Fold.over after
-            Left _ -> False
-        ended out = case out.handback of
-            Just _ | over -> Just run.state.run
-            _ -> Nothing
-     in (new, (\out -> (out, ended out)) <$> result)
+        lead out = maybe Place.LeadWorks (const Place.LeadHandsBack) out.handback
+     in (new, (\out -> (out, leaving (lead out) run new.events)) <$> result)
+
+{- | The run, when its own worktree goes once these events are in, by what
+its lead did ('Place.ownWorktreeGoes'): the one decision of every path that
+ends a run, each of which then removes it ('ownWorktreeRemoved').
+-}
+leaving :: Place.Lead -> Loaded -> [Envelope] -> Maybe RunId
+leaving lead run new = case replay run.g (NonEmpty.appendList run.logged new) of
+    Right after | Place.ownWorktreeGoes lead (Fold.standingOf after) -> Just run.state.run
+    _ -> Nothing
 
 {- | A child run's hand-back to its parent: the parent, the child's run, its
 role, what makes the hand-back one, and the text.

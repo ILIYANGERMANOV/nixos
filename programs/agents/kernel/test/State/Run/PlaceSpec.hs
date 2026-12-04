@@ -11,7 +11,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (AbsPath, absPathText)
 import State.Run.Ask (Link (..), Parent (..), Principal (..))
-import State.Run.Event (RunId)
+import State.Run.Event (RunId, Stop (..), StopReason (..))
 import State.Run.EventGen (
     absolutePath,
     genAbsPath,
@@ -20,6 +20,7 @@ import State.Run.EventGen (
     genShape,
     runId,
  )
+import State.Run.Fold (Standing (..))
 import State.Run.Id (runIdText)
 import State.Run.Place
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -88,6 +89,20 @@ spec = describe "State.Run.Place" $ do
                 case (childWorktree home a, childWorktree home b) of
                     (Just pa, Just pb) -> assert (pa /= pb)
                     _ -> pure ()
+    describe "ownWorktreeGoes" $ do
+        it "keeps a live run's worktree, whatever its lead did" $
+            map (`ownWorktreeGoes` RunActive) [minBound .. maxBound]
+                `shouldBe` [False, False, False]
+        it
+            "keeps an over run's worktree while its lead works on, to hand back from there"
+            $ map (ownWorktreeGoes LeadWorks) [RunFinished, RunStopped stop]
+                `shouldBe` [False, False]
+        it "removes an over run's worktree once its lead hands back or ends" $
+            [ ownWorktreeGoes lead standing
+            | lead <- [LeadHandsBack, LeadEnded]
+            , standing <- [RunFinished, RunStopped stop]
+            ]
+                `shouldBe` [True, True, True, True]
     it
         "keeps at most one live run per worktree over any starts, take-overs, moves and ends"
         . hedgehog
@@ -131,6 +146,9 @@ applied placed (n, op) = case op of
     End k -> Map.adjust (\(_, at) -> (Ended "finished", at)) (idOf k) placed
   where
     heldAt w = [Held run "/notes" | (run, (Live, at)) <- Map.toList placed, at == w]
+
+stop :: Stop
+stop = Stop Failed "no access"
 
 idOf :: Int -> RunId
 idOf n = runId (Text.pack (printf "%08x" n))

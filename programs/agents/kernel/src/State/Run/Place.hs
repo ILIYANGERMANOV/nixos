@@ -7,7 +7,8 @@ transaction.
 
 A child run started where a live run holds the worktree works in a worktree
 of its own ('place'), at a path its id alone derives ('childWorktree'):
-creating, removing and resuming it compute the path, never store it.
+creating, removing and resuming it compute the path, never store it. It
+goes once nothing more runs there ('ownWorktreeGoes').
 -}
 module State.Run.Place (
     Liveness (..),
@@ -21,6 +22,8 @@ module State.Run.Place (
     place,
     StateHome (..),
     childWorktree,
+    Lead (..),
+    ownWorktreeGoes,
 ) where
 
 import Data.Text (Text)
@@ -110,3 +113,26 @@ childWorktree :: StateHome -> RunId -> Maybe AbsPath
 childWorktree (StateHome home) run =
     absPath . ((absPathText home </> "worktrees") </>)
         =<< pathComponent (runIdText run)
+
+-- | What a command tells of the agent that leads a run: it works on, it handed the run back, or it ended.
+data Lead = LeadWorks | LeadHandsBack | LeadEnded
+    deriving stock (Bounded, Enum, Eq, Show)
+
+{- | Whether a run's own worktree goes after a command, by where the run
+stands after it and what its lead did: once the run is over and its lead
+runs nothing more there. A run over at its flow's end that has not handed
+back keeps it, as its lead's @state next@ hands back from there. A run
+whose lead ended while it is live keeps it too: it resumes there. Decided
+on the state alone, never on its change, so a removal that failed is
+retried by the next command that decides it.
+-}
+ownWorktreeGoes :: Lead -> Standing -> Bool
+ownWorktreeGoes lead standing = case standing of
+    RunActive -> False
+    RunStopped _ -> leftBy lead
+    RunFinished -> leftBy lead
+  where
+    leftBy = \case
+        LeadWorks -> False
+        LeadHandsBack -> True
+        LeadEnded -> True
