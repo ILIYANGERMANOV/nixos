@@ -88,6 +88,8 @@ let
     agentStart = [ ];
     promptExpansion = [ ];
     agentStop = [ ];
+    agentError = [ ];
+    sessionEnded = [ ];
   };
   # When: the flavor runs them.
   hooked = hookSettings.withHooks adapter profileHooks flavorSettings;
@@ -200,6 +202,26 @@ let
       };
     }
     {
+      name = "an agent's error adds one entry with no matcher to Claude's StopFailure";
+      actual =
+        (hookSettings.withHooks adapter {
+          agentError = [ (declared "ended" null) ];
+        } { }).hooks;
+      expected = {
+        StopFailure = [ { hooks = [ adapter ]; } ];
+      };
+    }
+    {
+      name = "a session's end adds one entry with no matcher and a 5 s timeout to Claude's SessionEnd";
+      actual =
+        (hookSettings.withHooks adapter {
+          sessionEnded = [ (declared "ended" null) ];
+        } { }).hooks;
+      expected = {
+        SessionEnd = [ { hooks = [ (adapter // { timeout = 5; }) ]; } ];
+      };
+    }
+    {
       name = "a hook on stopping an agent matches Claude's TaskStop";
       actual =
         (hookSettings.withHooks adapter {
@@ -239,6 +261,8 @@ let
         agentStart = [ ];
         promptExpansion = [ ];
         agentStop = [ ];
+        agentError = [ ];
+        sessionEnded = [ ];
       } flavorSettings;
       expected = flavorSettings;
     }

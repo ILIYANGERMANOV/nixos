@@ -3047,6 +3047,48 @@ spec = describe "the state binary" $ do
                             )
                             `shouldReturn` ["status_code\tsaid", "ok\t1"]
 
+                it
+                    "records failed agents' errors in their session's run, ending their spans, a foreground one's at its bind, then the session's end"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        for_ ["e7", "e8"] $ \agent ->
+                            succeeded =<< hook hookBin repo "spawn" (spawnedAs repo Null "Explore" agent)
+                        let bind agent =
+                                succeeded =<< hook hookBin repo "bind" (spawnResult repo Null "Explore" agent)
+                            erred agent =
+                                succeeded
+                                    =<< hook
+                                        hookBin
+                                        repo
+                                        "stop"
+                                        (erredWith repo (worker agent "Explore") "invalid_request" "no such model")
+                        _ <- bind "e7"
+                        failed <- traverse erred ["e7", "e8"]
+                        -- A foreground agent fails before its spawner's hook links it: its bind ends its span.
+                        _ <- bind "e8"
+                        ended <- succeeded =<< hook hookBin repo "stop" (sessionEndedFor repo "exited")
+                        observed <- eventsOf ["span_ended", "agent_error", "session_ended"] repo run
+                        (failed, ended, map fst observed)
+                            `shouldBe` ( [[], []]
+                                       , []
+                                       , ["agent_error", "span_ended", "agent_error", "span_ended", "session_ended"]
+                                       )
+                        ( [field "agent" payload | ("agent_error", payload) <- observed]
+                            , [field "error_type" payload | ("span_ended", payload) <- observed]
+                            , [payload | ("session_ended", payload) <- observed]
+                            )
+                            `shouldBe` ( [Just "e7", Just "e8"]
+                                       , [Just "no_handback", Just "no_handback"]
+                                       , [object ["reason" .= String "exited"]]
+                                       )
+                        take 1 [payload | ("agent_error", payload) <- observed]
+                            `shouldBe` [ object
+                                            [ "agent" .= String "e7"
+                                            , "error_type" .= String "invalid_request"
+                                            , "detail" .= String "no such model"
+                                            ]
+                                       ]
+
                 it "runs each state sql load line the resume packet prints, each returning rows" $ \repo -> do
                     _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
                     _ <-
@@ -3640,6 +3682,19 @@ stoppedSaying repo agent running message =
         , "usage" .= Null
         , "final_message" .= message
         ]
+
+-- | This agent's request failing for good, of this neutral kind, with this text.
+erredWith :: Repo -> Value -> Text -> Text -> String
+erredWith repo agent kind detail =
+    hookEvent
+        repo
+        agent
+        ["event" .= String "agentError", "error_type" .= kind, "detail" .= detail]
+
+-- | The session ending for this neutral reason.
+sessionEndedFor :: Repo -> Text -> String
+sessionEndedFor repo reason =
+    hookEvent repo Null ["event" .= String "sessionEnded", "reason" .= reason]
 
 -- | The run's span events, each its type and payload, in log order.
 spanEvents :: Repo -> Text -> IO [(Text, Value)]

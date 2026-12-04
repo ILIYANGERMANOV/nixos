@@ -56,6 +56,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (line, logOf, run, runId, started)
 import State.Run.Id (SpanId (..))
+import State.Run.Observation (ErrorKind (..), SessionEndReason (..))
 import State.Run.RunGen (childOf, commit, loadSteps, plainTask, runAt, tenXAt)
 import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
@@ -195,6 +196,36 @@ spec = describe "the hooks" $ do
                 )
                 `shouldSatisfy` isLeft
 
+        it "reads an agent's failed request, of its kind, with the harness's text" $
+            map
+                parseHookEvent
+                [ agentError fixer "invalid_request" "no such model"
+                , agentError Null "rate_limited" ""
+                ]
+                `shouldBe` [ Right
+                                ( AgentError
+                                    (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "fixer")))))
+                                    InvalidRequest
+                                    "no such model"
+                                )
+                           , Right (AgentError (called Nothing) RateLimited "")
+                           ]
+
+        it "refuses an agent error of a kind the vocabulary has not, or with no detail" $
+            map
+                parseHookEvent
+                [ agentError fixer "rate_limit" ""
+                , withNull "detail" (agentError fixer "unknown" "")
+                ]
+                `shouldSatisfy` all isLeft
+
+        it "reads a session's end and why" $
+            parseHookEvent (sessionEnded "cleared")
+                `shouldBe` Right (SessionEnded (called Nothing) EndedByClear)
+
+        it "refuses a session end of a reason the vocabulary has not" $
+            parseHookEvent (sessionEnded "logout") `shouldSatisfy` isLeft
+
         it "refuses an agent's stop that lists no agents running" $
             parseHookEvent
                 (encodeObject (common Null <> KeyMap.fromList [("event", "agentStop")]))
@@ -241,6 +272,8 @@ spec = describe "the hooks" $ do
                     , "agentStart"
                     , "promptExpansion"
                     , "agentStop"
+                    , "agentError"
+                    , "sessionEnded"
                     ]
             map
                 (\name -> toolOf <$> parseHookEvent (beforeTool name Null (object [])))
@@ -249,6 +282,14 @@ spec = describe "the hooks" $ do
             map
                 (\name -> sourceOf <$> parseHookEvent (sessionStart name))
                 (vocabulary Map.! "sources")
+                `shouldBe` map (Right . Just) [minBound .. maxBound]
+            map
+                (\name -> errorOf <$> parseHookEvent (agentError fixer name ""))
+                (vocabulary Map.! "errors")
+                `shouldBe` map (Right . Just) [minBound .. maxBound]
+            map
+                (\name -> reasonOf <$> parseHookEvent (sessionEnded name))
+                (vocabulary Map.! "endReasons")
                 `shouldBe` map (Right . Just) [minBound .. maxBound]
 
     describe "what a hook asks of the run" $ do
@@ -356,6 +397,27 @@ spec = describe "the hooks" $ do
             | tool <- [StopAgent, Shell]
             ]
                 `shouldBe` [Right (Just (Ends (StopsAgent (AgentId "c1")))), Right Nothing]
+
+        it "ends a failed agent by its key, the lead by its own, with its error" $
+            [ wants
+                steps
+                StopHook
+                (AgentError (called (Just reviewLead)) ServerError "overloaded")
+            , wants steps StopHook (AgentError (called Nothing) AuthFailed "")
+            ]
+                `shouldBe` [ Right (Just (Ends (Fails (AgentKey (AgentId "a2")) ServerError "overloaded")))
+                           , Right (Just (Ends (Fails Main AuthFailed "")))
+                           ]
+
+        it "ends the session, and runs no other hook at an error or a session's end" $
+            ( wants steps StopHook (SessionEnded (called Nothing) EndedByExit)
+            , wants steps ResumeHook (SessionEnded (called Nothing) EndedByExit)
+            , wants steps BindHook (AgentError (called Nothing) UnknownError "")
+            )
+                `shouldBe` ( Right (Just (Ends (EndsSession EndedByExit)))
+                           , Left "state-hook resume does not run at sessionEnded"
+                           , Left "state-hook bind does not run at agentError"
+                           )
 
         it "refuses a hook at an event it is not declared on" $
             wants
@@ -872,7 +934,29 @@ event = \case
     "agentStart" -> agentStart "implementer"
     "promptExpansion" -> promptExpansion "engineer" Null
     "agentStop" -> agentStop fixer ["a1"]
+    "agentError" -> agentError fixer "unknown" ""
+    "sessionEnded" -> sessionEnded "other"
     _ -> encodeObject (afterToolFields "shell")
+
+-- | This agent's request failing for good, of this kind, with this text.
+agentError :: Value -> Text -> Text -> LBS.ByteString
+agentError agent kind detail =
+    encodeObject
+        ( common agent
+            <> KeyMap.fromList
+                [ ("event", "agentError")
+                , ("error_type", String kind)
+                , ("detail", String detail)
+                ]
+        )
+
+-- | The session ending for this reason.
+sessionEnded :: Text -> LBS.ByteString
+sessionEnded reason =
+    encodeObject
+        ( common Null
+            <> KeyMap.fromList [("event", "sessionEnded"), ("reason", String reason)]
+        )
 
 -- | This agent stopping, these agents running.
 agentStop :: Value -> [Text] -> LBS.ByteString
@@ -946,6 +1030,8 @@ eventOf = \case
     AgentStart _ -> "agentStart"
     PromptExpansion {} -> "promptExpansion"
     AgentStop {} -> "agentStop"
+    AgentError {} -> "agentError"
+    SessionEnded {} -> "sessionEnded"
 
 toolOf :: HookEvent -> Maybe Tool
 toolOf = \case
@@ -955,6 +1041,8 @@ toolOf = \case
     AgentStart _ -> Nothing
     PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
 
 sourceOf :: HookEvent -> Maybe StartSource
 sourceOf = \case
@@ -964,6 +1052,30 @@ sourceOf = \case
     AgentStart _ -> Nothing
     PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
+
+errorOf :: HookEvent -> Maybe ErrorKind
+errorOf = \case
+    AgentError _ kind _ -> Just kind
+    SessionStart _ _ -> Nothing
+    BeforeTool {} -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart _ -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentStop {} -> Nothing
+    SessionEnded {} -> Nothing
+
+reasonOf :: HookEvent -> Maybe SessionEndReason
+reasonOf = \case
+    SessionEnded _ reason -> Just reason
+    SessionStart _ _ -> Nothing
+    BeforeTool {} -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart _ -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentStop {} -> Nothing
+    AgentError {} -> Nothing
 
 -- | @vocabulary.json@: each list of names.
 type Vocabulary = Map Text [Text]

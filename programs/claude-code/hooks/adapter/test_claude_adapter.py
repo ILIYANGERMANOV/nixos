@@ -13,6 +13,7 @@ import pytest
 from agent_hook import (
     AfterTool,
     Agent,
+    AgentError,
     AgentId,
     AgentStart,
     AgentStop,
@@ -21,6 +22,8 @@ from agent_hook import (
     CallId,
     ContextSize,
     Deny,
+    EndReason,
+    ErrorKind,
     Harness,
     Json,
     JsonObject,
@@ -28,6 +31,7 @@ from agent_hook import (
     Observed,
     PromptExpansion,
     Role,
+    SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
@@ -35,11 +39,13 @@ from agent_hook import (
     Tool,
     Usage,
     Verdict,
+    caller,
     emit_event,
     parse_event,
     parse_transcript,
 )
 from claude_adapter import (
+    CLAUDE_ERRORS,
     HARNESS,
     TAIL_BYTES,
     ReadLines,
@@ -164,6 +170,33 @@ def on_disk(read: ReadLines) -> Reads:
 
 
 NO_TRANSCRIPT = transcripts({})
+
+
+# A StopFailure and a SessionEnd as Claude Code 2.1.332 sent them in a live
+# probe: a subagent whose model does not exist, and the session's end.
+SUBAGENT_FAILED: JsonObject = {
+    "session_id": "d603f942-1831-4d8a-96c9-4c6bb0af1d7f",
+    "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+    "cwd": "/work/probe",
+    "prompt_id": "50bd6422-880c-49b1-9c0a-e236f9baa520",
+    "agent_id": "a7574caf10c57090f",
+    "agent_type": "bad-child",
+    "effort": {"level": "high"},
+    "hook_event_name": "StopFailure",
+    "error": "model_not_found",
+    "last_assistant_message": "There's an issue with the selected model (claude-nonexistent-9-9). It may not exist or you may not have access to it. Run --model to pick a different model.",
+}
+LEAD_FAILED: JsonObject = {
+    k: v for k, v in SUBAGENT_FAILED.items() if k not in ("agent_id", "agent_type")
+}
+SESSION_END: JsonObject = {
+    "session_id": "d603f942-1831-4d8a-96c9-4c6bb0af1d7f",
+    "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+    "cwd": "/work/probe",
+    "prompt_id": "50bd6422-880c-49b1-9c0a-e236f9baa520",
+    "hook_event_name": "SessionEnd",
+    "reason": "other",
+}
 
 
 SHELL_CALL: JsonObject = {
@@ -576,13 +609,13 @@ def test_a_tool_with_no_vendor_free_name_is_other() -> None:
 def test_a_subagent_with_no_type_has_no_role(payload: JsonObject) -> None:
     event = parse_claude(payload, TOOLS, NO_TRANSCRIPT)
 
-    assert event.agent == Agent(AgentId("a1b2"), None)
+    assert caller(event) == Agent(AgentId("a1b2"), None)
 
 
 def test_a_subagent_claude_names_no_id_is_a_subagent_with_no_id() -> None:
     event = parse_claude(HANDBACK | {"agent_id": None}, TOOLS, NO_TRANSCRIPT)
 
-    assert event.agent == Agent(None, None)
+    assert caller(event) == Agent(None, None)
 
 
 def every_path_holds(lines: list[JsonObject]) -> Reads:
@@ -997,6 +1030,18 @@ TYPED_SKILL_EVENT = parse_claude(TYPED_SKILL, TOOLS, NO_TRANSCRIPT)
             {},
             id="no context at the lead's stop",
         ),
+        pytest.param(
+            parse_claude(SUBAGENT_FAILED, TOOLS, NO_TRANSCRIPT),
+            Note("go on"),
+            {},
+            id="no context at a failed request",
+        ),
+        pytest.param(
+            parse_claude(SESSION_END, TOOLS, NO_TRANSCRIPT),
+            Note("bye"),
+            {},
+            id="no context at a session's end",
+        ),
     ],
 )
 def test_a_note_becomes_claudes_output(
@@ -1314,3 +1359,173 @@ def test_the_built_adapter_tells_a_deny_at_an_event_with_no_tool_and_never_denie
         "hookEventName": payload["hook_event_name"],
         "additionalContext": "hook no: bad output: only beforeTool may set ['decision', 'reason']",
     }
+
+
+def test_a_subagents_failed_request_is_its_agent_error_with_claudes_text() -> None:
+    assert parse_claude(SUBAGENT_FAILED, TOOLS, NO_TRANSCRIPT) == AgentError(
+        SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
+        Path("/work/probe"),
+        Agent(AgentId("a7574caf10c57090f"), Role("bad-child")),
+        ErrorKind.INVALID_REQUEST,
+        cast("str", SUBAGENT_FAILED["last_assistant_message"]),
+        harness=HARNESS,
+        transcript=Path(
+            "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl"
+        ),
+    )
+
+
+def test_the_leads_failed_request_is_an_agent_error_of_no_agent() -> None:
+    event = parse_claude(LEAD_FAILED, TOOLS, NO_TRANSCRIPT)
+
+    assert isinstance(event, AgentError)
+    assert event.agent is None
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        ("rate_limit", ErrorKind.RATE_LIMITED),
+        ("authentication_failed", ErrorKind.AUTH_FAILED),
+        ("oauth_org_not_allowed", ErrorKind.AUTH_FAILED),
+        ("cloud_credential_error", ErrorKind.AUTH_FAILED),
+        ("account_on_hold", ErrorKind.ACCOUNT_BLOCKED),
+        ("billing_error", ErrorKind.ACCOUNT_BLOCKED),
+        ("invalid_request", ErrorKind.INVALID_REQUEST),
+        ("model_not_found", ErrorKind.INVALID_REQUEST),
+        ("server_error", ErrorKind.SERVER_ERROR),
+        ("max_output_tokens", ErrorKind.OUTPUT_LIMIT),
+        ("unknown", ErrorKind.UNKNOWN),
+    ],
+)
+def test_each_claude_error_is_its_neutral_kind(error: str, kind: ErrorKind) -> None:
+    assert error_kind_of(SUBAGENT_FAILED | {"error": error}) == kind
+
+
+@given(st.text() | st.none() | st.integers())
+def test_any_error_claude_sends_maps_to_a_kind_an_unseen_one_to_unknown(
+    error: str | int | None,
+) -> None:
+    kind = error_kind_of(SUBAGENT_FAILED | {"error": error})
+
+    match error:
+        case str() if error in CLAUDE_ERRORS:
+            assert kind == CLAUDE_ERRORS[error]
+        case _:
+            assert kind == ErrorKind.UNKNOWN
+
+
+def test_a_failed_request_with_no_error_text_falls_back_to_its_details() -> None:
+    payload = LEAD_FAILED | {
+        "last_assistant_message": "",
+        "error_details": "429 Too Many Requests",
+    }
+
+    assert detail_of(payload) == "429 Too Many Requests"
+
+
+def test_a_failed_request_with_no_text_at_all_has_an_empty_detail() -> None:
+    payload = {k: v for k, v in LEAD_FAILED.items() if k != "last_assistant_message"}
+
+    assert detail_of(payload) == ""
+
+
+def error_kind_of(payload: JsonObject) -> ErrorKind:
+    match parse_claude(payload, TOOLS, NO_TRANSCRIPT):
+        case AgentError(kind=kind):
+            return kind
+        case other:
+            raise AssertionError(f"not an agent error: {other!r}")
+
+
+def detail_of(payload: JsonObject) -> str:
+    match parse_claude(payload, TOOLS, NO_TRANSCRIPT):
+        case AgentError(detail=detail):
+            return detail
+        case other:
+            raise AssertionError(f"not an agent error: {other!r}")
+
+
+def test_a_session_end_is_the_sessions_end_with_no_agent() -> None:
+    assert parse_claude(SESSION_END, TOOLS, NO_TRANSCRIPT) == SessionEnded(
+        SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
+        Path("/work/probe"),
+        EndReason.OTHER,
+        harness=HARNESS,
+        transcript=Path(
+            "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("reason", "neutral"),
+    [
+        ("clear", EndReason.CLEARED),
+        ("resume", EndReason.RESUMED),
+        ("logout", EndReason.LOGGED_OUT),
+        ("prompt_input_exit", EndReason.EXITED),
+        ("other", EndReason.OTHER),
+        ("bypass_permissions_disabled", EndReason.OTHER),
+    ],
+)
+def test_each_session_end_reason_is_its_neutral_reason(
+    reason: str, neutral: EndReason
+) -> None:
+    match parse_claude(SESSION_END | {"reason": reason}, TOOLS, NO_TRANSCRIPT):
+        case SessionEnded(reason=read):
+            assert read == neutral
+        case other:
+            raise AssertionError(f"not a session end: {other!r}")
+
+
+@pytest.mark.parametrize(
+    ("event", "payload", "wire"),
+    [
+        pytest.param(
+            "agentError",
+            SUBAGENT_FAILED,
+            {
+                "event": "agentError",
+                "agent": {"id": "a7574caf10c57090f", "role": "bad-child"},
+                "error_type": "invalid_request",
+                "detail": SUBAGENT_FAILED["last_assistant_message"],
+            },
+            id="a failed request",
+        ),
+        pytest.param(
+            "sessionEnded",
+            SESSION_END,
+            {"event": "sessionEnded", "agent": None, "reason": "other"},
+            id="a session's end",
+        ),
+    ],
+)
+def test_the_built_adapter_runs_an_end_events_hook_and_prints_nothing_for_claude(
+    tmp_path: Path, event: str, payload: JsonObject, wire: JsonObject
+) -> None:
+    seen = tmp_path / "seen.json"
+    record = (
+        "import sys; open(sys.argv[1], 'w').write(sys.stdin.read());"
+        ' print(\'{"context": "go on"}\')'
+    )
+    hook: JsonObject = {
+        "name": "ended",
+        "tools": None,
+        "command": [sys.executable, "-c", record, str(seen)],
+    }
+
+    done = adapter(tmp_path, {event: [hook]}, payload)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {}
+    assert (
+        json.loads(seen.read_text())
+        == {
+            "session": "d603f942-1831-4d8a-96c9-4c6bb0af1d7f",
+            "cwd": "/work/probe",
+            "harness": "claude-code",
+            "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+        }
+        | wire
+    )

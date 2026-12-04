@@ -5,10 +5,10 @@ as JSON on stdout, or nothing, which allows:
 
     stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
              tool, call, input, output, source, request_model, history, context,
-             skill, running, usage}
+             skill, running, usage, final_message, error_type, detail, reason}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
             sessionStart, afterTool, agentStart, promptExpansion: {context}
-            agentStop: dropped
+            agentStop, agentError, sessionEnded: dropped
 
 `agent` is null for the lead; a subagent's `id` is null when its agent gives
 none, and its `role` null when its agent names none. `tool` is `other` for a tool the vocabulary has no name for, which
@@ -44,16 +44,23 @@ is left out, never 0.
 is a typed `/skill` expanding into the prompt, `skill` its name. `agentStop`
 is an agent stopping, handed back or not, the lead too (`agent` null);
 `running` is the ids of the session's background agents still running, which
-at a subagent's own stop may still list it. None of the three has a tool, so
-none has `tool`, `input` or `output`.
+at a subagent's own stop may still list it. `agentError` is an agent whose
+request failed for good, the lead too: no agentStop follows it. Its
+`error_type` is one of the vocabulary's `errors`, which a backend maps its
+harness's errors to (`unknown` for one it does not know), and `detail` the
+harness's error text, "" when it gives none. `sessionEnded` is the session
+ending, its `agent` null and its `reason` one of the vocabulary's
+`endReasons`. None of these has a tool, so none has `tool`, `input` or
+`output`.
 
 A sessionStart, afterTool, agentStart or promptExpansion hook only adds
 context: the session or subagent has started and the tool has run, so there
 is nothing left to deny or rewrite, and a typed skill is the person's own
 request, which no hook refuses. Each kind of event has its own result type,
-so a deny there cannot even be built. An agentStop hook runs for its effect
-alone: the agent has stopped, so the backend hands no context on and what the
-hook prints is dropped.
+so a deny there cannot even be built. An agentStop, agentError or
+sessionEnded hook runs for its effect alone: the agent has stopped, or the
+session ended, so the backend hands no context on and what the hook prints is
+dropped.
 
 An agent's backend translates its own hook format to an `Event`, hands it to
 `dispatch_verdict` or `dispatch_note` with the hooks declared for that event,
@@ -94,6 +101,8 @@ class EventName(StrEnum):
     AGENT_START = "agentStart"
     PROMPT_EXPANSION = "promptExpansion"
     AGENT_STOP = "agentStop"
+    AGENT_ERROR = "agentError"
+    SESSION_ENDED = "sessionEnded"
 
 
 class Tool(StrEnum):
@@ -115,6 +124,30 @@ class Source(StrEnum):
     STARTUP = "startup"
     RESUME = "resume"
     COMPACT = "compact"
+
+
+class ErrorKind(StrEnum):
+    """Why an agent's request failed, in no harness's words; OpenTelemetry's
+    `error.type`."""
+
+    RATE_LIMITED = "rate_limited"
+    AUTH_FAILED = "auth_failed"
+    ACCOUNT_BLOCKED = "account_blocked"
+    INVALID_REQUEST = "invalid_request"
+    SERVER_ERROR = "server_error"
+    OUTPUT_LIMIT = "output_limit"
+    UNKNOWN = "unknown"
+
+
+class EndReason(StrEnum):
+    """Why a session ended: the person cleared it, resumed another, logged out
+    or exited, or else."""
+
+    CLEARED = "cleared"
+    RESUMED = "resumed"
+    LOGGED_OUT = "logged_out"
+    EXITED = "exited"
+    OTHER = "other"
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,12 +273,53 @@ class AgentStop:
     final_message: str | None = field(default=None, kw_only=True)
 
 
+@dataclass(frozen=True, slots=True)
+class AgentError:
+    """An agent's request failed for good, the lead's when `agent` is None: it
+    stops with no hand-back, and no AgentStop follows. `detail` is the
+    harness's error text, "" when it gives none."""
+
+    session: SessionId
+    cwd: Path
+    agent: Agent | None
+    kind: ErrorKind
+    detail: str
+    harness: Harness = field(kw_only=True)
+    transcript: Path | None = field(default=None, kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEnded:
+    """The session ended. It is no agent's: the wire's `agent` is null."""
+
+    session: SessionId
+    cwd: Path
+    reason: EndReason
+    harness: Harness = field(kw_only=True)
+    transcript: Path | None = field(default=None, kw_only=True)
+
+
 type Event = (
-    SessionStart | BeforeTool | AfterTool | AgentStart | PromptExpansion | AgentStop
+    SessionStart
+    | BeforeTool
+    | AfterTool
+    | AgentStart
+    | PromptExpansion
+    | AgentStop
+    | AgentError
+    | SessionEnded
 )
 
-# The events a hook cannot deny: it adds context, or at agentStop nothing.
-type Observed = SessionStart | AfterTool | AgentStart | PromptExpansion | AgentStop
+# The events a hook cannot deny: it adds context, or at an end nothing.
+type Observed = (
+    SessionStart
+    | AfterTool
+    | AgentStart
+    | PromptExpansion
+    | AgentStop
+    | AgentError
+    | SessionEnded
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,7 +437,14 @@ def joined(first: str | None, second: str | None) -> str | None:
 
 def matches(hook: Hook, event: Event) -> bool:
     match event:
-        case SessionStart() | AgentStart() | PromptExpansion() | AgentStop():
+        case (
+            SessionStart()
+            | AgentStart()
+            | PromptExpansion()
+            | AgentStop()
+            | AgentError()
+            | SessionEnded()
+        ):
             return True
         case BeforeTool(tool=tool) | AfterTool(tool=tool):
             match hook.tools:
@@ -423,7 +504,7 @@ def hooks_for(manifest: Manifest, event: Event) -> tuple[Hook, ...]:
     return manifest.get(event_name(event), ())
 
 
-def event_name(event: Event) -> EventName:
+def event_name(event: Event) -> EventName:  # noqa: PLR0911 - one return per event
     match event:
         case SessionStart():
             return EventName.SESSION_START
@@ -437,6 +518,10 @@ def event_name(event: Event) -> EventName:
             return EventName.PROMPT_EXPANSION
         case AgentStop():
             return EventName.AGENT_STOP
+        case AgentError():
+            return EventName.AGENT_ERROR
+        case SessionEnded():
+            return EventName.SESSION_ENDED
 
 
 def parse_manifest(text: str) -> Manifest:
@@ -469,7 +554,7 @@ def parse_command(command: list[Json]) -> tuple[str, ...]:
     return tuple(as_str(arg) for arg in command)
 
 
-def parse_event(text: str) -> Event:
+def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
     """What a hook reads on stdin. An unknown event, tool or source is an error."""
     match parse_json(text):
         case {
@@ -596,9 +681,44 @@ def parse_event(text: str) -> Event:
                 usage=parse_usage(usage),
                 final_message=final_message,
             )
+        case {
+            "event": "agentError",
+            "session": str(session),
+            "cwd": str(cwd),
+            "agent": agent,
+            "harness": str(harness),
+            "transcript_path": transcript,
+            "error_type": str(kind),
+            "detail": str(detail),
+        }:
+            return AgentError(
+                SessionId(session),
+                Path(cwd),
+                parse_agent(agent),
+                ErrorKind(kind),
+                detail,
+                harness=Harness(harness),
+                transcript=parse_transcript(transcript),
+            )
+        case {
+            "event": "sessionEnded",
+            "session": str(session),
+            "cwd": str(cwd),
+            "agent": None,
+            "harness": str(harness),
+            "transcript_path": transcript,
+            "reason": str(reason),
+        }:
+            return SessionEnded(
+                SessionId(session),
+                Path(cwd),
+                EndReason(reason),
+                harness=Harness(harness),
+                transcript=parse_transcript(transcript),
+            )
         case _:
             raise ValueError(
-                "not a sessionStart, beforeTool, afterTool, agentStart, promptExpansion or agentStop event"
+                "not a sessionStart, beforeTool, afterTool, agentStart, promptExpansion, agentStop, agentError or sessionEnded event"
             )
 
 
@@ -685,18 +805,22 @@ def parse_context_size(context: Json) -> ContextSize | None:
             raise ValueError(f"not a context size: {context!r}")
 
 
-def emit_event(event: Event) -> str:
+def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
     common: JsonObject = {
         "event": event_name(event).value,
         "session": event.session,
         "cwd": str(event.cwd),
-        "agent": emit_agent(event.agent),
+        "agent": emit_agent(caller(event)),
         "harness": event.harness,
         "transcript_path": None if event.transcript is None else str(event.transcript),
     }
     match event:
         case AgentStart():
             return json.dumps(common)
+        case AgentError(kind=kind, detail=detail):
+            return json.dumps(common | {"error_type": kind.value, "detail": detail})
+        case SessionEnded(reason=reason):
+            return json.dumps(common | {"reason": reason.value})
         case PromptExpansion(skill=skill, args=args):
             return json.dumps(common | {"skill": skill, "args": args})
         case AgentStop(running=running, usage=usage, final_message=final_message):
@@ -736,6 +860,23 @@ def emit_event(event: Event) -> str:
                     "context": emit_context_size(context),
                 }
             )
+
+
+def caller(event: Event) -> Agent | None:
+    """The agent an event is of: a session's end is no agent's."""
+    match event:
+        case SessionEnded():
+            return None
+        case (
+            SessionStart()
+            | BeforeTool()
+            | AfterTool()
+            | AgentStart()
+            | PromptExpansion()
+            | AgentStop()
+            | AgentError()
+        ):
+            return event.agent
 
 
 def emit_agent(agent: Agent | None) -> Json:

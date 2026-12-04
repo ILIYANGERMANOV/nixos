@@ -66,6 +66,7 @@ from pathlib import Path
 from agent_hook import (
     AfterTool,
     Agent,
+    AgentError,
     AgentId,
     AgentStart,
     AgentStop,
@@ -82,6 +83,7 @@ from agent_hook import (
     Note,
     PromptExpansion,
     Role,
+    SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
@@ -184,7 +186,8 @@ def observe(manifest: Manifest, event: Event) -> Note:
         case BeforeTool():
             _ = dispatch_verdict(hooks, event, run_verdict_hook)
             return Note()
-        case AgentStop():
+        # OpenCode sends no agentError or sessionEnded (docs/KATEGORY.md).
+        case AgentStop() | AgentError() | SessionEnded():
             _ = dispatch_note(hooks, event, run_note_hook)
             return Note()
         case SessionStart() | AfterTool() | AgentStart() | PromptExpansion():

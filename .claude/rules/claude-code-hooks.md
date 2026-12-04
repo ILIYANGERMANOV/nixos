@@ -53,6 +53,8 @@ go on.
 | `SubagentStart` (no matcher) | `agentStart`, `agent_type` as the role | `additionalContext` |
 | `UserPromptExpansion` (no matcher) | `promptExpansion`, `command_name` as the skill | `additionalContext` |
 | `SubagentStop` and `Stop` (no matcher) | `agentStop`, the lead's with no agent; `running`: the `background_tasks` of type `subagent` with status `running` | nothing: any context or decision there keeps the agent going |
+| `StopFailure` (no matcher) | `agentError`: `error` mapped to a neutral `error_type` (`CLAUDE_ERRORS`, an unseen one `unknown`), `detail` the `last_assistant_message`, else `error_details`, else "" | nothing: Claude ignores it |
+| `SessionEnd` (no matcher, `timeout` 5 s) | `sessionEnded`, no agent; `reason` mapped to a neutral one, an unseen one `other` | nothing: Claude ignores it |
 
 Every event names the session's `transcript_path`. A `PreToolUse` or
 `PostToolUse` names its `tool_use_id` as `call`. A `SubagentHandback` call
@@ -69,6 +71,11 @@ agent's own transcript tail, which Claude may not have flushed yet. The
 kernel ends a subagent's span on it with no hand-back; a real hand-back
 that follows (Claude re-prompts an agent that stopped without one)
 replaces that end.
+
+A `StopFailure` fires for a subagent too, and no `SubagentStop` follows
+it; on the lead it replaces `Stop`. The kernel ends a failed subagent's
+span as a stop with no hand-back, and records the error, and a session's
+end, in every run the session is bound to.
 
 `TaskStop` is the tool `stopAgent`; its input names the stopped agent as
 `task_id`. A background agent its lead stops with it gets no `SubagentStop`,

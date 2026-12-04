@@ -11,6 +11,7 @@ import pytest
 from agent_hook import (
     AfterTool,
     Agent,
+    AgentError,
     AgentId,
     AgentStart,
     AgentStop,
@@ -19,6 +20,8 @@ from agent_hook import (
     CallId,
     ContextSize,
     Deny,
+    EndReason,
+    ErrorKind,
     Event,
     EventName,
     EveryTool,
@@ -30,6 +33,7 @@ from agent_hook import (
     Observed,
     PromptExpansion,
     Role,
+    SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
@@ -181,6 +185,24 @@ events: st.SearchStrategy[Event] = st.one_of(
         usage=usages,
         final_message=st.none() | st.text(),
     ),
+    st.builds(
+        AgentError,
+        sessions,
+        paths,
+        agents,
+        st.sampled_from(ErrorKind),
+        st.text(),
+        harness=harnesses,
+        transcript=st.none() | transcripts,
+    ),
+    st.builds(
+        SessionEnded,
+        sessions,
+        paths,
+        st.sampled_from(EndReason),
+        harness=harnesses,
+        transcript=st.none() | transcripts,
+    ),
 )
 contexts = st.none() | texts
 verdicts: st.SearchStrategy[Verdict] = st.one_of(
@@ -213,6 +235,8 @@ def test_the_enums_hold_the_vocabulary_nix_reads() -> None:
     assert [e.value for e in EventName] == vocabulary["events"]
     assert [t.value for t in Tool] == vocabulary["tools"]
     assert [s.value for s in Source] == vocabulary["sources"]
+    assert [e.value for e in ErrorKind] == vocabulary["errors"]
+    assert [r.value for r in EndReason] == vocabulary["endReasons"]
 
 
 @given(events)
@@ -255,6 +279,12 @@ AGENT_STOP: dict[str, Json] = ANY | {
     "usage": None,
     "final_message": None,
 }
+AGENT_ERROR: dict[str, Json] = ANY | {
+    "event": "agentError",
+    "error_type": "rate_limited",
+    "detail": "",
+}
+SESSION_ENDED: dict[str, Json] = ANY | {"event": "sessionEnded", "reason": "exited"}
 
 
 def without(wire: dict[str, Json], key: str) -> Json:
@@ -325,6 +355,20 @@ def without(wire: dict[str, Json], key: str) -> Json:
         pytest.param(
             AFTER_SHELL | {"context": {"tokens": "150k", "previous": None}},
             id="context not a count",
+        ),
+        pytest.param(
+            AGENT_ERROR | {"error_type": "rate_limit"},
+            id="an error type the vocabulary has not",
+        ),
+        pytest.param(without(AGENT_ERROR, "detail"), id="agent error with no detail"),
+        pytest.param(AGENT_ERROR | {"detail": None}, id="agent error detail null"),
+        pytest.param(
+            SESSION_ENDED | {"reason": "logout"},
+            id="an end reason the vocabulary has not",
+        ),
+        pytest.param(
+            SESSION_ENDED | {"agent": {"id": "a", "role": None}},
+            id="a session end of an agent",
         ),
     ],
 )
@@ -468,6 +512,32 @@ def test_an_agent_stop_carries_its_closing_message_on_the_wire() -> None:
     event = replace(STOPPED, final_message="Done.\nAll green.")
 
     assert json.loads(emit_event(event))["final_message"] == "Done.\nAll green."
+
+
+def test_an_agent_error_reads_as_the_wire_names_it() -> None:
+    wire = COMMON | {
+        "event": "agentError",
+        "agent": {"id": "a1", "role": "implementer"},
+        "error_type": "invalid_request",
+        "detail": "no such model",
+    }
+
+    assert parse_event(json.dumps(wire)) == AgentError(
+        SESSION,
+        CWD,
+        WORKER,
+        ErrorKind.INVALID_REQUEST,
+        "no such model",
+        harness=CLAUDE,
+    )
+
+
+def test_a_session_end_reads_as_the_wire_names_it_with_no_agent() -> None:
+    wire = COMMON | {"event": "sessionEnded", "agent": None, "reason": "cleared"}
+
+    assert parse_event(json.dumps(wire)) == SessionEnded(
+        SESSION, CWD, EndReason.CLEARED, harness=CLAUDE
+    )
 
 
 def test_a_subagent_its_agent_names_no_role_reads_as_one_with_no_role() -> None:

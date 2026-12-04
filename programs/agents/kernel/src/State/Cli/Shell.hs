@@ -359,6 +359,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Observation qualified as Observation
 import State.Run.Place (
     Liveness (..),
     Relocation (Moves, Stays),
@@ -1001,6 +1002,20 @@ agentsEnded steps input call = \case
                     (stopped (\_ _ -> []) (== run))
                     [agent | agent <- agents, agent `notElem` running, AgentKey agent /= key]
         pure (own <> Text.concat unseen)
+    -- Ends as a stop with no closing message would; the harness sends no running list, so no other agent ends.
+    Fails key kind detail -> do
+        observed <-
+            observedInSession
+                call.session
+                (Observation.AgentErrored (observedKey key) kind detail)
+        own <- case key of
+            AgentKey agent ->
+                (<>)
+                    <$> ownStop agent Event.unreported Nothing
+                    <*> agentEnded steps call.session (const True) agent
+            Main -> pure ""
+        pure (observed <> own)
+    EndsSession reason -> observedInSession call.session (Observation.SessionEnded reason)
   where
     stopped also under agent =
         (<>)
@@ -1016,6 +1031,42 @@ agentsEnded steps input call = \case
                     Nothing -> do
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
+
+-- | A binding's key as an observation names the agent.
+observedKey :: Key -> Observation.AgentKey
+observedKey = \case
+    Main -> Observation.MainAgent
+    AgentKey agent -> Observation.SubagentId agent
+
+{- | The observation logged in every run the session is bound to, by its
+lead or any of its agents, in any state: a run that stopped too. Each run
+whose log refuses or does not read is told.
+-}
+observedInSession ::
+    (Shell es) => Maybe SessionId -> Observation.Observation -> Eff es Text
+observedInSession session seen =
+    sessionRuns session >>= fmap Text.concat . traverse observedIn
+  where
+    observedIn run =
+        either (aboutRun run . failureText "stop") (const "")
+            <$> onLog
+                ( \stamp loaded ->
+                    record
+                        (Stamp stamp.ts stamp.head session)
+                        loaded
+                        [Cli]
+                        (Right (Plan [Observed seen] (\_ _ -> mempty)))
+                )
+                run
+
+-- | The runs the session's bindings name, each once: its lead's and its agents'.
+sessionRuns ::
+    (Environment :> es, RoFileSystem :> es) => Maybe SessionId -> Eff es [RunId]
+sessionRuns session = do
+    agents <- sessionAgents session
+    slots <- catMaybes <$> traverse (slotFor session) (Main : map AgentKey agents)
+    Set.toList . Set.fromList . catMaybes
+        <$> traverse (readBinding . bindingFile) slots
 
 {- | How an agent's own stop ends its span: on its closing message, if it
 left one, else with none. A hand-back it made first ended the span already.
@@ -1134,6 +1185,10 @@ replayStash steps name slot = do
         Hook.AgentStop call _ usage message ->
             Just
                 (maybe (pure "") (endLinked call.session (stopEnding message) usage) linked)
+        -- A failed agent's stashed error ends its span as a stop with no message.
+        Hook.AgentError call _ _ ->
+            Just
+                (maybe (pure "") (endLinked call.session NoHandback Event.unreported) linked)
         _ -> Nothing
     pure (handedBack <> stoppedSo)
 

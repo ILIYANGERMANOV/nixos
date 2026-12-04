@@ -115,7 +115,10 @@ state and reads no vendor file. `call` is the harness's
 tool call id (OpenTelemetry's `gen_ai.tool.call.id`). Besides the tool events, `agentStart` (a subagent
 starts) and `promptExpansion` (a typed `/skill`) only add context, and name no
 tools; `agentStop` (any agent stops, the lead too) names none either, and its
-hooks run for their effect alone: what they print is dropped. The tool
+hooks run for their effect alone: what they print is dropped. So do
+`agentError` (an agent's request failed for good: no `agentStop` follows) and
+`sessionEnded` (the session ended); their kinds and reasons are
+`vocabulary.json`'s `errors` and `endReasons`. The tool
 `stopAgent` is one agent stopping another. The state hooks are `kernel/hooks.nix`, run by the Haskell
 `state-hook`: each finds its run through the agent's binding, at any depth,
 and `route`, their one denying hook, refuses a `state` call aimed at another

@@ -16,6 +16,10 @@ is Claude's `last_assistant_message`, else the last text in that tail. A
 transcript it cannot read gives none: they are facts a hook may use, never a
 reason to fail the call.
 
+A StopFailure is the neutral `agentError`, Claude's `error` mapped to a
+neutral kind, and a SessionEnd `sessionEnded`: Claude ignores what either
+prints.
+
 A session's start appends `export STATE_SESSION=<session id>` to the file
 Claude names in CLAUDE_ENV_FILE, which Claude sources before each shell
 command: so an agent's own `state` calls name their session.
@@ -35,6 +39,7 @@ from pathlib import Path
 from agent_hook import (
     AfterTool,
     Agent,
+    AgentError,
     AgentId,
     AgentStart,
     AgentStop,
@@ -43,6 +48,8 @@ from agent_hook import (
     CallId,
     ContextSize,
     Deny,
+    EndReason,
+    ErrorKind,
     Event,
     Harness,
     Json,
@@ -52,6 +59,7 @@ from agent_hook import (
     Observed,
     PromptExpansion,
     Role,
+    SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
@@ -129,6 +137,8 @@ def answer(manifest: Manifest, event: Event) -> JsonObject:
             | AgentStart()
             | PromptExpansion()
             | AgentStop()
+            | AgentError()
+            | SessionEnded()
         ):
             return note_to_claude(event, dispatch_note(hooks, event, run_note_hook))
 
@@ -146,7 +156,9 @@ def parse_tools(text: str) -> ToolNames:
             raise ValueError("the tool table is not a JSON object")
 
 
-def parse_claude(payload: Json, tools: ToolNames, read: Reads) -> Event:
+def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
+    payload: Json, tools: ToolNames, read: Reads
+) -> Event:
     match payload:
         case {"transcript_path": main}:
             session_transcript = parse_transcript(main)
@@ -267,10 +279,90 @@ def parse_claude(payload: Json, tools: ToolNames, read: Reads) -> Event:
                 usage=subagent_usage(payload.get("transcript_path"), agent, read.whole),
                 final_message=closing_message(payload, agent, read.tail),
             )
+        case {
+            "hook_event_name": "StopFailure",
+            "session_id": str(session),
+            "cwd": str(cwd),
+        }:
+            return AgentError(
+                SessionId(session),
+                Path(cwd),
+                parse_agent(payload),
+                error_kind(payload.get("error")),
+                error_detail(payload),
+                harness=HARNESS,
+                transcript=session_transcript,
+            )
+        case {
+            "hook_event_name": "SessionEnd",
+            "session_id": str(session),
+            "cwd": str(cwd),
+        }:
+            return SessionEnded(
+                SessionId(session),
+                Path(cwd),
+                end_reason(payload.get("reason")),
+                harness=HARNESS,
+                transcript=session_transcript,
+            )
         case _:
             raise ValueError(
-                "not a SessionStart, PreToolUse, PostToolUse, SubagentStart, UserPromptExpansion, SubagentStop or Stop event"
+                "not a SessionStart, PreToolUse, PostToolUse, SubagentStart, UserPromptExpansion, SubagentStop, Stop, StopFailure or SessionEnd event"
             )
+
+
+# Claude's StopFailure `error` -> its neutral kind. A value Claude adds later
+# is `unknown` (error_kind), never a failed hook.
+CLAUDE_ERRORS: Mapping[str, ErrorKind] = {
+    "rate_limit": ErrorKind.RATE_LIMITED,
+    "authentication_failed": ErrorKind.AUTH_FAILED,
+    "oauth_org_not_allowed": ErrorKind.AUTH_FAILED,
+    "cloud_credential_error": ErrorKind.AUTH_FAILED,
+    "account_on_hold": ErrorKind.ACCOUNT_BLOCKED,
+    "billing_error": ErrorKind.ACCOUNT_BLOCKED,
+    "invalid_request": ErrorKind.INVALID_REQUEST,
+    "model_not_found": ErrorKind.INVALID_REQUEST,
+    "server_error": ErrorKind.SERVER_ERROR,
+    "max_output_tokens": ErrorKind.OUTPUT_LIMIT,
+    "unknown": ErrorKind.UNKNOWN,
+}
+
+# Claude's SessionEnd `reason` -> its neutral reason; any other is `other`.
+CLAUDE_END_REASONS: Mapping[str, EndReason] = {
+    "clear": EndReason.CLEARED,
+    "resume": EndReason.RESUMED,
+    "logout": EndReason.LOGGED_OUT,
+    "prompt_input_exit": EndReason.EXITED,
+    "other": EndReason.OTHER,
+}
+
+
+def error_kind(error: Json) -> ErrorKind:
+    match error:
+        case str() if error in CLAUDE_ERRORS:
+            return CLAUDE_ERRORS[error]
+        case _:
+            return ErrorKind.UNKNOWN
+
+
+def end_reason(reason: Json) -> EndReason:
+    match reason:
+        case str() if reason in CLAUDE_END_REASONS:
+            return CLAUDE_END_REASONS[reason]
+        case _:
+            return EndReason.OTHER
+
+
+def error_detail(payload: JsonObject) -> str:
+    """A StopFailure's error text: Claude puts it in `last_assistant_message`,
+    with `error_details` beside it at some errors."""
+    match payload:
+        case {"last_assistant_message": str(text)} if text.strip():
+            return text
+        case {"error_details": str(text)}:
+            return text
+        case _:
+            return ""
 
 
 def parse_model(model: Json) -> str | None:
@@ -651,6 +743,9 @@ def note_to_claude(event: Observed, note: Note) -> JsonObject:
         # Any context or decision at SubagentStop or Stop keeps the agent
         # going, so a stop is only ever let through.
         case AgentStop():
+            return {}
+        # Claude ignores what a StopFailure or SessionEnd hook prints.
+        case AgentError() | SessionEnded():
             return {}
 
 
