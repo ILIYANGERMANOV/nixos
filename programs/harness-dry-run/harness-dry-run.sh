@@ -16,7 +16,18 @@ EOF
 # The login and the harness links, shared by every run (XDG Base Directory).
 config="${XDG_STATE_HOME:-$HOME/.local/state}/harness-dry-run/config"
 
-# make_world: a fresh run dir, its home's ~/.claude-kategory pointing at
+# One run at a time: runs share $config. Fails rather than waits, so a second
+# run never looks hung.
+lock_config() {
+  mkdir -p "$config"
+  exec 9>"$config/.lock"
+  flock -n 9 || {
+    echo "harness-dry-run: another run holds $config/.lock" >&2
+    exit 1
+  }
+}
+
+# A fresh run dir, its home's ~/.claude-kategory pointing at
 # $config, so link.sh and the relocated prose find the config dir unchanged.
 make_world() {
   run=$(mktemp -d)
@@ -39,17 +50,6 @@ make_world() {
 
 in_world() {
   env -i "${world[@]}" "$@"
-}
-
-# One run at a time: runs share $config. Fails rather than waits, so a second
-# run never looks hung.
-lock_config() {
-  mkdir -p "$config"
-  exec 9>"$config/.lock"
-  flock -n 9 || {
-    echo "harness-dry-run: another run holds $config/.lock" >&2
-    exit 1
-  }
 }
 
 # A repo with one commit on main, tracking a bare origin beside it, under the

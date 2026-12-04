@@ -33,7 +33,9 @@ case "${1-} ${2-}" in
   "pr create")
     draft=false
     for arg in "$@"; do
-      [[ $arg != --draft && $arg != -d ]] || draft=true
+      if [[ $arg == --draft || $arg == -d ]]; then
+        draft=true
+      fi
     done
     url=https://github.com/harness-dry-run/toy/pull/1
     pr_json "$url" "$branch" "$draft" >"$pr"
