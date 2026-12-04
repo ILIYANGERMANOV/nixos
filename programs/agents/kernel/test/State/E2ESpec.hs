@@ -3173,6 +3173,22 @@ spec = describe "the state binary" $ do
                     succeeded =<< hook hookBin repo "resume" (sessionFrom "compact" repo)
                 compacted `shouldSatisfy` (not . mentions "restarted")
 
+            it "bind a cleared lead's new session to its run, and tell it the next step" $ \repo -> do
+                _ <- drive bin repo [Record ["fuel.set", "balanced"]]
+                run <- runOf bin repo
+                -- /clear opens a new session: a new session id, the old one's run.
+                cleared <-
+                    succeeded =<< hook hookBin repo "resume" (sessionIn "s2" "clear" repo)
+                rows <- storedRows repo run
+                ( mentions "step: gather" cleared
+                    , [ (session, field "source" payload)
+                      | (_, _, "session_started", _, session, _, _, raw) <- rows
+                      , Just payload <- [Aeson.decodeStrictText raw]
+                      , field "source" payload == Just "clear"
+                      ]
+                    )
+                    `shouldBe` (True, [(Just "s2", Just "clear")])
+
             it
                 "records a restart when a new session's state init resumes the run, so its lost child is sent again"
                 $ \repo -> do
@@ -3229,7 +3245,12 @@ spec = describe "the state binary" $ do
                             handBack agent usage message =
                                 succeeded
                                     =<< hook hookBin repo "handback" (reportedUsing repo (explorer agent) usage message)
-                            tokens = object ["input_tokens" .= (1200 :: Int), "output_tokens" .= (300 :: Int)]
+                            tokens =
+                                object
+                                    [ "input_tokens" .= (1200 :: Int)
+                                    , "output_tokens" .= (300 :: Int)
+                                    , "context_peak_tokens" .= (900 :: Int)
+                                    ]
                         for_ ["e1", "e2", "e3", "e4", "e1"] spawn
                         for_ ["e1", "e2", "e3"] bind
                         _ <- handBack "e1" tokens (ready "")
@@ -3255,10 +3276,23 @@ spec = describe "the state binary" $ do
                                        ]
                         [ map
                             (`field` payload)
-                            ["input_tokens", "output_tokens", "cache_read_input_tokens"]
+                            [ "input_tokens"
+                            , "output_tokens"
+                            , "cache_read_input_tokens"
+                            , "context_peak_tokens"
+                            ]
                           | ("span_ended", payload) <- take 5 spans
                           ]
-                            `shouldBe` [[Just (Number 1200), Just (Number 300), Nothing]]
+                            `shouldBe` [[Just (Number 1200), Just (Number 300), Nothing, Just (Number 900)]]
+                        ( succeeded
+                                =<< state
+                                    bin
+                                    repo
+                                    [ "sql"
+                                    , "SELECT agent_role, count(*) AS spans, max(context_peak_tokens) AS peak FROM spans GROUP BY agent_role"
+                                    ]
+                            )
+                            `shouldReturn` ["agent_role\tspans\tpeak", "Explore\t4\t900"]
                         [field "brief" payload | ("span_started", payload) <- take 1 spans]
                             `shouldBe` [Just "state brief"]
 
@@ -3288,6 +3322,126 @@ spec = describe "the state binary" $ do
                         `shouldBe` [ [Just (Number 4), Just "ok", Nothing, Just "ready", Just (String (ready ""))]
                                    , [Just (Number 3), Just "error", Just "no_handback", Nothing, Nothing]
                                    ]
+
+                it
+                    "ends a span on the closing message its agent stops with, which its real hand-back replaces"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        _ <-
+                            succeeded =<< hook hookBin repo "spawn" (spawnedAs repo Null "Explore" "e7")
+                        _ <-
+                            succeeded =<< hook hookBin repo "bind" (spawnResult repo Null "Explore" "e7")
+                        let explorer = worker "e7" "Explore"
+                            stop message =
+                                succeeded
+                                    =<< hook hookBin repo "stop" (stoppedSaying repo explorer ["e7"] message)
+                        _ <- stop "The codec is in Codec.hs."
+                        closed <- spanEvents repo run
+                        _ <-
+                            succeeded
+                                =<< hook hookBin repo "handback" (reportedBy repo explorer (ready ""))
+                        -- Claude stops the agent once more after its hand-back: that ends no span.
+                        _ <- stop Null
+                        replaced <- spanEvents repo run
+                        let ends events =
+                                [ map
+                                    (`field` payload)
+                                    ["status_code", "error_type", "final_message", "handback"]
+                                | ("span_ended", payload) <- events
+                                ]
+                        (ends closed, ends replaced)
+                            `shouldBe` ( [[Just "error", Just "no_handback", Just "The codec is in Codec.hs.", Nothing]]
+                                       ,
+                                           [ [Just "error", Just "no_handback", Just "The codec is in Codec.hs.", Nothing]
+                                           , [Just "ok", Nothing, Nothing, Just (String (ready ""))]
+                                           ]
+                                       )
+                        ( succeeded
+                                =<< state
+                                    bin
+                                    repo
+                                    ["sql", "SELECT status_code, handback IS NOT NULL AS said FROM spans"]
+                            )
+                            `shouldReturn` ["status_code\tsaid", "ok\t1"]
+
+                it
+                    "records failed agents' errors in their session's run, ending their spans, a foreground one's at its bind, then the session's end"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        for_ ["e7", "e8"] $ \agent ->
+                            succeeded =<< hook hookBin repo "spawn" (spawnedAs repo Null "Explore" agent)
+                        let bind agent =
+                                succeeded =<< hook hookBin repo "bind" (spawnResult repo Null "Explore" agent)
+                            erred agent =
+                                succeeded
+                                    =<< hook
+                                        hookBin
+                                        repo
+                                        "stop"
+                                        (erredWith repo (worker agent "Explore") "invalid_request" "no such model")
+                        _ <- bind "e7"
+                        failed <- traverse erred ["e7", "e8"]
+                        -- A foreground agent fails before its spawner's hook links it: its bind ends its span.
+                        _ <- bind "e8"
+                        ended <- succeeded =<< hook hookBin repo "stop" (sessionEndedFor repo "exited")
+                        observed <- eventsOf ["span_ended", "agent_error", "session_ended"] repo run
+                        (failed, ended, map fst observed)
+                            `shouldBe` ( [[], []]
+                                       , []
+                                       , ["agent_error", "span_ended", "agent_error", "span_ended", "session_ended"]
+                                       )
+                        ( [field "agent" payload | ("agent_error", payload) <- observed]
+                            , [field "error_type" payload | ("span_ended", payload) <- observed]
+                            , [payload | ("session_ended", payload) <- observed]
+                            )
+                            `shouldBe` ( [Just "e7", Just "e8"]
+                                       , [Just "no_handback", Just "no_handback"]
+                                       , [object ["reason" .= String "exited", "context_peak_tokens" .= (180000 :: Int)]]
+                                       )
+                        take 1 [payload | ("agent_error", payload) <- observed]
+                            `shouldBe` [ object
+                                            [ "agent" .= String "e7"
+                                            , "error_type" .= String "invalid_request"
+                                            , "detail" .= String "no such model"
+                                            ]
+                                       ]
+
+                it
+                    "records the watchdog's waits the lead's stop names in its session's run, oldest first"
+                    $ \repo -> do
+                        run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                        let waited from to tries status =
+                                object
+                                    [ "start_time" .= String from
+                                    , "end_time" .= String to
+                                    , "attempts" .= (tries :: Int)
+                                    , "http_response_status_code" .= (status :: Int)
+                                    ]
+                            waits =
+                                [ waited "2026-12-04T00:18:11.717Z" "2026-12-04T03:50:04.135Z" 425 429
+                                , waited "2026-12-04T03:52:00.000Z" "2026-12-04T03:52:30.500Z" 2 529
+                                ]
+                        stopped <-
+                            succeeded =<< hook hookBin repo "stop" (stoppedAfter repo Null [] Null waits)
+                        quiet <- succeeded =<< hook hookBin repo "stop" (stoppedWith repo Null [])
+                        observed <- eventsOf ["watchdog_wait"] repo run
+                        (stopped, quiet, observed)
+                            `shouldBe` ([], [], map ("watchdog_wait",) waits)
+
+                it "logs the observations of a hook fired twice once" $ \repo -> do
+                    run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                    let wait =
+                            object
+                                [ "start_time" .= String "2026-12-04T00:18:11.717Z"
+                                , "end_time" .= String "2026-12-04T00:20:04.135Z"
+                                , "attempts" .= (3 :: Int)
+                                , "http_response_status_code" .= (529 :: Int)
+                                ]
+                        twice input = replicateM_ 2 (succeeded =<< hook hookBin repo "stop" input)
+                    twice (stoppedAfter repo Null [] Null [wait])
+                    twice (sessionEndedFor repo "exited")
+                    map fst <$> eventsOf ["watchdog_wait", "session_ended"] repo run
+                        `shouldReturn` ["watchdog_wait", "session_ended"]
 
                 it "runs each state sql load line the resume packet prints, each returning rows" $ \repo -> do
                     _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
@@ -3826,10 +3980,15 @@ hook bin repo name stdin = stateIn bin repo stdin [name]
 sessionStart :: Repo -> String
 sessionStart = sessionFrom "startup"
 
--- | The lead's session starting for this reason: startup, resume or compact.
+-- | The lead's session starting for this reason: startup, resume, compact or clear.
 sessionFrom :: Text -> Repo -> String
-sessionFrom source repo =
-    hookEvent
+sessionFrom = sessionIn "s1"
+
+-- | 'sessionFrom' in this session.
+sessionIn :: Text -> Text -> Repo -> String
+sessionIn session source repo =
+    hookEventIn
+        session
         repo
         Null
         [ "event" .= String "sessionStart"
@@ -3869,11 +4028,43 @@ reportedUsing repo agent usage message =
 
 -- | This agent stops, these agents running in its session.
 stoppedWith :: Repo -> Value -> [Text] -> String
-stoppedWith repo agent running =
+stoppedWith repo agent running = stoppedSaying repo agent running Null
+
+-- | 'stoppedWith', the agent leaving this closing message (@Null@: none).
+stoppedSaying :: Repo -> Value -> [Text] -> Value -> String
+stoppedSaying repo agent running message = stoppedAfter repo agent running message []
+
+-- | 'stoppedSaying', after these watchdog waits in its last turn.
+stoppedAfter :: Repo -> Value -> [Text] -> Value -> [Value] -> String
+stoppedAfter repo agent running message waits =
     hookEvent
         repo
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= Null]
+        [ "event" .= String "agentStop"
+        , "running" .= running
+        , "usage" .= Null
+        , "final_message" .= message
+        , "waits" .= waits
+        ]
+
+-- | This agent's request failing for good, of this neutral kind, with this text.
+erredWith :: Repo -> Value -> Text -> Text -> String
+erredWith repo agent kind detail =
+    hookEvent
+        repo
+        agent
+        ["event" .= String "agentError", "error_type" .= kind, "detail" .= detail]
+
+-- | The session ending for this neutral reason, its lead's context peak 180000 tokens.
+sessionEndedFor :: Repo -> Text -> String
+sessionEndedFor repo reason =
+    hookEvent
+        repo
+        Null
+        [ "event" .= String "sessionEnded"
+        , "reason" .= reason
+        , "context_peak_tokens" .= (180000 :: Int)
+        ]
 
 -- | The run's span events, each its type and payload, in log order.
 spanEvents :: Repo -> Text -> IO [(Text, Value)]

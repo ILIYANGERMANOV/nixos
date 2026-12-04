@@ -109,12 +109,17 @@ eval error. A profile's `hooks` lists module files; `fold` turns them into each
 event's hooks in order. `agent_hook.py` is the neutral contract and the
 dispatcher a backend's adapter calls once per event: deny wins, contexts join,
 rewritten input reaches the next hook. A hook fails open and tells. A backend
-fills `history`, `context` and a subagent's `usage` from what the agent did,
-so a hook keeps no state and reads no vendor file. `call` is the harness's
+fills `history`, `context`, a subagent's `usage`, a stop's `final_message`
+(its closing text, no hand-back) and its `waits` (the harness's retry waits
+in its last turn) from what the agent did, so a hook keeps no
+state and reads no vendor file. `call` is the harness's
 tool call id (OpenTelemetry's `gen_ai.tool.call.id`). Besides the tool events, `agentStart` (a subagent
 starts) and `promptExpansion` (a typed `/skill`) only add context, and name no
 tools; `agentStop` (any agent stops, the lead too) names none either, and its
-hooks run for their effect alone: what they print is dropped. The tool
+hooks run for their effect alone: what they print is dropped. So do
+`agentError` (an agent's request failed for good: no `agentStop` follows) and
+`sessionEnded` (the session ended); their kinds and reasons are
+`vocabulary.json`'s `errors` and `endReasons`. The tool
 `stopAgent` is one agent stopping another. The state hooks are `kernel/hooks.nix`, run by the Haskell
 `state-hook`: each finds its run through the agent's binding, at any depth,
 and `route`, their one denying hook, refuses a `state` call aimed at another

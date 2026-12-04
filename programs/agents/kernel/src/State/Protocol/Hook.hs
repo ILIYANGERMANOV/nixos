@@ -15,8 +15,11 @@ route     beforeTool shell      denies a @state@ command aimed at another run th
 begin     agentStart            context: how a spawned lead begins, or a worker's brief
           promptExpansion       context: how a typed lead skill begins; marks the agent a lead
           beforeTool skill      context: how a called lead skill begins; marks the agent a lead
-stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too
+stop      agentStop             records span_ended with no hand-back, and a child run's agent ended so, its children absent from those running too;
+                                its watchdog waits as watchdog_wait in the runs the session is bound to
           afterTool stopAgent   records the stopped agent's span and child run ended so, and its slice's worker stopped
+          agentError            records agent_error in the runs the session is bound to, and a subagent's span and child run ended as at its stop
+          sessionEnded          records session_ended in the runs the session is bound to
 @
 
 Each finds the caller's run through its binding ("State.Protocol.Binding"),
@@ -76,6 +79,7 @@ module State.Protocol.Hook (
     hookSources,
     spanStartedSource,
     spanEndedSource,
+    spanReplacedSource,
     sliceSentSource,
     sliceStoppedSource,
     spanOfCall,
@@ -132,7 +136,7 @@ import State.Protocol.Binding (
     bindingIn,
  )
 import State.Role (drawnOutcomes, leads)
-import State.Run.Codec (usageOf)
+import State.Run.Codec (ijsonNatural, usageOf, watchdogWaitOf)
 import State.Run.Event (
     AgentRole (..),
     Branch,
@@ -167,6 +171,13 @@ import State.Run.Fold (
     unvoided,
  )
 import State.Run.Id (digestOf)
+import State.Run.Observation (
+    ErrorKind,
+    SessionEndReason,
+    WatchdogWait,
+    errorKindText,
+    sessionEndReasonText,
+ )
 import State.Run.Trigger (StartSource (..), Trigger (..), startSourceName)
 import State.Run.Work (Work (..))
 import State.Step.Build (Outcome (DraftDone))
@@ -208,7 +219,7 @@ hookPurpose = \case
     BindHook -> "After a shell or delegate: binds the agent to its run"
     RouteHook -> "Denies a state call off its run, a write before init"
     BeginHook -> "At a spawn or a lead skill: how its work begins"
-    StopHook -> "At an agent's stop: records a child run's agent ended"
+    StopHook -> "At a stop, error or session end: records what ended"
 
 {- | One event of the neutral contract. @history@ and @context@ are required,
 never read. A tool's call carries the harness's id of it, when it gives one; a
@@ -229,9 +240,20 @@ data HookEvent
       PromptExpansion Call Text (Maybe Text)
     | {- | The caller stops, and the agents still running in its session: its
       own id is among them when it is a subagent, so it is never read for it.
-      The tokens its own requests used last.
+      The tokens its own requests used last, and its closing message, when
+      it left one: no hand-back, but what the lead may pipe in. Last, the
+      harness's watchdog waits in its last turn, oldest first.
       -}
-      AgentStop Call [AgentId] Usage
+      AgentStop Call [AgentId] Usage (Maybe Text) [WatchdogWait]
+    | {- | The caller's request failed for good, of this kind, with the
+      harness's error text: it stops with no hand-back, and no 'AgentStop'
+      follows.
+      -}
+      AgentError Call ErrorKind Text
+    | {- | The caller's session ended, and why, with the most context one of
+      its main agent's requests sent, when the harness reports it.
+      -}
+      SessionEnded Call SessionEndReason (Maybe Natural)
     deriving stock (Eq, Show)
 
 {- | A hook's caller; a hook naming an empty session names none. The harness
@@ -253,7 +275,9 @@ callOf = \case
     AfterTool call _ _ _ _ -> call
     AgentStart call -> call
     PromptExpansion call _ _ -> call
-    AgentStop call _ _ -> call
+    AgentStop call _ _ _ _ -> call
+    AgentError call _ _ -> call
+    SessionEnded call _ _ -> call
 
 {- | The harness's id of one tool call (OpenTelemetry's
 @gen_ai.tool.call.id@): a spawn's before and after events share it.
@@ -370,11 +394,21 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                 AgentStop call . map AgentId
                     <$> o .: "running"
                     <*> usage o
+                    <*> o .: "final_message"
+                    <*> (o .: "waits" >>= traverse (withObject "watchdog wait" watchdogWaitOf))
+            "agentError" ->
+                AgentError call
+                    <$> (o .: "error_type" >>= named "error_type" errorKindText)
+                    <*> o .: "detail"
+            "sessionEnded" ->
+                SessionEnded call
+                    <$> (o .: "reason" >>= named "reason" sessionEndReasonText)
+                    <*> (o .: "context_peak_tokens" >>= traverse ijsonNatural)
             other ->
                 fail
                     ( "no event "
                         <> Text.unpack other
-                        <> ": sessionStart, beforeTool, afterTool, agentStart, promptExpansion or agentStop"
+                        <> ": sessionStart, beforeTool, afterTool, agentStart, promptExpansion, agentStop, agentError or sessionEnded"
                     )
   where
     tool o = o .: "tool" >>= named "tool" toolName
@@ -490,11 +524,18 @@ handed nothing back ("State.Cli.Shell"'s @agentEnded@).
 data End
     = {- | The caller stopped, by its key (the lead's is 'Main'), and the agents
       still running: its children absent from them ended too. The tokens its
-      own requests used.
+      own requests used, and its closing message, if any: a subagent's span
+      ends on it; the lead has no span. The watchdog's waits in its last turn.
       -}
-      Stops Key [AgentId] Usage
+      Stops Key [AgentId] Usage (Maybe Text) [WatchdogWait]
     | -- | The caller stopped this agent.
       StopsAgent AgentId
+    | {- | The caller, by its key, failed for good, of this kind, with this
+      text: it stopped with no hand-back.
+      -}
+      Fails Key ErrorKind Text
+    | -- | The caller's session ended, and why, with its main agent's context peak.
+      EndsSession SessionEndReason (Maybe Natural)
     deriving stock (Eq, Show)
 
 {- | What the hook asks of the run, 'Nothing' when it has nothing to do: a
@@ -511,6 +552,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
+        AgentError {} -> undeclared
+        SessionEnded {} -> undeclared
     -- Every spawn in a run starts a span; only the lead's is a step of its flow.
     SpawnHook -> case event of
         BeforeTool call _ toolCall input _ ->
@@ -530,6 +573,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
+        AgentError {} -> undeclared
+        SessionEnded {} -> undeclared
     -- Every subagent's hand-back ends its span; a step runner's is also its run's ('trackedRole').
     HandbackHook -> case event of
         BeforeTool call _ _ input usage -> Right $ case (call.agent, textAt "message" input) of
@@ -542,6 +587,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
+        AgentError {} -> undeclared
+        SessionEnded {} -> undeclared
     BindHook -> case event of
         AfterTool _ tool toolCall input output -> Right (Binds <$> bindOf steps tool toolCall input output)
         SessionStart {} -> undeclared
@@ -549,6 +596,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
+        AgentError {} -> undeclared
+        SessionEnded {} -> undeclared
     RouteHook -> case event of
         BeforeTool call tool _ input _ ->
             Right $
@@ -568,6 +617,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
         AgentStop {} -> undeclared
+        AgentError {} -> undeclared
+        SessionEnded {} -> undeclared
     BeginHook -> case event of
         AgentStart call -> Right (Begins <$> (spawnedBegin steps =<< (.role) =<< call.agent))
         PromptExpansion _ skill args ->
@@ -583,8 +634,12 @@ wants steps hook event = case hook of
         SessionStart {} -> undeclared
         AfterTool {} -> undeclared
         AgentStop {} -> undeclared
+        AgentError {} -> undeclared
+        SessionEnded {} -> undeclared
     StopHook -> case event of
-        AgentStop call running usage -> Right (Just (Ends (Stops (keyOf call.agent) running usage)))
+        AgentStop call running usage message waits -> Right (Just (Ends (Stops (keyOf call.agent) running usage message waits)))
+        AgentError call kind detail -> Right (Just (Ends (Fails (keyOf call.agent) kind detail)))
+        SessionEnded _ reason peak -> Right (Just (Ends (EndsSession reason peak)))
         -- The id of the agent a call stopped is in its input, as @agent_hook.py@ passes it.
         AfterTool _ tool _ input _ ->
             Right
@@ -605,6 +660,8 @@ wants steps hook event = case hook of
         AgentStart _ -> "agentStart"
         PromptExpansion {} -> "promptExpansion"
         AgentStop {} -> "agentStop"
+        AgentError {} -> "agentError"
+        SessionEnded {} -> "sessionEnded"
 
 {- | How a spawned agent begins: a role that leads a flow runs its own
 run, a step runner its steps; any other agent is no business of the flows.
@@ -915,13 +972,15 @@ offAdvice steps at advised spawned
 
 {- | What a session start records: a fresh or resumed session lost every
 agent the lead had at work, its workers too, so the advice sends them again;
-a compacted one lost none. A run with no agent at work records nothing.
+a compacted or cleared one lost none, as Claude Code keeps background agents
+across both. A run with no agent at work records nothing.
 -}
 restartOf :: Steps -> StartSource -> RunState -> Maybe Event
 restartOf steps source state = case source of
     Startup -> lost
     Resumed -> lost
     Compact -> Nothing
+    Clear -> Nothing
   where
     lost =
         if all (Set.null . (.atWork)) state.fans && null (atWork steps state)
@@ -958,6 +1017,13 @@ spanStartedSource run (ToolCallId toolCall) =
 spanEndedSource :: RunId -> SpanId -> Source
 spanEndedSource run ended =
     Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_ended"])
+
+{- | The id of a real hand-back's end replacing the closing message a span
+ended on ('State.Run.Fold.endSpan'): logged once, as the first end is.
+-}
+spanReplacedSource :: RunId -> SpanId -> Source
+spanReplacedSource run ended =
+    Hook (digestOf [runIdText run, Text.pack (show ended.spanSeq), "span_replaced"])
 
 -- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
 sliceSentSource :: RunId -> ToolCallId -> Source
@@ -1029,6 +1095,9 @@ toldOf job said = case job of
     -- Any context at an agent's stop keeps it going: a failure there is told nowhere.
     Ends (Stops {}) -> Quiet
     Ends (StopsAgent _) -> Note said
+    -- The harness drops what a hook says at an error or a session's end.
+    Ends (Fails {}) -> Quiet
+    Ends (EndsSession {}) -> Quiet
 
 -- | @agent_hook.py@'s @emit_result@: nothing when there is nothing to say.
 encodeReply :: Reply -> Maybe LBS.ByteString

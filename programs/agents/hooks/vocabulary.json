@@ -5,7 +5,9 @@
     "afterTool",
     "agentStart",
     "promptExpansion",
-    "agentStop"
+    "agentStop",
+    "agentError",
+    "sessionEnded"
   ],
   "tools": [
     "shell",
@@ -19,5 +21,15 @@
     "stopAgent",
     "other"
   ],
-  "sources": ["startup", "resume", "compact"]
+  "sources": ["startup", "resume", "compact", "clear"],
+  "errors": [
+    "rate_limited",
+    "auth_failed",
+    "account_blocked",
+    "invalid_request",
+    "server_error",
+    "output_limit",
+    "unknown"
+  ],
+  "endReasons": ["cleared", "resumed", "logged_out", "exited", "other"]
 }

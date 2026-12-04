@@ -29,6 +29,7 @@ module State.Cli.Shell.World (
     delegating,
     untaskedChild,
     atWorktree,
+    later,
     cdInto,
     addWorktree,
     removeWorktree,
@@ -77,6 +78,7 @@ module State.Cli.Shell.World (
     typedSkill,
     agentStop,
     agentStopUsing,
+    agentStopSaying,
     leadStop,
     stopCall,
     Act (..),
@@ -119,7 +121,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
-import Data.Time (UTCTime (..), fromGregorian)
+import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Word (Word8)
 import Doubles.Clock (runClockFixed)
 import Doubles.Console (Streams (..), runConsoleCaptured)
@@ -497,6 +499,10 @@ atWorktree world top = modifyIORef' world $ \w ->
             , disk = disk {dirs = disk.dirs <> Set.fromList [top, top </> ".git"], cwd = top}
             }
 
+-- | The clock moved on these seconds: later calls stamp and read the time so.
+later :: IORef World -> NominalDiffTime -> IO ()
+later world seconds = modifyIORef' world (\w -> w {clock = addUTCTime seconds w.clock})
+
 -- | Another worktree at this top, its git dir its top's @.git@; calls run where they did.
 addWorktree :: IORef World -> FilePath -> IO ()
 addWorktree world top = modifyIORef' world $ \w ->
@@ -856,17 +862,26 @@ agentStop role agent = agentStopUsing role agent Null
 
 -- | 'agentStop', having used these tokens (@Null@: unknown).
 agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent = stopOf (object ["id" .= agent, "role" .= role])
+agentStopUsing role agent usage = stopOf (object ["id" .= agent, "role" .= role]) usage Null
+
+-- | 'agentStop', none running, its agent leaving this closing message.
+agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
+agentStopSaying role agent message = stopOf (object ["id" .= agent, "role" .= role]) Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null Null
+leadStop = stopOf Null Null Null
 
-stopOf :: Value -> Value -> [Text] -> LBS.ByteString
-stopOf agent usage running =
+stopOf :: Value -> Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage message running =
     hookEvent
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= usage]
+        [ "event" .= String "agentStop"
+        , "running" .= running
+        , "usage" .= usage
+        , "final_message" .= message
+        , "waits" .= ([] :: [Value])
+        ]
 
 -- | The lead's call stopping the agent of this id, done.
 stopCall :: Text -> LBS.ByteString

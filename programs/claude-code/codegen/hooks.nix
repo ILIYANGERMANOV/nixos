@@ -57,6 +57,11 @@ let
       (unmatched "SubagentStop")
       (unmatched "Stop")
     ];
+    # Every error ends its agent, a subagent's too, which gets no SubagentStop.
+    agentError = [ (unmatched "StopFailure") ];
+    # Claude gives a SessionEnd hook 1.5 s by default; the run store's write
+    # needs more on a busy box. Claude ignores its output and never waits on it.
+    sessionEnded = [ (unmatched "SessionEnd" // { timeout = 5; }) ];
   };
   unmatched = name: {
     inherit name;
@@ -78,7 +83,8 @@ let
             ++ [
               (lib.filterAttrs (_: value: value != null) {
                 matcher = claude.matcher declared;
-                hooks = [ hook ];
+                # A Claude event's own timeout in seconds, where its default is too short.
+                hooks = [ (hook // lib.optionalAttrs (claude ? timeout) { inherit (claude) timeout; }) ];
               })
             ]
           )

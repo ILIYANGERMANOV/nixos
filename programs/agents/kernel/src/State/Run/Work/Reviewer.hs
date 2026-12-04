@@ -179,8 +179,8 @@ sent fuel reviewer work = case Work.lookupNode kind work reviewer of
     Nothing -> Right work
 
 {- | A reviewer's worker's span ended: @READY@ does the reviewer, @FAILED@
-or @BLOCKED@ or no hand-back fails it, so a retry may follow, and a
-question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
+or @BLOCKED@ or no hand-back, a closing message too, fails it, so a retry
+may follow, and a question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
 moves none, nor one no worker of runs: the lead recorded its hand-back
 first.
 -}
@@ -202,6 +202,7 @@ ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.span
     spanEndingOf = \case
         WithHandback word _ -> endingOf word
         NoHandback -> Failed
+        FinalMessage _ -> Failed
 
 {- | The lead's record of a reviewer's worker, when a hook missed it: sent,
 or handed back with this token. Refused for a reviewer the plan lacks. A

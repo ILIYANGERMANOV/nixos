@@ -1163,12 +1163,16 @@ spanRows :: [SpanRow]
 spanRows =
     spanRow 1 Nothing Nothing
         : spanRow 2 (Just (SpanId 1)) (Just (SpanEnd epoch NoHandback unreported))
+        : spanRow
+            3
+            (Just (SpanId 1))
+            (Just (SpanEnd epoch (FinalMessage "closing") unreported))
         : [ spanRow
                 3
                 (Just (SpanId 1))
                 (Just (SpanEnd epoch (WithHandback word "said") usage))
           | word <- [minBound .. maxBound]
-          , usage <- [unreported, Usage (Just 10) (Just 2) (Just 3) (Just 4)]
+          , usage <- [unreported, Usage (Just 10) (Just 2) (Just 3) (Just 4) (Just 8)]
           ]
 
 -- | The span of this seq, under this parent, and its end.

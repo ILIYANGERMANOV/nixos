@@ -9,6 +9,7 @@ module State.Run.Id (
     sliceIdText,
     newSliceId,
     AgentId (..),
+    Key (..),
     SpanId (..),
     TaskNo (..),
     taskNoText,
@@ -76,6 +77,10 @@ newSliceId raw
 
 -- | A subagent's id, as its agent gives it: Claude Code's are hex.
 newtype AgentId = AgentId {agentIdText :: Text}
+    deriving stock (Eq, Show)
+
+-- | Which agent of a session: its main agent, which has no id, or a subagent by its id.
+data Key = Main | AgentKey AgentId
     deriving stock (Eq, Show)
 
 -- | A span, a subagent of the run's lead: the seq of its @span_started@ line.

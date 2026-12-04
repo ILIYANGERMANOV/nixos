@@ -5,7 +5,6 @@ module Data.Payload.EventSpec (spec) where
 
 import Data.Aeson (Object, Value (..), encode, toJSON, withObject, (.:))
 import Data.Aeson qualified as Aeson
-import Data.Aeson.Key (Key)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
@@ -152,8 +151,10 @@ import State.Run.Event (
     labelsOf,
     stepTook,
     tookIn,
+    unreported,
  )
 import State.Run.EventGen (
+    aWait,
     absolutePath,
     corrected,
     epicNamed,
@@ -192,7 +193,14 @@ import State.Run.Gap (
  )
 import State.Run.Gap qualified as Gap
 import State.Run.IJson (repeatedKeys)
-import State.Run.Id (EventRef (..))
+import State.Run.Id (EventRef (..), Key (..))
+import State.Run.Observation (
+    ErrorKind (..),
+    Observation (..),
+    SessionEndReason (..),
+    errorKindText,
+    sessionEndReasonText,
+ )
 import State.Run.RunGen (pickOf, plainTask, securityScope)
 import State.Run.Stopgap (StopgapAt (..))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
@@ -359,7 +367,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) NoHandback (Usage Nothing Nothing Nothing Nothing)))
+                    (line 2 (SpanEnded (SpanId 1) NoHandback unreported))
             reads' payload =
                 either
                     (const False)
@@ -379,8 +387,22 @@ spec = describe "Data.Payload.Event" $ do
                 , "{\"span\":1,\"status_code\":\"error\"}"
                 , "{\"span\":1,\"status_code\":\"unset\"}"
                 , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"READY\",\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"final_message\":\"done\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback\":\"READY\",\"final_message\":\"done\"}"
                 ]
-                `shouldBe` [True, True, False, False, False, False, False, False, False, False]
+                `shouldBe` [ True
+                           , True
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , True
+                           , False
+                           ]
 
         it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
             usage <- forAll genUsage
@@ -391,6 +413,7 @@ spec = describe "Data.Payload.Event" $ do
                         , ("output_tokens", usage.outputTokens)
                         , ("cache_read_input_tokens", usage.cacheReadTokens)
                         , ("cache_write_input_tokens", usage.cacheWriteTokens)
+                        , ("context_peak_tokens", usage.contextPeakTokens)
                         ]
                     ]
             case payloadValue (eventRow (line 2 (SpanEnded (SpanId 1) NoHandback usage))).payload of
@@ -797,7 +820,7 @@ nearby o =
   where
     keys = KeyMap.keys o
 
-keyOf :: Gen Key
+keyOf :: Gen Key.Key
 keyOf = Key.fromText <$> genText
 
 payloadValue :: Text -> Value
@@ -829,6 +852,8 @@ enumSpellings =
         , map gapKindText [minBound ..]
         , map severityText [minBound ..]
         , map tokenWordName [minBound ..]
+        , map errorKindText [minBound ..]
+        , map sessionEndReasonText [minBound ..]
         ]
 
 -- | Lowercase snake_case: words of @a-z@ and @0-9@, joined by single underscores.
@@ -1088,12 +1113,16 @@ eventGoldens =
     , SpanEnded
         (SpanId 5)
         (WithHandback ReadyWord "READY built\nTouches: none")
-        (Usage (Just 1200) (Just 300) (Just 800) (Just 100))
+        (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
         :| [ SpanEnded
                 (SpanId 5)
                 (WithHandback BlockedWord "BLOCKED no access")
-                (Usage (Just 10) Nothing Nothing Nothing)
-           , SpanEnded (SpanId 6) NoHandback (Usage Nothing Nothing Nothing Nothing)
+                (Usage (Just 10) Nothing Nothing Nothing Nothing)
+           , SpanEnded (SpanId 6) NoHandback unreported
+           , SpanEnded
+                (SpanId 7)
+                (FinalMessage "Built it.\nAll green.")
+                (Usage (Just 50) Nothing Nothing Nothing Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []
@@ -1146,6 +1175,13 @@ eventGoldens =
                 (StopgapAt (Just t1) (stopgapKey "review.focus_area"))
                 (titled "reviewed")
            ]
+    , Observed (AgentErrored Main RateLimited "You've hit your limit")
+        :| [ Observed (AgentErrored (AgentKey agent) kind "the error text")
+           | kind <- [AuthFailed ..]
+           ]
+    , Observed (SessionEnded EndedByClear (Just 180000))
+        :| [Observed (SessionEnded reason Nothing) | reason <- [EndedByResume ..]]
+    , Observed (WatchdogWaited waited) :| []
     ]
   where
     qid = QId child 3
@@ -1155,6 +1191,8 @@ eventGoldens =
     researcher = AgentRole "researcher"
     implementer = AgentRole "implementer"
     agent = AgentId "a1b2"
+    waited = aWait (on 36000) (on 36150.25) 5 429
+    on = UTCTime (fromGregorian 2026 12 4)
     payments = epicNamed "payments"
     ruled basis =
         RuledOn qid

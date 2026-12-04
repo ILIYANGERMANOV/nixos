@@ -48,12 +48,13 @@ projection :: Projection
 projection =
     Projection
         { name = "spans"
-        , version = 1
+        , version = 2
         , tables = spans :| []
         }
 
-{- | Each span the trace starts, ended by the line that names it, if any:
-the fold takes one end per span.
+{- | Each span the trace starts, ended by the last line that names it, if
+any: the fold takes one end per span, but for a real hand-back replacing a
+closing message ('State.Run.Fold.endSpan').
 -}
 rows :: NonEmpty (Envelope, RunState) -> [Insert]
 rows trace =
@@ -135,6 +136,7 @@ spanInsert row =
                , ("output_tokens", count (.outputTokens))
                , ("cache_read_input_tokens", count (.cacheReadTokens))
                , ("cache_write_input_tokens", count (.cacheWriteTokens))
+               , ("context_peak_tokens", count (.contextPeakTokens))
                , ("brief", SqlText row.start.brief)
                , ("handback", nullable SqlText handback)
                ]
@@ -147,6 +149,8 @@ spanInsert row =
         Just (WithHandback word text) -> (Just Ok, Just word, Nothing, Just text)
         -- The payload's own error type for a span with no hand-back.
         Just NoHandback -> (Just Error, Nothing, Just "no_handback", Nothing)
+        -- Still none, but its closing message is what the lead pipes in.
+        Just (FinalMessage text) -> (Just Error, Nothing, Just "no_handback", Just text)
 
 spans :: Table
 spans =
@@ -204,9 +208,13 @@ spans =
         , "  cache_read_input_tokens  INTEGER,"
         , "  -- gen_ai.usage.cache_write.input_tokens: the part of input_tokens written to a cache."
         , "  cache_write_input_tokens INTEGER,"
+        , "  -- The most context one of the agent's requests sent, cached tokens included: how full its context got."
+        , "  -- Not a GenAI attribute: GenAI counts each request's input_tokens and names no peak."
+        , "  context_peak_tokens      INTEGER,"
         , "  -- The brief the agent was given, in full."
         , "  brief                    TEXT    NOT NULL,"
         , "  -- The agent's hand-back text, in full. NULL while running, and when it ended with none."
+        , "  -- With none, error_type no_handback, it holds the agent's closing message when it left one."
         , "  handback                 TEXT,"
         , "  PRIMARY KEY (run_id, id),"
         , "  FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq),"

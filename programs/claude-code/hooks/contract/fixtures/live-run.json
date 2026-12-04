@@ -847,6 +847,15 @@
       "last_assistant_message": "probe done",
       "background_tasks": [],
       "session_crons": []
+    },
+    {
+      "pwd": "/tmp/nix-shell.lHnINh/probe-agents-hooks-live-xzxoh_d4/repo/probe-cd",
+      "session_id": "dd44dc6a-16b5-4b82-8a89-3c4831bdc72f",
+      "transcript_path": "/home/factory/.claude/projects/-tmp-nix-shell-lHnINh-probe-agents-hooks-live-xzxoh-d4-repo/dd44dc6a-16b5-4b82-8a89-3c4831bdc72f.jsonl",
+      "cwd": "/tmp/nix-shell.lHnINh/probe-agents-hooks-live-xzxoh_d4/repo/probe-cd",
+      "prompt_id": "abeeacbb-1696-4a4e-a63d-bbc9596d9dfe",
+      "hook_event_name": "SessionEnd",
+      "reason": "other"
     }
   ],
   "transcripts": {

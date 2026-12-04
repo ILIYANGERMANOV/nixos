@@ -50,6 +50,7 @@ import State.Run.RunGen (
     roundTask,
     taskAddArgs,
  )
+import State.Show (tshow)
 import State.Step.Artifact (shellPath)
 import System.FilePath ((</>))
 import Test.Hspec (
@@ -352,6 +353,35 @@ spec = describe "state over the doubles" $ do
                 advice <- succeeded =<< state world ["next"]
 
                 advice `shouldContain` ["  PR sync skipped - gh pr view timed out after 10s"]
+
+            it
+                "names no stall while the run, its open span and its child logged within 30 minutes"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    _ <- childRun world parent "/child" "t1"
+                    atWorktree world "/work"
+                    editLog world (appendSpan "researcher")
+                    later world (30 * 60)
+
+                    advice <- succeeded =<< state world ["next"]
+
+                    filter ("no events" `Text.isInfixOf`) advice `shouldBe` []
+
+            it "names the run, its open span and its running child quiet past 30 minutes" $ \world -> do
+                parent <- tenXAtFanOut world
+                child <- childRun world parent "/child" "t1"
+                atWorktree world "/work"
+                editLog world (appendSpan "researcher")
+                [opened] <- map (.seq) . take 1 . reverse <$> logged world
+                later world (31 * 60)
+
+                advice <- succeeded =<< state world ["next"]
+
+                filter ("no events" `Text.isInfixOf`) advice
+                    `shouldBe` [ "  the run: no events for 31m"
+                               , "  researcher span " <> tshow opened <> ": no events for 31m"
+                               , "  child " <> child <> ": no events for 31m"
+                               ]
 
             it "says the changed lines are unknown when origin lacks the PR's base" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]

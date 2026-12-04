@@ -18,6 +18,7 @@ module State.Cli.View (
     forkedFlowOf,
     cardLines,
     minutesSince,
+    stallLine,
     epicRow,
 ) where
 
@@ -58,10 +59,10 @@ import State.Cli.Command (pathWord)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
-    Facts (..),
     factLines,
     missedHandback,
     missedStepSpawn,
+    nothingRead,
     taskLine,
  )
 import State.Protocol.Hook (
@@ -102,6 +103,7 @@ import State.Run.Event (
     Asking (..),
     Branch,
     Envelope (..),
+    Event (Observed),
     Note (..),
     Repo (..),
     RunLabel,
@@ -142,6 +144,8 @@ import State.Run.Gap (
     severityText,
  )
 import State.Run.Id (SliceId, eventRefText, numberedText)
+import State.Run.Observation (observationLine)
+import State.Run.Stall (Stall (..), Subject (..))
 import State.Run.Work (Breakdown (..), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -162,8 +166,8 @@ import State.Table (Row (..), Steps, agentRoles, row, stepsRunBy)
 
 {- | Where the run is and what it carries: step, mode, rounds, tasks,
 the tasks of each breakdown a later one replaced, questions, rulings, the
-lines each label is on, gaps; and which hook records which of the flow's
-events. The lines are the run's log, voided ones left out.
+lines each label is on, gaps, what the harness was observed doing; and which
+hook records which of the flow's events. The lines are the run's log, voided ones left out.
 -}
 showRun :: Steps -> OpenGraph -> RunState -> [Envelope] -> Text
 showRun steps g state kept =
@@ -176,7 +180,7 @@ showRun steps g state kept =
         ]
             <> concat [linkLine parent.link | ByRole parent _ _ <- [state.start.principal]]
             <> ["step: " <> stateNameText (askedAt state)]
-            <> factLines g (Facts Nothing Nothing []) state
+            <> factLines g nothingRead state
             <> concat
                 [ section
                     ("breakdown " <> tshow listed.seq <> ", replaced:")
@@ -203,6 +207,12 @@ showRun steps g state kept =
                 | (label, seqs) <- Map.toList (labelled kept)
                 ]
             <> section "gaps:" [gapShown n tracked | (n, tracked) <- state.gaps]
+            <> section
+                "observed:"
+                [ tshow e.seq <> " " <> observationLine seen
+                | e <- kept
+                , Observed seen <- [e.event]
+                ]
             <> section "hooks:" (hookLines steps g)
   where
     linkLine = \case
@@ -354,6 +364,17 @@ cardLines now card =
 -- | Whole minutes from then to now: @5m@.
 minutesSince :: UTCTime -> UTCTime -> Text
 minutesSince now at = tshow (floor (diffUTCTime now at / 60) :: Integer) <> "m"
+
+{- | A stall as @state next@ lists it: what, then how long it logged no
+event, never a verdict on it.
+-}
+stallLine :: UTCTime -> Stall -> Text
+stallLine now stall = subject <> ": no events for " <> minutesSince now stall.quietSince
+  where
+    subject = case stall.subject of
+        ThisRun -> "the run"
+        Span role spanSeq -> roleText role <> " span " <> tshow spanSeq
+        Child run -> "child " <> runIdText run
 
 -- | One line per open question, oldest first.
 pendingLines :: RunState -> [Text]

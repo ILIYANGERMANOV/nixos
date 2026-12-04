@@ -53,7 +53,14 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Artifact (pathComponent)
 import State.Run.Event (SessionId (..))
-import State.Run.Id (AgentId (..), RunId, SpanId (..), parseRunId, runIdText)
+import State.Run.Id (
+    AgentId (..),
+    Key (..),
+    RunId,
+    SpanId (..),
+    parseRunId,
+    runIdText,
+ )
 import System.FilePath (isAbsolute, (</>))
 import Text.Read (readMaybe)
 
@@ -89,10 +96,6 @@ spanLinkIn text = case Text.words text of
     ["span", rawRun, rawSeq] ->
         SpanLink <$> parseRunId rawRun <*> (SpanId <$> readMaybe (Text.unpack rawSeq))
     _ -> Nothing
-
--- | Whose binding: the session's own agent, or a subagent by its id.
-data Key = Main | AgentKey AgentId
-    deriving stock (Eq, Show)
 
 -- | Where a key's files live: its session's directory and its own name there.
 data Slot = Slot {dir :: FilePath, name :: FilePath}

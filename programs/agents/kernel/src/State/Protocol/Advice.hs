@@ -5,6 +5,7 @@ principal and interface need.
 -}
 module State.Protocol.Advice (
     Facts (..),
+    nothingRead,
     changedLinesOf,
     PullRequest (..),
     Readiness (..),
@@ -40,10 +41,11 @@ import Control.Monad (mfilter)
 import Data.Aeson (eitherDecodeStrictText, withObject, (.:))
 import Data.Aeson.Types (parseEither)
 import Data.Containers.ListUtils (nubOrdOn)
-import Data.Foldable (asum, toList)
+import Data.Foldable (asum, find, toList)
 import Data.List (genericLength, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (
     fromMaybe,
@@ -58,6 +60,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
+import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Effect (KnownOps)
 import State.Category.Effect qualified as Op
@@ -284,10 +287,20 @@ import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
 
 {- | What GitHub, git and the children's logs say, read by the shell before
-it advises. @ended@ is the children whose own log shows their run over.
+it advises. @ended@ is the running children whose own log shows their run
+over; @lastLogged@ the others, each with its log's newest line's time.
 -}
-data Facts = Facts {changedLines :: Maybe Natural, pr :: Maybe PullRequest, ended :: [RunId]}
+data Facts = Facts
+    { changedLines :: Maybe Natural
+    , pr :: Maybe PullRequest
+    , ended :: [RunId]
+    , lastLogged :: [(RunId, UTCTime)]
+    }
     deriving stock (Eq, Show)
+
+-- | The facts of a command that reads none: no PR, no changed lines, no child's log.
+nothingRead :: Facts
+nothingRead = Facts Nothing Nothing [] []
 
 {- | @git diff --numstat@'s added plus deleted lines, as the Quality table
 counts them: generated lockfiles and binary files add none.
@@ -1153,7 +1166,7 @@ a run put at the await by hand, never a replayed one, gets that advice.
 atSlices ::
     Category.Fuel ->
     [Ask.Kind] ->
-    Set SliceId ->
+    Map SliceId (Maybe Text) ->
     -- | The implementers running, on a live slice or not.
     Int ->
     SliceWork ->
@@ -1234,15 +1247,18 @@ slice, send a worker to each slice that takes one, then ask the user about
 a spent slice, once at this step.
 -}
 slicesAtOnce ::
-    Category.Fuel -> [Ask.Kind] -> Set SliceId -> SliceWork -> [Action]
+    Category.Fuel -> [Ask.Kind] -> Map SliceId (Maybe Text) -> SliceWork -> [Action]
 slicesAtOnce fuel asked unreported work =
     [ Run
         ( one
             (pipeHandback slice.id)
-            (sliceText slice.id <> "'s worker ended with no hand-back recorded: pipe it in")
+            ( sliceText slice.id
+                <> "'s worker ended with no hand-back recorded: pipe it in"
+                <> closedOn closing
+            )
         )
     | (slice, standing) <- standings
-    , handbackMissing unreported slice.id standing
+    , Just closing <- [handbackMissing unreported slice.id standing]
     ]
         <> [merge slice.id | (slice, Built) <- standings]
         <> [ Spawn Slice.kind.worker (Just (ForSlice slice.id))
@@ -1271,19 +1287,38 @@ slicesAtOnce fuel asked unreported work =
                 "its implementer is done: merge its branch into the PR branch, then record the merge commit"
             )
 
-{- | Whether the slice's worker ended with no hand-back recorded while the
-run still counts it running: a stop or a hand-back recorded since ends its
-attempt, so the flag clears.
+{- | The slice's worker's closing message, if it left one, when it ended
+with no hand-back recorded while the run still counts it running: a stop
+or a hand-back recorded since ends its attempt, so the flag clears.
 -}
-handbackMissing :: Set SliceId -> SliceId -> Standing -> Bool
+handbackMissing ::
+    Map SliceId (Maybe Text) -> SliceId -> Standing -> Maybe (Maybe Text)
 handbackMissing unreported slice = \case
-    RunsLive -> Set.member slice unreported
-    RunsStale -> Set.member slice unreported
-    MergedAt _ -> False
-    Built -> False
-    Waits _ -> False
-    Sendable _ -> False
-    Spent _ -> False
+    RunsLive -> Map.lookup slice unreported
+    RunsStale -> Map.lookup slice unreported
+    MergedAt _ -> Nothing
+    Built -> Nothing
+    Waits _ -> Nothing
+    Sendable _ -> Nothing
+    Spent _ -> Nothing
+
+{- | A worker's closing message, its first line cut short: the lead reads
+whether it is the report before it pipes it in.
+-}
+closedOn :: Maybe Text -> Text
+closedOn = \case
+    Nothing -> ""
+    Just message ->
+        "; it closed on: "
+            <> case Text.splitAt closingWidth (firstMessageLine message) of
+                (shown, "") -> shown
+                (shown, _) -> shown <> "..."
+  where
+    firstMessageLine = fromMaybe "" . find (not . Text.null) . map Text.strip . Text.lines
+
+-- | The characters of a closing message 'closedOn' shows.
+closingWidth :: Int
+closingWidth = 120
 
 -- | The command that pipes a slice's worker's hand-back in by hand.
 pipeHandback :: SliceId -> Text
@@ -1297,7 +1332,8 @@ pipeHandback slice =
 on; past it, where it stands, in words. A version shows only once a change
 made one past the first.
 -}
-sliceLine :: Category.Fuel -> Bool -> Set SliceId -> SliceWork -> Slice -> Text
+sliceLine ::
+    Category.Fuel -> Bool -> Map SliceId (Maybe Text) -> SliceWork -> Slice -> Text
 sliceLine fuel drawing unreported work slice =
     sliceText slice.id <> ": " <> case (drawing, standing) of
         (True, _) -> case NonEmpty.nonEmpty slice.deps of
@@ -1306,9 +1342,10 @@ sliceLine fuel drawing unreported work slice =
         (False, MergedAt sha) -> "merged at " <> Text.take 7 (shaText sha)
         (False, Built) -> "done" <> briefed <> "; merge its branch into the PR branch"
         (False, _)
-            | handbackMissing unreported slice.id standing ->
+            | Just closing <- handbackMissing unreported slice.id standing ->
                 "its worker ended with no hand-back recorded: pipe it in with "
                     <> pipeHandback slice.id
+                    <> closedOn closing
         (False, RunsLive) -> "running" <> briefed
         (False, RunsStale) ->
             "running; its brief changed while running, so its worker must hand back for brief "

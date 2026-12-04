@@ -53,6 +53,8 @@ go on.
 | `SubagentStart` (no matcher) | `agentStart`, `agent_type` as the role | `additionalContext` |
 | `UserPromptExpansion` (no matcher) | `promptExpansion`, `command_name` as the skill | `additionalContext` |
 | `SubagentStop` and `Stop` (no matcher) | `agentStop`, the lead's with no agent; `running`: the `background_tasks` of type `subagent` with status `running` | nothing: any context or decision there keeps the agent going |
+| `StopFailure` (no matcher) | `agentError`: `error` mapped to a neutral `error_type` (`CLAUDE_ERRORS`, an unseen one `unknown`), `detail` the `last_assistant_message`, else `error_details`, else "" | nothing: Claude ignores it |
+| `SessionEnd` (no matcher, `timeout` 5 s) | `sessionEnded`, no agent; `reason` mapped to a neutral one, an unseen one `other` | nothing: Claude ignores it |
 
 Every event names the session's `transcript_path`. A `PreToolUse` or
 `PostToolUse` names its `tool_use_id` as `call`. A `SubagentHandback` call
@@ -62,6 +64,27 @@ transcript (`subagents/agent-<id>.jsonl`), each request once by message id,
 `usage`: per the hooks docs it covers the final request only. A
 `SessionStart` appends `export STATE_SESSION=<session_id>`, shell-quoted, to
 `$CLAUDE_ENV_FILE`, so the agents' own `state` calls name their session.
+
+A stop's `final_message` is Claude's `last_assistant_message` when it sends
+one (only when the agent's last block is text), else the last text of the
+agent's own transcript tail, which Claude may not have flushed yet. The
+kernel ends a subagent's span on it with no hand-back; a real hand-back
+that follows (Claude re-prompts an agent that stopped without one)
+replaces that end.
+
+The lead's `Stop` carries the `waits` of Claude's retry watchdog in its last
+turn: no hook fires during one. The adapter reads the main transcript back
+from its end to the turn's last prompt (a `user` line, not `isMeta`, not a
+tool result). Each run of `system`/`api_error` lines is one wait: from the
+first, to the next `assistant` line or else the last, its attempts the lines,
+its status the last one's. That format is undocumented: a line that does not
+match is skipped. The kernel records each as `watchdog_wait` in every run the
+session is bound to. A subagent's waits are on no disk: its stop sends none.
+
+A `StopFailure` fires for a subagent too, and no `SubagentStop` follows
+it; on the lead it replaces `Stop`. The kernel ends a failed subagent's
+span as a stop with no hand-back, and records the error, and a session's
+end, in every run the session is bound to.
 
 `TaskStop` is the tool `stopAgent`; its input names the stopped agent as
 `task_id`. A background agent its lead stops with it gets no `SubagentStop`,

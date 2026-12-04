@@ -15,7 +15,7 @@ import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
 import State.Golden (golden)
-import State.Protocol.Advice (Facts (..), advise)
+import State.Protocol.Advice (Facts (..), advise, nothingRead)
 import State.Protocol.Printed (printed)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
 import State.Review.Seed (
@@ -266,7 +266,7 @@ sliceScenes =
                ]
 
 noFacts :: Facts
-noFacts = Facts Nothing Nothing []
+noFacts = nothingRead
 
 -- | The run moved to each state of the graph in turn, and what @state next@ prints there.
 everyState :: Steps -> OpenGraph -> RunState -> Text

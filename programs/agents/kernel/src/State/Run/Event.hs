@@ -165,6 +165,7 @@ import State.Run.Id (
     runIdText,
     taskNoText,
  )
+import State.Run.Observation (Observation)
 import State.Run.Stopgap (StopgapAt)
 import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
@@ -407,6 +408,8 @@ data Event
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
       ReviewerMoved ReviewerId ReviewerMove
+    | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
+      Observed Observation
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -486,9 +489,12 @@ data SpanStart = SpanStart
 
 {- | How a span ended: its agent handed back, with the token line 1 opened
 with and the hand-back in full, or it ended with none. A blocked or failed
-hand-back is still one: the token says how it went, not whether it ran.
+hand-back is still one: the token says how it went, not whether it ran. An
+agent that stopped with no hand-back but with a closing message ends on
+that message: no hand-back still, so no step moves on it, but a real
+hand-back that follows replaces it ('State.Run.Fold.endSpan').
 -}
-data SpanEnding = WithHandback TokenWord Text | NoHandback
+data SpanEnding = WithHandback TokenWord Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
 
 -- | The word a hand-back's line 1 opens with, one per hand-back token.
@@ -497,19 +503,21 @@ data TokenWord = ReadyWord | NeedsDecisionWord | AwaitWord | BlockedWord | Faile
 
 {- | The tokens a span's own requests used, its children's aside. A count the
 harness did not report is 'Nothing', never 0. @inputTokens@ includes the
-two cache counts.
+two cache counts. @contextPeakTokens@ is the most context one request sent,
+its input with both cache counts: how full the agent's context got.
 -}
 data Usage = Usage
     { inputTokens :: Maybe Natural
     , outputTokens :: Maybe Natural
     , cacheReadTokens :: Maybe Natural
     , cacheWriteTokens :: Maybe Natural
+    , contextPeakTokens :: Maybe Natural
     }
     deriving stock (Eq, Show)
 
 -- | No count reported: what a hand-back piped in by hand knows.
 unreported :: Usage
-unreported = Usage Nothing Nothing Nothing Nothing
+unreported = Usage Nothing Nothing Nothing Nothing Nothing
 
 -- | A question as it reached this run, and the step the run was at.
 data Asking = Asking {question :: Question, step :: StateName, from :: Asker}
@@ -722,6 +730,7 @@ labelsOf = \case
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
+    Observed _ -> mempty
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

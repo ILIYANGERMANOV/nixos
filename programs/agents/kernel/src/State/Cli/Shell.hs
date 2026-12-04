@@ -178,6 +178,7 @@ import State.Protocol.Advice (
     due,
     explained,
     handsBack,
+    nothingRead,
     ownAsk,
     pullRequestOf,
     skippable,
@@ -258,6 +259,7 @@ import State.Protocol.Hook (
     sliceStoppedSource,
     spanEndedSource,
     spanOfCall,
+    spanReplacedSource,
     spanStartOf,
     spanStartedSource,
     spawnedAt,
@@ -324,7 +326,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     Source (..),
-    SpanEnding (NoHandback, WithHandback),
+    SpanEnding (FinalMessage, NoHandback, WithHandback),
     SpanId (..),
     Start (..),
     Task (..),
@@ -360,6 +362,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Observation qualified as Observation
 import State.Run.Place (
     Liveness (..),
     Relocation (Moves, Stays),
@@ -367,6 +370,7 @@ import State.Run.Place (
     relocate,
  )
 import State.Run.Place qualified as Place
+import State.Run.Stall (Activity (..), OpenSpan (..), stallAfter, stalls)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -800,8 +804,8 @@ endLinkedWith also session spanEnding usage link =
     either (aboutRun link.run . failureText "span") (.text) <$> onLog end link.run
   where
     end stamp run =
-        let more = case Fold.endSpan run.state link.spanId spanEnding usage of
-                Just ended -> (spanEndedSource link.run link.spanId, ended) : also run.state link
+        let more = case spanEnd run.state link.spanId spanEnding usage of
+                Just ended -> ended : also run.state link
                 Nothing -> []
          in record
                 (Stamp stamp.ts stamp.head session)
@@ -813,6 +817,18 @@ endLinkedWith also session spanEnding usage link =
                         (\_ written -> printed (aboutRun link.run (recordedLines written)))
                     )
                 )
+
+{- | The span's end so, with its id, when 'Fold.endSpan' takes it: logged
+once ('spanEndedSource'), and once more for a real hand-back replacing the
+closing message it ended on ('spanReplacedSource').
+-}
+spanEnd ::
+    RunState -> SpanId -> SpanEnding -> Event.Usage -> Maybe (Source, Event)
+spanEnd state span' spanEnding usage = (endSource,) <$> Fold.endSpan state span' spanEnding usage
+  where
+    endSource
+        | Fold.spanOpen state span' = spanEndedSource state.run span'
+        | otherwise = spanReplacedSource state.run span'
 
 {- | A slice's worker stopped with its span, as @state slice stopped@
 records it: none when the span works no slice of the plan, so a brief
@@ -973,13 +989,13 @@ agentsEnded ::
 agentsEnded steps input call = \case
     -- The lead stopped it: a slice's worker it was is stopped too.
     StopsAgent agent -> stopped sliceHalted (const True) agent
-    Stops key running usage -> do
-        own <- case key of
-            AgentKey agent ->
-                (<>)
-                    <$> ownStop agent usage
-                    <*> agentEnded steps call.session (const True) agent
-            Main -> pure ""
+    Stops key running usage message waits -> do
+        waited <-
+            maybe
+                (pure "")
+                (observedInSession input call.session . fmap Observation.WatchdogWaited)
+                (NonEmpty.nonEmpty waits)
+        own <- ownEnded key usage message
         stopper <- boundOrHere call . snd =<< callerBinding call
         unseen <- case stopper of
             Nothing -> pure []
@@ -988,22 +1004,89 @@ agentsEnded steps input call = \case
                 traverse
                     (stopped (\_ _ -> []) (== run))
                     [agent | agent <- agents, agent `notElem` running, AgentKey agent /= key]
-        pure (own <> Text.concat unseen)
+        pure (waited <> own <> Text.concat unseen)
+    -- Ends as a stop with no closing message would; the harness sends no running list, so no other agent ends.
+    Fails key kind detail -> do
+        observed <-
+            observedInSession
+                input
+                call.session
+                (pure (Observation.AgentErrored key kind detail))
+        own <- ownEnded key Event.unreported Nothing
+        pure (observed <> own)
+    EndsSession reason peak ->
+        observedInSession
+            input
+            call.session
+            (pure (Observation.SessionEnded reason peak))
   where
     stopped also under agent =
         (<>)
             <$> spanStopped also call.session under agent
             <*> agentEnded steps call.session under agent
+    -- A subagent's own end: its span and child run. The lead's ends neither.
+    ownEnded key usage message = case key of
+        AgentKey agent ->
+            (<>)
+                <$> ownStop agent usage message
+                <*> agentEnded steps call.session (const True) agent
+        Main -> pure ""
     -- A foreground agent stops before its spawner's hook links its span: its stop waits for it.
-    ownStop agent usage =
+    ownStop agent usage message =
         slotFor call.session (AgentKey agent) >>= \case
             Nothing -> pure ""
             Just at ->
                 slotSpan (Just at) >>= \case
-                    Just link -> endLinked call.session NoHandback usage link
+                    Just link -> endLinked call.session (stopEnding message) usage link
                     Nothing -> do
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
+
+{- | The observations the hook's input told, logged in every run the session
+is bound to, by its lead or any of its agents, in any state: a run that
+stopped too. Each is keyed on the input and its place in it, so a hook fired
+twice logs nothing new. Each run whose log refuses or does not read is told.
+-}
+observedInSession ::
+    (Shell es) =>
+    BS.ByteString ->
+    Maybe SessionId ->
+    NonEmpty Observation.Observation ->
+    Eff es Text
+observedInSession input session seen =
+    sessionRuns session >>= fmap Text.concat . traverse observedIn
+  where
+    observedIn run =
+        either (aboutRun run . failureText "stop") (const "")
+            <$> onLog
+                ( \stamp loaded ->
+                    record
+                        (Stamp stamp.ts stamp.head session)
+                        loaded
+                        sources
+                        (Right (Plan events (\_ _ -> mempty)))
+                )
+                run
+    events = Observed <$> toList seen
+    sources =
+        [ Hook (digestOf [decodeUtf8Lenient input, tshow n, "observed"])
+        | n <- [0 :: Int ..]
+        ]
+
+-- | The runs the session's bindings name, each once: its lead's and its agents'.
+sessionRuns ::
+    (Environment :> es, RoFileSystem :> es) => Maybe SessionId -> Eff es [RunId]
+sessionRuns session = do
+    agents <- sessionAgents session
+    slots <- catMaybes <$> traverse (slotFor session) (Main : map AgentKey agents)
+    Set.toList . Set.fromList . catMaybes
+        <$> traverse (readBinding . bindingFile) slots
+
+{- | How an agent's own stop ends its span: on its closing message, if it
+left one, else with none. A hand-back it made first ended the span already.
+-}
+stopEnding :: Maybe Text -> SpanEnding
+stopEnding = maybe NoHandback FinalMessage
 
 {- | The agent's span ended with no hand-back, when it is linked to one in a
 run this takes and still open, with what else its end records
@@ -1095,7 +1178,7 @@ ledRun slot = do
 handsBackNow :: Steps -> Stamp -> Loaded -> Bool
 handsBackNow steps stamp run = handsBack (deliver settled.state.start advice.action)
   where
-    (_, settled, _, advice) = settledAdvice steps (Facts Nothing Nothing []) stamp run
+    (_, settled, _, advice) = settledAdvice steps nothingRead stamp run
 
 {- | The hand-back, then the stop, stashed in a subagent's slot, recorded
 where its binding and span are now, each then removed; nothing when none is.
@@ -1122,7 +1205,13 @@ replayStash steps name slot = do
         Right (Just (Asks want)) -> Just (wantAt steps name (callOf event) want bound linked)
         _ -> Nothing
     stoppedSo <- replayFile (stopFile slot) (told "stop") $ \case
-        Hook.AgentStop call _ usage -> Just (maybe (pure "") (endLinked call.session NoHandback usage) linked)
+        Hook.AgentStop call _ usage message _ ->
+            Just
+                (maybe (pure "") (endLinked call.session (stopEnding message) usage) linked)
+        -- A failed agent's stashed error ends its span as a stop with no message.
+        Hook.AgentError call _ _ ->
+            Just
+                (maybe (pure "") (endLinked call.session NoHandback Event.unreported) linked)
         _ -> Nothing
     pure (handedBack <> stoppedSo)
 
@@ -1310,10 +1399,10 @@ runAnswer steps call found want = case want of
                     _ -> Nothing
                 -- Its span ends with its hand-back, in one write: a refused hand-back ends none.
                 ended =
-                    [ (spanEndedSource run.state.run link.spanId, end)
+                    [ end
                     | Just link <- [linked]
                     , link.run == run.state.run
-                    , Just end <- [Fold.endSpan run.state link.spanId (endingOf message) usage]
+                    , Just end <- [spanEnd run.state link.spanId (endingOf message) usage]
                     ]
                 told plan =
                     record
@@ -3072,6 +3161,7 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                                 <> told
                                 <> unsynced
                                 <> advice.facts
+                                <> stallLines stamp.ts facts.lastLogged run
                                 <> skippable settled.state
                         ]
                     <> ( if Text.null advice.prompt
@@ -3079,6 +3169,27 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                             else "\n" <> deliverPrompt settled.state.start advice <> "\n"
                        )
                 )
+
+{- | The stall report of a live run as it was loaded, before this command
+wrote: one line per run, open span or running child run quiet past
+'stallAfter'. None for a run over, which logs no more.
+-}
+stallLines :: UTCTime -> [(RunId, UTCTime)] -> Loaded -> [Text]
+stallLines at children run = case Fold.over run.state of
+    True -> []
+    False -> map (View.stallLine at) (stalls at stallAfter activity)
+  where
+    activity =
+        Activity
+            { lastEvent = (NonEmpty.last run.logged).ts
+            , spans =
+                [ OpenSpan worker.role worker.spawnedAt line.ts
+                | worker <- run.state.workers
+                , line <- toList run.logged
+                , line.seq == worker.spawnedAt
+                ]
+            , children
+            }
 
 {- | Under a child's hand-back of its awaited CI, the commands its parent
 runs from its own worktree to record the result in the child's run: each
@@ -4384,33 +4495,45 @@ runShape =
         NoRun -> OwnPr
 
 {- | The run's PR on GitHub and the lines it changes, each 'Nothing' when
-it cannot be read, with a line saying why, and the children that ended.
+it cannot be read, with a line saying why, and its running children's logs.
 -}
 readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
     reply <- Gh.prView =<< runShape
-    ended <- endedChildren
+    (ended, lastLogged) <- partitionEithers <$> childLogs
+    let facts changed pr = Facts changed pr ended lastLogged
     case pullRequestOf reply of
-        Left why -> pure (Facts Nothing Nothing ended, ["PR sync skipped - " <> why])
-        Right Nothing -> pure (Facts Nothing Nothing ended, [])
+        Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
+        Right Nothing -> pure (facts Nothing Nothing, [])
         Right (Just pr) ->
             Git.numstat pr.draft.base >>= \case
-                Right out -> pure (Facts (Just (changedLinesOf out)) (Just pr) ended, [])
-                Left why -> pure (Facts Nothing (Just pr) ended, ["changed lines unknown - " <> why])
+                Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
+                Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
 
-{- | The children the worktree's run counts running whose own log shows their
-run over, each log read under its lock in turn. A log that does not read
-counts as running; the run's own failure is its command's to tell.
+{- | Each child the worktree's run counts running, by its own log, read under
+its lock in turn: its run when over, else its run and its newest line's
+time. A log that does not read is left out, so counts as running; the run's
+own failure is its command's to tell.
 -}
-endedChildren :: (Shell es) => Eff es [RunId]
-endedChildren =
+childLogs :: (Shell es) => Eff es [Either RunId (RunId, UTCTime)]
+childLogs =
     onRun
         (\_ run -> ([], Right (map (.child) (foldMap Work.running run.state.fans))))
         >>= \case
             NoRun -> pure []
             Ran (Left _) -> pure []
-            Ran (Right children) -> concat <$> traverse ended children
+            Ran (Right children) -> concat <$> traverse childLog children
   where
-    ended child =
+    childLog child =
         fromRight []
-            <$> onLog (\_ run -> ([], Right [child.run | Fold.over run.state])) child.run
+            <$> onLog
+                ( \_ run ->
+                    ( []
+                    , Right
+                        [ if Fold.over run.state
+                            then Left child.run
+                            else Right (child.run, (NonEmpty.last run.logged).ts)
+                        ]
+                    )
+                )
+                child.run

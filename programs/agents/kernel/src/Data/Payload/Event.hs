@@ -17,7 +17,6 @@ module Data.Payload.Event (
 ) where
 
 import Data.Aeson (
-    Key,
     Object,
     Value,
     eitherDecodeStrictText,
@@ -34,6 +33,7 @@ import Data.Aeson.Encoding (
     pairs,
     unsafeToEncoding,
  )
+import Data.Aeson.Key qualified as Aeson (Key)
 import Data.Aeson.Types (Parser, Series, parseEither)
 import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
@@ -118,6 +118,8 @@ import State.Run.Codec (
     usageData,
     usageOf,
     waitingText,
+    watchdogWaitData,
+    watchdogWaitOf,
  )
 import State.Run.Event (
     AgentId (..),
@@ -194,12 +196,18 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
+    Key (..),
     eventIdText,
     eventRefText,
     newSliceId,
     parseEventId,
     parseEventRef,
     sliceIdText,
+ )
+import State.Run.Observation (
+    Observation (..),
+    errorKindText,
+    sessionEndReasonText,
  )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Trigger (parseTrigger, triggerText)
@@ -499,6 +507,7 @@ eventData = \case
         reviewerIdData reviewer <> case move of
             ReviewerSent -> mempty
             ReviewerHandedBack word -> "handback_token" .= tokenWordName word
+    Observed observation -> observationData observation
   where
     qidData qid = "qid" .= qidText qid
 
@@ -680,6 +689,20 @@ eventOf kind obj = case kind of
             <*> ( ReviewerHandedBack
                     <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                 )
+    "agent_error" ->
+        fmap Observed $
+            AgentErrored . maybe Main (AgentKey . AgentId)
+                <$> obj .:? "agent"
+                <*> (obj .: "error_type" >>= named "error type" (parseByName errorKindText))
+                <*> obj .: "detail"
+    "session_ended" ->
+        fmap Observed $
+            SessionEnded
+                <$> ( obj .: "reason"
+                        >>= named "session end reason" (parseByName sessionEndReasonText)
+                    )
+                <*> (obj .:? "context_peak_tokens" >>= traverse ijsonNatural)
+    "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -712,7 +735,9 @@ spanIdOf n = SpanId <$> ijsonNatural n
 
 {- | How a span ended, as OpenTelemetry's status and the kernel's token: only
 @ok@ with a token and the hand-back, or @error@ with its type and neither.
-Any other pair is refused, so a wrong row reads as 'Unknown'.
+Any other pair is refused, so a wrong row reads as 'Unknown'. A closing
+message is an optional @final_message@ beside the @error@: a reader that
+knows no such key still reads no hand-back (Must-Ignore, RFC 7493).
 -}
 endingData :: SpanEnding -> Series
 endingData = \case
@@ -720,14 +745,17 @@ endingData = \case
         "status_code" .= ("ok" :: Text)
             <> "handback_token" .= tokenWordName word
             <> "handback" .= handback
-    NoHandback ->
-        "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
+    NoHandback -> noHandback
+    FinalMessage message -> noHandback <> "final_message" .= message
+  where
+    noHandback = "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
 
 endingOf :: Object -> Parser SpanEnding
 endingOf obj =
     obj .: "status_code" >>= \case
         "ok" ->
             absent "error_type"
+                *> absent "final_message"
                 *> ( WithHandback
                         <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                         <*> obj .: "handback"
@@ -736,16 +764,32 @@ endingOf obj =
             absent "handback_token"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
-                        "no_handback" -> pure NoHandback
+                        "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
                         other -> unknownCase "error type" other
                    )
         other -> unknownCase "status code" other
   where
-    absent :: Key -> Parser ()
+    absent :: Aeson.Key -> Parser ()
     absent key =
         (obj .:? key :: Parser (Maybe Value)) >>= \case
             Nothing -> pure ()
             Just _ -> fail (show key <> " has no place beside this status_code")
+
+{- | An observation's payload: the main agent is the one with no @agent@
+key, as a hook names no id for it.
+-}
+observationData :: Observation -> Series
+observationData = \case
+    AgentErrored agent kind detail ->
+        agentData agent <> "error_type" .= errorKindText kind <> "detail" .= detail
+    SessionEnded reason peak ->
+        "reason" .= sessionEndReasonText reason
+            <> foldMap ("context_peak_tokens" .=) peak
+    WatchdogWaited wait -> watchdogWaitData wait
+  where
+    agentData = \case
+        Main -> mempty
+        AgentKey agent -> "agent" .= agent.agentIdText
 
 -- | A stop, and a child's hand-back that ended so: its reason and its detail.
 stopData :: Stop -> Series
@@ -1190,7 +1234,7 @@ basisOf = tagged "basis" $ \obj -> \case
     "obvious" -> Just . Obvious <$> oneLineAt "reason" obj
     other -> unknownCase "basis" other
 
-oneLineAt :: Key -> Object -> Parser OneLine
+oneLineAt :: Aeson.Key -> Object -> Parser OneLine
 oneLineAt key obj = obj .: key >>= oneLineOf
 
 oneLineOf :: Text -> Parser OneLine
