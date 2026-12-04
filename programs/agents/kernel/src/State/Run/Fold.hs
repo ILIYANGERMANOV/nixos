@@ -2199,28 +2199,28 @@ awaitedBy runner open =
         (ChildRuns _, RunChild _) -> True
         (ChildRuns _, SpanChild _) -> False
 
-{- | Whether the role leads the child runs of a fork of the graph: its
+{- | Whether the family leads the child runs of a fork of the graph: its
 spans are telemetry, so a run's hand-back waits on none of them.
 -}
 leadsChildRuns :: OpenGraph -> AgentRole -> Bool
-leadsChildRuns g role =
+leadsChildRuns g family =
     or
-        [ Role.runnerRole group.runner == role
+        [ Role.runnerRole group.runner == family
         | Awaiting group <- Map.elems g.groupStates
         , ChildRuns _ <- [group.runner]
         ]
 
-{- | At an await of child runs this role leads, the child runs still open,
-oldest first: the role's hand-back there is a child run's lead's, which no
-step of this run's takes. None off such an await.
+{- | At an await of child runs this family leads, the child runs still open,
+oldest first: a hand-back there by a role of the family is a child run's
+lead's, which no step of this run's takes. None off such an await.
 -}
 childRunsAwaited :: OpenGraph -> RunState -> AgentRole -> Maybe [RunId]
-childRunsAwaited g state role = case state.at of
+childRunsAwaited g state family = case state.at of
     At place -> case Map.lookup place g.groupStates of
         Just (Awaiting group) -> case group.runner of
             ChildRuns _
-                | Role.runnerRole group.runner == role ->
-                    Just [run | Open (RunChild run) runs <- ledger g state, runs == role]
+                | Role.runnerRole group.runner == family ->
+                    Just [run | Open (RunChild run) runs <- ledger g state, runs == family]
             ChildRuns _ -> Nothing
             Agents _ -> Nothing
         Just (Forking _) -> Nothing

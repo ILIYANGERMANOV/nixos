@@ -410,7 +410,7 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
                 closed [] <$> fromChild state (fanIn state.fans here) handback
         [] -> do
             typed <- fromWorker steps g state worktreeHead next agent handback
-            ended <- sliceEnded state agent slice handback
+            ended <- sliceEnded state (familyOf steps agent) agent slice handback
             Right
                 (closed (ended <> maybeToList (returnOf state agent agentId slice ending)) typed)
   where
@@ -435,12 +435,18 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
 {- | The slice's worker ended by its hand-back, at the version its @Brief:@
 line names, else the one its latest running worker was briefed at: @READY@
 does the version, @FAILED@ or @BLOCKED@ fails it, and a @Remaining:@ line,
-a question or an @AWAIT@ hands it over unfinished. Only an implementer
-works a slice; any other role's hand-back ends none.
+a question or an @AWAIT@ hands it over unfinished. Only the implementer
+family, by the agent's family, works a slice; any other role's hand-back
+ends none.
 -}
 sliceEnded ::
-    RunState -> AgentRole -> Maybe SliceId -> Handback -> Either Refusal [Event]
-sliceEnded state agent slice handback = case (agent == Slice.kind.worker, slice) of
+    RunState ->
+    AgentRole ->
+    AgentRole ->
+    Maybe SliceId ->
+    Handback ->
+    Either Refusal [Event]
+sliceEnded state family agent slice handback = case (family == Slice.kind.worker, slice) of
     (False, _) -> Right []
     (True, Nothing) ->
         Left

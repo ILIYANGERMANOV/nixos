@@ -1334,7 +1334,7 @@ runAnswer steps call found want = case want of
                             message
                         )
              in case ( loggedAlready run.logged sources || pipedFirst
-                     , Fold.childRunsAwaited run.g run.state role
+                     , Fold.childRunsAwaited run.g run.state (familyOf steps role)
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
                        Fold.returnOf run.state role agent.agentId Nothing (endingOf message)
@@ -3098,7 +3098,7 @@ settledAdvice steps facts stamp run =
         settled.state.start
         -- A child run's lead holds the run by its child run alone: its span is telemetry.
         ( filter
-            (not . Fold.leadsChildRuns settled.g . (.role))
+            (not . Fold.leadsChildRuns settled.g . (.family))
             (Hook.atWork steps settled.state)
         )
         (advise steps settled.g facts settled.state)

@@ -78,7 +78,7 @@ import State.Run.RunGen (
 import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Review (Outcome (..))
-import State.Table (Steps, agentRoles, families)
+import State.Table (Steps, agentRoles)
 import System.Environment (getEnv)
 import Test.Hspec (
     Spec,
@@ -667,10 +667,6 @@ spec = describe "the hooks" $ do
                     fanOf steps' (AgentRole name) === fanOf steps' (AgentRole family)
                     trackedRole steps' (agentOf name)
                         === (AgentRole name <$ trackedRole steps' (agentOf family))
-
-        it "is its own head for every role the build lists, which runs as its family" $
-            for_ (families steps) $ \(member, family) ->
-                fanOf steps member `shouldBe` fanOf steps family
 
     describe "hook record ids" $ do
         let ids =

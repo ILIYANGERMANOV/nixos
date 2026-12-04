@@ -134,6 +134,7 @@ let
         headings = [ ];
         sentence = false;
         found = 0;
+        all = 0;
         bare = 0;
       } (lib.tail lines);
       inherit (scan) headings;
@@ -155,13 +156,15 @@ let
       lib.elem "Example" headings && scan.found == 0
     ) "`## Example` holds no <example> block"
     ++ lib.optional (
-      scan.found > 1 && scan.bare > 0
+      scan.all > 1 && scan.bare > 0
     ) "two or more <example> blocks outside one <examples>"
     ++ lib.optional (scan.fence != null) "an unclosed code fence"
     ++ lib.optional scan.example "an unclosed <example>";
 
   # One line of partsOf's scan. A fence closes on a run of its own character at
-  # least as long; an <example> on the line holding `</example>`.
+  # least as long; an <example> on the line holding `</example>`. `found`
+  # counts the <example> blocks in `## Example`, `all` and `bare` (outside
+  # <examples>) those in every part.
   scanLine =
     s: line:
     let
@@ -189,7 +192,8 @@ let
       // {
         example = !lib.hasInfix "</example>" line;
         found = s.found + (if inExample then 1 else 0);
-        bare = s.bare + (if inExample && !s.examples then 1 else 0);
+        all = s.all + 1;
+        bare = s.bare + (if s.examples then 0 else 1);
       }
     else if heading != null then
       s // { headings = s.headings ++ [ (lib.trim (lib.head heading)) ]; }
@@ -341,6 +345,9 @@ let
     assert lib.assertMsg (lists "two or more <example> blocks outside one <examples>" (
       shaped (task + "## Example\n\n" + example + example + tail)
     )) "partsOf accepted two bare <example> blocks";
+    assert lib.assertMsg (lists "two or more <example> blocks outside one <examples>" (
+      shaped (task + "## Example\n\n" + example + "## Steps\n\n" + example + "## Output\n\n`DONE`.\n")
+    )) "partsOf accepted a bare <example> outside `## Example`";
     assert lib.assertMsg (
       partsOf (
         shaped (task + "## Example\n\n<examples>\n" + example + example + "</examples>\n\n" + tail)
