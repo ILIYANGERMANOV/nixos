@@ -27,6 +27,7 @@ let
   factory = import "${root}/programs/software-factory" { inherit pkgs lib; };
   playwright = import "${root}/programs/playwright" { inherit pkgs; };
   kotlin = import "${root}/programs/kotlin" { inherit pkgs; };
+  harnessDryRun = import "${root}/adapters/harness-dry-run.nix" { inherit root pkgs inputs; };
 
   remoteControl = factory.mkRemoteControl {
     claude = claude.factory.wrapper;
@@ -100,6 +101,7 @@ in
     packages = [
       claude.factory.wrapper
       ctl
+      harnessDryRun.cli
     ]
     ++ claude.factory.runtime;
 
