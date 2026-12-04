@@ -816,6 +816,24 @@ spec = describe "the state binary" $ do
                 runs `shouldBe` ["id\tflow", "c1\tchief", run <> "\tengineer"]
                 tasks `shouldSatisfy` (not . mentions "c1")
 
+        it "reads a live run holding rows of the types retired with the chief flow" $ \repo -> do
+            _ <- drive bin repo []
+            run <- runOf bin repo
+            for_
+                ( zip
+                    [2 ..]
+                    [ OlderEvent
+                        1
+                        "suspended"
+                        "{\"request\":\"r1\",\"summary\":\"the architect gathers\"}"
+                    , OlderEvent 1 "focused" "{\"request\":\"r1\"}"
+                    , OlderEvent 1 "target" "{}"
+                    ]
+                )
+                (uncurry (appendByHand repo run))
+            tasks <- state bin repo ["tasks"]
+            (tasks.code, tasks.err) `shouldBe` (0, [])
+
         it "keeps kernel.db byte for byte, its runs written to kernel-v2.db" $ \repo -> do
             let old = takeDirectory (storeOf repo) </> "kernel.db"
                 bytes = "SQLite format 3\NULan older kernel's store"
