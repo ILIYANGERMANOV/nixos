@@ -48,8 +48,8 @@ let
 
   # `<ceiling key> <subject> <bytes>` lines.
   #   leads            - subject -> a lead's rendered instructions file
-  #   roleInstructions - the instructions roles are rendered with, measured as
-  #                      `shared`: a role counts at its largest
+  #   roleInstructions - the instructions roles are rendered with, measured
+  #                      once as `shared` at their largest
   #   repoInstructions - the repository's own instructions file
   sizes =
     {

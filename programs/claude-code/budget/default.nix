@@ -15,10 +15,9 @@ in
 {
   # budget-compare <sizes> <ceilings.json>: prints sizes in tokens as a table and
   # fails on one over its ceiling, in tokens, with an `OVER` line for it on
-  # stderr. Sizes are `<ceiling key> <subject>
-  # <bytes>` lines; tokens = ceil(bytes / 4). A
-  # size with no ceiling, or a ceiling with no size, fails too, so every number
-  # is checked and none is stale.
+  # stderr. Sizes are `<ceiling key> <subject> <bytes>` lines; tokens =
+  # ceil(bytes / 4). A size with no ceiling, or a ceiling with no size, fails
+  # too, so every number is checked and none is stale.
   compare = shellCheck.writeShellApplication {
     name = "budget-compare";
     runtimeInputs = [ pkgs.jq ];
