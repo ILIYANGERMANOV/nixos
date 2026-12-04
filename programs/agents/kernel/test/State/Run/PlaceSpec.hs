@@ -1,16 +1,28 @@
 -- | Where a run may work: at most one live run per worktree, whatever starts, takes over, moves or ends.
 module State.Run.PlaceSpec (spec) where
 
+import Control.Monad (when)
+import Data.Foldable (for_)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
-import Hedgehog (Gen, annotateShow, assert, forAll)
+import Hedgehog (Gen, annotateShow, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import State.Artifact (AbsPath)
+import State.Artifact (AbsPath, absPathText)
+import State.Run.Ask (Link (..), Parent (..), Principal (..))
 import State.Run.Event (RunId)
-import State.Run.EventGen (absolutePath, runId)
+import State.Run.EventGen (
+    absolutePath,
+    genAbsPath,
+    genPrincipal,
+    genRunId,
+    genShape,
+    runId,
+ )
+import State.Run.Id (runIdText)
 import State.Run.Place
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 import Text.Printf (printf)
@@ -31,6 +43,51 @@ spec = describe "State.Run.Place" $ do
         it "names another live run, never the run itself" $
             (heldBy r1 [Held r1 "/n1"], heldBy r2 [Held r1 "/n1"])
                 `shouldBe` (Nothing, Just (Held r1 "/n1"))
+    describe "place" $ do
+        it "starts any run at a worktree no live run holds" . hedgehog $ do
+            principal <- forAll genPrincipal
+            place principal Nothing === Here
+        it "gives a parent's child its own worktree where the parent holds this one"
+            . hedgehog
+            $ do
+                (parent, shape, plan) <-
+                    forAll ((,,) <$> genParent <*> genShape <*> Gen.enumBounded)
+                place (ByRole parent shape plan) (Just (Held parent.run "/n")) === Own
+        it "gives a caller's child its own worktree, whoever holds this one" . hedgehog $ do
+            (shape, held) <- forAll ((,) <$> genShape <*> genHeld)
+            place (ByCaller shape) (Just held) === Own
+        it "refuses a parent's child where another run holds the worktree, naming it"
+            . hedgehog
+            $ do
+                (parent, shape, plan) <-
+                    forAll ((,,) <$> genParent <*> genShape <*> Gen.enumBounded)
+                held <- forAll (Gen.filter ((/= parent.run) . (.run)) genHeld)
+                place (ByRole parent shape plan) (Just held) === Refuse held
+        it "refuses the user's run where a live run holds the worktree, naming it"
+            . hedgehog
+            $ do
+                (shape, held) <- forAll ((,) <$> genShape <*> genHeld)
+                place (ByUser shape) (Just held) === Refuse held
+    describe "childWorktree" $ do
+        it "puts a minted id's worktree in the state home's worktrees" $
+            childWorktree (StateHome (absolutePath "/home/u/.local/state/state")) r1
+                `shouldBe` Just (absolutePath "/home/u/.local/state/state/worktrees/00000001")
+        it "places none for an id that would leave the worktrees dir" $
+            map (childWorktree home . runId) ["..", ".", "a/b"]
+                `shouldBe` [Nothing, Nothing, Nothing]
+        it "keeps each run's worktree in the state home's worktrees, its own name"
+            . hedgehog
+            $ do
+                (at, run) <- forAll ((,) <$> genAbsPath <*> genRunId)
+                for_ (childWorktree (StateHome at) run) $ \path -> do
+                    takeDirectory (absPathText path) === absPathText at </> "worktrees"
+                    takeFileName (absPathText path) === Text.unpack (runIdText run)
+        it "gives distinct runs distinct worktrees" . hedgehog $ do
+            (a, b) <- forAll ((,) <$> genRunId <*> genRunId)
+            when (a /= b) $
+                case (childWorktree home a, childWorktree home b) of
+                    (Just pa, Just pb) -> assert (pa /= pb)
+                    _ -> pure ()
     it
         "keeps at most one live run per worktree over any starts, take-overs, moves and ends"
         . hedgehog
@@ -84,6 +141,15 @@ worktrees = map absolutePath ["/w0", "/w1", "/w2"]
 r1, r2 :: RunId
 r1 = idOf 1
 r2 = idOf 2
+
+home :: StateHome
+home = StateHome (absolutePath "/state")
+
+genHeld :: Gen Held
+genHeld = Held <$> genRunId <*> pure "/notes"
+
+genParent :: Gen Parent
+genParent = (`Parent` Direct) <$> genRunId
 
 w1, w2 :: AbsPath
 w1 = absolutePath "/w1"

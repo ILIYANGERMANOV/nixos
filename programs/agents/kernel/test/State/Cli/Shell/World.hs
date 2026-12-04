@@ -124,7 +124,12 @@ import Doubles.Console (Streams (..), runConsoleCaptured)
 import Doubles.Environment (runEnvironmentGiven)
 import Doubles.FileSystem (Disk (..), runFileSystemInMemory)
 import Doubles.Gh (printedPr, runGhScripted)
-import Doubles.Git (Worktree (..), runGitMissing, runGitScripted)
+import Doubles.Git (
+    OtherTops (..),
+    Worktree (..),
+    runGitMissing,
+    runGitScripted,
+ )
 import Doubles.Log (
     Access (..),
     Runs,
@@ -256,12 +261,13 @@ withDoubles ::
     World ->
     ((a, Streams), World)
 withDoubles input program w =
-    let ((opened, disk), streams) =
+    let (((opened, OtherTops others), disk), streams) =
             runPureEff
                 . runClockFixed w.clock
                 . runConsoleCaptured input
                 . runEnvironmentGiven w.env
                 . runState w.disk
+                . runState (OtherTops w.others)
                 . runFileSystemInMemory
                 . runGhScripted w.pr
                 . (if w.gitOnPath then runGitScripted (worktreeOf w) else runGitMissing)
@@ -272,7 +278,7 @@ withDoubles input program w =
                 $ program
         -- The double opens no file, so it refuses none.
         ((a, entropy), runs) = either (error . show) id opened
-     in ((a, streams), w {entropy, runs, disk})
+     in ((a, streams), w {entropy, runs, disk, others})
 
 worktreeOf :: World -> Worktree
 worktreeOf w =
@@ -286,7 +292,6 @@ worktreeOf w =
                 , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
                 )
             ]
-        , others = w.others
         , origin = w.origin
         }
 
