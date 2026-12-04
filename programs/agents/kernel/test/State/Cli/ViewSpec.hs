@@ -11,9 +11,14 @@ import State.Cli.View (beginText, brief, briefOf, briefSection, showRun)
 import State.FlowName (FlowName (ReviewFlow))
 import State.Protocol.Handback (tokenWords)
 import State.Protocol.Hook (Begin (..), LeadSkill (..))
-import State.Run.Event (AgentRole (..), Event (Gapped, Noted), StateName (..))
+import State.Run.Event (
+    AgentRole (..),
+    Event (Gapped, Noted),
+    StateName (..),
+    runIdText,
+ )
 import State.Run.EventGen (bareGap, fuelSet, logOf, runLabels, started)
-import State.Run.Fold (replay)
+import State.Run.Fold (RunState (..), replay)
 import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt)
 import State.Table (agentRoles)
 import Test.Hspec (
@@ -147,11 +152,34 @@ spec = describe "the texts that need no run" $ do
                 (SpawnedWorker (AgentRole "review-lead"))
                 `shouldBe` beginText steps Nothing SpawnedLead
 
-        it "tells a worker at a fork of agents of its role no lead's start" $
-            beginText
+        it
+            "tells a worker at a fork of agents of its role, a role that leads a flow, its run starts as a lead's"
+            $ beginText
                 steps
                 (atKids (Agents (AgentRole "review-lead")))
                 (SpawnedWorker (AgentRole "review-lead"))
+                `shouldBe` beginText steps Nothing SpawnedLead
+
+        it
+            "gives a review-lead at a fork of agents of its role the line that starts its review run under this run"
+            $ do
+                let (kids, run) = forkedAt (Agents (AgentRole "review-lead"))
+                (Text.lines <$> brief steps kids run (AgentRole "review-lead") Nothing)
+                    `shouldSatisfy` either
+                        (const False)
+                        ( elem
+                            ( "state init --notes <dir> --flow review --parent "
+                                <> runIdText run.run
+                                <> " --base <branch>"
+                            )
+                        )
+
+        it
+            "tells a worker at a fork of agents of a role that leads no flow no lead's start"
+            $ beginText
+                steps
+                (atKids (Agents (AgentRole "researcher")))
+                (SpawnedWorker (AgentRole "researcher"))
                 `shouldNotBe` beginText steps Nothing SpawnedLead
 
         it
@@ -164,9 +192,9 @@ spec = describe "the texts that need no run" $ do
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlan = runAt (fuelSet Balanced : take 9 happyPath)
     atReview = runAt (fuelSet Balanced : take 20 happyPath)
+    atKids = Just . forkedAt
     -- The run just started, at the @kids@ fork of 'forkGraph'.
-    atKids runner =
-        Just
-            ( forkGraph runner
-            , either (error . show) id (replay (forkGraph runner) (logOf (started :| [])))
-            )
+    forkedAt runner =
+        ( forkGraph runner
+        , either (error . show) id (replay (forkGraph runner) (logOf (started :| [])))
+        )

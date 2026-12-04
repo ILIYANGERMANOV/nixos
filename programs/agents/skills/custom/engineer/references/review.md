@@ -24,11 +24,9 @@ filled in. Its `state init --parent` line starts a child review run and
 records your spawn: record none. The child reviews your requirements and
 records its rows and verdicts.
 
-- **Its own worktree.** A worktree holds one live run, yours. Before the
-  spawn, add a detached one at the PR head:
-  `git -C <wt> worktree add --detach <path> <head>`. The prompt names
-  `<path>`: the review-lead runs each `state` as `cd <path> && state ...`.
-  Remove it after the hand-back: `git -C <wt> worktree remove <path>`.
+- **Its own worktree.** The init line runs as written, from your worktree.
+  `state` gives the child a worktree of its own, prints `cd <path>`, and
+  removes it once the child ends or stops. Add none yourself.
 - **`--requirements <file>`**, your `requirements.md`, goes in the prompt
   too: its assumptions reach the child. Its ids stay your run's.
 - **`<dir>`** is a fresh notes dir per child run, never yours or an earlier

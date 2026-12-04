@@ -16,6 +16,7 @@ import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Foldable (for_)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.List (isSuffixOf, sort)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
@@ -28,11 +29,16 @@ import Effects.Store.Connection (Durability (Unsynced), withStore)
 import Effects.Store.Events qualified as Store
 import Effects.Store.Projected (projectionRows, projectionTables)
 import GHC.IO.Encoding (setFileSystemEncoding, setLocaleEncoding)
+import State.Category.Flow (Runner (ChildRuns), qualify)
 import State.Category.Fuel (Fuel (Low))
+import State.Category.Graph (OpenGraph (..), Place (..), placeName)
+import State.Category.Step (stateNameText)
 import State.Golden (golden)
+import State.Role (flowText, graphOf, roleText, runnerRole)
 import State.Run.Event (Base (OnEpic), FlowName (TenXFlow), Task (..))
 import State.Run.Event qualified as Event
 import State.Run.EventGen (epicNamed)
+import State.Run.Fold qualified as Fold
 import State.Run.RunGen (
     breakdownArgs,
     plainTask,
@@ -40,9 +46,12 @@ import State.Run.RunGen (
     roundTask,
     taskAddArgs,
  )
+import State.Step.Fan (breakdownName, fanOuts)
 import System.Directory (
+    canonicalizePath,
     createDirectory,
     createDirectoryIfMissing,
+    doesDirectoryExist,
     doesFileExist,
     emptyPermissions,
     findExecutable,
@@ -2723,6 +2732,65 @@ spec = describe "the state binary" $ do
                         `shouldBe` replicate 2 ["HANDBACK AWAIT ci " <> prUrl]
                     take 1 topAwait `shouldBe` ["AWAIT ci " <> prUrl]
 
+        describe "a child run's own worktree" $ do
+            for_ childRunForks $ \(flow, place, child) ->
+                it
+                    ( "is made where a "
+                        <> Text.unpack (flowText flow)
+                        <> " run's "
+                        <> Text.unpack (stateNameText (placeName place))
+                        <> " brief starts a "
+                        <> Text.unpack (flowText child)
+                        <> " child, resumed there, and removed once it stops"
+                    )
+                    $ \repo -> do
+                        let (reach, task) = reachingFork (graphOf flow) place
+                        _ <-
+                            startedIn
+                                bin
+                                repo
+                                ["--notes", repo.notes, "--flow", Text.unpack (flowText flow)]
+                        for_ reach (succeeded <=< state bin repo . map Text.unpack)
+                        (run, own) <-
+                            briefedChild
+                                bin
+                                repo
+                                ( map
+                                    Text.unpack
+                                    (["brief", roleText (runnerRole (ChildRuns child))] <> task)
+                                )
+                                (repo.root </> "child")
+                        home <- canonicalizePath (repo.root </> ".local" </> "state")
+                        own.work `shouldBe` home </> "state" </> "worktrees" </> Text.unpack run
+                        parentHead <- gitOut repo ["rev-parse", "HEAD"]
+                        gitOut own ["rev-parse", "HEAD"] `shouldReturn` parentHead
+                        resumed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
+                        resumed `shouldContain` ["cd " <> Text.pack own.work]
+                        _ <- succeeded =<< state bin own ["stop", "failed", "the", "test", "ends", "it"]
+                        doesDirectoryExist own.work `shouldReturn` False
+
+            it
+                "starts an architect's review-lead's review run by its brief, in a worktree of its own, gone at its end"
+                $ \repo -> do
+                    _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                    for_
+                        [["record", "fuel.set", "low"], ["record", "architect.review"]]
+                        (succeeded <=< state bin repo)
+                    (run, lead) <-
+                        briefedChild bin repo ["brief", "review-lead"] (repo.root </> "review-notes")
+                    done <- reviewedIn bin lead [] []
+                    take 2 done `shouldBe` ["HANDBACK READY findings: none", "Run: " <> run]
+                    doesDirectoryExist lead.work `shouldReturn` False
+
+            it
+                "runs a user's review where it starts, in a fresh store, and keeps that worktree"
+                $ \repo -> do
+                    _ <-
+                        startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
+                    done <- reviewedIn bin repo [] []
+                    take 1 done `shouldBe` ["DONE findings: none"]
+                    doesDirectoryExist repo.work `shouldReturn` True
+
         describe "brief" $ do
             it "gives a refactorer its step's task and the stop rule" $ \repo -> do
                 _ <- drive bin repo []
@@ -4072,6 +4140,62 @@ briefedRun bin parent role task child = do
                 [if flag == "<dir>" then child.notes else flag | flag <- flags]
         other -> fail ("no init line: " <> show other)
 
+{- | The child run the parent's brief starts, by these @state@ arguments:
+its one @state init@ line run as written in the parent's worktree, its
+@<dir>@ these notes and its @<branch>@ @main@. The child's id, and the
+worktree of its own its @cd@ line names, where it runs.
+-}
+briefedChild :: FilePath -> Repo -> [String] -> FilePath -> IO (Text, Repo)
+briefedChild bin parent briefArgs notes = do
+    said <- succeeded =<< state bin parent briefArgs
+    argv <- case [Text.words line | line <- said, "state init " `Text.isPrefixOf` line] of
+        ["state" : flags] -> pure (map (Text.unpack . filled) flags)
+        _ -> fail ("not one init line: " <> show said)
+    (succeeded =<< state bin parent argv) >>= \case
+        [line, _, cd, "next: state next"]
+            | Just run <- Text.stripPrefix "started " line
+            , Just top <- Text.stripPrefix "cd " cd ->
+                pure (run, parent {work = Text.unpack top, notes})
+        other -> fail ("not started in a worktree of its own: " <> show other)
+  where
+    filled = \case
+        "<dir>" -> Text.pack notes
+        "<branch>" -> "main"
+        word -> word
+
+{- | Every fork of child runs a run of each flow reaches: the run's flow,
+the fork's place and the children's flow.
+-}
+childRunForks :: [(FlowName, Place, FlowName)]
+childRunForks =
+    [ (flow, place, child)
+    | flow <- [minBound .. maxBound]
+    , let g = graphOf flow
+    , place <- Map.keys g.groupStates
+    , Just child <- [Fold.childFlowAt g place]
+    ]
+
+{- | How a run of this graph gets to the fork at this place, and what
+@state brief@ then takes: a fan-out's fork by its breakdown of task @t1@,
+whose brief it names; any other by an override.
+-}
+reachingFork :: OpenGraph -> Place -> ([[Text]], [Text])
+reachingFork g place = case Fold.childFork g place of
+    Just (_, scoped)
+        | scoped.fan `elem` fanOuts ->
+            let breakdown = stateNameText (qualify place.scope (breakdownName scoped.fan))
+             in (
+                    [ ["override", breakdown, "the", "plan", "is", "agreed"]
+                    , taskAddArgs (plainTask "t1" [])
+                    , ["record", breakdown <> ".done"]
+                    ]
+                , ["--task", "t1"]
+                )
+    _ ->
+        ( [["override", stateNameText (placeName place), "the", "test", "starts", "here"]]
+        , []
+        )
+
 lastMaybe :: [a] -> Maybe a
 lastMaybe = foldl (\_ line -> Just line) Nothing
 
@@ -4234,30 +4358,27 @@ driveOn bin repo acts = do
             (map (unstated . aboutNoRun) . Text.lines)
             (replyField "context" [reply])
 
-{- | A child review run of the worktree's run, at its review fork, of the
-PR, with no hook: started in a worktree of its own at Low on a code tier,
-these requirement groups recorded, each reviewer it plants sent and handed
-back by the lead's records, judged with these @judge.done@ arguments, then
-handed back by its @state next@, which settles the parent's await.
+{- | A child review run of the worktree's run, at its review fork, with no
+hook: started by its brief's init line, run as written in the parent's
+worktree, then reviewed ('reviewedIn') in the worktree of its own that
+init names. Its @state next@ past @handback@ hands it back, which settles
+the parent's await, and removes that worktree.
 -}
 childReview :: FilePath -> Repo -> [String] -> [String] -> IO ()
 childReview bin repo groups judgement = do
-    parent <- runOf bin repo
-    lead <- worktree repo "review"
+    (_, lead) <-
+        briefedChild bin repo ["brief", "review-lead"] (repo.root </> "review-notes")
+    _ <- reviewedIn bin lead groups judgement
+    doesDirectoryExist lead.work `shouldReturn` False
+
+{- | The review run here, past its start: at Low on a code tier, these
+requirement groups recorded, each reviewer it plants sent and handed back by
+the lead's records, judged with these @judge.done@ arguments, then
+@handback.done@; what its @state next@ then prints.
+-}
+reviewedIn :: FilePath -> Repo -> [String] -> [String] -> IO [Text]
+reviewedIn bin lead groups judgement = do
     let run = succeeded <=< state bin lead
-    _ <-
-        startedIn
-            bin
-            lead
-            [ "--notes"
-            , repo.root </> "review-notes"
-            , "--parent"
-            , Text.unpack parent
-            , "--flow"
-            , "review"
-            , "--pr"
-            , prUrlString
-            ]
     mapM_
         run
         [ ["record", "fuel.set", "low"]
@@ -4276,9 +4397,8 @@ childReview bin repo groups judgement = do
                     ["handback", "reviewer", "--reviewer", reviewer]
         )
         reviewers
-    mapM_
-        run
-        [["record", "judge.done"] <> judgement, ["record", "handback.done"], ["next"]]
+    mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]
+    run ["next"]
   where
     -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
     plantedReviewers = concatMap $ \line -> case Text.words line of

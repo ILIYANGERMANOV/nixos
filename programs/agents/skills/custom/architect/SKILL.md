@@ -186,10 +186,12 @@ area's rule files.
 ## Review
 
 `review` spawns a review-lead on the code, branch or PR the talk names,
-under the Fuel's Reviewers cap. Its prompt is `state brief review-lead` plus
-the step's task and the target. Relay its findings into the talk as it hands
-back, each at its level: a broken law is `[Design]`, a layer breach
-`[Architecture]`, a bug `[Code]`.
+under the Fuel's Reviewers cap. Its prompt is `state brief review-lead`,
+filled in, plus the step's task. Its init line names the target: `--base
+<branch>`, or `--pr <url>` in its place for a PR. The review-lead runs it
+as written: a child review run in a worktree of its own. Relay its
+findings into the talk as it hands back, each at its level: a broken law is
+`[Design]`, a layer breach `[Architecture]`, a bug `[Code]`.
 
 ## Deliver
 

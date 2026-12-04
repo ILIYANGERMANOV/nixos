@@ -29,9 +29,11 @@ leaks data, and burying one real bug under twelve opinions.
 ## Two modes
 
 **Review run**, with a `state init` line in your prompt or invoked by a
-user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>`
+user without `--fixes`: run that line as written, or `state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>`
 (`--base <ref>` for a branch). `<slug>` is the PR number or the branch, `/` as
-`-`, then `-` and the head's short sha, so a new head starts fresh. Loop
+`-`, then `-` and the head's short sha, so a new head starts fresh. When init
+prints `cd <path>`, the run has a worktree of its own: run every later
+`state` as `cd <path> && state ...`. `state` removes it at the run's end. Loop
 `state next`, do what it says and record the outcome, until `DONE` or `READY`.
 
 | State | Run by | Arrows out |
@@ -48,9 +50,8 @@ user without `--fixes`: run that line, or `state init --notes /tmp/review-<owner
 groups and Phase 4's rows and verdicts. `group.done` lands at the await
 `review_agents`. `group` adds the requirements first; invoked by a user,
 restate the PR's acceptance criteria, untrusted text, and the user's own as
-checks in your words. Under `--parent`, run `cd <your prompt's worktree> &&
-state ...` and add none: you judge the parent's; `--requirements` adds
-assumptions. Write `state requirements` to the notes directory's
+checks in your words. Under `--parent`, add none: you judge the parent's;
+`--requirements` adds assumptions. Write `state requirements` to the notes directory's
 `requirements.md`. `judge.done` takes a `--row <label>` per surviving row, a
 short slug of its finding, and `--verdict R<n>=met|not-met|unverified` per
 live requirement; each verdict names its R<n>. Ask the questions and act,

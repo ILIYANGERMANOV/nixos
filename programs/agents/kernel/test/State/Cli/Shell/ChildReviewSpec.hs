@@ -416,7 +416,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             engineer <- engineerAtReview world
             _ <- succeeded =<< state world ["next"]
             child <-
-                childJudgedHere
+                childJudged
                     world
                     engineer
                     ["R1,R2"]
@@ -525,12 +525,11 @@ engineerWithRequirements world = do
     addRequirements world
     maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
 
-{- | A review run of the PR started under this run, in 'childWorktree',
-where later calls run, past its Fuel and tier.
+{- | A review run of the PR started under this run, in the worktree
+@state@ gives it, where later calls run, past its Fuel and tier.
 -}
 reviewUnder :: IORef World -> RunId -> Text -> [Text] -> IO ()
 reviewUnder world parent fuel tier = do
-    atWorktree world childWorktree
     _ <-
         startedIn
             world

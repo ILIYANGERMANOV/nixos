@@ -33,7 +33,6 @@ module State.Cli.Shell.World (
     addWorktree,
     removeWorktree,
     childWorktree,
-    childJudgedHere,
     logged,
     loggedIn,
     runOf,
@@ -414,21 +413,13 @@ childReview world parent groups judgement = do
     pure child
 
 {- | A child review run of this run, of the PR, with no hook: started in
-'childWorktree', where later calls run, at Low on a code tier, these
-requirement groups recorded, each reviewer it plants sent and handed back
-by the lead's records, then judged with these @judge.done@ arguments. The
-child's id.
+the parent's worktree, it works in one of its own, where later calls run,
+at Low on a code tier, these requirement groups recorded, each reviewer it
+plants sent and handed back by the lead's records, then judged with these
+@judge.done@ arguments. The child's id.
 -}
 childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
 childJudged world parent groups judgement = do
-    atWorktree world childWorktree
-    childJudgedHere world parent groups judgement
-
-{- | 'childJudged', started where calls run: in the parent's worktree, the
-child works in one of its own, where later calls run.
--}
-childJudgedHere :: IORef World -> Text -> [Text] -> [Text] -> IO Text
-childJudgedHere world parent groups judgement = do
     -- A finished run's notes dir starts no other: a later child takes the next one free.
     taken <- (.disk.dirs) <$> readIORef world
     let fresh =

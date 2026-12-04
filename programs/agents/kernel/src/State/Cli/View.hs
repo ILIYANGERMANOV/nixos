@@ -35,7 +35,7 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime, diffUTCTime)
 import Numeric.Natural (Natural)
 import State.Artifact (uriText)
-import State.Category.Flow (Runner (..), qualifyEvent)
+import State.Category.Flow (qualifyEvent)
 import State.Category.Fuel (fuelLabel)
 import State.Category.Graph (
     Edge (..),
@@ -69,7 +69,7 @@ import State.Protocol.Hook (
     hookName,
     opensChild,
  )
-import State.Role (leads, runnerRole)
+import State.Role (leads, ledBy, runnerRole)
 import State.Run.Ask (
     ChildTask (..),
     Link (..),
@@ -376,9 +376,9 @@ pendingLines state = map line state.pending
         ChildRun run -> runIdText run
 
 {- | A role's brief skeleton: its 'stepBrief'; then the rule its hand-back
-follows. A role that leads a flow, or whose flow's child runs the run's
-fork starts (a review-lead at a review fork), a child run, gets its task's
-fields and the line that starts its run under this one, on the task's flow:
+follows. A role that leads a flow, or runs the children of the run's fork
+and leads their flow ('forkedFlowOf': a review-lead at a review fork or the
+architect's review), a child run, gets its task's fields and the line that starts its run under this one, on the task's flow:
 in the task's worktree and notes dir when the breakdown names them; a task
 the breakdown lacks is returned as the failure.
 -}
@@ -667,10 +667,13 @@ beginText steps run = \case
     skillBegins =
         "state: this skill begins with `state`: `state init ...`, then `state next`.\n"
 
--- | The flow the role leads, when the run is at a fork whose children are runs of it.
+{- | The flow the role leads, when the run is at a fork whose children it
+runs: runs of that flow, or agents of its role, as the architect's
+review-leads, each of which starts its run as the parent's direct child.
+-}
 forkedFlowOf :: OpenGraph -> Node -> AgentRole -> Maybe FlowName
 forkedFlowOf g at agent =
-    mfilter ((== agent) . runnerRole . ChildRuns) (Fold.forkingFlow g at)
+    mfilter ((== agent) . runnerRole) (Fold.forkingRunner g at) *> ledBy agent
 
 {- | An epic as a row: its name, repo, branch, stage and its final PR once
 it has one, as the resume packet's @epics@ section lists it.
