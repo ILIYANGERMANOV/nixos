@@ -184,8 +184,9 @@ origin/main`, `<clone>` as `${CLAUDE_SKILL_DIR}/references/brief.md` defines
 it), nothing pushed. Remove the worktree when it hands back.
 
 Interview as `~/.claude/skills/grilling/SKILL.md` says, for every design and
-UX question, up front, and skip its last confirmation: `confirm` is the only one. An issue in the design-issue
-format (`## Decisions`, `## Open questions`), from the user or `/architect`,
+UX question, up front, and skip its last confirmation: `confirm` is the only
+one. An issue in the design-issue format (`## Decisions`, `## Open
+questions`), from the user or `/architect`,
 has settled its Decisions: interview only its Open questions and new gaps,
 and carry its Decisions, Trade-offs & gaps and Acceptance criteria into the
 task's brief as they stand.

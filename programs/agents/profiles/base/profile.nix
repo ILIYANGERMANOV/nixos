@@ -10,9 +10,8 @@
   state,
 }:
 {
-  # Every flavor gets these. An optional skill (grilling, domain-modeling,
-  # ui-coding, category-theory-doc) is out of the listing and stays installed
-  # here because the prose every flavor loads names its path.
+  # Every flavor gets these. An optional skill stays installed here because
+  # the prose every flavor loads names its path (.claude/rules/agents-skills.md).
   skills = [
     "address-pr-feedback"
     "architect"

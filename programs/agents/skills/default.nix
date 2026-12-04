@@ -21,11 +21,8 @@ let
   # upstream can reorganise its categories without breaking this list. A missing
   # or ambiguous name aborts evaluation.
   #
-  # To add a source:
-  #   1. declare the repo as a `flake = false` input in flake.nix
-  #   2. forward it through adapters/agents.nix as `externalSrcs.<name>`
-  #   3. take `externalSrcs` as an argument here and add an entry
-  # Empty today: the next third-party set goes here.
+  # Empty today. To add a source: .claude/rules/agents-skills.md, "Adding a
+  # skill".
   sources = { };
 
   # Custom skills committed under ./custom. Only names listed here are installed;
