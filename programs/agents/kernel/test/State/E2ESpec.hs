@@ -3145,6 +3145,21 @@ spec = describe "the state binary" $ do
                         (stopped, quiet, observed)
                             `shouldBe` ([], [], map ("watchdog_wait",) waits)
 
+                it "logs the observations of a hook fired twice once" $ \repo -> do
+                    run <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
+                    let wait =
+                            object
+                                [ "start_time" .= String "2026-12-04T00:18:11.717Z"
+                                , "end_time" .= String "2026-12-04T00:20:04.135Z"
+                                , "attempts" .= (3 :: Int)
+                                , "http_response_status_code" .= (529 :: Int)
+                                ]
+                        twice input = replicateM_ 2 (succeeded =<< hook hookBin repo "stop" input)
+                    twice (stoppedAfter repo Null [] Null [wait])
+                    twice (sessionEndedFor repo "exited")
+                    map fst <$> eventsOf ["watchdog_wait", "session_ended"] repo run
+                        `shouldReturn` ["watchdog_wait", "session_ended"]
+
                 it "runs each state sql load line the resume packet prints, each returning rows" $ \repo -> do
                     _ <- initBound bin hookBin repo Null repo ["--notes", repo.notes]
                     _ <-

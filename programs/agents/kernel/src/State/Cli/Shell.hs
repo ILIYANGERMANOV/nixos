@@ -991,7 +991,7 @@ agentsEnded steps input call = \case
         waited <-
             maybe
                 (pure "")
-                (observedInSession call.session . fmap Observation.WatchdogWaited)
+                (observedInSession input call.session . fmap Observation.WatchdogWaited)
                 (NonEmpty.nonEmpty waits)
         own <- ownEnded key usage message
         stopper <- boundOrHere call . snd =<< callerBinding call
@@ -1007,11 +1007,16 @@ agentsEnded steps input call = \case
     Fails key kind detail -> do
         observed <-
             observedInSession
+                input
                 call.session
                 (pure (Observation.AgentErrored key kind detail))
         own <- ownEnded key Event.unreported Nothing
         pure (observed <> own)
-    EndsSession reason peak -> observedInSession call.session (pure (Observation.SessionEnded reason peak))
+    EndsSession reason peak ->
+        observedInSession
+            input
+            call.session
+            (pure (Observation.SessionEnded reason peak))
   where
     stopped also under agent =
         (<>)
@@ -1035,13 +1040,18 @@ agentsEnded steps input call = \case
                         writeWhole (stopFile at) (decodeUtf8Lenient input)
                         slotSpan (Just at) >>= maybe (pure "") (const (replayStash steps StopHook at))
 
-{- | The observations logged in every run the session is bound to, by its
-lead or any of its agents, in any state: a run that stopped too. Each run
-whose log refuses or does not read is told.
+{- | The observations the hook's input told, logged in every run the session
+is bound to, by its lead or any of its agents, in any state: a run that
+stopped too. Each is keyed on the input and its place in it, so a hook fired
+twice logs nothing new. Each run whose log refuses or does not read is told.
 -}
 observedInSession ::
-    (Shell es) => Maybe SessionId -> NonEmpty Observation.Observation -> Eff es Text
-observedInSession session seen =
+    (Shell es) =>
+    BS.ByteString ->
+    Maybe SessionId ->
+    NonEmpty Observation.Observation ->
+    Eff es Text
+observedInSession input session seen =
     sessionRuns session >>= fmap Text.concat . traverse observedIn
   where
     observedIn run =
@@ -1051,11 +1061,15 @@ observedInSession session seen =
                     record
                         (Stamp stamp.ts stamp.head session)
                         loaded
-                        (Cli <$ events)
+                        sources
                         (Right (Plan events (\_ _ -> mempty)))
                 )
                 run
     events = Observed <$> toList seen
+    sources =
+        [ Hook (digestOf [decodeUtf8Lenient input, tshow n, "observed"])
+        | n <- [0 :: Int ..]
+        ]
 
 -- | The runs the session's bindings name, each once: its lead's and its agents'.
 sessionRuns ::
