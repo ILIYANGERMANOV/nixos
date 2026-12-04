@@ -23,6 +23,16 @@ its `scripts/analyze.py` is tested by `checks.python-tests` on synthetic
 transcripts and `state` event logs only (this repo is public). `10x-engineer` is in `factory` and `local` and
 spawns the `engineer` role, which preloads `engineer`.
 
+### Optional skills
+
+A skill most sessions never use is never preloaded or listed: it sets the
+Claude Code field `disable-model-invocation: true` (not `skillOverrides`: the
+field travels to OpenCode and the budget reads it), and its reader's prose says
+"read `~/.claude/skills/<name>/SKILL.md` when <trigger>". It stays installed in
+every profile whose prose names its path (`agents-profiles.md`).
+
+No exception: nothing calls an optional skill with the Skill tool.
+
 ### Adding a skill
 
 - **Third-party**: add the repo as a `flake = false` input in `flake.nix`,

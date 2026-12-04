@@ -107,11 +107,12 @@ for tool in bash edit write task; do
 done
 [[ "$(run_tool reviewer edit '{}')" == *"Tool edit is disabled"* ]] || fail "the reviewer may edit"
 
-# chief sets disable-model-invocation: only its command may run it.
-[[ "$(run_tool engineer skill '{"name": "chief"}')" == *"prevents you from using this specific tool call"* ]] ||
+# chief sets disable-model-invocation: only its command may run it. No role
+# has the skill tool, so the lead (OpenCode's `build` agent) calls it.
+[[ "$(run_tool build skill '{"name": "chief"}')" == *"prevents you from using this specific tool call"* ]] ||
   fail "the model may invoke chief"
-run_tool engineer skill '{"name": "engineer"}' | jq -e '.result.title == "Loaded skill: engineer"' >/dev/null ||
-  fail "the engineer role cannot load the engineer skill"
+run_tool build skill '{"name": "engineer"}' | jq -e '.result.title == "Loaded skill: engineer"' >/dev/null ||
+  fail "the lead cannot load the engineer skill"
 
 # What a shell sees, and whether `state` writes under the moved state dir.
 # shellcheck disable=SC2016 # expanded by the shell OpenCode runs

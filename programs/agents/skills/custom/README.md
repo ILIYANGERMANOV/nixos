@@ -33,9 +33,10 @@ Instructions to the agent, in plain Markdown.
 
 Required frontmatter: `name` (matching the directory, `^[a-z0-9]+(-[a-z0-9]+)*$`)
 and `description` (at most 1024 characters, the Agent Skills limit). Useful
-optional fields include `disable-model-invocation: true` for workflows you only
-ever want to trigger yourself with `/name`, `allowed-tools`, `argument-hint` and
-`context: fork`.
+optional fields include `disable-model-invocation: true`, `allowed-tools`,
+`argument-hint` and `context: fork`. `disable-model-invocation` serves workflows
+you only ever trigger yourself with `/name`, and optional skills an agent reads
+by path (`.claude/rules/agents-skills.md`).
 
 ## Bundled files
 
