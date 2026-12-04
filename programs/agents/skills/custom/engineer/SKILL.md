@@ -27,9 +27,9 @@ who owns each decision.
   it prints:
   - `ASK user`: notify the user, then the question as your final text, as
     the Asking rules say; then `state answer <qid> <answer>`.
-  - `ANSWER yourself` or `RUN state rule ...`: when your row in the kinds
-    table answers, `state rule <qid> --answer <a> --why <w> --cost <c>`; else
-    `state forward <qid>`, and do what that prints.
+  - `ANSWER yourself` or `RUN state rule ...`: `state rule <qid> --answer <a>
+    --why <w> --cost <c>` when your row answers or your plan is confirmed;
+    else `state forward <qid>`, and do what that prints.
   - `HANDBACK <line>`: end your turn with `<line>` and the lines under it
     (`Run:`, `Ruling`), then your last finished step and the head SHA, all
     work pushed. Resumed with the answer: record it if `state next` says. After
@@ -38,8 +38,9 @@ who owns each decision.
 
   This covers user-facing wording and naming you are unsure of (slash
   commands, labels); mechanical internal names are yours.
-  Told to use your own judgment, you rule the rest and record each ruling,
-  with its reason, in the PR body's "Decided without you".
+  Once your plan is confirmed, or told to use your judgment, decide, never
+  ask the user; `--important` flags a dangerous ruling (blockers.md). Each
+  ruling goes in the PR body's "Decided without you", IMPORTANT first.
 - **Facts are yours.** Research facts with researchers. Only you spawn them;
   workers never do.
 - **Workers stop on a blocker.** `state brief <role>` prints the stop rule into

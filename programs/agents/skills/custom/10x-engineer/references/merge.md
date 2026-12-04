@@ -2,6 +2,10 @@
 
 One merge at a time. A wake only says where to look: re-read everything live.
 
+Never merge a task whose child made an IMPORTANT ruling, an epic child
+included: it is `delivered`, its PR left open for the user. The kernel
+refuses its merge (`ruled_important`).
+
 Under a parent, `state next` at merge hands back `AWAIT merge <PR>...`. The
 top merges each by this loop, then resumes that child with "Merged `<PR>`.":
 the child runs `state record task <id> merged <PR>`, then `state next`.
@@ -29,7 +33,7 @@ only: they do not require CI, and they keep an approval across later pushes.
 
 | Gate | Holds when | Otherwise |
 |---|---|---|
-| Open | `state` is `OPEN`, `isDraft` false | Merged or closed: Wakes. Draft: ask the user |
+| Open | `state` is `OPEN`, `isDraft` false | Merged or closed: Wakes. Draft: `state ask` |
 | Approved | the user's latest non-`COMMENTED` review is `APPROVED`, on this SHA or on one the task's merge-safe heads chain to it | Ask for approval |
 | Green | `gh pr checks` exits 0 with at least one check, or the PR has no check and the user's recorded answer accepts that | SKILL.md's CI |
 | Base | `failed` is 0, or this PR is the base fix | SKILL.md's **Base** under Failures, as for a red PR, then take the next PR |
@@ -47,7 +51,7 @@ gh pr merge <n> --repo <owner>/<repo> --squash --match-head-commit <sha>
 
 `mergeable` may read `UNKNOWN`: read it once more before acting. Still
 `UNKNOWN`: merge anyway, GitHub refuses a conflict. A refused merge: read again
-from the top. Refused twice: ask the user.
+from the top. Refused twice: `state ask --kind Stuck`.
 
 ## Rebase
 
@@ -89,7 +93,7 @@ yourself:
 3. After a base fix, merge the default branch into each live epic of that repo,
    never a rebase, since children branch from it:
    `gh api repos/<owner>/<repo>/merges -f base=epic/<name> -f head=<default>`.
-   A 409 is a conflict: escalate it. An epic whose final PR has an agent is
+   A 409 is a conflict: `state ask` it. An epic whose final PR has an agent is
    skipped: the Current gate catches it.
 4. Read `mergeable` for each other open PR of a live task in that repo. A
    `CONFLICTING` PR gets a rebase, and after a base fix so does each PR red on
