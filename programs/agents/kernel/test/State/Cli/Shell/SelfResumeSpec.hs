@@ -111,6 +111,36 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                            , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
                            )
 
+    it "names the launcher once handed over at a fork of child runs" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world spawnReview
+        _ <- succeeded =<< state world handover
+        modifyIORef'
+            world
+            ( \w ->
+                w
+                    { env =
+                        Map.insert "AGENT_RELAY" "fake-relay" (Map.insert "STATE_SESSION" "s1" w.env)
+                    }
+            )
+
+        launched <- succeeded =<< state world ["next"]
+
+        take 1 launched
+            `shouldBe` ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+
+    it "hands over rather than brief a child run while it drains" $ \world -> do
+        _ <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world spawnReview
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")
@@ -232,6 +262,15 @@ goal = ["record", "instructed", "goal", "build it"]
 
 handover :: [Text]
 handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+
+-- | The run moved to the engineer's fork of its child review run.
+spawnReview :: [Text]
+spawnReview = ["override", "spawn_review", "the", "test", "starts", "here"]
+
+-- | The handover the advice names while no agent is at work, its placeholders unfilled.
+handoverLine :: Text
+handoverLine =
+    "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
 
 userHandover :: [Text]
 userHandover = ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]

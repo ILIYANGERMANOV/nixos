@@ -125,6 +125,7 @@ import State.Protocol.Handback (
  )
 import State.Protocol.Record (
     Option (..),
+    Starts (..),
     capRecords,
     commandOption,
     extendOption,
@@ -719,7 +720,7 @@ advise steps g facts state =
             , Agent (AgentRole role) _ <- (row steps s).runner ->
                 (recordOption g event edge)
                     { means = goes g edge <> ", which spawns " <> withArticle role
-                    , spawns = True
+                    , starts = SpawnsAgent
                     }
         _ -> recordOption g event edge
     usedUpOn edge = case edge.to of
@@ -1631,17 +1632,20 @@ heldBy start workers advice = case workers of
         ]
 
 {- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
-no new work, a researcher alone. A spawn of any other role or a resume
-becomes a wait on a worker or the child leads at work; once none is, the
-handover while the lead drains, its session's end once it handed over. The
-run's other lines, such as recording a hand-back, stand.
+no new work, a researcher alone. While the lead drains, a spawn of any other
+role, a resume or an option that starts work (a spawn, a child run's brief)
+is held: the run waits on a worker or the child leads at work, and once none
+is, hands over. Its other lines, such as recording a hand-back, stand. Once
+handed over, the successor takes the run on: every line but the run's end
+gives way to that wait, then the successor's launch.
 -}
 drained ::
     Relay.Ending -> Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
 drained ending handing workers tasks advice =
     advice
-        { action = if starts advice.action then waited else advice.action
-        , more = filter (not . starts) advice.more
+        { action = fromMaybe waited (kept advice.action)
+        , more = mapMaybe kept advice.more
+        , leads = filter keptOption advice.leads
         , facts = drainFact : advice.facts
         }
   where
@@ -1666,23 +1670,52 @@ drained ending handing workers tasks advice =
             )
     drainFact =
         "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
-    starts = \case
-        -- Once handed over, a researcher's findings would reach no handover.
-        Spawn role _ -> handing == Relay.HandedOn || not (Relay.spawnsInHandover (Just role))
-        Resume _ _ -> True
-        Ask _ _ -> False
-        Triage _ _ -> False
-        AwaitAnswer _ -> False
-        OnHold _ _ -> False
-        AwaitOn _ _ -> False
-        TriageStop {} -> False
-        TriageHandback _ _ -> False
-        AwaitWorker _ -> False
-        AwaitChildren _ -> False
-        AwaitMerge _ -> False
-        Run _ -> False
-        Stopped _ -> False
-        Done _ -> False
+    kept action = case handing of
+        Relay.Drains -> idle action
+        Relay.HandedOn -> ends action
+    keptOption option = case handing of
+        Relay.Drains -> startsNothing option
+        Relay.HandedOn -> False
+    -- The action with what starts new work held back, if anything is left.
+    idle = \case
+        Spawn role assignment
+            | Relay.spawnsInHandover (Just role) -> Just (Spawn role assignment)
+            | otherwise -> Nothing
+        Resume _ _ -> Nothing
+        Run options -> Run <$> NonEmpty.nonEmpty (NonEmpty.filter startsNothing options)
+        action@(Ask _ _) -> Just action
+        action@(Triage _ _) -> Just action
+        action@(AwaitAnswer _) -> Just action
+        action@(OnHold _ _) -> Just action
+        action@(AwaitOn _ _) -> Just action
+        action@TriageStop {} -> Just action
+        action@(TriageHandback _ _) -> Just action
+        action@(AwaitWorker _) -> Just action
+        action@(AwaitChildren _) -> Just action
+        action@(AwaitMerge _) -> Just action
+        action@(Stopped _) -> Just action
+        action@(Done _) -> Just action
+    -- Once handed over, only the run's end stands: the successor does the rest.
+    ends = \case
+        action@(Stopped _) -> Just action
+        action@(Done _) -> Just action
+        Spawn _ _ -> Nothing
+        Resume _ _ -> Nothing
+        Run _ -> Nothing
+        Ask _ _ -> Nothing
+        Triage _ _ -> Nothing
+        AwaitAnswer _ -> Nothing
+        OnHold _ _ -> Nothing
+        AwaitOn _ _ -> Nothing
+        TriageStop {} -> Nothing
+        TriageHandback _ _ -> Nothing
+        AwaitWorker _ -> Nothing
+        AwaitChildren _ -> Nothing
+        AwaitMerge _ -> Nothing
+    startsNothing option = case option.starts of
+        StartsNothing -> True
+        SpawnsAgent -> False
+        BriefsChild -> False
 
 {- | Whether a spawn may run in the background where the interface can. A
 reviewer runs in the foreground: its review-lead is often a subagent, and a
@@ -2069,13 +2102,14 @@ explained start advice =
 only where the interface can, as 'deliver' says of a @SPAWN@.
 -}
 optionMeans :: Start -> Option -> Text
-optionMeans start option
-    | option.spawns =
+optionMeans start option = case option.starts of
+    SpawnsAgent ->
         option.means
             <> if Set.member Event.Background start.interface
                 then " in the background"
                 else " in the foreground"
-    | otherwise = option.means
+    BriefsChild -> option.means
+    StartsNothing -> option.means
 
 -- | The options a 'Run' offers.
 runOptions :: Action -> [Option]
