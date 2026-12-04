@@ -56,7 +56,6 @@ import State.Category.Flow (
         Fork,
         Handle,
         Id,
-        Into,
         Loop,
         Scope,
         (:>)
@@ -347,7 +346,6 @@ part = \case
     Capped limit atCap (Step s) -> cappedPart limit atCap s
     Capped limit atCap (ForkOf (Group group runner) s) -> Right (cappedFork limit atCap (GroupOf group runner) s)
     Id -> Right (passing ToOut)
-    Into -> Right (passing (\Here -> ToOut Here))
     f :> g -> do
         left <- part f
         right <- part g
@@ -441,7 +439,7 @@ casePart n = \case
                 , joins = Map.union first.joins others.joins
                 }
 
--- | 'Id', 'Into' or 'Exit': no state, each summand of its in passes on to where it enters.
+-- | 'Id' or 'Exit': no state, each summand of its in passes on to where it enters.
 passing :: (Sel i -> To e o) -> Part i e o
 passing inPorts =
     Part
@@ -672,7 +670,6 @@ forkName group = \case
     Do s -> stepName s
     Capped {} -> spawnName
     Id -> spawnName
-    Into -> spawnName
     _ :> _ -> spawnName
     Loop _ _ -> spawnName
     Case _ -> spawnName

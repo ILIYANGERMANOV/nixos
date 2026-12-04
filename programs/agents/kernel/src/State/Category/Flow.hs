@@ -118,7 +118,6 @@ structure, so they are not here; a case's labels are its input sum's.
 type data Shape where
     DoS :: k -> Shape
     IdS :: Shape
-    IntoS :: Shape
     (:>>) :: Shape -> Shape -> Shape
     CappedS :: Shape -> Shape
     LoopS :: Shape -> Shape
@@ -147,7 +146,6 @@ type EffectSet :: Shape -> Effs
 type family EffectSet s where
     EffectSet (DoS s) = FromOps (Raises s)
     EffectSet IdS = None
-    EffectSet IntoS = None
     EffectSet (f :>> g) = Union (EffectSet f) (EffectSet g)
     EffectSet (CappedS c) = EffectSet c
     EffectSet (LoopS f) = EffectSet f
@@ -180,10 +178,6 @@ data Flow (s :: Shape) (i :: Ty) (e :: Maybe Ty) (o :: Ty) where
         Sing (s :: k) -> Flow (DoS s) i e o
     -- | Identity: no step runs. Law: @Id :> f = f = f :> Id@.
     Id :: Flow IdS a 'Nothing a
-    {- | Retype as 'Result': no step runs, nothing is recorded, as 'Id'. The
-    chief's route joins its branches' outs here. Law: @f :> Into@ walks as @f@.
-    -}
-    Into :: (KnownTy a, NotSum a) => Flow IntoS a 'Nothing 'Result
     {- | Series: an exit of either side exits the whole. Law: associative,
     @(f :> g) :> h = f :> (g :> h)@.
     -}

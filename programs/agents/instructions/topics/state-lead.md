@@ -1,0 +1,15 @@
+# Leading a state run
+
+A lead writes its run's log; a worker only hands back. These rules are the
+lead's part of that log.
+
+## Gaps
+
+- Log each gap as you hit it, so the run keeps it even if you stop:
+  `state record gap --kind <k> --severity <s> "<text>"`, plus `--area` and
+  `--evidence` when known. Pick the kind and severity as the Gaps rules above
+  say.
+- A worker's `Gap:` lines are logged when its hand-back is recorded. Log one
+  yourself only when that hand-back was not recorded.
+- Refusals, overrides, voids and stuck questions are logged as events, not as
+  gaps.

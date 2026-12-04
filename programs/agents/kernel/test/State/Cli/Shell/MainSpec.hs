@@ -103,42 +103,18 @@ spec = describe "state over the doubles" $ do
                                    [ "state init: --notes /other - the worktree holds unfinished run "
                                         <> run
                                         <> " in /notes"
-                                   , "fix: state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+                                   , "fix: state next goes on with it, or state stop <reason> <why> ends it"
                                    ]
                                )
                 take 1 shown `shouldBe` ["run: " <> run <> " (engineer)"]
 
             it
-                "prints the chief's next step to the init of the flow its branch runs, starting no run"
-                $ \_ ->
-                    for_
-                        [ ("engineer", [])
-                        , ("10x", ["--flow", "10x"])
-                        , ("architect", ["--flow", "architect"])
-                        ]
-                        $ \(branch, flag) -> do
-                            fresh <- newWorld
-                            chief <- startedIn fresh ["--flow", "chief"]
-                            _ <- succeeded =<< state fresh ["record", "fuel.set", "balanced"]
-                            _ <- succeeded =<< state fresh ["record", "route." <> branch]
-                            next <- succeeded =<< state fresh ["next"]
-                            before' <- loggedEvents fresh
-
-                            inner <- succeeded =<< state fresh (["init", "--notes", "/tmp/inner"] <> flag)
-
-                            after <- loggedEvents fresh
-                            shown <- succeeded =<< state fresh ["show"]
-                            (inner, after, take 1 shown)
-                                `shouldBe` (next, before', ["run: " <> chief <> " (chief)"])
-
-            it
-                "starts an engineer, 10x, architect or chief run in a free worktree, only the 10x past its Fuel at Balanced"
+                "starts an engineer, 10x or architect run in a free worktree, only the 10x past its Fuel at Balanced"
                 $ \_ ->
                     for_
                         [ ([], ["started"])
                         , (["--flow", "10x"], ["started", "fuel.set"])
                         , (["--flow", "architect"], ["started"])
-                        , (["--flow", "chief"], ["started"])
                         ]
                         $ \(flag, begun) -> do
                             fresh <- newWorld
@@ -154,30 +130,12 @@ spec = describe "state over the doubles" $ do
                                            )
 
             it
-                "refuses an engineer, 10x or architect init over a run no branch of which runs that flow, as before"
+                "refuses an engineer, 10x or architect init over a run"
                 $ \_ -> do
-                    let engineer = []
-                        tenX = ["--flow", "10x"]
-                        architect = ["--flow", "architect"]
-                        chief = ["--flow", "chief"]
-                        standalone =
-                            [ (held, [], flag)
-                            | held <- [engineer, tenX, architect]
-                            , flag <- [engineer, tenX, architect]
-                            ]
-                        atHub = [(chief, [], flag) | flag <- [engineer, tenX, architect]]
-                        requested pick = [["fuel.set", "balanced"], [pick]]
-                        otherBranch =
-                            [ (chief, requested "route.engineer", tenX)
-                            , (chief, requested "route.engineer", architect)
-                            , (chief, requested "route.10x", engineer)
-                            ]
-                        inBlocks =
-                            [(chief, requested "route.blocks", flag) | flag <- [engineer, tenX, architect]]
-                    for_ (standalone <> atHub <> otherBranch <> inBlocks) $ \(held, picks, flag) -> do
+                    let flags = [[], ["--flow", "10x"], ["--flow", "architect"]]
+                    for_ [(held, flag) | held <- flags, flag <- flags] $ \(held, flag) -> do
                         fresh <- newWorld
                         run <- startedIn fresh held
-                        for_ picks $ \argv -> succeeded =<< state fresh ("record" : argv)
 
                         refused <- state fresh (["init", "--notes", "/other"] <> flag)
 
@@ -188,7 +146,7 @@ spec = describe "state over the doubles" $ do
                                            [ "state init: --notes /other - the worktree holds unfinished run "
                                                 <> run
                                                 <> " in /notes"
-                                           , "fix: state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+                                           , "fix: state next goes on with it, or state stop <reason> <why> ends it"
                                            ]
                                        )
 

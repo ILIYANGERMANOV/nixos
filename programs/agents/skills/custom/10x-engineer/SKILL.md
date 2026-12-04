@@ -100,11 +100,6 @@ Intake -> Gather -> Propose the breakdown -> user confirms
 
   A child's `state` records its hand-back in your run; `state next` names
   any it missed.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) when you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known
-  (`state record --help`). Refusals, overrides, voids and stuck questions
-  are logged as events.
 - **Facts.** Record `user_needed '<text>'` the moment the user must act
   by hand, `instructed <kind> '<words>'` for the user's words. `stopgap`
   comes last, only when no typed command fits. `state record --help` says
@@ -236,7 +231,7 @@ Add each task, in the plan's order, with
 title is one line naming the task. Pass `--repo <owner>/<repo>` and
 `--worktree <absolute path>` (`~` expanded). `--after <id>,...` names the
 tasks it waits on to merge. `--flow` names the role that leads its run:
-`engineer` by default, else `10x`, `architect` or `chief`.
+`engineer` by default, else `10x` or `architect`.
 `--shape round_on:<url>` makes a round task on that PR: its child skips
 `ready`, and its READY settles it `kept`. `--plan parent_decided` marks a
 task whose plan is already settled: its child skips the refine passes and
@@ -365,11 +360,9 @@ with none named, `state next` prints the record. Record its branch's head,
 `state record task head <id> <sha>`, here and after each fixer's push. A
 task is delivered when its work is done and its PR is left open for the user,
 not merged: `state record task <id> delivered <url>`. Notify as the engineer skill's Ship
-does in a run with no parent: the PR's `## What & Why` and its optional next
-steps, each ready to paste: `/qa <PR>` in a fresh session for a UI or runtime
-change, `/chief feedback for <PR>: ...` for a review or feedback, and
-`/address-pr-feedback <PR>` when others commented. Only the user runs
-them. `state next` spawns no dependent of a parked task. Never offer to run the app:
+does in a run with no parent: the PR's `## What & Why` and, for a UI or
+runtime change, the optional next step `/qa <PR>` in a fresh session, ready
+to paste. Only the user runs it. `state next` spawns no dependent of a parked task. Never offer to run the app:
 run it only when the user asks, on a port in 3000-3099, and give the URL. A QA
 Fail the user reports is a comment from the user.
 
@@ -386,7 +379,6 @@ Merge order, safest first:
    What, why: <one line each>
    Risk: <low/medium/high and why>
    Rulings: <each, or none>
-   Optional: /chief feedback for <PR URL>: ...
 ```
 
 The user approves on GitHub. Push one line saying how many PRs wait.

@@ -5,7 +5,7 @@ Usage: state task add <id> <title> --base on_default|on_epic:<name>|on_task:<id>
                       [--shape own_pr|round_on:<url>]
                       [--plan child_confirms|parent_decided]
                       [--repo <owner/name>] [--worktree <path>]
-                      [--flow engineer|10x|architect|chief|review]
+                      [--flow engineer|10x|architect|review]
 
   Add a task: at the breakdown step it drafts the plan, past it the task joins
   the plan
@@ -29,6 +29,6 @@ Available options:
                            (default child_confirms)
   --repo <owner/name>      the GitHub repo its work lands in
   --worktree <path>        the worktree its child run starts in
-  --flow engineer|10x|architect|chief|review
+  --flow engineer|10x|architect|review
                            the flow its child run follows (default engineer)
   -h,--help                Show this help text

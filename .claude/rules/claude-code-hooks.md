@@ -117,7 +117,7 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   line naming `state brief --self`. An agent already bound keeps its job.
   With no run in its cwd, a worker gets nothing: its prompt is its brief.
   `UserPromptExpansion` of a typed lead skill (`/engineer`,
-  `/10x-engineer`, `/architect` or `/chief`), and `PreToolUse` on `Skill`
+  `/10x-engineer` or `/architect`), and `PreToolUse` on `Skill`
   naming one, tell it to begin with `state` and mark it a lead. The typed
   expansion's `command_args` are stashed as the run's goal, logged when its
   `state init` binds; `resume <run>` never is.

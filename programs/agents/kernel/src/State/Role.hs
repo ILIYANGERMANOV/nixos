@@ -3,9 +3,7 @@ rung of the chain a question climbs. A role is a named flow with a rung; the
 other agents (researchers, implementers, fixers) are workers that run one step
 and lead nothing, so they are no entry here. Adding a role is a 'FlowName'
 constructor, its 'flowText' and its 'role' arm; @flows/steps.nix@ names it in a row's
-@flows@, which "State.Table" checks against 'roles'. A flow runs inline as a
-branch of a larger one under a 'Scope' named after it: 'scopeFlow' reads the
-scope back as the flow, and 'rungAt' the rung a question asked there climbs from.
+@flows@, which "State.Table" checks against 'roles'.
 
 The steps the roles' flows draw that no layer lists: each pick, with
 its labels, and each skip. Their events carry no data, so each outcome is
@@ -26,9 +24,6 @@ module State.Role (
     leads,
     runnerRole,
     roleText,
-    scopeFlow,
-    flowAt,
-    rungAt,
     drawnSteps,
     drawnOutcomes,
     drawnDecoders,
@@ -42,7 +37,7 @@ import Data.Aeson (Object)
 import Data.Aeson.Types (Parser)
 import Data.Function (on)
 import Data.List (find, nubBy)
-import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Maybe (listToMaybe)
 import State.Category.Effect (Handler (..), Unhandled)
 import State.Category.Flow (
     AgentRole (..),
@@ -51,15 +46,12 @@ import State.Category.Flow (
     Name (..),
     Runner (..),
     roleText,
-    scopeNames,
-    unqualify,
  )
 import State.Category.Fuel (
     Fuel,
     PerFuel,
     SkipWhen (Never),
     atFuel,
-    parseByName,
  )
 import State.Category.Graph (OpenGraph, graph)
 import State.Category.Step (
@@ -70,7 +62,6 @@ import State.Category.Step (
  )
 import State.Category.Ty (KnownTy (..), NotSum, TyOf (..), TyVal)
 import State.Flow.Role.Architect (architect)
-import State.Flow.Role.Chief (chief, discussion)
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
@@ -111,8 +102,8 @@ graphOf flowName = case (role flowName).flow of
     SomeFlow flow -> either (error . ("the flow does not glue: " <>) . show) id (graph flow)
 
 {- | A named flow's handler, @Handle PickHandler@, removes only its picks: its
-questions stay open, so a flow nested in another (a forked engineer, a
-chief's branch) raises them to the enclosing flow. They bubble up to the
+questions stay open, so a flow nested in another (a forked engineer)
+raises them to the enclosing flow. They bubble up to the
 run's root, where the principal answers them: handled here once, as the
 flow is registered. So are its waits on a PR's CI or merge, which only a
 flow that ships PRs raises.
@@ -133,11 +124,6 @@ role flowName = case flowName of
         RoleDef
             (AgentRole (flowText flowName))
             (SomeFlow (Handle AskHandler (Handle AwaitHandler architect)))
-            Lead
-    ChiefFlow ->
-        RoleDef
-            (AgentRole (flowText flowName))
-            (SomeFlow (Handle AskHandler (Handle AwaitHandler chief)))
             Lead
     ReviewFlow ->
         RoleDef
@@ -163,7 +149,6 @@ leads agent =
         EngineerFlow -> True
         TenXFlow -> True
         ArchitectFlow -> True
-        ChiefFlow -> True
         ReviewFlow -> False
 
 {- | The role of a group's children: the agents', or the role that leads
@@ -173,34 +158,6 @@ runnerRole :: Runner -> AgentRole
 runnerRole = \case
     Agents agent -> agent
     ChildRuns flowName -> (role flowName).name
-
-{- | The flow a scope runs inline: a scope named after a flow's wire name,
-@Scope "10x" tenX@, runs that flow. The chief's @discussion@ runs as the
-architect's, at its rung. Other scopes (@security@) run no flow
-of their own.
--}
-scopeFlow :: Name -> Maybe FlowName
-scopeFlow = \case
-    scope | scope == discussion -> Just ArchitectFlow
-    Name scope -> parseByName flowText scope >>= inline
-  where
-    -- The architect's @review@ scope forks review-leads: no review flow runs inline there.
-    inline = \case
-        ReviewFlow -> Nothing
-        EngineerFlow -> Just EngineerFlow
-        TenXFlow -> Just TenXFlow
-        ArchitectFlow -> Just ArchitectFlow
-        ChiefFlow -> Just ChiefFlow
-
--- | The flow running at this state: the innermost scope around it that runs one, else the run's own.
-flowAt :: FlowName -> StateName -> FlowName
-flowAt runFlow (StateName at) = case reverse (mapMaybe scopeFlow (scopeNames (fst (unqualify at)))) of
-    innermost : _ -> innermost
-    [] -> runFlow
-
--- | The rung a question asked at this state climbs from: that of the flow running there.
-rungAt :: FlowName -> StateName -> Rung
-rungAt runFlow asked = (role (flowAt runFlow asked)).rung
 
 {- | Once per name: two flows drawing one name draw one step, or the step
 table's check finds two readers of one event.

@@ -109,11 +109,6 @@ who owns each decision.
   `gh pr checks <n>` once, then act or end the turn. Never in a loop.
 - **Least overhead.** One PR and few commits is fine. Shape commits and the PR
   however is easiest and safest, unless the user asks otherwise.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) as you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known
-  (`state record --help`). Refusals, overrides, voids and stuck questions
-  are logged as events.
 - **Facts.** `user_needed`, `instructed`, `stopgap` last:
   `state record --help`.
 
@@ -290,10 +285,8 @@ and CI runs.
   `--org <owner>` for an org repository).
   A missing secret is a `Security` question.
 - On green and simplified, `gh pr ready <n>`, then, in a run with no parent,
-  notify, pasting the body's `## What & Why` and optional next
-  steps: `/qa <PR>` in a fresh session for a UI or
-  runtime change, `/chief feedback for <PR>: ...` for a review or
-  feedback, and `/address-pr-feedback <PR>` when others commented. Only
-  the user runs them.
+  notify, pasting the body's `## What & Why` and, for a UI or runtime
+  change, the optional next step `/qa <PR>` in a fresh session. Only the
+  user runs it.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.
