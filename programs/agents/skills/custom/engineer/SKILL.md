@@ -88,8 +88,9 @@ who owns each decision.
   the run relies on: the notes file is `--kind notes`, a researcher's file
   `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line and rerun it. Then hand back, or
-  with no parent tell the user `/engineer resume <run>`.
+  "<step>"`; refused, run each `fix:` line and rerun it. Then run what
+  `state next` prints: its launch line starts the successor. With none, hand
+  back, or with no parent tell the user `/engineer resume <run>`.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
