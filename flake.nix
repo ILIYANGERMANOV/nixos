@@ -358,11 +358,13 @@
               root = self;
             }).kategory;
           # `just dry-run` runs it, see its default.nix.
-          dryrun =
+          inherit
             (import ./adapters/claude-code.nix {
               inherit inputs pkgs;
               root = self;
-            }).dryrun;
+            })
+            dryrun
+            ;
           # The same harness in OpenCode on DeepSeek, in ~/.opencode-kategory:
           # `nix run github:ILIYANGERMANOV/nixos#opencode-kategory`.
           opencode-kategory =
