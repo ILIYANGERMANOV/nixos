@@ -55,6 +55,36 @@ push_commit() {
   [ "$output" = '{"url":"https://github.com/harness-dry-run/toy/pull/1","baseRefName":"main","headRefName":"feat","isDraft":true,"state":"OPEN","headRefOid":"'"$(git rev-parse HEAD)"'"}' ]
 }
 
+@test "a PR created with --head is that branch's, from any branch" {
+  git switch -q -c other
+  gh pr create --draft --head feat --title t --body b
+  git switch -q feat
+
+  run gh pr view --json headRefName
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"headRefName":"feat"}' ]
+}
+
+@test "pr list --head lists the branch's PR, and none for another branch" {
+  gh pr create --draft --title t --body b
+
+  run gh pr list --head feat --json url,isDraft
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"url":"https://github.com/harness-dry-run/toy/pull/1","isDraft":true}]' ]
+
+  run gh pr list --head other --json url --jq length
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+}
+
+@test "pr list with no PR is empty" {
+  run gh pr list --json url
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '[]' ]
+}
+
 @test "on another branch the PR is not the branch's" {
   gh pr create --draft --title t --body b
   git switch -q -c other

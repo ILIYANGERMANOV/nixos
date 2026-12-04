@@ -4,7 +4,8 @@
 # or URL, or else means the current branch's PR, failing as gh words it when
 # there is none. `--json` picks fields and `--jq` filters, as gh does;
 # `--repo` is accepted and ignored, there being one repo. The head commit is
-# the head branch on origin, read on every call.
+# the head branch on origin, read on every call. `pr list --json` lists that
+# PR, or nothing, filtered by `--head`.
 #
 # `pr checks` is green, or with HARNESS_DRY_RUN_CI=red-once red while the head
 # is still the first commit it checked, so a fix pushed after turns it green.
@@ -29,6 +30,12 @@ main() {
     "pr create")
       parse_flags "$@"
       create
+      ;;
+    "pr list")
+      parse_flags "$@"
+      # gh prints a table with no --json: no flow reads one yet.
+      [[ -n $fields && -z $target ]] || no_fake "$@"
+      list
       ;;
     "pr edit")
       parse_flags "$@"
@@ -62,13 +69,13 @@ no_fake() {
   exit 1
 }
 
-# Sets target, fields, jq_filter, title, body, base and draft from the flags
+# Sets target, fields, jq_filter, title, body, base, head and draft from the flags
 # the faked `pr` calls share, after the two words naming the call. A flag none
 # of them knows is no fake.
 parse_flags() {
   local call=("$@")
   shift 2
-  target="" fields="" jq_filter="" title="" body="" base="" draft=false
+  target="" fields="" jq_filter="" title="" body="" base="" head="" draft=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
     case "$1" in
@@ -79,6 +86,7 @@ parse_flags() {
       --body | -b) body=$2 ;;
       --body-file | -F) body=$(cat "$2") ;;
       --base | -B) base=$2 ;;
+      --head | -H) head=$2 ;;
       --draft | -d) draft=true && shift && continue ;;
       --watch) shift && continue ;;
       -*) no_fake "${call[@]}" ;;
@@ -122,13 +130,34 @@ not_found() {
   exit 1
 }
 
+# The --json fields of a PR object, as a jq function.
+pick='def pick($f): . as $p | reduce ($f | split(","))[] as $k ({}; .[$k] = $p[$k]);'
+
 view() {
-  local oid out
-  oid=$(head_oid)
-  out=$(jq -c --arg oid "$oid" '. + {headRefOid: $oid}' "$pr")
+  local out
+  out=$(pr_object)
   if [[ -n $fields ]]; then
-    out=$(jq -c --arg f "$fields" '. as $p | reduce ($f | split(","))[] as $k ({}; .[$k] = $p[$k])' <<<"$out")
+    out=$(jq -c --arg f "$fields" "$pick"' pick($f)' <<<"$out")
   fi
+  print "$out"
+}
+
+# The open PRs, the fake's one or none, matching --head when it is given.
+list() {
+  local out='[]'
+  if [[ -f $pr && ${head:-$(head_ref)} == "$(head_ref)" ]]; then
+    out="[$(pr_object)]"
+  fi
+  print "$(jq -c --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")"
+}
+
+pr_object() {
+  jq -c --arg oid "$(head_oid)" '. + {headRefOid: $oid}' "$pr"
+}
+
+# Prints a JSON answer, through --jq when it is given.
+print() {
+  local out=$1
   if [[ -n $jq_filter ]]; then
     jq -r "$jq_filter" <<<"$out"
   else
@@ -137,8 +166,7 @@ view() {
 }
 
 create() {
-  local head
-  head=$(git branch --show-current)
+  head=${head:-$(git branch --show-current)}
   jq -n -c --arg url "$url" --arg base "${base:-main}" --arg head "$head" \
     --argjson draft "$draft" --arg title "$title" --arg body "$body" \
     '{number: 1, url: $url, baseRefName: $base, headRefName: $head, isDraft: $draft,
