@@ -98,9 +98,9 @@ let
     # claude-code-remote is not a connector: Remote Control's bridge
     # delivers it, so add_repo and subscribe_pr_activity stay.
     disableClaudeAiConnectors = true;
-    enabledPlugins = {
-      "typescript-lsp@claude-plugins-official" = true;
-    };
+    # Claude Code's switch for the Workflow tool: 0 uses since Dec 1, ~8.3k
+    # tokens on every first turn.
+    disableWorkflows = true;
   };
 
   # The factory's sessions and subagents get its profile's instructions on top

@@ -1,0 +1,10 @@
+# ASD-STE100 Issue 9, rule 5.1: a procedural sentence has at most 20 words.
+# Backs "Short sentences." in the instructions' "Writing for people". Words
+# joined by a hyphen or apostrophe count once.
+extends: occurrence
+message: "Sentence of more than 20 words. Split it in two."
+link: https://www.asd-ste100.org/
+level: warning
+scope: sentence
+max: 20
+token: '\b\w[\w''-]*'

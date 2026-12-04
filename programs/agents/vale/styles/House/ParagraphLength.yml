@@ -1,0 +1,12 @@
+# ASD-STE100 Issue 9, Section 6 (Descriptive writing): a paragraph has at most
+# 6 sentences. Backs "Bullets over paragraphs. No walls of text." in the
+# instructions' "Writing for people". A sentence end is terminal punctuation
+# followed by a space or the end of the paragraph. The lookbehind skips the
+# common abbreviations "e.g.", "i.e.", "etc." and "vs.", so they never end one.
+extends: occurrence
+message: "Paragraph of more than 6 sentences. Use bullets or split it."
+link: https://www.asd-ste100.org/
+level: warning
+scope: paragraph
+max: 6
+token: '(?<!\b(?:e\.g|i\.e|etc|vs))[.!?](?:\s|$)'

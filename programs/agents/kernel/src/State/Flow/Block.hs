@@ -76,8 +76,8 @@ agree = Loop "plan" (gather :> propose)
 type AgreeS = LoopS (GatherS :>> ProposeS)
 
 {- | The agent's choice, until it has enough: spawn a researcher on a fact
-gap, in the background, or interview the user. More researchers may follow
-any answer; @enough@ waits for every researcher to hand back, then merges
+gap, or interview the user. More researchers may follow any answer;
+@enough@ waits for every researcher to hand back, then merges
 their notes. Its meters are the researchers and the questions; at either cap
 the user is asked whether to go on, and @extend@ grants both again.
 -}

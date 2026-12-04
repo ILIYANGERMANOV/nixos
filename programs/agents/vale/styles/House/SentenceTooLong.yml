@@ -1,0 +1,10 @@
+# ASD-STE100 Issue 9, Section 6 (Descriptive writing): a descriptive sentence
+# has at most 25 words. Past that it is an error, not a warning. Rule numbers
+# move between issues, so the section is cited.
+extends: occurrence
+message: "Sentence of more than 25 words. Split it."
+link: https://www.asd-ste100.org/
+level: error
+scope: sentence
+max: 25
+token: '\b\w[\w''-]*'
