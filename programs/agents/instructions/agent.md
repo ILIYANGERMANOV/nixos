@@ -6,7 +6,8 @@ Base instructions for every agent.
 
 - Without a Skill tool, or for a skill the Skill tool refuses, invoking a
   skill means reading `~/.claude/skills/<name>/SKILL.md` and following it,
-  with your prompt as its input. A skill already in your context is loaded: never read it again.
+  with your prompt as its input. A skill already in your context is loaded:
+  never read it again.
 - Before starting a branch, `git fetch origin main`. Branch from `origin/main`
   and diff against it, so you never build on or compare with a stale checkout.
 
