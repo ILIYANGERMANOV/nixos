@@ -622,7 +622,7 @@ jobReply steps name input call job = case job of
                 <$> telling name bound (bindAnswer steps name call bind slot bound)
     Ends end -> replyOf job <$> agentsEnded steps input call end
 
-{- | The context limits @STATE_CONTEXT_LIMITS@ names (@hooks/context.json@):
+{- | The context limits @AGENT_CONTEXT_LIMITS@ names (@hooks/context.json@):
 none when it names no file, so the hook records nothing. A file that does not
 read is told.
 -}
@@ -630,7 +630,7 @@ contextLimits ::
     (Environment :> es, RoFileSystem :> es) =>
     Eff es (Either Text (Maybe ContextLimits))
 contextLimits =
-    lookupEnv "STATE_CONTEXT_LIMITS" >>= \case
+    lookupEnv "AGENT_CONTEXT_LIMITS" >>= \case
         Nothing -> pure (Right Nothing)
         Just path ->
             FileSystem.readText path <&> \case
@@ -642,7 +642,7 @@ contextLimits =
                         (Aeson.eitherDecodeStrict (encodeUtf8 text))
   where
     unread path why =
-        "state hook context: STATE_CONTEXT_LIMITS "
+        "state hook context: AGENT_CONTEXT_LIMITS "
             <> Text.pack path
             <> ": "
             <> why

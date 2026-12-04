@@ -1,5 +1,5 @@
 {- | A lead's self-resume over the test doubles (#649): its context crossing
-the limits @STATE_CONTEXT_LIMITS@ names, handover mode's spawns, and the
+the limits @AGENT_CONTEXT_LIMITS@ names, handover mode's spawns, and the
 relay a launcher asks before it starts a successor. The test stands in for
 the launcher: it runs @state relay@ and starts the successor's session.
 -}
@@ -36,7 +36,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             contextOf final
                 `shouldSatisfy` maybe False ("context past its final limit" `Text.isInfixOf`)
 
-    it "records nothing when STATE_CONTEXT_LIMITS names no file" $ \world -> do
+    it "records nothing when AGENT_CONTEXT_LIMITS names no file" $ \world -> do
         _ <- drive world atResearch
 
         said <- hook world "context" (contextAt 0 1000000)
@@ -163,7 +163,7 @@ limited world = do
         "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
     modifyIORef'
         world
-        (\w -> w {env = Map.insert "STATE_CONTEXT_LIMITS" limitsFile w.env})
+        (\w -> w {env = Map.insert "AGENT_CONTEXT_LIMITS" limitsFile w.env})
   where
     limitsFile = "/etc/context.json"
 

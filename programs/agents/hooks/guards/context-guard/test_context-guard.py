@@ -3,7 +3,9 @@
 How a backend reads the context from its transcript is the backend's test.
 """
 
+import json
 import os
+from pathlib import Path
 
 from agent_hook import Agent, AgentId, ContextSize, Note, Role
 from guard_harness import SUBAGENT, Case, after_tool_event, guard_cases, observe
@@ -19,8 +21,23 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
     ("Context 300k", "the lead warns at 300k", (LEAD, ContextSize(300_600, 298_600))),
     ("over the 400k", "the lead stops at 400k", (LEAD, ContextSize(400_600, 398_600))),
     (
-        "`/<role> resume <run>` in a fresh session",
-        "the lead's stop tells the user to resume its run in a fresh session",
+        "prepare the handover",
+        "the lead's warning prepares its handover",
+        (LEAD, ContextSize(300_600, 298_600)),
+    ),
+    (
+        "enter handover mode: spawn no new work (a researcher at most)",
+        "the lead's stop enters handover mode",
+        (LEAD, ContextSize(400_600, 398_600)),
+    ),
+    (
+        "A successor session then takes the run on by itself",
+        "the lead's stop names the successor session that self-resumes the run",
+        (LEAD, ContextSize(400_600, 398_600)),
+    ),
+    (
+        "If none starts, tell the user to run `/<role> resume <run>` in a fresh session",
+        "the lead's stop has the user resume its run when no successor starts",
         (LEAD, ContextSize(400_600, 398_600)),
     ),
     (
@@ -39,8 +56,8 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
         (LEAD, ContextSize(400_600, 398_600)),
     ),
     (
-        "stop now",
-        "another 10k past the budget says stop again",
+        "hand over now",
+        "another 10k past the budget says hand over again",
         (LEAD, ContextSize(410_600, 408_600)),
     ),
     (
@@ -67,6 +84,16 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
         "`state handover --reason context",
         "an engineer's stop hands its run over before it hands back",
         (ENGINEER, ContextSize(350_600, 348_600)),
+    ),
+    (
+        "enter handover mode",
+        "an engineer's stop enters handover mode",
+        (ENGINEER, ContextSize(350_600, 348_600)),
+    ),
+    (
+        "commit, push and hand back naming it",
+        "an engineer's warning is any role's",
+        (ENGINEER, ContextSize(260_600, 258_600)),
     ),
     (
         "hand back a short note",
@@ -146,3 +173,46 @@ def test_silence(want: Note, given: tuple[Agent | None, ContextSize | None]) -> 
 
 def test_malformed_input_says_nothing() -> None:
     assert observe([GUARD], "not json") == SILENT
+
+
+TEST_SIZED = {
+    "main": {"warn": 10_000, "stop": 20_000},
+    "roles": {},
+    "other": {"warn": 5_000, "stop": 8_000},
+}
+
+
+def write_test_sized(directory: Path) -> Path:
+    """A test-sized limits file, as a probe writes one."""
+    limits = directory / "context.json"
+    _ = limits.write_text(json.dumps(TEST_SIZED))
+    return limits
+
+
+def overridden(path: Path) -> dict[str, str]:
+    return {**os.environ, "AGENT_CONTEXT_LIMITS": str(path)}
+
+
+def test_override_sets_the_limits(tmp_path: Path) -> None:
+    limits = write_test_sized(tmp_path)
+    event = after_tool_event(ContextSize(10_600, 9_000), LEAD)
+    match observe([GUARD], event, overridden(limits)):
+        case Note(context=str(told)):
+            assert "Context 10k, budget 20k" in told
+        case silent:
+            raise AssertionError(f"no notice: {silent}")
+
+
+def test_override_drops_a_role_it_does_not_name_to_other(tmp_path: Path) -> None:
+    limits = write_test_sized(tmp_path)
+    event = after_tool_event(ContextSize(8_600, 7_000), ENGINEER)
+    match observe([GUARD], event, overridden(limits)):
+        case Note(context=str(told)):
+            assert "over the 8k budget" in told
+        case silent:
+            raise AssertionError(f"no notice: {silent}")
+
+
+def test_unreadable_override_says_nothing(tmp_path: Path) -> None:
+    event = after_tool_event(ContextSize(400_600, 398_600), LEAD)
+    assert observe([GUARD], event, overridden(tmp_path / "missing.json")) == SILENT

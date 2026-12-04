@@ -213,7 +213,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
-| `state-context` | after every tool | records a lead's context crossing its warn and final limits (`STATE_CONTEXT_LIMITS`): past the final one its run drains for a self-resume | `crossings` | best effort |
+| `state-context` | after every tool | records a lead's context crossing its warn and final limits (`AGENT_CONTEXT_LIMITS`): past the final one its run drains for a self-resume | `crossings` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -255,16 +255,24 @@ Guards stop common accidents before a tool runs
 When several deny, each reason is told, in the order above.
 
 The context guard speaks at the warn limit, at the stop limit, then every
-10k tokens past it. At the warn limit it also says: never run a check over
-about 4 minutes yourself. Past the stop:
+10k tokens past it. Its limits are
+[`hooks/context.json`](../../programs/agents/hooks/context.json), which
+`state-context` reads too. `AGENT_CONTEXT_LIMITS` in the session's
+environment names another file of that shape for both, such as a
+test-sized one for a probe. At the warn limit it also says: never run a
+check over about 4 minutes yourself, and the top-level lead prepares its
+handover. Past the stop:
 
 - **A subagent** commits, pushes and hands back a short note, so a fresh
-  agent continues from the log. An `engineer` first runs `state note` and
-  `state handover --reason context`.
-- **The top-level lead** commits and pushes. Leading a `state` run, it runs
-  `state note` and `state handover --reason context`, runs each `fix:` line
-  a refused handover prints, and asks the user to run `/<role> resume <run>`
-  in a fresh session
+  agent continues from the log. An `engineer` first enters handover mode
+  and runs `state note` and `state handover --reason context`.
+- **The top-level lead** commits and pushes. Leading a `state` run, it
+  enters handover mode: it spawns no new work, a researcher at most, and
+  lets the agents at work hand back. Then it runs `state note` and
+  `state handover --reason context`, runs each `fix:` line a refused
+  handover prints, and ends its session as `state next` says: a successor
+  session takes the run on. If none starts, it asks the user to run
+  `/<role> resume <run>` in a fresh session
   ([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)). Any
   other session writes a short note to its notes dir instead.
 

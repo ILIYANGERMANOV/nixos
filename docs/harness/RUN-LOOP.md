@@ -264,8 +264,9 @@ from the same state.
   ([what it says](GUARDRAILS.md#guards)). A `state` lead runs `state note`
   and `state handover`, which refuses while a run the user started has no
   goal, or a written plan is not registered. A subagent's caller then spawns a fresh one; for a top-level
-  lead, the user runs `/<role> resume <run>` in a fresh session, whose
-  first command is `state init --resume <run>`.
+  lead, a successor session takes the run on, or with none the user runs
+  `/<role> resume <run>` in a fresh session, whose first command is
+  `state init --resume <run>`.
 - **A child run.** A 10x or chief wakes a child that waits with `RESUME
   <child>`; the parent's log records `Resumed`.
 

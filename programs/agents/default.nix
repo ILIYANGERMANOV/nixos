@@ -117,6 +117,7 @@ let
     inherit pkgs haskell;
     inherit (flows) steps;
     vocabulary = ./hooks/vocabulary.json;
+    contextLimits = ./hooks/context.json;
   };
   profiles = import ./profiles {
     inherit (profileLib) mkProfile;

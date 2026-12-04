@@ -52,7 +52,12 @@ in
     script = builtins.readFile ./wait-guard/wait-guard.py;
   };
   secret = guard "secret-guard" { script = builtins.readFile ./secret-guard/secret-guard.py; };
-  context = guard "context-guard" { script = builtins.readFile ./context-guard/context-guard.py; };
+  # Its default limits, hooks/context.json, which the kernel's wrapper names too.
+  context = guard "context-guard" {
+    script = builtins.replaceStrings [ "@context@" ] [ "${../context.json}" ] (
+      builtins.readFile ./context-guard/context-guard.py
+    );
+  };
 
   # The hook module declaring them, for a profile's `hooks`.
   hooks = ./hooks.nix;

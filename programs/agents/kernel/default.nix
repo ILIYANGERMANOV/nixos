@@ -21,6 +21,9 @@
   haskell,
   steps,
   vocabulary,
+  # hooks/context.json, the context limits the context guard reads too:
+  # AGENT_CONTEXT_LIMITS's default, so a session's own value overrides both.
+  contextLimits,
 }:
 let
   inherit (pkgs) lib;
@@ -173,6 +176,7 @@ pkgs.runCommand "state"
     for bin in state state-hook; do
       makeWrapper "${built}/bin/$bin" "$out/bin/$bin" \
         --set STATE_STEPS ${steps} \
+        --set-default AGENT_CONTEXT_LIMITS ${contextLimits} \
         --suffix PATH : ${fallbackPath}
     done
   ''
