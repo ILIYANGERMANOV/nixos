@@ -46,16 +46,18 @@ let
       ./roles
       ./instructions
     ];
-    exempt = [
-      ./instructions/topics/fuel.md
-      ./skills/custom/self-improve
-    ];
-    allowed = [
-      {
-        file = ./skills/custom/engineer/SKILL.md;
-        labels = [ "Low:" ];
-      }
-    ];
+    exempt = [ ./skills/custom/self-improve ];
+    rendered = map (skill: skill + "/SKILL.md") (lib.attrValues fuelSkills);
+  };
+  # Each Fuel role's skill, by its `state render fuel --role` name: the skill
+  # pastes that role's rows, and kernel/rendered.nix holds them equal.
+  fuelSkills = {
+    engineer = ./skills/custom/engineer;
+    "10x" = ./skills/custom/10x-engineer;
+    architect = ./skills/custom/architect;
+    review-lead = ./skills/custom/pragmatic-review;
+    researcher = ./skills/custom/researcher;
+    refactorer = ./skills/custom/refactor;
   };
   glossaryLib = import ./lib/passes/glossary.nix {
     inherit pkgs lib;
@@ -495,12 +497,11 @@ in
     {
       name = "rendered";
       path = import ./kernel/rendered.nix {
-        inherit pkgs state;
+        inherit pkgs state fuelSkills;
         engineer = ./skills/custom/engineer;
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
         review = ./skills/custom/pragmatic-review;
-        fuel = ./instructions/topics/fuel.md;
         agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };

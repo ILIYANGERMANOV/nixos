@@ -81,6 +81,21 @@ Anything the user says must hold, including in a reply to your question, is a
 requirement. No requirements - nothing, an empty string, `no requirements` - is
 the default review; do not ask for any.
 
+## Fuel rows
+
+Your Fuel rows, as the review-lead: how many review agents you spawn and
+which fix gets a full review, by the Fuel in your prompt.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Reviewers per plan | up to 5 | up to 8 | up to 100 |
+| Retries per reviewer | up to 1 | up to 1 | up to 2 |
+| Successors per reviewer | up to 1 | up to 2 | up to 3 |
+| Requirement groups | up to 1 | up to 4 | all |
+| Review agents | `state reviewers`, or the Low sweep | `state reviewers`, one per group | `state reviewers`, one per group |
+| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
+| Large fix widens on | rewritten history | rewritten history | history, size, file count |
+
 ## Requirements are authoritative
 
 A requirement comes from the engineer who wrote the code, and they know where

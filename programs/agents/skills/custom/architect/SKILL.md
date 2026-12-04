@@ -187,7 +187,7 @@ area's rule files.
 ## Review
 
 `review` spawns a review-lead on the code, branch or PR the talk names,
-under the Fuel's Reviewers cap. Its prompt names the target: the
+as many as your Reviewers Fuel row allows. Its prompt names the target: the
 review-lead gets the step's brief at its start. Relay its findings into the
 talk as it hands back, each at its level: a broken law is `[Design]`, a layer breach
 `[Architecture]`, a bug `[Code]`.
@@ -318,7 +318,7 @@ whether to go on: yes is `state record extend <why>`, no is
   which row holds what and how to close it.
 - **Fuel** is in your instructions: a `Fuel:` line in your prompt is
   `state record fuel.set <level>` at the first state, `fuel`; else ask it
-  once, when `state next` says.
+  once, when `state next` says. Your Fuel rows, below, cap the talk.
 - **Writing.** Follow "Writing for people". Restate confirmed decisions;
   never re-ask them. Code blocks stay under ~45 characters wide.
 
@@ -330,6 +330,17 @@ hand-back arrives, pipe it into `state handback <role>` if you recorded its
 spawn by hand, or if `state next` or `state show` still counts that worker
 as running (a `SPAWN` still advised, or an await still waiting on it);
 otherwise never.
+
+## Fuel rows
+
+Your Fuel rows: how many researchers, questions and reviewers the talk may
+spawn or ask, by your run's Fuel.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Researchers | up to 10 | up to 60 | up to 200 |
+| Discussion questions | up to 50 | up to 200 | up to 500 |
+| Reviewers | up to 2 | up to 10 | up to 30 |
 
 ## States
 

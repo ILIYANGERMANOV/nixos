@@ -103,14 +103,11 @@ A higher Fuel never allows less than a lower one
 - The kernel is the one source: each cap and skip is a `PerFuel` value in
   the flow term
   ([`Fuel.hs`](../../programs/agents/kernel/src/State/Category/Fuel.hs)).
-- `state render fuel --flow <flow>` prints the rows that vary by Fuel. A cap
-  equal at every Fuel, such as CI fixes, is not in it.
-- The agents read the table in
-  [`fuel.md`](../../programs/agents/instructions/topics/fuel.md). A Nix
-  check fails when a rendered row is not a whole line of it
-  ([`rendered.nix`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/rendered.nix#L54)).
-- Four rows of `fuel.md` are prose only, not kernel: Skill dry run, Review
-  agents, Large fix widens on, DEEP security.
+- `state render fuel --role <role>` prints one role's rows that vary by
+  Fuel. A cap equal at every Fuel, such as CI fixes, is not in it.
+- Each role reads only its own rows, pasted into the skill it preloads. A Nix
+  check fails when a pasted block differs from the render
+  ([`rendered.nix`](../../programs/agents/kernel/rendered.nix)).
 - No skill, role or instruction may repeat a Fuel row: the
   [`modes`](../../programs/agents/lib/passes/modes.nix) pass fails the build.
 
