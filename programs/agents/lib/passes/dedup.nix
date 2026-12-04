@@ -13,7 +13,9 @@ let
     profile:
     let
       files = map (fragment: fragment.file) (
-        lib.unique (profile.instructions.forAll ++ profile.instructions.forLead)
+        lib.unique (
+          profile.instructions.forAll ++ profile.instructions.forLead ++ profile.instructions.forRole
+        )
       );
       found =
         map (skill: "skill ${skill}") (duplicates profile.skills)
@@ -71,6 +73,23 @@ let
         }
       )
     )) "dedup: let one file through at two layers";
+    assert lib.assertMsg (throws (
+      dedup (
+        clean
+        // {
+          instructions = instructions.append clean.instructions (
+            instructions.mkInstructions {
+              forRole = [
+                (instructions.mkFragment {
+                  layer = "role";
+                  inherit file;
+                })
+              ];
+            }
+          );
+        }
+      )
+    )) "dedup: let one file through at two layers across forAll and forRole";
     pkgs.writeText "dedup-check" "";
 in
 {

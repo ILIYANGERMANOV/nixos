@@ -285,6 +285,7 @@ sliceScenes =
         SpanStarted
             ( SpanStart
                 (AgentRole "implementer")
+                (AgentRole "implementer")
                 (Harness "claude-code")
                 brief
                 Nothing

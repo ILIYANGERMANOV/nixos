@@ -8,6 +8,7 @@ module State.Cli.Shell.World (
     World (..),
     Ran (..),
     newWorld,
+    joinFamily,
     state,
     stateIn,
     inWorld,
@@ -65,6 +66,8 @@ module State.Cli.Shell.World (
     spawnedSlice,
     spawnedSliceBy,
     agentStarted,
+    agentStartedAs,
+    contextOf,
     stateCall,
     editCall,
     spawnResult,
@@ -98,7 +101,7 @@ module State.Cli.Shell.World (
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -186,16 +189,21 @@ data World = World
     , entropy :: [Word8]
     }
 
--- | The world, holding the flows' step table the build exports as @STATE_STEPS@ (kernel/default.nix).
+{- | The world, holding the flows' step table and the roles' families the
+build exports as @STATE_STEPS@ and @STATE_ROLES@ (kernel/default.nix).
+-}
 newWorld :: IO (IORef World)
 newWorld = do
     steps <- BS.readFile =<< getEnv "STATE_STEPS"
+    roles <- BS.readFile =<< getEnv "STATE_ROLES"
     newIORef
         World
-            { env = Map.fromList [("STATE_STEPS", stepsPath), ("HOME", "/home")]
+            { env =
+                Map.fromList
+                    [("STATE_STEPS", stepsPath), ("STATE_ROLES", rolesFile), ("HOME", "/home")]
             , disk =
                 Disk
-                    { files = Map.singleton stepsPath steps
+                    { files = Map.fromList [(stepsPath, steps), (rolesFile, roles)]
                     , dirs = Set.fromList ["/", "/etc", "/work", "/work/.git"]
                     , cwd = "/work"
                     }
@@ -212,6 +220,30 @@ newWorld = do
             }
   where
     stepsPath = "/etc/steps.json"
+
+-- | Where the world keeps the roles' families @STATE_ROLES@ names ('joinFamily').
+rolesFile :: FilePath
+rolesFile = "/etc/roles.json"
+
+-- | The world's roles list this role, a member of this family, as a role's @family@ in its role.nix lists it.
+joinFamily :: IORef World -> Text -> Text -> IO ()
+joinFamily world member family = modifyIORef' world $ \w ->
+    let disk = w.disk
+        listed =
+            fromMaybe
+                Map.empty
+                (decode . LBS.fromStrict =<< Map.lookup rolesFile disk.files) ::
+                Map Text Text
+     in w
+            { disk =
+                disk
+                    { files =
+                        Map.insert
+                            rolesFile
+                            (LBS.toStrict (encode (Map.insert member family listed)))
+                            disk.files
+                    }
+            }
 
 -- | One call: its exit code, its output line by line, and its stdout as written.
 data Ran = Ran {code :: Int, out :: [Text], err :: [Text], stdout :: ByteString}
@@ -585,6 +617,7 @@ appendSpan role =
         ( SpanStarted
             ( SpanStart
                 (AgentRole role)
+                (AgentRole role)
                 (Harness "claude-code")
                 ("brief of " <> role)
                 Nothing
@@ -747,9 +780,19 @@ spawnCall agent = "toolu_" <> agent
 
 -- | A subagent @a1@ of this role starting in the worktree.
 agentStarted :: Text -> LBS.ByteString
-agentStarted role =
+agentStarted role = agentStartedAs role "a1"
+
+-- | The @context@ of a hook's reply printed, if any.
+contextOf :: Ran -> Maybe Text
+contextOf said = case decodeStrictText (Text.concat said.out) of
+    Just (Object reply) | Just (String context) <- KeyMap.lookup "context" reply -> Just context
+    _ -> Nothing
+
+-- | A subagent of this role and id starts.
+agentStartedAs :: Text -> Text -> LBS.ByteString
+agentStartedAs role agent =
     hookEvent
-        (object ["id" .= String "a1", "role" .= role])
+        (object ["id" .= agent, "role" .= role])
         ["event" .= String "agentStart"]
 
 -- | The lead about to edit a file in the worktree.

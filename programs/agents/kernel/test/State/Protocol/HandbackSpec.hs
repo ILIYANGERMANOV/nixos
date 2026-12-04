@@ -69,6 +69,7 @@ import State.Run.RunGen (
     g,
     happyPath,
     loadSteps,
+    loadStepsWith,
     plainTask,
     refTo,
     runAt,
@@ -193,6 +194,21 @@ typing = describe "typeHandback" $ do
                 [ Event.WorkerHandedBack (AgentRole "implementer") (oneLine "FAILED tests red")
                 , slicesEnd 1 BriefFailed
                 ]
+
+    it "ends its slice on a READY by a role in the implementer's family" $ do
+        builders <- loadStepsWith (Map.singleton "builder" "implementer")
+        typeHandback
+            builders
+            g
+            atImplement
+            (Just sha)
+            next
+            (AgentRole "builder")
+            Nothing
+            (Just s1)
+            "READY built\nBrief: v1"
+            (parsed "READY built\nBrief: v1")
+            `shouldBe` Right (Typed [slicesEnd 1 BriefDone] Nothing)
 
     it "refuses an implementer's hand-back that names no slice" $
         typeHandback
@@ -537,6 +553,7 @@ typing = describe "typeHandback" $ do
             ( fixEvents
                 <> [ Event.SpanStarted
                         ( Event.SpanStart
+                            (AgentRole "fixer")
                             (AgentRole "fixer")
                             (Event.Harness "claude-code")
                             "fix"

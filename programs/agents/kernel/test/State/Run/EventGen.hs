@@ -241,14 +241,17 @@ genEvent =
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
-        , SpanStarted
-            <$> ( SpanStart . AgentRole
-                    <$> genText
-                    <*> Gen.mapMaybe parseHarness genText
-                    <*> genText
-                    <*> Gen.maybe (SpanId <$> genIJsonNatural)
-                    <*> Gen.maybe genText
-                )
+        , do
+            role <- AgentRole <$> genText
+            -- Its own family, which the line leaves out, or another's.
+            family <- Gen.choice [pure role, AgentRole <$> genText]
+            SpanStarted
+                <$> ( SpanStart role family
+                        <$> Gen.mapMaybe parseHarness genText
+                        <*> genText
+                        <*> Gen.maybe (SpanId <$> genIJsonNatural)
+                        <*> Gen.maybe genText
+                    )
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha

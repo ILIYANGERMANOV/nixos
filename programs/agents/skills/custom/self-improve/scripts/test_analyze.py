@@ -2788,9 +2788,11 @@ class TestStartUpByJob:
     def test_the_kernel_brief_heading_names_the_job(
         self, home: Home, kernel: Kernel
     ) -> None:
-        # Given: the brief the installed kernel prints for an implementer
+        # Given: the brief the installed kernel prints for an implementer's step
         _ = kernel.start("r1")
-        brief = kernel.state("r1", "brief", "implementer")
+        brief = kernel.state(
+            "r1", "brief", "implementer", "--section", "implement_slice"
+        )
         home.session(
             "s1", idle_main(), {"a": ("implementer", "A", subagent(brief, USED))}
         )

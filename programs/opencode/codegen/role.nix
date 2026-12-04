@@ -93,5 +93,6 @@ let
       ++ map preload agent.skills
     );
 in
-# The roles' files, by name, each given `instructions`' forAll on top of its own.
+# The roles' files, by name, each given `instructions`' forAll and forRole on top
+# of its own.
 agents: instructions: lib.mapAttrs (_: render instructions) agents

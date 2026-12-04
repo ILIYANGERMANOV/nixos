@@ -155,19 +155,45 @@ def test_a_state_call_in_the_agents_own_worktree_is_allowed(
 
 
 @flavors
-@pytest.mark.parametrize(
-    ("role", "said"),
-    [
-        ("engineer", "the `state init` line"),
-        ("implementer", "A question that blocks your work"),
-    ],
-)
-def test_a_spawned_engineer_or_worker_is_told_how_its_work_begins(
-    flavor: str, tmp_path: Path, role: str, said: str
+def test_a_spawned_engineer_is_told_its_run_starts_at_its_state_init_line(
+    flavor: str, tmp_path: Path
 ) -> None:
-    started = recorded("SubagentStart") | {"cwd": str(tmp_path), "agent_type": role}
+    started = recorded("SubagentStart") | {
+        "cwd": str(tmp_path),
+        "agent_type": "engineer",
+    }
 
-    assert said in additional_context(answer(flavor, "SubagentStart", started))
+    told = additional_context(answer(flavor, "SubagentStart", started))
+
+    assert "the `state init` line" in told
+
+
+@flavors
+def test_a_spawned_worker_with_no_run_in_its_cwd_is_told_nothing(
+    flavor: str, tmp_path: Path
+) -> None:
+    started = recorded("SubagentStart") | {
+        "cwd": str(tmp_path),
+        "agent_type": "implementer",
+    }
+
+    assert answer(flavor, "SubagentStart", started) == {}
+
+
+@flavors
+def test_a_spawned_worker_at_a_run_with_no_open_job_is_told_state_brief_self(
+    flavor: str, tmp_path: Path
+) -> None:
+    own = worktree(tmp_path / "own")
+    _ = state_run(own, f"state init --notes {tmp_path}/notes/")
+    started = recorded("SubagentStart") | {
+        "cwd": str(own),
+        "agent_type": "implementer",
+    }
+
+    told = additional_context(answer(flavor, "SubagentStart", started))
+
+    assert "`state brief --self`" in told
 
 
 @flavors
@@ -214,11 +240,13 @@ def test_a_called_engineer_skill_is_told_it_begins_with_state(
 
 
 def answer(flavor: str, event: str, payload: JsonObject) -> JsonObject:
-    """What Claude reads back from the flavor's hooks for `payload`."""
+    """What Claude reads back from the flavor's hooks for `payload`, run in its
+    `cwd` as Claude runs them (the snapshot's `hook_runs_in_cwd`)."""
     commands = hook_commands(flavor, event, matched_on(payload))
     assert len(commands) == 1, commands
     done = subprocess.run(
         commands[0].split(" "),
+        cwd=cast("str", payload["cwd"]),
         input=json.dumps(payload),
         capture_output=True,
         text=True,

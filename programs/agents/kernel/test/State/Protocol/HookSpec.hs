@@ -15,17 +15,20 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isSpace)
 import Data.Either (isLeft)
+import Data.Foldable (for_)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (forAll, (===))
+import Hedgehog (evalIO, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
-import State.Category.Graph (Node (..), Place (..))
+import State.Category.Fuel (Fuel (Balanced))
+import State.Category.Graph (Node (..), OpenGraph (..), Place (..))
 import State.Category.Step (stepName)
 import State.Protocol.Advice (Readiness (..))
 import State.Protocol.Binding (
@@ -40,10 +43,11 @@ import State.Run.Event (
     Branch (..),
     DraftPr (..),
     Envelope (..),
-    Event (Restarted, SpanStarted, Spawned, Stopped, Voided),
+    Event (Restarted, SpanEnded, SpanStarted, Spawned, Stopped, Took, Voided),
     Harness (..),
     Session (..),
     SessionId (..),
+    SpanEnding (..),
     SpanStart (..),
     Stop (..),
     StopReason (..),
@@ -54,12 +58,27 @@ import State.Run.Event (
     unreported,
     verbatimText,
  )
-import State.Run.EventGen (line, logOf, run, runId, started)
+import State.Run.EventGen (fuelSet, line, logOf, run, runId, started)
+import State.Run.Fold (RunState (..))
 import State.Run.Id (SpanId (..))
-import State.Run.RunGen (childOf, commit, loadSteps, plainTask, runAt, tenXAt)
+import State.Run.RunGen (
+    architectGraph,
+    childOf,
+    commit,
+    g,
+    loadSteps,
+    loadStepsWith,
+    pickOf,
+    plainTask,
+    reviewGraph,
+    runAt,
+    spawnedIn,
+    tenXAt,
+ )
 import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Review (Outcome (..))
+import State.Table (Steps, agentRoles)
 import System.Environment (getEnv)
 import Test.Hspec (
     Spec,
@@ -628,6 +647,27 @@ spec = describe "the hooks" $ do
                 ["refactorer", "reviewer", "checker", "implementer", "Explore"]
                 `shouldBe` replicate 5 Nothing
 
+    describe "a family's member" $ do
+        it
+            "opens, follows, warns on and closes its family's fan as its head does, for any member listed"
+            . hedgehog
+            $ do
+                members <-
+                    forAll
+                        ( Map.fromList
+                            <$> Gen.list
+                                (Range.linear 1 4)
+                                ( (,) . ("m-" <>)
+                                    <$> Gen.text (Range.linear 1 6) Gen.lower
+                                    <*> Gen.element ["researcher", "reviewer"]
+                                )
+                        )
+                steps' <- evalIO (loadStepsWith members)
+                for_ (Map.toList members) $ \(name, family) -> do
+                    fanOf steps' (AgentRole name) === fanOf steps' (AgentRole family)
+                    trackedRole steps' (agentOf name)
+                        === (AgentRole name <$ trackedRole steps' (agentOf family))
+
     describe "hook record ids" $ do
         let ids =
                 take 2
@@ -676,7 +716,14 @@ spec = describe "the hooks" $ do
                         Startup
                         ( runAt
                             [ SpanStarted
-                                (SpanStart (AgentRole role) (Harness "claude-code") "b" Nothing Nothing)
+                                ( SpanStart
+                                    (AgentRole role)
+                                    (AgentRole role)
+                                    (Harness "claude-code")
+                                    "b"
+                                    Nothing
+                                    Nothing
+                                )
                             ]
                         )
                 )
@@ -765,6 +812,48 @@ reviewLeadJson = object ["id" .= ("a2" :: Text), "role" .= ("review-lead" :: Tex
 
 reviewLead :: Agent
 reviewLead = Agent (Just (AgentId "a2")) (Just (AgentRole "review-lead"))
+
+-- | A subagent of this role.
+agentOf :: Text -> Agent
+agentOf name = Agent (Just (AgentId "a3")) (Just (AgentRole name))
+
+{- | How a fan takes a role: what its spawn records at each place of the
+flows that fork it, the warning off each advice, whether the run follows its
+hand-back and reads it, and where a research loop stands once its span
+opened at the gather and once it ended.
+-}
+fanOf :: Steps -> AgentRole -> ([[Event]], [Maybe Text], [Bool], Bool, [Node])
+fanOf steps role =
+    ( [ spawnedAt steps graph' (At place) role
+      | graph' <- graphs
+      , place <- placesOf graph'
+      ]
+    , [ offAdvice steps (At place) advised role
+      | advised <- agentRoles steps
+      , place <- placesOf g
+      ]
+    , [followedAt steps g state role | state <- [opened, closed]]
+    , tracked steps role
+    , map (.at) [opened, closed]
+    )
+  where
+    graphs = [g, reviewGraph, architectGraph]
+    placesOf graph' =
+        Set.toList
+            (Set.fromList (map fst (Map.keys graph'.edges)) <> Map.keysSet graph'.groupStates)
+    -- Seq 0 starts the run, 1 sets its Fuel, 2 and 3 pick research and spawn: 4 starts the span.
+    spawn =
+        spanStartOf
+            steps
+            (Harness "claude-code")
+            Nothing
+            (Spawn spawnCall role "research" Nothing)
+    openedAt =
+        [fuelSet Balanced]
+            <> spawnedIn "gather"
+            <> [SpanStarted spawn, Took mempty (pickOf "gather" "enough")]
+    opened = runAt openedAt
+    closed = runAt (openedAt <> [SpanEnded (SpanId 4) NoHandback unreported])
 
 -- | A call of session @s@ at @/w@ by this agent, the lead none, in Claude Code.
 called :: Maybe Agent -> Call

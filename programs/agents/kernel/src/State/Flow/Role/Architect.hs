@@ -11,7 +11,6 @@ module State.Flow.Role.Architect (architect, ArchitectS) where
 
 import State.Category.Effect (Eff (PickE), Handler (PickHandler))
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -25,6 +24,7 @@ import State.Category.Ty (TyOf (..))
 import State.Flow.Block (DiscussS, delegates, discuss)
 import State.Flow.Combinator (upTo, upToByFuel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
+import State.Step.Fan qualified as Fan
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Ticket (Sing (..), TicketStep (..))
 
@@ -58,7 +58,7 @@ architect =
     reviewerLimit = upToByFuel 2 10 30
     -- Run by @flows/steps.nix@'s runner of @review_code@, which "State.Table" checks.
     reviewers :: Group 'Ctx
-    reviewers = Group "reviewers" (Agents (AgentRole "review-lead"))
+    reviewers = Group "reviewers" (Agents Fan.reviewLead)
 
 type ArchitectS =
     DoS Fuel

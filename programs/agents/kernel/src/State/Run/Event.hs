@@ -449,11 +449,15 @@ newtype Harness = Harness Text
 parseHarness :: Text -> Maybe Harness
 parseHarness raw = if Text.null raw then Nothing else Just (Harness raw)
 
-{- | A subagent as its spawn saw it: its role, its harness, its brief in
-full, the span of the agent that spawned it, and the model the spawn asked for.
+{- | A subagent as its spawn saw it: its role and that role's family, its
+harness, its brief in full, the span of the agent that spawned it, and the
+model the spawn asked for. The family is read at the spawn, so the fold
+matches the worker to its fan from the log alone.
 -}
 data SpanStart = SpanStart
     { role :: AgentRole
+    , family :: AgentRole
+    -- ^ The role whose fan it joins ("State.Table"'s 'State.Table.familyOf'): its own role, unless the list puts it in another's.
     , harness :: Harness
     , brief :: Text
     , parent :: Maybe SpanId

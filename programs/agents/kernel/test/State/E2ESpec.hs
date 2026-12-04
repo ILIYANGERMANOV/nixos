@@ -2655,7 +2655,8 @@ spec = describe "the state binary" $ do
             it "gives a refactorer its step's task and the stop rule" $ \repo -> do
                 _ <- drive bin repo []
                 stopRule <- succeeded =<< state bin repo ["render", "stop-rule"]
-                brief <- succeeded =<< state bin repo ["brief", "refactorer"]
+                brief <-
+                    succeeded =<< state bin repo ["brief", "refactorer", "--section", "refactor"]
                 take 1 brief `shouldBe` ["## refactor"]
                 brief `shouldSatisfy` (stopRule `isSuffixOf`)
 
@@ -2669,16 +2670,24 @@ spec = describe "the state binary" $ do
                             (atReview <> childRound "R1")
                     fixer <- succeeded =<< state bin repo ["brief", "fixer"]
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
-                    for_ ["researcher", "implementer", "refactorer", "fixer"] $ \role -> do
-                        brief <- succeeded =<< state bin repo ["brief", role]
-                        brief
-                            `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
+                    for_
+                        [ ("researcher", "research")
+                        , ("implementer", "implement_slice")
+                        , ("refactorer", "refactor")
+                        , ("fixer", "fix")
+                        ]
+                        $ \(role, step) -> do
+                            brief <- succeeded =<< state bin repo ["brief", role, "--section", step]
+                            brief
+                                `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
 
             it "gives a review-lead the plan-wrong line, not the stop rule" $ \repo -> do
                 _ <- drive bin repo []
                 planWrong <- succeeded =<< state bin repo ["render", "plan-wrong"]
                 stopRule <- succeeded =<< state bin repo ["render", "stop-rule"]
-                brief <- succeeded =<< state bin repo ["brief", "review-lead"]
+                brief <-
+                    succeeded
+                        =<< state bin repo ["brief", "review-lead", "--section", "review_code"]
                 brief `shouldSatisfy` (planWrong `isSuffixOf`)
                 brief `shouldSatisfy` (not . any (`elem` stopRule))
 
@@ -3417,6 +3426,26 @@ spec = describe "the state binary" $ do
                     said `shouldBe` [[], [], []]
 
             describe "tell how work begins" $ do
+                let twoSlices =
+                        Record ["fuel.set", "balanced"]
+                            : toSliceStep
+                                <> [ Slicing ["add", "s1", "Build", "one"]
+                                   , Slicing ["add", "s2", "Build", "two"]
+                                   , Record ["slice.done"]
+                                   ]
+                    sliceBrief repo slice = succeeded =<< state bin repo ["brief", "implementer", "--slice", slice]
+                    spawnSlice repo agent brief =
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "spawn"
+                                (spawnedWith repo "implementer" agent (Text.unlines brief))
+                    begin repo agent =
+                        replyField "context"
+                            <$> ( succeeded
+                                    =<< hook hookBin repo "begin" (agentStarted repo (worker agent "implementer"))
+                                )
                 it "tell a spawned engineer its run starts at its prompt's init line" $ \repo -> do
                     said <-
                         succeeded
@@ -3425,15 +3454,36 @@ spec = describe "the state binary" $ do
                     replyField "context" said
                         `shouldSatisfy` maybe False ("the `state init` line" `Text.isInfixOf`)
 
-                it "give a spawned implementer what state brief implementer gives" $ \repo -> do
-                    _ <- drive bin repo []
-                    brief <- succeeded =<< state bin repo ["brief", "implementer"]
+                it
+                    "give two implementers spawned one at a time each its own slice, kept when one resumes"
+                    $ \repo -> do
+                        _ <- drive bin repo twoSlices
+                        [one, two] <- traverse (sliceBrief repo) ["s1", "s2"]
 
-                    said <-
-                        succeeded
-                            =<< hook hookBin repo "begin" (agentStarted repo (worker "i1" "implementer"))
+                        _ <- spawnSlice repo "i1" one
+                        first <- begin repo "i1"
+                        _ <- spawnSlice repo "i2" two
+                        resumed <- begin repo "i1"
+                        second <- begin repo "i2"
 
-                    replyField "context" said `shouldBe` Just (Text.unlines brief)
+                        [first, resumed, second] `shouldBe` map (Just . Text.unlines) [one, one, two]
+
+                it
+                    "give an implementer started while two slices are open the state brief --self line, which lists both"
+                    $ \repo -> do
+                        _ <- drive bin repo twoSlices
+                        [one, two] <- traverse (sliceBrief repo) ["s1", "s2"]
+                        _ <- spawnSlice repo "i1" one
+                        _ <- spawnSlice repo "i2" two
+
+                        said <- begin repo "i1"
+                        refused <- state bin repo ["brief", "--self"]
+
+                        said `shouldSatisfy` maybe False ("`state brief --self`" `Text.isInfixOf`)
+                        filter ("fix: " `Text.isPrefixOf`) refused.err
+                            `shouldBe` [ "fix: state brief implementer --slice s1"
+                                       , "fix: state brief implementer --slice s2"
+                                       ]
 
                 it "tell a typed /engineer it begins with state" $ \repo -> do
                     said <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
@@ -4279,7 +4329,11 @@ built = [SliceHandback "s1" ready, Merged "s1"]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
-atImplement =
+atImplement = toSliceStep <> drawn
+
+-- | From the start to @slice@: the plan confirmed, the draft PR and a first commit on it.
+toSliceStep :: [Act]
+toSliceStep =
     [ Record ["gather.research"]
     , Spawn "researcher"
     , Record ["gather.interview"]
@@ -4291,7 +4345,6 @@ atImplement =
         <> [Planned]
         <> refinePasses
         <> [Record ["confirm.confirmed"], OpenPr, Commit]
-        <> drawn
 
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]

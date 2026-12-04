@@ -57,6 +57,63 @@ let
       }
     ];
   };
+  sectionsLib = import ./lib/passes/sections.nix {
+    inherit pkgs lib;
+    roots = [
+      ./roles
+      ./skills
+      ./instructions
+      ./profiles
+      ./flows/steps.nix
+    ];
+    allowed = [
+      {
+        file = ./skills/custom/researcher/SKILL.md;
+        phrase = "Read this section only.";
+        task = "p3";
+      }
+      {
+        file = ./skills/custom/researcher/references/proposal.md;
+        phrase = "Your prompt names this file and one section of it";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "the researcher skill's `references/proposal.md` `## Simplify`";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "the researcher skill's `references/proposal.md` `## Standards`";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "prompted per the researcher skill's `## Callers`";
+        task = "p3";
+      }
+      {
+        file = ./skills/custom/engineer/SKILL.md;
+        phrase = "filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md` says";
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/engineer/references/blockers.md;
+        phrase = "prompted per `## Callers` in the researcher skill";
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/10x-engineer/SKILL.md;
+        phrase = "`## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.";
+        task = "p14";
+      }
+      {
+        file = ./skills/custom/10x-engineer/references/brief.md;
+        phrase = "the stop rule paragraph from `## The stop rule` in ~/.claude/skills/engineer/references/blockers.md";
+        task = "p14";
+      }
+    ];
+  };
   glossaryLib = import ./lib/passes/glossary.nix {
     inherit pkgs lib;
     file = ./instructions/topics/glossary.md;
@@ -114,7 +171,7 @@ let
       ];
       rules = [
         {
-          owner = ./instructions/agent.md;
+          owner = ./roles/shared/common.md;
           phrases = [
             phrase.handbackWords
             phrase.handbackCap
@@ -315,6 +372,8 @@ let
     inherit (roleLib) mkRole discover;
     derived = deriveLib.derive flows.table;
   };
+  # Each role's family, as the kernel reads it (lib/role.nix's `families`).
+  families = roleLib.families roles;
   # `ctx`: the review diff in a cached folder, on PATH in every session.
   ctx = import ./ctx { inherit pkgs; };
   # `state` and `state-hook`: the flows' event log, advice and hooks (the
@@ -322,6 +381,7 @@ let
   state = import ./kernel {
     inherit pkgs haskell;
     inherit (flows) steps;
+    roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
@@ -340,6 +400,26 @@ let
       ;
     inherit (pkgs) ast-grep;
   };
+
+  # Law: every role's render holds roles/shared/common.md exactly once, and the
+  # lead's render none of it. The base profile is in every setup, and no other
+  # profile lists it.
+  commonCheck =
+    let
+      inherit (profiles.base) instructions;
+      common = toString ./roles/shared/common.md;
+      held = files: lib.count (file: toString file == common) files;
+      wrong = lib.filterAttrs (
+        _: role: held (instructionsLib.renderRole instructions role.instructions) != 1
+      ) roles;
+    in
+    assert lib.assertMsg (
+      wrong == { }
+    ) "common: these roles do not hold common.md exactly once: ${toString (lib.attrNames wrong)}";
+    assert lib.assertMsg (
+      held (instructionsLib.renderLead instructions) == 0
+    ) "common: the lead's render holds common.md";
+    pkgs.writeText "common-check" "";
 
   # A folded profile narrowed to what this host can run: servers whose secrets it
   # lacks dropped, secret names resolved to their paths. Its hook files become
@@ -449,8 +529,16 @@ in
       path = dedupLib.check;
     }
     {
+      name = "common";
+      path = commonCheck;
+    }
+    {
       name = "modes";
       path = modesLib.check;
+    }
+    {
+      name = "sections";
+      path = sectionsLib.check;
     }
     {
       name = "glossary";
@@ -474,7 +562,7 @@ in
     }
     {
       name = "roles";
-      path = builtins.deepSeq roles roleLib.check;
+      path = builtins.deepSeq roles (roleLib.check ./roles);
     }
     {
       name = "flows";
@@ -504,6 +592,21 @@ in
         agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };
+    }
+    {
+      # The families reach `state` with no environment of the caller's, as a
+      # hook, a sandbox or a dry run calls it: `state roles` lists each.
+      name = "state-roles";
+      path = pkgs.runCommand "state-roles" { } ''
+        env -i ${state}/bin/state roles > listed
+        ${lib.concatStrings (
+          lib.mapAttrsToList (name: family: ''
+            grep -Fxq ${lib.escapeShellArg "${name} ${family}"} listed \
+              || { echo "state roles lacks ${name} ${family}:" >&2; cat listed >&2; exit 1; }
+          '') families
+        )}
+        touch "$out"
+      '';
     }
   ];
 }

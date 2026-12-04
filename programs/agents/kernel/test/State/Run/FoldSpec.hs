@@ -552,6 +552,7 @@ spec = describe "State.Run.Fold" $ do
                                , SpanStarted
                                     ( SpanStart
                                         implementer
+                                        implementer
                                         (Harness "claude-code")
                                         "Slice: s1\nBrief: v1\n"
                                         Nothing
@@ -565,7 +566,9 @@ spec = describe "State.Run.Fold" $ do
     describe "a lead's spans" $ do
         let fixer = AgentRole "fixer"
             explorer = AgentRole "Explore"
-            started' role = SpanStarted (SpanStart role (Harness "claude-code") "fix it" Nothing Nothing)
+            started' role =
+                SpanStarted
+                    (SpanStart role role (Harness "claude-code") "fix it" Nothing Nothing)
             ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY fixed") unreported
             afterLog events = replay g (logOf (Started (startOf Engineer (ByUser OwnPr)) :| events))
             open events =
@@ -599,6 +602,7 @@ spec = describe "State.Run.Fold" $ do
                 briefed slice =
                     SpanStarted
                         ( SpanStart
+                            implementer
                             implementer
                             (Harness "claude-code")
                             ("Slice: " <> slice <> "\nBrief: v1\n")
@@ -1636,7 +1640,8 @@ gatherBudgets = describe "the gather's choice" $ do
     spawns n = concat (replicate n (spawnedIn "gather" <> [bind]))
     bind = spanStart researcher
     spanStart role =
-        SpanStarted (SpanStart role (Harness "claude-code") "research" Nothing Nothing)
+        SpanStarted
+            (SpanStart role role (Harness "claude-code") "research" Nothing Nothing)
     {- A researcher's return ends its span: the oldest of its role, as a
     hand-back by hand names no agent id ('returnOf'). Its span is known only
     once the lines are numbered, so it names seq 0, the run's start, which

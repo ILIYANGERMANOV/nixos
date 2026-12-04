@@ -18,7 +18,7 @@ Available commands:
   record                   Record an event: 'state record --help' lists them
   handback                 Record a role's hand-back, read from stdin
   next                     Print the next action, its facts and the step's task
-  brief                    Print a role's brief, one section, or a child's task
+  brief                    Print a role's brief, a part of it, or this worker's
   show                     Print where the run is and what it holds
   override                 Move the run to a state by hand, saying why
   void                     Void a line logged in error, by its seq, saying why
@@ -52,6 +52,7 @@ Available commands:
   gap                      Move a gap on: a fix proposed, fixed, or won't fix
   report                   Print a fixed report over every run, as TSV
   sql                      Run one read-only SELECT on the run store, as TSV
+  roles                    Print each role and its family
   help                     Print this help
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck
