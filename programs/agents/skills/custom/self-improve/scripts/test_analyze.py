@@ -19,6 +19,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import tempfile
 from contextlib import closing, redirect_stdout
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,8 @@ import analyze
 import pytest
 from bash_commands import Parsed, Unparsable, parse
 from bash_corpus import PARSED
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 # What a transcript line can hold, spelled out so the builders stay checked.
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
@@ -332,15 +335,20 @@ def row(report: str, slug: str, first_cell: str) -> list[str]:
 
 
 def index_rows(report: str) -> list[list[str]]:
-    """The index's rows: slug, line range and headline."""
+    """The index's rows: slug, Read offset, Read limit and headline."""
     header, *rows = section(report, "index").strip().splitlines()
-    assert header == "section|lines|headline"
-    return [line.split("|", 2) for line in rows]
+    assert header == "section|offset|limit|headline"
+    return [line.split("|", 3) for line in rows]
 
 
 def headline(report: str, slug: str) -> str:
     """The index's headline for section `slug`."""
-    return {name: text for name, _, text in index_rows(report)}[slug]
+    return {name: text for name, _, _, text in index_rows(report)}[slug]
+
+
+def read(report: str, offset: int, limit: int) -> list[str]:
+    """The lines the Read tool returns for `offset` (1-based) and `limit`."""
+    return report.splitlines()[offset - 1 : offset - 1 + limit]
 
 
 @pytest.fixture
@@ -388,21 +396,37 @@ def busy_home(home: Home) -> None:
 
 
 class TestLayout:
-    def test_each_index_range_spans_exactly_its_section(self, home: Home) -> None:
+    def test_each_index_row_s_read_returns_exactly_its_section(
+        self, home: Home
+    ) -> None:
         # Given
         busy_home(home)
         # When
         report = home.report("--since", at(0), "--compare", at(100))
-        # Then: line A is the heading, line B its last line, a blank or the end after it
-        lines = report.splitlines()
+        # Then: the read starts at the heading and stops before a blank or the end
         rows = index_rows(report)
-        for slug, span, _ in rows:
-            first, last = map(int, span.split("-"))
-            assert lines[first - 1] == f"## {slug}"
-            assert not any(line.startswith("## ") for line in lines[first:last])
-            assert lines[last : last + 1] in ([], [""])
+        for slug, offset, limit, _ in rows:
+            first, *body = read(report, int(offset), int(limit))
+            assert first == f"## {slug}"
+            assert not any(line.startswith("## ") for line in body)
+            after = read(report, int(offset) + int(limit), 1)
+            assert after in ([], [""])
+        lines = report.splitlines()
         headings = [line[3:] for line in lines if line.startswith("## ")]
-        assert headings == ["summary", "index", *(slug for slug, _, _ in rows)]
+        assert headings == ["summary", "index", *(slug for slug, *_ in rows)]
+
+    def test_the_legend_s_head_limit_reads_through_the_index(self, home: Home) -> None:
+        # Given
+        busy_home(home)
+        report = home.report("--since", at(0))
+        legend = read(report, 2, 1)[0]
+        # When
+        limit = int(legend.split("Read this head with limit ", 1)[1].split(",")[0])
+        head = read(report, 1, limit)
+        # Then: the head ends with the whole index, the first section follows
+        rows = index_rows(report)
+        assert head[-2:] == [section(report, "index").strip().splitlines()[-1], ""]
+        assert read(report, limit + 1, 1) == [f"## {rows[0][0]}"]
 
     def test_the_index_headline_carries_the_section_s_key_numbers(
         self, home: Home
@@ -410,7 +434,7 @@ class TestLayout:
         # Given
         busy_home(home)
         # When
-        rows = {slug: headline for slug, _, headline in index_rows(home.report())}
+        rows = {slug: headline for slug, _, _, headline in index_rows(home.report())}
         # Then
         assert (
             rows["reruns"] == "reruns with nothing changed since the same check: 2, 2m"
@@ -2719,6 +2743,125 @@ class TestStartUp:
         ]
 
 
+USED: JsonObject = {"input_tokens": 1000}  # any first call, so an agent has a start-up
+
+
+class TestStartUpByJob:
+    def test_a_brief_step_heading_names_the_job(self, home: Home) -> None:
+        # Given
+        brief = "Slice: s1\n\n## implement_slice\n\nBuild it.\n\n## later_step\n"
+        home.session(
+            "s1", idle_main(), {"a": ("implementer", "A", subagent(brief, USED))}
+        )
+        # When / Then
+        assert row(home.report(), "startup", "implementer implement_slice")[1] == "1"
+
+    def test_a_brief_with_no_step_heading_is_its_role(self, home: Home) -> None:
+        # Given: a heading that is no kernel step
+        brief = "## Review the diff\n\ngo"
+        home.session("s1", idle_main(), {"a": ("reviewer", "A", subagent(brief, USED))})
+        # When / Then
+        assert row(home.report(), "startup", "reviewer")[1] == "1"
+
+    def test_a_lead_is_named_by_its_first_command(self, home: Home) -> None:
+        # Given: one session opened by /engineer then /clear, one by free text
+        led = Transcript().command(0, "engineer").command(1, "clear")
+        home.session("s1", led.reply(2, USED))
+        home.session("s2", Transcript().human(0, "go").reply(1, USED))
+        # When
+        report = home.report()
+        # Then
+        assert row(report, "startup", "main /engineer")[1] == "1"
+        assert row(report, "startup", "main")[1] == "1"
+
+    def test_every_job_gets_a_row(self, home: Home) -> None:
+        # Given: more jobs than a capped table holds
+        roles = [f"role{k:02}" for k in range(analyze.TOP + 2)]
+        home.session(
+            "s1",
+            idle_main(),
+            {r: (r, "A", subagent("go", USED)) for r in roles},
+        )
+        # When
+        report = home.report()
+        # Then
+        assert [row(report, "startup", r)[1] for r in roles] == ["1"] * len(roles)
+        assert "more" not in section(report, "startup")
+
+    def test_the_kernel_brief_heading_names_the_job(
+        self, home: Home, kernel: Kernel
+    ) -> None:
+        # Given: the brief the installed kernel prints for an implementer
+        _ = kernel.start("r1")
+        brief = kernel.state("r1", "brief", "implementer")
+        home.session(
+            "s1", idle_main(), {"a": ("implementer", "A", subagent(brief, USED))}
+        )
+        # When / Then
+        assert row(home.report(), "startup", "implementer implement_slice")[1] == "1"
+
+
+roles = st.from_regex(r"[a-z][a-z-]{0,11}", fullmatch=True).filter(
+    lambda r: r != "main"
+)
+steps = st.from_regex(r"[a-z][a-z_]{0,15}", fullmatch=True)
+typed_commands = st.lists(st.from_regex(r"[\w:-]{1,12}", fullmatch=True), max_size=3)
+# Brief text before a step heading: no line of it can be a heading.
+preambles = st.text(alphabet=st.characters(exclude_characters="#"), max_size=40)
+
+
+@given(roles, st.text(), typed_commands)
+def test_a_subagent_job_is_its_role_or_its_role_and_a_step(
+    role: str, brief: str, typed: list[str]
+) -> None:
+    key = analyze.job_key(role, brief, typed)
+    assert key == role or key.startswith(f"{role} ")
+
+
+@given(roles, preambles, steps, st.text())
+def test_the_first_step_heading_names_the_job(
+    role: str, preamble: str, step: str, rest: str
+) -> None:
+    brief = f"{preamble}\n## {step}\n{rest}"
+    assert analyze.job_key(role, brief, []) == f"{role} {step}"
+
+
+@given(st.text(), typed_commands)
+def test_a_lead_job_is_main_then_its_first_command(
+    brief: str, typed: list[str]
+) -> None:
+    key = analyze.job_key("main", brief, typed)
+    assert key == ("main" if not typed else f"main /{typed[0]}")
+
+
+@settings(max_examples=20, deadline=None)
+@given(st.lists(st.tuples(roles, st.one_of(st.none(), steps)), max_size=6))
+def test_grouping_by_job_keeps_every_agent(jobs: list[tuple[str, str | None]]) -> None:
+    # Given: one agent per (role, step); several may share a job
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Home(Path(tmp) / "projects")
+        home.session(
+            "s1",
+            Transcript().human(0, "go").reply(1, USED),
+            {
+                f"a{k}": (
+                    role,
+                    "A",
+                    subagent(
+                        "go" if step is None else f"## {step}\n",
+                        USED,
+                    ),
+                )
+                for k, (role, step) in enumerate(jobs)
+            },
+        )
+        # When
+        report = home.report()
+    # Then: the main agent and every subagent, each counted once
+    lines = [line for line in section(report, "startup").splitlines() if "|" in line]
+    assert sum(int(line.split("|")[1]) for line in lines[1:]) == len(jobs) + 1
+
+
 class TestCompare:
     SPLIT: ClassVar[int] = 10_000
 
@@ -2773,20 +2916,20 @@ class TestCompare:
         for k in range(n):
             main = (
                 Transcript()
-                .human(start, "go")
+                .command(start, "engineer")
                 .reply(start + 1, {"input_tokens": tokens})
             )
             _ = main.bash(start + 2, "gh pr create --fill", start + 3)
             researcher = (
                 Transcript()
-                .brief(start + 5, "go")
+                .brief(start + 5, "## research\ngo")
                 .reply(start + 6, {"input_tokens": tokens})
             )
             home.session(
                 f"pr{start:.0f}-{k}", main, {"a": ("researcher", "A", researcher)}
             )
 
-    def test_cost_per_pr_by_mode_and_start_up_by_type_are_compared(
+    def test_cost_per_pr_by_mode_and_start_up_by_job_are_compared(
         self, home: Home
     ) -> None:
         # Given
@@ -2795,12 +2938,13 @@ class TestCompare:
         # When
         report = self.report(home)
         # Then: a PR costs the main agent plus its researcher
-        assert row(report, "compare", "first-call context, researcher")[1:] == [
-            "5",
-            "1k",
-            "5",
-            "3k",
-        ]
+        for job in ("researcher research", "main /engineer"):
+            assert row(report, "compare", f"first-call context, {job}")[1:] == [
+                "5",
+                "1k",
+                "5",
+                "3k",
+            ]
         assert row(report, "compare", "effective per PR, (none stated)")[1:] == [
             "5",
             "2k",

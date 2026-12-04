@@ -1,9 +1,10 @@
 # Reading the report
 
-The report is a head (title, legend, `summary`, `index`) and sections. Each
-index row is `slug|lines|headline`: read a section with `sed -n 'A,Bp'`.
+The report is a head (title, legend, `summary`, `index`) and sections. The
+legend gives the head's Read limit. Each index row is
+`section|offset|limit|headline`: Read a section with that offset and limit.
 Tables are `a|b|c` rows under one header, capped at 5 to 12 rows with
-`+N more`; `none` means empty. Ask a researcher for capped rows.
+`+N more`, except `startup`, which is uncut; `none` means empty. Ask a researcher for capped rows.
 Same transcripts give the same bytes, but live sessions keep writing inside
 an open window, so two runs differ; for an exact rerun, copy the transcripts
 and pass the copy as `--root DIR`.
@@ -27,8 +28,16 @@ and pass the copy as `--root DIR`.
 
 - `sessions`, `agent-types`, `subagents`, `skills` (`attributionSkill`): cost
   by unit, costliest first.
-- `startup`: an agent's first-call context, p50 and p90 by type, split into
-  instructions, skill listing and remainder (tool schemas, base prompt, brief).
+- `startup`: an agent's first-call context, p50 and p90 by job, every job a
+  row, most agents first (sorted by n, not cost); the headline names the
+  largest p50. Columns split it into instructions, skill listing and
+  remainder (tool schemas, base prompt, brief). A subagent's instruction
+  files show 0 in instructions and land in remainder. A subagent's job is
+  `<role> <step>`, the step being the first `## <step>` heading of its brief
+  (a kernel `state brief` section), else its role alone. Role `unknown` is a
+  subagent with no `agentType` in its metadata. A lead's job is
+  `main /<command>`, the first command typed in the session as is, built-ins
+  such as `/clear` included, else `main`.
 - `quality`: cost by the first `Fuel:` line in a brief, or an older brief's
   `Quality:` and `Size:` lines; an agent with none takes the nearest one above it. `(none stated)` is older
   than the rule, not Balanced. An agent counts in its own row, so sessions do
@@ -78,8 +87,11 @@ and pass the copy as `--root DIR`.
 - `failures`: `is_error` results, `command not found` and failed background
   tasks, grouped by command and first error line with numbers masked.
 - `compare` (with `--compare ISO`, paired with an earlier `--since`): medians
-  before and after a date by session start. A side under n = 5 is
-  `not enough data`. It is a lead, never a verdict: the loop changes under it.
+  before and after a date by session start; first-call context is per job,
+  as in `startup`. It shows the 8 most common measures, so a rare job may be
+  missing: `startup` with `--since <change date>` gives its after numbers. A
+  side under n = 5 is `not enough data`. It is a lead, never a verdict: the
+  loop changes under it.
 
 ## Blind spots
 

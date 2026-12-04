@@ -11,8 +11,8 @@ each measured at the time. Suggested options, not verdicts.
   each implementer; an implementer spawns none and hands back at the then
   150k warning. Implementers that spawned children waited past the cache: 29
   rewrites, $12 in 30 days (nixos#325).
-- **Bounded reads**: `rg -n`, then a `sed -n` range; a hook blocks reads over
-  16KB. File reads were 38% of implementer cost.
+- **Bounded reads**: `rg -n`, then Read with offset and limit; a hook blocks
+  reads over 16KB. File reads were 38% of implementer cost.
 - **Lean review passes**: one fresh subagent per pass, one shared diff file,
   mechanical checks first, pass 2 on the fix diff only. Old passes cost
   15-30M; the lean one about 80k context. Pass 2 on the fix diff alone is

@@ -32,7 +32,7 @@ from enum import Enum, auto
 from itertools import dropwhile, pairwise
 
 from agent_hook import BeforeTool, Deny, Tool, emit_result, parse_event
-from bash_commands import Loop, Parsed, Simple, Unparsable, parse
+from bash_commands import Loop, Parsed, Simple, Unparsable, is_tail_follow, parse
 
 MIN_SLEEP = 10
 # Past this context an agent hands a long check back: a wait over the 5 minute
@@ -76,8 +76,6 @@ GH_VALUE_FLAGS = {
 # read. No command without this holds one, but for a `gh` split by a quote or a
 # continuation, which stays unseen: this guards accidents, not an adversary.
 MAY_READ_CI = re.compile(r"\bgh\b")
-# GNU tail: `-f` or `-F`, alone or after flags that take no value.
-TAIL_FOLLOW = re.compile(r"-[\dqvz]*[fF]\w*|--follow(=.*)?")
 
 
 def main() -> None:
@@ -263,12 +261,6 @@ def shell_script(words: list[str]) -> str | None:
 def after(is_flag: Callable[[str], object], args: list[str]) -> list[str]:
     """What follows the first flag, nothing without one."""
     return list(dropwhile(lambda arg: not is_flag(arg), args))[1:]
-
-
-def is_tail_follow(words: list[str]) -> bool:
-    return words[:1] == ["tail"] and any(
-        TAIL_FOLLOW.fullmatch(arg) for arg in words[1:]
-    )
 
 
 def seconds(args: list[str]) -> float:

@@ -2087,15 +2087,12 @@ def research_overlaps(session: Session) -> Iterator[set[str]]:
 
 # --- Rendering ---------------------------------------------------------------
 #
-# The report is an index then sections. Each index row holds a section's line
-# range, so an agent reads only the sections it needs with `sed -n 'A,Bp'`.
+# The report is a head (title, legend, summary, index) then sections. The
+# legend gives the head's Read limit and each index row a section's Read offset
+# and limit, so an agent reads only what it needs with the Read tool.
 # Tables are `|`-separated rows under one header row; no markdown padding.
 
-LEGEND = (
-    "Read a section by its index range: sed -n 'A,Bp'. Tokens: input/cache read/"
-    f"cache write/output. Effective weighs {WEIGHTS}."
-)
-INDEX_HEADER = ["section", "lines", "headline"]
+INDEX_HEADER = ["section", "offset", "limit", "headline"]
 NONE = "none"
 
 
@@ -2121,7 +2118,7 @@ def render(
     sections = [
         sessions_table(sessions),
         agent_types(agents),
-        startup_sizes([a for _, a in agents]),
+        startup_sizes(agents),
         costliest_agents(agents),
         skills(agents),
         quality_costs(sessions),
@@ -2141,29 +2138,33 @@ def render(
         failures(calls),
         *([compare(sessions, split)] if split else []),
     ]
-    head = [
-        f"# Session report ({scope})",
-        LEGEND,
-        "",
-        "## summary",
-        *summary(sessions),
-        "",
-    ]
-    return "\n".join([*head, *indexed(sections, len(head))]).rstrip("\n") + "\n"
+    rest = ["", "## summary", *summary(sessions), ""]
+    above = 2 + len(rest)  # the title and the legend come first, one line each
+    index, blocks = indexed(sections, above)
+    head = [f"# Session report ({scope})", legend(above + len(index)), *rest, *index]
+    return "\n".join([*head, *blocks]).rstrip("\n") + "\n"
 
 
-def indexed(sections: list[Section], offset: int) -> list[str]:
-    """The index then every section, after `offset` lines of report head."""
-    # 1-based: the index heading, its header, one row per section and a blank line.
-    start = offset + len(sections) + 4
+def indexed(sections: list[Section], above: int) -> tuple[list[str], list[str]]:
+    """The index and the sections after it, below `above` lines of report head."""
+    # The index is its heading, its header, one row per section and a blank line.
+    start = above + len(sections) + 4  # 1-based, as Read's offset
     rows: list[list[str]] = []
     blocks: list[str] = []
     for s in sections:
         block = [f"## {s.slug}", *s.body]
-        rows.append([s.slug, f"{start}-{start + len(block) - 1}", s.headline])
+        rows.append([s.slug, str(start), str(len(block)), s.headline])
         blocks += [*block, ""]
         start += len(block) + 1
-    return ["## index", *table(INDEX_HEADER, rows), "", *blocks]
+    return ["## index", *table(INDEX_HEADER, rows), ""], blocks
+
+
+def legend(head_limit: int) -> str:
+    return (
+        f"Read this head with limit {head_limit}, a section with its index row's"
+        " offset and limit. Tokens: input/cache read/cache write/output."
+        f" Effective weighs {WEIGHTS}."
+    )
 
 
 def summary(sessions: list[Session]) -> list[str]:
@@ -2238,26 +2239,41 @@ def agent_types(agents: list[tuple[Session, Agent]]) -> Section:
     return Section("agent-types", lead(rows, 0, 5), table(header, rows))
 
 
-def startup_sizes(agents: list[Agent]) -> Section:
+def startup_sizes(agents: list[tuple[Session, Agent]]) -> Section:
+    """Every job's start-up, uncut: the rows to compare a context change by."""
     groups: dict[str, list[Agent]] = defaultdict(list)
-    for agent in agents:
+    for session, agent in agents:
         if agent.first_context:
-            groups[agent.kind].append(agent)
-    ranked = sorted(groups.items(), key=lambda kv: -len(kv[1]))
-    rows = [
-        [kind, str(len(group)), *startup_cells(group)] for kind, group in ranked[:TOP]
-    ]
+            groups[job_key(agent.kind, agent.brief, session.commands)].append(agent)
+    ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    rows = [[key, str(len(group)), *startup_cells(group)] for key, group in ranked]
     p50s = {
-        kind: statistics.median(a.first_context for a in group)
-        for kind, group in ranked
+        key: statistics.median(a.first_context for a in group) for key, group in ranked
     }
     largest = max(p50s, key=p50s.__getitem__, default=None)
     headline = (
         NONE if largest is None else f"largest p50 {largest} {kilo(p50s[largest])}"
     )
     # Parts are chars / 4, at p50.
-    header = ["type", "n", "p50", "p90", "instructions", "skill listing", "remainder"]
-    return Section("startup", headline, ranked_table(header, rows, len(ranked)))
+    header = ["job", "n", "p50", "p90", "instructions", "skill listing", "remainder"]
+    return Section("startup", headline, table(header, rows))
+
+
+# The `## <step>` heading `state brief <role>` opens each kernel section with.
+KERNEL_STEP = re.compile(r"^## ([a-z][a-z_]*)\s*$", re.MULTILINE)
+
+
+def job_key(kind: str, brief: str, commands: list[str]) -> str:
+    """What an agent was started for: `<role> <step>` for a subagent whose brief
+    holds a kernel step, else its role; `main /<first command>` for a lead, else `main`."""
+    match kind, commands:
+        case "main", [first, *_]:
+            return f"main /{first}"
+        case "main", []:
+            return "main"
+        case role, _:
+            step = KERNEL_STEP.search(brief)
+            return role if step is None else f"{role} {step[1]}"
 
 
 def startup_cells(group: list[Agent]) -> list[str]:
@@ -3311,7 +3327,8 @@ def measures(sessions: list[Session]) -> defaultdict[str, list[float]]:
                 out[f"effective per PR, {quality_label(quality)}"].append(cost)
         for agent in s.agents:
             if agent.first_context:
-                out[f"first-call context, {agent.kind}"].append(agent.first_context)
+                key = job_key(agent.kind, agent.brief, s.commands)
+                out[f"first-call context, {key}"].append(agent.first_context)
     return out
 
 

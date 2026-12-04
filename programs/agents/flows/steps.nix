@@ -33,6 +33,10 @@ let
     "topics/glossary.md"
   ];
 
+  # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
+  # subagent's run spawns in the foreground. A lead's text defers to it.
+  spawnMode = "in the background or not as its SPAWN line says";
+
   # A code-writing role's prose: building.md points at the engineering
   # instructions, so the two travel together, and the glossary of its brief.
   buildingProse = [
@@ -128,7 +132,7 @@ let
       };
       review_code = {
         runner = "review-lead";
-        lead = "Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
+        lead = "Review: spawn a review-lead on the code the talk names, ${spawnMode}; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
         task = "Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.";
         tools = [
           "read"
@@ -235,7 +239,7 @@ in
   steps = {
     research = {
       runner = "researcher";
-      lead = "Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task:";
+      lead = "Gather: spawn a researcher per open fact group, ${spawnMode}, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task:";
       task = "Research the open fact group your prompt names, as the researcher skill says.";
       tools = [
         "read"
