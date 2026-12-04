@@ -1391,19 +1391,24 @@ def test_the_built_adapter_hands_a_typed_skills_hook_its_name(
     assert echoed(done) == TYPED_SKILL["command_name"]
 
 
-def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
-    tmp_path: Path,
-) -> None:
-    seen = tmp_path / "seen.json"
+def recording(seen: Path) -> JsonObject:
+    """A hook that writes the event it reads to `seen` and asks to go on."""
     record = (
         "import sys; open(sys.argv[1], 'w').write(sys.stdin.read());"
         ' print(\'{"context": "go on"}\')'
     )
-    hook: JsonObject = {
+    return {
         "name": "ended",
         "tools": None,
         "command": [sys.executable, "-c", record, str(seen)],
     }
+
+
+def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
+    tmp_path: Path,
+) -> None:
+    seen = tmp_path / "seen.json"
+    hook = recording(seen)
 
     done = adapter(tmp_path, {"agentStop": [hook]}, LEAD_STOP)
 
@@ -1487,17 +1492,11 @@ def test_each_claude_error_is_its_neutral_kind(error: str, kind: ErrorKind) -> N
     assert error_kind_of(SUBAGENT_FAILED | {"error": error}) == kind
 
 
-@given(st.text() | st.none() | st.integers())
-def test_any_error_claude_sends_maps_to_a_kind_an_unseen_one_to_unknown(
+@given(st.text().filter(lambda e: e not in CLAUDE_ERRORS) | st.none() | st.integers())
+def test_any_error_claude_has_not_named_is_unknown_never_a_failed_hook(
     error: str | int | None,
 ) -> None:
-    kind = error_kind_of(SUBAGENT_FAILED | {"error": error})
-
-    match error:
-        case str() if error in CLAUDE_ERRORS:
-            assert kind == CLAUDE_ERRORS[error]
-        case _:
-            assert kind == ErrorKind.UNKNOWN
+    assert error_kind_of(SUBAGENT_FAILED | {"error": error}) == ErrorKind.UNKNOWN
 
 
 def test_a_failed_request_with_no_error_text_falls_back_to_its_details() -> None:
@@ -1619,15 +1618,7 @@ def test_the_built_adapter_runs_an_end_events_hook_and_prints_nothing_for_claude
     tmp_path: Path, event: str, payload: JsonObject, wire: JsonObject
 ) -> None:
     seen = tmp_path / "seen.json"
-    record = (
-        "import sys; open(sys.argv[1], 'w').write(sys.stdin.read());"
-        ' print(\'{"context": "go on"}\')'
-    )
-    hook: JsonObject = {
-        "name": "ended",
-        "tools": None,
-        "command": [sys.executable, "-c", record, str(seen)],
-    }
+    hook = recording(seen)
 
     done = adapter(tmp_path, {event: [hook]}, payload)
 
@@ -1833,12 +1824,7 @@ def test_an_unreadable_file_reads_back_no_line(tmp_path: Path) -> None:
 
 def test_the_built_adapter_sends_the_leads_waits_with_its_stop(tmp_path: Path) -> None:
     seen = tmp_path / "seen.json"
-    record = "import sys; open(sys.argv[1], 'w').write(sys.stdin.read())"
-    hook: JsonObject = {
-        "name": "ended",
-        "tools": None,
-        "command": [sys.executable, "-c", record, str(seen)],
-    }
+    hook = recording(seen)
     write_transcript(tmp_path / "abc123.jsonl", WATCHDOG_TURN)
 
     done = adapter(tmp_path, {"agentStop": [hook]}, at(tmp_path, LEAD_STOP))

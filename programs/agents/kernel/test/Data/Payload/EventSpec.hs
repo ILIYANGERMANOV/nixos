@@ -17,7 +17,6 @@ import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.Payload.Event (
     Decoded (..),
     RetiredEvent (..),
@@ -155,6 +154,7 @@ import State.Run.Event (
     unreported,
  )
 import State.Run.EventGen (
+    aWait,
     absolutePath,
     corrected,
     epicNamed,
@@ -200,10 +200,7 @@ import State.Run.Observation (
     Observation (..),
     SessionEndReason (..),
     errorKindText,
-    parseAttempts,
-    parseHttpStatus,
     sessionEndReasonText,
-    watchdogWait,
  )
 import State.Run.RunGen (pickOf, plainTask, securityScope)
 import State.Run.Stopgap (StopgapAt (..))
@@ -1166,11 +1163,7 @@ eventGoldens =
     researcher = AgentRole "researcher"
     implementer = AgentRole "implementer"
     agent = AgentId "a1b2"
-    waited =
-        fromMaybe (error "a test's wait: 5 attempts, HTTP 429, 150.25 s") $ do
-            tries <- parseAttempts 5
-            got <- parseHttpStatus 429
-            watchdogWait (on 36000) (on 36150.25) tries got
+    waited = aWait (on 36000) (on 36150.25) 5 429
     on = UTCTime (fromGregorian 2026 12 4)
     payments = epicNamed "payments"
     ruled =

@@ -78,7 +78,7 @@ in
     };
     # An agent whose request failed for good stops with no hand-back and no
     # agentStop: its span ends as a stop's, and the error is recorded in the
-    # runs its session is bound to (State.Cli.Shell.agentErrored).
+    # runs its session is bound to (State.Cli.Shell.agentsEnded).
     state-stop-error = {
       on = "agentError";
       command = command "stop";

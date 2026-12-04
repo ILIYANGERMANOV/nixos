@@ -70,6 +70,7 @@ module State.Run.EventGen (
     genSpanEnding,
     genUsage,
     genObservation,
+    aWait,
     genGap,
     genGapMove,
     genNonBlank,
@@ -314,6 +315,15 @@ genObservation =
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
         , WatchdogWaited <$> genWatchdogWait
         ]
+
+{- | A wait from and to these times, of this many failed attempts, the last
+with this HTTP status: a test's own, so a bad one is the test's bug.
+-}
+aWait :: UTCTime -> UTCTime -> Natural -> Natural -> WatchdogWait
+aWait from to tries got = fromMaybe (error "a test's wait is no wait") $ do
+    failed <- parseAttempts tries
+    status <- parseHttpStatus got
+    watchdogWait from to failed status
 
 -- | A wait of whole milliseconds, its end at or after its start.
 genWatchdogWait :: Gen WatchdogWait

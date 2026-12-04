@@ -19,14 +19,12 @@ import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (DiffTime, UTCTime (..), fromGregorian)
 import Hedgehog (forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Numeric.Natural (Natural)
 import State.Artifact (absPath)
 import State.Category.Graph (Node (..), Place (..))
 import State.Category.Step (stepName)
@@ -57,15 +55,12 @@ import State.Run.Event (
     unreported,
     verbatimText,
  )
-import State.Run.EventGen (line, logOf, run, runId, started)
+import State.Run.EventGen (aWait, line, logOf, run, runId, started)
 import State.Run.Id (SpanId (..))
 import State.Run.Observation (
     ErrorKind (..),
     SessionEndReason (..),
     WatchdogWait,
-    parseAttempts,
-    parseHttpStatus,
-    watchdogWait,
  )
 import State.Run.RunGen (childOf, commit, loadSteps, plainTask, runAt, tenXAt)
 import State.Run.Trigger (Trigger (..))
@@ -199,13 +194,7 @@ spec = describe "the hooks" $ do
                     )
 
         it "refuses an agent's stop that names no final message, not even null" $
-            parseHookEvent
-                ( encodeObject
-                    ( common Null
-                        <> KeyMap.fromList
-                            [("event", "agentStop"), ("running", toJSON ([] :: [Text])), ("usage", Null)]
-                    )
-                )
+            parseHookEvent (without "final_message" (agentStop Null []))
                 `shouldSatisfy` isLeft
 
         it
@@ -1062,12 +1051,6 @@ overloadedWire =
 
 overloaded :: WatchdogWait
 overloaded = aWait (on 13920) (on 13950.5) 2 529
-
-aWait :: UTCTime -> UTCTime -> Natural -> Natural -> WatchdogWait
-aWait from to tries got = fromMaybe (error "a test's wait is no wait") $ do
-    failed <- parseAttempts tries
-    status <- parseHttpStatus got
-    watchdogWait from to failed status
 
 -- | A time on 2026-12-04, by its seconds since midnight UTC.
 on :: DiffTime -> UTCTime

@@ -57,10 +57,10 @@ import State.Category.Step (
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
-    Facts (..),
     factLines,
     missedHandback,
     missedStepSpawn,
+    nothingRead,
     taskLine,
  )
 import State.Protocol.Hook (
@@ -177,7 +177,7 @@ showRun steps g state kept =
         ]
             <> concat [linkLine parent.link | ByRole parent _ _ <- [state.start.principal]]
             <> ["step: " <> stateNameText (askedAt state)]
-            <> factLines g (Facts Nothing Nothing [] []) state
+            <> factLines g nothingRead state
             <> concat
                 [ section
                     ("breakdown " <> tshow listed.seq <> ", replaced:")

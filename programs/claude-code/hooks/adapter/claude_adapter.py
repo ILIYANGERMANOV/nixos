@@ -354,16 +354,16 @@ CLAUDE_END_REASONS: Mapping[str, EndReason] = {
 
 def error_kind(error: Json) -> ErrorKind:
     match error:
-        case str() if error in CLAUDE_ERRORS:
-            return CLAUDE_ERRORS[error]
+        case str():
+            return CLAUDE_ERRORS.get(error, ErrorKind.UNKNOWN)
         case _:
             return ErrorKind.UNKNOWN
 
 
 def end_reason(reason: Json) -> EndReason:
     match reason:
-        case str() if reason in CLAUDE_END_REASONS:
-            return CLAUDE_END_REASONS[reason]
+        case str():
+            return CLAUDE_END_REASONS.get(reason, EndReason.OTHER)
         case _:
             return EndReason.OTHER
 

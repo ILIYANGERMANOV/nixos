@@ -24,7 +24,7 @@ import State.Category.Graph (OpenGraph)
 import State.Cli.Resume qualified as Resume
 import State.Cli.View (showRun)
 import State.Golden (golden)
-import State.Protocol.Advice (Facts (..), advise)
+import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.Printed (printed)
 import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Run.Event (
@@ -150,7 +150,7 @@ views steps graph (logged, state) =
         [ "== state show"
         , showRun steps graph state (fst (unvoided (toList logged)))
         , "== state next"
-        , printed state (advise steps graph (Facts Nothing Nothing [] []) state)
+        , printed state (advise steps graph nothingRead state)
         , "== state resume"
         , Resume.packet (Resume.Input state logged Map.empty)
         ]

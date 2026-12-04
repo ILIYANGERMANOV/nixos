@@ -5,6 +5,7 @@ principal and interface need.
 -}
 module State.Protocol.Advice (
     Facts (..),
+    nothingRead,
     changedLinesOf,
     PullRequest (..),
     Readiness (..),
@@ -295,6 +296,10 @@ data Facts = Facts
     , lastLogged :: [(RunId, UTCTime)]
     }
     deriving stock (Eq, Show)
+
+-- | The facts of a command that reads none: no PR, no changed lines, no child's log.
+nothingRead :: Facts
+nothingRead = Facts Nothing Nothing [] []
 
 {- | @git diff --numstat@'s added plus deleted lines, as the Quality table
 counts them: generated lockfiles and binary files add none.

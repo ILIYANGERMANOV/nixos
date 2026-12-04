@@ -177,6 +177,7 @@ import State.Protocol.Advice (
     due,
     explained,
     handsBack,
+    nothingRead,
     ownAsk,
     pullRequestOf,
     skippable,
@@ -992,12 +993,7 @@ agentsEnded steps input call = \case
                 (pure "")
                 (observedInSession call.session . fmap Observation.WatchdogWaited)
                 (NonEmpty.nonEmpty waits)
-        own <- case key of
-            AgentKey agent ->
-                (<>)
-                    <$> ownStop agent usage message
-                    <*> agentEnded steps call.session (const True) agent
-            Main -> pure ""
+        own <- ownEnded key usage message
         stopper <- boundOrHere call . snd =<< callerBinding call
         unseen <- case stopper of
             Nothing -> pure []
@@ -1013,12 +1009,7 @@ agentsEnded steps input call = \case
             observedInSession
                 call.session
                 (pure (Observation.AgentErrored (observedKey key) kind detail))
-        own <- case key of
-            AgentKey agent ->
-                (<>)
-                    <$> ownStop agent Event.unreported Nothing
-                    <*> agentEnded steps call.session (const True) agent
-            Main -> pure ""
+        own <- ownEnded key Event.unreported Nothing
         pure (observed <> own)
     EndsSession reason peak -> observedInSession call.session (pure (Observation.SessionEnded reason peak))
   where
@@ -1026,6 +1017,13 @@ agentsEnded steps input call = \case
         (<>)
             <$> spanStopped also call.session under agent
             <*> agentEnded steps call.session under agent
+    -- A subagent's own end: its span and child run. The lead's ends neither.
+    ownEnded key usage message = case key of
+        AgentKey agent ->
+            (<>)
+                <$> ownStop agent usage message
+                <*> agentEnded steps call.session (const True) agent
+        Main -> pure ""
     -- A foreground agent stops before its spawner's hook links its span: its stop waits for it.
     ownStop agent usage message =
         slotFor call.session (AgentKey agent) >>= \case
@@ -1161,7 +1159,7 @@ ledRun slot = do
 handsBackNow :: Steps -> Stamp -> Loaded -> Bool
 handsBackNow steps stamp run = handsBack (deliver settled.state.start advice.action)
   where
-    (_, settled, _, advice) = settledAdvice steps (Facts Nothing Nothing [] []) stamp run
+    (_, settled, _, advice) = settledAdvice steps nothingRead stamp run
 
 {- | The hand-back, then the stop, stashed in a subagent's slot, recorded
 where its binding and span are now, each then removed; nothing when none is.
