@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2312 # a masked failure fails the assertion around it
 # The driver's wake decision, one case per state a session can leave the run
 # in. harness-dry-run.bats drives whole flows through it.
 
