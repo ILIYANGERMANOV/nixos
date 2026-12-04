@@ -91,8 +91,12 @@ end, in every run the session is bound to.
 `task_id`. A background agent its lead stops with it gets no `SubagentStop`,
 and at a background agent's own `SubagentStop` it is still listed running.
 
-Only documented hook features: no `updatedInput` from any state hook (auto
-mode refuses a rewritten call), and no field outside Claude's hooks docs.
+Only documented hook features, and no field outside Claude's hooks docs.
+
+**No hook rewrites tool input (`updatedInput`): it denies with a reason.**
+Auto mode reviews the input the agent wrote and refuses a rewrite, so every
+rewritten spawn cost a resend and a cache miss (d3af793b, #343). Use it only
+once a probe (`just probe-agents-hooks`) proves the rewrite costs neither.
 
 ### State hooks on Claude
 
