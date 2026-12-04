@@ -9,7 +9,7 @@ and the real state store for any run or session of the sandbox."""
 import hashlib
 import sqlite3
 import subprocess
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -289,11 +289,11 @@ def mentions(directory: Path, text: str) -> bool:
 
 
 def git(cwd: Path, git_env: Mapping[str, str], *args: str) -> str:
+    return stdout(["git", *args], cwd, git_env)
+
+
+def stdout(command: Sequence[str], cwd: Path, run_env: Mapping[str, str]) -> str:
+    """A command's output; it failing is a harness bug, so it throws."""
     return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        env=dict(git_env),
-        capture_output=True,
-        text=True,
-        check=True,
+        command, cwd=cwd, env=dict(run_env), capture_output=True, text=True, check=True
     ).stdout

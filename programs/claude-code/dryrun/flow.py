@@ -16,7 +16,6 @@ refusals and the same advice 3 times in a row.
 Run as `flow.py spawn|state ...`, this module is the shims themselves."""
 
 import json
-import math
 import os
 import re
 import subprocess
@@ -68,6 +67,7 @@ from advice import (
     Unknown,
     Verdict,
     Waiting,
+    ended_early,
     expected_action,
     match,
     names_of,
@@ -80,16 +80,19 @@ from claude import (
     Result,
     RunFailed,
     SessionId,
-    Subtype,
     argv,
     call,
+    ending,
     events_of,
     last_result,
     result_of,
+    run_facts,
+    spend,
     total_cost,
 )
-from first import Skill, Source, Subagent, label, system_texts
-from sandbox import Bundle, Sandbox, bundle, create, env
+from first import Skill, Source, Subagent
+from first import system_file as source_file
+from sandbox import Bundle, Sandbox, bundle, create, env, stdout
 
 
 class Fuel(StrEnum):
@@ -309,19 +312,13 @@ def after_turn(
 ) -> Reply:
     """What follows a lead's turn: how its call ended, the flow's cost so far
     against its cap, then the user's reply to where the run stands."""
-    match ended:
-        case RunFailed(detail):
-            return HarnessError(detail)
-        case Result(subtype=subtype):
-            match subtype:
-                case Subtype.DURING_EXECUTION:
-                    return HarnessError("error during execution")
-                case Subtype.MAX_TURNS | Subtype.MAX_BUDGET:
-                    return Stall(StallClass.EARLY_STOP, subtype.value)
-                case Subtype.SUCCESS if cost >= cap:
-                    return Stall(StallClass.EARLY_STOP, f"flow budget ${cap:.2f} spent")
-                case Subtype.SUCCESS:
-                    return user_reply(top, final)
+    match ended_early(ending(ended)):
+        case Stall() | HarnessError() as verdict:
+            return verdict
+        case None if cost >= cap:
+            return Stall(StallClass.EARLY_STOP, f"flow budget ${cap:.2f} spent")
+        case None:
+            return user_reply(top, final)
 
 
 # Where the user's run stands at a turn's end: the top run, read from the
@@ -587,8 +584,8 @@ def action(
     match tool:
         case None:
             return turn_end(expected, final)
-        case Tool(name="Bash", input=fields):
-            command = str(fields.get("command", ""))
+        case Tool(name="Bash"):
+            command = bash_command(tool)
             match SPAWN.search(command):
                 case re.Match() as spawned:
                     return Named(
@@ -666,16 +663,12 @@ def worker_end(
 ) -> Stall | HarnessError | None:
     """A worker's run that ended early, or whose spawn or hand-back the
     kernel refused. A lead's ending is `after_turn`'s."""
-    match ended, refused:
-        case RunFailed(detail), _:
-            return HarnessError(detail)
-        case Result(subtype=Subtype.DURING_EXECUTION), _:
-            return HarnessError("error during execution")
-        case Result(subtype=Subtype.MAX_TURNS | Subtype.MAX_BUDGET as subtype), _:
-            return Stall(StallClass.EARLY_STOP, subtype.value)
-        case _, str(reason):
+    match ended_early(ending(ended)) if ended else None, refused:
+        case Stall() | HarnessError() as verdict, _:
+            return verdict
+        case None, str(reason):
             return Stall(StallClass.WRONG_ACTION, f"refused {reason}")
-        case _:
+        case None, None:
             return None
 
 
@@ -741,7 +734,7 @@ def snapshot(shim: Shim) -> Snapshot:
     harness's `state next` is what the lead's next one would print."""
     state = str(shim.tools.state_bin / "state")
     run_env = env(shim.sandbox, shim.path, shim.config_dir)
-    rows = kernel([state, "sql", TOP_RUN], shim.sandbox.root, run_env).splitlines()[1:]
+    rows = stdout([state, "sql", TOP_RUN], shim.sandbox.root, run_env).splitlines()[1:]
     match [row.split("\t") for row in rows]:
         case []:
             return NoRun()
@@ -750,27 +743,16 @@ def snapshot(shim: Shim) -> Snapshot:
         case [["stopped", _, _, reason, detail], *_]:
             return Stopped(reason, detail)
         case [[_, step, worktree, *_], *_]:
-            return Active(step, parse(kernel([state, "next"], Path(worktree), run_env)))
+            return Active(step, parse(stdout([state, "next"], Path(worktree), run_env)))
         case other:
             raise ValueError(f"state sql printed no run row: {other}")
-
-
-def kernel(command: list[str], cwd: Path, run_env: Mapping[str, str]) -> str:
-    return subprocess.run(
-        command, cwd=cwd, env=dict(run_env), capture_output=True, text=True, check=True
-    ).stdout
 
 
 def system_file(sandbox: Sandbox, claude_dir: Path, source: Source) -> Path:
     """The source's text and the spawn note, for `--append-system-prompt-file`."""
     prompts = sandbox.root / "prompts"
     prompts.mkdir(exist_ok=True)
-    target = prompts / f"{type(source).__name__}-{label(source)}.md"
-    if not target.exists():
-        _ = target.write_text(
-            "\n\n".join([*system_texts(claude_dir, source), SPAWN_NOTE])
-        )
-    return target
+    return source_file(prompts, claude_dir, source, SPAWN_NOTE)
 
 
 def write_shims(sandbox: Sandbox) -> None:
@@ -1008,10 +990,7 @@ def lines(flows: Sequence[FlowRun]) -> list[str]:
         )
     results = [r for flow in flows for r in flow.results if isinstance(r, Result)]
     stalls = sum(isinstance(f.verdict, Stall) for flow in flows for f in flow.findings)
-    minutes = math.fsum(result.duration_ms for result in results) / 60_000
-    out.append(
-        f"flow: {len(flows)} leads, {stalls} stalls, ${total_cost(results):.2f}, {minutes:.1f} min"
-    )
+    out.append(f"flow: {len(flows)} leads, {stalls} stalls, {spend(results)}")
     return out
 
 
@@ -1023,13 +1002,7 @@ def facts(flows: Sequence[FlowRun]) -> list[dict[str, object]]:
             "case": flow.lead,
             "reached_done": flow.reached,
             "runs": [
-                {
-                    "session_id": result.session_id,
-                    "subtype": str(result.subtype),
-                    "total_cost_usd": result.total_cost_usd,
-                    "num_turns": result.num_turns,
-                    "duration_ms": result.duration_ms,
-                }
+                {"session_id": result.session_id, **run_facts(result)}
                 for result in flow.results
                 if isinstance(result, Result)
             ],

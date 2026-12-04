@@ -7,9 +7,7 @@ case runs `TRIALS` times with no tools, the answer forced into
 `ANSWER_SCHEMA`, and its verdict is the advice module's."""
 
 import json
-import math
 import re
-import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -31,8 +29,8 @@ from advice import (
     expected_action,
     parse,
 )
-from claude import Limits, Result, RunFailed, argv, run, total_cost
-from sandbox import Bundle, Sandbox, create, env
+from claude import Limits, Result, RunFailed, argv, run, run_facts, spend
+from sandbox import Bundle, Sandbox, create, env, stdout
 
 TRIALS = 3
 # Cases per flow golden and advice kind: enough to see a pattern, few enough
@@ -322,13 +320,11 @@ def lines(trials: Sequence[Trial]) -> list[str]:
             case Ok():
                 pass
     results = [trial.run for trial in trials if isinstance(trial.run, Result)]
-    cost = total_cost(results)
-    minutes = math.fsum(result.duration_ms for result in results) / 60_000
     size = f"{len(per_case)} cases x {TRIALS} trials"
     return [
         *stalls,
         *errors,
-        f"first: {size}, {len(stalls)} stalls, ${cost:.2f}, {minutes:.1f} min",
+        f"first: {size}, {len(stalls)} stalls, {spend(results)}",
     ]
 
 
@@ -339,21 +335,19 @@ def facts(trials: Sequence[Trial]) -> list[dict[str, object]]:
         {
             "case": trial.case.id,
             "answer": trial.run.structured_output,
-            "subtype": str(trial.run.subtype),
-            "total_cost_usd": trial.run.total_cost_usd,
-            "num_turns": trial.run.num_turns,
-            "duration_ms": trial.run.duration_ms,
+            **run_facts(trial.run),
         }
         for trial in trials
         if isinstance(trial.run, Result)
     ]
 
 
-def system_file(prompts: Path, claude_dir: Path, source: Source) -> Path:
-    """The source's text as one file, for `--append-system-prompt-file`."""
+def system_file(prompts: Path, claude_dir: Path, source: Source, *notes: str) -> Path:
+    """The source's text and any notes as one file, for
+    `--append-system-prompt-file`."""
     target = prompts / f"{type(source).__name__}-{label(source)}.md"
     if not target.exists():
-        _ = target.write_text("\n\n".join(system_texts(claude_dir, source)))
+        _ = target.write_text("\n\n".join([*system_texts(claude_dir, source), *notes]))
     return target
 
 
@@ -393,11 +387,4 @@ def label(source: Source) -> str:
 
 
 def state(sandbox: Sandbox, run_env: Mapping[str, str], *args: str) -> str:
-    return subprocess.run(
-        [str(sandbox.bin / "state"), *args],
-        cwd=sandbox.repo,
-        env=dict(run_env),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    return stdout([str(sandbox.bin / "state"), *args], sandbox.repo, run_env)

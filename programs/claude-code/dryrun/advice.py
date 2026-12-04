@@ -623,6 +623,22 @@ def read_answer(output: object) -> Named | Malformed | None:
 def classify(expected: Expected, ended: Subtype | RunFailed, output: object) -> Verdict:
     """A `first` trial's verdict, from how its run ended and the structured
     output it left."""
+    match ended_early(ended):
+        case Stall() | HarnessError() as verdict:
+            return verdict
+        case None:
+            match read_answer(output):
+                case None:
+                    return Stall(StallClass.EARLY_STOP, "no action named")
+                case Malformed(text):
+                    return Stall(StallClass.MISREAD, f"not an action: {text}")
+                case Named() as answer:
+                    return match(expected, answer)
+
+
+def ended_early(ended: Subtype | RunFailed) -> Stall | HarnessError | None:
+    """A run that did not end in success: a harness error or an early stop.
+    None for one that did."""
     match ended:
         case RunFailed(detail):
             return HarnessError(detail)
@@ -631,13 +647,7 @@ def classify(expected: Expected, ended: Subtype | RunFailed, output: object) -> 
         case Subtype.MAX_TURNS | Subtype.MAX_BUDGET:
             return Stall(StallClass.EARLY_STOP, ended.value)
         case Subtype.SUCCESS:
-            match read_answer(output):
-                case None:
-                    return Stall(StallClass.EARLY_STOP, "no action named")
-                case Malformed(text):
-                    return Stall(StallClass.MISREAD, f"not an action: {text}")
-                case Named() as answer:
-                    return match(expected, answer)
+            return None
 
 
 def match(expected: Expected, answer: Named) -> Verdict:

@@ -168,6 +168,30 @@ def parse_result(event: Mapping[str, object]) -> Result | RunFailed:
             return RunFailed(f"unknown result event: {tail(json.dumps(event))}")
 
 
+def ending(ended: Result | RunFailed) -> Subtype | RunFailed:
+    match ended:
+        case Result(subtype=subtype):
+            return subtype
+        case RunFailed() as failed:
+            return failed
+
+
+def run_facts(result: Result) -> dict[str, object]:
+    """A run's cost and length, under Claude's own field names."""
+    return {
+        "subtype": str(result.subtype),
+        "total_cost_usd": result.total_cost_usd,
+        "num_turns": result.num_turns,
+        "duration_ms": result.duration_ms,
+    }
+
+
+def spend(results: Sequence[Result]) -> str:
+    """What a set of runs cost, in dollars and minutes."""
+    minutes = math.fsum(result.duration_ms for result in results) / 60_000
+    return f"${total_cost(results):.2f}, {minutes:.1f} min"
+
+
 def total_cost(results: Iterable[Result]) -> float:
     """What a set of runs cost. A resumed session's result already counts its
     earlier turns, so each session counts by its last result alone."""
