@@ -109,12 +109,15 @@ EOF
 # shellcheck disable=SC2016 # the backticks are the task's markdown
 task='Add hello.txt at the repo root holding exactly the line `hello`.'
 
-# The context limits, in tokens, of the lead's main session. warn sits above
-# its context at `state init`, since a crossing before the lead is bound to its
-# run is lost and never fires again, and low enough to cross mid-run. Workers'
-# limits are out of reach: only the lead drains.
-warn_tokens=60000
-stop_tokens=80000
+# The context limits, in tokens, of the lead's main session. Tuned on Haiku at
+# Low: a lead holds about 43k at `state init` or `state init --resume` and
+# about 54k by its slice, and the run peaks near 71k. warn sits above the
+# first, since a crossing before the lead is bound to its run is lost and never
+# fires again, and below the slice, so the first lead drains before its
+# implementer. A successor crosses it too, so a run hands over two or three
+# times. Workers' limits are out of reach: only the lead drains.
+warn_tokens=50000
+stop_tokens=60000
 unreachable_tokens=100000000
 
 case "$#:${1-}" in

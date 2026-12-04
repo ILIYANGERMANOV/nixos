@@ -65,11 +65,13 @@ drive() {
 
 # The root run's status, questions awaiting the user, step and PR URL, tab
 # separated, the URL last since it alone may be empty. Nothing before
-# `state init`.
+# `state init`. The confirm step counts as a question: the lead asks it in its
+# final text, with no `state ask`.
 root_facts() {
   local rows
   rows=$(in_world state sql "SELECT s.status, (SELECT count(*) FROM questions q
-    WHERE q.run_id = r.id AND q.status = 'awaiting_answer'), s.step, coalesce(s.pr_url, '')
+    WHERE q.run_id = r.id AND q.status = 'awaiting_answer') + (s.step = 'confirm'),
+    s.step, coalesce(s.pr_url, '')
     FROM runs r JOIN run_states s ON s.run_id = r.id WHERE r.parent_run_id IS NULL")
   tail -n +2 <<<"$rows"
 }
@@ -106,7 +108,7 @@ session() {
   echo "harness-dry-run: session $sessions in $dir: $prompt" >&2
   # shellcheck disable=SC2310 # a failed session is reported, never fatal: verify judges the run
   (cd "$dir" && in_world "$harness/bin/claude-kategory" --model haiku "${resume[@]}" -p "$prompt" \
-    --permission-mode auto --max-turns "$max_turns" --output-format json 9>&-) >"$out" || code=$?
+    --permission-mode auto --max-turns "$max_turns" --output-format json 9>&-) </dev/null >"$out" || code=$?
   sid=$(jq -r .session_id "$out")
   api_ms=$((api_ms + $(jq .duration_ms "$out")))
   denials=$((denials + $(jq '.permission_denials | length' "$out")))
