@@ -397,6 +397,7 @@
               root = self;
             })
             kernelDev
+            state
             ;
         in
         {
@@ -406,13 +407,17 @@
           kernel = kernelDev.shell;
           # What direnv loads (.envrc): `default` plus the kernel's shell, so an
           # editor's HLS finds a matching `ghc` and cabal. CI keeps the lean
-          # `default`.
-          dev = pkgs.mkShell {
-            inputsFrom = [
-              default
-              kernelDev.shell
-            ];
-          };
+          # `default`. The Python tests' env too, so a plain `pytest` reads
+          # what it reads in python-tests.
+          dev = pkgs.mkShell (
+            (import ./programs/mutation { inherit pkgs; }).testEnv state
+            // {
+              inputsFrom = [
+                default
+                kernelDev.shell
+              ];
+            }
+          );
           nixos-install = import ./shells/nixos-install.nix { inherit pkgs inputs self; };
           darwin-install = import ./shells/darwin-install.nix { inherit pkgs inputs self; };
         }
