@@ -365,6 +365,7 @@ import State.Run.Place (
     relocate,
  )
 import State.Run.Place qualified as Place
+import State.Run.Stall (Activity (..), OpenSpan (..), stallAfter, stalls)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -1084,7 +1085,7 @@ ledRun slot = do
 handsBackNow :: Steps -> Stamp -> Loaded -> Bool
 handsBackNow steps stamp run = handsBack (deliver settled.state.start advice.action)
   where
-    (_, settled, _, advice) = settledAdvice steps (Facts Nothing Nothing []) stamp run
+    (_, settled, _, advice) = settledAdvice steps (Facts Nothing Nothing [] []) stamp run
 
 {- | The hand-back, then the stop, stashed in a subagent's slot, recorded
 where its binding and span are now, each then removed; nothing when none is.
@@ -3044,6 +3045,7 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                                 <> told
                                 <> unsynced
                                 <> advice.facts
+                                <> stallLines stamp.ts facts.lastLogged run
                                 <> skippable settled.state
                         ]
                     <> ( if Text.null advice.prompt
@@ -3051,6 +3053,27 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                             else "\n" <> deliverPrompt settled.state.start advice <> "\n"
                        )
                 )
+
+{- | The stall report of a live run as it was loaded, before this command
+wrote: one line per run, open span or running child run quiet past
+'stallAfter'. None for a run over, which logs no more.
+-}
+stallLines :: UTCTime -> [(RunId, UTCTime)] -> Loaded -> [Text]
+stallLines at children run = case Fold.over run.state of
+    True -> []
+    False -> map (View.stallLine at) (stalls at stallAfter activity)
+  where
+    activity =
+        Activity
+            { lastEvent = (NonEmpty.last run.logged).ts
+            , spans =
+                [ OpenSpan worker.role worker.spawnedAt line.ts
+                | worker <- run.state.workers
+                , line <- toList run.logged
+                , line.seq == worker.spawnedAt
+                ]
+            , children
+            }
 
 {- | Under a child's hand-back of its awaited CI, the commands its parent
 runs from its own worktree to record the result in the child's run: each
@@ -4162,33 +4185,45 @@ runShape =
         NoRun -> OwnPr
 
 {- | The run's PR on GitHub and the lines it changes, each 'Nothing' when
-it cannot be read, with a line saying why, and the children that ended.
+it cannot be read, with a line saying why, and its running children's logs.
 -}
 readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
     reply <- Gh.prView =<< runShape
-    ended <- endedChildren
+    (ended, lastLogged) <- partitionEithers <$> childLogs
+    let facts changed pr = Facts changed pr ended lastLogged
     case pullRequestOf reply of
-        Left why -> pure (Facts Nothing Nothing ended, ["PR sync skipped - " <> why])
-        Right Nothing -> pure (Facts Nothing Nothing ended, [])
+        Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])
+        Right Nothing -> pure (facts Nothing Nothing, [])
         Right (Just pr) ->
             Git.numstat pr.draft.base >>= \case
-                Right out -> pure (Facts (Just (changedLinesOf out)) (Just pr) ended, [])
-                Left why -> pure (Facts Nothing (Just pr) ended, ["changed lines unknown - " <> why])
+                Right out -> pure (facts (Just (changedLinesOf out)) (Just pr), [])
+                Left why -> pure (facts Nothing (Just pr), ["changed lines unknown - " <> why])
 
-{- | The children the worktree's run counts running whose own log shows their
-run over, each log read under its lock in turn. A log that does not read
-counts as running; the run's own failure is its command's to tell.
+{- | Each child the worktree's run counts running, by its own log, read under
+its lock in turn: its run when over, else its run and its newest line's
+time. A log that does not read is left out, so counts as running; the run's
+own failure is its command's to tell.
 -}
-endedChildren :: (Shell es) => Eff es [RunId]
-endedChildren =
+childLogs :: (Shell es) => Eff es [Either RunId (RunId, UTCTime)]
+childLogs =
     onRun
         (\_ run -> ([], Right (map (.child) (foldMap Work.running run.state.fans))))
         >>= \case
             NoRun -> pure []
             Ran (Left _) -> pure []
-            Ran (Right children) -> concat <$> traverse ended children
+            Ran (Right children) -> concat <$> traverse childLog children
   where
-    ended child =
+    childLog child =
         fromRight []
-            <$> onLog (\_ run -> ([], Right [child.run | Fold.over run.state])) child.run
+            <$> onLog
+                ( \_ run ->
+                    ( []
+                    , Right
+                        [ if Fold.over run.state
+                            then Left child.run
+                            else Right (child.run, (NonEmpty.last run.logged).ts)
+                        ]
+                    )
+                )
+                child.run

@@ -115,7 +115,7 @@ spec = describe "a 10x run inline under a Scope" $ do
     merged = handedBack <> [bare ["task", "t1", "merged", pr]]
     pr = "https://github.com/o/r/pull/1"
     wake = "https://github.com/o/r/pull/1#issuecomment-1"
-    noFacts = Facts Nothing Nothing []
+    noFacts = Facts Nothing Nothing [] []
     optionCommands = \case
         Run options -> map (.command) (toList options)
         _ -> []

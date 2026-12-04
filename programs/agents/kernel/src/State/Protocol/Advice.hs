@@ -58,6 +58,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
+import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Effect (KnownOps)
 import State.Category.Effect qualified as Op
@@ -283,9 +284,15 @@ import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
 import System.FilePath ((</>))
 
 {- | What GitHub, git and the children's logs say, read by the shell before
-it advises. @ended@ is the children whose own log shows their run over.
+it advises. @ended@ is the running children whose own log shows their run
+over; @lastLogged@ the others, each with its log's newest line's time.
 -}
-data Facts = Facts {changedLines :: Maybe Natural, pr :: Maybe PullRequest, ended :: [RunId]}
+data Facts = Facts
+    { changedLines :: Maybe Natural
+    , pr :: Maybe PullRequest
+    , ended :: [RunId]
+    , lastLogged :: [(RunId, UTCTime)]
+    }
     deriving stock (Eq, Show)
 
 {- | @git diff --numstat@'s added plus deleted lines, as the Quality table

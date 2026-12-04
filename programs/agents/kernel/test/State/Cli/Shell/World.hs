@@ -29,6 +29,7 @@ module State.Cli.Shell.World (
     delegating,
     untaskedChild,
     atWorktree,
+    later,
     addWorktree,
     removeWorktree,
     childWorktree,
@@ -117,7 +118,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
-import Data.Time (UTCTime (..), fromGregorian)
+import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Word (Word8)
 import Doubles.Clock (runClockFixed)
 import Doubles.Console (Streams (..), runConsoleCaptured)
@@ -478,6 +479,10 @@ atWorktree world top = modifyIORef' world $ \w ->
             { gitDir = Right (top </> ".git")
             , disk = disk {dirs = disk.dirs <> Set.fromList [top, top </> ".git"], cwd = top}
             }
+
+-- | The clock moved on these seconds: later calls stamp and read the time so.
+later :: IORef World -> NominalDiffTime -> IO ()
+later world seconds = modifyIORef' world (\w -> w {clock = addUTCTime seconds w.clock})
 
 -- | Another worktree at this top, its git dir its top's @.git@; calls run where they did.
 addWorktree :: IORef World -> FilePath -> IO ()
