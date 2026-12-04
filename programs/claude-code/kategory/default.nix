@@ -71,6 +71,8 @@ shellCheck.writeShellApplication {
   inherit name;
   # For the check that both credential deny rules reach `--settings`.
   passthru.settingsFile = target.settingsFile;
+  # The rendered skills, agents and instructions, for the dry run's prose.
+  passthru.files = files;
   runtimeInputs = [ pkgs.coreutils ];
   text = lib.concatLines [
     (lib.toShellVars {

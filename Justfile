@@ -135,6 +135,14 @@ mutation:
 probe-agents-hooks *ARGS:
     nix run .#probe-agents-hooks -- programs/claude-code/hooks/contract/snapshot.json {{ ARGS }}
 
+# Never part of `check`: it runs Haiku with your login and costs money, see
+# programs/claude-code/dryrun/dryrun.py. `--update` rewrites the baseline,
+# `--claude <path>` or $DRYRUN_CLAUDE runs another binary than claude-factory.
+#
+# Run Haiku on this branch's prose in a sandbox and list where it stalls
+dry-run *ARGS:
+    nix run .#dryrun -- programs/claude-code/dryrun/baseline.json {{ ARGS }}
+
 # In the shell-tests check's environment. Runs one after another: its programs
 # have the fixed work dir /tmp/factory-check baked in.
 #
