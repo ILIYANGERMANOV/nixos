@@ -49,9 +49,10 @@ is `engineer`. `Security` is above every other kind: raise a question to it
 
 Once your plan is confirmed, a question bound for the user is yours: `state
 ask` prints `ANSWER yourself` and a forward to the user is refused
-(`confirmed_rules`). Decide it with `state rule`, its why and its cost. Add
-`--important` to a dangerous one: an irreversible data or stored-format
-change, auth, secrets or deploy. The PR body lists it first, marked
+(`confirmed_rules`). Decide it with `state rule`, its why and its cost. A
+Security ruling still takes `--basis`: the confirm event's id or
+`obvious:<why>`. Add `--important` to a dangerous one: an irreversible data
+or stored-format change, auth, secrets or deploy. The PR body lists it first, marked
 IMPORTANT. A question for a parent run or your caller still goes up.
 
 ## Answers
@@ -77,7 +78,7 @@ its evidence, give it one kind, run that line, then the Ask rule:
 |---|---|---|
 | The plan, the notes or an answer already settle it | its own | `state rule`, the source as `--why`, then resume |
 | A fact nobody has looked up | `Fact` | the fact path |
-| Work the plan does not hold | `Scope` | in this PR is a re-plan; a follow-up is a `gh issue create --label harness` issue, linked in the PR body's Follow-ups; either of the last two resumes without it |
+| Work the plan does not hold | `Scope` | in this PR is a re-plan; a follow-up is a `gh issue create` issue (`--label harness` where the repo has it), linked in the PR body's Follow-ups; either of the last two resumes without it |
 | A choice the plan does not settle | `Design`, `Confirm` or `Security` | the answer that changes the plan is a re-plan; else resume |
 | The same row or check 2 rounds in a row | `Stuck` | as for `Design`; a dropped row too |
 
@@ -111,7 +112,8 @@ directory without its trailing `/`, plus the `--parent` and `--task`, or the
 stopped. Under a parent the new run is the task's next child, so it counts as
 a try. Work on the same branch and PR, at the same Fuel: Gather for the
 open question only, never re-asking what was just answered, then Propose and
-confirm. The
+confirm. Until the new run's plan is confirmed, its questions follow the
+table again. The
 new plan goes into the PR body; its `Considered options` stay in the plan.
 Existing commits stay and the new plan adds commits on top; its review
 starts again at round 1, so the re-review cap and the stuck guard reset.

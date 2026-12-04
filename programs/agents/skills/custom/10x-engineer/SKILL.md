@@ -49,10 +49,10 @@ Intake -> Gather -> Propose the breakdown -> user confirms
 - **After the breakdown is confirmed, decide, never ask the user.** `state
   ask` prints `ANSWER yourself` and a forward to the user is refused
   (`confirmed_rules`). Rule each question, yours and the children's, with
-  `state rule`: its why and its cost. Add `--important` to a dangerous one:
-  an irreversible data or stored-format change, auth, secrets or deploy.
-  Work out of scope is a follow-up issue, `gh issue create --label harness`,
-  linked in the PR body. `merge.next_round` opens a new breakdown to
+  `state rule`: its why and its cost. Add `--important` to a dangerous one,
+  as `~/.claude/skills/engineer/references/blockers.md` lists. Work out of
+  scope is a follow-up issue, `gh issue create` (`--label harness` where the
+  repo has it), linked in the PR body. `merge.next_round` opens a new breakdown to
   confirm. Under a parent, questions still go up.
 - **You never implement.** Research, spikes, engineers, fixers and audits are
   subagents. You plan, triage, ask and merge.
@@ -69,7 +69,7 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   stay on the task's line in `state next`; once its agent hands back, re-read
   each live, act on what is still open, then `state record acted <task> <url>`.
 - **Nothing waits silently.** A task with no rule for what happens next opens a
-  question: `state ask`.
+  question: `state ask --kind <K>`.
 - **Protect your context.** On each wake run `state next` and read `gh` for
   what woke you, keep only conclusions, and end the turn when it needs nothing.
   Briefs and notes are files: pass paths, never paste them. Register each
@@ -292,18 +292,18 @@ or pipe it in. Every open question is in `state pending`: `state rule` or
 | Security | forwards | forwards | answers if the user already answered it, or it is obvious | answers |
 | Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |
 
-This table holds until the breakdown is confirmed. After it, `state pending`
-offers only `state rule` for a question bound for the user: rule it.
+Children exist only once the breakdown is confirmed. At the root you rule
+every child question: `state pending` offers only `state rule`. Under a
+parent the table holds: a question your column forwards goes up.
 
-**Rule test.** Before the breakdown is confirmed, rule on the user's behalf a
-lower-impact question whose answer
-is mostly obvious from the user's intent and decisions and is reversible. Ask
-when it changes an agreed interface, data model, scope or UX, or is hard to
-undo. After it, rule every one, `--important` on a dangerous one (Rules):
+**Rule test.** Where the table lets you, rule on the user's behalf a
+lower-impact question whose answer is mostly obvious from the user's intent
+and decisions and is reversible. Forward one that changes an agreed
+interface, data model, scope or UX, or is hard to undo, and always repeated
+same-theme findings that keep patching a doubtful abstraction. A ruling is
 `state rule <qid> --answer <a> --why <w> --cost <c>`, plus
-`--basis <event id>|obvious:<why>` on a Security question. Before it, forward the rest, and
-always repeated same-theme findings that keep patching a doubtful
-abstraction. A forward prints `ASK` (or `HANDBACK` under a parent): ask,
+`--basis <event id>|obvious:<why>` on a Security question and
+`--important` on a dangerous one (Rules). A forward prints `ASK` (or `HANDBACK` under a parent): ask,
 then `state answer <qid> <answer>`. At the root, skip the forward: ask, then
 `state answer` forwards and answers in one. `--other` and `--park` are as the
 Answers table in `~/.claude/skills/engineer/references/blockers.md` says.
@@ -367,8 +367,8 @@ approval wake. A check also red on the head of the default branch: Base.
 A fixer's push after the child is done: `state record task <id> ci <url>`,
 the same wait. Red: a fresh fixer per `references/brief.md`, and the same
 check red 2 rounds in a row is stuck (Failures). No check at all is neither:
-a `CONFLICTING` PR gets no CI, so rebase it; else the user's answer on going
-without CI stands, or `state ask` it. Green: `state record task <id> review <url>`,
+a `CONFLICTING` PR gets no CI, so rebase it; else a recorded answer or ruling
+on going without CI stands, or `state ask --kind <K>` it. Green: `state record task <id> review <url>`,
 then the merge loop's gates.
 
 **READY.** The child is done. `state handback engineer` records the PR its
@@ -376,9 +376,10 @@ line 1 names, in review, or `kept` for a round task, which skips the queue;
 with none named, `state next` prints the record. Record its branch's head,
 `state record task head <id> <sha>`, here and after each fixer's push. A
 task is delivered when its work is done and its PR is left open for the user,
-not merged: `state record task <id> delivered <url>`. A READY with a
-`Ruling IMPORTANT` line is delivered, never merged: `state next` advises it
-and refuses its merge (`ruled_important`); the user merges it. Notify as the engineer skill's Ship
+not merged: `state record task <id> delivered <url>`. A task whose READY
+has a `Ruling IMPORTANT` line, or whose child's question you ruled
+`--important`, is delivered, never merged: `state next` advises it and refuses its merge
+(`ruled_important`); the user merges it. Notify as the engineer skill's Ship
 does in a run with no parent: the PR's `## What & Why` and its optional next
 steps, each ready to paste: `/qa <PR>` in a fresh session for a UI or runtime
 change, `/chief feedback for <PR>: ...` for a review or feedback, and
@@ -432,7 +433,9 @@ delivered, unmerged, for the user to review and merge.
   `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
 - Child PRs target `epic/<name>`. You merge one after its reviews and green
   CI, with no user tap, by the same loop minus the approval gate. A child
-  with an IMPORTANT ruling is delivered instead: the user merges it.
+  with an IMPORTANT ruling is delivered instead: the user merges it. It never
+  blocks the final PR, whose body lists each such PR at the top, to merge
+  first.
 - Children of a later wave branch from the epic.
 - After the last child, open the final PR to `main` with `pr-description`. It
   lists every `Closes #n`, since issues auto-close only on the default branch.
@@ -443,7 +446,7 @@ delivered, unmerged, for the user to review and merge.
   approves. Its queue entry summarises per child: PR link, what, rulings.
   Once it opens, `state epic ready <name> --pr <url>`, again for a
   replacement final PR; once it merges, `state epic merged <name>`.
-- A parked child holds the final PR. `state ask` once: retry it, ship the rest as a
+- A parked child holds the final PR. `state ask --kind <K>` once: retry it, ship the rest as a
   partial final PR, or drop the child. A partial final PR leaves the parked
   child's issues out of `Closes`.
 
