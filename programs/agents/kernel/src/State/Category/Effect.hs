@@ -35,10 +35,9 @@ import GHC.TypeError (ErrorMessage (..), TypeError)
 import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
 
 {- | @PickE@: a branch is picked, by the agent. @AskE@: a question is put,
-to the run's principal. @FocusE@: the run waits for the user's attention.
-@AwaitE@: the run waits on something outside it, a PR's CI or merge.
+to the run's principal. @AwaitE@: the run waits on something outside it, a PR's CI or merge.
 -}
-type data Eff = PickE | AskE | FocusE | AwaitE
+type data Eff = PickE | AskE | AwaitE
 
 {- | Who answers the effect. A tag in the term, so a graph and a states
 table do not see it ('State.Category.Flow.Handle' is drawn as its body).
@@ -53,8 +52,6 @@ data Handler (eff :: Eff) where
     value: the same flow roots both runs.
     -}
     AskHandler :: Handler AskE
-    -- | Focus is granted at once.
-    FocusHandler :: Handler FocusE
     -- | The outcome that settles the wait moves the run on.
     AwaitHandler :: Handler AwaitE
 
@@ -73,8 +70,6 @@ takes the first.
 data OpOf text
     = -- | The agent picks the branch.
       Picks
-    | -- | The run waits for the user's attention.
-      Focuses
     | -- | Ask the user to confirm this, once, on entering the step, before recording: @the presented plan@.
       Confirms text
     | -- | Its work is the user's questions: offer @state ask@ beside its records.
@@ -93,7 +88,6 @@ type OpVal = OpOf Text
 type EffOf :: Op -> Eff
 type family EffOf o where
     EffOf 'Picks = PickE
-    EffOf 'Focuses = FocusE
     EffOf ('Confirms q) = AskE
     EffOf 'Discusses = AskE
     EffOf ('Awaits w) = AwaitE
@@ -110,7 +104,6 @@ class KnownOp (o :: Op) where
     opVal :: OpVal
 
 instance KnownOp 'Picks where opVal = Picks
-instance KnownOp 'Focuses where opVal = Focuses
 instance (KnownSymbol q) => KnownOp ('Confirms q) where
     opVal = Confirms (Text.pack (symbolVal (Proxy @q)))
 instance KnownOp 'Discusses where opVal = Discusses
@@ -122,20 +115,19 @@ awaiting :: OpVal -> Bool
 awaiting = \case
     Awaits _ -> True
     Picks -> False
-    Focuses -> False
     Confirms _ -> False
     Discusses -> False
 
 {- | A set of effects, one flag per 'Eff' in its order: raised or not.
-Flags, not a list, so a union is four @||@s on reduced flags: a union
+Flags, not a list, so a union is three @||@s on reduced flags: a union
 over lists, by @If@ and @Elem@, made GHC's coercions grow with the whole
 flow's 'State.Category.Flow.Shape' and run out of memory on a whole flow.
 -}
-type data Effs = Flags Bool Bool Bool Bool
+type data Effs = Flags Bool Bool Bool
 
 -- | No effect.
 type None :: Effs
-type None = Flags 'False 'False 'False 'False
+type None = Flags 'False 'False 'False
 
 {- | The effects of a step that raises these operations: 'AskE' always, as
 every step may put a question, then each operation's.
@@ -147,16 +139,15 @@ type family FromOps os where
 
 type One :: Eff -> Effs
 type family One e where
-    One PickE = Flags 'True 'False 'False 'False
-    One AskE = Flags 'False 'True 'False 'False
-    One FocusE = Flags 'False 'False 'True 'False
-    One AwaitE = Flags 'False 'False 'False 'True
+    One PickE = Flags 'True 'False 'False
+    One AskE = Flags 'False 'True 'False
+    One AwaitE = Flags 'False 'False 'True
 
 -- | The effects in the set, in 'Eff''s order, each once.
 type ToList :: Effs -> [Eff]
 type family ToList s where
-    ToList (Flags p a f w) =
-        Flag p PickE (Flag a AskE (Flag f FocusE (Flag w AwaitE '[])))
+    ToList (Flags p a w) =
+        Flag p PickE (Flag a AskE (Flag w AwaitE '[]))
 
 type Flag :: Bool -> Eff -> [Eff] -> [Eff]
 type family Flag b e es where
@@ -166,16 +157,15 @@ type family Flag b e es where
 -- | The effects of either set.
 type Union :: Effs -> Effs -> Effs
 type family Union s t where
-    Union (Flags p a f w) (Flags p' a' f' w') =
-        Flags (p || p') (a || a') (f || f') (w || w')
+    Union (Flags p a w) (Flags p' a' w') =
+        Flags (p || p') (a || a') (w || w')
 
 -- | The set without the effect.
 type Without :: Eff -> Effs -> Effs
 type family Without e s where
-    Without PickE (Flags p a f w) = Flags 'False a f w
-    Without AskE (Flags p a f w) = Flags p 'False f w
-    Without FocusE (Flags p a f w) = Flags p a 'False w
-    Without AwaitE (Flags p a f w) = Flags p a f 'False
+    Without PickE (Flags p a w) = Flags 'False a w
+    Without AskE (Flags p a w) = Flags p 'False w
+    Without AwaitE (Flags p a w) = Flags p a 'False
 
 {- | The empty list, or a refusal naming the effects left: a whole flow
 demands @Unhandled (Effects s) ~ '[]@. An equality, so the refusal is also

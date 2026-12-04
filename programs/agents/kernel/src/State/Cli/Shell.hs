@@ -115,7 +115,6 @@ import State.Cli.Command (
     anyEvent,
     architectInitFix,
     argvText,
-    chiefInitFix,
     explain,
     explainRefusal,
     failureText,
@@ -285,7 +284,6 @@ import State.Run.Ask (
     qidText,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Card qualified as Card
 import State.Run.Codec (
     eventType,
     taskIdText,
@@ -327,7 +325,6 @@ import State.Run.Event (
     Start (..),
     Task (..),
     TaskId,
-    TaskNo,
     Verbatim,
     Waiting (Ci),
     artifactsOf,
@@ -339,8 +336,6 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     spansOf,
-    stepTook,
-    taskNoText,
     verbatimText,
  )
 import State.Run.Event qualified as Event
@@ -379,7 +374,6 @@ import State.Step.Artifact (
  )
 import State.Step.Catalog (outcome, termSkips)
 import State.Step.Fuel (Outcome (LevelSet))
-import State.Step.Request (Outcome (NextRequest))
 import State.Table (Steps, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (equalFilePath, takeDirectory)
@@ -1479,17 +1473,9 @@ execute steps = \case
                 )
             )
     Init args ->
-        inWorktree $ \top ->
-            scopeRuns top args >>= \case
-                True -> execute steps Next
-                False -> initRun top args
+        inWorktree (`initRun` args)
     InitResume run -> inWorktree (takeOverRun run)
     Move target -> inWorktree (`moveRun` target)
-    Focus target summary ->
-        fmap (.text) . orNoRun
-            <$> onRun
-                ( \stamp run -> record stamp run (repeat Cli) (unlogged (focusPlan run target summary))
-                )
     Tasks -> tasks
     HandOver handover -> handOver handover
     ShowArtifact ref -> showArtifact ref
@@ -2134,63 +2120,25 @@ showArtifact ref =
   where
     noArtifact why = Failure NotAnArtifact ("artifact " <> eventRefText ref) why "state resume"
 
-{- | @state focus [rK] --summary <line>@: the chief's request in focus
-waits, unless it recorded nothing, which is dropped, or it is finished, at
-@next@, which a turn back drops and a turn away ends by taking the next
-request; the waiting request named takes the focus, else a new one. A turn
-back is no new request, so it spends none of the Requests cap. A turn back prints its card, and
-the advice from the two logged times, so a replay prints the same.
--}
-focusPlan :: Loaded -> Maybe TaskNo -> Maybe OneLine -> Either Failure Plan
-focusPlan run target summary = do
-    Bifunctor.first refusal (Fold.focusable run.state)
-    -- The request in focus waits on nothing: turning to it is no turn.
-    for_
-        target
-        ( \task ->
-            if task == run.state.focus
-                then Left (refusal (Fold.NotSuspended task))
-                else Right ()
-        )
-    waits <- case (Fold.stage run.g run.state, summary, target) of
-        (Fold.Untouched, _, _) -> Right []
-        (Fold.Finished, _, Just _) -> Right []
-        (Fold.Finished, _, Nothing) -> Right [stepTook NextRequest]
-        (Fold.Underway, Just line, _) -> Right [Suspended run.state.focus line]
-        (Fold.Underway, Nothing, _) -> Left (refusal (Fold.FocusRecorded run.state.focus))
-    before <- cardsOf run
-    Right $ Plan (waits <> map Focused (toList target)) $ \after written ->
-        let card = target >>= \task -> find ((== task) . (.task)) before
-            focusedAt = (.envelope.ts) <$> listToMaybe (reverse written)
-         in printed
-                . (recordedLines written <>)
-                . Text.unlines
-                . fromMaybe [focusLine after]
-                $ View.cardLines <$> focusedAt <*> card
-  where
-    refusal = explainIn run.g run.state
-    focusLine after = taskNoText after.focus <> " in focus at " <> stateNameText (askedAt after)
-
-{- | @state tasks@: the card of each request of the worktree's run, by the
-clock, then a line per child run in the store, with how long ago it last
-logged an event. Only a child whose agent ended with no hand-back gets
-resume advice: the store links no other's agent to its run.
+{- | @state tasks@: the worktree's run's reviewers, then a line per child
+run in the store, with how long ago it last logged an event. Only a child
+whose agent ended with no hand-back gets resume advice: the store links no
+other's agent to its run.
 -}
 tasks :: (Shell es) => Eff es (Either Failure Text)
 tasks = do
     time <- Clock.now
-    onRun (\_ run -> ([], (run.state,) <$> cardsOf run)) >>= \case
+    onRun (\_ run -> ([], Right run.state)) >>= \case
         NoRun -> pure (Left noRun)
         Ran (Left failure) -> pure (Left failure)
-        Ran (Right (state, requests)) -> do
+        Ran (Right state) -> do
             children <- Log.children state.run
             lines' <- traverse (childLine time state.start) children
             pure
                 ( Right
                     ( Text.unlines
                         ( ("notes " <> Text.pack state.start.notes)
-                            : concatMap (View.cardLines time) requests
-                                <> map ("reviewer " <>) (View.reviewerLines state)
+                            : map ("reviewer " <>) (View.reviewerLines state)
                                 <> lines'
                         )
                     )
@@ -2229,13 +2177,6 @@ tasks = do
                                 (Role.role (runFlowName child.start.flow)).name
                                 ("from its notes " <> Text.pack child.start.notes)
                             )
-
--- | The cards of the run's requests, or why its log does not replay.
-cardsOf :: Loaded -> Either Failure [Card.Card]
-cardsOf run =
-    Bifunctor.first
-        (explainIn run.g run.state)
-        (Card.cards <$> Fold.trace run.g run.logged)
 
 {- | @state dump <run>@: the run's rows as stored, one JSON Lines line each in
 seq order, read in one statement without the lock. A row of any type or
@@ -3727,7 +3668,7 @@ placeRefused what = \case
                 <> " in "
                 <> Text.pack held.notes
             )
-            "state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+            "state next goes on with it, or state stop <reason> <why> ends it"
 
 {- | @state init --resume <run>@: the run taken over at this worktree, from
 any other, even one removed: moved here ('relocated'), its registered files
@@ -3801,28 +3742,6 @@ restored loaded = do
                 FileSystem.writeNew (absPathText file.ref.path) bytes <&> \case
                     True -> "restored " <> pathText file.ref.path <> "\n"
                     False -> ""
-
-{- | Whether the user's init is the flow a scope of the worktree's live run
-runs where it is, as when the chief, inside its @engineer@ branch, loads
-the engineer's skill: that init prints the run's next step instead, so the
-branch stays inline and the session bound to the run. A child's init, or one
-naming the run's own flow or a flow no scope there runs, starts as ever.
--}
-scopeRuns :: (Shell es) => FilePath -> InitArgs -> Eff es Bool
-scopeRuns here args = case args.origin of
-    FromParent _ -> pure False
-    FromCaller _ -> pure False
-    FromUser _ ->
-        liveAt here >>= \case
-            Nothing -> pure False
-            Just run ->
-                either (const False) inScope
-                    <$> onLog (\_ loaded -> ([], Right loaded.state)) run
-  where
-    wanted = runFlowName (namedOrDefault args.flow)
-    inScope state =
-        let current = runFlowName state.start.flow
-         in wanted /= current && Role.flowAt current (askedAt state) == wanted
 
 {- | @state move@: the worktree's run moves to the worktree the directory is
 in, as a run started in the wrong worktree must. Its notes stay, so the
@@ -3925,7 +3844,7 @@ spawnedIn parent child task worktree =
   where
     source = Hook (digestOf [runIdText parent, runIdText child])
 
--- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
+-- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run takes one at its Fuel step.
 data Begin = Begin
     { principal :: Principal
     , flow :: RunFlow
@@ -4006,9 +3925,7 @@ childStart parent named g state = case parent.link of
                 (namedOrDefault named)
             )
 
-{- | The parent's task the child runs: one of the parent's requests, in focus
-or waiting, must have it in its breakdown.
--}
+-- | The parent's task the child runs: the parent must have it in a breakdown.
 childTask :: OpenGraph -> TaskId -> RunState -> Either Failure Task
 childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolder state taskId)
   where
@@ -4127,7 +4044,6 @@ rendered steps block flow = case block of
         EngineerFlow -> initFix <> "\n"
         TenXFlow -> tenXInitFix <> "\n"
         ArchitectFlow -> architectInitFix <> "\n"
-        ChiefFlow -> chiefInitFix <> "\n"
         ReviewFlow -> reviewInitFix <> "\n"
   where
     g = graphOf flow

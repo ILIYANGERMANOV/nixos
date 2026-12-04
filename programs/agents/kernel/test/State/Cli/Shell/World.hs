@@ -451,20 +451,26 @@ childJudged world parent groups judgement = do
         "reviewer" : reviewer : _ -> [reviewer]
         _ -> []
 
--- | A chief run whose first request is routed to a child run: at the fork that hands it on.
+-- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
 delegating world = do
-    chief <- startedIn world ["--flow", "chief"]
+    architect <- startedIn world ["--flow", "architect"]
     mapM_
         (succeeded <=< state world)
-        ([["record", "fuel.set", "balanced"], ["record", "route.delegate"]] :: [[Text]])
-    pure chief
+        ( [["record", "fuel.set", "balanced"], ["record", "architect.engineer"]] ::
+            [[Text]]
+        )
+    qid <- askedQId world ["--kind", "Confirm", "the", "brief?"]
+    mapM_
+        (succeeded <=< state world)
+        ([["answer", qid, "yes"], ["record", "brief.confirmed"]] :: [[Text]])
+    pure architect
 
--- | A child run of the chief that names no task, in 'childWorktree', where later calls run; its id.
+-- | A child run of the parent that names no task, in 'childWorktree', where later calls run; its id.
 untaskedChild :: IORef World -> Text -> IO Text
-untaskedChild world chief = do
+untaskedChild world parent = do
     atWorktree world childWorktree
-    startedIn world ["--notes", "/child", "--parent", chief]
+    startedIn world ["--notes", "/child", "--parent", parent]
 
 -- | The worktree a child runs in, apart from the parent's at @/work@.
 childWorktree :: FilePath

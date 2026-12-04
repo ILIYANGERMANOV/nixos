@@ -93,9 +93,7 @@ import State.Category.Meter (
     someMeterName,
  )
 import State.Category.Step (
-    DomOf,
     EventName (..),
-    Sig,
     Sing,
     SomeStep (..),
     StateName,
@@ -107,7 +105,7 @@ import State.Category.Step (
     spawnedOutcome,
     stateNameText,
  )
-import State.Category.Ty (KnownTy (..), TyOf (..), TyVal)
+import State.Category.Ty (TyOf (..), TyVal)
 import State.Flow.Block (gatherName)
 import State.FlowName (LedFlow (..))
 import State.Protocol.Handback (
@@ -201,7 +199,6 @@ import State.Run.Event (
     roleText,
     runFlowName,
     runIdText,
-    taskNoText,
  )
 import State.Run.Event qualified as Event
 import State.Run.Fold (
@@ -212,7 +209,6 @@ import State.Run.Fold (
     RunState (..),
     ScopedFan (..),
     Stuck (..),
-    Suspension (..),
     Triaging (..),
     Waits (..),
     Worker (..),
@@ -228,7 +224,6 @@ import State.Run.Fold (
     fuelOf,
     given,
     ledger,
-    nodeName,
     onRound,
     planSettled,
     recordedPr,
@@ -236,11 +231,8 @@ import State.Run.Fold (
     shape,
     stuck,
     stuckExits,
-    suspendedAsks,
-    targetsAt,
     triaging,
     usedUp,
-    waitsAt,
  )
 import State.Run.Id (sliceIdText)
 import State.Run.Work (ChildRun (..), Work (..))
@@ -503,15 +495,10 @@ skippable state = case (state.stopped, state.at) of
     level = fuelOf state
 
 {- | The pending questions the run waits on, oldest first: all but those it
-parked for a worker or a child, and a waiting request's own, which wait
-apart while the run goes on.
+parked for a worker or a child.
 -}
 waitedOn :: RunState -> [Pending]
-waitedOn state =
-    filter
-        ( \pending -> waits pending && pending.asking.question.qid `notElem` suspendedAsks state
-        )
-        state.pending
+waitedOn state = filter waits state.pending
   where
     waits pending = case (pending.waits, pending.asking.from) of
         (ForTriage, _) -> True
@@ -628,7 +615,7 @@ advise steps g facts state =
         (At place, _) | Just (Awaiting _) <- Map.lookup place g.groupStates -> plain (atAwait place)
         (At place, _)
             | place.name == stepName Fuel ->
-                (atStep place Fuel, promptOf (row steps Fuel) <> targetFirst place <> fuelGiven)
+                (atStep place Fuel, promptOf (row steps Fuel) <> fuelGiven)
         (At place, _)
             | Just _ <- skipHere place.name ->
                 plain
@@ -647,7 +634,7 @@ advise steps g facts state =
             , not (confirmsAt place) ->
                 plain (extendOrGo place budget)
         (At place, _) -> case stepNamed place.name of
-            Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s) <> told s)
+            Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s))
             Nothing -> plain . Run $ case childFlowAt g place of
                 Just flow -> spawnChildOption flow :| []
                 Nothing ->
@@ -660,7 +647,6 @@ advise steps g facts state =
     confirms = \case
         Op.Confirms _ -> True
         Op.Picks -> False
-        Op.Focuses -> False
         Op.Discusses -> False
         Op.Awaits _ -> False
     usedUpAt place = mfilter usedUp (listToMaybe [budget | (_, budget) <- budgetsAt place])
@@ -719,13 +705,7 @@ advise steps g facts state =
                 )
                 :| []
             )
-    targetFirst place
-        | targetsAt (runFlowName state.start.flow) place =
-            "\nA request on existing work names its target first, before its Fuel: `target pr <url>`, `target branch <name>` or `target ticket <url>`."
-        | otherwise = ""
-    {- Fuel is an input: the level a caller gave, or one an earlier request
-    set, is recorded as given; the user is asked only when none is.
-    -}
+    -- Fuel is an input: the level a caller gave is recorded as given; the user is asked only when none is.
     fuelGiven = case state.fuel of
         Just level ->
             "\nThe Fuel given: "
@@ -748,12 +728,6 @@ advise steps g facts state =
             , Just (AnyStep _ (SomeStep s)) <- [stepNamed next.name]
             ]
     confirmAsked = Ask.Confirm `elem` askedKinds
-    -- A step that takes a request's result names the url the run recorded last.
-    told :: forall k (s :: k). (KnownTy (DomOf (Sig s))) => Sing s -> Text
-    told _
-        | tyVal @(DomOf (Sig s)) == Result =
-            "\nThe last result: " <> maybe "none recorded" urlText state.latest
-        | otherwise = ""
     -- At a used-up budget the user says whether to go on, once; then extend, or leave the loop.
     extendOrGo place budget
         | Ask.Stuck `notElem` askedKinds = goOn budget
@@ -771,9 +745,8 @@ advise steps g facts state =
             (Agent _ _, Just _) -> Run records
             (Inline, _) -> Run records
         onEntry = \case
-            -- A pick is answered at its choice ('atChoice'), focus by the chief's own commands.
+            -- A pick is answered at its choice ('atChoice').
             Op.Picks -> Nothing
-            Op.Focuses -> Nothing
             Op.Confirms what
                 | confirmAsked -> Just (Run records)
                 | otherwise -> Just (Ask Ask.Confirm (confirmText s what))
@@ -1326,7 +1299,6 @@ endOf facts state = case state.start.flow of
             (foldMap Task.finishedPrs state.fans)
     Leads Engineer -> output
     Leads TenX -> output
-    Leads Chief -> output
     Reviews _ -> ReviewEnd state.judgement
   where
     output =
@@ -1356,15 +1328,13 @@ endRefs = \case
         Keyed rid _ -> requirementIdText rid
         Legacy text -> text
 
-{- | The url of what the run's flow ends in, when the run keeps one: a PR's,
-a ticket's, or a request's, the url recorded last. No step records a url for
-any other type yet.
+{- | The url of what the run's flow ends in, when the run keeps one: a PR's
+or a ticket's. No step records a url for any other type yet.
 -}
 outputUrl :: TyVal -> Facts -> RunState -> Maybe Url
 outputUrl out facts state = case out of
     PR -> prUrl facts state
     Ticket -> state.ticket
-    Result -> state.latest
     Ctx -> Nothing
     Plan -> Nothing
     Diff -> Nothing
@@ -1434,17 +1404,6 @@ factLines g facts state =
                 || atState slicesAwait
                 || not (Work.settled Slice.kind state.slices)
            , slice <- Work.nodesOf Slice.kind state.slices
-           ]
-        -- A chief's parked requests, which next.done would leave suspended unsaid.
-        <> [ taskNoText task
-                <> " suspended at "
-                <> stateNameText (nodeName (waitsAt suspension))
-                <> ": "
-                <> oneLineText suspension.summary
-                <> " - resume: state focus "
-                <> taskNoText task
-                <> "; next.done ends the run leaving it suspended"
-           | (task, suspension) <- Map.toList state.suspended
            ]
         -- While the run is still where it asked, a reply that is none of the options says what it asks.
         <> [ qidText answer.about.qid
@@ -1693,7 +1652,7 @@ ownAsk state qid how kind text labels =
         <$> Ask.route
             how
             state.start.principal
-            (Role.rungAt (runFlowName state.start.flow) (askedAt state))
+            (Role.role (runFlowName state.start.flow)).rung
             question
   where
     question = Question qid kind text

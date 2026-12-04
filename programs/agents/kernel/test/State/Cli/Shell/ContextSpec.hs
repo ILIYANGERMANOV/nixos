@@ -378,8 +378,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
         it
             "takes a spawned run's handover with no goal: its spawner's brief is its goal"
             $ \world -> do
-                chief <- delegating world
-                _ <- untaskedChild world chief
+                parent <- delegating world
+                _ <- untaskedChild world parent
 
                 ran <- handover world
 
@@ -472,12 +472,13 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                     `shouldBe` (False, ["ready.done"])
 
         it "registers a changed file again before the hand-back that ends the run" $ \world -> do
-            chief <- delegating world
-            child <- untaskedChild world chief
+            parent <- delegating world
+            child <- untaskedChild world parent
             atWorktree world "/work"
             putFile world "/work/notes.md" "v1"
             _ <- succeeded =<< state world ["artifact", "notes.md", "--kind", "notes"]
-            _ <- succeeded =<< state world ["record", "next.done"]
+            _ <- succeeded =<< state world ["record", "architect.enough"]
+            _ <- succeeded =<< state world ["record", "architect/notes.done"]
             putFile world "/work/notes.md" "v2"
             _ <-
                 succeeded

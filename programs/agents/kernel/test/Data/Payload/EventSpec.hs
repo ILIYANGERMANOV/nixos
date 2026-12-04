@@ -137,10 +137,8 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     StopReason (..),
-    Target (..),
     Task (..),
     TaskId (..),
-    TaskNo (..),
     TaskRef (..),
     TaskState (..),
     TokenWord (..),
@@ -204,7 +202,6 @@ import State.Step.Fan (Outcome (..), engineers)
 import State.Step.Fuel (Outcome (..))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
@@ -541,14 +538,13 @@ spec = describe "Data.Payload.Event" $ do
             )
             `shouldBe` Right reviewRows {event = Took (scopePath "x") (pickOf "gather" "enough")}
 
-    it
-        "writes the chief's picks under their route's and branch's names, a block's inside the blocks' route"
-        $ map ((.eventType) . eventRow) chiefPicks
-            `shouldBe` ["route.engineer", "block.shipping"]
+    it "writes a flow's picks under their choice's and branch's names" $
+        map ((.eventType) . eventRow) flowPicks
+            `shouldBe` ["architect.engineer", "architect.issue"]
 
-    it "reads the chief's picks back by their route's and branch's names" $
-        map (fmap (.event) . decodeLine . encodeLine) chiefPicks
-            `shouldBe` map (Right . (.event)) chiefPicks
+    it "reads a flow's picks back by their choice's and branch's names" $
+        map (fmap (.event) . decodeLine . encodeLine) flowPicks
+            `shouldBe` map (Right . (.event)) flowPicks
 
     it "refuses a run's event inside a scope: only a step's outcome is named so" $
         decodeLine
@@ -864,7 +860,7 @@ eventGoldens =
                 )
            , Started
                 ( Start
-                    (Leads Chief)
+                    (Leads Architect)
                     "/n"
                     (ByRole (Parent parent Direct) OwnPr ChildConfirms)
                     Set.empty
@@ -890,8 +886,6 @@ eventGoldens =
                     Nothing
                 )
            ]
-    , Targeted (OnPr pr)
-        :| [Targeted (OnBranch (Branch "feature")), Targeted (OnTicket ticket)]
     , Extended "the plan grew a slice" :| []
     , FedBack Negative (titled "the button reads Save, not Submit")
         :| [ FedBack Neutral (titled "the copy is fine")
@@ -993,8 +987,6 @@ eventGoldens =
     , Restarted :| []
     , WorkerHandedBack implementer (oneLine "READY abc123") :| []
     , AgentEnded agent :| []
-    , Suspended (TaskNo 2) (oneLine "waits on CI") :| []
-    , Focused (TaskNo 2) :| []
     , Voided 7 "logged in the wrong run" :| []
     , WorktreeMoved (absolutePath "/work/b") (Just (Repo "o" "r"))
         :| [WorktreeMoved (absolutePath "/work/c") Nothing]
@@ -1165,8 +1157,6 @@ outcomeGoldens =
         )
     , ("failing", outcome (AwaitCiRed sha (Check "lint" :| [Check "test"])) :| [])
     , ("url", outcome (TicketWritten ticket) :| [])
-    , ("branch", outcome (OpenBranchDone (Branch "feature")) :| [])
-    , ("note", outcome (DirectDone "renamed the README's title") :| [])
     ,
         ( "correction"
         , outcome (AdjustDone (corrected "keep the retry, drop the cache")) :| []
@@ -1233,11 +1223,11 @@ metR1 :: Text
 metR1 =
     "{\"kind\":\"keyed\",\"requirement\":\"R1\",\"version\":1,\"outcome\":\"met\"}"
 
--- | The chief's picks of a route and of a block.
-chiefPicks :: [Envelope]
-chiefPicks =
-    [ reviewRows {event = Took mempty (pickOf "route" "engineer")}
-    , reviewRows {event = Took mempty (pickOf "block" "shipping")}
+-- | The architect's picks of two of its actions.
+flowPicks :: [Envelope]
+flowPicks =
+    [ reviewRows {event = Took mempty (pickOf "architect" "engineer")}
+    , reviewRows {event = Took mempty (pickOf "architect" "issue")}
     ]
 
 -- | A dumped void, reason @r@, of the seq this JSON number spells.

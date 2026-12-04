@@ -172,104 +172,6 @@ spec = describe "the state binary" $ do
                 take 1 done `shouldBe` ["DONE " <> Text.pack roundUrlString]
 
         it
-            "runs a chief's request on a targeted PR: plan unconfirmed, GitHub's PR its draft, ready skipped"
-            $ \repo -> do
-                _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
-                transcript <-
-                    driveOn
-                        bin
-                        repo
-                        ( Record ["fuel.set", "low"]
-                            : Record ["route.engineer"]
-                            : Record ["target", "pr", roundUrlString]
-                            : Record ["fuel.set", "low"]
-                            : targetedPath
-                        )
-                transcript
-                    `shouldBe` [ "fuel.set -> route"
-                               , "route.engineer -> engineer/fuel"
-                               , "target -> engineer/fuel"
-                               , "engineer/fuel.set -> engineer/gather"
-                               ]
-                        <> targetedTranscript
-                atNext <- succeeded =<< state bin repo ["next"]
-                atNext
-                    `shouldSatisfy` any (Text.isSuffixOf ("The last result: " <> Text.pack roundUrlString))
-
-        it "asks the user to confirm the next request's plan when it names no target" $ \repo -> do
-            _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
-            _ <-
-                driveOn
-                    bin
-                    repo
-                    ( Record ["fuel.set", "low"]
-                        : Record ["route.engineer"]
-                        : Record ["target", "pr", roundUrlString]
-                        : Record ["fuel.set", "low"]
-                        : targetedPath
-                    )
-            transcript <-
-                driveOn
-                    bin
-                    repo
-                    ( [ Record ["next.request"]
-                      , Record ["fuel.set", "low"]
-                      , Record ["route.engineer"]
-                      , Record ["fuel.set", "low"]
-                      ]
-                        <> gathered
-                        <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
-                    )
-            transcript
-                `shouldBe` [ "next.request -> fuel"
-                           , "fuel.set -> route"
-                           , "route.engineer -> engineer/fuel"
-                           , "engineer/fuel.set -> engineer/gather"
-                           , "engineer/gather.enough -> engineer/gather/notes"
-                           , "engineer/gather/notes.done -> engineer/plan"
-                           , "artifact -> engineer/plan"
-                           , "engineer/plan.done -> engineer/skip_refine"
-                           , "engineer/skip_refine.skip -> engineer/present"
-                           , "engineer/present.done -> engineer/confirm"
-                           ]
-            asked <- succeeded =<< state bin repo ["next"]
-            take 1 asked
-                `shouldSatisfy` all (Text.isInfixOf "confirmed, or adjusted, or questions?")
-
-        it
-            "walks a chief's architect request: its issue written, then edited, and enough on to next"
-            $ \repo -> do
-                _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
-                transcript <-
-                    driveOn
-                        bin
-                        repo
-                        [ Record ["fuel.set", "low"]
-                        , Record ["route.architect"]
-                        , Record ["fuel.set", "low"]
-                        , Record ["architect.issue"]
-                        , Record ["ticket.written", "https://github.com/o/r/issues/3"]
-                        , Record ["architect.issue"]
-                        , Record ["ticket.written", "https://github.com/o/r/issues/3"]
-                        , Record ["architect.enough"]
-                        , Record ["architect/notes.done"]
-                        ]
-                transcript
-                    `shouldBe` [ "fuel.set -> route"
-                               , "route.architect -> architect/fuel"
-                               , "architect/fuel.set -> architect/architect"
-                               , "architect/architect.issue -> architect/ticket"
-                               , "architect/ticket.written -> architect/architect"
-                               , "architect/architect.issue -> architect/ticket"
-                               , "architect/ticket.written -> architect/architect"
-                               , "architect/architect.enough -> architect/architect/notes"
-                               , "architect/architect/notes.done -> next"
-                               ]
-                atNext <- succeeded =<< state bin repo ["next"]
-                atNext
-                    `shouldSatisfy` any (Text.isSuffixOf "The last result: https://github.com/o/r/issues/3")
-
-        it
             "walks an architect's talk: a labelled explain, a researcher, one confirmed child engineer, enough waiting for it, and an end naming the notes and its PR"
             $ \repo -> do
                 architect <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
@@ -706,7 +608,7 @@ spec = describe "the state binary" $ do
                                     <> run
                                     <> " in "
                                     <> Text.pack repo.notes
-                               , "fix: state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+                               , "fix: state next goes on with it, or state stop <reason> <why> ends it"
                                ]
                            )
 
@@ -880,6 +782,39 @@ spec = describe "the state binary" $ do
                                 <> run
                                 <> "\",\"seq\":2,\"schema_version\":2,\"type\":\"fuel\",\"time\":\"2025-11-21T00:00:00.000Z\",\"session_id\":null,\"head_sha\":null,\"hook_digest\":null,\"data\":{}}"
                            ]
+
+        it
+            "reads a store holding a retired chief run among others: sql and tasks work, the chief run folded to nothing"
+            $ \repo -> do
+                _ <- drive bin repo []
+                run <- runOf bin repo
+                SQLite.withConnection (storeOf repo) $ \c -> do
+                    SQLite.execute_
+                        c
+                        "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('c1', 'chief', '/elsewhere/c1', '2025-11-21T00:00:00.000Z')"
+                    -- Rebuild every projection from the log, as a newer kernel's first read does.
+                    SQLite.execute_ c "DELETE FROM projection_versions"
+                for_
+                    ( zip
+                        [1 ..]
+                        [ OlderEvent
+                            1
+                            "started"
+                            "{\"flow\":\"chief\",\"notes_dir\":\"/elsewhere/c1\",\"worktree\":\"/elsewhere\",\"principal\":{\"kind\":\"user\",\"shape\":{\"kind\":\"own_pr\"}},\"interface\":[]}"
+                        , OlderEvent
+                            1
+                            "suspended"
+                            "{\"request\":\"r1\",\"summary\":\"the architect gathers\"}"
+                        , OlderEvent 1 "focused" "{\"request\":\"r2\"}"
+                        ]
+                    )
+                    (uncurry (appendByHand repo "c1"))
+                runs <-
+                    succeeded
+                        =<< state bin repo ["sql", "SELECT id, flow FROM runs ORDER BY created_at"]
+                tasks <- succeeded =<< state bin repo ["tasks"]
+                runs `shouldBe` ["id\tflow", "c1\tchief", run <> "\tengineer"]
+                tasks `shouldSatisfy` (not . mentions "c1")
 
         it "keeps kernel.db byte for byte, its runs written to kernel-v2.db" $ \repo -> do
             let old = takeDirectory (storeOf repo) </> "kernel.db"
@@ -1274,36 +1209,9 @@ spec = describe "the state binary" $ do
                 listed `shouldBe` Right [child]
 
         it
-            "pauses the chief's architect request, answers an engineer child's question meanwhile, and turns back to the architect at the same node"
+            "answers one direct child's question from the architect's run, which forwards a Design; only that child resumes, its sibling runs on unaffected"
             $ \repo -> do
-                parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
-                for_
-                    [["record", "fuel.set", "balanced"], ["record", "route.architect"]]
-                    (succeeded <=< state bin repo)
-                shownBefore <- succeeded =<< state bin repo ["show"]
-                away <-
-                    succeeded =<< state bin repo ["focus", "--summary", "the architect gathers"]
-                w1 <- worktree repo "w1"
-                child <- directChild bin w1 parent "n1"
-                qid <- askedQid bin w1 "Design" ["which", "store?"]
-                _ <- succeeded =<< state bin w1 ["next"]
-
-                _ <- succeeded =<< state bin repo ["answer", Text.unpack qid, "postgres"]
-                answered <- succeeded =<< state bin w1 ["show"]
-                listed <- succeeded =<< state bin repo ["tasks"]
-                _ <- succeeded =<< state bin repo ["focus", "r1"]
-                shownAfter <- succeeded =<< state bin repo ["show"]
-
-                away `shouldSatisfy` mentions "r2 in focus at fuel"
-                answered `shouldSatisfy` mentions (qid <> " Design: which store? - postgres")
-                listed `shouldSatisfy` mentions ("child " <> child <> " engineer at ")
-                filter ("step:" `Text.isPrefixOf`) shownAfter
-                    `shouldBe` filter ("step:" `Text.isPrefixOf`) shownBefore
-
-        it
-            "answers one direct child's question from the chief's run, which forwards a Design; only that child resumes, its sibling runs on unaffected"
-            $ \repo -> do
-                parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
+                parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
                 w1 <- worktree repo "w1"
                 w2 <- worktree repo "w2"
                 asking <- directChild bin w1 parent "n1"
@@ -2763,7 +2671,7 @@ spec = describe "the state binary" $ do
             it
                 "gives a run at no fan-out a brief to fill in, ending in the line that starts a child with no task"
                 $ \repo -> do
-                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
+                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
                     brief <- succeeded =<< state bin repo ["brief", "engineer"]
                     (take 3 brief, filter ("## " `Text.isPrefixOf`) brief, take 1 (reverse brief))
                         `shouldBe` ( ["Fuel: <low|balanced|max>", "Base: <branch>", "Branch: <branch>"]
@@ -4324,17 +4232,17 @@ toImplement = atImplement <> built
 oneSlice :: [Act]
 oneSlice = drawn <> built
 
-{- | 'oneSlice''s path in this scope (@engineer/@ or none), from the draft
-PR's done, the merge leaving the slices' await and its join by itself.
+{- | 'oneSlice''s path from the draft PR's done, the merge leaving the
+slices' await and its join by itself.
 -}
-oneSliceIn :: Text -> [Text]
-oneSliceIn scope =
-    [ scope <> "draft.done -> " <> scope <> "slice"
-    , "slice_added -> " <> scope <> "slice"
-    , scope <> "slice.done -> " <> scope <> "implementers"
-    , "slice_spawned -> " <> scope <> "implementers"
-    , "slice_handed_back -> " <> scope <> "implementers"
-    , "slice_merged -> " <> scope <> "skip_refactor"
+oneSliceTranscript :: [Text]
+oneSliceTranscript =
+    [ "draft.done -> slice"
+    , "slice_added -> slice"
+    , "slice.done -> implementers"
+    , "slice_spawned -> implementers"
+    , "slice_handed_back -> implementers"
+    , "slice_merged -> skip_refactor"
     ]
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
@@ -4411,7 +4319,7 @@ balancedTranscript =
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
-        <> oneSliceIn ""
+        <> oneSliceTranscript
         <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
@@ -4449,7 +4357,7 @@ cleanTranscript =
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
-        <> oneSliceIn ""
+        <> oneSliceTranscript
         <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
@@ -4493,7 +4401,7 @@ trivialTranscript =
     , "present.done -> confirm"
     , "confirm.confirmed -> draft"
     ]
-        <> oneSliceIn ""
+        <> oneSliceTranscript
         <> [ "skip_refactor.skip -> spawn_review"
            , "pick.final -> describe"
            , "describe.done -> visual"
@@ -4501,33 +4409,6 @@ trivialTranscript =
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
            , "ready.done -> out"
-           ]
-
-{- | 'trivialPath' from the gather, in a chief's request on a targeted PR:
-the plan is neither refined, presented nor confirmed, no draft PR opened, as GitHub
-has the target's, and no ready, which the request skips.
--}
-targetedPath :: [Act]
-targetedPath = take 3 (drop 1 trivialPath) <> drop 9 (init trivialPath)
-
-targetedTranscript :: [Text]
-targetedTranscript =
-    [ "engineer/gather.enough -> engineer/gather/notes"
-    , "engineer/gather/notes.done -> engineer/plan"
-    , "artifact -> engineer/plan"
-    , "engineer/plan.done -> engineer/skip_refine"
-    , "engineer/skip_refine.skip -> engineer/present"
-    , "engineer/present.done -> engineer/confirm"
-    , "engineer/confirm.confirmed -> engineer/draft"
-    ]
-        <> oneSliceIn "engineer/"
-        <> [ "engineer/skip_refactor.skip -> engineer/spawn_review"
-           , "engineer/pick.final -> engineer/describe"
-           , "engineer/describe.done -> engineer/visual"
-           , "engineer/visual.done -> engineer/simplify_pr"
-           , "engineer/simplify_pr.done -> engineer/await_ci"
-           , "engineer/await_ci.green -> engineer/ready"
-           , "engineer/ready.skipped -> next"
            ]
 
 {- | 'trivialPath' as a round on 'roundUrlString': no draft PR opened, as

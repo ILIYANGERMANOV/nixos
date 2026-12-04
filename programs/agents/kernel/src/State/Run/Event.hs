@@ -16,9 +16,6 @@ module State.Run.Event (
     eventId,
     RunId,
     AgentId (..),
-    TaskNo (..),
-    taskNoText,
-    parseTaskNo,
     parseRunId,
     runIdText,
     SessionId (..),
@@ -75,7 +72,6 @@ module State.Run.Event (
     EpicMove (..),
     NonBlank,
     Shape (..),
-    Target (..),
     ReviewTarget (..),
     RunFlow (..),
     runFlowName,
@@ -157,12 +153,9 @@ import State.Run.Id (
     SliceId,
     SpanId (..),
     TaskId (..),
-    TaskNo (..),
     TaskRef (..),
     parseRunId,
-    parseTaskNo,
     runIdText,
-    taskNoText,
  )
 import State.Run.Stopgap (StopgapAt)
 import State.Run.Trigger (Trigger)
@@ -185,7 +178,6 @@ import State.Step.Artifact (
     RunFlow (..),
     Sha (..),
     Shape (..),
-    Target (..),
     Task (..),
     Tasks,
     Topic (..),
@@ -233,10 +225,6 @@ parseSessionId raw = if Text.null raw then Nothing else Just (SessionId raw)
 
 data Event
     = Started Start
-    | {- | The existing work the request applies feedback to, named at a
-      request's Fuel step, before its branch: none is new work, so none is logged.
-      -}
-      Targeted Target
     | {- | The user let the gather loop go on, and why: its researchers and
       questions start afresh.
       -}
@@ -316,14 +304,6 @@ data Event
       user's stop, its spawner's, a crash (written by the stop hook).
       -}
       AgentEnded AgentId
-    | {- | The chief's request in focus waits, at its node, and where it stands
-      in the lead's words: the run opens a new request at its start.
-      -}
-      Suspended TaskNo OneLine
-    | {- | The chief turns to this waiting request, back at its node: the request
-      in focus, untouched since it opened, is dropped.
-      -}
-      Focused TaskNo
     | {- | The line of this seq is void, and why: replay drops it and this
       line, as if neither was logged ("State.Run.Fold").
       -}
@@ -665,7 +645,6 @@ labelsOf = \case
     ArtifactLogged _ _ _ labels -> labels
     Noted _ _ labels -> labels
     Started {} -> mempty
-    Targeted {} -> mempty
     Extended {} -> mempty
     Gapped {} -> mempty
     Took {} -> mempty
@@ -690,8 +669,6 @@ labelsOf = \case
     Restarted -> mempty
     WorkerHandedBack {} -> mempty
     AgentEnded {} -> mempty
-    Suspended {} -> mempty
-    Focused {} -> mempty
     Voided {} -> mempty
     WorktreeMoved {} -> mempty
     HandedOver {} -> mempty

@@ -26,7 +26,6 @@ import State.Run.Event (
     Stop (..),
     StopReason (..),
     TaskId (..),
-    TaskNo (..),
  )
 import State.Run.EventGen (
     absolutePath,
@@ -108,7 +107,6 @@ samples =
         , OutOfBudget cap 3
         , StillOpen 2
         , NothingToExtend
-        , TargetOffFuel
         , NoSingleState (StateName "nowhere")
         , AskedTwice qid
         , NotPending qid
@@ -171,10 +169,6 @@ samples =
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
-        , NoFocus
-        , NotInFocus (TaskNo 1)
-        , NotSuspended (TaskNo 1)
-        , FocusRecorded (TaskNo 1)
         , UnknownGap 5
         , GapClosed 5 (Gap.WontFix (oneLine "out of scope"))
         , SpanNotOpen (SpanId 6)

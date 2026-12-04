@@ -364,8 +364,7 @@ data Link = InFan (ChildTask TaskId) | Direct
     deriving stock (Eq, Show)
 
 {- | What a fan-out's child was spawned for: a task of the 10x's breakdown,
-or a request the chief handed on whole (@route.delegate@), which no
-breakdown names. The task is its id as the child's own run names it, and
+or work no breakdown names, such as an engineer's slice or reviewer. The task is its id as the child's own run names it, and
 its 'State.Run.Id.TaskRef' as the parent's fan-out keeps it.
 -}
 data ChildTask task = Tasked task | Untasked
