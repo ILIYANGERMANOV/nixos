@@ -3593,14 +3593,6 @@ logsOf ::
     (Log :> es) => [RunId] -> Eff es [(RunId, Either Log.Unread Log.Logged)]
 logsOf = traverse (\run -> (run,) <$> Log.readUntil run Nothing)
 
--- | Why a worktree is held: by the live run, whose notes are named.
-holds :: Place.Held -> Text
-holds held =
-    "the worktree holds unfinished run "
-        <> runIdText held.run
-        <> " in "
-        <> Text.pack held.notes
-
 -- | A run command's outcome: no run to command, or the command's own.
 data Ran a = NoRun | Ran (Either Failure a)
 
@@ -3800,9 +3792,7 @@ ownWorktreeAdded at sha =
             Nothing ->
                 pure
                     ( Left
-                        ( Failure
-                            Outage
-                            ("the child's own worktree " <> pathText at)
+                        ( refused
                             "HEAD names no commit to start it at"
                             "commit, then retry the same state init"
                         )
@@ -3812,12 +3802,8 @@ ownWorktreeAdded at sha =
                     Left why -> pure (Left (gitRefused why))
                     Right () -> Bifunctor.first gitRefused <$> Git.worktreeAdd (absPathText at) commit'
   where
-    gitRefused why =
-        Failure
-            Outage
-            ("the child's own worktree " <> pathText at)
-            why
-            "retry the same state init"
+    gitRefused why = refused why "retry the same state init"
+    refused = Failure Outage ("the child's own worktree " <> pathText at)
 
 {- | The run's own worktree removed once it is over, its changes with it:
 nothing for a run that has none, or one already gone. What git refused is
@@ -3886,6 +3872,14 @@ placeRefused what = \case
             what
             (holds held)
             "state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+
+-- | Why a worktree is held: by the live run, whose notes are named.
+holds :: Place.Held -> Text
+holds held =
+    "the worktree holds unfinished run "
+        <> runIdText held.run
+        <> " in "
+        <> Text.pack held.notes
 
 {- | @state init --resume <run>@: the run taken over at this worktree, from
 any other, even one removed: moved here ('relocated'), its registered files

@@ -31,6 +31,7 @@ import State.Run.Event (
 import State.Run.EventGen (requirementId)
 import State.Step.Review (Outcome (PickFinal, PickLoop))
 import Test.Hspec (
+    Expectation,
     Spec,
     before,
     describe,
@@ -425,8 +426,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             w <- readIORef world
             cdInto world "/work"
             shown <- succeeded =<< state world ["show"]
-            w.others `shouldBe` []
-            Set.member (ownWorktreeOf child) w.disk.dirs `shouldBe` False
+            ownWorktreeGone w child
             shown `shouldContain` ["step: pick"]
 
         it "removes its worktree once it stops" $ \world -> do
@@ -434,8 +434,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             child <- reviewHere world engineer
             _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
             w <- readIORef world
-            w.others `shouldBe` []
-            Set.member (ownWorktreeOf child) w.disk.dirs `shouldBe` False
+            ownWorktreeGone w child
 
         it
             "is refused under a parent that does not hold the worktree, told where to start"
@@ -475,6 +474,11 @@ reviewInit parent = ["--notes", "/review", "--parent", parent, "--flow", "review
 -- | A child run's own worktree, under the kernel's directory in @HOME@.
 ownWorktreeOf :: Text -> FilePath
 ownWorktreeOf child = "/home/.local/state/state/worktrees/" <> Text.unpack child
+
+-- | Git records no other worktree, and the child's own is off the disk.
+ownWorktreeGone :: World -> Text -> Expectation
+ownWorktreeGone w child =
+    (w.others, Set.member (ownWorktreeOf child) w.disk.dirs) `shouldBe` ([], False)
 
 -- | The event the run here logged last.
 lastEvent :: IORef World -> IO Event

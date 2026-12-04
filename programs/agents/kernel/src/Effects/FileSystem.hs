@@ -145,15 +145,9 @@ runRoFileSystemIO = interpret $ \env -> \case
             doesFileExist path >>= \case
                 False -> pure Nothing
                 True -> Just <$> Text.readFile path
-    -- makeAbsolute normalises: a path it gives is one absPath takes.
-    Absolute path ->
-        liftIO $
-            Directory.makeAbsolute path
-                >>= maybe (ioError (userError ("not absolute: " <> path))) pure . absPath
-    Resolved path ->
-        liftIO $
-            Directory.canonicalizePath path
-                >>= maybe (ioError (userError ("not absolute: " <> path))) pure . absPath
+    -- Both normalise: a path they give is one absPath takes.
+    Absolute path -> absolutePath Directory.makeAbsolute path
+    Resolved path -> absolutePath Directory.canonicalizePath path
     ReadContents path ->
         liftIO $
             catchJust
@@ -162,6 +156,11 @@ runRoFileSystemIO = interpret $ \env -> \case
                 (const (pure Unreadable))
     ListDirectory dir -> liftIO (orIfAbsent [] (Directory.listDirectory dir))
     InDirectory dir act -> localSeqUnliftIO env $ \unlift -> withCurrentDirectory dir (unlift act)
+  where
+    absolutePath made path =
+        liftIO $
+            made path
+                >>= maybe (ioError (userError ("not absolute: " <> path))) pure . absPath
 
 runWrFileSystemIO :: (IOE :> es) => Eff (WrFileSystem : es) a -> Eff es a
 runWrFileSystemIO = interpret $ \_ -> \case

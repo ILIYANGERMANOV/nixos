@@ -378,9 +378,10 @@ pendingLines state = map line state.pending
 {- | A role's brief skeleton: its 'stepBrief'; then the rule its hand-back
 follows. A role that leads a flow, or runs the children of the run's fork
 and leads their flow ('forkedFlowOf': a review-lead at a review fork or the
-architect's review), a child run, gets its task's fields and the line that starts its run under this one, on the task's flow:
-in the task's worktree and notes dir when the breakdown names them; a task
-the breakdown lacks is returned as the failure.
+architect's review), a child run, gets its task's fields and the line that
+starts its run under this one, on the task's flow: in the task's worktree
+and notes dir when the breakdown names them; a task the breakdown lacks is
+returned as the failure.
 -}
 brief ::
     Steps ->
