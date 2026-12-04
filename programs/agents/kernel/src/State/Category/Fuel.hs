@@ -13,6 +13,7 @@ module State.Category.Fuel (
     choices,
     PerFuel (..),
     atFuel,
+    byLevel,
     always,
     monotone,
     SkipWhen (..),
@@ -73,6 +74,10 @@ atFuel fuel values = case fuel of
     Low -> values.low
     Balanced -> values.balanced
     Max -> values.max
+
+-- | Each level's value, from what it is at a level: the inverse of 'atFuel'.
+byLevel :: (Fuel -> a) -> PerFuel a
+byLevel at = PerFuel (at Low) (at Balanced) (at Max)
 
 -- | The same at every level.
 always :: a -> PerFuel a

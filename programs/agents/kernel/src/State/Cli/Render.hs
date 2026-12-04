@@ -34,9 +34,10 @@ import Numeric.Natural (Natural)
 import State.Category.Flow (Name, namedState)
 import State.Category.Fuel (
     Fuel (..),
-    PerFuel (..),
+    PerFuel,
     SkipWhen (..),
     atFuel,
+    byLevel,
     fuelLabel,
     fullReview,
     largeFixWidens,
@@ -248,9 +249,6 @@ flowSkips flowName = case (role flowName).flow of
 -- | Whether a level differs from another: a value alike at every level is no Fuel step.
 varies :: (Eq a) => PerFuel a -> Bool
 varies values = length (nub (toList values)) > 1
-
-byLevel :: (Fuel -> a) -> PerFuel a
-byLevel at = PerFuel (at Low) (at Balanced) (at Max)
 
 {- | Every work kind's caps per Fuel, each named as its row: the engineer's
 slices, a review's reviewers, then the 10x's tasks.
