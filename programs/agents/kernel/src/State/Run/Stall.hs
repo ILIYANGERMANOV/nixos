@@ -4,6 +4,7 @@ healthy subagent logs no event, as its tool calls log none.
 -}
 module State.Run.Stall (
     stallAfter,
+    lastActivity,
     Activity (..),
     OpenSpan (..),
     Stall (..),
@@ -11,25 +12,42 @@ module State.Run.Stall (
     stalls,
 ) where
 
+import Data.Foldable (find)
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole)
+import State.Run.Event (Envelope (..), Event (..))
 import State.Run.Id (RunId)
 
 {- | How long a run, span or child run may log no event before the report
-names it: 30 minutes, the VISION law "no agent stays stuck"'s wake.
+names it: 30 minutes, the VISION law "no agent stays stuck"'s wake. The
+suite holds it equal to @stall.json@, which the wake hook sleeps by.
 -}
 stallAfter :: NominalDiffTime
 stallAfter = 30 * 60
 
+{- | When the run last did something: its newest line that is not an
+observation, as an observation changes nothing the run knows. A log opens
+with its start, never an observation, so one is always found.
+-}
+lastActivity :: NonEmpty Envelope -> UTCTime
+lastActivity logged =
+    maybe (NonEmpty.head logged).ts (.ts) (find acts (NonEmpty.reverse logged))
+  where
+    acts line = case line.event of
+        Observed _ -> False
+        _ -> True
+
 -- | What a live run's log and its running children's logs say of when each last logged.
 data Activity = Activity
     { lastEvent :: UTCTime
-    -- ^ The run's newest line.
+    -- ^ The run's newest line that is not an observation ('lastActivity').
     , spans :: [OpenSpan]
     -- ^ Each span the run opened and has not ended.
     , children :: [(RunId, UTCTime)]
-    -- ^ Each running child run not over, and its newest line.
+    -- ^ Each running child run not over, and its 'lastActivity'.
     }
     deriving stock (Eq, Show)
 

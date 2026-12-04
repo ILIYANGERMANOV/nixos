@@ -20,6 +20,7 @@ module State.Protocol.Advice (
     due,
     skippable,
     advise,
+    waitedOn,
     heldBy,
     drained,
     deliver,

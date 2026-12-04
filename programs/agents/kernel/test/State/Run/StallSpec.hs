@@ -1,6 +1,8 @@
 -- | The stall report: what logged no event for longer than the wake's interval.
 module State.Run.StallSpec (spec) where
 
+import Data.Aeson (Value, object, (.=))
+import Data.Aeson qualified as Aeson
 import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -8,11 +10,19 @@ import Hedgehog.Range qualified as Range
 import State.Category.Flow (AgentRole (..))
 import State.Run.EventGen (genRunId, genText, runId)
 import State.Run.Stall
+import System.Environment (getEnv)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
 spec = describe "State.Run.Stall" $ do
+    it
+        "waits as long as stall.json, which the wake hook sleeps by (kernel/default.nix)"
+        $ do
+            stall <- Aeson.decodeFileStrict =<< getEnv "STATE_STALL"
+            stall
+                `shouldBe` Just (object ["seconds" .= (floor stallAfter :: Integer)] :: Value)
+
     describe "stalls" $ do
         it
             "names a run whose newest line is older than the interval, quiet since that line"

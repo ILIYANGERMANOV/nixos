@@ -1,6 +1,7 @@
 -- | Generators of log lines, and builders of a run's log for the fold's specs.
 module State.Run.EventGen (
     genEnvelope,
+    genEvent,
     genTier,
     genFacts,
     genInstruction,
@@ -72,6 +73,7 @@ module State.Run.EventGen (
     genSpanEnding,
     genUsage,
     genObservation,
+    genWakeDecision,
     aWait,
     genSelfResume,
     genGap,
@@ -165,6 +167,8 @@ import State.Run.Id (
  )
 import State.Run.Observation (
     Observation (..),
+    Quiet (..),
+    WakeDecision (..),
     WatchdogWait,
     parseAttempts,
     parseHttpStatus,
@@ -329,7 +333,16 @@ genObservation =
             <*> genText
         , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
         , WatchdogWaited <$> genWatchdogWait
+        , WakeArmed <$> genQuiet
+        , WakeChecked <$> genWakeDecision <*> genQuiet
         ]
+
+-- | Any wake decision, of every case.
+genWakeDecision :: Gen WakeDecision
+genWakeDecision = Gen.choice [Woke <$> Gen.enumBounded, Slept <$> Gen.enumBounded]
+
+genQuiet :: Gen Quiet
+genQuiet = Quiet <$> Gen.integral (Range.linear 0 (24 * 3600))
 
 -- | Any self-resume step, of every case.
 genSelfResume :: Gen SelfResume

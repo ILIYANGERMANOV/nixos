@@ -49,6 +49,7 @@ module State.Cli.Shell.World (
     appendUnread,
     appendSpan,
     appendEvent,
+    appendEventAfter,
     lessUnread,
     unknownType,
     newerStart,
@@ -624,9 +625,14 @@ appendSpan role =
 
 -- | The rows and this event after them, as a hook or an older kernel logs it.
 appendEvent :: Event -> [EventRow] -> [EventRow]
-appendEvent event rows =
+appendEvent = appendEventAfter 0
+
+-- | 'appendEvent', this long after the last row.
+appendEventAfter :: NominalDiffTime -> Event -> [EventRow] -> [EventRow]
+appendEventAfter after event rows =
     rows
-        <> [ eventRow e {source = Cli, seq = e.seq + 1, event = event}
+        <> [ eventRow
+                e {source = Cli, seq = e.seq + 1, ts = addUTCTime after e.ts, event = event}
            | lastRow <- take 1 (reverse rows)
            , Known e <- [decodeRow shipped lastRow]
            ]

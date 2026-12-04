@@ -112,6 +112,7 @@ import State.Cli.Command (
     RunCommand (..),
     Until (..),
     Usage (..),
+    WakeStep (..),
     Worked (..),
     answeredQid,
     anyEvent,
@@ -383,7 +384,14 @@ import State.Run.SelfResume (
     SpawnRefusal,
     Successor,
  )
-import State.Run.Stall (Activity (..), OpenSpan (..), stallAfter, stalls)
+import State.Run.Stall (
+    Activity (..),
+    OpenSpan (..),
+    lastActivity,
+    stallAfter,
+    stalls,
+ )
+import State.Run.Wake qualified as Wake
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -485,6 +493,20 @@ storeDurability = \case
     "--store-durability" : "unsynced" : argv -> (Unsynced, argv)
     argv -> (Full, argv)
 
+{- | What a command ends with: text for stdout, or a wake check's own
+outcomes ("State.Run.Wake"), which are no failures.
+-}
+data Told
+    = Said Text
+    | -- | Wake the lead, exit 2: what to tell it, on stderr, as its hook hands it back.
+      Woken Text
+    | -- | No live run to arm a sleeper for, or to check, exit 1: why, on stderr.
+      Unwatched Text
+
+-- | A command's text, said.
+saying :: (Functor f) => f (Either Failure Text) -> f (Either Failure Told)
+saying = fmap (fmap Said)
+
 -- | Run one command from argv; a failure goes to stderr with its exit code.
 main :: (Shell es) => [Text] -> Eff es ExitCode
 main argv =
@@ -494,7 +516,9 @@ main argv =
             Left said -> usageOut "state" said
             Right (sub, parsed) ->
                 either (pure . Left) (outageAware . refusalAware . execute steps) parsed >>= \case
-                    Right out -> Console.out out $> ExitSuccess
+                    Right (Said out) -> Console.out out $> ExitSuccess
+                    Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
+                    Right (Unwatched why) -> Console.err why $> ExitFailure 1
                     Left failure -> failed sub failure
   where
     failed sub failure = Console.err (failureText sub failure) $> exitOf failure.exit
@@ -1665,42 +1689,41 @@ loadSteps =
                             "rebuild the installed state"
                         )
 
-execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Text)
+execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Told)
 execute steps = \case
-    Help -> pure (Right (help steps))
-    Render block flow -> pure (Right (rendered steps block flow))
+    Wake step -> wake step
+    Help -> saying $ pure (Right (help steps))
+    Render block flow -> saying $ pure (Right (rendered steps block flow))
     Reviewers fuel tiered groups ->
-        pure
-            ( Right
-                ( "locked reviewers: "
-                    <> lockedNames (lockedReviewers fuel tiered.tier tiered.facts groups)
-                )
-            )
+        saying . pure . Right $
+            "locked reviewers: "
+                <> lockedNames (lockedReviewers fuel tiered.tier tiered.facts groups)
     Init args ->
         inWorktree $ \top ->
             scopeRuns top args >>= \case
                 True -> execute steps Next
-                False -> initRun top args
-    InitResume run -> inWorktree (takeOverRun run)
-    Move target -> inWorktree (`moveRun` target)
+                False -> saying (initRun top args)
+    InitResume run -> saying $ inWorktree (takeOverRun run)
+    Move target -> saying $ inWorktree (`moveRun` target)
     Focus target summary ->
-        fmap (.text) . orNoRun
-            <$> onRun
-                ( \stamp run -> record stamp run (repeat Cli) (unlogged (focusPlan run target summary))
-                )
-    Tasks -> tasks
-    HandOver handover -> handOver steps handover
-    RelaySuccessor successor -> relaySuccessor steps successor
-    RelayEnded -> relayEnded
-    ShowArtifact ref -> showArtifact ref
-    MoveGap ref move -> moveGap ref move
-    OnRun (Record (NeedDone ref note)) -> closeNeed ref note
-    Register location from by labels -> registerArtifact location from by labels
-    Dump run -> dump run
-    Report kind window -> Right <$> Log.report kind window
-    Sql statement -> Bifunctor.first sqlRefused <$> Log.sql statement
-    Resume run k -> resumePacket run k
-    Next -> do
+        saying $
+            fmap (.text) . orNoRun
+                <$> onRun
+                    ( \stamp run -> record stamp run (repeat Cli) (unlogged (focusPlan run target summary))
+                    )
+    Tasks -> saying tasks
+    HandOver handover -> saying $ handOver steps handover
+    RelaySuccessor successor -> saying $ relaySuccessor steps successor
+    RelayEnded -> saying relayEnded
+    ShowArtifact ref -> saying $ showArtifact ref
+    MoveGap ref move -> saying $ moveGap ref move
+    OnRun (Record (NeedDone ref note)) -> saying $ closeNeed ref note
+    Register location from by labels -> saying $ registerArtifact location from by labels
+    Dump run -> saying $ dump run
+    Report kind window -> saying $ Right <$> Log.report kind window
+    Sql statement -> saying $ Bifunctor.first sqlRefused <$> Log.sql statement
+    Resume run k -> saying $ resumePacket run k
+    Next -> saying $ do
         -- Read before the lock: GitHub may take its whole timeout.
         (facts, told) <- readFacts
         top <- either (const Nothing) Just <$> Git.toplevel
@@ -1712,7 +1735,7 @@ execute steps = \case
                     let (new, _, out) = adviceOf steps facts told top stamp run
                      in (eventsOnly new, Right out)
                 )
-    HandbackOf role child worked -> do
+    HandbackOf role child worked -> saying $ do
         input <- Console.readStdin
         case decodeUtf8' input of
             Left _ ->
@@ -1751,44 +1774,45 @@ execute steps = \case
                         Ran (Right (out, ended)) ->
                             Right . (out.text <>) <$> maybe (pure "") ownWorktreeRemoved ended
     OnRun command ->
-        -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
-        liftA2 (,)
-            <$> reviewingHere
-            <*> childJudgedHere command
-            >>= \case
-                Left failure -> pure (Left failure)
-                Right (reviewing, judged) -> do
-                    -- And the file the command names, and the run's files.
-                    file <- traverse readAt (fileOf command)
-                    unknown <- Monad.filterM unstored (evidenceOf command)
-                    again <- rereadable
-                    handingBack
-                        steps
-                        ( \stamp run ->
-                            ending
-                                again
-                                (readBytes (toList file))
-                                stamp
-                                run
-                                ( planOf
-                                    steps
-                                    stamp.head
-                                    file
-                                    unknown
-                                    reviewing
-                                    judged
-                                    run.g
-                                    run.state
-                                    (keptLines run)
-                                    (nextAsk run)
-                                    command
-                                )
-                        )
-                        <&> \case
-                            -- With no run, nothing says where the run is: every event is named.
-                            NoRun | RecordUnknown name <- command -> Left (anyEvent name)
-                            NoRun -> Left noRun
-                            Ran result -> result
+        saying $
+            -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
+            liftA2 (,)
+                <$> reviewingHere
+                <*> childJudgedHere command
+                >>= \case
+                    Left failure -> pure (Left failure)
+                    Right (reviewing, judged) -> do
+                        -- And the file the command names, and the run's files.
+                        file <- traverse readAt (fileOf command)
+                        unknown <- Monad.filterM unstored (evidenceOf command)
+                        again <- rereadable
+                        handingBack
+                            steps
+                            ( \stamp run ->
+                                ending
+                                    again
+                                    (readBytes (toList file))
+                                    stamp
+                                    run
+                                    ( planOf
+                                        steps
+                                        stamp.head
+                                        file
+                                        unknown
+                                        reviewing
+                                        judged
+                                        run.g
+                                        run.state
+                                        (keptLines run)
+                                        (nextAsk run)
+                                        command
+                                    )
+                            )
+                            <&> \case
+                                -- With no run, nothing says where the run is: every event is named.
+                                NoRun | RecordUnknown name <- command -> Left (anyEvent name)
+                                NoRun -> Left noRun
+                                Ran result -> result
   where
     fileOf = \case
         Record recording -> case recording of
@@ -2394,6 +2418,53 @@ relayEnded =
                         )
                     Right (written, _) -> (map (.envelope) written, Right (recordedLines written))
             )
+
+{- | @state wake arm|check@, on the run 'resumedRun' names: the session's,
+else the worktree's. Arming logs @wake_armed@ in a live run; a run over, or
+none, needs no sleeper and logs nothing. A check logs its @wake_checked@ in
+any run, and wakes the lead when 'Wake.wake' says so.
+-}
+wake :: (Shell es) => WakeStep -> Eff es (Either Failure Told)
+wake step =
+    resumedRun >>= \case
+        Left failure -> pure (Left failure)
+        Right Nothing -> pure (Right (Unwatched "no run here: no lead to wake\n"))
+        Right (Just found) ->
+            onRunLog act found <&> \case
+                NoRun ->
+                    Right
+                        (Unwatched ("run " <> runIdText found <> " logged nothing: no lead to wake\n"))
+                Ran result -> result
+  where
+    act stamp run = case step of
+        Arm -> case Fold.standingOf run.state of
+            Fold.RunActive -> logged stamp run (Observation.WakeArmed (quietOf stallAfter)) Said
+            Fold.RunStopped _ -> ([], Right (Unwatched (ended run "is stopped")))
+            Fold.RunFinished -> ([], Right (Unwatched (ended run "finished")))
+        Check ->
+            let quiet = quietOf (Wake.quietFor stamp.ts run.logged)
+                decision =
+                    Wake.wake
+                        stamp.ts
+                        stallAfter
+                        ( Wake.WakeInputs
+                            (Fold.standingOf run.state)
+                            (Advice.waitedOn run.state)
+                            run.logged
+                        )
+             in logged stamp run (Observation.WakeChecked decision quiet) $ \line ->
+                    case decision of
+                        Observation.Woke reason -> Woken (Wake.reminder quiet reason <> "\n")
+                        Observation.Slept _ -> Said line
+    logged stamp run observation told =
+        case commit stamp run [(Cli, Observed observation)] of
+            Left refusal -> ([], Left (explainIn run.g run.state refusal))
+            Right (written, _) ->
+                ( map (.envelope) written
+                , Right (told (Observation.observationLine observation <> "\n"))
+                )
+    ended run how = "run " <> runIdText run.state.run <> " " <> how <> ": no lead to wake\n"
+    quietOf = Observation.Quiet . floor
 
 -- | A handover refused for what its packet lacks: exit 2, a fix line per item.
 incomplete :: NonEmpty Missing -> Failure
@@ -3368,6 +3439,7 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                                 <> told
                                 <> unsynced
                                 <> advice.facts
+                                <> foldMap (pure . View.limitLine) (Wake.usageLimitAt run.logged)
                                 <> stallLines stamp.ts facts.lastLogged run
                                 <> skippable settled.state
                         ]
@@ -3388,7 +3460,7 @@ stallLines at children run = case Fold.over run.state of
   where
     activity =
         Activity
-            { lastEvent = (NonEmpty.last run.logged).ts
+            { lastEvent = lastActivity run.logged
             , spans =
                 [ OpenSpan worker.role worker.spawnedAt line.ts
                 | worker <- run.state.workers
@@ -4779,7 +4851,7 @@ childLogs =
                     , Right
                         [ if Fold.over run.state
                             then Left child.run
-                            else Right (child.run, (NonEmpty.last run.logged).ts)
+                            else Right (child.run, lastActivity run.logged)
                         ]
                     )
                 )

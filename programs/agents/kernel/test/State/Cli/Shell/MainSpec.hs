@@ -31,7 +31,7 @@ import State.Run.Event (
     Child (..),
     ChildTask (..),
     Envelope (..),
-    Event (Asked, HandedBack, Spawned, Spawning, TaskHead, WorktreeMoved),
+    Event (Asked, HandedBack, Observed, Spawned, Spawning, TaskHead, WorktreeMoved),
     FlowName (TenXFlow),
     PlanCall (..),
     Repo (..),
@@ -41,7 +41,8 @@ import State.Run.Event (
     TaskRef (..),
  )
 import State.Run.EventGen (absolutePath, epicNamed)
-import State.Run.Id (numberedText)
+import State.Run.Id (Key (..), numberedText)
+import State.Run.Observation (ErrorKind (..), Observation (..))
 import State.Run.RunGen (
     breakdownArgs,
     loadSteps,
@@ -50,7 +51,7 @@ import State.Run.RunGen (
     roundTask,
     taskAddArgs,
  )
-import State.Show (tshow)
+import State.Show (timeText, tshow)
 import State.Step.Artifact (shellPath)
 import System.FilePath ((</>))
 import Test.Hspec (
@@ -378,10 +379,47 @@ spec = describe "state over the doubles" $ do
                 advice <- succeeded =<< state world ["next"]
 
                 filter ("no events" `Text.isInfixOf`) advice
-                    `shouldBe` [ "  the run: no events for 31m"
+                    `shouldBe` [ "  the run: no events for 31m - check its workers; if stuck, state handover"
                                , "  researcher span " <> tshow opened <> ": no events for 31m"
                                , "  child " <> child <> ": no events for 31m"
                                ]
+
+            it "names the run quiet past 30 minutes though it logged an observation since" $ \world -> do
+                _ <- startedRun world
+                later world (31 * 60)
+                _ <- state world ["wake", "check"]
+
+                advice <- succeeded =<< state world ["next"]
+
+                filter ("no events" `Text.isInfixOf`) advice
+                    `shouldBe` ["  the run: no events for 31m - check its workers; if stuck, state handover"]
+
+            it "says a usage limit stopped the lead when the run logged nothing since" $ \world -> do
+                _ <- startedRun world
+                editLog
+                    world
+                    (appendEventAfter 60 (Observed (AgentErrored Main RateLimited "limit")))
+                [limited] <- map (.ts) . take 1 . reverse <$> logged world
+
+                advice <- succeeded =<< state world ["next"]
+
+                filter ("usage limit" `Text.isInfixOf`) advice
+                    `shouldBe` [ "  a usage limit stopped the lead at "
+                                    <> timeText limited
+                                    <> "; go on with the step below"
+                               ]
+
+            it "says no usage limit stopped the lead once the run logged after it" $ \world -> do
+                _ <- startedRun world
+                editLog
+                    world
+                    (appendEventAfter 60 (Observed (AgentErrored Main RateLimited "limit")))
+                later world 120
+                _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
+
+                advice <- succeeded =<< state world ["next"]
+
+                filter ("usage limit" `Text.isInfixOf`) advice `shouldBe` []
 
             it "says the changed lines are unknown when origin lacks the PR's base" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]

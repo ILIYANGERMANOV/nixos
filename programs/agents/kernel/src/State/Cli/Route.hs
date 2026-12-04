@@ -104,6 +104,7 @@ stateCalls steps cwd command =
         HandOver _ -> True
         RelaySuccessor _ -> True
         RelayEnded -> True
+        Wake _ -> True
         Register {} -> True
         -- It writes nothing, whatever run it reads.
         Resume _ _ -> False
@@ -156,6 +157,7 @@ reachOf = \case
     HandOver _ -> OwnRun
     RelaySuccessor _ -> OwnRun
     RelayEnded -> OwnRun
+    Wake _ -> OwnRun
     ShowArtifact _ -> OwnRun
     MoveGap _ _ -> OwnRun
     Register {} -> OwnRun
