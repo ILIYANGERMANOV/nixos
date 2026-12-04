@@ -1952,6 +1952,11 @@ explain g fuel at = \case
                 ("a ruling on " <> qidText qid)
                 "a Security ruling names its basis"
                 (rule (qidText qid) <> " --basis <event-id>|obvious:<why>")
+        Ask.ConfirmedRules qid kind ->
+            refused
+                ("a forward of " <> kindName kind <> " to the user")
+                "the plan is confirmed: this run rules on it, the user reviews the PR"
+                (rule (qidText qid))
     NotAbove _ ->
         refused
             "the answer"
@@ -2482,6 +2487,7 @@ refusalCode =
                 Ask.MustAnswer {} -> "must_answer"
                 Ask.NeverAskedOf {} -> "never_asked_of"
                 Ask.NoBasis {} -> "no_basis"
+                Ask.ConfirmedRules {} -> "confirmed_rules"
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of

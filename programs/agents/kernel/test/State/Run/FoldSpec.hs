@@ -86,11 +86,12 @@ import State.Run.Ask (
     Basis (..),
     Decision (..),
     Kind (Design, Fact, Pick, Security),
+    PlanStage (..),
     Proposal (..),
     QId (..),
     Question (..),
     Reading (..),
-    Refusal (MayNotRule, MustAnswer, NoBasis),
+    Refusal (ConfirmedRules, MayNotRule, MustAnswer, NoBasis),
     deliver,
     handback,
     oneLineText,
@@ -163,6 +164,7 @@ import State.Run.RunGen (
     tenXGraph,
     ticketUrl,
     ticketWritten,
+    toSlice,
     within,
  )
 import State.Run.Work qualified as Work
@@ -2276,6 +2278,33 @@ tenXRounds = describe "the 10x's rounds" $ do
                 , Map.fromList [("gather", 1), ("plan", 1), ("round", 2)]
                 )
 
+    it "confirms a round's plan, and plans anew at the next round" $
+        map (fmap (.planStage) . tenXRun) [toRound1Engineers, round1]
+            `shouldBe` [Right Confirmed, Right Planning]
+
+    it
+        "rules on a child's Stuck question once the round's plan is confirmed, its retry spent, and refuses its forward to the user"
+        $ do
+            let stopped c = HandedBack (runId c) Nothing (Ended (Stop Blocked "no access"))
+                -- Past the interview's questions 1 to 60.
+                stuckOn n = Question (QId run n) Ask.Stuck (oneLine "retry?")
+                askedBy c question = Asked (Asking question (StateName "engineers") (ChildRun (runId c))) mempty
+                retry = Proposal (oneLine "retry") (oneLine "a hint") (oneLine "a child") Nothing
+                spentRetry =
+                    toRound1Engineers
+                        <> [ Spawned (childOf "c1" "t1")
+                           , stopped "c1"
+                           , askedBy "c1" (stuckOn 101)
+                           , RuledOn (QId run 101) retry
+                           , Spawned (childOf "c2" "t1")
+                           , stopped "c2"
+                           , askedBy "c2" (stuckOn 102)
+                           ]
+            map
+                (void . tenXRun . (spentRetry <>) . pure)
+                [RuledOn (QId run 102) retry, Forwarded (QId run 102) TheUser]
+                `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules (QId run 102) Ask.Stuck))]
+
     it "starts both gather budgets afresh in the next round" $ do
         let spentAgain = round1 <> spent 61
         tenXRun spentAgain `shouldSatisfy` isRight
@@ -2358,14 +2387,13 @@ tenXRounds = describe "the 10x's rounds" $ do
                ]
     -- The first round spends Balanced's 10 researchers and 60 questions, then loops.
     round1 =
-        spent 1
-            <> [stepTook ResearchHandedBack]
-            <> planned
+        toRound1Engineers
             <> [ Spawned (childOf "c1" "t1")
                , HandedBack (runId "c1") Nothing (Finished (oneLine "READY"))
                , TaskMoved (refTo "t1") (Kept pr)
                , stepTook (MergeNextRound engineers)
                ]
+    toRound1Engineers = spent 1 <> [stepTook ResearchHandedBack] <> planned
     -- Balanced's 10 researchers, all but one handed back before the round ends, and 60 questions.
     spent from =
         concat (replicate 10 (spawnedIn "gather"))
@@ -2480,6 +2508,34 @@ questions = describe "questions" $ do
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Design, RuledOn (q 1) proposal]))
             `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
+
+    it
+        "rules on a question its row forwards once the plan is confirmed, and refuses its forward to the user"
+        $ map
+            ( \closing ->
+                void
+                    ( replay
+                        g
+                        (logOf (started :| fuelSet Balanced : toSlice <> [ask 1 Design, closing]))
+                    )
+            )
+            [RuledOn (q 1) proposal, Forwarded (q 1) TheUser]
+            `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules (q 1) Design))]
+
+    it "still forwards a confirmed child run's question to its parent" $
+        map
+            (.waits)
+            . (.pending)
+            <$> replay
+                g
+                ( logOf
+                    ( Started
+                        (startOf Engineer (ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms))
+                        :| fuelSet Balanced
+                        : toSlice <> [ask 1 Design, Forwarded (q 1) parent]
+                    )
+                )
+            `shouldBe` Right [ForAnswer]
 
     it
         "rules as the Orchestrator on a question asked inside a scoped 10x, under an engineer run"

@@ -466,11 +466,7 @@ spec = describe "State.Protocol.Advice" $ do
             map
                 finalLeads
                 [ []
-                ,
-                    [ Asked (Asking goOn (StateName "fix") Itself) mempty
-                    , Forwarded goOn.qid TheUser
-                    , Answered goOn.qid (Chose "stop") TheUser
-                    ]
+                , ruledStuck "stop"
                 ]
                 `shouldBe` [ []
                            ,
@@ -485,7 +481,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ( explainedAt
                     ( atPick
                         Balanced
-                        (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
+                        (stuckRounds ["A"] ["A"] <> ruledStuck "go on" <> [fixDone])
                     )
                 )
                 `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
@@ -497,7 +493,7 @@ spec = describe "State.Protocol.Advice" $ do
             second <- forAll (Gen.subsequence ["A", "B", "C"])
             third <- forAll (Gen.subsequence ["A", "B", "C"])
             answer <- forAll (Gen.element ["go on", "stop", "change course"])
-            let answered = stuckRounds (same : first) (same : second) <> answeredStuck answer
+            let answered = stuckRounds (same : first) (same : second) <> ruledStuck answer
                 isStuck = \case
                     Ask Stuck _ -> True
                     _ -> False
@@ -1236,16 +1232,27 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` "AWAIT worker fixer span 7"
 
     describe "ownAsk" $ do
-        it "forwards a Design question to the user" $
-            byRow atImplement Design (oneLine "which store?")
-                `shouldBe` askedUp askUser TheUser
+        it "forwards a Design question to the user before the plan is confirmed" $
+            byRow atConfirm Design (oneLine "which store?")
+                `shouldBe` askedUp confirmStep askUser TheUser
+
+        it
+            "leaves a Design question bound for the user to the run once its plan is confirmed"
+            $ byRow atImplement Design (oneLine "which store?")
+                `shouldBe` ( which
+                           , [Asked (Asking which slicesAwait Itself) mempty]
+                           , "ANSWER yourself"
+                           )
 
         it "hands a Design question back to a parent run" $
             byRow
                 (runUnder child (knobs Balanced <> take 15 happyPath))
                 Design
                 (oneLine "which store?")
-                `shouldBe` askedUp "HANDBACK NEEDS_DECISION Design r7f2:1: which store?" (ParentRun parent)
+                `shouldBe` askedUp
+                    slicesAwait
+                    "HANDBACK NEEDS_DECISION Design r7f2:1: which store?"
+                    (ParentRun parent)
 
         it "forwards the Confirm to whoever started the run, at every Fuel" $
             [ line
@@ -1263,7 +1270,7 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "answers a Design question itself inside a 10x scope, where the unscoped run forwards it"
             $ [ line
-              | state <- [atImplement, inTenXScope]
+              | state <- [atConfirm, inTenXScope]
               , let (_, _, line) = byRow state Design (oneLine "which store?")
               ]
                 `shouldBe` [askUser, "ANSWER yourself"]
@@ -1282,12 +1289,29 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "sends a question its row answers to the user at once, asked and forwarded: up to a parent from a child"
             $ [ ownAsk state (QId state.run 1) ToUser Pick (oneLine "which rows?") mempty
-              | state <- [atImplement, runUnder child (knobs Balanced <> take 15 happyPath)]
+              | state <- [atConfirm, runUnder child (knobs Balanced <> take 15 happyPath)]
               ]
-                `shouldBe` [ Right (askedPick askUser TheUser)
+                `shouldBe` [ Right (askedPick confirmStep askUser TheUser)
                            , Right
-                                (askedPick "HANDBACK NEEDS_DECISION Pick r7f2:1: which rows?" (ParentRun parent))
+                                ( askedPick
+                                    slicesAwait
+                                    "HANDBACK NEEDS_DECISION Pick r7f2:1: which rows?"
+                                    (ParentRun parent)
+                                )
                            ]
+
+        it "leaves a question put to the user to the run once its plan is confirmed" $
+            fmap
+                (\(_, events, line) -> (events, line))
+                (ownAsk atImplement (QId run 1) ToUser Pick (oneLine "which rows?") mempty)
+                `shouldBe` Right
+                    (
+                        [ Asked
+                            (Asking (Question (QId run 1) Pick (oneLine "which rows?")) slicesAwait Itself)
+                            mempty
+                        ]
+                    , "ANSWER yourself"
+                    )
 
         it "refuses to send the user a question the run's row must answer itself" $
             ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?") mempty
@@ -1318,6 +1342,7 @@ spec = describe "State.Protocol.Advice" $ do
             (oneLine "none")
             Nothing
     slicesAwait = StateName "implementers"
+    confirmStep = StateName "confirm"
     atImplement = runAt (knobs Balanced <> take 15 happyPath)
     -- An engineer run inlining 10x, at the scope's first state.
     inTenXScope =
@@ -1400,22 +1425,24 @@ spec = describe "State.Protocol.Advice" $ do
     fixed = [fixDone, stepTook (ReReviewRows sha)]
     -- Two review rounds picking these rows, at fix in the second.
     stuckRounds one two = [picked one] <> fixed <> [picked two]
-    answeredStuck answer =
+    -- Past its plan's confirm, the run rules on its own Stuck question.
+    ruledStuck answer =
         [ Asked (Asking goOn (StateName "fix") Itself) mempty
-        , Forwarded goOn.qid TheUser
-        , Answered goOn.qid (Chose answer) TheUser
+        , RuledOn
+            goOn.qid
+            (Proposal (oneLine answer) (oneLine "why") (oneLine "cost") Nothing)
         ]
     -- A Design question the run's own row forwards: asked, then forwarded at once.
-    askedUp line above =
+    askedUp step line above =
         ( which
-        , [Asked (Asking which slicesAwait Itself) mempty, Forwarded which.qid above]
+        , [Asked (Asking which step Itself) mempty, Forwarded which.qid above]
         , line
         )
     -- A Pick question the run's own row answers, sent to the user at once.
-    askedPick line above =
+    askedPick step line above =
         let rows = Question (QId run 1) Pick (oneLine "which rows?")
          in ( rows
-            , [Asked (Asking rows slicesAwait Itself) mempty, Forwarded rows.qid above]
+            , [Asked (Asking rows step Itself) mempty, Forwarded rows.qid above]
             , line
             )
 

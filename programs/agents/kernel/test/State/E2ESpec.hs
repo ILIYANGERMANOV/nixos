@@ -488,6 +488,49 @@ spec = describe "the state binary" $ do
             shown
                 `shouldContain` ["  Ruling " <> qid <> " Pick: use Y - it is simpler - none"]
 
+        it
+            "asks the user a Design question before the plan is confirmed, and rules on one after"
+            $ \repo -> do
+                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                    askDesign what = succeeded =<< state bin repo ["ask", "--kind", "Design", "which", what]
+                _ <- drive bin repo (Record ["fuel.set", "low"] : proposed)
+                _ : planning <- askDesign "store?"
+                _ <- driveOn bin repo [Record ["confirm.confirmed"]]
+                asked : confirmed <- askDesign "queue?"
+                let qid = Text.drop (Text.length "asked ") asked
+                forward <- state bin repo ["forward", Text.unpack qid]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            repo
+                            [ "rule"
+                            , Text.unpack qid
+                            , "--answer"
+                            , "sqlite"
+                            , "--why"
+                            , "one file"
+                            , "--cost"
+                            , "none"
+                            ]
+                shown <- succeeded =<< state bin repo ["show"]
+                ( map ("ASK user" `Text.isPrefixOf`) planning
+                    , confirmed
+                    , (forward.code, forward.err)
+                    , filter (Text.isInfixOf ("Ruling " <> qid)) shown
+                    )
+                    `shouldBe` ( [True]
+                               , ["ANSWER yourself"]
+                               ,
+                                   ( 2
+                                   ,
+                                       [ "state forward: a forward of Design to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
+                                       , "fix: state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
+                                       ]
+                                   )
+                               , ["  Ruling " <> qid <> " Design: sqlite - one file - none"]
+                               )
+
         it "refuses a question id that is not open, listing the open ones" $ \repo -> do
             run <- startedRun bin repo
             qid <- askedQid bin repo "Design" ["which", "store?"]
@@ -2014,6 +2057,29 @@ spec = describe "the state binary" $ do
                             ]
                 retry <- succeeded =<< state bin repo ["next"]
                 take 1 retry `shouldBe` ["SPAWN engineer --task t1 background: yes"]
+
+            it
+                "offers a child's Stuck question no forward to the user once the plan is confirmed"
+                $ \repo -> do
+                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
+                    for_
+                        ( ["override", "confirm", "the", "plan", "is", "written"]
+                            : ["record", "confirm.confirmed"]
+                            : drop 1 (brokenDownTo [plainTask "t1" []])
+                        )
+                        (succeeded <=< state bin repo)
+                    w1 <- worktree repo "w1"
+                    c1 <- childRun bin w1 parent "n1" "t1"
+                    relay bin repo ["HANDBACK BLOCKED no access to the registry", "Run: " <> c1]
+                    qid <- askedQid bin repo "Stuck" ["--from", Text.unpack c1, "retry?"]
+                    triage <- succeeded =<< state bin repo ["next"]
+                    take 1 triage
+                        `shouldBe` [ "RUN state rule "
+                                        <> qid
+                                        <> " --answer <a> --why <w> --cost <c> - Stuck "
+                                        <> qid
+                                        <> ": retry?"
+                                   ]
 
             it "retries a stopped child's task under a fresh notes dir, once" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]

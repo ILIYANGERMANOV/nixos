@@ -10,6 +10,10 @@ refuses a ruling where the row forwards, a forward where the row answers, a
 'Security' ruling with no 'Basis', and never re-tags a question away from
 'Security' (law Ceiling).
 
+Once the run's plan is confirmed ('PlanStage'), a question its row would send
+up to the user stays with the run: it rules ('sendUp'). A parent run or the
+caller above it is asked as before: it applies the same rule to its own plan.
+
 'Principal' and 'Op', the run's environment, live here and not beside the
 flows: a flow does not branch on who runs it (law Principal-blind), so the
 flow modules never import this module.
@@ -37,6 +41,8 @@ module State.Run.Ask (
     Ruling,
     Verdict (..),
     Refusal (..),
+    PlanStage (..),
+    sendUp,
     triage,
     rule,
     pass,
@@ -253,27 +259,66 @@ data Refusal
       NeverAskedOf Rung Kind
     | -- | A ruling on a 'Security' question names no basis.
       NoBasis QId
+    | -- | A forward to the user once the run's plan is confirmed: the run rules on it.
+      ConfirmedRules QId Kind
     deriving stock (Eq, Show)
 
--- | A role's handling of a question, on the kind it is raised to.
-triage :: Rung -> Reading -> Question -> Either Refusal Verdict
-triage role reading question = case reading.choice of
-    RuleOn proposal -> Ruled <$> rule role reading.kind question proposal
-    PassOn -> Forward <$> pass role reading.kind question
+-- | Whether the run's current plan round is confirmed.
+data PlanStage = Planning | Confirmed
+    deriving stock (Eq, Show, Enum, Bounded)
 
--- | A role's ruling on a question, read as this kind.
-rule :: Rung -> Kind -> Question -> Proposal -> Either Refusal Ruling
-rule role reading question proposal = case authority role raised.kind of
+{- | Where a question the run's row sends up goes: to whoever is above, but
+once the run's plan is confirmed, one bound for the user stays with the run.
+-}
+sendUp :: PlanStage -> Above -> Delivery
+sendUp stage above = case stage of
+    Planning -> Up above
+    Confirmed -> case above of
+        TheUser -> AnswerSelf
+        ParentRun _ -> Up above
+        TheCaller -> Up above
+
+{- | A role's handling of a question, on the kind it is raised to, at its
+run's stage and with whoever is above the run.
+-}
+triage ::
+    PlanStage -> Above -> Rung -> Reading -> Question -> Either Refusal Verdict
+triage stage above role reading question = case reading.choice of
+    RuleOn proposal -> Ruled <$> rule stage above role reading.kind question proposal
+    PassOn -> Forward <$> pass stage above role reading.kind question
+
+{- | A role's ruling on a question, read as this kind: one its row forwards
+too, where the forward would stay with the run ('sendUp').
+-}
+rule ::
+    PlanStage ->
+    Above ->
+    Rung ->
+    Kind ->
+    Question ->
+    Proposal ->
+    Either Refusal Ruling
+rule stage above role reading question proposal = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
-    Forwards -> Left (MayNotRule role raised.kind)
+    Forwards -> case sendUp stage above of
+        AnswerSelf -> accept raised proposal
+        Up _ -> Left (MayNotRule role raised.kind)
     Answers -> accept raised proposal
     AnswersIf _ -> accept raised proposal
   where
     raised = raiseTo reading question
 
--- | A role passing a question, read as this kind, on to its parent.
-pass :: Rung -> Kind -> Question -> Either Refusal Question
-pass role reading question = case authority role raised.kind of
+-- | A role passing a question, read as this kind, on to whoever is above: never to the user once confirmed.
+pass ::
+    PlanStage -> Above -> Rung -> Kind -> Question -> Either Refusal Question
+pass stage above role reading question =
+    passOn role reading question >>= \raised -> case sendUp stage above of
+        AnswerSelf -> Left (ConfirmedRules raised.qid raised.kind)
+        Up _ -> Right raised
+
+-- | What the role's row alone allows of a pass.
+passOn :: Rung -> Kind -> Question -> Either Refusal Question
+passOn role reading question = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
     Forwards -> Right raised
     Answers -> forwardAnswered role raised
@@ -398,8 +443,8 @@ data Above
 itself, before any is confirmed. The LLM judges every other condition, and may
 still forward.
 -}
-ask :: Principal -> Rung -> Kind -> Delivery
-ask principal role kind = case authority role kind of
+ask :: PlanStage -> Principal -> Rung -> Kind -> Delivery
+ask stage principal role kind = case authority role kind of
     Answers -> AnswerSelf
     AnswersIf RuleTest -> AnswerSelf
     AnswersIf FitsBreakdown -> up
@@ -409,20 +454,22 @@ ask principal role kind = case authority role kind of
     -- Only the user's Fact cell, and the user runs no flow that asks.
     NeverAsked -> AnswerSelf
   where
-    up = Up (deliver principal)
+    up = sendUp stage (deliver principal)
 
 -- | How a run's own question is sent: as its row says, or put to the user at once.
 data Route = ByRow | ToUser
     deriving stock (Eq, Show)
 
 {- | Where a run's own question goes on this route. Put to the user, it goes
-up from a row that may pass it on ('pass'), and is refused where the row
-answers it itself: a 'Fact' below the user.
+up from a row that may pass it on, and is refused where the row answers it
+itself: a 'Fact' below the user. Either way, once the run's plan is confirmed,
+one bound for the user stays with the run ('sendUp').
 -}
-route :: Route -> Principal -> Rung -> Question -> Either Refusal Delivery
-route how principal role question = case how of
-    ByRow -> Right (ask principal role question.kind)
-    ToUser -> Up (deliver principal) <$ pass role question.kind question
+route ::
+    Route -> PlanStage -> Principal -> Rung -> Question -> Either Refusal Delivery
+route how stage principal role question = case how of
+    ByRow -> Right (ask stage principal role question.kind)
+    ToUser -> sendUp stage (deliver principal) <$ passOn role question.kind question
 
 -- | Where a forwarded question goes: up to whoever started the run.
 deliver :: Principal -> Above

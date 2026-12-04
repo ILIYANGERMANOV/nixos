@@ -120,6 +120,7 @@ samples =
         , NotAllowed (Ask.MustAnswer Worker Fact)
         , NotAllowed (Ask.NeverAskedOf User Stuck)
         , NotAllowed (Ask.NoBasis qid)
+        , NotAllowed (Ask.ConfirmedRules qid Ask.Design)
         , NotAbove TheUser
         , UnknownBasis qid (Hashed (Digest "00000000deadbeef"))
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown task)))

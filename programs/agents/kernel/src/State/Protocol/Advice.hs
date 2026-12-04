@@ -1579,18 +1579,12 @@ deliver start = \case
             <> if has Event.Background && inBackground task then "yes" else "no"
     Ask kind what -> "ASK " <> kindName kind <> " " <> what
     Triage question RulesOrForwards ->
-        "RUN state rule "
-            <> qidText question.qid
-            <> " --answer <a> --why <w> --cost <c>"
-            -- 'Ask.rule' refuses a Security ruling with no basis.
-            <> ( if question.kind == Ask.Security
-                    then " --basis <event-id>|obvious:<why>"
-                    else ""
-               )
+        ruleLine question
             <> " | state forward "
             <> qidText question.qid
             <> " - "
             <> questionLine question
+    Triage question RulesOnly -> ruleLine question <> " - " <> questionLine question
     Triage question ForwardsOnly ->
         "RUN state forward " <> qidText question.qid <> " - " <> questionLine question
     AwaitAnswer question ->
@@ -1638,6 +1632,15 @@ deliver start = \case
             <> refs
     await = tokenWordText AwaitWord
     askFrom from line = "state ask --kind <kind> --from " <> from <> " <question> - triage: " <> line
+    ruleLine question =
+        "RUN state rule "
+            <> qidText question.qid
+            <> " --answer <a> --why <w> --cost <c>"
+            -- 'Ask.rule' refuses a Security ruling with no basis.
+            <> ( if question.kind == Ask.Security
+                    then " --basis <event-id>|obvious:<why>"
+                    else ""
+               )
 
 {- | The unindented lines after the advice's first: each other action it
 takes at once, none when the first hands the run back, which ends its turn.
@@ -1692,6 +1695,7 @@ ownAsk state qid how kind text labels =
     sent
         <$> Ask.route
             how
+            state.planStage
             state.start.principal
             (Role.rungAt (runFlowName state.start.flow) (askedAt state))
             question

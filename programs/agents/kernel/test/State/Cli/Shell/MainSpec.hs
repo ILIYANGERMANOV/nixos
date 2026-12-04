@@ -312,6 +312,7 @@ spec = describe "state over the doubles" $ do
                     drop 3 transcript `shouldBe` refinedTranscript
 
             -- The agent's call, a fact line of next: never recorded for it, so at Low the agent runs the proposal, and Confirm is asked all the same.
+            -- A Confirm asked once the plan is confirmed stays with the run.
             for_
                 [ ("low", lowSkips, ranProposal)
                 , ("balanced", [], toImplement)
@@ -330,11 +331,11 @@ spec = describe "state over the doubles" $ do
                             let said = concat outs
                             ( filter ("skip it when the task is trivial" `Text.isInfixOf`) said
                                 , filter ("ASK Confirm" `Text.isPrefixOf`) said
-                                , map ("ASK user" `Text.isPrefixOf`) confirm
+                                , confirm
                                 )
                                 `shouldBe` ( skips
                                            , ["ASK Confirm the presented plan: confirmed, or adjusted, or questions?"]
-                                           , [True]
+                                           , ["ANSWER yourself"]
                                            )
 
             it "prints each record it advises with its arguments" $ \world -> do
