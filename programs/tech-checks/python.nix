@@ -35,6 +35,13 @@ let
           "snapshot.json"
           # test_live.py checks one recorded live probe run.
           "live-run.json"
+          # test_claude.py reads two recorded dry-run results.
+          "run-success.jsonl"
+          "run-max-turns.jsonl"
+          # test_first.py replays an answer through a fake Claude.
+          "run-answer.jsonl"
+          # test_flow.py puts the dry run's fake GitHub in its sandboxes.
+          "gh.sh"
         ]
       ) root)
     ];
@@ -95,6 +102,13 @@ in
       # real kernel and guards through them.
       AGENT_HOOK_OPENCODE_MANIFEST = opencode.hookAdapter.manifest;
       STATUSLINE = lib.getExe claude.statusline;
+      # test_advice.py parses every advice golden's line 1: the kernel is the
+      # trusted renderer.
+      DRYRUN_GOLDENS = state.goldens;
+      # test_first.py runs mode `first` on the branch's kernel and rendered
+      # text, through a fake Claude.
+      DRYRUN_STATE_BIN = "${state}/bin";
+      DRYRUN_FILES = claude.kategory.files;
       PYTHON_SOURCE = pythonSource;
     }
   ) (builtins.readFile ./python-tests.sh);

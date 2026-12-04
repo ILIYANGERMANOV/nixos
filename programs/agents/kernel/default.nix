@@ -4,7 +4,8 @@
 #
 # The result is the installed command: both binaries wrapped with the step
 # table, on PATH beside `ctx`. `passthru.hooks` is the hook module the base
-# profile lists (hooks.nix); `passthru.package` the Haskell package itself;
+# profile lists (hooks.nix); `passthru.goldens` the advice goldens;
+# `passthru.package` the Haskell package itself;
 # `passthru.tooling` its dev shell, runners and lint check (programs/haskell).
 #
 # Hand-written in cabal2nix's shape rather than callCabal2nix, which imports from
@@ -152,6 +153,8 @@ pkgs.runCommand "state"
     meta.mainProgram = "state";
     passthru = {
       hooks = ./hooks.nix;
+      # The advice goldens, one line 1 per node: the dry run's start contexts.
+      goldens = ./test/golden/advice;
       package = built;
       # The dev shell, runners and lint check (programs/haskell). Not `dev`:
       # stdenv takes a dependency's `dev` attribute as its dev output.

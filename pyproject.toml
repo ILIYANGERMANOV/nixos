@@ -32,6 +32,11 @@ ignore = [
 "programs/agents/ctx/ctx.py" = ["S603", "S607"]
 # The hook contract probe runs the pinned `claude` its package puts on PATH.
 "programs/claude-code/hooks/contract/client.py" = ["S603", "S607"]
+# The dry run runs the Claude binary it is given, and git in its sandbox.
+"programs/claude-code/dryrun/claude.py" = ["S603"]
+"programs/claude-code/dryrun/sandbox.py" = ["S603", "S607"]
+"programs/claude-code/dryrun/first.py" = ["S603"]
+"programs/claude-code/dryrun/shim.py" = ["S603"]
 # The dispatcher runs each hook's argv as declared in Nix.
 "programs/agents/hooks/agent_hook.py" = ["S603"]
 "programs/agents/skills/custom/self-improve/scripts/analyze.py" = ["S603", "S607"]
@@ -65,6 +70,8 @@ pythonpath = [
   "programs/opencode/hooks",
   # The hook contract probe: probe.py imports the mock beside it.
   "programs/claude-code/hooks/contract",
+  # The dry run: its tests import the modules beside them.
+  "programs/claude-code/dryrun",
 ]
 testpaths = ["programs", "just"]
 
@@ -92,6 +99,9 @@ root = "programs/claude-code/hooks/contract"
 [[tool.basedpyright.executionEnvironments]]
 root = "programs/agents/hooks/guards"
 extraPaths = ["programs/agents/hooks/guards/shared", "programs/agents/hooks"]
+
+[[tool.basedpyright.executionEnvironments]]
+root = "programs/claude-code/dryrun"
 
 [[tool.basedpyright.executionEnvironments]]
 root = "programs/claude-code/statusline"

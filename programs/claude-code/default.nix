@@ -209,6 +209,13 @@ rec {
     inherit ((import ../software-factory { inherit pkgs lib; }).managedSettingsValue.permissions) deny;
   };
 
+  # `just dry-run`: Haiku on this build's prose and kernel, in a sandbox. See
+  # dryrun/.
+  dryrun = import ./dryrun {
+    inherit pkgs kategory;
+    inherit (agents) state;
+  };
+
   # The adapter running a profile's hooks and the tool table it reads, for
   # `python-tests` to run.
   hookAdapter = { inherit (claudeHookAdapter) bin toolsFile; };

@@ -1,6 +1,8 @@
 {- | The advice at every state of the engineer, 10x and architect flows, pinned as
 main printed it: a change to the kernel's algebra (such as the Route) must
-leave what @state next@ tells an agent in these flows as it was.
+leave what @state next@ tells an agent in these flows as it was. Beside them,
+the line 'deliver' prints for each 'Action' arm, for a user's lead and a
+child's: the dry-run harness reads its advice kinds from these files.
 -}
 module State.Protocol.AdviceGoldenSpec (spec) where
 
@@ -10,13 +12,23 @@ import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import State.Category.Effect (Waiting (..))
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
 import State.Golden (golden)
-import State.Protocol.Advice (Facts (..), advise)
+import State.Protocol.Advice (
+    Action (..),
+    Assignment (..),
+    End (..),
+    Facts (..),
+    advise,
+    deliver,
+ )
+import State.Protocol.Advice qualified as Advice (Action (Stopped))
 import State.Protocol.Printed (printed)
+import State.Protocol.Record (commandOption)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
 import State.Review.Seed (
     DiffFacts (..),
@@ -24,11 +36,15 @@ import State.Review.Seed (
     Tiered (..),
     Triviality (..),
  )
+import State.Run.Ask (Kind (..), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
     Event (..),
     Harness (..),
     LedFlow (..),
+    Link (..),
+    Parent (..),
+    PlanCall (..),
     Principal (..),
     RunFlow (..),
     Shape (..),
@@ -39,18 +55,29 @@ import State.Run.Event (
     SpanId (..),
     SpanStart (..),
     Start (..),
+    Stop (..),
+    StopReason (..),
     unreported,
  )
 import State.Run.EventGen (
     absolutePath,
     fuelSet,
     logOf,
+    oneLine,
     requirementId,
+    runId,
     sliceId,
     sliceOf,
+    start,
     titled,
  )
-import State.Run.Fold (RunState (..), replay)
+import State.Run.Fold (
+    RunState (..),
+    Triaging (..),
+    Worker (..),
+    WorkerNode (..),
+    replay,
+ )
 import State.Run.RunGen (
     architectGraph,
     g,
@@ -63,7 +90,12 @@ import State.Run.RunGen (
     tenXGraph,
     toSlice,
  )
-import State.Step.Artifact (Branch (..), ReviewTarget (..))
+import State.Step.Artifact (
+    Branch (..),
+    ReviewTarget (..),
+    TaskId (..),
+    Url (..),
+ )
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
 import State.Step.ReviewRun (Outcome (TierDone))
@@ -100,6 +132,8 @@ spec = describe "the advice at every state" $ do
                 | fuel <- [Low, Balanced, Max]
                 ]
             )
+    it "of each action, as a user's lead and a child's deliver it, is as pinned" $
+        golden "advice/arms.txt" (Text.unlines (concatMap armLines arms))
   where
     -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
     reviewAt =
@@ -264,6 +298,72 @@ sliceScenes =
                     NoHandback
                     unreported
                ]
+
+{- | Each line 'deliver' prints for an action, under its arm's name and its
+lead: the user's, which may do anything, and a fan-out child's, which may
+do nothing of its own and hands its questions to its parent.
+-}
+armLines :: Action -> [Text]
+armLines action =
+    [ "== " <> armName action <> ", " <> lead <> " lead\n" <> deliver from action
+    | (lead, from) <- [("user", userLead), ("child", childLead)]
+    ]
+  where
+    userLead = start {interface = Set.fromList [minBound .. maxBound]}
+    childLead =
+        start
+            { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
+            , interface = Set.empty
+            }
+
+-- | One action per arm of 'deliver', 'Run' with one option and with several.
+arms :: [Action]
+arms =
+    [ Spawn (AgentRole "implementer") (Just (ForSlice (sliceId "S1")))
+    , Ask Design "which store?"
+    , Triage question RulesOrForwards
+    , Triage question ForwardsOnly
+    , AwaitAnswer question
+    , OnHold question (oneLine "the plan waits on it")
+    , AwaitOn Ci "https://pr/1"
+    , Resume (runId "c1") "with the answer to c1:1: postgres"
+    , TriageStop (runId "c1") (Just (TaskId "t1")) (Stop Blocked "no access")
+    , TriageHandback (AgentRole "implementer") (oneLine "FAILED tests red")
+    , AwaitWorker (Worker (AgentRole "fixer") 7 OnNoNode)
+    , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
+    , AwaitMerge
+        ((TaskId "t1", Just (Url "https://pr/1")) :| [(TaskId "t2", Nothing)])
+    , Run (commandOption "state record plan.done" "the plan is written" :| [])
+    , Run
+        ( commandOption "state record gather.enough" "on to plan"
+            :| [commandOption "state record gather.research" "spawns a researcher"]
+        )
+    , Advice.Stopped (Stop OutOfRounds "review")
+    , Done (OutputEnd (Just (Url "https://pr/1")))
+    ]
+  where
+    question = Question (QId (runId "r7f2") 1) Design (oneLine "which store?")
+
+-- | An action's arm, so a new 'Action' constructor stops the build here.
+armName :: Action -> Text
+armName = \case
+    Spawn {} -> "spawn"
+    Ask {} -> "ask"
+    Triage _ RulesOrForwards -> "triage, rules or forwards"
+    Triage _ ForwardsOnly -> "triage, forwards only"
+    AwaitAnswer {} -> "await answer"
+    OnHold {} -> "on hold"
+    AwaitOn {} -> "await on"
+    Resume {} -> "resume"
+    TriageStop {} -> "triage stop"
+    TriageHandback {} -> "triage hand-back"
+    AwaitWorker {} -> "await worker"
+    AwaitChildren {} -> "await children"
+    AwaitMerge {} -> "await merge"
+    Run (_ :| []) -> "run one"
+    Run (_ :| _ : _) -> "run several"
+    Advice.Stopped {} -> "stopped"
+    Done {} -> "done"
 
 noFacts :: Facts
 noFacts = Facts Nothing Nothing []
