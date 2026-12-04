@@ -1,9 +1,9 @@
 {-# LANGUAGE TypeData #-}
 
 {- | The actions of a task's gather, as the agent picks them
-('State.Flow.Combinator.choiceLoop'): research a fact gap by a researcher in the
-background, or interview the user; or, at a design discussion, ask the user
-design questions. The researchers' notes merge into the context once every
+('State.Flow.Combinator.choiceLoop'): research a fact gap by a researcher, or
+interview the user; or, at a design discussion, ask the user design
+questions. The researchers' notes merge into the context once every
 one handed back.
 -}
 module State.Step.Gather (
@@ -37,7 +37,7 @@ instance StepSet GatherStep where
         Notes :: Sing Notes
 
     data Outcome s l where
-        -- \| A researcher is spawned in the background.
+        -- \| A researcher is spawned.
         ResearchSpawned :: Outcome Research 'Opened
         -- \| A researcher handed back.
         ResearchHandedBack :: Outcome Research 'Closed

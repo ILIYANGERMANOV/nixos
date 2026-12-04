@@ -246,20 +246,21 @@ extendOption =
 {- | At a fork of child runs of the flow (the architect's delegates, the
 engineer's review): the brief to fill in and spawn the child with, by the
 role that leads the flow. Nothing is recorded here: the child's init moves
-the run on.
+the run on. The spawn ends the text, as the advice adds its mode after it.
 -}
 spawnChildOption :: FlowName -> Option
 spawnChildOption flow =
-    commandOption
-        ("state brief " <> roleText (Role.role flow).name)
-        ( "fill it in and spawn "
-            <> spawned
-            <> "; record nothing - the child's state init --parent moves this run on"
-        )
+    Option
+        { command = "state brief " <> roleText (Role.role flow).name
+        , means =
+            "record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn "
+                <> spawned
+        , spawns = True
+        }
   where
     spawned = case flow of
         -- A delegate may be a 10x.
-        EngineerFlow -> "an engineer with it (state brief 10x: a 10x)"
+        EngineerFlow -> "an engineer (a 10x for state brief 10x) with it"
         TenXFlow -> "a 10x with it"
         ReviewFlow -> "a review-lead with it"
         ArchitectFlow -> "an architect with it"

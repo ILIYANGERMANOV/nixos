@@ -1,12 +1,14 @@
 module State.TableSpec (spec) where
 
 import Data.Aeson (Value (..), decode, encode)
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LBS
 import Data.Either (fromLeft)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
+import Data.Text qualified as Text
 import State.Category.Flow (Runner (..))
 import State.Category.Graph (
     GroupAt (..),
@@ -51,6 +53,18 @@ spec = describe "State.Table" $ do
           , Agent runner _ <- [(row steps s).runner]
           , Agents runner /= group.runner
           ]
+            `shouldBe` []
+
+    -- The kernel alone picks the spawn mode ('State.Protocol.Advice.inBackground'):
+    -- a subagent's run spawns in the foreground, so prose that names the
+    -- background must defer to the option line.
+    it "names the background only where it defers to the option" $
+        [ Key.toText key
+        | (key, Object fields) <- KeyMap.toList rows
+        , field <- ["lead", "task"]
+        , Just (String text) <- [KeyMap.lookup field fields]
+        , "in the background" `Text.isInfixOf` Text.replace deferral "" text
+        ]
             `shouldBe` []
 
     it "refuses a table missing a step's row" $
@@ -104,6 +118,7 @@ spec = describe "State.Table" $ do
   where
     -- 'Steps' has no Eq: what is checked is the list of problems.
     problems = fromLeft [] . parseSteps
+    deferral = "in the background or not as its SPAWN line says"
     asObject = \case
         Object obj -> Just obj
         _ -> Nothing

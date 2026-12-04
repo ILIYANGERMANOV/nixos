@@ -13,6 +13,7 @@ module State.Run.RunGen (
     forkGraph,
     flowGraph,
     tenXAt,
+    tenXReplay,
     plainTask,
     roundTask,
     breakdownJson,
@@ -211,11 +212,12 @@ flowGraph = \case
 tasks, then these events.
 -}
 tenXAt :: NonEmpty Task -> [Event] -> RunState
-tenXAt tasks events =
-    either
-        (error . show)
-        id
-        (replay tenXGraph (logOf (Started tenXStart :| toFanOut <> events)))
+tenXAt tasks = either (error . show) id . tenXReplay tasks
+
+-- | 'tenXAt', or the fold's refusal of an event.
+tenXReplay :: NonEmpty Task -> [Event] -> Either Refusal RunState
+tenXReplay tasks events =
+    replay tenXGraph (logOf (Started tenXStart :| toFanOut <> events))
   where
     tenXStart = start {Event.flow = Leads TenX}
     toFanOut =

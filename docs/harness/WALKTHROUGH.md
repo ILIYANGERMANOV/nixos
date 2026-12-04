@@ -2,7 +2,8 @@
 
 The run `9387cd01` wrote these very docs: the task was "update the harness
 docs", and it built [PR #553](https://github.com/ILIYANGERMANOV/nixos/pull/553).
-This page follows it step by step, from its log.
+This page follows it step by step, from its log, and flags what changed up
+to #625.
 
 ```text
 fuel            ask the user: Max
@@ -302,6 +303,8 @@ state next:  ASK Scope 9387cd01:6: Refactorer proposals: ... - notify the user, 
 - That work is a refactor, but the run was past it. So the lead ran
   `state override refactor "<why>"` and spawned a second refactorer.
   Its `refactor.done` moved the run to `review` again.
+- Today `refactor.done` moves the run to `spawn_review`, not `review`.
+  That step starts the child review run described below.
 
 ```json
 {"seq":87,"time":"13:21:18","type":"skip_refactor.run","data":{}}

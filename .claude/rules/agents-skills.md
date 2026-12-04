@@ -30,3 +30,7 @@ spawns the `engineer` role, which preloads `engineer`.
   source entry in `skills/default.nix`, then the skill name to a profile.
 - **Custom**: create `skills/custom/<name>/SKILL.md`, add `<name>` to
   `custom`, then to a profile.
+
+Lint the skill prose you write with `vale-house <file>`. Fix each error and
+judge each warning. In an existing file, fix only the lines you changed: older
+skills break the 25-word sentence rule in many places.
