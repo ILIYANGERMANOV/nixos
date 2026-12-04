@@ -128,6 +128,7 @@ import State.Cli.Command (
     outsideRunTree,
     parseCommand,
     parseHook,
+    pathWord,
     refusalCode,
     refusedNote,
     resumeInit,
@@ -202,6 +203,7 @@ import State.Protocol.Binding (
     spanFile,
     spanLinkIn,
     stashFile,
+    stateHome,
     stopFile,
     storeRoot,
  )
@@ -1032,7 +1034,8 @@ that parent the child's stop, when the child is untasked
 ('Fold.agentEndedIn'). An agent leading no child run, a plain worker or one
 in a child run, records nothing: a return would fake its hand-back. Nor does
 a child run whose @state next@ hands back now: one over, asking up or
-awaiting made its hand-back, or makes it once resumed.
+awaiting made its hand-back, or makes it once resumed. The run's own
+worktree goes when the run is over ('leaving'): its lead runs no more there.
 -}
 agentEnded ::
     (Shell es) =>
@@ -1044,12 +1047,20 @@ agentEnded steps session under agent =
             onRunLog end run >>= \case
                 NoRun -> pure ""
                 Ran (Left failure) -> pure (failureText "stop" failure)
-                Ran (Right Nothing) -> pure ""
-                Ran (Right (Just parent)) -> either (failureText "stop") (const "") <$> onLog (stopping run) parent
+                Ran (Right (parent, gone)) -> do
+                    told <-
+                        maybe
+                            (pure "")
+                            (fmap (either (failureText "stop") (const "")) . onLog (stopping run))
+                            parent
+                    (told <>) <$> maybe (pure "") ownWorktreeRemoved gone
   where
     sessioned stamp = Stamp stamp.ts stamp.head session
     noted = Right . (`Plan` (\_ _ -> mempty))
-    end stamp run = case run.state.start.principal of
+    end stamp run =
+        let (new, result) = ended stamp run
+         in (new, (,leaving Place.LeadEnded run new) <$> result)
+    ended stamp run = case run.state.start.principal of
         ByRole parent _ _
             | under parent.run && not (handsBackNow steps stamp run) ->
                 fmap
@@ -1519,33 +1530,37 @@ execute steps = \case
                 pure (Left (Failure BadInput "the hand-back" "stdin is not UTF-8" "state help"))
             Right message -> do
                 again <- rereadable
-                fmap (.text) . orNoRun
-                    <$> appendingOn
-                        ( \stamp run ->
-                            let workerHandback slice =
-                                    handbackPlan
-                                        steps
-                                        stamp.head
-                                        run.g
-                                        run.state
-                                        (nextAsk run)
-                                        role
-                                        Nothing
-                                        child
-                                        slice
-                                        message
-                             in ending
-                                    again
-                                    []
-                                    stamp
-                                    run
-                                    ( unlogged $ case worked of
-                                        Just (WorkedReviewer reviewer) ->
-                                            Right (reviewerHandback run.state reviewer message)
-                                        Just (WorkedSlice slice) -> workerHandback (Just slice)
-                                        Nothing -> workerHandback Nothing
-                                    )
-                        )
+                appendingOn
+                    ( endedBy $ \stamp run ->
+                        let workerHandback slice =
+                                handbackPlan
+                                    steps
+                                    stamp.head
+                                    run.g
+                                    run.state
+                                    (nextAsk run)
+                                    role
+                                    Nothing
+                                    child
+                                    slice
+                                    message
+                         in ending
+                                again
+                                []
+                                stamp
+                                run
+                                ( unlogged $ case worked of
+                                    Just (WorkedReviewer reviewer) ->
+                                        Right (reviewerHandback run.state reviewer message)
+                                    Just (WorkedSlice slice) -> workerHandback (Just slice)
+                                    Nothing -> workerHandback Nothing
+                                )
+                    )
+                    >>= \case
+                        NoRun -> pure (Left noRun)
+                        Ran (Left failure) -> pure (Left failure)
+                        Ran (Right (out, ended)) ->
+                            Right . (out.text <>) <$> maybe (pure "") ownWorktreeRemoved ended
     OnRun command ->
         -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
         liftA2 (,)
@@ -2642,7 +2657,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
-    Brief role (Whole task) -> case brief steps g state role task of
+    Brief role (Whole task) -> case brief steps g state (fst (placeOf state.start kept)) role task of
         Left unknown ->
             Left
                 ( Told
@@ -3264,18 +3279,44 @@ handingBack ::
 handingBack steps act =
     appendingOn
         ( \stamp run ->
-            let (new, result) = act stamp run
+            let (new, result) = endedBy act stamp run
              in ( new
-                , (\out -> (out.text, upOf run new.events =<< out.handback, out.down)) <$> result
+                , ( \(out, ended) -> (out.text, upOf run new.events =<< out.handback, out.down, ended)
+                  )
+                    <$> result
                 )
         )
         >>= \case
             NoRun -> pure NoRun
             Ran (Left failure) -> pure (Ran (Left failure))
-            Ran (Right (text, up, down)) -> do
+            Ran (Right (text, up, down, ended)) -> do
                 above <- maybe (pure "") (handedUp steps) up
                 below <- maybe (pure "") answeredDown down
-                pure (Ran (Right (text <> above <> below)))
+                -- Last: it may remove the directory this command runs in.
+                gone <- maybe (pure "") ownWorktreeRemoved ended
+                pure (Ran (Right (text <> above <> below <> gone)))
+
+{- | The command, also telling its run when its own worktree goes
+('leaving'): when it hands the run back.
+-}
+endedBy ::
+    (Stamp -> Loaded -> (Appending, Either Failure Output)) ->
+    Stamp ->
+    Loaded ->
+    (Appending, Either Failure (Output, Maybe RunId))
+endedBy act stamp run =
+    let (new, result) = act stamp run
+        lead out = maybe Place.LeadWorks (const Place.LeadHandsBack) out.handback
+     in (new, (\out -> (out, leaving (lead out) run new.events)) <$> result)
+
+{- | The run, when its own worktree goes once these events are in, by what
+its lead did ('Place.ownWorktreeGoes'): the one decision of every path that
+ends a run, each of which then removes it ('ownWorktreeRemoved').
+-}
+leaving :: Place.Lead -> Loaded -> [Envelope] -> Maybe RunId
+leaving lead run new = case replay run.g (NonEmpty.appendList run.logged new) of
+    Right after | Place.ownWorktreeGoes lead (Fold.standingOf after) -> Just run.state.run
+    _ -> Nothing
 
 {- | A child run's hand-back to its parent: the parent, the child's run, its
 role, what makes the hand-back one, and the text.
@@ -3588,17 +3629,20 @@ replayed run logged@(first :| _) = case Fold.runStart first.event of
                 Left refusal -> Left (unreplayed run (explain current unrecorded Out refusal))
 
 {- | @state init@: idempotent, as a retried brief runs it again: the live
-run in these notes at this worktree resumes. A child names its parent's run,
-which must exist before this one starts. A worktree holds one live run: init
-refuses to start one beside another ('Place.heldBy'), deciding under the
+run in these notes at this worktree, or at its own ('Place.childWorktree'),
+resumes. A child names its parent's run, which must exist before this one
+starts. A worktree holds one live run: init places one beside another
+('Place.place') in a worktree of its own, or refuses it, deciding under the
 store's write lock over the live runs it reads there, so two inits at once
 never both start.
 
 On success it prints two lines, the second the interface a hook parses,
-the run's binding ('renderBinding'):
+the run's binding ('renderBinding'), then, for a run in a worktree of its
+own, the @cd@ to it, where every later command runs:
 
 > started <id>            (or: resumed <id>)
 > run <id>
+> cd <its worktree>
 -}
 initRun :: (Shell es) => FilePath -> InitArgs -> Eff es (Either Failure Text)
 initRun here args = do
@@ -3606,43 +3650,44 @@ initRun here args = do
     inThese <- placedStates <$> (logsOf =<< Log.inNotes notes)
     began <- startOf args
     repo <- originRepoHere
+    home <- stateHomeHere
     case (,) <$> topPath here <*> began of
         Left failure -> pure (Left failure)
-        Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld worktree inThese of
+        Right (worktree, Begin {principal, flow, fuel}) -> case notesHeld home worktree inThese of
             Left failure -> pure (Left failure)
-            -- A retry after the parent's spawned failed records it now.
-            Right (Just run) -> do
+            -- A retry after the parent's spawned or the worktree's add failed does it now.
+            Right (Just (run, at)) -> do
                 FileSystem.createDirectory notes
-                fmap (initLines "resumed") <$> takenBy principal run
+                stamp <- now
+                opened home principal "resumed" run at stamp.head
             Right Nothing -> do
                 FileSystem.createDirectory notes
                 stamp <- now
                 fresh <- newRunId
-                let start =
+                let own = ownWorktree home fresh
+                    start at =
                         Start
                             { flow
                             , notes = notes
                             , principal
                             , interface = interfaceOf principal
-                            , worktree
+                            , worktree = at
                             , repo
                             }
                     -- The goal is the user's first instruction. The run starts at
                     -- its root's Fuel step: a Fuel given takes it at once.
-                    begun =
+                    begun at =
                         concat
-                            [ [Started start]
+                            [ [Started (start at)]
                             , [ Instructed (Instruction GoalInstruction text) Nothing | text <- toList args.goal
                               ]
                             , [Took mempty (outcome (LevelSet level)) | level <- toList fuel]
                             ]
                 result <- Log.appendingAt here fresh $ \others -> \case
-                    Right Log.Logged {rows = 0} -> case Place.heldBy fresh (heldIn others) of
-                        Nothing -> (eventsOnly (zipWith (stamped stamp Cli fresh) [1 ..] begun), Right fresh)
-                        Just held ->
-                            ( eventsOnly []
-                            , Left (placeRefused ("--notes " <> Text.pack notes) (Place.HeldBy held))
-                            )
+                    Right Log.Logged {rows = 0} ->
+                        case placed principal worktree own (Place.heldBy fresh (heldIn others)) of
+                            Right at -> (eventsOnly (zipWith (stamped stamp Cli fresh) [1 ..] (begun at)), Right at)
+                            Left failure -> (eventsOnly [], Left failure)
                     -- Eight random hex digits may meet a run of the same id.
                     _ ->
                         ( eventsOnly []
@@ -3654,17 +3699,30 @@ initRun here args = do
                                 "retry the same state init"
                             )
                         )
-                accepted <- either (pure . Left) (takenBy principal) result
-                pure (initLines "started" <$> accepted)
+                either
+                    (pure . Left)
+                    (\at -> opened home principal "started" fresh at stamp.head)
+                    result
   where
+    -- Its own worktree added before the parent takes the child, as the parent's spawned names it.
+    opened home principal verb run at sha = do
+        cd <-
+            if Just at == ownWorktree home run
+                then fmap (const (cdLine at)) <$> ownWorktreeAdded at sha
+                else pure (Right "")
+        case cd of
+            Left failure -> pure (Left failure)
+            Right line ->
+                fmap (const (runLines verb run <> line <> nextLine))
+                    <$> takenBy principal run at
     -- The run line only once the parent took the child: a refused child binds nothing.
-    takenBy principal run = case principal of
+    takenBy principal run at = case principal of
         ByRole parent _ _ -> case parent.link of
-            InFan task -> (run <$) <$> spawnedIn parent.run run task here
+            InFan task -> (() <$) <$> spawnedIn parent.run run task (absPathText at)
             -- No fan-out to tell: the store's runs.parent links it.
-            Direct -> pure (Right run)
-        ByUser _ -> pure (Right run)
-        ByCaller _ -> pure (Right run)
+            Direct -> pure (Right ())
+        ByUser _ -> pure (Right ())
+        ByCaller _ -> pure (Right ())
     notes = shellPathText args.notes
     -- A subagent has no wakes, notifications or background of its own (#351 s4). Hooks
     -- run in it, but a child's hand-back is its own state's to record in the parent.
@@ -3672,13 +3730,23 @@ initRun here args = do
         ByUser _ -> Set.fromList [minBound .. maxBound]
         ByRole {} -> Set.empty
         ByCaller _ -> Set.empty
-    initLines verb run = runLines verb run <> nextLine
-    notesHeld worktree runs =
-        case ( [state | (state, Live, at) <- runs, at == worktree]
+    -- Where the new run starts, by 'Place.place': its own worktree needs the kernel's directory.
+    placed principal worktree own held = case Place.place principal held of
+        Place.Here -> Right worktree
+        Place.Own -> maybe (Left noStateHome) Right own
+        Place.Refuse holder -> Left (initRefused principal ("--notes " <> Text.pack notes) holder)
+    notesHeld home worktree runs =
+        case ( [ (state, at)
+               | (state, Live, at) <- runs
+               , at == worktree || Just at == ownWorktree home state.run
+               ]
              , [(state, at) | (state, Live, at) <- runs, at /= worktree]
-             , [(state, why) | (state, Ended why, at) <- runs, at == worktree]
+             , [ (state, why)
+               | (state, Ended why, at) <- runs
+               , at == worktree || Just at == ownWorktree home state.run
+               ]
              ) of
-            (state : _, _, _) -> Right (Just state.run)
+            ((state, at) : _, _, _) -> Right (Just (state.run, at))
             -- After a move, or once its worktree is gone: init --resume takes it over here.
             ([], (state, at) : _, _) ->
                 Left
@@ -3696,6 +3764,111 @@ initRun here args = do
                         (Place.RunEnded why)
                     )
             ([], [], []) -> Right Nothing
+
+{- | The kernel's directory ('stateHome'), its symlinks resolved, as a child
+run's own worktree is named under it ('Place.StateHome'); none where neither
+@XDG_STATE_HOME@ nor @HOME@ is absolute.
+-}
+stateHomeHere ::
+    (Environment :> es, RoFileSystem :> es) => Eff es (Maybe Place.StateHome)
+stateHomeHere =
+    (stateHome <$> lookupEnv "XDG_STATE_HOME" <*> lookupEnv "HOME")
+        >>= traverse (fmap Place.StateHome . FileSystem.resolved)
+
+-- | The run's own worktree, were it a child placed in one ('Place.childWorktree').
+ownWorktree :: Maybe Place.StateHome -> RunId -> Maybe AbsPath
+ownWorktree home run = (`Place.childWorktree` run) =<< home
+
+noStateHome :: Failure
+noStateHome =
+    Failure
+        Outage
+        "the child's own worktree"
+        "neither XDG_STATE_HOME nor HOME is an absolute path, so it has no place"
+        "export HOME, then retry the same state init"
+
+-- | The line that names where a run in a worktree of its own runs its commands.
+cdLine :: AbsPath -> Text
+cdLine at = "cd " <> pathWord (absPathText at) <> "\n"
+
+{- | A child run's own worktree at its path, detached at HEAD, where git
+has none: a retry finds the one it added. A worktree removed by hand, which
+git still records, is pruned first, as git refuses its path.
+-}
+ownWorktreeAdded ::
+    (Git :> es, RoFileSystem :> es) =>
+    AbsPath -> Maybe Sha -> Eff es (Either Failure ())
+ownWorktreeAdded at sha =
+    isWorktree at >>= \case
+        True -> pure (Right ())
+        False -> case sha of
+            Nothing ->
+                pure
+                    ( Left
+                        ( refused
+                            "HEAD names no commit to start it at"
+                            "commit, then retry the same state init"
+                        )
+                    )
+            Just commit' ->
+                Git.worktreePrune >>= \case
+                    Left why -> pure (Left (gitRefused why))
+                    Right () -> Bifunctor.first gitRefused <$> Git.worktreeAdd (absPathText at) commit'
+  where
+    gitRefused why = refused why "retry the same state init"
+    refused = Failure Outage ("the child's own worktree " <> pathText at)
+
+{- | The run's own worktree removed once it is over, its changes with it:
+nothing for a run that has none, or one already gone. It stays while
+another live run works there ('Place.heldBy'), as one resumed or started
+in it after this run ended does. That and what git refused are told, never
+failing the command that ended the run. Run it last, as it may remove the
+directory the command runs in.
+
+The live runs are read without the lock: a run taking the worktree over
+during the removal is a race too rare to lock git's removal for.
+-}
+ownWorktreeRemoved ::
+    (Environment :> es, Git :> es, Log :> es, RoFileSystem :> es) =>
+    RunId -> Eff es Text
+ownWorktreeRemoved run = do
+    home <- stateHomeHere
+    case ownWorktree home run of
+        Nothing -> pure ""
+        Just at ->
+            isWorktree at >>= \case
+                False -> pure ""
+                True -> do
+                    live <- heldIn <$> (logsOf =<< Log.activeAt (absPathText at))
+                    case Place.heldBy run live of
+                        Just other -> pure (stays at (holds other))
+                        Nothing ->
+                            Git.worktreeRemove (absPathText at) <&> \case
+                                Right () -> ""
+                                Left why -> stays at why
+  where
+    stays at why = "worktree " <> pathText at <> " stays: " <> why <> "\n"
+
+-- | Whether a worktree's top is at this path.
+isWorktree :: (Git :> es, RoFileSystem :> es) => AbsPath -> Eff es Bool
+isWorktree at = (== Just (absPathText at)) <$> toplevelAt (absPathText at)
+
+{- | Why a run may not start at this worktree another live run holds: a
+child of another parent is told where it gets one of its own.
+-}
+initRefused :: Principal -> Text -> Place.Held -> Failure
+initRefused principal what held = case principal of
+    ByRole parent _ _ ->
+        Failure
+            BadInput
+            what
+            (holds held)
+            ( "run this init from run "
+                <> runIdText parent.run
+                <> "'s worktree, where its child gets a worktree of its own, or from a worktree no run holds"
+            )
+    ByUser _ -> placeRefused what (Place.HeldBy held)
+    ByCaller _ -> placeRefused what (Place.HeldBy held)
 
 -- | Each run's state, liveness and the worktree its log places it at; one that does not read or replay is none.
 placedStates ::
@@ -3722,26 +3895,55 @@ placeRefused what = \case
         Failure
             BadInput
             what
-            ( "the worktree holds unfinished run "
-                <> runIdText held.run
-                <> " in "
-                <> Text.pack held.notes
-            )
+            (holds held)
             "state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+
+-- | Why a worktree is held: by the live run, whose notes are named.
+holds :: Place.Held -> Text
+holds held =
+    "the worktree holds unfinished run "
+        <> runIdText held.run
+        <> " in "
+        <> Text.pack held.notes
 
 {- | @state init --resume <run>@: the run taken over at this worktree, from
 any other, even one removed: moved here ('relocated'), its registered files
 the notes dir lost restored ('restored'), its run line printed, which binds
-the caller ('Hook.bindOf'), then its resume packet.
+the caller ('Hook.bindOf'), then its resume packet. A child the log places
+in a worktree of its own resumes there, which the @cd@ line names; one whose
+worktree is gone is told how to add it back.
 -}
 takeOverRun :: (Shell es) => RunId -> FilePath -> Eff es (Either Failure Text)
-takeOverRun run here =
-    either (pure . Left) (relocated ("run " <> runIdText run) run) (topPath here) >>= \case
-        Left failure -> pure (Left failure)
-        Right loaded -> do
-            files <- restored loaded
-            packet <- resumePacket (Just run) Nothing
-            pure ((\text -> runLines "resumed" run <> files <> text) <$> packet)
+takeOverRun run here = do
+    own <- (`ownWorktree` run) <$> stateHomeHere
+    at <-
+        onLog
+            (\_ loaded -> ([], Right (worktreeOf loaded.state.start loaded.logged)))
+            run
+    standing <- traverse isWorktree own
+    case (at, own, standing) of
+        (Right placed, Just path, Just True) | placed == path -> takenOver (Right path) (cdLine path)
+        (Right placed, Just path, Just False) | placed == path -> pure (Left (ownGone path))
+        _ -> takenOver (topPath here) ""
+  where
+    takenOver top cd =
+        either (pure . Left) (relocated ("run " <> runIdText run) run) top >>= \case
+            Left failure -> pure (Left failure)
+            Right loaded -> do
+                files <- restored loaded
+                packet <- resumePacket (Just run) Nothing
+                pure ((\text -> runLines "resumed" run <> files <> cd <> text) <$> packet)
+    ownGone path =
+        Failure
+            BadInput
+            ("run " <> runIdText run)
+            ("its own worktree " <> pathText path <> " is gone")
+            -- Git still records a worktree whose directory was deleted, and refuses its path until pruned.
+            ( "git worktree prune && git worktree add --detach "
+                <> pathWord (absPathText path)
+                <> ", then "
+                <> resumeInit run
+            )
 
 -- | What init prints of its run: the verb and the run, then the binding line a hook parses ('Hook.bindOf').
 runLines :: Text -> RunId -> Text

@@ -66,6 +66,8 @@ module State.Run.EventGen (
     started,
     fuelSet,
     genStart,
+    genPrincipal,
+    genShape,
     genArtifact,
     genSpanEnding,
     genUsage,
@@ -717,21 +719,26 @@ genStart =
     Start
         <$> genRunFlow
         <*> Gen.string (Range.linear 1 30) Gen.unicode
-        <*> Gen.choice
-            [ ByUser <$> genShape
-            , ByRole
-                <$> ( Parent
-                        <$> genRunId
-                        <*> Gen.choice
-                            [InFan <$> Gen.choice [Tasked <$> genTaskId, pure Untasked], pure Direct]
-                    )
-                <*> genShape
-                <*> Gen.enumBounded
-            , ByCaller <$> genShape
-            ]
+        <*> genPrincipal
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+
+-- | Who starts a run: the user, a parent run of any link, or a caller.
+genPrincipal :: Gen Principal
+genPrincipal =
+    Gen.choice
+        [ ByUser <$> genShape
+        , ByRole
+            <$> ( Parent
+                    <$> genRunId
+                    <*> Gen.choice
+                        [InFan <$> Gen.choice [Tasked <$> genTaskId, pure Untasked], pure Direct]
+                )
+            <*> genShape
+            <*> Gen.enumBounded
+        , ByCaller <$> genShape
+        ]
 
 genRunFlow :: Gen RunFlow
 genRunFlow =

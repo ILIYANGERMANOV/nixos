@@ -15,6 +15,7 @@ module State.Artifact (
     AbsPath,
     absPath,
     absPathText,
+    pathComponent,
     Uri,
     parseUri,
     uriText,
@@ -130,6 +131,19 @@ absPath path
 
 absPathText :: AbsPath -> FilePath
 absPathText (AbsPath path) = path
+
+{- | The text as one path component, 'Nothing' when it would name another
+directory: empty, @.@, @..@, or holding a @/@ or NUL. A path built from it
+stays in the directory it is joined to.
+-}
+pathComponent :: Text -> Maybe FilePath
+pathComponent text
+    | Text.null text
+        || text `elem` [".", ".."]
+        || Text.elem '/' text
+        || Text.elem '\0' text =
+        Nothing
+    | otherwise = Just (Text.unpack text)
 
 {- | An RFC 3986 absolute URI (s4.3), kept as given: a scheme, no
 @#fragment@. Built by 'parseUri' alone.
