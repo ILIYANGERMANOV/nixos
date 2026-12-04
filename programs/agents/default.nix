@@ -81,52 +81,67 @@ let
       "profile"
     ];
   };
-  ownedLib = import ./lib/passes/owned.nix {
-    inherit pkgs lib;
-    roots = [
-      ./skills/custom
-      ./roles
-      ./instructions
-      ./profiles
-    ];
-    code = [
-      ./kernel/src
-      ./kernel/app
-    ];
-    rules =
-      let
-        inherit (guards) limits;
-      in
-      [
+  ownedLib =
+    let
+      inherit (guards) limits;
+      # Each rule's fingerprint phrases, named once for its rule and its
+      # allowlist entries; the guard limits' phrases follow limits.nix.
+      phrase = {
+        handbackWords = "about 250 words";
+        handbackCap = "never over 300";
+        checkHandback = "past about ${toString (limits.checkHandbackTokens / 1000)}k tokens";
+        longCheck = "over about ${toString limits.longCheckMinutes} minutes";
+        gitShow = "`git show <ref>:";
+        readCap = "up to ${toString (limits.readBytes / 1024)}KB";
+        recordGap = "state record gap";
+        subscribe = "`subscribe_pr_activity`";
+        blocksMerge = "blocks the merge";
+        fakeProof = "fake proof";
+        delegated = "delegated";
+      };
+    in
+    import ./lib/passes/owned.nix {
+      inherit pkgs lib;
+      roots = [
+        ./skills/custom
+        ./roles
+        ./instructions
+        ./profiles
+      ];
+      code = [
+        ./kernel/src
+        ./kernel/app
+      ];
+      rules = [
         {
           owner = ./instructions/agent.md;
           phrases = [
-            "about 250 words"
-            "never over 300"
-            "past about ${toString (limits.checkHandbackTokens / 1000)}k tokens"
-            "over about ${toString limits.longCheckMinutes} minutes"
+            phrase.handbackWords
+            phrase.handbackCap
+            phrase.checkHandback
+            phrase.longCheck
           ];
         }
         {
           owner = ./instructions/topics/engineering.md;
           phrases = [
-            "`git show <ref>:"
-            "up to ${toString (limits.readBytes / 1024)}KB"
+            phrase.gitShow
+            phrase.readCap
           ];
         }
         {
           owner = ./instructions/topics/state-lead.md;
-          phrases = [ "state record gap" ];
+          phrases = [ phrase.recordGap ];
         }
         {
           owner = ./instructions/lead.md;
-          phrases = [ "`subscribe_pr_activity`" ];
+          phrases = [ phrase.subscribe ];
         }
         {
           owner = ./skills/custom/pragmatic-review/references/bar.md;
           phrases = [
-            "blocks the merge"
-            "fake proof"
+            phrase.blocksMerge
+            phrase.fakeProof
           ];
         }
         {
@@ -134,124 +149,124 @@ let
           # branches on who started its run, so neither the kernel nor the
           # text that drives it names a delegated mode.
           owner = null;
-          phrases = [ "delegated" ];
+          phrases = [ phrase.delegated ];
         }
       ];
-    # Restatements in files a later #612 task rewrites; that task drops its
-    # entries, and a stale one throws.
-    allowed = [
-      {
-        file = ./skills/custom/10x-engineer/SKILL.md;
-        phrases = [ "`subscribe_pr_activity`" ];
-        task = "p14";
-      }
-      {
-        file = ./skills/custom/10x-engineer/references/brief.md;
-        phrases = [
-          "about 250 words"
-          "never over 300"
-        ];
-        task = "p14";
-      }
-      {
-        file = ./skills/custom/android/SKILL.md;
-        phrases = [ "over about 4 minutes" ];
-        task = "p10";
-      }
-      {
-        file = ./skills/custom/architect/SKILL.md;
-        phrases = [ "`git show <ref>:" ];
-        task = "p12";
-      }
-      {
-        file = ./skills/custom/chief/SKILL.md;
-        phrases = [
-          "`git show <ref>:"
-          "state record gap"
-        ];
-        task = "k1";
-      }
-      {
-        file = ./skills/custom/engineer/SKILL.md;
-        phrases = [ "`subscribe_pr_activity`" ];
-        task = "p13";
-      }
-      {
-        file = ./skills/custom/pragmatic-review/SKILL.md;
-        phrases = [ "delegated" ];
-        task = "p7";
-      }
-      {
-        file = ./skills/custom/pragmatic-review/references/bar.md;
-        phrases = [
-          "about 250 words"
-          "never over 300"
-        ];
-        task = "p4";
-      }
-      {
-        file = ./skills/custom/pragmatic-review/references/first-pass.md;
-        phrases = [ "delegated" ];
-        task = "p7";
-      }
-      {
-        file = ./skills/custom/pragmatic-review/references/tests.md;
-        phrases = [ "fake proof" ];
-        task = "p4";
-      }
-      {
-        file = ./skills/custom/qa/SKILL.md;
-        phrases = [
-          "about 250 words"
-          "never over 300"
-          "delegated"
-        ];
-        task = "p15";
-      }
-      {
-        file = ./skills/custom/qa/references/evidence-checker.md;
-        phrases = [
-          "about 250 words"
-          "never over 300"
-        ];
-        task = "p15";
-      }
-      {
-        file = ./skills/custom/qa/references/executor.md;
-        phrases = [
-          "about 250 words"
-          "never over 300"
-        ];
-        task = "p15";
-      }
-      {
-        file = ./skills/custom/qa/references/planner.md;
-        phrases = [
-          "about 250 words"
-          "never over 300"
-        ];
-        task = "p15";
-      }
-      {
-        file = ./skills/custom/refactor/SKILL.md;
-        phrases = [ "delegated" ];
-        task = "p9";
-      }
-      {
-        file = ./skills/custom/researcher/SKILL.md;
-        phrases = [
-          "about 250 words"
-          "`git show <ref>:"
-        ];
-        task = "p3";
-      }
-      {
-        file = ./roles/refactorer/role.md;
-        phrases = [ "delegated" ];
-        task = "p9";
-      }
-    ];
-  };
+      # Restatements in files a later #612 task rewrites; that task drops its
+      # entries, and a stale one throws.
+      allowed = [
+        {
+          file = ./skills/custom/10x-engineer/SKILL.md;
+          phrases = [ phrase.subscribe ];
+          task = "p14";
+        }
+        {
+          file = ./skills/custom/10x-engineer/references/brief.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p14";
+        }
+        {
+          file = ./skills/custom/android/SKILL.md;
+          phrases = [ phrase.longCheck ];
+          task = "p10";
+        }
+        {
+          file = ./skills/custom/architect/SKILL.md;
+          phrases = [ phrase.gitShow ];
+          task = "p12";
+        }
+        {
+          file = ./skills/custom/chief/SKILL.md;
+          phrases = [
+            phrase.gitShow
+            phrase.recordGap
+          ];
+          task = "k1";
+        }
+        {
+          file = ./skills/custom/engineer/SKILL.md;
+          phrases = [ phrase.subscribe ];
+          task = "p13";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/SKILL.md;
+          phrases = [ phrase.delegated ];
+          task = "p7";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/references/bar.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p4";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/references/first-pass.md;
+          phrases = [ phrase.delegated ];
+          task = "p7";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/references/tests.md;
+          phrases = [ phrase.fakeProof ];
+          task = "p4";
+        }
+        {
+          file = ./skills/custom/qa/SKILL.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+            phrase.delegated
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/qa/references/evidence-checker.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/qa/references/executor.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/qa/references/planner.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/refactor/SKILL.md;
+          phrases = [ phrase.delegated ];
+          task = "p9";
+        }
+        {
+          file = ./skills/custom/researcher/SKILL.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.gitShow
+          ];
+          task = "p3";
+        }
+        {
+          file = ./roles/refactorer/role.md;
+          phrases = [ phrase.delegated ];
+          task = "p9";
+        }
+      ];
+    };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
     inherit (instructionsLib) renderRole;

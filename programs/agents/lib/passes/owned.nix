@@ -25,77 +25,6 @@
 }:
 
 let
-  # No regex, so neither builtins.split nor lib.hasInfix: either overflows the
-  # stack on a large file.
-  normal =
-    text:
-    let
-      collapse =
-        s:
-        let
-          once = builtins.replaceStrings [ "  " ] [ " " ] s;
-        in
-        if once == s then s else collapse once;
-    in
-    lib.toLower (collapse (builtins.replaceStrings [ "\n" "\t" "\r" ] [ " " " " " " ] text));
-
-  sameFile = a: b: toString a == toString b;
-
-  # A path as a reader finds it, below programs/agents.
-  name = file: lib.removePrefix "${toString ../..}/" (toString file);
-
-  holds =
-    text: phrase:
-    let
-      key = normal phrase;
-    in
-    builtins.replaceStrings [ key ] [ "" ] text != text;
-
-  allowedIn =
-    allowed: file:
-    lib.concatMap (entry: map normal entry.phrases) (
-      lib.filter (entry: sameFile entry.file file) allowed
-    );
-
-  # What one file says that it must not: a restated or a banned phrase.
-  findings =
-    { rules, allowed }:
-    isCode: file:
-    let
-      text = normal (builtins.readFile file);
-      exempt = allowedIn allowed file;
-      covers = rule: rule.owner == null || (!isCode && !sameFile rule.owner file);
-      broken =
-        rule: lib.filter (phrase: holds text phrase && !lib.elem (normal phrase) exempt) rule.phrases;
-      say =
-        rule: phrase:
-        if rule.owner == null then
-          "${name file} holds the banned `${phrase}`"
-        else
-          "${name file} restates `${phrase}`, whose rule ${name rule.owner} owns";
-    in
-    lib.concatMap (rule: map (say rule) (broken rule)) (lib.filter covers rules);
-
-  # Allowlist entries whose phrase left the file, and rule phrases that left
-  # their owner: both mean the lists no longer match the prose.
-  stale =
-    { rules, allowed }:
-    let
-      gone = file: phrase: !holds (normal (builtins.readFile file)) phrase;
-    in
-    lib.concatMap (
-      entry:
-      map (
-        phrase: "${name entry.file} no longer holds `${phrase}`: drop its allowed entry (${entry.task})"
-      ) (lib.filter (gone entry.file) entry.phrases)
-    ) allowed
-    ++ lib.concatMap (
-      rule:
-      map (phrase: "${name rule.owner} no longer states `${phrase}`, its rule's phrase") (
-        lib.filter (gone rule.owner) rule.phrases
-      )
-    ) (lib.filter (rule: rule.owner != null) rules);
-
   owned =
     {
       prose,
@@ -114,6 +43,79 @@ let
       prose ++ sources
     else
       throw "owned: a rule said outside its owner: ${lib.concatStringsSep "; " found}";
+
+  # What one file says that it must not: a restated or a banned phrase.
+  findings =
+    { rules, allowed }:
+    isCode: file:
+    let
+      text = contents file;
+      exempt = allowedIn allowed file;
+      covers = rule: rule.owner == null || (!isCode && !sameFile rule.owner file);
+      broken =
+        rule: lib.filter (phrase: holds text phrase && !lib.elem (normal phrase) exempt) rule.phrases;
+      say =
+        rule: phrase:
+        if rule.owner == null then
+          "${name file} holds the banned `${phrase}`"
+        else
+          "${name file} restates `${phrase}`, whose rule ${name rule.owner} owns";
+    in
+    lib.concatMap (rule: map (say rule) (broken rule)) (lib.filter covers rules);
+
+  # Allowlist entries whose phrase left the file, and rule phrases that left
+  # their owner: both mean the lists no longer match the prose.
+  stale =
+    { rules, allowed }:
+    let
+      gone = file: phrase: !holds (contents file) phrase;
+    in
+    lib.concatMap (
+      entry:
+      map (
+        phrase: "${name entry.file} no longer holds `${phrase}`: drop its allowed entry (${entry.task})"
+      ) (lib.filter (gone entry.file) entry.phrases)
+    ) allowed
+    ++ lib.concatMap (
+      rule:
+      map (phrase: "${name rule.owner} no longer states `${phrase}`, its rule's phrase") (
+        lib.filter (gone rule.owner) rule.phrases
+      )
+    ) (lib.filter (rule: rule.owner != null) rules);
+
+  contents = file: normal (builtins.readFile file);
+
+  holds =
+    text: phrase:
+    let
+      key = normal phrase;
+    in
+    builtins.replaceStrings [ key ] [ "" ] text != text;
+
+  # No regex, so neither builtins.split nor lib.hasInfix: either overflows the
+  # stack on a large file.
+  normal =
+    text:
+    let
+      collapse =
+        s:
+        let
+          once = builtins.replaceStrings [ "  " ] [ " " ] s;
+        in
+        if once == s then s else collapse once;
+    in
+    lib.toLower (collapse (builtins.replaceStrings [ "\n" "\t" "\r" ] [ " " " " " " ] text));
+
+  allowedIn =
+    allowed: file:
+    lib.concatMap (entry: map normal entry.phrases) (
+      lib.filter (entry: sameFile entry.file file) allowed
+    );
+
+  sameFile = a: b: toString a == toString b;
+
+  # A path as a reader finds it, below programs/agents.
+  name = file: lib.removePrefix "${toString ../..}/" (toString file);
 
   filesIn = lib.concatMap lib.filesystem.listFilesRecursive;
 

@@ -11,16 +11,6 @@
 }:
 
 let
-  entries =
-    text:
-    lib.concatMap (
-      line:
-      let
-        m = builtins.match "\\*\\*([^*]+)\\*\\*:.*" line;
-      in
-      if m == null then [ ] else map lib.toLower (lib.splitString ", " (builtins.head m))
-    ) (lib.splitString "\n" text);
-
   glossary =
     seeds: file:
     let
@@ -31,6 +21,17 @@ let
       file
     else
       throw "glossary: ${toString file} has no entry for ${lib.concatStringsSep ", " missing}";
+
+  # The terms a glossary defines, lowercased.
+  entries =
+    text:
+    lib.concatMap (
+      line:
+      let
+        m = builtins.match "\\*\\*([^*]+)\\*\\*:.*" line;
+      in
+      if m == null then [ ] else map lib.toLower (lib.splitString ", " (builtins.head m))
+    ) (lib.splitString "\n" text);
 
   check =
     let
