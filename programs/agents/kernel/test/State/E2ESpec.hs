@@ -791,7 +791,7 @@ spec = describe "the state binary" $ do
                 SQLite.withConnection (storeOf repo) $ \c -> do
                     SQLite.execute_
                         c
-                        "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('c1', 'chief', '/elsewhere/c1', '2025-11-21T00:00:00.000Z')"
+                        "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('chief-run', 'chief', '/elsewhere/chief-run','2025-11-21T00:00:00.000Z')"
                     -- Rebuild every projection from the log, as a newer kernel's first read does.
                     SQLite.execute_ c "DELETE FROM projection_versions"
                 for_
@@ -800,7 +800,7 @@ spec = describe "the state binary" $ do
                         [ OlderEvent
                             1
                             "started"
-                            "{\"flow\":\"chief\",\"notes_dir\":\"/elsewhere/c1\",\"worktree\":\"/elsewhere\",\"principal\":{\"kind\":\"user\",\"shape\":{\"kind\":\"own_pr\"}},\"interface\":[]}"
+                            "{\"flow\":\"chief\",\"notes_dir\":\"/elsewhere/chief-run\",\"worktree\":\"/elsewhere\",\"principal\":{\"kind\":\"user\",\"shape\":{\"kind\":\"own_pr\"}},\"interface\":[]}"
                         , OlderEvent
                             1
                             "suspended"
@@ -808,13 +808,15 @@ spec = describe "the state binary" $ do
                         , OlderEvent 1 "focused" "{\"request\":\"r2\"}"
                         ]
                     )
-                    (uncurry (appendByHand repo "c1"))
+                    (uncurry (appendByHand repo "chief-run"))
                 runs <-
                     succeeded
                         =<< state bin repo ["sql", "SELECT id, flow FROM runs ORDER BY created_at"]
                 tasks <- succeeded =<< state bin repo ["tasks"]
-                runs `shouldBe` ["id\tflow", "c1\tchief", run <> "\tengineer"]
-                tasks `shouldSatisfy` (not . mentions "c1")
+                runs `shouldBe` ["id\tflow", "chief-run\tchief", run <> "\tengineer"]
+                -- The id holds non-hex letters: a hex id such as "c1" can
+                -- appear in the temp dir's random suffix that tasks prints.
+                tasks `shouldSatisfy` (not . mentions "chief-run")
 
         it "reads a live run holding rows of the types retired with the chief flow" $ \repo -> do
             _ <- drive bin repo []
