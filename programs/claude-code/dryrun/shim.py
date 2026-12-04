@@ -17,8 +17,9 @@ import sys
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
+from enum import StrEnum
 from pathlib import Path
-from typing import cast
+from typing import assert_never, cast
 
 from claude import (
     Limits,
@@ -85,26 +86,42 @@ class Shim:
 
 
 @dataclass(frozen=True)
-class Entry:
-    """One Claude call of a flow, or a spawn refused before its run, in the
-    order they ended. `parent` is the session that spawned it, None for a
-    lead's call."""
+class Run:
+    """A Claude call that ran: its session and its stream's path."""
+
+    session: SessionId
+    stream: str
+
+
+@dataclass(frozen=True)
+class LeadCall:
+    """One of the lead's turns, which the flow's driver runs."""
 
     who: str
-    parent: SessionId | None
     prompt: str
-    outcome: "Outcome"
+    run: Run
+
+
+@dataclass(frozen=True)
+class WorkerSpawn:
+    """A spawn by the `parent` session, and how it went."""
+
+    who: str
+    parent: SessionId
+    prompt: str
+    outcome: "SpawnOutcome"
+
+
+# The run index's entries, in the order they ended.
+Entry = LeadCall | WorkerSpawn
 
 
 @dataclass(frozen=True)
 class Ran:
-    """A call that ran, and its stream's path. `handback_refused` is the
-    reason the kernel refused a worker's hand-back: None for a lead's call
-    and for a hand-back it took."""
+    """A worker that ran, and what the kernel made of its hand-back."""
 
-    session: SessionId
-    stream: str
-    handback_refused: str | None
+    run: Run
+    handback: "HandbackOutcome"
 
 
 @dataclass(frozen=True)
@@ -117,7 +134,20 @@ class BudgetSpent:
     """A spawn refused because the flow's budget was spent."""
 
 
-Outcome = Ran | SpawnRefused | BudgetSpent
+SpawnOutcome = Ran | SpawnRefused | BudgetSpent
+
+
+@dataclass(frozen=True)
+class Took:
+    """A hand-back the kernel took."""
+
+
+@dataclass(frozen=True)
+class HandbackRefused:
+    reason: str
+
+
+HandbackOutcome = Took | HandbackRefused
 
 
 # A hook's reply, as `state-hook` prints it.
@@ -155,7 +185,7 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
     Prints what the lead would see: the hooks' context and the hand-back."""
     prompt = prompt_file.read_text()
     if spent(shim.sandbox) >= shim.cap:
-        append(shim.sandbox, Entry(role, shim.caller, prompt, BudgetSpent()))
+        append(shim.sandbox, WorkerSpawn(role, shim.caller, prompt, BudgetSpent()))
         print(f"spawn: the dry run's flow budget of ${shim.cap:.2f} is spent")
         return 1
     worker = Worker(f"a{uuid.uuid4().hex[:12]}", role)
@@ -174,7 +204,10 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
         },
     ):
         case Deny(reason):
-            append(shim.sandbox, Entry(role, shim.caller, prompt, SpawnRefused(reason)))
+            append(
+                shim.sandbox,
+                WorkerSpawn(role, shim.caller, prompt, SpawnRefused(reason)),
+            )
             print(f"spawn: refused by the spawn hook: {reason}")
             return 1
         case Allow(spawned):
@@ -217,11 +250,11 @@ def spawn(role: str, prompt_file: Path, shim: Shim) -> int:
             "usage": None,
         },
     )
-    refused = back.reason if isinstance(back, Deny) else None
+    handback = HandbackRefused(back.reason) if isinstance(back, Deny) else Took()
     stream, _ = keep_stream(shim.sandbox, role, output)
     append(
         shim.sandbox,
-        Entry(role, shim.caller, prompt, Ran(session, stream, refused)),
+        WorkerSpawn(role, shim.caller, prompt, Ran(Run(session, stream), handback)),
     )
     print("\n\n".join(part for part in (spawned, context_of(bound), handed) if part))
     return 0
@@ -375,19 +408,64 @@ def keep_stream(
 
 
 def append(sandbox: Sandbox, entry: Entry) -> None:
-    """Adds an entry to the flow's run index: one JSON object a line, its
-    outcome tagged by `kind`."""
-    outcome = {"kind": KINDS[type(entry.outcome)], **asdict(entry.outcome)}
-    line = {**asdict(entry), "outcome": outcome}
+    """Adds an entry to the flow's run index: one JSON object a line."""
     with (sandbox.root / "runs.jsonl").open("a") as index:
-        _ = index.write(json.dumps(line) + "\n")
+        _ = index.write(json.dumps(line_of(entry)) + "\n")
 
 
-KINDS: dict[type[Outcome], str] = {
-    Ran: "ran",
-    SpawnRefused: "spawn-refused",
-    BudgetSpent: "budget-spent",
-}
+class Tag(StrEnum):
+    """The run index's `kind` tags, one per arm of its SUMs."""
+
+    LEAD = "lead"
+    WORKER = "worker"
+    RAN = "ran"
+    SPAWN_REFUSED = "spawn-refused"
+    BUDGET_SPENT = "budget-spent"
+    TOOK = "took"
+    HANDBACK_REFUSED = "handback-refused"
+
+
+def line_of(entry: Entry) -> dict[str, object]:
+    """An entry as an index line, each SUM tagged by `kind`."""
+    match entry:
+        case LeadCall(who, prompt, run):
+            return {"kind": Tag.LEAD, "who": who, "prompt": prompt, "run": asdict(run)}
+        case WorkerSpawn(who, parent, prompt, outcome):
+            return {
+                "kind": Tag.WORKER,
+                "who": who,
+                "parent": parent,
+                "prompt": prompt,
+                "outcome": outcome_line(outcome),
+            }
+        case _:
+            assert_never(entry)
+
+
+def outcome_line(outcome: SpawnOutcome) -> dict[str, object]:
+    match outcome:
+        case Ran(run, handback):
+            return {
+                "kind": Tag.RAN,
+                "run": asdict(run),
+                "handback": handback_line(handback),
+            }
+        case SpawnRefused(reason):
+            return {"kind": Tag.SPAWN_REFUSED, "reason": reason}
+        case BudgetSpent():
+            return {"kind": Tag.BUDGET_SPENT}
+        case _:
+            assert_never(outcome)
+
+
+def handback_line(handback: HandbackOutcome) -> dict[str, object]:
+    match handback:
+        case Took():
+            return {"kind": Tag.TOOK}
+        case HandbackRefused(reason):
+            return {"kind": Tag.HANDBACK_REFUSED, "reason": reason}
+        case _:
+            assert_never(handback)
 
 
 def read_entries(sandbox: Sandbox) -> list[Entry]:
@@ -401,51 +479,85 @@ def read_entries(sandbox: Sandbox) -> list[Entry]:
 
 
 def entry_of(line: object) -> Entry:
-    """An index line back into its entry. Only `append` writes the index, so
-    a line in another form is a bug."""
+    """`line_of`'s inverse. Only `append` writes the index, so a line in
+    another form is a bug."""
     match line:
         case {
+            "kind": Tag.LEAD,
             "who": str(who),
-            "parent": str() | None as parent,
+            "prompt": str(prompt),
+            "run": object() as run,
+        }:
+            return LeadCall(who, prompt, run_of(run))
+        case {
+            "kind": Tag.WORKER,
+            "who": str(who),
+            "parent": str(parent),
             "prompt": str(prompt),
             "outcome": object() as outcome,
         }:
-            return Entry(
-                who, SessionId(parent) if parent else None, prompt, outcome_of(outcome)
-            )
+            return WorkerSpawn(who, SessionId(parent), prompt, outcome_of(outcome))
         case _:
             raise ValueError(f"run index line in no known form: {line}")
 
 
-def outcome_of(outcome: object) -> Outcome:
+def outcome_of(outcome: object) -> SpawnOutcome:
     match outcome:
         case {
-            "kind": "ran",
-            "session": str(session),
-            "stream": str(stream),
-            "handback_refused": str() | None as refused,
+            "kind": Tag.RAN,
+            "run": object() as run,
+            "handback": object() as handback,
         }:
-            return Ran(SessionId(session), stream, refused)
-        case {"kind": "spawn-refused", "reason": str(reason)}:
+            return Ran(run_of(run), handback_of(handback))
+        case {"kind": Tag.SPAWN_REFUSED, "reason": str(reason)}:
             return SpawnRefused(reason)
-        case {"kind": "budget-spent"}:
+        case {"kind": Tag.BUDGET_SPENT}:
             return BudgetSpent()
         case _:
-            raise ValueError(f"run outcome in no known form: {outcome}")
+            raise ValueError(f"spawn outcome in no known form: {outcome}")
 
 
-def runs_of(entries: Sequence[Entry]) -> list[Ran]:
-    """The calls that ran, in order."""
-    return [entry.outcome for entry in entries if isinstance(entry.outcome, Ran)]
+def handback_of(handback: object) -> HandbackOutcome:
+    match handback:
+        case {"kind": Tag.TOOK}:
+            return Took()
+        case {"kind": Tag.HANDBACK_REFUSED, "reason": str(reason)}:
+            return HandbackRefused(reason)
+        case _:
+            raise ValueError(f"hand-back in no known form: {handback}")
+
+
+def run_of(run: object) -> Run:
+    match run:
+        case {"session": str(session), "stream": str(stream)}:
+            return Run(SessionId(session), stream)
+        case _:
+            raise ValueError(f"run in no known form: {run}")
+
+
+def runs_of(entries: Sequence[Entry]) -> list[tuple[str, Run]]:
+    """The calls that ran, in order, with who ran each."""
+    found: list[tuple[str, Run]] = []
+    for entry in entries:
+        match entry:
+            case LeadCall(who=who, run=run):
+                found.append((who, run))
+            case WorkerSpawn(who=who, outcome=outcome):
+                match outcome:
+                    case Ran(run=run):
+                        found.append((who, run))
+                    case SpawnRefused() | BudgetSpent():
+                        pass
+    return found
 
 
 def spent(sandbox: Sandbox) -> float:
     """The flow's cost so far, each session counted once."""
-    results = [run_result(run) for run in runs_of(read_entries(sandbox))]
+    results = [run_result(run) for _, run in runs_of(read_entries(sandbox))]
     return total_cost(result for result in results if isinstance(result, Result))
 
 
-def run_result(run: Ran) -> Result | RunFailed:
+def run_result(run: Run) -> Result | RunFailed:
     return last_result(Path(run.stream).read_text().splitlines())
 
 

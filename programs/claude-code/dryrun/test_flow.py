@@ -40,6 +40,7 @@ from flow import (
     Say,
     Stopped,
     after_turn,
+    spawn_end,
     task_prompt,
     turn_findings,
     user_reply,
@@ -47,7 +48,7 @@ from flow import (
 )
 from hypothesis import given
 from hypothesis import strategies as st
-from shim import SPAWN_NOTE
+from shim import SPAWN_NOTE, HandbackRefused, SpawnRefused, Took
 
 GOLDENS = Path(os.environ.get("DRYRUN_GOLDENS", ""))
 CONFIRM = Ask(Kind.CONFIRM, "the presented plan: confirmed, or adjusted, or questions?")
@@ -488,16 +489,22 @@ def test_a_flow_past_its_budget_spawns_no_more_workers_and_stalls(
 
 
 def test_a_worker_capped_on_turns_stopped_early() -> None:
-    assert worker_end(ok(Subtype.MAX_BUDGET), None) == Stall(
+    assert worker_end(ok(Subtype.MAX_BUDGET), Took()) == Stall(
         StallClass.EARLY_STOP, "error_max_budget_usd"
     )
 
 
 def test_a_refused_hand_back_is_a_wrong_action_of_the_worker() -> None:
-    assert worker_end(ok(), "no token") == Stall(
+    assert worker_end(ok(), HandbackRefused("no token")) == Stall(
         StallClass.WRONG_ACTION, "refused hand-back: no token"
     )
 
 
 def test_a_worker_that_ended_well_has_no_finding() -> None:
-    assert worker_end(ok(), None) is None
+    assert worker_end(ok(), Took()) is None
+
+
+def test_a_refused_spawn_is_a_wrong_action_of_the_worker() -> None:
+    assert spawn_end(SpawnRefused("no plan")) == Stall(
+        StallClass.WRONG_ACTION, "refused spawn: no plan"
+    )

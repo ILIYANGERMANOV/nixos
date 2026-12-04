@@ -86,10 +86,16 @@ from shim import (
     TIMEOUT,
     BudgetSpent,
     Entry,
-    Outcome,
+    HandbackOutcome,
+    HandbackRefused,
+    LeadCall,
     Ran,
+    Run,
     Shim,
+    SpawnOutcome,
     SpawnRefused,
+    Took,
+    WorkerSpawn,
     append,
     keep_stream,
     read_entries,
@@ -200,7 +206,7 @@ def run_lead(lead: str, skill: Skill, shim: Shim, task: str) -> FlowRun:
     return FlowRun(
         lead=lead,
         reached=isinstance(outcome, Reached),
-        results=tuple(run_result(run) for run in runs_of(entries)),
+        results=tuple(run_result(run) for _, run in runs_of(entries)),
         findings=(
             *run_findings(entries),
             *((outcome,) if isinstance(outcome, Finding) else ()),
@@ -224,7 +230,7 @@ def drive(lead: str, skill: Skill, shim: Shim, task: str) -> "Reached | Finding"
             TIMEOUT,
         )
         stream, ended = keep_stream(shim.sandbox, lead, output)
-        append(shim.sandbox, Entry(lead, None, prompt, Ran(shim.session, stream, None)))
+        append(shim.sandbox, LeadCall(lead, prompt, Run(shim.session, stream)))
         top = snapshot(shim)
         cost = spent(shim.sandbox)
         match after_turn(ended, cost, shim.cap, top, final_text(output)):
@@ -512,46 +518,42 @@ def verdict_of(expected: Expected, taken: Named | OtherTool) -> Verdict:
 def run_findings(entries: Sequence[Entry]) -> list[Finding]:
     """Every session's findings, and each worker's own: how its run ended
     and a refused spawn or hand-back."""
+    runs = runs_of(entries)
+    spawns = [entry for entry in entries if isinstance(entry, WorkerSpawn)]
     found: list[Finding] = []
-    for session, who in sessions(entries):
+    for session, who in sessions(runs):
         turns = [
             turn_of(events_of(Path(run.stream).read_text().splitlines()))
-            for run in runs_of(entries)
+            for _, run in runs
             if run.session == session
         ]
-        prompts = [entry.prompt for entry in entries if entry.parent == session]
+        prompts = [spawn.prompt for spawn in spawns if spawn.parent == session]
         found.extend(
             Finding(who, at, stall) for at, stall in turn_findings(turns, prompts)
         )
-    for entry in entries:
-        if entry.parent is None:
-            continue
-        match spawn_end(entry.outcome):
+    for spawn in spawns:
+        match spawn_end(spawn.outcome):
             case Stall() | HarnessError() as verdict:
-                found.append(Finding(entry.who, "its end", verdict))
+                found.append(Finding(spawn.who, "its end", verdict))
             case None:
                 pass
     return found
 
 
-def sessions(entries: Sequence[Entry]) -> list[tuple[SessionId, str]]:
+def sessions(runs: Sequence[tuple[str, Run]]) -> list[tuple[SessionId, str]]:
     """Each session that ran, once, in order, with who ran it."""
     seen: dict[SessionId, str] = {}
-    for entry in entries:
-        match entry.outcome:
-            case Ran(session=session):
-                _ = seen.setdefault(session, entry.who)
-            case SpawnRefused() | BudgetSpent():
-                pass
+    for who, run in runs:
+        _ = seen.setdefault(run.session, who)
     return list(seen.items())
 
 
-def spawn_end(outcome: Outcome) -> Stall | HarnessError | None:
+def spawn_end(outcome: SpawnOutcome) -> Stall | HarnessError | None:
     """A spawn the kernel refused, or a worker's run and its end. A spawn
     past the budget is the lead's stall, which `after_turn` finds."""
     match outcome:
-        case Ran() as run:
-            return worker_end(run_result(run), run.handback_refused)
+        case Ran(run, handback):
+            return worker_end(run_result(run), handback)
         case SpawnRefused(reason):
             return Stall(StallClass.WRONG_ACTION, f"refused spawn: {reason}")
         case BudgetSpent():
@@ -559,16 +561,16 @@ def spawn_end(outcome: Outcome) -> Stall | HarnessError | None:
 
 
 def worker_end(
-    ended: Result | RunFailed, handback_refused: str | None
+    ended: Result | RunFailed, handback: HandbackOutcome
 ) -> Stall | HarnessError | None:
     """A worker's run that ended early, or whose hand-back the kernel
     refused. A lead's ending is `after_turn`'s."""
-    match ended_early(ending(ended)), handback_refused:
+    match ended_early(ending(ended)), handback:
         case Stall() | HarnessError() as verdict, _:
             return verdict
-        case None, str(reason):
+        case None, HandbackRefused(reason):
             return Stall(StallClass.WRONG_ACTION, f"refused hand-back: {reason}")
-        case None, None:
+        case None, Took():
             return None
 
 

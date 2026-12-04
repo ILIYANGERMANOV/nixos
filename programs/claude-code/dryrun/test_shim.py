@@ -1,6 +1,7 @@
-"""The sandbox's shims: the environment they read back, the system text each
-run gets, and their usage errors. test_flow.py replays them end to end."""
+"""The sandbox's shims: the environment they read back, the run index they
+keep, the system text each run gets, and their usage errors. test_flow.py replays them end to end."""
 
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -9,9 +10,53 @@ from first import Skill
 from hypothesis import given
 from hypothesis import strategies as st
 from sandbox import Bundle, Sandbox
-from shim import SPAWN_NOTE, Shim, Worker, main, shim_env, shim_of, system_file
+from shim import (
+    SPAWN_NOTE,
+    BudgetSpent,
+    Entry,
+    HandbackRefused,
+    LeadCall,
+    Ran,
+    Run,
+    Shim,
+    SpawnRefused,
+    Took,
+    Worker,
+    WorkerSpawn,
+    append,
+    main,
+    read_entries,
+    shim_env,
+    shim_of,
+    system_file,
+)
 
 WORDS = st.text(st.characters(categories=["L", "N"]), min_size=1, max_size=12)
+SESSIONS = WORDS.map(SessionId)
+RUNS = st.builds(Run, SESSIONS, WORDS)
+ENTRIES: st.SearchStrategy[Entry] = st.builds(
+    LeadCall, WORDS, st.text(), RUNS
+) | st.builds(
+    WorkerSpawn,
+    WORDS,
+    SESSIONS,
+    st.text(),
+    st.builds(Ran, RUNS, st.just(Took()) | st.builds(HandbackRefused, st.text()))
+    | st.builds(SpawnRefused, st.text())
+    | st.just(BudgetSpent()),
+)
+
+
+@given(st.lists(ENTRIES))
+def test_the_run_index_reads_back_the_entries_appended_to_it(
+    entries: list[Entry],
+) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        sandbox = Sandbox(Path(root))
+        for entry in entries:
+            append(sandbox, entry)
+
+        assert read_entries(sandbox) == entries
 
 
 @given(
