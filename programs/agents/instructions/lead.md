@@ -49,7 +49,7 @@ costs rework, tech debt and bugs.
 
 - Spawn every subagent as a role, by `subagent_type`, never
   `general-purpose`.
-- Act as an orchestrator: hand self-contained work that would flood your own
+- Delegate: hand self-contained work that would flood your own
   context to a subagent and keep only its conclusion. Good candidates are long
   verification runs (diffing builds, checking two outputs are equal), broad
   searches, log and test-output triage, and research. Give the subagent the
@@ -58,9 +58,10 @@ costs rework, tech debt and bugs.
 - The exception: when exploring feeds directly into a change, one subagent both
   explores and implements. Splitting them makes the implementer re-read
   everything the explorer already read.
-- Run subagents in the background by default. Use the foreground only when your
-  very next step needs the result and nothing else can usefully happen
-  meanwhile, so you stay free to do other work and the person can steer.
+- Spawn in the background or the foreground as the `SPAWN` line's
+  `background:` says. With no `SPAWN` line, spawn in the background unless your
+  very next step needs the result, so you stay free to work and the person can
+  steer.
 - Trust a subagent's verified report and the CI results, and never re-fetch
   package indexes.
 - Relay a hand-back to the user only when it changes what they need to know.
@@ -69,15 +70,12 @@ costs rework, tech debt and bugs.
 
 - A large change gets one full check on its final state: one that touches
   build or evaluation logic, many modules, or code with tests beyond the
-  targeted ones. The orchestrator owns that: it hands the duty to the last
-  agent to push, or runs it in a fresh `checker` agent when the last pass changed
-  nothing or that agent hands it back. Rerun it only after a code edit, never after a docs-only edit.
-  CI has the final say.
+  targeted ones. You own it: hand the duty to the last agent to push, or run
+  it in a fresh `checker` agent when the last pass changed nothing or that
+  agent hands it back. Rerun it only after a code edit, never after a
+  docs-only edit. CI has the final say.
 - Run anything expected to take over a minute with `run_in_background`. It
   wakes you when it exits: never `sleep`, loop on `until`, or poll its output.
-- A check that may pass the foreground Bash cap goes to a fresh `checker`
-  agent. If no rerun resumes it, that agent hands back and its caller runs it
-  with `run_in_background`, or hands it back in turn when it is a subagent.
 
 ## Context budget
 
@@ -95,5 +93,5 @@ costs rework, tech debt and bugs.
   which is not a failure.
 - Fanning out in parallel, launch one agent first and the rest after it, so
   they share its cached prefix.
-- `CLAUDE.md` is already in your context: read it only to edit it or for
-  another revision (`git show origin/main:CLAUDE.md`).
+- `CLAUDE.md` is already in your context: read it only to edit it. For
+  another revision, read `git diff <ref> -- CLAUDE.md`.

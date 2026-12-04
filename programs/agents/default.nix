@@ -57,6 +57,201 @@ let
       }
     ];
   };
+  glossaryLib = import ./lib/passes/glossary.nix {
+    inherit pkgs lib;
+    file = ./instructions/topics/glossary.md;
+    # The terms briefs and flows use without saying what they mean.
+    seeds = [
+      "brief"
+      "slice"
+      "pick"
+      "gather"
+      "packet"
+      "R0"
+      "V0"
+      "S0"
+      "hand-back"
+      "line 1"
+      "caller"
+      "step"
+      "run"
+      "lead"
+      "finding"
+      "tier"
+      "profile"
+    ];
+  };
+  ownedLib = import ./lib/passes/owned.nix {
+    inherit pkgs lib;
+    roots = [
+      ./skills/custom
+      ./roles
+      ./instructions
+      ./profiles
+    ];
+    code = [
+      ./kernel/src
+      ./kernel/app
+    ];
+    rules =
+      let
+        inherit (guards) limits;
+      in
+      [
+        {
+          owner = ./instructions/agent.md;
+          phrases = [
+            "about 250 words"
+            "never over 300"
+            "past about ${toString (limits.checkHandbackTokens / 1000)}k tokens"
+            "over about ${toString limits.longCheckMinutes} minutes"
+          ];
+        }
+        {
+          owner = ./instructions/topics/engineering.md;
+          phrases = [
+            "`git show <ref>:"
+            "up to ${toString (limits.readBytes / 1024)}KB"
+          ];
+        }
+        {
+          owner = ./instructions/topics/state-lead.md;
+          phrases = [ "state record gap" ];
+        }
+        {
+          owner = ./instructions/lead.md;
+          phrases = [ "`subscribe_pr_activity`" ];
+        }
+        {
+          owner = ./skills/custom/pragmatic-review/references/bar.md;
+          phrases = [
+            "blocks the merge"
+            "fake proof"
+          ];
+        }
+        {
+          # #360's no_delegated_word, law Principal-blind: a flow never
+          # branches on who started its run, so neither the kernel nor the
+          # text that drives it names a delegated mode.
+          owner = null;
+          phrases = [ "delegated" ];
+        }
+      ];
+    # Restatements in files a later #612 task rewrites; that task drops its
+    # entries, and a stale one throws.
+    allowed = [
+      {
+        file = ./skills/custom/10x-engineer/SKILL.md;
+        phrases = [ "`subscribe_pr_activity`" ];
+        task = "p14";
+      }
+      {
+        file = ./skills/custom/10x-engineer/references/brief.md;
+        phrases = [
+          "about 250 words"
+          "never over 300"
+        ];
+        task = "p14";
+      }
+      {
+        file = ./skills/custom/android/SKILL.md;
+        phrases = [ "over about 4 minutes" ];
+        task = "p10";
+      }
+      {
+        file = ./skills/custom/architect/SKILL.md;
+        phrases = [ "`git show <ref>:" ];
+        task = "p12";
+      }
+      {
+        file = ./skills/custom/chief/SKILL.md;
+        phrases = [
+          "`git show <ref>:"
+          "state record gap"
+        ];
+        task = "k1";
+      }
+      {
+        file = ./skills/custom/engineer/SKILL.md;
+        phrases = [ "`subscribe_pr_activity`" ];
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/pragmatic-review/SKILL.md;
+        phrases = [ "delegated" ];
+        task = "p7";
+      }
+      {
+        file = ./skills/custom/pragmatic-review/references/bar.md;
+        phrases = [
+          "about 250 words"
+          "never over 300"
+        ];
+        task = "p4";
+      }
+      {
+        file = ./skills/custom/pragmatic-review/references/first-pass.md;
+        phrases = [ "delegated" ];
+        task = "p7";
+      }
+      {
+        file = ./skills/custom/pragmatic-review/references/tests.md;
+        phrases = [ "fake proof" ];
+        task = "p4";
+      }
+      {
+        file = ./skills/custom/qa/SKILL.md;
+        phrases = [
+          "about 250 words"
+          "never over 300"
+          "delegated"
+        ];
+        task = "p15";
+      }
+      {
+        file = ./skills/custom/qa/references/evidence-checker.md;
+        phrases = [
+          "about 250 words"
+          "never over 300"
+        ];
+        task = "p15";
+      }
+      {
+        file = ./skills/custom/qa/references/executor.md;
+        phrases = [
+          "about 250 words"
+          "never over 300"
+        ];
+        task = "p15";
+      }
+      {
+        file = ./skills/custom/qa/references/planner.md;
+        phrases = [
+          "about 250 words"
+          "never over 300"
+        ];
+        task = "p15";
+      }
+      {
+        file = ./skills/custom/refactor/SKILL.md;
+        phrases = [ "delegated" ];
+        task = "p9";
+      }
+      {
+        file = ./skills/custom/researcher/SKILL.md;
+        phrases = [
+          "about 250 words"
+          "`git show <ref>:"
+        ];
+        task = "p3";
+      }
+      {
+        file = ./roles/refactorer/role.md;
+        phrases = [ "delegated" ];
+        task = "p9";
+      }
+    ];
+  };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
     inherit (instructionsLib) renderRole;
@@ -82,6 +277,8 @@ let
     }}";
     fuel = topic ./instructions/topics/fuel.md;
     fuelLead = topic ./instructions/topics/fuel-lead.md;
+    glossary = topic ./instructions/topics/glossary.md;
+    stateLead = topic ./instructions/topics/state-lead.md;
   };
 
   skills = import ./skills { inherit pkgs lib externalSrcs; };
@@ -103,6 +300,8 @@ let
     "topics/engineering.md" = topics.engineering;
     "topics/fuel.md" = topics.fuel;
     "topics/fuel-lead.md" = topics.fuelLead;
+    "topics/glossary.md" = topics.glossary;
+    "topics/state-lead.md" = topics.stateLead;
   };
   roles = import ./roles {
     inherit lib mkFragment prose;
@@ -184,6 +383,7 @@ in
       wait
       secret
       context
+      sources
       ;
   };
 
@@ -242,6 +442,14 @@ in
       path = modesLib.check;
     }
     {
+      name = "glossary";
+      path = glossaryLib.check;
+    }
+    {
+      name = "owned";
+      path = ownedLib.check;
+    }
+    {
       name = "mcp";
       path = mcpLib.check;
     }
@@ -282,20 +490,6 @@ in
         agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };
-    }
-    {
-      # #360's no_delegated_word, law Principal-blind: a flow never branches
-      # on who started its run, so neither the kernel nor the text that drives
-      # it names a delegated mode. rg exits 1 on no match, 2 on an error.
-      name = "no-delegated-word";
-      path = pkgs.runCommand "no-delegated-word" { nativeBuildInputs = [ pkgs.ripgrep ]; } ''
-        status=0
-        rg -i -n delegated ${./kernel/src} ${./kernel/app} ${./skills/custom/engineer} \
-          ${./skills/custom/10x-engineer} ${./skills/custom/architect} \
-          ${./skills/custom/chief} ${./roles/engineer} || status=$?
-        [[ $status == 1 ]] || { echo "the word delegated is back (#360 law Principal-blind)" >&2; exit 1; }
-        touch "$out"
-      '';
     }
   ];
 }

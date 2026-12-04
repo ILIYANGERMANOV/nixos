@@ -76,7 +76,9 @@ retry's head is what `state retry` prints.
 
 ## Checks
 
-<exact targeted commands, the repo's lint and format included>
+<every check the repo's instructions list for the task's paths, lint,
+format and budget checks included, each as a command that runs from the
+worktree>
 
 ## Trade-offs & gaps
 

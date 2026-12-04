@@ -117,6 +117,19 @@ A higher Fuel never allows less than a lower one
 - No skill, role or instruction may repeat a Fuel row: the
   [`modes`](../../programs/agents/lib/passes/modes.nix) pass fails the build.
 
+### One owner per rule
+
+- Each rule lives in one file, found by its fingerprint phrases: the
+  [`owned`](../../programs/agents/lib/passes/owned.nix) pass fails the build
+  when a phrase shows up in another skill, role, instruction or profile file.
+- A rule with no owner bans its phrases, kernel code included: `delegated`
+  (#360's law Principal-blind).
+- Restatements a later task rewrites sit on an allowlist with that task's id.
+  An entry whose phrase left its file fails too, so each task drops its own.
+- The harness's terms live in one
+  [`glossary`](../../programs/agents/instructions/topics/glossary.md); its
+  pass fails when a seed term has no entry.
+
 ## The stuck rule
 
 ```text
@@ -250,6 +263,11 @@ command that writes the same event, and hook plus lead append it once:
 Guards stop common accidents before a tool runs
 ([`guards/hooks.nix`](../../programs/agents/hooks/guards/hooks.nix)).
 When several deny, each reason is told, in the order above.
+
+The limits (16 KiB, the 60k check hand-back, 4 minutes) live once in
+[`limits.nix`](../../programs/agents/hooks/guards/limits.nix). The scripts get
+them as placeholders, and the [`owned`](../../programs/agents/lib/passes/owned.nix)
+pass fails the build when `agent.md` or `engineering.md` stops naming them.
 
 The context guard speaks at the warn limit, at the stop limit, then every
 10k tokens past it. At the warn limit it also says: never run a check over

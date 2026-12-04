@@ -30,7 +30,7 @@ from agent_hook import (
 STOP_STEP = 10_000
 WARN = (
     "Context {size}k, budget {stop}k: stop there. Until then, never run a check "
-    "over about 4 minutes yourself: commit, push and hand back naming it."
+    "over about @longCheckMinutes@ minutes yourself: commit, push and hand back naming it."
 )
 HAND_BACK = (
     "Context {size}k, over the {stop}k budget: stop now. Commit, push, hand back "

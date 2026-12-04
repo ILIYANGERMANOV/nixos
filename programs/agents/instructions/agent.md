@@ -25,8 +25,8 @@ gets the Fuel table.
 - A subagent waits for the agents it spawned: ending its turn is its
   hand-back.
 - A subagent works with `git -C <path>` or on its own branch. It never checks
-  out the branch the orchestrator's worktree holds: git refuses a branch
-  another worktree has checked out.
+  out the branch the lead's worktree holds: git refuses a branch another
+  worktree has checked out.
 - Hand back in about 250 words, never over 300, unless the invoked skill
   sets its own return format. Detail goes in commits, the PR or a file.
 
@@ -72,12 +72,11 @@ A full check (`just check`, the whole test suite) takes minutes. Spend it once.
 
 ## Context budget
 
-- Stay under the budget the context guard names (300k-400k by role). Past
-  it: if you changed files, commit, and push if the branch is pushed. Then hand
-  back a short note - files touched, decisions, what remains, how to verify -
-  and stop. The orchestrator continues with a fresh agent briefed from that
-  note.
-- Subagents never wait on or poll CI or deploys: they hand back, the parent
+- Stay under the budget the context guard names. Past it: if you changed
+  files, commit, and push if the branch is pushed. Then hand back a short
+  note - files touched, decisions, what remains, how to verify - and stop.
+  Your caller continues with a fresh agent briefed from that note.
+- Subagents never wait on or poll CI or deploys: they hand back, the caller
   waits, and a guard enforces it. A check they run is still theirs to wait for.
 
 ## Writing for people
