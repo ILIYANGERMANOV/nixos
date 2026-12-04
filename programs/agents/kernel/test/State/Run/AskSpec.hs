@@ -150,35 +150,37 @@ spec = describe "State.Run.Ask" $ do
     describe "ask" $ do
         it
             "sends a role's own question its row forwards to the user who started the run"
-            $ ask Planning (ByUser OwnPr) Lead Design `shouldBe` Up TheUser
+            $ ask (upFrom Planning (ByUser OwnPr)) Lead Design `shouldBe` Up TheUser
 
         it "hands a forwarded question back to the parent run" $
             ask
-                Planning
-                (ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
+                ( upFrom
+                    Planning
+                    (ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ChildConfirms)
+                )
                 Lead
                 Design
                 `shouldBe` Up (ParentRun (runId "p1"))
 
         it "leaves a question the role's row may answer to the role" $
-            ask Planning (ByUser OwnPr) Lead Fact `shouldBe` AnswerSelf
+            ask (upFrom Planning (ByUser OwnPr)) Lead Fact `shouldBe` AnswerSelf
 
         it "forwards the engineer's Confirm at every Fuel: its row never answers it" $
-            ask Planning (ByUser OwnPr) Lead Confirm `shouldBe` Up TheUser
+            ask (upFrom Planning (ByUser OwnPr)) Lead Confirm `shouldBe` Up TheUser
 
         it
             "forwards the 10x's own Confirm: no confirmed breakdown exists yet for it to fit"
-            $ ask Planning (ByUser OwnPr) Orchestrator Confirm `shouldBe` Up TheUser
+            $ ask (upFrom Planning (ByUser OwnPr)) Orchestrator Confirm `shouldBe` Up TheUser
 
         it "keeps a question bound for the user with the run once its plan is confirmed" $
             map
-                (ask Confirmed (ByUser OwnPr) Lead)
+                (ask (upFrom Confirmed (ByUser OwnPr)) Lead)
                 [Design, Scope, Confirm, Security, Stuck]
                 `shouldBe` replicate 5 AnswerSelf
 
         it "still hands a confirmed run's question to the parent run or the caller" $
             map
-                (\principal -> ask Confirmed principal Lead Design)
+                (\principal -> ask (upFrom Confirmed principal) Lead Design)
                 [ ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
                 , ByCaller OwnPr
                 ]
@@ -191,45 +193,48 @@ spec = describe "State.Run.Ask" $ do
                 principal <- forAll genPrincipal
                 role <- forAll Gen.enumBounded
                 kind <- forAll Gen.enumBounded
-                let planning = ask Planning principal role kind
+                let planning = ask (upFrom Planning principal) role kind
                 cover 5 "bound for the user while planning" (planning == Up TheUser)
-                ask Confirmed principal role kind === case planning of
+                ask (upFrom Confirmed principal) role kind === case planning of
                     Up TheUser -> AnswerSelf
                     other -> other
 
     describe "route" $ do
         it "keeps a question put to the user with the run once its plan is confirmed" $
-            route ToUser Confirmed (ByUser OwnPr) Lead (asking Pick)
+            route ToUser (upFrom Confirmed (ByUser OwnPr)) Lead (asking Pick)
                 `shouldBe` Right AnswerSelf
 
         it "still refuses a Fact put to the user, which the row answers" $
-            route ToUser Confirmed (ByUser OwnPr) Lead (asking Fact)
+            route ToUser (upFrom Confirmed (ByUser OwnPr)) Lead (asking Fact)
                 `shouldBe` Left (MustAnswer Lead Fact)
 
     describe "once the run's plan is confirmed under the user" $ do
         it "accepts a ruling the row forwards" $
             fmap
                 ruledQid
-                (triage Confirmed TheUser Lead (Reading Design (RuleOn proposal)) (asking Design))
+                ( triage
+                    (sendUp Confirmed TheUser)
+                    Lead
+                    (Reading Design (RuleOn proposal))
+                    (asking Design)
+                )
                 `shouldBe` Right (Just qid)
 
         it "still refuses a Security ruling with no basis" $
             triage
-                Confirmed
-                TheUser
+                (sendUp Confirmed TheUser)
                 Lead
                 (Reading Security (RuleOn proposal))
                 (asking Security)
                 `shouldBe` Left (NoBasis qid)
 
         it "refuses a forward to the user" $
-            triage Confirmed TheUser Lead (Reading Design PassOn) (asking Design)
+            triage (sendUp Confirmed TheUser) Lead (Reading Design PassOn) (asking Design)
                 `shouldBe` Left (ConfirmedRules qid Design)
 
         it "still forwards to a parent run, which is not the user" $
             triage
-                Confirmed
-                (ParentRun (runId "p1"))
+                (sendUp Confirmed (ParentRun (runId "p1")))
                 Lead
                 (Reading Design PassOn)
                 (asking Design)
@@ -237,8 +242,7 @@ spec = describe "State.Run.Ask" $ do
 
         it "still refuses a ruling the row forwards to a parent run" $
             triage
-                Confirmed
-                (ParentRun (runId "p1"))
+                (sendUp Confirmed (ParentRun (runId "p1")))
                 Lead
                 (Reading Design (RuleOn proposal))
                 (asking Design)
@@ -251,7 +255,7 @@ spec = describe "State.Run.Ask" $ do
     it "writes a hand-back's first line, its run, then a line per ruling" $
         fmap
             (\ruling -> handback "READY https://example.test/pr/1" (runId "r7f2") [ruling])
-            (rule Planning TheUser Orchestrator Security (asking Security) based)
+            (rule (Up TheUser) Orchestrator Security (asking Security) based)
             `shouldBe` Right
                 "READY https://example.test/pr/1\nRun: r7f2\nRuling r7f2:3 Security: yes - reversible - an hour - basis: obvious: the user named the key\n"
 
@@ -260,8 +264,7 @@ spec = describe "State.Run.Ask" $ do
         $ fmap
             (handback "READY ref" (runId "r7f2"))
             ( traverse
-                ( \(n, weight) -> rule Planning TheUser Orchestrator Pick (pick n) proposal {weight}
-                )
+                (\(n, weight) -> rule (Up TheUser) Orchestrator Pick (pick n) proposal {weight})
                 [(1, Routine), (2, Important), (3, Routine), (4, Important)]
             )
             `shouldBe` Right
@@ -284,7 +287,7 @@ spec = describe "State.Run.Ask" $ do
                         (Range.linear 0 6)
                         ( Gen.mapMaybe
                             (either (const Nothing) Just)
-                            (rule Planning TheUser Orchestrator Pick <$> genQuestion <*> genProposal)
+                            (rule (Up TheUser) Orchestrator Pick <$> genQuestion <*> genProposal)
                         )
                     )
             let weighing weight = filter ((== weight) . (.proposal.weight))
@@ -303,7 +306,7 @@ spec = describe "State.Run.Ask" $ do
             forAll
                 ( Gen.mapMaybe
                     (either (const Nothing) Just)
-                    (rule Planning TheUser Orchestrator Pick <$> genQuestion <*> genProposal)
+                    (rule (Up TheUser) Orchestrator Pick <$> genQuestion <*> genProposal)
                 )
         assert (not (Text.any breaksLine (questionLine question)))
         let handbackLines = Text.lines (handback "READY ref" (runId "r7f2") [ruling])
@@ -335,7 +338,8 @@ spec = describe "State.Run.Ask" $ do
     qid = QId (runId "r7f2") 3
     asking kind = Question qid kind (oneLine "a question")
     pick n = Question (QId (runId "r7f2") n) Pick (oneLine "a question")
-    beforeConfirm = triage Planning TheUser
+    beforeConfirm = triage (sendUp Planning TheUser)
+    upFrom stage principal = sendUp stage (deliver principal)
     proposal =
         Proposal
             (oneLine "yes")
@@ -376,7 +380,7 @@ genPrincipal =
         ]
 
 rung :: (PlanStage, Above, Rung, Reading) -> Handler
-rung (stage, above, role, reading) = triage stage above role reading
+rung (stage, above, role, reading) = triage (sendUp stage above) role reading
 
 -- | A question climbing these rungs, the asker's own first.
 chain :: [(PlanStage, Above, Rung, Reading)] -> Handler

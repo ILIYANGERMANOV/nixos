@@ -234,12 +234,12 @@ import State.Run.Fold (
     recordedPr,
     settledSkips,
     shape,
-    stageFor,
     stuck,
     stuckExits,
     suspendedAsks,
     targetsAt,
     triaging,
+    upward,
     usedUp,
     waitsAt,
  )
@@ -1080,14 +1080,14 @@ atMerge records fan = case ( Task.allParked fan
 owedRecords :: TaskWork -> [(TaskId, Action)]
 owedRecords fan = recordsFinished fan <> deliveries fan
 
-{- | Each task whose PR is in review or CI and whose child ruled IMPORTANT,
-in the breakdown's order: the run delivers it, and the user merges its PR.
+{- | Each task whose PR is in review or CI and 'Task.ruledImportant', in
+the breakdown's order: the run delivers it, and the user merges its PR.
 'recordsFinished' delivers one with no PR recorded; a round in progress
 waits for its child.
 -}
 deliveries :: TaskWork -> [(TaskId, Action)]
 deliveries fan =
-    [ (task.id, Run (one (recordTask task.id (Delivered pr)) importantWhy))
+    [ (task.id, Run (one (recordTask task.id (Delivered pr)) Task.deliveredWhy))
     | task <- Work.nodesOf Task.kind fan
     , Task.ruledImportant fan task.id
     , Just pr <- [awaitingMerge =<< Work.statusOf fan task.id]
@@ -1102,9 +1102,6 @@ deliveries fan =
         Parked _ _ -> Nothing
         Delivered _ -> Nothing
 
-importantWhy :: Text
-importantWhy = "its child ruled IMPORTANT: the user merges its PR, the run delivers it"
-
 -- | Each task with its PR, which a run above can wait on: it cannot read the task ids.
 withPrs :: (Functor f) => TaskWork -> f TaskId -> f (TaskId, Maybe Url)
 withPrs fan = fmap (\task -> (task, Task.pullRequest fan task))
@@ -1118,7 +1115,7 @@ recordsFinished fan =
     | task <- Work.nodesOf Task.kind fan
     , Work.unrecorded Task.kind fan task.id
     , let (recorded, why) = case Task.ruledImportant fan task.id of
-            True -> (Delivered pr, importantWhy)
+            True -> (Delivered pr, Task.deliveredWhy)
             False -> (InReview pr, "its child finished: record its PR")
     ]
   where
@@ -1728,8 +1725,7 @@ ownAsk state qid how kind text labels =
     sent
         <$> Ask.route
             how
-            (stageFor state.agreed Itself)
-            state.start.principal
+            (upward state Itself)
             (Role.rungAt (runFlowName state.start.flow) (askedAt state))
             question
   where

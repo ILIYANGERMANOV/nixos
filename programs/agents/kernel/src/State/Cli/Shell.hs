@@ -2605,18 +2605,21 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                                 )
                     )
     Forward raw raise ->
-        open raw >>= \qid -> Right
-            . Plan (raised raise qid <> [Forwarded qid (Ask.deliver state.start.principal)])
-            $ \after _ ->
-                printed ("forwarded " <> qidText qid <> "\n")
-                    <> mconcat
-                        [ delivered after (deliver after.start (AwaitAnswer p.asking.question))
-                        | p <- after.pending
-                        , p.asking.question.qid == qid
-                        ]
+        open raw >>= \qid ->
+            forwardable state qid
+                >> Right
+                    ( Plan (raised raise qid <> [Forwarded qid (Ask.deliver state.start.principal)]) $
+                        \after _ ->
+                            printed ("forwarded " <> qidText qid <> "\n")
+                                <> mconcat
+                                    [ delivered after (deliver after.start (AwaitAnswer p.asking.question))
+                                    | p <- after.pending
+                                    , p.asking.question.qid == qid
+                                    ]
+                    )
     Answer raw reply by ->
         unlogged (answeredQid state raw) >>= \qid ->
-            unlogged (answerEvents state qid reply by) <&> \events ->
+            answerEvents state qid reply by <&> \events ->
                 Plan
                     events
                     ( \after _ ->
@@ -2625,12 +2628,11 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
                     )
     Park raw why ->
         open raw >>= \qid ->
-            Right
-                ( Plan
-                    (forwardedFirst state qid <> [QuestionParked qid why])
+            forwardedFirst state qid <&> \forward ->
+                Plan
+                    (forward <> [QuestionParked qid why])
                     ( \after _ -> printed ("parked " <> qidText qid <> "\n") <> writtenDown state after qid
                     )
-                )
     StopRun stop ->
         Right
             ( Plan
@@ -2741,9 +2743,11 @@ fileRead recording file = case recording of
 
 -- | The events of an answer: forwarded first if still in triage, so one command takes it from triage to closed.
 answerEvents ::
-    RunState -> QId -> Ask.Reply -> Maybe Above -> Either Failure [Event]
-answerEvents state qid reply by =
-    answeredBy state.start.principal qid by <&> \above -> forwardedFirst state qid <> [Answered qid reply above]
+    RunState -> QId -> Ask.Reply -> Maybe Above -> Either Unplanned [Event]
+answerEvents state qid reply by = do
+    above <- unlogged (answeredBy state.start.principal qid by)
+    forward <- forwardedFirst state qid
+    Right (forward <> [Answered qid reply above])
 
 {- | Who an answer is from: whoever @--by@ names, else whoever relays it to
 the run's agent, the user or the caller. A parent run writes its answer down
@@ -2767,14 +2771,22 @@ answeredBy principal qid = \case
 
 {- | A question still in triage is forwarded first, to whoever answers it,
 before this run answers or parks it. A row that must answer it itself
-refuses the forward ('Ask.pass').
+refuses the forward ('Ask.passOn'), and so does a confirmed run one bound
+for the user ('forwardable').
 -}
-forwardedFirst :: RunState -> QId -> [Event]
+forwardedFirst :: RunState -> QId -> Either Unplanned [Event]
 forwardedFirst state qid = case (.waits) <$> Fold.pendingAt state qid of
-    Just ForTriage -> [Forwarded qid (Ask.deliver state.start.principal)]
-    Just ForAnswer -> []
-    Just (ForLater _) -> []
-    Nothing -> []
+    Just ForTriage ->
+        [Forwarded qid (Ask.deliver state.start.principal)] <$ forwardable state qid
+    Just ForAnswer -> Right []
+    Just (ForLater _) -> Right []
+    Nothing -> Right []
+
+{- | The shell's refusal of a forward the fold would replay: once the run's
+plan is confirmed, the run rules on a question bound for the user.
+-}
+forwardable :: RunState -> QId -> Either Unplanned ()
+forwardable state = Bifunctor.first (Refusing . FoldRefused) . Fold.forwardRefused state
 
 {- | The event @state record@ appends at seq @n@: the one its recording
 names, placed in the scope the run is in.

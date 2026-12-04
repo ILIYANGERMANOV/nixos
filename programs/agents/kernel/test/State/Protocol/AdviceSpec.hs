@@ -962,6 +962,19 @@ spec = describe "State.Protocol.Advice" $ do
                                , offering ["state record task t1 delivered https://pr/1"]
                                , offering ["state record merge.done <url>", "state record merge.next_round"]
                                ]
+        it "delivers a task whose child's question the run ruled IMPORTANT" $
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    ( fromChild
+                        <> [ RuledOn asks.qid ruling {weight = Important}
+                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                           , TaskMoved (refTo "t1") (InReview prUrl)
+                           ]
+                    )
+                )
+                `shouldBe` offering ["state record task t1 delivered https://pr/1"]
         it
             "delivers a task whose child ruled IMPORTANT at the fan-out, not awaiting its dependent's merge"
             $ next

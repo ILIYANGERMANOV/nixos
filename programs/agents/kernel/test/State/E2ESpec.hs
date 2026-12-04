@@ -2162,7 +2162,7 @@ spec = describe "the state binary" $ do
                 take 1 retry `shouldBe` ["SPAWN engineer --task t1 background: yes"]
 
             it
-                "offers a child's Stuck question no forward to the user once the plan is confirmed"
+                "offers a child's Stuck question no forward to the user once the plan is confirmed, and refuses one"
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
                     for_
@@ -2176,6 +2176,7 @@ spec = describe "the state binary" $ do
                     relay bin repo ["HANDBACK BLOCKED no access to the registry", "Run: " <> c1]
                     qid <- askedQid bin repo "Stuck" ["--from", Text.unpack c1, "retry?"]
                     triage <- succeeded =<< state bin repo ["next"]
+                    forward <- state bin repo ["forward", Text.unpack qid]
                     take 1 triage
                         `shouldBe` [ "RUN state rule "
                                         <> qid
@@ -2183,6 +2184,12 @@ spec = describe "the state binary" $ do
                                         <> qid
                                         <> ": retry?"
                                    ]
+                    (forward.code, take 1 forward.err)
+                        `shouldBe` ( 2
+                                   ,
+                                       [ "state forward: a forward of Stuck to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
+                                       ]
+                                   )
 
             it "retries a stopped child's task under a fresh notes dir, once" $ \repo -> do
                 parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]

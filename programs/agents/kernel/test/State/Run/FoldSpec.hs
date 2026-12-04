@@ -1886,9 +1886,9 @@ architectRun = describe "the architect's run" $ do
                         (oneLine "none")
                         Nothing
                         Routine
-            map
-                (void . architect . (briefed <>) . pure)
-                [RuledOn qid ruling, Forwarded qid TheUser]
+            let ruled = void (architect (briefed <> [RuledOn qid ruling]))
+                forward = architect briefed >>= (`forwardRefused` qid)
+            [ruled, forward]
                 `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules qid Design))]
   where
     architect events =
@@ -2348,9 +2348,9 @@ tenXRounds = describe "the 10x's rounds" $ do
                            , stopped "c2"
                            , askedBy "c2" (stuckOn 102)
                            ]
-            map
-                (void . tenXRun . (spentRetry <>) . pure)
-                [RuledOn (QId run 102) retry, Forwarded (QId run 102) TheUser]
+            let ruled = void (tenXRun (spentRetry <> [RuledOn (QId run 102) retry]))
+                forward = tenXRun spentRetry >>= (`forwardRefused` QId run 102)
+            [ruled, forward]
                 `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules (QId run 102) Ask.Stuck))]
 
     it "starts both gather budgets afresh in the next round" $ do
@@ -2559,16 +2559,14 @@ questions = describe "questions" $ do
 
     it
         "rules on a question its row forwards once the plan is confirmed, and refuses its forward to the user"
-        $ map
-            ( \closing ->
-                void
-                    ( replay
-                        g
-                        (logOf (started :| fuelSet Balanced : toSlice <> [ask 1 Design, closing]))
-                    )
-            )
-            [RuledOn (q 1) proposal, Forwarded (q 1) TheUser]
+        $ [ void (confirmedAsk [RuledOn (q 1) proposal])
+          , confirmedAsk [] >>= (`forwardRefused` q 1)
+          ]
             `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules (q 1) Design))]
+
+    it "replays an old log's forward to the user after the plan was confirmed" $
+        map (.waits) . (.pending) <$> confirmedAsk [Forwarded (q 1) TheUser]
+            `shouldBe` Right [ForAnswer]
 
     it "still forwards a confirmed child run's question to its parent" $
         map
@@ -2826,6 +2824,11 @@ questions = describe "questions" $ do
             :| [line 1 (fuelSet Balanced), (line 2 (ask 1 Pick)) {source = Hook (Digest "d1")}]
     parent = ParentRun (runId "p1")
     forwardedTo events = [to | Forwarded _ to <- events]
+    -- The engineer's own Design question once its plan is confirmed, then these lines.
+    confirmedAsk closing =
+        replay
+            g
+            (logOf (started :| fuelSet Balanced : toSlice <> [ask 1 Design] <> closing))
 
 halt :: Stop
 halt = Stop Blocked "no way on"

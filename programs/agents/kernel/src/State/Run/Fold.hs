@@ -49,7 +49,8 @@ module State.Run.Fold (
     Triaging (..),
     triaging,
     Agreed (..),
-    stageFor,
+    upward,
+    forwardRefused,
     Refusal (..),
     RequirementsAt (..),
     requirementsAt,
@@ -2418,17 +2419,24 @@ ruledOn state qid proposal = do
     asking <- forTriage qid state.pending
     knownBasis state.run state.seen qid proposal.basis
     let rung = Role.rungAt (runFlowName state.start.flow) asking.step
-        ruled =
-            Ask.rule
-                (stageFor state.agreed asking.from)
-                (deliver state.start.principal)
-                rung
+        ruled = Ask.rule (upward state asking.from) rung
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> ruled asking.question.kind asking.question proposal
         RulesOnly -> ruled asking.question.kind asking.question proposal
         ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
     Right
-        state {pending = close qid state.pending, rulings = state.rulings <> [ruling]}
+        (weighed asking.from proposal.weight state)
+            { pending = close qid state.pending
+            , rulings = state.rulings <> [ruling]
+            }
+
+-- | A ruling on a child's question weighs on its task ('Task.ruledImportant').
+weighed :: Asker -> Ask.Weight -> RunState -> RunState
+weighed from weight state = case from of
+    -- A run id is its child's alone: whichever fan-out holds it, only it is marked.
+    ChildRun child -> state {fans = Map.map (Work.weighed child weight) state.fans}
+    Itself -> state
+    Subagent _ -> state
 
 {- | A basis naming a line names one the run logged: a hook's line by its
 digest, the run's own by its seq. Another run's line is not checked: its
@@ -2457,9 +2465,7 @@ run's own tries settle it, not the LLM. That one is only forwarded. Once a
 forward would stay with the run ('Ask.sendUp'), every question is only ruled.
 -}
 triaging :: RunState -> Asking -> Triaging
-triaging state asking = case Ask.sendUp
-    (stageFor state.agreed asking.from)
-    (deliver state.start.principal) of
+triaging state asking = case upward state asking.from of
     Ask.AnswerSelf -> RulesOnly
     Ask.Up _ -> byRow state asking
 
@@ -2483,15 +2489,32 @@ byRow state asking = case asking.from of
   where
     rung = Role.rungAt (runFlowName state.start.flow) asking.step
 
+{- | Where a question from this asker goes when the run sends it up: once
+the plan stage it meets is confirmed, one bound for the user stays with the
+run ('Ask.sendUp').
+-}
+upward :: RunState -> Asker -> Ask.Delivery
+upward state asker =
+    Ask.sendUp (stageFor state.agreed asker) (deliver state.start.principal)
+
+{- | A forward of a question in triage that would stay with the run: once
+confirmed, one bound for the user is ruled ('Ask.pass'). The shell refuses
+it; the fold checks the row only ('forwarded'), so a log from before the
+after-confirm rule still replays.
+-}
+forwardRefused :: RunState -> QId -> Either Refusal ()
+forwardRefused state qid =
+    forTriage qid state.pending >>= \asking -> case upward state asking.from of
+        Ask.AnswerSelf -> Left (NotAllowed (Ask.ConfirmedRules qid asking.question.kind))
+        Ask.Up _ -> Right ()
+
 forwarded :: RunState -> QId -> Above -> Either Refusal RunState
 forwarded state qid to = do
     asking <- forTriage qid state.pending
     void
         ( Bifunctor.first
             NotAllowed
-            ( Ask.pass
-                (stageFor state.agreed asking.from)
-                (deliver state.start.principal)
+            ( Ask.passOn
                 (Role.rungAt (runFlowName state.start.flow) asking.step)
                 asking.question.kind
                 asking.question

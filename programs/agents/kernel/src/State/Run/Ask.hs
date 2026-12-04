@@ -47,6 +47,7 @@ module State.Run.Ask (
     triage,
     rule,
     pass,
+    passOn,
     Handler,
     forwardAll,
     andThen,
@@ -294,29 +295,22 @@ sendUp stage above = case stage of
         ParentRun _ -> Up above
         TheCaller -> Up above
 
-{- | A role's handling of a question, on the kind it is raised to, at its
-run's stage and with whoever is above the run.
+{- | A role's handling of a question, on the kind it is raised to, where a
+question its row sends up goes ('sendUp').
 -}
-triage ::
-    PlanStage -> Above -> Rung -> Reading -> Question -> Either Refusal Verdict
-triage stage above role reading question = case reading.choice of
-    RuleOn proposal -> Ruled <$> rule stage above role reading.kind question proposal
-    PassOn -> Forward <$> pass stage above role reading.kind question
+triage :: Delivery -> Rung -> Reading -> Question -> Either Refusal Verdict
+triage up role reading question = case reading.choice of
+    RuleOn proposal -> Ruled <$> rule up role reading.kind question proposal
+    PassOn -> Forward <$> pass up role reading.kind question
 
 {- | A role's ruling on a question, read as this kind: one its row forwards
 too, where the forward would stay with the run ('sendUp').
 -}
 rule ::
-    PlanStage ->
-    Above ->
-    Rung ->
-    Kind ->
-    Question ->
-    Proposal ->
-    Either Refusal Ruling
-rule stage above role reading question proposal = case authority role raised.kind of
+    Delivery -> Rung -> Kind -> Question -> Proposal -> Either Refusal Ruling
+rule up role reading question proposal = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
-    Forwards -> case sendUp stage above of
+    Forwards -> case up of
         AnswerSelf -> accept raised proposal
         Up _ -> Left (MayNotRule role raised.kind)
     Answers -> accept raised proposal
@@ -325,14 +319,15 @@ rule stage above role reading question proposal = case authority role raised.kin
     raised = raiseTo reading question
 
 -- | A role passing a question, read as this kind, on to whoever is above: never to the user once confirmed.
-pass ::
-    PlanStage -> Above -> Rung -> Kind -> Question -> Either Refusal Question
-pass stage above role reading question =
-    passOn role reading question >>= \raised -> case sendUp stage above of
+pass :: Delivery -> Rung -> Kind -> Question -> Either Refusal Question
+pass up role reading question =
+    passOn role reading question >>= \raised -> case up of
         AnswerSelf -> Left (ConfirmedRules raised.qid raised.kind)
         Up _ -> Right raised
 
--- | What the role's row alone allows of a pass.
+{- | What the role's row alone allows of a pass, wherever it goes: a run's
+log replays a forward its stage refuses now ('pass').
+-}
 passOn :: Rung -> Kind -> Question -> Either Refusal Question
 passOn role reading question = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
@@ -454,13 +449,14 @@ data Above
       TheCaller
     deriving stock (Eq, Show)
 
-{- | Where a role's own question goes: its own row first, then its principal.
+{- | Where a role's own question goes: its own row first, then where one it
+sends up goes ('sendUp').
 'FitsBreakdown' never holds for a run's own question: the 10x's own Confirm is of the breakdown
 itself, before any is confirmed. The LLM judges every other condition, and may
 still forward.
 -}
-ask :: PlanStage -> Principal -> Rung -> Kind -> Delivery
-ask stage principal role kind = case authority role kind of
+ask :: Delivery -> Rung -> Kind -> Delivery
+ask up role kind = case authority role kind of
     Answers -> AnswerSelf
     AnswersIf RuleTest -> AnswerSelf
     AnswersIf FitsBreakdown -> up
@@ -469,8 +465,6 @@ ask stage principal role kind = case authority role kind of
     Forwards -> up
     -- Only the user's Fact cell, and the user runs no flow that asks.
     NeverAsked -> AnswerSelf
-  where
-    up = sendUp stage (deliver principal)
 
 -- | How a run's own question is sent: as its row says, or put to the user at once.
 data Route = ByRow | ToUser
@@ -478,14 +472,12 @@ data Route = ByRow | ToUser
 
 {- | Where a run's own question goes on this route. Put to the user, it goes
 up from a row that may pass it on, and is refused where the row answers it
-itself: a 'Fact' below the user. Either way, once the run's plan is confirmed,
-one bound for the user stays with the run ('sendUp').
+itself: a 'Fact' below the user. Either way it goes up as 'sendUp' says.
 -}
-route ::
-    Route -> PlanStage -> Principal -> Rung -> Question -> Either Refusal Delivery
-route how stage principal role question = case how of
-    ByRow -> Right (ask stage principal role question.kind)
-    ToUser -> sendUp stage (deliver principal) <$ passOn role question.kind question
+route :: Route -> Delivery -> Rung -> Question -> Either Refusal Delivery
+route how up role question = case how of
+    ByRow -> Right (ask up role question.kind)
+    ToUser -> up <$ passOn role question.kind question
 
 -- | Where a forwarded question goes: up to whoever started the run.
 deliver :: Principal -> Above

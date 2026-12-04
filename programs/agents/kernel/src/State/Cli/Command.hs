@@ -2120,7 +2120,7 @@ explain g fuel at = \case
         Task.RuledImportant task url ->
             refused
                 ("task " <> Codec.taskIdText task <> " merged")
-                "its child ruled IMPORTANT: the user merges its PR, the run delivers it"
+                Task.deliveredWhy
                 ( "state record task "
                     <> Codec.taskIdText task
                     <> " "

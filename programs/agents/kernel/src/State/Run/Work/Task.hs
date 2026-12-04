@@ -47,6 +47,7 @@ module State.Run.Work.Task (
     closed,
     unmerged,
     ruledImportant,
+    deliveredWhy,
     merged,
     allParked,
     rounds,
@@ -70,6 +71,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
@@ -393,15 +395,21 @@ closed work = case (filter (ruledImportant work) open, NonEmpty.nonEmpty open) o
     open = unmerged work
 
 {- | A child of the task handed back a @READY@ carrying an 'Important'
-ruling: the user merges the task's PR, not the run.
+ruling, or the lead ruled one on a child's question: the user merges the
+task's PR, not the run ('deliveredWhy').
 -}
 ruledImportant :: TaskWork -> TaskId -> Bool
 ruledImportant work task =
-    or
-        [ weight == Important
-        | childRun <- Work.childrenOf kind work task
-        , Heard (Finished _ weight) <- childRun.said
-        ]
+    Important
+        `elem` [ weight
+               | childRun <- Work.childrenOf kind work task
+               , weight <- childRun.ruled : [w | Heard (Finished _ w) <- childRun.said]
+               ]
+
+-- | Why a task 'ruledImportant' is recorded delivered, never merged.
+deliveredWhy :: Text
+deliveredWhy =
+    "a ruling on its work is IMPORTANT: the user merges its PR, the run delivers it"
 
 -- | The tasks neither merged, kept, delivered nor parked, in the breakdown's order.
 unmerged :: TaskWork -> [TaskId]
