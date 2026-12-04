@@ -48,6 +48,19 @@ setup() {
   [ -z "$(find "$HOME" -name '.claude.json.*')" ] || fail "a temporary file was left behind"
 }
 
+# jq reads an empty file as no input: it succeeds and writes nothing. A
+# `null` file is not this case: jq turns it into an object.
+@test "an empty .claude.json is left as it was, and the write fails" {
+  : >"$config"
+
+  if trust /work 2>/dev/null; then
+    fail "trust succeeded with no object to write"
+  fi
+
+  [ ! -s "$config" ] || fail_showing "$config" ".claude.json was replaced"
+  [ -z "$(find "$HOME" -name '.claude.json.*')" ] || fail "a temporary file was left behind"
+}
+
 @test "a folder is trusted through its own record or a parent's, never a prefix sibling's" {
   echo '{"projects":{"/repos/repo":{"hasTrustDialogAccepted":true}}}' >"$config"
 
