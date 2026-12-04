@@ -18,15 +18,19 @@
 # `offFlow` is a `role`'s work outside the flows: the
 # kernel never sees it, and only the derivation reads it.
 let
-  # The engineering instructions, and the Fuel table and its run rules the
-  # lead reads at every step it decides to run or skip.
-  leadProse = engProse ++ [ "topics/fuel-lead.md" ];
+  # The engineering instructions, the Fuel table and its run rules the lead
+  # reads at every step it decides to run or skip, and the lead's run-log rules.
+  leadProse = engProse ++ [
+    "topics/fuel-lead.md"
+    "topics/state-lead.md"
+  ];
 
-  # The engineering instructions and the Fuel table, without its run rules: a
-  # role that varies by Fuel but runs no flow.
+  # The engineering instructions, the Fuel table without its run rules and the
+  # glossary: a role that varies by Fuel but runs no flow.
   engProse = [
     "topics/engineering.md"
     "topics/fuel.md"
+    "topics/glossary.md"
   ];
 
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
@@ -34,10 +38,11 @@ let
   spawnMode = "in the background or not as its SPAWN line says";
 
   # A code-writing role's prose: building.md points at the engineering
-  # instructions, so the two travel together.
+  # instructions, so the two travel together, and the glossary of its brief.
   buildingProse = [
     "shared/building.md"
     "topics/engineering.md"
+    "topics/glossary.md"
   ];
 
   # The findings every refine pass hands back, one table the lead applies to

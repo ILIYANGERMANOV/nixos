@@ -34,7 +34,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 GUARD = os.environ["READ_GUARD"]
-SOURCE = Path(__file__).with_name("read-guard.py")
+SOURCE = Path(os.environ["READ_GUARD_SOURCE"])
 LARGE = 9000  # Under the limit alone, over it together.
 HUGE = 20000  # Over the limit alone.
 

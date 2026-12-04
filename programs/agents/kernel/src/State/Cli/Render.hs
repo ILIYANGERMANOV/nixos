@@ -14,6 +14,7 @@ module State.Cli.Render (
     planWrong,
     hooksRule,
     handbackRule,
+    gaps,
 ) where
 
 import Data.Char (toUpper)
@@ -61,6 +62,7 @@ import State.Requirement qualified as Requirement
 import State.Role (FlowName (..), RoleDef (..), Rung (..), role, roleText)
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
+import State.Run.Gap (Severity, gapLineRule, severityMeaning, severityText)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -298,6 +300,17 @@ hooksRule =
     capitalised text = case Text.uncons text of
         Just (first, rest) -> Text.cons (toUpper first) rest
         Nothing -> text
+
+{- | The @Gap:@ line every agent hands back, as a malformed one is told
+('gapLineRule'), then when each severity fits.
+-}
+gaps :: Text
+gaps =
+    Text.unlines $
+        ["`" <> gapLineRule <> "`", ""]
+            <> [ "- `" <> severityText s <> "`: " <> severityMeaning s <> "."
+               | s <- [minBound .. maxBound :: Severity]
+               ]
 
 -- | Words into lines of at most this many characters, greedily; a longer word stands alone.
 wrap :: Int -> [Text] -> [Text]

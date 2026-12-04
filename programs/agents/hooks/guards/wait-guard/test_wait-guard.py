@@ -26,7 +26,7 @@ from guard_harness import (
 )
 
 GUARD = os.environ["WAIT_GUARD"]
-SOURCE = Path(__file__).with_name("wait-guard.py")
+SOURCE = Path(os.environ["WAIT_GUARD_SOURCE"])
 
 FOREGROUND_CASES: list[Case[str]] = [
     (BLOCKED, "a long sleep is blocked", "sleep 30"),

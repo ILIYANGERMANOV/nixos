@@ -76,6 +76,8 @@ in
       WAIT_GUARD = lib.getExe guards.wait;
       SECRET_GUARD = lib.getExe guards.secret;
       CONTEXT_GUARD = lib.getExe guards.context;
+      READ_GUARD_SOURCE = guards.sources.read;
+      WAIT_GUARD_SOURCE = guards.sources.wait;
       AGENT_HOOK_CLAUDE = lib.getExe claude.hookAdapter.bin;
       # Each flavor's settings.json by name, as installed: test_guards.py runs
       # the hook commands they hold, as Claude Code does.

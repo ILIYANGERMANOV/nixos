@@ -1,6 +1,6 @@
 # What every setup gets. agent.md reaches every agent, subagent roles included;
-# lead.md is the lead's own role, and the lead also gets the engineering and
-# Fuel topics.
+# lead.md is the lead's own role, and the lead also gets the engineering, Fuel,
+# glossary and state-lead topics.
 {
   mkFragment,
   mkInstructions,
@@ -47,6 +47,8 @@
       topics.engineering
       topics.fuel
       topics.fuelLead
+      topics.glossary
+      topics.stateLead
     ];
   };
   # On PATH in every session, whatever the project: /qa's `qa-node` (Playwright,
