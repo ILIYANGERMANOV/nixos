@@ -213,7 +213,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
-| `state-context` | after every tool | records a lead's context crossing its warn and final limits (`AGENT_CONTEXT_LIMITS`): past the final one its run drains for a self-resume | `crossings` | best effort |
+| `state-context` | after every tool | records a lead's context crossing its warn limit and its hard stop (`AGENT_CONTEXT_LIMITS`): from the warn limit its run drains for a self-resume; at the hard stop the lead is told again to hand over and relay | `crossings` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -224,8 +224,9 @@ Seven state hooks, each `state-hook <name>`
   over since, with `fix: stop`;
 - a lead's edit, write, spawn, `git commit`, `git push`, `gh pr create` or
   `gh pr merge` before its `state init`.
-- a lead's spawn while its run drains for a self-resume, and a spawn of a
-  child lead (an engineer) while 10 are at work (`State.Protocol.Relay`).
+- a lead's spawn but a researcher's in handover mode, from its context
+  warn limit until its session ends, and a spawn of a child lead (an
+  engineer) while 10 are at work (`State.Protocol.Relay`).
 
 Hooks keep the run's record in step with what the agents do, so the model
 need not remember to record it
@@ -259,26 +260,33 @@ The context guard speaks at the warn limit, at the stop limit, then every
 [`hooks/context.json`](../../programs/agents/hooks/context.json), which
 `state-context` reads too. `AGENT_CONTEXT_LIMITS` in the session's
 environment names another file of that shape for both, such as a
-test-sized one for a probe. At the warn limit it also says: never run a
-check over about 4 minutes yourself, and the top-level lead prepares its
-handover. Past the stop:
+test-sized one for a probe.
 
-- **A subagent** commits, pushes and hands back a short note, so a fresh
-  agent continues from the log. An `engineer` first enters handover mode
-  and runs `state note` and `state handover --reason context`.
-- **The top-level lead** commits and pushes. Leading a `state` run, it
-  enters handover mode: it spawns no new work, a researcher at most, and
-  lets the agents at work hand back. Then it runs `state note` and
-  `state handover --reason context`, runs each `fix:` line a refused
-  handover prints, and ends its session as `state next` says: a successor
-  session takes the run on. If none starts, it asks the user to run
-  `/<role> resume <run>` in a fresh session
-  ([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)). Any
-  other session writes a short note to its notes dir instead.
+A `state` lead (the top-level session or an `engineer`) enters handover
+mode at its warn limit: it spawns no new work, a researcher at most, lets
+the agents at work hand back, then runs `state note` and
+`state handover --reason context`, and each `fix:` line a refused handover
+prints. Handover mode may run past the warn limit. The top-level lead then
+ends its session as `state next` says: its line starts a successor session
+that takes the run on. If none starts, it asks the user to run
+`/<role> resume <run>` in a fresh session
+([RUN-LOOP](RUN-LOOP.md#resume-after-a-crash-or-a-lost-context)). An
+`engineer` hands back, and its caller resumes its run.
+
+The top-level lead's stop lies far past its warn limit: a whole drain grew
+a lead's context by about 50k (2.4k tokens per wake), the gap is 300k. It
+is never a dead stop: past it the guard and `state-context` tell the lead
+again to hand over and run the launcher `state next` names.
+
+Everyone else is told at the warn limit to never run a check over about 4
+minutes itself, and the top-level session with no `state` run to note what
+remains. Past the stop, a subagent commits, pushes and hands back a short
+note, so a fresh agent continues from the log; a session with no run
+writes a short note to its notes dir and tells the user how to resume.
 
 | Who | Warn | Stop |
 |---|---|---|
-| top-level session | 300k | 400k |
+| top-level session | 300k | 600k |
 | engineer subagent | 260k | 350k |
 | any other role | 220k | 300k |
 

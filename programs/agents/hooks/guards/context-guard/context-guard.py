@@ -49,17 +49,23 @@ HAND_BACK = (
     "continues."
 )
 # A `state` run's lead hands over through the kernel, which keeps what a fresh
-# agent needs and refuses a packet that lacks it, one fix line per item. Past
-# its limit the run is in handover mode: the kernel refuses any spawn but a
+# agent needs and refuses a packet that lacks it, one fix line per item. From
+# its warn limit the run is in handover mode: the kernel refuses any spawn but a
 # researcher's and any context handover while agents are at work. It holds no
-# braces: the stop texts it joins are format strings.
+# braces: the texts it joins are format strings.
 HANDOVER = (
     "enter handover mode: spawn no new work (a researcher at most), let the "
     'agents at work hand back and record them, `state note --topic <t> "<text>"` '
     'for what matters, then `state handover --reason context --summary "<s>" '
     '--next "<step>"`; refused, run each `fix:` line and rerun it'
 )
-# The engineer role leads a child `state` run: its caller resumes it.
+# The engineer role leads a child `state` run: its caller resumes it. Its
+# handover mode starts at its warn limit, as the kernel's does.
+ENGINEER_WARN = (
+    "Context {size}k, budget {stop}k: hand over now. Commit, push, "
+    + HANDOVER
+    + ", then hand back; a fresh agent continues."
+)
 ENGINEER_HAND_BACK = (
     "Context {size}k, over the {stop}k budget: hand over now. Commit, push, "
     + HANDOVER
@@ -67,25 +73,39 @@ ENGINEER_HAND_BACK = (
 )
 # The top-level agent has no caller to hand back to. The hook knows no role or
 # run, so the texts cover a `state` lead and any other session. A `state` lead
-# self-resumes: past its limit it hands over, a successor session takes the run
-# on, and this one ends. Without a successor the user resumes it by hand.
+# self-resumes: from its warn limit it hands over, a successor session takes
+# the run on, and this one ends. Its handover may run past the warn limit; the
+# stop far beyond is no dead stop either, it repeats the handover and the
+# relay. Without a successor the user resumes it by hand. A session with no
+# run prepares at the warn limit and stops at the stop limit.
+SUCCESSOR = (
+    "A successor session then takes the run on by itself: end this session as "
+    "`state next` says, its line starts the successor. If none starts, tell the "
+    "user to run `/<role> resume <run>` in a fresh session."
+)
 LEAD_WARN = (
-    "Context {size}k, budget {stop}k: prepare the handover. Leading a `state` "
-    "run: `state note` what a fresh session needs; at {stop}k the run enters "
-    "handover mode and a successor session takes it on. Else note what remains "
-    "in your notes dir. Never run a check over about 4 minutes yourself now."
+    (
+        "Context {size}k: hand over now, the hard stop is {stop}k. Commit and "
+        "push. Leading a `state` run: "
+    )
+    + HANDOVER
+    + ". "
+    + SUCCESSOR
+    + (
+        " Else note what remains in your notes dir: stop at {stop}k. Never run "
+        "a check over about 4 minutes yourself now."
+    )
 )
 RESUME = (
     (
-        "Context {size}k, over the {stop}k budget: hand over now. Commit and push. "
-        "Leading a `state` run: "
+        "Context {size}k, past the {stop}k hard stop: hand over now, never stop "
+        "dead. Commit and push. Leading a `state` run: "
     )
     + HANDOVER
+    + ", unless it is recorded. "
+    + SUCCESSOR
     + (
-        ". A successor session then takes the run on by itself: end this session "
-        "as `state next` says. If none starts, tell the user to run "
-        "`/<role> resume <run>` in a fresh session. "
-        "Else write a short note (files, decisions, what remains, how to verify) "
+        " Else write a short note (files, decisions, what remains, how to verify) "
         "to your notes dir and tell the user how to resume in a fresh session."
     )
 )
@@ -114,7 +134,7 @@ class Texts(NamedTuple):
 
 
 LEAD_TEXTS = Texts(warn=LEAD_WARN, stop=RESUME)
-ROLE_TEXTS = {Role("engineer"): Texts(warn=WARN, stop=ENGINEER_HAND_BACK)}
+ROLE_TEXTS = {Role("engineer"): Texts(warn=ENGINEER_WARN, stop=ENGINEER_HAND_BACK)}
 OTHER_TEXTS = Texts(warn=WARN, stop=HAND_BACK)
 
 

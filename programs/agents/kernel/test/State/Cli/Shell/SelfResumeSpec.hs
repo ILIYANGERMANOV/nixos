@@ -19,7 +19,7 @@ import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
 spec :: Spec
 spec = describe "self-resume over the doubles" $ before newWorld $ do
     it
-        "records the warn limit, then the final one, each once as the context crosses it"
+        "starts the drain at the warn limit, then warns at the hard stop, each once as the context crosses it"
         $ \world -> do
             _ <- drive world atResearch
             limited world
@@ -31,10 +31,14 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
             events <- loggedEvents world
             (map (.code) [warned, between, final, past], filter selfResume events)
-                `shouldBe` ([0, 0, 0, 0], ["context_warned", "drain_started"])
+                `shouldBe` ([0, 0, 0, 0], ["drain_started", "context_warned"])
             (contextOf between, contextOf past) `shouldBe` (Nothing, Nothing)
+            contextOf warned
+                `shouldSatisfy` maybe False ("handover mode" `Text.isInfixOf`)
             contextOf final
-                `shouldSatisfy` maybe False ("context past its final limit" `Text.isInfixOf`)
+                `shouldSatisfy` maybe
+                    False
+                    (\said -> all (`Text.isInfixOf` said) ["never stop dead", "`state next` names"])
 
     it "records nothing when AGENT_CONTEXT_LIMITS names no file" $ \world -> do
         _ <- drive world atResearch
@@ -121,12 +125,12 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         _ <- hook world "bind" (spawnResult "researcher")
         limited world
         _ <- hook world "context" (contextAt 90 150)
-        _ <- hook world "context" (contextAt 150 250)
         _ <- hook world "route" (spawned "implementer")
         _ <- hook world "spawn" (spawned "implementer")
         _ <- succeeded =<< state world goal
         _ <- succeeded =<< hook world "handback" (handedBack "researcher")
         _ <- succeeded =<< state world handover
+        _ <- hook world "context" (contextAt 150 250)
         _ <- succeeded =<< state world relaySuccessor
         _ <- hook world "resume" (asSession "s2" sessionStart)
         _ <- succeeded =<< state world ["relay", "ended"]
@@ -134,10 +138,10 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         events <- loggedEvents world
         shown <- succeeded =<< state world ["show"]
         filter selfResume events
-            `shouldBe` [ "context_warned"
-                       , "drain_started"
+            `shouldBe` [ "drain_started"
                        , "spawn_refused"
                        , "drain_finished"
+                       , "context_warned"
                        , "successor_launched"
                        , "predecessor_ended"
                        ]
@@ -175,7 +179,7 @@ boundLead world = do
     _ <- driveOn world atResearch
     runOf world
 
--- | Test-sized limits for every caller: warn at 100 tokens, hand over at 200.
+-- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
 limited :: IORef World -> IO ()
 limited world = do
     putFile
@@ -188,11 +192,11 @@ limited world = do
   where
     limitsFile = "/etc/context.json"
 
--- | The lead's context past its final limit: the run drains.
+-- | The lead's context past its warn limit alone: the run drains.
 drained :: IORef World -> IO ()
 drained world = do
     limited world
-    _ <- succeeded =<< hook world "context" (contextAt 150 250)
+    _ <- succeeded =<< hook world "context" (contextAt 90 150)
     pure ()
 
 -- | The lead's tool call done, its context grown from these tokens to these.

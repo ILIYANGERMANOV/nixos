@@ -28,10 +28,13 @@ import State.Show (tshow)
 import State.Step.Artifact (NonBlank, nonBlankText)
 
 data SelfResume
-    = -- | The lead's context crossed its warn limit: it prepares its handover.
+    = {- | The lead's context crossed its hard stop, past its warn limit: it is
+      warned to hand over and relay now, never to stop dead.
+      -}
       ContextWarned Tokens
-    | {- | The lead's context crossed its final limit: it spawns nothing more
-      and waits for its agents at work, then hands over.
+    | {- | The lead's context crossed its warn limit: handover mode. It
+      spawns nothing more but researchers and waits for its agents at work,
+      then hands over.
       -}
       DrainStarted Tokens
     | -- | A spawn the kernel denied, of the role its call names if any, and why.

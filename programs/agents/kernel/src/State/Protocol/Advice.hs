@@ -1664,7 +1664,7 @@ drained ending handing workers tasks advice =
             , "the handover is recorded: end this session, a fresh one takes the run on"
             )
     drainFact =
-        "handover mode: the lead's context is past its final limit, so it starts no new work, a researcher at most"
+        "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
     starts = \case
         -- Once handed over, a researcher's findings would reach no handover.
         Spawn role _ -> handing == Relay.HandedOn || not (Relay.spawnsInHandover (Just role))

@@ -110,6 +110,15 @@ spec = describe "State.Protocol.Relay" $ do
                 modeOf (Just successorSession) (by predecessor handedOver) === Leads
                 modeOf Nothing (by predecessor handedOver) === Leads
 
+        it "starts at the warn limit and lasts past the hard stop" . hedgehog $ do
+            events <- forAll genLog
+            tokens <- forAll (Tokens <$> Gen.integral (Range.linear 0 1000000))
+            let logged = map (SelfResumed . crossedStep tokens)
+                warned = events <> logged [WarnCrossed]
+            modeOf Nothing (numbered warned) === HandsOver Drains
+            modeOf Nothing (numbered (warned <> logged [StopCrossed]))
+                === HandsOver Drains
+
         it "allows a researcher and refuses every other role in handover mode"
             . hedgehog
             $ do

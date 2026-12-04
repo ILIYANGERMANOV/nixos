@@ -2,12 +2,16 @@
 fills (#649), decided from the run's log alone:
 
 @
-context warn limit   context_warned   the lead prepares its handover
-context final limit  drain_started    handover mode: the lead spawns researchers alone ('spawnRefusal')
+context warn limit   drain_started    handover mode: the lead spawns researchers alone ('spawnRefusal')
 no agent at work     handover         drain_finished, then the handover ('handoverDrain')
 state relay          successor_launched, or relay_refused ('relay')
 successor started    session_started, then predecessor_ended
+context stop limit   context_warned   past its hard stop: the lead hands over and relays now
 @
+
+Handover mode starts at the warn limit and may run past it: the hard stop
+lies far beyond (@hooks/context.json@), and is no dead stop either. A lead
+that reaches it is told again to hand over and run the launcher.
 
 A drain lasts from a @drain_started@ to the next handover. Handover mode
 ('Mode') lasts longer, until the session that drained ends: its successor is
@@ -197,7 +201,7 @@ sinceHandover = takeWhile (/= Handed)
 
 {- | Where the caller's session stands in a self-resume: it leads, it drains
 for its handover, or it handed the run over and has yet to end. The last two
-are handover mode: the session that crossed its final limit stays in it
+are handover mode: the session that crossed its warn limit stays in it
 until it ends, so it starts no big work after its handover either.
 -}
 data Mode = Leads | HandsOver Handing
@@ -246,7 +250,7 @@ spawnsInHandover = (== Just (AgentRole "researcher"))
 spawnHeldText :: SpawnRefusal -> Text
 spawnHeldText = \case
     Draining ->
-        "state: the lead hands its run over, its context past its final limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, record the handover once with "
+        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, record the handover once with "
             <> handoverCommand
             <> ", then end this session"
     AtCap ->
@@ -264,7 +268,7 @@ earlier one that ran a tool sent (@agent_hook.py@'s @context@).
 data ContextSize = ContextSize {tokens :: Tokens, previous :: Maybe Tokens}
     deriving stock (Eq, Show)
 
--- | A caller's context limits: warn once, then hand over.
+-- | A caller's context limits: hand over from the warn limit, a hard stop past it.
 data Limits = Limits {warn :: Tokens, stop :: Tokens}
     deriving stock (Eq, Show)
 
@@ -294,7 +298,7 @@ limitsFor limits = \case
     Nothing -> limits.main
     Just (AgentRole role) -> fromMaybe limits.other (Map.lookup role limits.roles)
 
--- | A limit a lead's context crossed: the warn limit, or the final one.
+-- | A limit a lead's context crossed: the warn limit, or the hard stop.
 data Crossing = WarnCrossed | StopCrossed
     deriving stock (Eq, Show, Enum, Bounded)
 
@@ -312,14 +316,16 @@ crossings limits size =
 crossingText :: Crossing -> Text
 crossingText = \case
     WarnCrossed ->
-        "state: context past its warn limit: prepare the run's handover, `state note` what a fresh agent needs\n"
-    StopCrossed ->
-        "state: context past its final limit: the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, then run "
+        "state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note` what a fresh session needs, then run "
             <> handoverCommand
-            <> ": a fresh session takes the run on\n"
+            <> " and the line `state next` names: a successor session takes the run on\n"
+    StopCrossed ->
+        "state: context past its hard stop: hand over now, never stop dead. Once no agent is at work run "
+            <> handoverCommand
+            <> " unless it is recorded, then the line `state next` names: it starts the successor session and ends this one\n"
 
--- | The step a crossing at this size logs.
+-- | The step a crossing at this size logs: the warn limit starts the drain.
 crossedStep :: Tokens -> Crossing -> SelfResume
 crossedStep tokens = \case
-    WarnCrossed -> ContextWarned tokens
-    StopCrossed -> DrainStarted tokens
+    WarnCrossed -> DrainStarted tokens
+    StopCrossed -> ContextWarned tokens

@@ -1,5 +1,5 @@
 {
-  "main": { "warn": 300000, "stop": 400000 },
+  "main": { "warn": 300000, "stop": 600000 },
   "roles": { "engineer": { "warn": 260000, "stop": 350000 } },
   "other": { "warn": 220000, "stop": 300000 }
 }
