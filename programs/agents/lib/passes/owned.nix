@@ -37,7 +37,8 @@ let
       found =
         lib.concatMap (findings lists false) prose
         ++ lib.concatMap (findings lists true) sources
-        ++ stale lists;
+        ++ stale lists
+        ++ untasked allowed;
     in
     if found == [ ] then
       prose ++ sources
@@ -62,6 +63,13 @@ let
           "${name file} restates `${phrase}`, whose rule ${name rule.owner} owns";
     in
     lib.concatMap (rule: map (say rule) (broken rule)) (lib.filter covers rules);
+
+  # An allowed entry lives only until its task drops it, so it must name one.
+  untasked =
+    allowed:
+    map (entry: "${name entry.file} has an allowed entry with no task") (
+      lib.filter (entry: (entry.task or "") == "") allowed
+    );
 
   # Allowlist entries whose phrase left the file, and rule phrases that left
   # their owner: both mean the lists no longer match the prose.
@@ -179,6 +187,16 @@ let
         }
       ];
     })) "owned: let a stale allowed entry through";
+    assert lib.assertMsg (throws (run {
+      prose = [ copy ];
+      allowed = [
+        {
+          file = copy;
+          phrases = [ "about 250 words" ];
+          task = "";
+        }
+      ];
+    })) "owned: let an allowed entry with no task through";
     assert lib.assertMsg (throws (run {
       rules = [
         (rule // { owner = clean; })

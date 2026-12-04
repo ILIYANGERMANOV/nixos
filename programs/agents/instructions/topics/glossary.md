@@ -125,8 +125,8 @@ merged work it builds on.
 An integration branch that collects the PRs of a run's tasks.
 
 **Fuel**:
-The spend level the user picks: Low, Balanced or Max. It sets loop budgets
-and the steps a small change may skip.
+The spend level the user picks: Low, Balanced or Max. It names the tokens
+and time the user will spend; the Fuel table says what each level changes.
 
 **Fuel row**:
 One line of the spend table in the instructions, a cell per level. A step
