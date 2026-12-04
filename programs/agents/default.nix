@@ -332,6 +332,8 @@ let
     inherit (flows) steps;
     vocabulary = ./hooks/vocabulary.json;
   };
+  # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
+  vale-house = import ./vale { inherit pkgs; };
   profiles = import ./profiles {
     inherit (profileLib) mkProfile;
     inherit
@@ -342,7 +344,9 @@ let
       qa
       ctx
       state
+      vale-house
       ;
+    inherit (pkgs) ast-grep;
   };
 
   # A folded profile narrowed to what this host can run: servers whose secrets it
@@ -483,6 +487,10 @@ in
     {
       name = "flows";
       path = flows.check;
+    }
+    {
+      name = "vale";
+      path = vale-house.check;
     }
     {
       name = "derived-roles";

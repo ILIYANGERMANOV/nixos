@@ -107,12 +107,12 @@ program needs a flake input.
    `just tech shell`.
 5. A `.md` edit or a moved file: `just links`.
 6. A script or recipe: `nix develop -c just tech <name>` (`shell`, `python`).
-7. `nix develop -c just quick-check` before handing back mid-work: lint, architecture, format and every
-   `checks` derivation for this system. On Linux that evaluates each factory
-   (`<factory>-activation`).
-8. `nix develop -c just check` once on the final state, run as the Checks rules in
-   `programs/agents/instructions/lead.md` say. Never after a docs-only edit or
-   behind a chained build, lint or test.
+7. `nix develop -c just quick-check` before handing back mid-work: lint,
+   architecture, format and every `checks` derivation for this system. On
+   Linux that evaluates each factory (`<factory>-activation`).
+8. `nix develop -c just check` once on the final state, run as the Checks
+   rules in `programs/agents/instructions/lead.md` say. Never after a
+   docs-only edit or behind a chained build, lint or test.
 
 ## Dependency Updates
 

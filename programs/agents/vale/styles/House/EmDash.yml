@@ -1,0 +1,12 @@
+# The instructions' "Writing style" section: "Never use an em-dash. Use a
+# plain hyphen (-) instead."
+extends: existence
+message: "Use a plain hyphen (-), not an em-dash."
+level: error
+nonword: true
+action:
+  name: replace
+  params:
+    - "-"
+tokens:
+  - '\x{2014}'
