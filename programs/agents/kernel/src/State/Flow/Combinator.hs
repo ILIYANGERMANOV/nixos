@@ -1,6 +1,5 @@
 {- | The glue the flow library's blocks and the roles' flows compose with: a
-choice, a loop of choices, a Fuel skip, a fan-out, a cap and a choice's
-branch.
+choice, a loop of choices, a Fuel skip, a fan-out and a cap.
 -}
 module State.Flow.Combinator (
     choice,

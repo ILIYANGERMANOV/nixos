@@ -60,6 +60,7 @@ module State.Run.Fold (
     shape,
     onRound,
     planSettled,
+    rungOf,
     correction,
     settledSkips,
     Stuck (..),
@@ -1041,7 +1042,7 @@ applyEvent g state n = \case
     inTaskFan task change = heldTask task >>= \holder -> inFanAt holder.fan change state
     {- Where the run stands at the fan-out, the graph's edge there must
     take the child's event; a fan-out the run does not stand at takes it as is. -}
-    standing scoped check = traverse_ check (standsAt state scoped)
+    standing scoped check = traverse_ check [state.at | fanAt state.at == Just scoped]
     inFanOf scoped change = case scoped of
         Just fan -> inFanAt fan change state
         Nothing -> Left NotAtFan
@@ -1361,14 +1362,6 @@ latestHolder holds state =
             , Just listed <- [fan.breakdown]
             , Just found <- [holds fan]
             ]
-
-{- | Where the run stands at this fan-out, at its breakdown, own state or
-merge. None while the run's step is elsewhere.
--}
-standsAt :: RunState -> ScopedFan -> Maybe Node
-standsAt state scoped
-    | fanAt state.at == Just scoped = Just state.at
-    | otherwise = Nothing
 
 {- | The fan-out holding this run as a child, tasked or not, wherever the
 run's step is: the one its hand-back goes to.
@@ -1836,6 +1829,10 @@ onRound = \case
 planSettled :: RunState -> Bool
 planSettled state = principalPlan state.start.principal == ParentDecided
 
+-- | The rung the run's questions climb from: the role that leads its flow stands on it.
+rungOf :: RunState -> Role.Rung
+rungOf state = (Role.role (runFlowName state.start.flow)).rung
+
 {- | The correction the current plan round is for: the latest @adjust@'s, while
 the loop round it opened is still the run's. Its line opens a round of the
 loop it goes back round, so leaving that loop, or entering it anew, leaves
@@ -2174,7 +2171,7 @@ ruledOn :: RunState -> QId -> Proposal -> Either Refusal RunState
 ruledOn state qid proposal = do
     asking <- forTriage qid state.pending
     knownBasis state.run state.seen qid proposal.basis
-    let rung = (Role.role (runFlowName state.start.flow)).rung
+    let rung = rungOf state
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> Ask.rule rung asking.question.kind asking.question proposal
         ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
@@ -2209,7 +2206,7 @@ run's own tries settle it, not the LLM. That one is only forwarded.
 triaging :: RunState -> Asking -> Triaging
 triaging state asking = case asking.from of
     ChildRun child
-        | Ask.authority rung asking.question.kind == AnswersIf OneRetry
+        | Ask.authority (rungOf state) asking.question.kind == AnswersIf OneRetry
         , Just holder <- childHolder state child
         , not
             ( Work.retryLeft
@@ -2222,8 +2219,6 @@ triaging state asking = case asking.from of
     ChildRun _ -> RulesOrForwards
     Subagent _ -> RulesOrForwards
     Itself -> RulesOrForwards
-  where
-    rung = (Role.role (runFlowName state.start.flow)).rung
 
 forwarded :: RunState -> QId -> Above -> Either Refusal RunState
 forwarded state qid to = do
@@ -2232,7 +2227,7 @@ forwarded state qid to = do
         ( Bifunctor.first
             NotAllowed
             ( Ask.pass
-                (Role.role (runFlowName state.start.flow)).rung
+                (rungOf state)
                 asking.question.kind
                 asking.question
             )

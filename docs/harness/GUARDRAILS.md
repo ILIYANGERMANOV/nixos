@@ -57,8 +57,9 @@ The eleven meters, and one cap of the whole run:
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
 
-The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs) and
-[`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs).
+The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
+[`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs) and
+[`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 The work graph has caps of its own, per plan and per slice or reviewer, not
 per step. `state render fuel` prints them after the meters:

@@ -178,21 +178,6 @@ let
         task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.";
       };
     };
-
-  # Every role's root: Fuel is an input, recorded as given. The lead runs it.
-  fuelStep = {
-    runner = "inline";
-    tools = [ "shell" ];
-    skills = [ ];
-    prose = leadProse;
-    ops = [ ];
-    flows = [
-      "engineer"
-      "10x"
-      "architect"
-    ];
-    task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
-  };
 in
 {
   steps = {
@@ -526,7 +511,20 @@ in
       ];
       flows = [ "engineer" ];
     };
-    fuel = fuelStep;
+    # Every role's root: Fuel is an input, recorded as given. The lead runs it.
+    fuel = {
+      runner = "inline";
+      tools = [ "shell" ];
+      skills = [ ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+        "architect"
+      ];
+      task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
+    };
   }
   // fanSteps
   // architectSteps

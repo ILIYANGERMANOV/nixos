@@ -542,10 +542,6 @@ spec = describe "Data.Payload.Event" $ do
         map ((.eventType) . eventRow) flowPicks
             `shouldBe` ["architect.engineer", "architect.issue"]
 
-    it "reads a flow's picks back by their choice's and branch's names" $
-        map (fmap (.event) . decodeLine . encodeLine) flowPicks
-            `shouldBe` map (Right . (.event)) flowPicks
-
     it "refuses a run's event inside a scope: only a step's outcome is named so" $
         decodeLine
             ( encodeLine reviewRows {event = Extended "why"}

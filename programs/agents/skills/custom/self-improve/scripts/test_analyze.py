@@ -1510,10 +1510,7 @@ class TestAfterHandback:
             "sessions that ran gh pr ready: 1, with a human prompt after it: 1"
             in report
         )
-        assert (
-            "human prompts after it: 3: 1 free text, /engineer 1, /qa 1"
-            in report
-        )
+        assert "human prompts after it: 3: 1 free text, /engineer 1, /qa 1" in report
 
     def test_a_ready_run_by_a_subagent_counts(self, home: Home) -> None:
         # Given

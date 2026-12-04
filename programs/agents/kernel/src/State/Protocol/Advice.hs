@@ -227,6 +227,7 @@ import State.Run.Fold (
     onRound,
     planSettled,
     recordedPr,
+    rungOf,
     settledSkips,
     shape,
     stuck,
@@ -1652,7 +1653,7 @@ ownAsk state qid how kind text labels =
         <$> Ask.route
             how
             state.start.principal
-            (Role.role (runFlowName state.start.flow)).rung
+            (rungOf state)
             question
   where
     question = Question qid kind text
