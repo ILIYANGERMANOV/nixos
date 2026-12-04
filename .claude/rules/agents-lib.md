@@ -46,6 +46,10 @@ paths:
 - `passes/modes.nix` - a guard: it throws if a skill, role or instructions
   file, the table and self-improve aside, holds a Fuel table row, a `<level>:` branch
   it does not allow or a self-activation phrase.
+- `passes/sections.nix` - a guard: a prompt file is read whole, so it throws if
+  a role, skill, instruction, profile or `flows/steps.nix` says to read only a
+  section of one, or an allowlist entry (`{ file; phrase; task; }`) is stale.
+- `passes/walk.nix` - the file walk over the roots both guards read.
 - `passes/budget.nix` - the agnostic size budget (`agents-frontend.md`).
 - `role.nix` - `mkRole` throws on any unknown field, capability, operation,
   tier, effort or cache: a backend's format may ignore a misspelled field, and a dropped

@@ -57,6 +57,63 @@ let
       }
     ];
   };
+  sectionsLib = import ./lib/passes/sections.nix {
+    inherit pkgs lib;
+    roots = [
+      ./roles
+      ./skills
+      ./instructions
+      ./profiles
+      ./flows/steps.nix
+    ];
+    allowed = [
+      {
+        file = ./skills/custom/researcher/SKILL.md;
+        phrase = "Read this section only.";
+        task = "p3";
+      }
+      {
+        file = ./skills/custom/researcher/references/proposal.md;
+        phrase = "Your prompt names this file and one section of it";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "the researcher skill's `references/proposal.md` `## Simplify`";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "the researcher skill's `references/proposal.md` `## Standards`";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "prompted per the researcher skill's `## Callers`";
+        task = "p3, k5";
+      }
+      {
+        file = ./skills/custom/engineer/SKILL.md;
+        phrase = "filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md` says";
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/engineer/references/blockers.md;
+        phrase = "prompted per `## Callers` in the researcher skill";
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/10x-engineer/SKILL.md;
+        phrase = "`## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.";
+        task = "p14";
+      }
+      {
+        file = ./skills/custom/10x-engineer/references/brief.md;
+        phrase = "the stop rule paragraph from `## The stop rule` in ~/.claude/skills/engineer/references/blockers.md";
+        task = "p14, k5";
+      }
+    ];
+  };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
     inherit (instructionsLib) renderRole;
@@ -267,6 +324,10 @@ in
     {
       name = "modes";
       path = modesLib.check;
+    }
+    {
+      name = "sections";
+      path = sectionsLib.check;
     }
     {
       name = "mcp";
