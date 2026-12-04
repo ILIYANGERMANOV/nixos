@@ -77,7 +77,7 @@ spec = describe "State.Run.Ask" $ do
     describe "triage" $ do
         it "refuses a ruling where the row forwards" $
             triage Lead (Reading Design (RuleOn proposal)) (asking Design)
-                `shouldBe` Left (MayNotRule Lead Design)
+                `shouldBe` Left (MayNotRule qid Lead Design)
 
         it "refuses a Security ruling with no basis" $
             triage Orchestrator (Reading Security (RuleOn proposal)) (asking Security)
@@ -99,7 +99,7 @@ spec = describe "State.Run.Ask" $ do
 
         it "refuses a forward of a Fact at the 10x, so no Fact reaches the user" $
             triage Orchestrator (Reading Fact PassOn) (asking Fact)
-                `shouldBe` Left (MustAnswer Orchestrator Fact)
+                `shouldBe` Left (MustAnswer qid Orchestrator Fact)
 
         it
             "lets the engineer and the 10x forward a Pick, so the user's may cell is reachable"
@@ -110,7 +110,7 @@ spec = describe "State.Run.Ask" $ do
 
         it "refuses a forward at the user, the top of the chain" $
             triage User (Reading Pick PassOn) (asking Pick)
-                `shouldBe` Left (MustAnswer User Pick)
+                `shouldBe` Left (MustAnswer qid User Pick)
 
         it "refuses any choice on a kind the row never sees" $
             triage User (Reading Fact (RuleOn proposal)) (asking Fact)

@@ -18,6 +18,9 @@ module State.Cli.Route (
     Reach (..),
     Target (..),
     stateCalls,
+    Segment (..),
+    segments,
+    stateCommands,
     parentlessInit,
     route,
     takenOver,
@@ -177,8 +180,9 @@ parentlessInit steps command =
                 , what = written <> " starts a user's run"
                 , why =
                     "a subagent's run is a child: it neither asks the user nor spawns in the background"
-                , fix =
-                    "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
+                , fixes =
+                    pure
+                        "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
                 }
 
 {- | Every @state@ call of a command that parses, in order: the directory it
@@ -237,7 +241,7 @@ route bound at calls =
                         <> runIdText bound
                         <> " at "
                         <> Text.pack at
-                , fix = cdThen at call.written
+                , fixes = pure (cdThen at call.written)
                 }
 
 {- | Why a session's first call is denied once another session's
@@ -267,7 +271,7 @@ takenOver bound session latest calls = do
                         <> Text.pack (show claim.seq)
                 , why =
                     "the session that took a run over leads it, and this one stopped leading it"
-                , fix = "stop: make no more calls for this run, and end your turn"
+                , fixes = pure "stop: make no more calls for this run, and end your turn"
                 }
         )
 
@@ -322,7 +326,7 @@ gate lead resumable call = case lead of
                 { exit = BadInput
                 , what = "this lead has no run, so " <> act <> " waits"
                 , why = "a lead's writes go in its run's record, which `state init` starts"
-                , fix
+                , fixes = pure fix
                 }
 
 -- | The init a lead skill's run starts with, as its skill names it.

@@ -413,7 +413,9 @@ spec = describe "State.Run.Fold" $ do
                 map
                     (void . tenXRun . (spent <>) . pure)
                     [RuledOn (QId (runId "r") 2) retry, Forwarded (QId (runId "r") 2) TheUser]
-                    `shouldBe` [Left (NotAllowed (MayNotRule Role.Orchestrator Ask.Stuck)), Right ()]
+                    `shouldBe` [ Left (NotAllowed (MayNotRule (QId (runId "r") 2) Role.Orchestrator Ask.Stuck))
+                               , Right ()
+                               ]
         it
             "reopens the fan-out at its merge for a parked task sent an agent, so its child's init joins"
             $ atName
@@ -2121,14 +2123,14 @@ questions = describe "questions" $ do
         replay
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Design, RuledOn (q 1) proposal]))
-            `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
+            `shouldBe` Left (NotAllowed (MayNotRule (q 1) Role.Lead Design))
 
     it
         "refuses a forward of a question the run's row must answer, so no Fact climbs"
         $ replay
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Fact, Forwarded (q 1) TheUser]))
-            `shouldBe` Left (NotAllowed (MustAnswer Role.Lead Fact))
+            `shouldBe` Left (NotAllowed (MustAnswer (q 1) Role.Lead Fact))
 
     it "refuses a ruling on a question retagged Security that names no basis" $
         replay
@@ -2170,7 +2172,7 @@ questions = describe "questions" $ do
         replay
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Design, Forwarded (q 1) parent]))
-            `shouldBe` Left (NotAbove parent)
+            `shouldBe` Left (NotAbove (q 1) parent)
 
     it "refuses an answer to a question the run never forwarded" $
         replay

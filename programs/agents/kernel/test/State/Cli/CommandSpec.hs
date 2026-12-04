@@ -363,15 +363,15 @@ spec = describe "State.Cli.Command" $ do
         it "refuses a scoped event's usage with its qualified name" $
             case parseCommand steps ["record", "security/plan.done"] of
                 Right (_, Left failure) ->
-                    (failure.what, failure.fix)
-                        `shouldBe` ("record security/plan.done", "state record security/plan.done <path>")
+                    (failure.what, failure.fixes)
+                        `shouldBe` ("record security/plan.done", pure "state record security/plan.done <path>")
                 _ -> expectationFailure "not a refusal"
 
         it "refuses an event's usage with its own fix" $
             case parseCommand steps ["record", "plan.done"] of
                 Right (_, Left failure) ->
-                    (failure.what, failure.fix)
-                        `shouldBe` ("record plan.done", "state record plan.done <path>")
+                    (failure.what, failure.fixes)
+                        `shouldBe` ("record plan.done", pure "state record plan.done <path>")
                 _ -> expectationFailure "not a refusal"
 
     describe "the user's rows" $ do
@@ -786,9 +786,9 @@ spec = describe "State.Cli.Command" $ do
                 , "none"
                 ] of
                 Right (_, Left failure) ->
-                    (failure.what, failure.fix)
+                    (failure.what, failure.fixes)
                         `shouldBe` ( "--answer, --why and --cost"
-                                   , "state rule r1:1 --answer \"<a>\" --why \"<w>\" --cost \"<c>\""
+                                   , pure "state rule r1:1 --answer \"<a>\" --why \"<w>\" --cost \"<c>\""
                                    )
                 _ -> expectationFailure "not a refusal"
 
@@ -912,8 +912,8 @@ spec = describe "State.Cli.Command" $ do
                 steps
                 ["init", "--notes", "/n", "--pr", "https://github.com/o/r/pull/0"] of
                 Right (_, Left failure) ->
-                    failure.fix
-                        `shouldBe` "state init --notes <dir> --pr https://github.com/<owner>/<repo>/pull/<n>"
+                    failure.fixes
+                        `shouldBe` pure "state init --notes <dir> --pr https://github.com/<owner>/<repo>/pull/<n>"
                 _ -> expectationFailure "not a refusal"
 
         it "refuses --pr with --parent or its task: a child's PR is its task's" $
@@ -984,7 +984,8 @@ spec = describe "State.Cli.Command" $ do
         it
             "refuses the first argument that is not UTF-8 by its position from 1, not its bytes"
             $ argvText ["record", "a\xff\&b", "\xc3"]
-                `shouldBe` Left (Failure BadInput "argument 2" "not UTF-8" "pass each argument as UTF-8")
+                `shouldBe` Left
+                    (Failure BadInput "argument 2" "not UTF-8" (pure "pass each argument as UTF-8"))
 
         it "decodes any text's UTF-8 bytes back to that text" $ hedgehog $ do
             argv <-
@@ -993,15 +994,16 @@ spec = describe "State.Cli.Command" $ do
 
     describe "failures" $ do
         it "prints what, why and the fix as the analyzer parses them" $
-            failureText "record" (Failure BadInput "fuel" "set once" "state show")
+            failureText "record" (Failure BadInput "fuel" "set once" (pure "state show"))
                 `shouldBe` "state record: fuel - set once\nfix: state show\n"
 
         it
             "explains a void that breaks the replay by what breaks, fixing it by voiding the later line first"
-            $ (\failure -> (failure.why, failure.fix))
+            $ (\failure -> (failure.why, failure.fixes))
                 (explain g Balanced (runAt fueled).at (VoidBreaks 0 NotStarted))
                 `shouldBe` ( "the log without it does not replay: the log - its first line is not started"
-                           , "state void <the later line that needs it> <why>, then this one"
+                           , pure
+                                "state void \"<seq>\" \"<why>\" && state void 0 \"<why>\"  # the later line that needs it first"
                            )
 
         it
@@ -1011,12 +1013,12 @@ spec = describe "State.Cli.Command" $ do
                     Balanced
                     (runAt interviewing).at
                     (OutOfBudget (capOf "Interview questions") 30)
-              ).fix
-                `shouldBe` "state record extend <why> | state record interview.asked"
+              ).fixes
+                `shouldBe` ("state record extend \"<why>\"" :| ["state record interview.asked"])
 
         it "fixes a researcher past the cap at the research state by extending" $
-            (explain g Balanced (runAt researching).at (OutOfBudget (capOf "Researchers") 5)).fix
-                `shouldBe` "state record extend <why> | state record gather/research.spawned"
+            (explain g Balanced (runAt researching).at (OutOfBudget (capOf "Researchers") 5)).fixes
+                `shouldBe` ("state record extend \"<why>\"" :| ["state record gather/research.spawned"])
 
         it "fixes a plan round past the cap by stopping" $
             ( explain
@@ -1024,16 +1026,19 @@ spec = describe "State.Cli.Command" $ do
                 Balanced
                 (runAt (planned <> [stepTook ConfirmAdjusted])).at
                 (OutOfBudget (capOf "Plan rounds") 5)
-            ).fix
-                `shouldBe` "state stop rounds <why>"
+            ).fixes
+                `shouldBe` pure "state stop rounds \"<why>\""
 
         it "fixes a question past the cap by extending, confirming or adjusting" $
-            (explain g Balanced (runAt planned).at (OutOfBudget (capOf "Questions") 10)).fix
-                `shouldBe` "state record extend <why> | state record confirm.adjusted | state record confirm.confirmed"
+            (explain g Balanced (runAt planned).at (OutOfBudget (capOf "Questions") 10)).fixes
+                `shouldBe` ( "state record extend \"<why>\""
+                                :| ["state record confirm.adjusted", "state record confirm.confirmed"]
+                           )
 
         it "fixes a re-review past the cap by the loop's exit alone" $
-            (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fix
-                `shouldBe` "state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+            (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fixes
+                `shouldBe` pure
+                    "state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
 
         it
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"
@@ -1042,13 +1047,13 @@ spec = describe "State.Cli.Command" $ do
                     Balanced
                     (At (Place [] (scopePath "a/b") (StateName "breakdown")))
                     (FanRefused (Task.WorkRefused (Work.Busy (TaskId "t1" :| []))))
-              ).fix
-                `shouldSatisfy` Text.isPrefixOf
-                    "state override a/b/engineers <why>, then edit the breakdown in place: "
+              ).fixes
+                `shouldBe` pure
+                    "state override a/b/engineers \"<why>\"  # then edit the breakdown in place: add, change, drop or park a task"
 
         it "explains an extend where no budget asks the user to go on" $
-            (explain g Balanced (runAt fueled).at NothingToExtend).fix
-                `shouldBe` "state next"
+            (explain g Balanced (runAt fueled).at NothingToExtend).fixes
+                `shouldBe` pure "state next"
 
         it "fixes an event with no arrow by the events out of the step the Fuel takes" $
             [ ( explain
@@ -1056,11 +1061,11 @@ spec = describe "State.Cli.Command" $ do
                     fuel
                     (runAt skipping).at
                     (NoEdge (runAt skipping).at (outcomeEvent (outcome (ReviewClean sha))))
-              ).fix
+              ).fixes
             | fuel <- [Balanced, Low]
             ]
-                `shouldBe` [ "state record skip_refine.run"
-                           , "state record skip_refine.run | state record skip_refine.skip"
+                `shouldBe` [ pure "state record skip_refine.run"
+                           , "state record skip_refine.run" :| ["state record skip_refine.skip"]
                            ]
 
         it
@@ -1070,51 +1075,53 @@ spec = describe "State.Cli.Command" $ do
                     Balanced
                     (runAt events).at
                     (NoEdge (runAt events).at (outcomeEvent (outcome (ReviewClean sha))))
-                ).fix
+                ).fixes
               | events <- [fueled, researched]
               ]
                 `shouldBe` replicate
                     2
-                    "state record gather.enough | state record gather.interview | state record gather.research"
+                    ( "state record gather.enough"
+                        :| ["state record gather.interview", "state record gather.research"]
+                    )
 
     describe "input the run refuses" $ do
         it
             "lists the events a gather's pick takes for an unknown one, fixing it by state next among its picks"
-            $ (\failure -> (failure.what, failure.why, failure.fix))
+            $ (\failure -> (failure.what, failure.why, failure.fixes))
                 (unknownEvent g (runAt fueled) "gather.bogus")
                 `shouldBe` ( "no event gather.bogus"
                            , "at gather the run takes gather.enough, gather.interview, gather.research, extend"
-                           , "state next"
+                           , pure "state next"
                            )
 
         it "fixes an unknown event by the one event of the step it names" $
-            (unknownEvent g (runAt interviewing) "interview.bogus").fix
-                `shouldBe` "state record interview.asked"
+            (unknownEvent g (runAt interviewing) "interview.bogus").fixes
+                `shouldBe` pure "state record interview.asked"
 
         it "fixes an unknown event by the only one the run takes" $
-            (unknownEvent g (runAt simplifying) "nope").fix
-                `shouldBe` "state record simplify_plan.done"
+            (unknownEvent g (runAt simplifying) "nope").fixes
+                `shouldBe` pure "state record simplify_plan.done"
 
         it "fixes an unknown event matching no step by state next" $
-            (unknownEvent g (runAt fueled) "nope").fix `shouldBe` "state next"
+            (unknownEvent g (runAt fueled) "nope").fixes `shouldBe` pure "state next"
 
         it "lists every event with no run, fixed by the help" $
             ( \failure ->
                 ( Text.isPrefixOf
                     "the events are gap, instructed, user_needed, research.spawned, "
                     failure.why
-                , failure.fix
+                , failure.fixes
                 )
             )
                 (anyEvent "nope")
-                `shouldBe` (True, "state help")
+                `shouldBe` (True, pure "state help")
 
         it "refuses a question id that is not open, malformed or not" $
-            [ (failure.what, failure.why, failure.fix)
+            [ (failure.what, failure.why, failure.fixes)
             | raw <- ["q1", "r1:99"]
             , Left failure <- [openQid (runAt fueled) raw]
             ]
-                `shouldBe` [ (what, "no question is open", "state pending")
+                `shouldBe` [ (what, "no question is open", pure "state pending")
                            | what <- ["question q1", "question r1:99"]
                            ]
 

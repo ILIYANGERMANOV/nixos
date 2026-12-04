@@ -247,6 +247,7 @@ import State.Run.Event (
 import State.Run.Event qualified as Event
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
+import State.Run.Id (EventRef (..))
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
@@ -499,7 +500,7 @@ data Refusal
     | -- | The run's row of 'State.Run.Ask.authority' does not allow it.
       NotAllowed Ask.Refusal
     | -- | A forward or answer naming another than whoever started the run.
-      NotAbove Above
+      NotAbove QId Above
     | -- | A ruling whose basis names a line this run never logged.
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
@@ -523,7 +524,7 @@ data Refusal
     | -- | A gap's status event naming a seq whose line is no gap of the run.
       UnknownGap Natural
     | -- | A status event for the gap of this seq, which closed already so.
-      GapClosed Natural Closure
+      GapClosed EventRef Closure
     | -- | The end of a span that is not open: never started, ended already, or lost to a restart.
       SpanNotOpen SpanId
     | EpicRefused Epic.Refusal
@@ -609,7 +610,7 @@ append g state envelope
     -- Written down from above, then given again by the run's own agent, or retried: still from above.
     | Answered qid answer by <- envelope.event
     , Just answer == heldAnswer state qid =
-        AlreadyLogged <$ fromAbove state.start.principal by
+        AlreadyLogged <$ fromAbove state.start.principal qid by
     -- The PR proposed already, proposed again: a retry, logged once.
     | GapMoved n move <- envelope.event
     , Just Gap.Again <- (`Gap.transition` move) . (.status) <$> lookup n state.gaps =
@@ -1068,7 +1069,7 @@ gapMoved state target move = case lookup target state.gaps of
                         ]
                     }
         Gap.Again -> Right state
-        Gap.Shut closure -> Left (GapClosed target closure)
+        Gap.Shut closure -> Left (GapClosed (EventRef state.run target) closure)
 
 {- | What the parent records when the agent leading its child run ended with
 no hand-back: an untasked child's stop, which closes it in the 'ledger'.
@@ -2174,7 +2175,7 @@ ruledOn state qid proposal = do
     let rung = rungOf state
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> Ask.rule rung asking.question.kind asking.question proposal
-        ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
+        ForwardsOnly -> Left (Ask.MayNotRule qid rung asking.question.kind)
     Right
         state {pending = close qid state.pending, rulings = state.rulings <> [ruling]}
 
@@ -2232,7 +2233,7 @@ forwarded state qid to = do
                 asking.question
             )
         )
-    fromAbove state.start.principal to
+    fromAbove state.start.principal qid to
     Right
         state
             { pending = adjust qid (\pending -> pending {waits = ForAnswer}) state.pending
@@ -2248,7 +2249,7 @@ answered state qid reply by = case heldAnswer state qid of
 firstAnswer :: RunState -> QId -> Reply -> Above -> Either Refusal RunState
 firstAnswer state qid reply by = do
     asking <- forwardedAsking qid state.pending
-    fromAbove state.start.principal by
+    fromAbove state.start.principal qid by
     Right
         state
             { pending = close qid state.pending
@@ -2369,10 +2370,10 @@ over state = case standingOf state of
     RunFinished -> True
 
 -- | Questions go up to, and answers come down from, whoever started the run.
-fromAbove :: Principal -> Above -> Either Refusal ()
-fromAbove principal named
+fromAbove :: Principal -> QId -> Above -> Either Refusal ()
+fromAbove principal qid named
     | named == deliver principal = Right ()
-    | otherwise = Left (NotAbove named)
+    | otherwise = Left (NotAbove qid named)
 
 overridden ::
     OpenGraph -> Natural -> RunState -> StateName -> Either Refusal RunState

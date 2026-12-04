@@ -10,9 +10,19 @@ import Numeric.Natural (Natural)
 import State.Artifact (Uri)
 import State.Category.Flow (AgentRole (..))
 import State.Run.Event (Event (..), Stop (..), StopReason (..))
-import State.Run.EventGen (bareGap, gapText, line, logOf, oneLine, started, uri)
+import State.Run.EventGen (
+    bareGap,
+    gapText,
+    line,
+    logOf,
+    oneLine,
+    run,
+    started,
+    uri,
+ )
 import State.Run.Fold (Append (..), Refusal (..), RunState (..), append, replay)
 import State.Run.Gap
+import State.Run.Id (EventRef (..))
 import State.Run.RunGen (g)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -102,7 +112,7 @@ spec = describe "State.Run.Gap" $ do
             cover 20 "then proposed" (isPropose move)
             cover 20 "then closed" (not (isPropose move))
             replayed [GapMoved 1 (Close closure), GapMoved 1 move]
-                === Left (GapClosed 1 closure)
+                === Left (GapClosed (EventRef run 1) closure)
 
         it "gives a gap the status its last accepted event set" . hedgehog $ do
             proposals <- forAll (Gen.list (Range.linear 0 5) (Gen.element [pr1, pr2]))

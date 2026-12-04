@@ -1,20 +1,36 @@
--- | Each refusal's code: one per constructor, stable, never @other@.
+{- | Each refusal's code: one per constructor, stable, never @other@; and
+each refusal's fix: shell lines that run as written once the agent's own
+slots are filled.
+-}
 module State.Cli.CodeSpec (spec) where
 
 import Data.Char (isAsciiLower)
+import Data.Foldable (toList)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
+import Data.Text (Text)
 import Data.Text qualified as Text
+import Hedgehog (Gen, annotateShow, assert, forAll, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph (..))
 import State.Category.Step (EventName (..), OutcomeName (..))
-import State.Cli.Command (CommandRefusal (..), refusalCode)
+import State.Cli.Command (
+    CommandRefusal (..),
+    Failure (..),
+    explainRefusal,
+    refusalCode,
+ )
 import State.Cli.Query (SqlRefusal (..))
+import State.Cli.Route (Segment (..), segments, stateCommands)
 import State.Golden (golden)
+import State.Protocol.Record (Slot (..), slotName)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
 import State.Role (Rung (..))
-import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..))
+import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
 import State.Run.Epic qualified as Epic
 import State.Run.Event (
@@ -30,73 +46,316 @@ import State.Run.Event (
 import State.Run.EventGen (
     absolutePath,
     epicNamed,
+    fuelSet,
+    genSliceId,
+    genTaskId,
     oneLine,
     requirementId,
     runId,
     sliceId,
  )
-import State.Run.Fold (Refusal (..))
+import State.Run.Fold (Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
-import State.Run.Id (Digest (..), EventId (..), EventRef (..))
-import State.Run.RunGen (g)
+import State.Run.Id (Digest (..), EventId (..), EventRef (..), sliceIdText)
+import State.Run.RunGen (g, loadSteps, runAt)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (EpicName, Url (..))
-import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import State.Table (Steps)
+import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
+import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
-spec = describe "refusalCode" $ do
-    it "names each refusal constructor by its code" $
-        golden
-            "refusal-codes.txt"
-            (Text.unlines (map ((.codeText) . refusalCode) samples))
+spec = do
+    steps <- runIO loadSteps
+    describe "refusalCode" $ do
+        it "names each refusal constructor by its code" $
+            golden
+                "refusal-codes.txt"
+                (Text.unlines (nub (map ((.codeText) . refusalCode) (samplesWith ids))))
 
-    it "gives no two constructors the same code" $
-        let codes = map refusalCode samples in nub codes `shouldBe` codes
+        it "gives no two constructors the same code" $
+            let codes = map refusalCode (constructorSamples ids)
+             in nub codes `shouldBe` codes
 
-    it "never names a refusal other" $
-        map refusalCode samples `shouldSatisfy` notElem (RefusalCode "other")
+        it "never names a refusal other" $
+            map refusalCode (samplesWith ids) `shouldSatisfy` notElem (RefusalCode "other")
 
-    it "spells every code in snake_case" $
-        map ((.codeText) . refusalCode) samples
-            `shouldSatisfy` all (Text.all (\c -> isAsciiLower c || c == '_'))
+        it "spells every code in snake_case" $
+            map ((.codeText) . refusalCode) (samplesWith ids)
+                `shouldSatisfy` all (Text.all (\c -> isAsciiLower c || c == '_'))
 
-    it "gives a wrapped refusal its inner code" $
-        map
+        it "gives a wrapped refusal its inner code" $
+            map
+                refusalCode
+                [ FoldRefused (NotAllowed (Ask.NoBasis ids.qid))
+                , FoldRefused (FanRefused (Task.WorkRefused (Work.AtWork ids.task)))
+                ]
+                `shouldBe` [RefusalCode "no_basis", RefusalCode "at_work"]
+
+        it "names a void that breaks the log void_breaks, whatever it breaks" $
             refusalCode
-            [ FoldRefused (NotAllowed (Ask.NoBasis qid))
-            , FoldRefused (FanRefused (Task.WorkRefused (Work.AtWork task)))
-            ]
-            `shouldBe` [RefusalCode "no_basis", RefusalCode "at_work"]
-
-    it "names a void that breaks the log void_breaks, whatever it breaks" $
-        refusalCode
-            ( FoldRefused
-                ( VoidBreaks
-                    3
-                    (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown task))))
+                ( FoldRefused
+                    ( VoidBreaks
+                        3
+                        (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown ids.task))))
+                    )
                 )
-            )
-            `shouldBe` RefusalCode "void_breaks"
+                `shouldBe` RefusalCode "void_breaks"
+
+    describe "explainRefusal's fix" $ do
+        it "prints each code's fix lines" $
+            golden "refusal-fixes.txt" (Text.unlines (concatMap fixLines (samplesWith ids)))
+
+        it
+            "runs as written once the agent's slots are filled: state commands, cd and && alone"
+            $ concatMap (problems steps) (samplesWith ids) `shouldBe` []
+
+        it "runs as written, and names the run's ids, whatever they are" . hedgehog $ do
+            drawn <- forAll genIds
+            concatMap (problems steps) (samplesWith drawn) === []
+            let missing =
+                    [ (code, fix)
+                    | refusal <- constructorSamples drawn
+                    , let code = codeOf refusal
+                    , (named, idText) <-
+                        [ (namesQid, qidText drawn.qid)
+                        , (namesTask, (\(TaskId t) -> t) drawn.task)
+                        , (namesSlice, sliceIdText drawn.slice)
+                        ]
+                    , code `elem` named
+                    , fix <- toList (fixesOf refusal)
+                    , not (idText `Text.isInfixOf` fix)
+                    , not ("state next" `Text.isPrefixOf` fix)
+                    ]
+            annotateShow missing
+            assert (null missing)
+
+        it "names each slot in lowercase words joined by dashes, in angle brackets" $
+            map slotName [minBound .. maxBound]
+                `shouldSatisfy` all (Text.all (\c -> isAsciiLower c || c `elem` ['-', '<', '>']))
+
+{- | What is wrong with each fix line of a refusal, once its slots are
+filled: nothing for a line that runs as written. Read by the gate hook's own
+shell reader, every segment is a @cd@ or a @state@ command that parses.
+-}
+problems :: Steps -> CommandRefusal -> [(Text, Text, Text)]
+problems steps refusal =
+    [ (code, fix, problem)
+    | fix <- toList (fixesOf refusal)
+    , problem <- lineProblems (fill fix)
+    ]
+  where
+    code = codeOf refusal
+    lineProblems line = case segments line of
+        Nothing -> ["the shell reader leaves it be"]
+        Just found ->
+            [ "a segment is neither cd nor a state command that parses"
+            | length found
+                /= length (filter isCd found) + length (stateCommands steps Nothing line)
+            ]
+                <> ["it runs no command" | null found, code `notElem` noCommand]
+                <> ["a placeholder is left" | "<" `Text.isInfixOf` line]
+                <> ["a $ outside \"$PWD\"" | "$" `Text.isInfixOf` Text.replace "\"$PWD\"" "" line]
+                <> ["a bare view" | [only] <- [found], isView only, code `notElem` viewOnly]
+                <> [ "state next off the list"
+                   | map (.tokens) found == [["state", "next"]]
+                   , code `notElem` continues
+                   ]
+    isCd segment = take 1 segment.tokens == ["cd"]
+    isView segment = case segment.tokens of
+        "state" : sub : _ -> sub `elem` ["show", "pending", "resume", "dump", "requirements", "sql"]
+        _ -> False
+
+{- | Where the remedy is to go on with the run or wait for a worker: its fix
+is @state next@ (D3), and only these codes' may be.
+-}
+continues :: [Text]
+continues =
+    [ "started_twice"
+    , "not_skippable"
+    , "still_open"
+    , "nothing_to_extend"
+    , "asked_twice"
+    , "not_pending"
+    , "answered_otherwise"
+    , "never_asked_of"
+    , "still_running"
+    , "spawned_twice"
+    , "unknown_child"
+    , "child_over"
+    , "at_work"
+    , "awaits_user"
+    , "busy"
+    , "unmerged"
+    , "task_merged"
+    , "unsettled"
+    , "unstopped"
+    , "not_live"
+    , "version_done"
+    , "out_of_retries"
+    , "out_of_successors"
+    , "reviewer_locked"
+    , "unknown_reviewer"
+    , "reviewer_exists"
+    , "reviewer_dropped"
+    , "not_at_fan"
+    , "span_not_open"
+    , "epic_exists"
+    ]
+
+{- | Where the value the fix needs is listed only by a view the refusal
+cannot hold (the run's gaps, needs, instructions or requirements), or the
+refused command is a query itself: its fix is that view, with what to do
+next in its comment.
+-}
+viewOnly :: [Text]
+viewOnly =
+    [ "unknown_event"
+    , "outside_run_tree"
+    , "no_open_need"
+    , "no_active_instruction"
+    , "unknown_gap"
+    , "requirement_unjudged"
+    , "grouped_not_live"
+    , "groups_overlap"
+    , "requirement_ungrouped"
+    , "too_many_groups"
+    , "sql_not_read_only"
+    , "sql_not_one_statement"
+    , "sql_error"
+    ]
+
+-- | Where no command makes the remedy: a missing file is written by the agent.
+noCommand :: [Text]
+noCommand = ["file_unreadable"]
+
+-- | The codes whose every fix but @state next@ names the refusal's question, task or slice.
+namesQid, namesTask, namesSlice :: [Text]
+namesQid =
+    [ "already_forwarded"
+    , "not_forwarded"
+    , "is_parked"
+    , "may_not_rule"
+    , "must_answer"
+    , "no_basis"
+    , "not_above"
+    , "unknown_basis"
+    ]
+namesTask =
+    [ "unknown_task"
+    , "task_exists"
+    , "task_cycle"
+    , "task_needed"
+    , "not_a_round"
+    , "not_its_round"
+    ]
+namesSlice =
+    [ "unknown_slice"
+    , "slice_exists"
+    , "slice_cycle"
+    , "slice_needed"
+    , "unstopped"
+    , "version_done"
+    , "out_of_retries"
+    , "out_of_successors"
+    , "never_sent"
+    ]
+
+-- | The code, then each fix line, as the golden lists them.
+fixLines :: CommandRefusal -> [Text]
+fixLines refusal = codeOf refusal : map ("  fix: " <>) (toList (fixesOf refusal))
+
+codeOf :: CommandRefusal -> Text
+codeOf = (.codeText) . refusalCode
+
+{- | The fixes at a run past its Fuel step, where the run takes the gather's
+events: a refusal's fix is told where the run is.
+-}
+fixesOf :: CommandRefusal -> NonEmpty Text
+fixesOf = (.fixes) . explainRefusal g Balanced (runAt [fuelSet Balanced]).at
+
+-- | The line with each slot filled as an agent would: a free-text value holds a space.
+fill :: Text -> Text
+fill line =
+    foldr (\s -> Text.replace (slotName s) (filler s)) line [minBound .. maxBound]
+  where
+    filler = \case
+        WhySlot -> "it is so"
+        AnswerSlot -> "yes please"
+        CostSlot -> "an hour"
+        BriefSlot -> "do the thing"
+        TextSlot -> "it must hold"
+        QuestionSlot -> "which one, a or b?"
+        TitleSlot -> "a title"
+        -- A task's, slice's and epic's id, and a group's reviewer's.
+        IdSlot -> "G9"
+        BranchSlot -> "feat-x"
+        ShaSlot -> "0123456789abcdef0123456789abcdef01234567"
+        PrSlot -> "https://github.com/o/r/pull/1"
+        SeqSlot -> "3"
+        NotesSlot -> "/tmp/notes-x/"
+        OwnerSlot -> "o"
+        RepoSlot -> "r"
+        SlugSlot -> "s"
+
+-- | The ids a refusal names: the run's, its question, task, slice and reviewer.
+data Ids = Ids
+    { run :: RunId
+    , qid :: QId
+    , task :: TaskId
+    , slice :: SliceId
+    , reviewer :: ReviewerId
+    }
+    deriving stock (Show)
+
+ids :: Ids
+ids =
+    Ids
+        (runId "r7f2")
+        (QId (runId "r7f2") 2)
+        (TaskId "t1")
+        (sliceId "s1")
+        (LaneId BlockersLane)
+
+{- | Ids as the kernel mints them. A run id from a hand-edited log may hold
+any text but a colon or a line break; a fix naming such a one is not quoted.
+-}
+genIds :: Gen Ids
+genIds = do
+    run <- runId . ("r" <>) <$> Gen.text (Range.linear 1 8) Gen.alphaNum
+    seq' <- Gen.integral (Range.linear 0 1000)
+    Ids run (QId run seq')
+        <$> genTaskId
+        <*> genSliceId
+        <*> pure (LaneId BlockersLane)
+
+-- | Every refusal: one per constructor, then the reviewer's of the codes a slice shares.
+samplesWith :: Ids -> [CommandRefusal]
+samplesWith given = constructorSamples given <> reviewerVariants given
 
 {- | One refusal per constructor, in declaration order, but a fan-out's in
 the order the golden first listed them, each new one after them. A constructor added
 without a sample here goes unchecked for a distinct code: the no-@_@ case of
 'refusalCode' proves only that it has one.
 -}
-samples :: [CommandRefusal]
-samples =
+constructorSamples :: Ids -> [CommandRefusal]
+constructorSamples given =
     map FoldRefused folds
         <> [ FileUnreadable (absolutePath "/work/gone.md")
-           , UnknownEvent (EventRef run 9)
-           , OutsideRunTree (EventRef run 10) (runId "a1b2")
+           , UnknownEvent (EventRef given.run 9)
+           , OutsideRunTree (EventRef given.run 10) (runId "a1b2")
            , SqlRefused SqlNotReadOnly
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
            , ReReviewLeft (requirementId 2 :| [])
            ]
   where
+    task = given.task
+    slice = given.slice
+    qid = given.qid
+    run = given.run
     folds =
         [ NotStarted
         , StartedTwice
@@ -114,11 +373,11 @@ samples =
         , NotForwarded qid
         , IsParked qid
         , AnsweredOtherwise qid (Chose "yes")
-        , NotAllowed (Ask.MayNotRule Lead Design)
-        , NotAllowed (Ask.MustAnswer Worker Fact)
+        , NotAllowed (Ask.MayNotRule qid Lead Design)
+        , NotAllowed (Ask.MustAnswer qid Worker Fact)
         , NotAllowed (Ask.NeverAskedOf User Stuck)
         , NotAllowed (Ask.NoBasis qid)
-        , NotAbove TheUser
+        , NotAbove qid TheUser
         , UnknownBasis qid (Hashed (Digest "00000000deadbeef"))
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown task)))
         , FanRefused (Task.WorkRefused (Work.StillRunning task run))
@@ -138,12 +397,13 @@ samples =
         , FanRefused (Task.Taken task 3)
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Cycle (task :| []))))
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Dropped task)))
-        , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Needed task (task :| []))))
+        , FanRefused
+            (Task.WorkRefused (Work.ChildGraph (Work.Needed task (TaskId "t9" :| []))))
         , SliceRefused (Work.SpanGraph (Work.Unknown slice))
         , SliceRefused (Work.SpanGraph (Work.Exists slice))
         , SliceRefused (Work.SpanGraph (Work.Cycle (slice :| [])))
         , SliceRefused (Work.SpanGraph (Work.Dropped slice))
-        , SliceRefused (Work.SpanGraph (Work.Needed slice (slice :| [])))
+        , SliceRefused (Work.SpanGraph (Work.Needed slice (sliceId "s9" :| [])))
         , SliceRefused (Work.Unsettled (slice :| []))
         , SliceRefused (Work.Full 8)
         , SliceRefused (Work.Unstopped slice)
@@ -156,10 +416,13 @@ samples =
         , RequirementRefused (Requirement.Unknown requirement)
         , RequirementRefused (Requirement.Dropped requirement)
         , RequirementRefused (Requirement.Taken requirement)
-        , ReviewerRefused (Reviewer.KeptLocked reviewer)
-        , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Unknown reviewer)))
-        , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists reviewer)))
-        , ReviewerRefused (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped reviewer)))
+        , ReviewerRefused (Reviewer.KeptLocked given.reviewer)
+        , ReviewerRefused
+            (Reviewer.SpanRefused (Work.SpanGraph (Work.Unknown given.reviewer)))
+        , ReviewerRefused
+            (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists given.reviewer)))
+        , ReviewerRefused
+            (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped given.reviewer)))
         , Unjudged (requirement :| [])
         , Ungroupable (Requirement.NotLive (requirement :| []))
         , Ungroupable (Requirement.Overlapping (requirement :| []))
@@ -170,7 +433,7 @@ samples =
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
         , UnknownGap 5
-        , GapClosed 5 (Gap.WontFix (oneLine "out of scope"))
+        , GapClosed (EventRef run 5) (Gap.WontFix (oneLine "out of scope"))
         , SpanNotOpen (SpanId 6)
         , EpicRefused (Epic.EpicExists epic)
         , EpicRefused (Epic.EpicNotOpen epic)
@@ -183,23 +446,23 @@ samples =
         first : _ -> first
         [] -> error "the engineer's graph has no cap"
 
-run :: RunId
-run = runId "r7f2"
-
-qid :: QId
-qid = QId run 2
-
-task :: TaskId
-task = TaskId "t1"
+-- | The reviewer's refusals of the codes a slice's share: the same code, its own fix.
+reviewerVariants :: Ids -> [CommandRefusal]
+reviewerVariants given =
+    map
+        (FoldRefused . ReviewerRefused . Reviewer.SpanRefused)
+        [ Work.Unsettled (given.reviewer :| [])
+        , Work.Full 3
+        , Work.Unstopped given.reviewer
+        , Work.NotLive given.reviewer (Work.Revision 2)
+        , Work.VersionDone given.reviewer (Work.Revision 1)
+        , Work.OutOfRetries given.reviewer (Work.Revision 1)
+        , Work.OutOfSuccessors given.reviewer (Work.Revision 1)
+        , Work.NeverSent given.reviewer (Work.Revision 1)
+        ]
 
 requirement :: Requirement.RequirementId
 requirement = requirementId 1
-
-reviewer :: ReviewerId
-reviewer = LaneId BlockersLane
-
-slice :: SliceId
-slice = sliceId "s1"
 
 epic :: EpicName
 epic = epicNamed "auth"

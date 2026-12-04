@@ -1134,7 +1134,7 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "refuses to send the user a question the run's row must answer itself" $
             ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?") mempty
-                `shouldBe` Left (MustAnswer Lead Fact)
+                `shouldBe` Left (MustAnswer (QId run 1) Lead Fact)
   where
     -- The user reads the question as the turn's last text, so no tool call may follow it;
     -- the line names how to record the answer, under the question's id.
