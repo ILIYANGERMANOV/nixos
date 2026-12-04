@@ -248,9 +248,9 @@ in
     };
     interview = {
       runner = "inline";
-      task = "Gather: interview as `~/.claude/skills/grilling/SKILL.md` says - read it first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.";
-      # The task reads grilling by path, so grilling must stay installed in
-      # every profile the engineer runs in.
+      task = "Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.";
+      # The task reads grilling's SKILL.md (agent.md says where skills live),
+      # so grilling must stay installed in every profile the engineer runs in.
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;

@@ -32,7 +32,7 @@ let
     "android" # Android and Kotlin Multiplatform builds on the factory's global toolchain, read by path, factory only
     "address-pr-feedback" # /address-pr-feedback - answer PR review threads, explicit invocation only
     "architect" # /architect - design talk on abstraction levels on the state kernel: an issue, a doc or one child engineer; the chief loads it
-    "category-theory-doc" # Category Theory model of a design, /category-theory-doc or read by path
+    "category-theory-doc" # Category Theory model of a design; a user command (/category-theory-doc) with no reader until the standards-plan lens reads it by path (#612 task p3)
     "chief" # /chief - one run per session that routes each request to a flow, a block, a discussion or a direct fix, explicit invocation only
     "domain-modeling" # fork of mattpocock's domain-modeling, read by path when a task changes the domain model
     "engineer" # /engineer - deliver a feature end to end; preloaded by the engineer agent

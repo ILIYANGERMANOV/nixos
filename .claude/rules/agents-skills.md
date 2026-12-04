@@ -29,7 +29,9 @@ A skill most sessions never use is never preloaded or listed: it sets the
 Claude Code field `disable-model-invocation: true` (not `skillOverrides`: the
 field travels to OpenCode and the budget reads it), and its reader's prose says
 "read `~/.claude/skills/<name>/SKILL.md` when <trigger>". Nothing calls it with
-the Skill tool. Where it stays installed: `agents-profiles.md`.
+the Skill tool. The one exception is a user command with no reader yet: the
+user types `/<name>`, and its `skills/default.nix` comment names the task that
+adds a reader. Where it stays installed: `agents-profiles.md`.
 
 ### Adding a skill
 
