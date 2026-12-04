@@ -2299,9 +2299,7 @@ handOver steps handover = do
                             <> foldMap
                                 (\w -> "handover " <> numberedText run.state.run w.envelope.seq <> "\n")
                                 [w | w <- written, HandedOver _ <- [w.envelope.event]]
-                            <> "resume with: "
-                            <> resumeInit run.state.run
-                            <> "\n"
+                            <> handedOverAdvice run.state.run handover.reason
                     drain = drainOf steps run.state
                     -- The drain finished only once no agent is at work, whatever the reason.
                     drained =
@@ -2325,6 +2323,20 @@ handOver steps handover = do
                         -- so the log has nothing to warn of; the agent fills and reruns.
                         (missing : more, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
             )
+
+{- | What a handover says to run next. A context handover ends with
+'nextLine': @state next@ names the relay that starts the successor, while a
+@resume with:@ line misled a predecessor into taking its own run over. A
+user's handover leaves the session leading, so it names the init a fresh
+agent runs.
+-}
+handedOverAdvice :: RunId -> Event.HandoverReason -> Text
+handedOverAdvice run = \case
+    Event.Context -> nextLine
+    Event.User -> resumeLine
+    Event.Crash -> resumeLine
+  where
+    resumeLine = "resume with: " <> resumeInit run <> "\n"
 
 -- | A context handover refused while agents are at work: exit 2.
 stillAtWork :: Failure

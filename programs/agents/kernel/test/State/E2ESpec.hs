@@ -3866,7 +3866,7 @@ spec = describe "the state binary" $ do
                     filter (Text.isPrefixOf "goal: ") resumed `shouldBe` ["goal: state brief"]
 
                 it "refuse a handover with no goal, then take it once the goal is logged" $ \repo -> do
-                    run <- startedRun bin repo
+                    _ <- startedRun bin repo
                     let handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                     before' <- logLines bin repo
 
@@ -3884,7 +3884,7 @@ spec = describe "the state binary" $ do
                         `shouldBe` ( 2
                                    , ["fix: state record instructed goal '<the user's request, word for word>'"]
                                    , before'
-                                   , ["resume with: state init --resume " <> run]
+                                   , ["next: state next"]
                                    )
 
                 it "let a typed /engineer edit and commit once its state init bound it" $ \repo -> do
