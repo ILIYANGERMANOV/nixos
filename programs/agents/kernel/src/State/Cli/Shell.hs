@@ -4415,7 +4415,8 @@ takeOverRun run here = do
                 files <- restored loaded
                 packet <- resumePacket (Just run) Nothing
                 pure
-                    ( (\text -> runLines "resumed" run <> files <> cd <> text <> renderBinding run <> "\n")
+                    ( ( \text -> runLines "resumed" run <> files <> cd <> text <> renderBinding run <> "\n"
+                      )
                         <$> packet
                     )
     ownGone path =

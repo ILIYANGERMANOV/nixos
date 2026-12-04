@@ -109,18 +109,24 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
             (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
-    it "tells a predecessor denied a spawn after its handover to run what state next prints" $ \world -> do
-        _ <- boundLead world
-        drained world
-        _ <- succeeded =<< state world goal
-        _ <- succeeded =<< state world handover
+    it
+        "tells a predecessor denied a spawn after its handover to run what state next prints"
+        $ \world -> do
+            _ <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
 
-        denied <- hook world "route" (spawned "implementer")
+            denied <- hook world "route" (spawned "implementer")
 
-        denialOf denied
-            `shouldSatisfy` maybe
-                False
-                (\said -> all (`Text.isInfixOf` said) ["unless it is recorded", "what `state next` prints"])
+            denialOf denied
+                `shouldSatisfy` maybe
+                    False
+                    ( \said ->
+                        all
+                            (`Text.isInfixOf` said)
+                            ["unless it is recorded", "what `state next` prints"]
+                    )
 
     it "lets a session resumed by hand after a drain with no handover spawn" $ \world -> do
         run <- boundLead world

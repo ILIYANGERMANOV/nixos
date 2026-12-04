@@ -813,7 +813,10 @@ spec = describe "state-hook over the doubles" $ do
 
                 _ <-
                     succeeded
-                        =<< hook world "bind" (leadInitRan (Text.unlines (drop (length resumed - 1) resumed)))
+                        =<< hook
+                            world
+                            "bind"
+                            (leadInitRan (Text.unlines (drop (length resumed - 1) resumed)))
 
                 fileBytes world (bindings <> "/main")
                     `shouldReturn` Just (encodeUtf8 ("run " <> run <> "\n"))

@@ -168,7 +168,12 @@ spec = describe "State.Protocol.Relay" $ do
                     by = map (\envelope -> envelope {session = Just session})
                  in ( said <> [crossed]
                     , logged
-                        <> by (zipWith line [fromIntegral (length logged) + 1 ..] (map (SelfResumed . crossedStep (Tokens now)) crossed))
+                        <> by
+                            ( zipWith
+                                line
+                                [fromIntegral (length logged) + 1 ..]
+                                (map (SelfResumed . crossedStep (Tokens now)) crossed)
+                            )
                     )
         it "crosses each limit once, at the first call at or past it" $
             fst (calls predecessor [90, 150, 180, 210, 260])
@@ -178,7 +183,8 @@ spec = describe "State.Protocol.Relay" $ do
         it "logs each limit the context reached once, whatever calls the hook saw"
             . hedgehog
             $ do
-                sizes <- forAll (Gen.list (Range.linear 1 10) (Gen.integral (Range.linear 0 300)))
+                sizes <-
+                    forAll (Gen.list (Range.linear 1 10) (Gen.integral (Range.linear 0 300)))
                 let said = concat (fst (calls predecessor sizes))
                     top = maximum sizes
                 said === [WarnCrossed | top >= 100] <> [StopCrossed | top >= 200]
