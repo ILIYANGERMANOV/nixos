@@ -40,15 +40,18 @@ module State.Run.RunGen (
     runAt,
     runUnder,
     loadSteps,
+    loadStepsWith,
     genAccepted,
     genAcceptedOn,
     outcomeOf,
 ) where
 
+import Data.Aeson (eitherDecodeFileStrict, encode)
 import Data.Aeson.Encoding (Encoding, encodingToLazyByteString, list)
 import Data.ByteString.Lazy qualified as LBS
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
@@ -555,10 +558,14 @@ runUnder from events = either (error . show) id (replay g (logOf (Started from :
 
 -- | The flows' step table and the roles' families the build exports as STATE_STEPS and STATE_ROLES (kernel/default.nix).
 loadSteps :: IO Steps
-loadSteps = do
-    roles <- LBS.readFile =<< getEnv "STATE_ROLES"
+loadSteps = loadStepsWith Map.empty
+
+-- | 'loadSteps' with these roles, each named with its family, added to the build's list.
+loadStepsWith :: Map Text Text -> IO Steps
+loadStepsWith members = do
+    listed <- either fail pure =<< eitherDecodeFileStrict =<< getEnv "STATE_ROLES"
     table <- LBS.readFile =<< getEnv "STATE_STEPS"
     either
         (fail . Text.unpack . Text.unlines)
         pure
-        (parseRoles roles >>= (`parseSteps` table))
+        (parseRoles (encode (Map.union members listed)) >>= (`parseSteps` table))

@@ -131,7 +131,6 @@ let
         fence = null;
         example = false;
         examples = false;
-        section = null;
         headings = [ ];
         sentence = false;
         found = 0;
@@ -170,7 +169,7 @@ let
       closes = builtins.match " {0,3}(`+|~+)[[:space:]]*" line;
       heading = builtins.match "## (.+)" line;
       trimmed = lib.trim line;
-      inExample = s.section == "Example";
+      inExample = s.headings != [ ] && lib.last s.headings == "Example";
     in
     if s.fence != null then
       s
@@ -193,12 +192,8 @@ let
         bare = s.bare + (if inExample && !s.examples then 1 else 0);
       }
     else if heading != null then
-      s
-      // {
-        section = lib.trim (lib.head heading);
-        headings = s.headings ++ [ (lib.trim (lib.head heading)) ];
-      }
-    else if s.section == null && trimmed != "" then
+      s // { headings = s.headings ++ [ (lib.trim (lib.head heading)) ]; }
+    else if s.headings == [ ] && trimmed != "" then
       s // { sentence = true; }
     else
       s;

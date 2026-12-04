@@ -14,9 +14,9 @@
 # `steps` is the flows' step table as JSON (programs/agents/flows), which the
 # suite holds equal to the kernel's steps. `roles` is each role's family as
 # JSON (programs/agents/roles), baked into the wrapper as the table is, so a
-# hook, a sandbox or a bare `env -i state` reads it with no caller's help. `vocabulary` is the hook contract's
-# names (programs/agents/hooks/vocabulary.json), which the suite holds the hook's
-# enums to.
+# hook, a sandbox or a bare `env -i state` reads it with no caller's help.
+# `vocabulary` is the hook contract's names (programs/agents/hooks/vocabulary.json),
+# which the suite holds the hook's enums to.
 {
   pkgs,
   # programs/haskell: the dev shell, runners and lint check.

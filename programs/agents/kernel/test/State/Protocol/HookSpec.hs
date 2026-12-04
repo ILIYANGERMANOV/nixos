@@ -23,7 +23,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (forAll, (===))
+import Hedgehog (evalIO, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Artifact (absPath)
@@ -67,6 +67,7 @@ import State.Run.RunGen (
     commit,
     g,
     loadSteps,
+    loadStepsWith,
     pickOf,
     plainTask,
     reviewGraph,
@@ -77,7 +78,7 @@ import State.Run.RunGen (
 import State.Run.Trigger (Trigger (..))
 import State.Step.Build (Outcome (..), Sing (Refactor))
 import State.Step.Review (Outcome (..))
-import State.Table (Steps, agentRoles, parseRoles, parseSteps)
+import State.Table (Steps, agentRoles, families)
 import System.Environment (getEnv)
 import Test.Hspec (
     Spec,
@@ -647,19 +648,6 @@ spec = describe "the hooks" $ do
                 `shouldBe` replicate 5 Nothing
 
     describe "a family's member" $ do
-        -- The build's roles, to which each case adds its members (kernel/default.nix).
-        table <- runIO (LBS.readFile =<< getEnv "STATE_STEPS")
-        listed <-
-            runIO
-                ( either fail pure
-                    =<< eitherDecodeFileStrict @(Map Text Text)
-                    =<< getEnv "STATE_ROLES"
-                )
-        let withMembers members =
-                either
-                    (error . show)
-                    id
-                    (parseRoles (encode (Map.union members listed)) >>= (`parseSteps` table))
         it
             "opens, follows, warns on and closes its family's fan as its head does, for any member listed"
             . hedgehog
@@ -674,15 +662,15 @@ spec = describe "the hooks" $ do
                                     <*> Gen.element ["researcher", "reviewer"]
                                 )
                         )
-                let steps' = withMembers members
+                steps' <- evalIO (loadStepsWith members)
                 for_ (Map.toList members) $ \(name, family) -> do
                     fanOf steps' (AgentRole name) === fanOf steps' (AgentRole family)
                     trackedRole steps' (agentOf name)
                         === (AgentRole name <$ trackedRole steps' (agentOf family))
 
         it "is its own head for every role the build lists, which runs as its family" $
-            for_ (Map.toList listed) $ \(name, family) ->
-                fanOf steps (AgentRole name) `shouldBe` fanOf steps (AgentRole family)
+            for_ (families steps) $ \(member, family) ->
+                fanOf steps member `shouldBe` fanOf steps family
 
     describe "hook record ids" $ do
         let ids =

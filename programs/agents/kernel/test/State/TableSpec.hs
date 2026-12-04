@@ -23,7 +23,7 @@ import State.Category.Step (
     StateName (..),
  )
 import State.Role (FlowName)
-import State.Run.RunGen (flowGraph, loadSteps)
+import State.Run.RunGen (flowGraph, loadSteps, loadStepsWith)
 import State.Step.Catalog (AnyStep (..), stepNamed)
 import State.Table (
     Row (..),
@@ -71,14 +71,9 @@ spec = describe "State.Table" $ do
             steps <- loadSteps
             familyOf steps (AgentRole "Explore") `shouldBe` AgentRole "Explore"
 
-        it "puts a member in its head's family, under its own name" $
-            either
-                (const Nothing)
-                (\steps -> Just (familyOf steps (AgentRole "spike")))
-                ( parseRoles (encode (withRoles [("spike", "researcher")]))
-                    >>= (`parseSteps` table)
-                )
-                `shouldBe` Just (AgentRole "researcher")
+        it "puts a member in its head's family, under its own name" $ do
+            steps <- loadStepsWith (Map.singleton "spike" "researcher")
+            familyOf steps (AgentRole "spike") `shouldBe` AgentRole "researcher"
 
         it "refuses a family that names no role" $
             roleProblems (withRoles [("spike", "scout")])

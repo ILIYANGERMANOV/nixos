@@ -198,10 +198,10 @@ newWorld = do
         World
             { env =
                 Map.fromList
-                    [("STATE_STEPS", stepsPath), ("STATE_ROLES", rolesPath), ("HOME", "/home")]
+                    [("STATE_STEPS", stepsPath), ("STATE_ROLES", rolesFile), ("HOME", "/home")]
             , disk =
                 Disk
-                    { files = Map.fromList [(stepsPath, steps), (rolesPath, roles)]
+                    { files = Map.fromList [(stepsPath, steps), (rolesFile, roles)]
                     , dirs = Set.fromList ["/", "/etc", "/work", "/work/.git"]
                     , cwd = "/work"
                     }
@@ -218,7 +218,6 @@ newWorld = do
             }
   where
     stepsPath = "/etc/steps.json"
-    rolesPath = rolesFile
 
 -- | Where the world keeps the roles' families @STATE_ROLES@ names ('joinFamily').
 rolesFile :: FilePath

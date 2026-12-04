@@ -4,8 +4,8 @@
 # visible diff that says a change costs every agent more start-up context.
 # It also holds the rendered subagents to their contract: an allowlist of tools
 # with no MCP, only fields that are known (fixtures/ proves an unknown one and a
-# bad cacheTtl fail), every preload installed, and the
-# factory section in the factory's render alone, and every flavor's settings to
+# bad cacheTtl fail), every preload installed, and the factory section in the
+# factory's render alone, and every flavor's settings to
 # running the state hooks and the guards through the adapter, and nothing else,
 # and to denying the picker, as every question is text. Every flavor's lead
 # instructions carry the engineering topic.
