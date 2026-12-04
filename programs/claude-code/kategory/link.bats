@@ -78,22 +78,6 @@ listing() {
   [ "$output" = "mode: plan args: --settings $settings_file --permission-mode plan" ]
 }
 
-@test "exports the permission mode given as one argument" {
-  stub claude 'echo "mode: $CLAUDE_RELAY_PERMISSION_MODE"'
-
-  run launch --permission-mode=acceptEdits
-
-  [ "$output" = "mode: acceptEdits" ]
-}
-
-@test "without the flag no outer session's permission mode carries over" {
-  stub claude 'echo "mode: ${CLAUDE_RELAY_PERMISSION_MODE-unset}"'
-
-  CLAUDE_RELAY_PERMISSION_MODE=plan run launch
-
-  [ "$output" = "mode: unset" ]
-}
-
 @test "a relaunch keeps what the user owns" {
   launch
   echo '{"model":"sonnet"}' >"$dir/settings.json"

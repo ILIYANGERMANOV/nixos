@@ -43,13 +43,21 @@ spec = describe "State.Protocol.Relay" $ do
             events <- forAll genLog
             assert (not (granted (relay standing Busy events)))
 
-        it "never relays a run that handed over 50 times or more" . hedgehog $ do
+        it "never relays a run past its 50th handover" . hedgehog $ do
             standing <- forAll genStanding
             drain <- forAll genDrain
             events <- forAll genLog
-            cover 5 "at the cap" (restarts events >= maxRestarts)
+            cover 5 "past the cap" (restarts events > maxRestarts)
             assert
-                (restarts events < maxRestarts || not (granted (relay standing drain events)))
+                (restarts events <= maxRestarts || not (granted (relay standing drain events)))
+
+        it "starts the 50th successor and refuses the 51st" . hedgehog $ do
+            handover <- forAll genHandover
+            let handedOver n = replicate n handover
+            ( relay RunActive Drained (handedOver 50)
+                , relay RunActive Drained (handedOver 51)
+                )
+                === (Relay 50, Refuse RestartCap)
 
         it
             "relays a fresh handover of a drained, active run under the cap, as its restart"
@@ -60,7 +68,7 @@ spec = describe "State.Protocol.Relay" $ do
                 let handedOver = events <> [handover]
                 cover 5 "past an earlier launch" (any launched events)
                 relay RunActive Drained handedOver
-                    === if restarts handedOver < maxRestarts
+                    === if restarts handedOver <= maxRestarts
                         then Relay (restarts handedOver)
                         else Refuse RestartCap
 
@@ -109,6 +117,17 @@ spec = describe "State.Protocol.Relay" $ do
                 modeOf (Just predecessor) (by predecessor handedOver) === HandsOver HandedOn
                 modeOf (Just successorSession) (by predecessor handedOver) === Leads
                 modeOf Nothing (by predecessor handedOver) === Leads
+
+        it "leaves a later session leading after a drain with no handover"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                let drained = events <> [SelfResumed (DrainStarted (Tokens 1))]
+                    by session = map (\envelope -> envelope {session = Just session})
+                modeOf (Just predecessor) (by predecessor (numbered drained))
+                    === HandsOver Drains
+                modeOf (Just successorSession) (by predecessor (numbered drained))
+                    === Leads
 
         it "starts at the warn limit and lasts past the hard stop" . hedgehog $ do
             events <- forAll genLog

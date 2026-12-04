@@ -67,9 +67,11 @@ relay() {
 # approval is the user's alone. Each write is read back, and tried once more
 # if Claude Code wrote the file over it meanwhile.
 trust_worktree() {
-  local dir=$1 main attempt
+  local dir=$1 worktrees main attempt
   local -a write
-  main=$(git -C "$dir" worktree list --porcelain | sed -n '1s/^worktree //p')
+  # Outside a repository there is no main checkout: an empty one, never trusted.
+  worktrees=$(git -C "$dir" worktree list --porcelain) || worktrees=
+  main=$(sed -n '1s/^worktree //p' <<<"$worktrees")
   # shellcheck disable=SC2310 # predicates
   if trusted "$dir"; then
     write=(remote_dialog_seen)
@@ -79,9 +81,8 @@ trust_worktree() {
     return 1
   fi
   for attempt in 1 2; do
-    "${write[@]}"
-    # shellcheck disable=SC2310 # a predicate
-    asks_nothing "$dir" && return 0
+    # shellcheck disable=SC2310 # a failed write is retried, as one written over
+    "${write[@]}" && asks_nothing "$dir" && return 0
     echo "claude-relay: trust write $attempt of 2 did not hold" >&2
   done
   return 1
@@ -90,7 +91,8 @@ trust_worktree() {
 # linux-systemd, linux or darwin: where the successor starts, as the run's log records it.
 platform_of() {
   local os
-  os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  os=$(uname -s)
+  os=${os,,}
   if [ "$os" = linux ] && systemctl --user show-environment >/dev/null 2>&1; then
     echo linux-systemd
   else

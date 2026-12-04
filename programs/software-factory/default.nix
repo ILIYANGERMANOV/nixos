@@ -104,14 +104,14 @@ let
             pkgs.jq
             pkgs.flock
           ];
-          text = ''
-            ${text}
-            ${settings}
-            ${fragment ./lock.sh}
-            ${fragment ./trust.sh}
-            ${fragment ./serve.sh}
-            main "$@"
-          '';
+          text = lib.concatLines [
+            text
+            settings
+            (fragment ./lock.sh)
+            (fragment ./trust.sh)
+            (fragment ./serve.sh)
+            ''main "$@"''
+          ];
         };
     in
     {

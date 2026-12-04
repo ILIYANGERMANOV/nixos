@@ -25,23 +25,32 @@ remote_dialog_seen() {
 }
 
 # write_claude_json <jq args>: the file through jq, written beside it and
-# renamed over it, so Claude Code never reads half a file.
+# renamed over it, so Claude Code never reads half a file. It fails, the file
+# untouched, unless jq wrote a JSON object: the file holds the user's login,
+# MCP servers and projects. Each step's status is checked here, as a caller
+# may run it where errexit is off (`if ! trust_worktree`).
 write_claude_json() {
   local config tmp
   config=$(claude_json)
-  [ -f "$config" ] || echo '{}' >"$config"
-  tmp=$(mktemp "$config.XXXXXX")
-  jq "$@" "$config" >"$tmp"
-  mv "$tmp" "$config"
+  [ -f "$config" ] || echo '{}' >"$config" || return
+  tmp=$(mktemp "$config.XXXXXX") || return
+  if jq "$@" "$config" >"$tmp" && jq -e 'type == "object"' "$tmp" >/dev/null; then
+    mv "$tmp" "$config"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 # trusted <dir>: whether Claude Code trusts <dir>: its own record or any
-# parent folder's accepted the dialog.
+# parent folder's accepted the dialog. No directory (a failed lookup) is not
+# trusted; a relative one is walked up to ".".
 trusted() {
   local dir=$1 config
   local -a up=()
+  [ -n "$dir" ] || return 1
   config=$(claude_json)
-  while [ "$dir" != / ]; do
+  while [ "$dir" != / ] && [ "$dir" != . ]; do
     up+=("$dir")
     dir=$(dirname "$dir")
   done

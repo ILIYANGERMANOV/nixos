@@ -131,14 +131,7 @@ let
   # that records how it started.
   relayE2e =
     let
-      fakeClaude = pkgs.writeShellScript "fake-claude" ''
-        out=$PWD/../successor
-        mkdir -p "$out"
-        pwd -P >"$out/cwd"
-        echo "$*" >"$out/args"
-        env >"$out/env"
-        exec sleep 600
-      '';
+      fakeClaude = pkgs.writeShellScript "fake-claude" (builtins.readFile ./relay/fakes/claude.sh);
       relay = import ./relay {
         inherit pkgs lib;
         claude = [ "${fakeClaude}" ];

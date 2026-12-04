@@ -60,11 +60,14 @@ let
     file: file.hasExt "nix"
   ) root) ./shell-limits-check.nix;
 
-  # Plus the fragment list load.bats assembles the Claude wrapper from.
+  # Plus the fragment list load.bats assembles the Claude wrapper from, and
+  # the factory's trust.sh, which relay.bats assembles claude-relay with.
   scriptSuites = source (
-    lib.fileset.union (lib.fileset.fileFilter (file: file.name == "fragments") (
-      root + "/programs/claude-code"
-    )) (lib.fileset.difference shellFiles (root + "/programs/software-factory"))
+    lib.fileset.unions [
+      (lib.fileset.fileFilter (file: file.name == "fragments") (root + "/programs/claude-code"))
+      (lib.fileset.difference shellFiles (root + "/programs/software-factory"))
+      (root + "/programs/software-factory/trust.sh")
+    ]
   );
   githubSource = source (root + "/.github");
   shellSource = source shellFiles;

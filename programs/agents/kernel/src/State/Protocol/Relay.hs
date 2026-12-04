@@ -14,10 +14,11 @@ lies far beyond (@hooks/context.json@), and is no dead stop either. A lead
 that reaches it is told again to hand over and run the launcher.
 
 A drain lasts from a @drain_started@ to the next handover. Handover mode
-('Mode') lasts longer, until the session that drained ends: its successor is
-a new session. A relay lets one
-successor start per handover, and none once the run stopped (@state stop@,
-the kill switch), finished, or restarted 'maxRestarts' times: the user then
+('Mode') belongs to the session that drained and lasts until it ends: its
+successor, or a session resumed by hand after a drain with no handover, is a
+new session and leads until its own warn limit. A relay lets one successor
+start per handover, and none once the run stopped (@state stop@, the kill
+switch), finished, or started 'maxRestarts' successors: the user then
 resumes by hand. The 10x runs at most 'maxChildLeads' child leads at once.
 -}
 module State.Protocol.Relay (
@@ -105,7 +106,7 @@ launchLine :: Text -> Text -> Natural -> Text -> Text
 launchLine launcher run restart prompt =
     launcher <> " " <> run <> " " <> tshow restart <> " '" <> prompt <> "'"
 
--- | The handovers a run may relay: the next asks the user.
+-- | The successors a run may start, one per handover: the next handover asks the user.
 maxRestarts :: Natural
 maxRestarts = 50
 
@@ -123,7 +124,7 @@ childLeadRoom state = maxChildLeads - min maxChildLeads (childLeadsAtWork state)
 
 {- | The relay of a run that stands so, with its agents so, from its log: a
 successor per handover not yet relayed, while the run goes on, no agent is
-at work, and it restarted fewer than 'maxRestarts' times. The kill switch is
+at work, and its restart, this handover's number, is at most 'maxRestarts'. The kill switch is
 checked first, so a stopped run never relays.
 -}
 relay :: Standing -> Drain -> [Event] -> Relay
@@ -131,7 +132,7 @@ relay standing drain events = case (standing, unrelayed, drain) of
     (RunStopped _, _, _) -> Refuse StoppedRun
     (RunFinished, _, _) -> Refuse FinishedRun
     (RunActive, False, _) -> NothingToRelay
-    (RunActive, True, _) | count >= maxRestarts -> Refuse RestartCap
+    (RunActive, True, _) | count > maxRestarts -> Refuse RestartCap
     (RunActive, True, Busy) -> Refuse AgentsAtWork
     (RunActive, True, Drained) -> Relay count
   where
@@ -203,7 +204,8 @@ sinceHandover = takeWhile (/= Handed)
 {- | Where the caller's session stands in a self-resume: it leads, it drains
 for its handover, or it handed the run over and has yet to end. The last two
 are handover mode: the session that crossed its warn limit stays in it
-until it ends, so it starts no big work after its handover either.
+until it ends, so it starts no big work after its handover either. Any
+other session leads.
 -}
 data Mode = Leads | HandsOver Handing
     deriving stock (Eq, Show)
@@ -212,19 +214,26 @@ data Mode = Leads | HandsOver Handing
 data Handing = Drains | HandedOn
     deriving stock (Eq, Show)
 
-{- | The caller session's 'Mode', from the run's log: draining while a drain
-started and no handover followed, handed over once the session drained
-itself earlier. A caller with no session knows only the drain.
+{- | The caller session's 'Mode', from the run's log (oldest first): once
+it logged a @drain_started@ itself, draining until a handover follows its
+newest one, then handed over. A caller with no session cannot be told from the one that
+drained, so it knows only the run's drain.
 -}
 modeOf :: Maybe SessionId -> [Envelope] -> Mode
-modeOf session logged = case (draining (map (.event) logged), session) of
-    (True, _) -> HandsOver Drains
-    (False, Just own) | any (drainedBy own) logged -> HandsOver HandedOn
-    (False, _) -> Leads
+modeOf session logged = case session of
+    Nothing
+        | draining (map (.event) logged) -> HandsOver Drains
+        | otherwise -> Leads
+    Just own -> case break (drainedBy own) (reverse logged) of
+        (_, []) -> Leads
+        (since, _ : _)
+            | any (handedOver . (.event)) since -> HandsOver HandedOn
+            | otherwise -> HandsOver Drains
   where
     drainedBy own envelope =
         envelope.session == Just own
             && not (null [() | SelfResumed (DrainStarted _) <- [envelope.event]])
+    handedOver event = not (null [() | HandedOver _ <- [event]])
 
 {- | Why the lead may not spawn this role, in this mode and with these child
 leads at work: in handover mode, any but a researcher; no child lead past

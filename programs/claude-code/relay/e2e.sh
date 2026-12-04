@@ -47,20 +47,25 @@ out=$(CLAUDE_PID=$predecessor "$relay" "$run" 1 "/engineer resume $run")
 echo "$out"
 
 # Then: the successor started in the worktree with the prompt and the
-# predecessor's permission mode, a clean session environment and the watchdog; the worktree is trusted; the predecessor
-# ended and the run's log tells both.
+# predecessor's permission mode, a clean session environment and the
+# watchdog; the worktree is trusted; the predecessor ended and the run's log
+# tells both. The session's name holds a middle dot, written as bytes, as
+# the linter cannot print it.
+dot=$'\xc2\xb7'
 for _ in $(seq 1 30); do
   state show | grep -q 'predecessor ended' && break
   sleep 1
 done
-state show | grep -q "successor launched: restart 1, session worktree · restart 1, tmux claude-relay-$run-1, linux" ||
+state show | grep -q "successor launched: restart 1, session worktree $dot restart 1, tmux claude-relay-$run-1, linux" ||
   fail "no successor_launched in the run's log"
 state show | grep -q 'predecessor ended' || fail "no predecessor_ended in the run's log"
 ! kill -0 "$predecessor" 2>/dev/null || fail "the predecessor still runs"
 started=$PWD/../successor
-[ "$(cat "$started/cwd")" = "$work" ] || fail "the successor started in $(cat "$started/cwd")"
-[ "$(cat "$started/args")" = "--permission-mode plan --remote-control worktree · restart 1 /engineer resume $run" ] ||
-  fail "the successor got: $(cat "$started/args")"
+cwd=$(<"$started/cwd")
+args=$(<"$started/args")
+[ "$cwd" = "$work" ] || fail "the successor started in $cwd"
+[ "$args" = "--permission-mode plan --remote-control worktree $dot restart 1 /engineer resume $run" ] ||
+  fail "the successor got: $args"
 ! grep -qE '^(CLAUDE_CODE_CHILD_SESSION|CLAUDECODE|STATE_SESSION|CLAUDE_PID)=' "$started/env" ||
   fail "a session variable reached the successor"
 grep -qx 'CLAUDE_CODE_RETRY_WATCHDOG=1' "$started/env" || fail "the watchdog did not carry over"

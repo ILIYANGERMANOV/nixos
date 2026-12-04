@@ -76,6 +76,20 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
             (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
+    it "lets a session resumed by hand after a drain with no handover spawn" $ \world -> do
+        run <- boundLead world
+        drained world
+        resumed <- succeeded =<< state world ["init", "--resume", run]
+        _ <-
+            succeeded
+                =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+
+        predecessor <- hook world "route" (spawned "implementer")
+        resumedByHand <- hook world "route" (asSession "s2" (spawned "implementer"))
+
+        (isJust (denialOf predecessor), denialOf resumedByHand)
+            `shouldBe` (True, Nothing)
+
     it
         "names the launcher AGENT_RELAY names once handed over, else the session's end"
         $ \world -> do
@@ -116,7 +130,8 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             `shouldBe` (2, 2, 0, 2)
         busy.err `shouldSatisfy` any ("agents are at work" `Text.isInfixOf`)
         relayed.out `shouldSatisfy` any ("relay: restart 1 of run " `Text.isPrefixOf`)
-        filter (`elem` ["relay_refused", "successor_launched"]) events
+        -- No drain_finished: the user's handover came while the researcher worked.
+        filter (`elem` ["drain_finished", "relay_refused", "successor_launched"]) events
             `shouldBe` ["relay_refused", "successor_launched"]
 
     it "logs each step of a self-resume, which state show lists" $ \world -> do

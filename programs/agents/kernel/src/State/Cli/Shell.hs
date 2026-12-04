@@ -2275,8 +2275,14 @@ handOver steps handover = do
                             <> "resume with: "
                             <> resumeInit run.state.run
                             <> "\n"
-                    drained = [SelfResumed DrainFinished | Relay.draining (keptEvents run)]
-                 in case (missingOf run.state run.logged, handover.reason, drainOf steps run.state) of
+                    drain = drainOf steps run.state
+                    -- The drain finished only once no agent is at work, whatever the reason.
+                    drained =
+                        [ SelfResumed DrainFinished
+                        | Relay.draining (keptEvents run)
+                        , drain == Relay.Drained
+                        ]
+                 in case (missingOf run.state run.logged, handover.reason, drain) of
                         -- A fresh session would lose the agents at work: the run drains first (#649).
                         ([], Event.Context, Relay.Busy) -> (eventsOnly [], Left stillAtWork)
                         ([], _, _) ->

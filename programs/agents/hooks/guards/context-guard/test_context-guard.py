@@ -236,5 +236,6 @@ def test_override_drops_a_role_it_does_not_name_to_other(tmp_path: Path) -> None
 
 
 def test_unreadable_override_says_nothing(tmp_path: Path) -> None:
-    event = after_tool_event(ContextSize(400_600, 398_600), LEAD)
+    # Past the lead's default warn limit: falling back to the defaults would warn.
+    event = after_tool_event(WARNED, LEAD)
     assert observe([GUARD], event, overridden(tmp_path / "missing.json")) == SILENT
