@@ -19,10 +19,13 @@ from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import cast
 
+import first
+import flow
 from advice import HarnessError
 from claude import Result, RunFailed
-from first import facts, lines, run_first
-from sandbox import EXCLUDED, Bundle, Check, Real, check, guard
+from first import run_first
+from flow import Fuel, run_flow
+from sandbox import EXCLUDED, Bundle, Check, Real, bundle, check, guard
 
 
 class Exit(IntEnum):
@@ -43,6 +46,7 @@ class Args:
     modes: tuple[Mode, ...]
     claude: str
     update: bool
+    fuel: Fuel
     # The system PATH the sandbox's own tools go in front of.
     path: str
 
@@ -67,6 +71,7 @@ class Namespace(argparse.Namespace):
     mode: str | None = None
     claude: str | None = None
     update: bool = False
+    fuel: str = Fuel.MAX
 
 
 def main(argv: Sequence[str], environ: Mapping[str, str]) -> Exit:
@@ -95,6 +100,12 @@ def parse(argv: Sequence[str], environ: Mapping[str, str]) -> Args | Usage:
     _ = parser.add_argument(
         "--update", action="store_true", help="rewrite the baseline"
     )
+    _ = parser.add_argument(
+        "--fuel",
+        choices=list(Fuel),
+        default=Fuel.MAX,
+        help="the Fuel mode flow's leads run at (default: max)",
+    )
     parsed = parser.parse_args(argv, namespace=Namespace())
     name = binary(parsed.claude, environ)
     path = environ.get("PATH", "")
@@ -107,6 +118,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str]) -> Args | Usage:
                 modes=(Mode(parsed.mode),) if parsed.mode else tuple(Mode),
                 claude=found,
                 update=parsed.update,
+                fuel=Fuel(parsed.fuel),
                 path=path,
             )
 
@@ -114,16 +126,6 @@ def parse(argv: Sequence[str], environ: Mapping[str, str]) -> Args | Usage:
 def binary(flag: str | None, environ: Mapping[str, str]) -> str:
     """The flag beats the environment beats the default."""
     return flag or environ.get("DRYRUN_CLAUDE") or "claude-factory"
-
-
-def bundle(environ: Mapping[str, str]) -> Bundle:
-    """Set by the package's wrapper: a missing one is a packaging bug."""
-    return Bundle(
-        state_bin=Path(environ["DRYRUN_STATE_BIN"]),
-        files=Path(environ["DRYRUN_FILES"]),
-        goldens=Path(environ["DRYRUN_GOLDENS"]),
-        gh=Path(environ["DRYRUN_GH"]),
-    )
 
 
 def real(environ: Mapping[str, str]) -> Real:
@@ -178,12 +180,24 @@ def run_mode(
             trials = run_first(args.claude, tools, root, args.path, places.config_dir)
             return ModeRun(
                 runs=tuple(trial.run for trial in trials),
-                lines=tuple(lines(trials)),
-                facts=tuple(facts(trials)),
+                lines=tuple(first.lines(trials)),
+                facts=tuple(first.facts(trials)),
                 failed=any(isinstance(trial.verdict, HarnessError) for trial in trials),
             )
         case Mode.FLOW:
-            raise NotImplementedError("mode flow: a later slice of d1")
+            flows = run_flow(
+                args.claude, tools, root, args.path, places.config_dir, args.fuel
+            )
+            return ModeRun(
+                runs=tuple(result for run in flows for result in run.results),
+                lines=tuple(flow.lines(flows)),
+                facts=tuple(flow.facts(flows)),
+                failed=any(
+                    isinstance(finding.verdict, HarnessError)
+                    for run in flows
+                    for finding in run.findings
+                ),
+            )
 
 
 def update(baseline: Path, runs: Mapping[Mode, list[dict[str, object]]]) -> None:

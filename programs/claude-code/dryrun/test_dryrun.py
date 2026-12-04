@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from dryrun import Args, Exit, Mode, Usage, binary, main, parse, real, verdict
+from flow import Fuel
 from sandbox import Check
 
 CLEAN = Check(breaches=(), notices=())
@@ -50,6 +51,17 @@ def test_a_named_mode_runs_alone_on_the_binary_named(bin_dir: Path) -> None:
             assert claude == str(bin_dir / "claude-other")
         case Usage(message):
             raise AssertionError(message)
+
+
+def test_flows_run_at_fuel_max_unless_told_low(bin_dir: Path) -> None:
+    match (
+        parse(["baseline.json"], {"PATH": str(bin_dir)}),
+        parse(["baseline.json", "flow", "--fuel", "low"], {"PATH": str(bin_dir)}),
+    ):
+        case Args(fuel=default), Args(fuel=low):
+            assert (default, low) == (Fuel.MAX, Fuel.LOW)
+        case other:
+            raise AssertionError(other)
 
 
 def test_a_binary_missing_from_path_is_a_usage_error(

@@ -89,6 +89,16 @@ class Bundle:
     gh: Path
 
 
+def bundle(environ: Mapping[str, str]) -> Bundle:
+    """Set by the package's wrapper: a missing one is a packaging bug."""
+    return Bundle(
+        state_bin=Path(environ["DRYRUN_STATE_BIN"]),
+        files=Path(environ["DRYRUN_FILES"]),
+        goldens=Path(environ["DRYRUN_GOLDENS"]),
+        gh=Path(environ["DRYRUN_GH"]),
+    )
+
+
 @dataclass(frozen=True)
 class Diff:
     changed: tuple[str, ...]

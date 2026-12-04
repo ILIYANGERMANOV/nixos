@@ -85,11 +85,30 @@ def argv(
     ]
 
 
+@dataclass(frozen=True)
+class Output:
+    """What a run printed: its stream-json lines, exit code and stderr."""
+
+    lines: tuple[str, ...]
+    returncode: int
+    stderr: str
+
+
 def run(
     command: list[str], prompt: str, cwd: Path, env: Mapping[str, str], timeout: int
 ) -> Result | RunFailed:
-    """Runs one Claude call. A non-zero exit that printed a result is a run
-    that ended early, not a crash."""
+    """Runs one Claude call, to its result."""
+    match call(command, prompt, cwd, env, timeout):
+        case RunFailed() as failed:
+            return failed
+        case Output() as output:
+            return result_of(output)
+
+
+def call(
+    command: list[str], prompt: str, cwd: Path, env: Mapping[str, str], timeout: int
+) -> Output | RunFailed:
+    """Runs one Claude call, keeping all it printed."""
     try:
         done = subprocess.run(
             command,
@@ -103,18 +122,29 @@ def run(
         )
     except subprocess.TimeoutExpired:
         return RunFailed(f"no result within {timeout}s")
-    match last_result(done.stdout.splitlines()):
+    return Output(tuple(done.stdout.splitlines()), done.returncode, done.stderr)
+
+
+def result_of(output: Output) -> Result | RunFailed:
+    """A non-zero exit that printed a result is a run that ended early, not a
+    crash."""
+    match last_result(output.lines):
         case Result() as result:
             return result
         case RunFailed(detail):
-            return RunFailed(f"exit {done.returncode}: {detail}: {tail(done.stderr)}")
+            return RunFailed(
+                f"exit {output.returncode}: {detail}: {tail(output.stderr)}"
+            )
 
 
 def last_result(lines: Iterable[str]) -> Result | RunFailed:
     """The last result event of a stream-json output."""
-    events = [cast("dict[str, object]", json.loads(line)) for line in lines if line]
-    results = [event for event in events if event.get("type") == "result"]
+    results = [event for event in events_of(lines) if event.get("type") == "result"]
     return parse_result(results[-1]) if results else RunFailed("no result event")
+
+
+def events_of(lines: Iterable[str]) -> list[dict[str, object]]:
+    return [cast("dict[str, object]", json.loads(line)) for line in lines if line]
 
 
 def parse_result(event: Mapping[str, object]) -> Result | RunFailed:

@@ -22,6 +22,7 @@ let
       ./sandbox.py
       ./advice.py
       ./first.py
+      ./flow.py
     ];
   };
 

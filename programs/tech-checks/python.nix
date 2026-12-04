@@ -40,6 +40,8 @@ let
           "run-max-turns.jsonl"
           # test_first.py replays an answer through a fake Claude.
           "run-answer.jsonl"
+          # test_flow.py puts the dry run's fake GitHub in its sandboxes.
+          "gh.sh"
         ]
       ) root)
     ];

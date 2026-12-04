@@ -36,6 +36,7 @@ ignore = [
 "programs/claude-code/dryrun/claude.py" = ["S603"]
 "programs/claude-code/dryrun/sandbox.py" = ["S603", "S607"]
 "programs/claude-code/dryrun/first.py" = ["S603"]
+"programs/claude-code/dryrun/flow.py" = ["S603"]
 # The dispatcher runs each hook's argv as declared in Nix.
 "programs/agents/hooks/agent_hook.py" = ["S603"]
 "programs/agents/skills/custom/self-improve/scripts/analyze.py" = ["S603", "S607"]
