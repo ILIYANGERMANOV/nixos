@@ -4372,7 +4372,8 @@ holds held =
 {- | @state init --resume <run>@: the run taken over at this worktree, from
 any other, even one removed: moved here ('relocated'), its registered files
 the notes dir lost restored ('restored'), its run line printed, which binds
-the caller ('Hook.bindOf'), then its resume packet. A child the log places
+the caller ('Hook.bindOf'), then its resume packet and the run line again:
+the bind survives a @head@ or a @tail@ of the long output. A child the log places
 in a worktree of its own resumes there, which the @cd@ line names; one whose
 worktree is gone is told how to add it back.
 -}
@@ -4395,7 +4396,10 @@ takeOverRun run here = do
             Right loaded -> do
                 files <- restored loaded
                 packet <- resumePacket (Just run) Nothing
-                pure ((\text -> runLines "resumed" run <> files <> cd <> text) <$> packet)
+                pure
+                    ( (\text -> runLines "resumed" run <> files <> cd <> text <> renderBinding run <> "\n")
+                        <$> packet
+                    )
     ownGone path =
         Failure
             BadInput

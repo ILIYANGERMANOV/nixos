@@ -795,6 +795,17 @@ spec = describe "state-hook over the doubles" $ do
                 left <- fileBytes world goalStash
                 (goals, left) `shouldBe` ([], Nothing)
 
+            it "binds a take-over whose output a tail cut to its last line" $ \world -> do
+                run <- startedRun world
+                resumed <- succeeded =<< state world ["init", "--resume", run]
+
+                _ <-
+                    succeeded
+                        =<< hook world "bind" (leadInitRan (Text.unlines (drop (length resumed - 1) resumed)))
+
+                fileBytes world (bindings <> "/main")
+                    `shouldReturn` Just (encodeUtf8 ("run " <> run <> "\n"))
+
             it "records a worker's hand-back made after its spawner's hook bound it" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
                 _ <- hook world "spawn" (spawnedSlice "s1")

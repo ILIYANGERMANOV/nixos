@@ -3804,7 +3804,7 @@ spec = describe "the state binary" $ do
                                         <> run
                                         <> " takes run "
                                         <> run
-                                        <> " over and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                                   )
                                     `Text.isSuffixOf`
                                 )
