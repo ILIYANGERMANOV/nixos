@@ -17,6 +17,9 @@
   # Permission deny rules that hold off the factory too: no push to main, no
   # force push, no reading credentials or keys.
   deny,
+  # The gh on the harness's PATH, ahead of the caller's: programs/harness-dry-run
+  # swaps in its fake.
+  gh ? pkgs.gh,
 }:
 
 let
@@ -50,6 +53,20 @@ let
     };
   };
 
+  # What load.sh puts ahead of the caller's PATH.
+  runtimePath = lib.makeBinPath (
+    target.runtime
+    ++ [
+      claude-code
+      gh
+      pkgs.git
+      pkgs.jq
+      pkgs.ripgrep
+      pkgs.coreutils
+      pkgs.python3
+    ]
+  );
+
   # The files in the layout of codegen/home.nix, folded so one path with two
   # sources is an eval error, then relocated: every link resolved and every
   # ~/.claude path in their text pointed at ~/.claude-kategory. Not the
@@ -69,8 +86,12 @@ let
 in
 shellCheck.writeShellApplication {
   inherit name;
-  # For the check that both credential deny rules reach `--settings`.
-  passthru.settingsFile = target.settingsFile;
+  passthru = {
+    # For the check that both credential deny rules reach `--settings`.
+    inherit (target) settingsFile;
+    # For the check that a swapped-in gh is the one hooks and the kernel find.
+    inherit runtimePath;
+  };
   runtimeInputs = [ pkgs.coreutils ];
   text = lib.concatLines [
     (lib.toShellVars {
@@ -81,18 +102,7 @@ shellCheck.writeShellApplication {
       agents_dir = "${files}/${home.agentsDir}";
       instructions_file = "${files}/${home.instructions}";
       settings_file = target.settingsFile;
-      runtime_path = lib.makeBinPath (
-        target.runtime
-        ++ [
-          claude-code
-          pkgs.gh
-          pkgs.git
-          pkgs.jq
-          pkgs.ripgrep
-          pkgs.coreutils
-          pkgs.python3
-        ]
-      );
+      runtime_path = runtimePath;
       secret_files = target.secretFiles;
     })
     (shellCheck.fragment ./link.sh)
