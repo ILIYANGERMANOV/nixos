@@ -153,7 +153,7 @@ order:
 1. **Verdict first:** breaks, safe or unknown, with the reason.
 2. **Method:** the diff, then the touched modules, then their reverse
    dependencies (imports, flake outputs, hooks, flows), then the consumers
-   (hosts, profiles, the engineer, 10x and chief flows, CI jobs, each
+   (hosts, profiles, the engineer, 10x and architect flows, CI jobs, each
    system).
 3. **Blast radius:** a table.
 
@@ -246,9 +246,18 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    - Its questions come to your `state pending` while it runs in the
      background: answer, park or rule each.
      A Design or Scope call is the user's: ask it as for any `ASK`.
-   - CI and an answer that could not reach its run: as the **Delegate**
-     rule's CI and Answers bullets in `~/.claude/skills/chief/SKILL.md`
-     say.
+   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Run the
+     one CI matches as printed, from your worktree (`cd <its worktree> &&
+     state record await_ci.green`, or `await_ci.red <check>...`), then `cd`
+     back. Then resume the child: SendMessage it, or past about an idle
+     hour a fresh `engineer` agent with its spawn prompt, saying "CI
+     finished on `<PR>`, recorded in your run in `<its worktree>`. Run
+     `state next`." Green, it finishes `ready`; red, it runs its CI fix.
+   - **Answers.** An answer that could not reach its run: your `state
+     answer` (or `state rule`) prints `child <id>: <why>` and its `fix: cd
+     <its worktree> && ...`. Run that as printed, from your worktree, `cd`
+     back, then resume the child as for CI, saying "Answer to `<qid>`:
+     `<a>`, in your run already. Run `state next`."
    - Its PR: review it (`review`) when the user asks, and answer impact
      questions on it.
    - `state tasks` lists it with its last event.

@@ -19,7 +19,6 @@ Available commands:
   interview.asked          no arguments
   discuss.asked            no arguments
   notes.done               no arguments
-  target                   <pr <url>|branch <name>|ticket <url>>
   fuel.set                 <low|balanced|max>
   extend                   <why>
   plan.done                <path>
@@ -62,12 +61,6 @@ Available commands:
   brief.adjusted           no arguments
   review_code.spawned      no arguments
   review_code.handed_back  no arguments
-  open_plan.done           <url>
-  open_branch.done         <branch|sha>
-  open_pr.done             <url>
-  direct.done              <note>
-  next.request             no arguments
-  next.done                no arguments
   breakdown.done           no arguments
   task                     <id> <ci|review|merged|kept|round|delivered> <pr> |
                            head <id> <sha> | <id> parked <why> [--pr <url>]
@@ -92,26 +85,6 @@ Available commands:
   architect.issue          no arguments
   architect.doc            no arguments
   architect.engineer       no arguments
-  route.architect          no arguments
-  route.engineer           no arguments
-  route.10x                no arguments
-  route.blocks             no arguments
-  route.discussion         no arguments
-  route.other              no arguments
-  route.delegate           no arguments
-  block.researching        no arguments
-  block.gathering          no arguments
-  block.agreeing           no arguments
-  block.proposing          no arguments
-  block.building           no arguments
-  block.reviewing          no arguments
-  block.describing         no arguments
-  block.shipping           no arguments
-  exploring.enough         no arguments
-  exploring.research       no arguments
-  discussing.enough        no arguments
-  discussing.research      no arguments
-  discussing.discuss       no arguments
   stopgap                  <key> <json> | <key> [--unset] [--task <id>] --reason
                            <r>
 

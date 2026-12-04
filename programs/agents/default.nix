@@ -179,14 +179,6 @@ let
           task = "p12";
         }
         {
-          file = ./skills/custom/chief/SKILL.md;
-          phrases = [
-            phrase.gitShow
-            phrase.recordGap
-          ];
-          task = "k1";
-        }
-        {
           file = ./skills/custom/engineer/SKILL.md;
           phrases = [ phrase.subscribe ];
           task = "p13";
@@ -507,7 +499,6 @@ in
         engineer = ./skills/custom/engineer;
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
-        chief = ./skills/custom/chief;
         review = ./skills/custom/pragmatic-review;
         fuel = ./instructions/topics/fuel.md;
         agent = ./instructions/agent.md;

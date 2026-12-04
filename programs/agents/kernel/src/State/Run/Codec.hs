@@ -76,7 +76,6 @@ import State.Step.Artifact (
 eventType :: Event -> Text
 eventType = \case
     Started _ -> "started"
-    Targeted _ -> "target"
     Extended _ -> "extend"
     Gapped _ -> "gap"
     Took scope outcome -> eventText (tookEvent scope outcome)
@@ -102,8 +101,6 @@ eventType = \case
     Restarted -> "restarted"
     WorkerHandedBack _ _ -> "worker_handed_back"
     AgentEnded _ -> "agent_ended"
-    Suspended _ _ -> "suspended"
-    Focused _ -> "focused"
     Voided _ _ -> "voided"
     WorktreeMoved _ _ -> "worktree_moved"
     ArtifactLogged {} -> "artifact"

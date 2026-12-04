@@ -162,19 +162,16 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     TaskId (..),
-    TaskNo,
     TaskRef (..),
     TaskState (..),
     Url (..),
     parseHarness,
     parseRunId,
     parseRunLabel,
-    parseTaskNo,
     parseVerbatim,
     runFlowName,
     runIdText,
     runLabelText,
-    taskNoText,
     verbatimText,
  )
 import State.Run.Feedback (sentimentText)
@@ -211,8 +208,6 @@ import State.Step.Artifact (
     shapeOf,
     tag,
     tagged,
-    targetData,
-    targetOf,
     taskEncoding,
     taskIdText,
     unknownCase,
@@ -369,7 +364,6 @@ eventData = \case
             <> reviewsData start.flow
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
-    Targeted target -> targetData target
     Extended why -> "reason" .= why
     Gapped gap ->
         "gap_kind" .= gapKindText gap.kind
@@ -414,8 +408,6 @@ eventData = \case
     Restarted -> mempty
     WorkerHandedBack (AgentRole role) line -> "role" .= role <> "line" .= oneLineText line
     AgentEnded agent -> "agent" .= agent.agentIdText
-    Suspended task summary -> "request" .= taskNoText task <> "summary" .= oneLineText summary
-    Focused task -> "request" .= taskNoText task
     Voided n why -> "seq" .= n <> "reason" .= why
     WorktreeMoved worktree repo -> "worktree" .= absPathText worktree <> repoData repo
     ArtifactLogged artifact from by labels ->
@@ -502,7 +494,6 @@ eventData = \case
 eventOf :: Text -> Object -> Parser Event
 eventOf kind obj = case kind of
     "started" -> Started <$> startOf obj
-    "target" -> Targeted <$> targetOf obj
     "extend" -> Extended <$> obj .: "reason"
     "gap" -> Gapped <$> gapOf obj
     "stop" -> Stopped <$> stopOf obj
@@ -544,8 +535,6 @@ eventOf kind obj = case kind of
     "restarted" -> pure Restarted
     "worker_handed_back" -> WorkerHandedBack . AgentRole <$> obj .: "role" <*> oneLineAt "line" obj
     "agent_ended" -> AgentEnded . AgentId <$> obj .: "agent"
-    "suspended" -> Suspended <$> requestOf obj <*> oneLineAt "summary" obj
-    "focused" -> Focused <$> requestOf obj
     "voided" -> Voided <$> (obj .: "seq" >>= ijsonNatural) <*> obj .: "reason"
     "worktree_moved" -> WorktreeMoved <$> (obj .: "worktree" >>= pathOf) <*> repoOf obj
     "artifact" ->
@@ -755,10 +744,6 @@ stopOf obj =
 
 childOf :: Object -> Parser RunId
 childOf obj = obj .: "child" >>= runIdOf
-
-requestOf :: Object -> Parser TaskNo
-requestOf obj =
-    obj .: "request" >>= \raw -> maybe (fail (show raw <> " is no request, r<n>")) pure (parseTaskNo raw)
 
 epicOf :: Object -> Parser EpicName
 epicOf obj = obj .: "epic" >>= named "epic name" Artifact.parseEpicName

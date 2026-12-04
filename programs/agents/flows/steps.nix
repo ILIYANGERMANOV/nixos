@@ -12,7 +12,7 @@
 # comes from a `spawn:` op); `skills` its runner preloads; `prose` the
 # instruction fragments it reads, by name (programs/agents/default.nix);
 # `ops` what it may call: `ask`, `await`, `notify`, `spawn:<role>`. `flows`
-# names the flows the step is in, `engineer`, `10x`, `architect`, `chief` or `review`. A role leads
+# names the flows the step is in, `engineer`, `10x`, `architect` or `review`. A role leads
 # the flow named after it, the review-lead the `review` flow (the kernel's `State.Role`, and
 # flows/default.nix's `leads`), so the `engineer` flow's inline rows are the engineer role's.
 # `offFlow` is a `role`'s work outside the flows: the
@@ -185,53 +185,6 @@ let
       };
       handback = reviewStep {
         task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.";
-      };
-    };
-
-  # The chief's steps around a request: the inputs a block opens, a request
-  # no flow fits, and the next request. The lead runs each.
-  chiefSteps =
-    let
-      chiefStep =
-        step:
-        {
-          runner = "inline";
-          tools = [ "shell" ];
-          skills = [ "chief" ];
-          prose = leadProse;
-          ops = [ ];
-          flows = [ "chief" ];
-        }
-        // step;
-    in
-    {
-      # Every role's root and each chief request: Fuel is an input, recorded as given.
-      fuel = chiefStep {
-        task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
-        skills = [ ];
-        flows = [
-          "engineer"
-          "10x"
-          "architect"
-          "chief"
-        ];
-      };
-      open_plan = chiefStep {
-        task = "Open: the issue the request names holds the plan to build. Read it with `gh issue view <url>` and record its url; the block builds what its plan says.";
-      };
-      open_branch = chiefStep {
-        task = "Open: the branch or sha the request names is what the block works on. Fetch it and check it out: when `git worktree list` shows a worktree holding the branch, `state move <that worktree>` and work there instead. Record it.";
-      };
-      open_pr = chiefStep {
-        task = "Open: the PR the request names is what the block works on. Check out its branch (`gh pr checkout <url>`): when `git worktree list` shows a worktree holding it, `state move <that worktree>` and work there instead. Record its url.";
-      };
-      direct = chiefStep {
-        task = "Direct: no flow fits the request, so do it yourself, the hooks and the context guard as everywhere; you may commit and open PRs. Record one line: what was asked and what you did.";
-      };
-      next = chiefStep {
-        tools = [ ];
-        ops = [ "ask" ];
-        task = "Next: tell the user in one line what the request ended in, the last result below, then ask for the next request or whether they are done, and end the turn. `request` when they name one, carrying that result as its context; `done` when they are done. At the Fuel's cap, asked whether to go on: yes is `extend <why>`, no is `done`.";
       };
     };
 in
@@ -567,11 +520,24 @@ in
       ];
       flows = [ "engineer" ];
     };
+    # Every role's root: Fuel is an input, recorded as given. The lead runs it.
+    fuel = {
+      runner = "inline";
+      tools = [ "shell" ];
+      skills = [ ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+        "architect"
+      ];
+      task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
+    };
   }
   // fanSteps
   // architectSteps
-  // reviewSteps
-  // chiefSteps;
+  // reviewSteps;
 
   # Role work outside the flows: only lib/derive.nix reads it.
   offFlow = {

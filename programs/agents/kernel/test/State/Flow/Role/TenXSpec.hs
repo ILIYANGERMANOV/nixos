@@ -53,7 +53,6 @@ parBodies = \case
     Capped {} -> []
     f :> g -> parBodies f <> parBodies g
     Id -> []
-    Into -> []
     Loop _ body -> parBodies body
     Case branches -> concat (branchesWith parBodies branches)
     Exit -> []
