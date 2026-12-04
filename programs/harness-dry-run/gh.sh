@@ -131,6 +131,7 @@ not_found() {
 }
 
 # The --json fields of a PR object, as a jq function.
+# shellcheck disable=SC2016 # a jq function, $f and $p are jq's
 pick='def pick($f): . as $p | reduce ($f | split(","))[] as $k ({}; .[$k] = $p[$k]);'
 
 view() {
@@ -144,15 +145,22 @@ view() {
 
 # The open PRs, the fake's one or none, matching --head when it is given.
 list() {
-  local out='[]'
-  if [[ -f $pr && ${head:-$(head_ref)} == "$(head_ref)" ]]; then
-    out="[$(pr_object)]"
+  local out='[]' ref=""
+  if [[ -f $pr ]]; then
+    ref=$(head_ref)
   fi
-  print "$(jq -c --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")"
+  if [[ -n $ref && ${head:-$ref} == "$ref" ]]; then
+    out=$(pr_object)
+    out="[$out]"
+  fi
+  out=$(jq -c --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")
+  print "$out"
 }
 
 pr_object() {
-  jq -c --arg oid "$(head_oid)" '. + {headRefOid: $oid}' "$pr"
+  local oid
+  oid=$(head_oid)
+  jq -c --arg oid "$oid" '. + {headRefOid: $oid}' "$pr"
 }
 
 # Prints a JSON answer, through --jq when it is given.
