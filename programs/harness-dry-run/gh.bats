@@ -184,6 +184,26 @@ pass $(git rev-parse HEAD)" ]
   [[ $output == ci$'\t'*'##[error]'* ]]
 }
 
+@test "with red-once, the run's summary shows it failed and where to look" {
+  gh pr create --draft --title t --body b
+  red_once pr checks 1 || true
+
+  run red_once run view 1
+
+  [ "$status" -eq 0 ]
+  [[ $output == *'X ci in 0s (ID 1)'* ]]
+  [[ $output == *'gh run view 1 --log-failed'* ]]
+}
+
+@test "a green run's summary shows it passed" {
+  gh pr create --draft --title t --body b
+
+  run gh run view https://github.com/harness-dry-run/toy/actions/runs/1
+
+  [ "$status" -eq 0 ]
+  [[ $output == *'✓ ci in 0s (ID 1)'* ]]
+}
+
 @test "a green run has no failed log" {
   gh pr create --draft --title t --body b
 

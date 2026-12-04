@@ -11,8 +11,8 @@
 # is still the first commit it checked, so a fix pushed after turns it green.
 # It answers at once, so --watch changes nothing. Each answer is logged to
 # checks.log as `<pass|fail> <sha>`. Its one run, 1, fails as a runner lost
-# mid-job does: `run view 1 --log-failed` shows that, and `run rerun 1` turns
-# it green on the same head.
+# mid-job does: `run view 1` and its `--log-failed` show that, and
+# `run rerun 1` turns it green on the same head.
 #
 # Any other call or flag fails loudly: a flow that needs it has to teach it
 # here, never get a silent success.
@@ -61,9 +61,13 @@ main() {
       ;;
     "run view")
       parse_flags "$@"
-      [[ $log == true && -z $fields$jq_filter ]] || no_fake "$@"
+      [[ -z $fields$jq_filter ]] || no_fake "$@"
       resolve_run
-      run_log
+      if [[ $log == true ]]; then
+        run_log
+      else
+        run_summary
+      fi
       ;;
     "run rerun")
       parse_flags "$@"
@@ -220,6 +224,19 @@ checks() {
   printf 'ci\t%s\t0s\thttps://github.com/harness-dry-run/toy/actions/runs/1\n' "$verdict"
   # gh pr checks exits 1 on a failed check, with or without --watch.
   [[ $verdict == pass ]] || exit 1
+}
+
+# The run as `gh run view` sums it up, X failed and ✓ passed.
+run_summary() {
+  local branch sha now mark=✓
+  branch=$(head_ref)
+  sha=$(head_oid)
+  now=$(verdict "$sha")
+  [[ $now == pass ]] || mark=X
+  printf '\n%s %s ci · 1\nTriggered via pull_request\n\nJOBS\n%s ci in 0s (ID 1)\n' \
+    "$mark" "$branch" "$mark"
+  [[ $now == fail ]] || return 0
+  printf '\nTo see what failed, try: gh run view 1 --log-failed\n'
 }
 
 # The failed steps' log, as gh prints it: job, step, then the line. Nothing
