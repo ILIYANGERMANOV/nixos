@@ -538,6 +538,7 @@ typing = describe "typeHandback" $ do
                 <> [ Event.SpanStarted
                         ( Event.SpanStart
                             (AgentRole "fixer")
+                            (AgentRole "fixer")
                             (Event.Harness "claude-code")
                             "fix"
                             Nothing

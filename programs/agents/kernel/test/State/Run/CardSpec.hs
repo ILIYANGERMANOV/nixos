@@ -46,6 +46,7 @@ spec = do
                                , SpanStarted
                                     ( SpanStart
                                         (AgentRole "researcher")
+                                        (AgentRole "researcher")
                                         (Harness "claude-code")
                                         "research"
                                         Nothing

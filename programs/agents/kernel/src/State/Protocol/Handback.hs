@@ -141,7 +141,7 @@ import State.Step.ReviewRun qualified as ReviewRun
 import State.Step.Ship (Outcome (..))
 import State.Step.Ship qualified as Ship
 import State.Step.Ticket qualified as Ticket
-import State.Table (Row (..), Runner (..), Steps, row, stepsRunBy)
+import State.Table (Row (..), Runner (..), Steps, familyOf, row, stepsRunBy)
 
 data Handback = Handback
     { token :: Maybe Token
@@ -641,7 +641,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         let StateName label = stepName s
             AgentRole roleName = agent
         case (row steps s).runner of
-            Agent runner _ | runner == agent -> Right ()
+            Agent runner _ | runner == familyOf steps agent -> Right ()
             Agent (AgentRole runner) _ -> Left (Why (label <> " is run by " <> runner <> ", not " <> roleName))
             Inline -> Left (Why (label <> " runs inline, not by " <> roleName))
         let (handsBack, events) = doneOf place.scope step

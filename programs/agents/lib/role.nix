@@ -24,8 +24,12 @@ let
   # tier, effort: null inherits from whoever spawns it.
   # cache: how long its prompt cache lives between calls, `default` (the
   # harness's own) or `long`, for a role that waits long on its workers.
+  # family: the role whose fan this role joins, itself by default. The kernel
+  # matches a worker by its family, so a role joins the researcher or reviewer
+  # fan as data, while its records keep its own name (`families`).
   fields = [
     "name"
+    "family"
     "description"
     "instructions"
     "capabilities"
@@ -78,6 +82,8 @@ let
         operation: !(lib.elem operation operations || lib.hasPrefix "spawn:" operation)
       ) record.operations
     )
+    # A harness reserves `:` in an agent's name for its own namespaces.
+    ++ lib.optional (lib.hasInfix ":" (record.name or "")) "a role name holds no `:`"
     ++ lib.optional (!lib.elem record.tier tiers) "unknown tier"
     ++ lib.optional (!lib.elem record.effort efforts) "unknown effort"
     ++ lib.optional (!lib.elem record.cache caches) "unknown cache";
@@ -86,6 +92,7 @@ let
     spec:
     let
       record = {
+        family = spec.name or null;
         skills = [ ];
         operations = [ ];
         tier = null;
@@ -196,6 +203,21 @@ let
     else
       s;
 
+  # Role name -> its family, for the kernel's roles.json. A family is one level
+  # deep: it names a role that is its own family, else this throws.
+  families =
+    roles:
+    let
+      family = lib.mapAttrs (_: role: role.family) roles;
+      wrong = lib.filterAttrs (_: head: (family.${head} or null) != head) family;
+    in
+    if wrong != { } then
+      throw "roles: a family names no role that is its own family: ${
+        lib.concatStringsSep ", " (lib.mapAttrsToList (name: head: "${name} -> ${head}") wrong)
+      }"
+    else
+      family;
+
   # Role name -> its role.nix.
   discover =
     dir:
@@ -210,7 +232,7 @@ let
     dir:
     let
       offShape = lib.filterAttrs (_: found: found != [ ]) (
-        lib.mapAttrs (_: file: partsOf (builtins.readFile (dirOf file + "/role.md"))) (discover dir)
+        lib.mapAttrs (_: file: partsOf (lib.fileContents (dirOf file + "/role.md"))) (discover dir)
       );
       shaped = body: "# Title\n\nYou do one thing.\n\n" + body;
       task = "## Task\n\nDo it.\n\n## Where to look\n\nThe brief.\n\n";
@@ -226,6 +248,9 @@ let
         capabilities = [ "read" ];
       };
       rejected = spec: !(builtins.tryEval (mkRole spec)).success;
+      head = name: mkRole (valid // { inherit name; });
+      member = name: family: mkRole (valid // { inherit name family; });
+      refused = roles: !(builtins.tryEval (builtins.deepSeq (families roles) null)).success;
     in
     assert lib.assertMsg (!rejected valid) "mkRole refused a valid record";
     assert lib.assertMsg (rejected (valid // { tolls = [ ]; })) "mkRole accepted a misspelled field";
@@ -256,6 +281,27 @@ let
     assert lib.assertMsg (rejected (valid // { effort = "hgih"; })) "mkRole accepted an unknown effort";
     assert lib.assertMsg (rejected (valid // { cache = null; })) "mkRole accepted a null cache";
     assert lib.assertMsg (rejected (valid // { cache = "1h"; })) "mkRole accepted an unknown cache";
+    assert lib.assertMsg (rejected (
+      valid // { name = "team:valid"; }
+    )) "mkRole accepted a `:` in a name";
+    assert lib.assertMsg ((head "valid").family == "valid") "mkRole gave a role another family";
+    assert lib.assertMsg (
+      families {
+        researcher = head "researcher";
+        spike = member "spike" "researcher";
+      } == {
+        researcher = "researcher";
+        spike = "researcher";
+      }
+    ) "families refused a member of a head's family";
+    assert lib.assertMsg (refused {
+      spike = member "spike" "researcher";
+    }) "families accepted a family naming no role";
+    assert lib.assertMsg (refused {
+      researcher = head "researcher";
+      spike = member "spike" "researcher";
+      probe = member "probe" "spike";
+    }) "families accepted a family two levels deep";
     assert lib.assertMsg (
       discover ./fixtures/roles == { alpha = ./fixtures/roles/alpha/role.nix; }
     ) "discover did not find exactly the role folders";
@@ -320,6 +366,7 @@ in
   inherit
     mkRole
     partsOf
+    families
     discover
     check
     capabilities

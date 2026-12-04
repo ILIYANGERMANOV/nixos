@@ -1041,6 +1041,7 @@ eventGoldens =
     , SpanStarted
         ( SpanStart
             implementer
+            implementer
             (Harness "claude-code")
             "Build slice A.\nFuel: Max."
             (Just (SpanId 3))
@@ -1048,6 +1049,7 @@ eventGoldens =
         )
         :| [ SpanStarted
                 ( SpanStart
+                    (AgentRole "Explore")
                     (AgentRole "Explore")
                     (Harness "opencode")
                     "find the codec"

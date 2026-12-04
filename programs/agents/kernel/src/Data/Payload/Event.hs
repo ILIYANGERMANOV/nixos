@@ -439,8 +439,13 @@ eventData = \case
             Propose pr -> "pr_url" .= uriText pr
             Close (Fixed pr) -> "pr_url" .= uriText pr
             Close (WontFix why) -> "reason" .= oneLineText why
+    -- The family only when it is not the role itself, as a line without it reads.
     SpanStarted start ->
-        "agent_role" .= (\(AgentRole role) -> role) start.role
+        "agent_role" .= roleText start.role
+            <> ( if start.family == start.role
+                    then mempty
+                    else "agent_family" .= roleText start.family
+               )
             <> "harness" .= (\(Harness name) -> name) start.harness
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
@@ -573,11 +578,13 @@ eventOf kind obj = case kind of
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
     "gap_wont_fix" -> GapMoved <$> gapSeq <*> (Close . WontFix <$> oneLineAt "reason" obj)
-    "span_started" ->
+    -- A line without a family, as every line before families, is its role's own.
+    "span_started" -> do
+        role <- AgentRole <$> obj .: "agent_role"
+        family <- maybe role AgentRole <$> obj .:? "agent_family"
         SpanStarted
-            <$> ( SpanStart . AgentRole
-                    <$> obj .: "agent_role"
-                    <*> (obj .: "harness" >>= named "harness" parseHarness)
+            <$> ( SpanStart role family
+                    <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
                     <*> obj .:? "request_model"

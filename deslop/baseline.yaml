@@ -2,6 +2,8 @@
   dir
 - architecture#agents-name-no-vendor#programs/agents/lib/role.nix#unresolved#dir +
   "/${name}/role.nix"
+- architecture#agents-name-no-vendor#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#agents-name-no-vendor#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#agents-name-no-vendor#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -15,6 +17,8 @@
 - architecture#darwin-is-not-nixos#programs/agents/lib/role.nix#unresolved#builtins.readDir
   dir
 - architecture#darwin-is-not-nixos#programs/agents/lib/role.nix#unresolved#dir + "/${name}/role.nix"
+- architecture#darwin-is-not-nixos#programs/agents/lib/role.nix#unresolved#file +
+  "/role.md"
 - architecture#darwin-is-not-nixos#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#darwin-is-not-nixos#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -31,6 +35,8 @@
   dir
 - architecture#lib-is-private-to-the-flake#programs/agents/lib/role.nix#unresolved#dir
   + "/${name}/role.nix"
+- architecture#lib-is-private-to-the-flake#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#lib-is-private-to-the-flake#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#lib-is-private-to-the-flake#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -50,6 +56,8 @@
 - architecture#nixos-is-not-darwin#programs/agents/lib/role.nix#unresolved#builtins.readDir
   dir
 - architecture#nixos-is-not-darwin#programs/agents/lib/role.nix#unresolved#dir + "/${name}/role.nix"
+- architecture#nixos-is-not-darwin#programs/agents/lib/role.nix#unresolved#file +
+  "/role.md"
 - architecture#nixos-is-not-darwin#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#nixos-is-not-darwin#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -66,6 +74,8 @@
   dir
 - architecture#nothing-imports-the-flake#programs/agents/lib/role.nix#unresolved#dir
   + "/${name}/role.nix"
+- architecture#nothing-imports-the-flake#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#nothing-imports-the-flake#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#nothing-imports-the-flake#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -86,6 +96,8 @@
   dir
 - architecture#only-lib-assembles-hosts#programs/agents/lib/role.nix#unresolved#dir
   + "/${name}/role.nix"
+- architecture#only-lib-assembles-hosts#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#only-lib-assembles-hosts#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#only-lib-assembles-hosts#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -106,6 +118,8 @@
   dir
 - architecture#programs-are-host-agnostic#programs/agents/lib/role.nix#unresolved#dir
   + "/${name}/role.nix"
+- architecture#programs-are-host-agnostic#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#programs-are-host-agnostic#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#programs-are-host-agnostic#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -126,6 +140,8 @@
   dir
 - architecture#programs-are-isolated#programs/agents/lib/role.nix#unresolved#dir +
   "/${name}/role.nix"
+- architecture#programs-are-isolated#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#programs-are-isolated#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#programs-are-isolated#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -148,6 +164,8 @@
   dir
 - architecture#secrets-are-read-in-one-place#programs/agents/lib/role.nix#unresolved#dir
   + "/${name}/role.nix"
+- architecture#secrets-are-read-in-one-place#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#secrets-are-read-in-one-place#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#secrets-are-read-in-one-place#programs/agents/skills/lib.nix#unresolved#builtins.readDir
@@ -168,6 +186,8 @@
   dir
 - architecture#server-modules-are-server-only#programs/agents/lib/role.nix#unresolved#dir
   + "/${name}/role.nix"
+- architecture#server-modules-are-server-only#programs/agents/lib/role.nix#unresolved#file
+  + "/role.md"
 - architecture#server-modules-are-server-only#programs/agents/roles/default.nix#unresolved#import
   file
 - architecture#server-modules-are-server-only#programs/agents/skills/lib.nix#unresolved#builtins.readDir

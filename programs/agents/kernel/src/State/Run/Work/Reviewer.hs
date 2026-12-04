@@ -163,7 +163,7 @@ regrouped groups work =
 briefPrefix :: Text
 briefPrefix = "Reviewer:"
 
--- | The reviewer a worker of this role works, by its first @Reviewer: <id>@ line.
+-- | The reviewer a worker of this family works, by its first @Reviewer: <id>@ line.
 briefReviewer :: AgentRole -> Text -> Maybe ReviewerId
 briefReviewer = Work.briefNode kind briefPrefix parseReviewerId
 

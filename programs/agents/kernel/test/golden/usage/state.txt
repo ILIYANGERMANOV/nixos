@@ -47,6 +47,7 @@ Available commands:
   gap                      Move a gap on: a fix proposed, fixed, or won't fix
   report                   Print a fixed report over every run, as TSV
   sql                      Run one read-only SELECT on the run store, as TSV
+  roles                    Print each role and its family
   help                     Print this help
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck

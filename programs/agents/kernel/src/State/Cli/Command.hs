@@ -47,6 +47,7 @@ module State.Cli.Command (
     answeredQid,
     notStarted,
     help,
+    roleFamilies,
 ) where
 
 import Control.Applicative (many, optional, some, (<**>), (<|>))
@@ -263,7 +264,7 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
-import State.Table (Steps, agentRoles)
+import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
 import Text.Read (readMaybe)
 
@@ -280,6 +281,8 @@ data Command
     | Next
     | Render Block FlowName
     | Help
+    | -- | Each role the installed @state@ lists and its family.
+      ListRoles
     | -- | The worktree's run moves to the worktree at this directory; its notes stay.
       Move FilePath
     | -- | A run's events as stored, one envelope per line, in seq order.
@@ -547,6 +550,14 @@ help steps =
             )
         )
 
+{- | @state roles@: each role the installed @state@ lists, a line each,
+@<role> <family>@: a role runs its family's steps and joins its fans.
+-}
+roleFamilies :: Steps -> Text
+roleFamilies steps =
+    Text.unlines
+        [roleText member <> " " <> roleText family | (member, family) <- families steps]
+
 {- | optparse's own parse: a misuse prints its error, then the help of the
 command it reached, so @state record nope@ lists every event. The completion
 it answers is refused: this CLI offers none, and only a shell asks for it.
@@ -617,7 +628,7 @@ commandInfo steps scope =
                 )
             , sub "handback" "Record a role's hand-back, read from stdin" $
                 ( \role child worked ->
-                    knownRole anyRole role >>= \known ->
+                    knownRole steps anyRole role >>= \known ->
                         HandbackOf known
                             <$> traverse runId child
                             <*> traverse (workedBy known) worked
@@ -642,7 +653,7 @@ commandInfo steps scope =
                 "Print the next action, its facts and the step's task"
                 (pure (Right Next))
             , sub "brief" "Print a role's brief, one section, or a child's task" $
-                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> part))
+                (\role part -> OnRun <$> (Brief <$> knownRole steps anyRole role <*> part))
                     <$> textArgument "<role>"
                     <*> ( Right . Section . StateName
                             <$> textOption "section" "<step>" "only the section of this step"
@@ -908,6 +919,7 @@ commandInfo steps scope =
                 "sql"
                 "Run one read-only SELECT on the run store, as TSV"
                 (Right . Sql <$> textArgument "<select>")
+            , sub "roles" "Print each role and its family" (pure (Right ListRoles))
             , sub "help" "Print this help" (pure (Right Help))
             ]
     reportOf kind =
@@ -1152,11 +1164,12 @@ commandInfo steps scope =
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
                 . reviewerIdOf
                 <$> textArgument "<id>"
-    -- Only a reviewer works a reviewer; an implementer works a slice.
+    -- Only a reviewer's family works a reviewer; an implementer works a slice.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw
-            | role == Reviewer.kind.worker -> WorkedReviewer <$> reviewerIdOf raw
+            | familyOf steps role == Reviewer.kind.worker ->
+                WorkedReviewer <$> reviewerIdOf raw
             | otherwise ->
                 Left
                     ( usage
@@ -1274,7 +1287,7 @@ commandInfo steps scope =
             OnRun
                 <$> ( AskFrom
                         <$> kindOf kind
-                        <*> asker (agentRoles steps) raw
+                        <*> asker steps (agentRoles steps) raw
                         <*> oneLine question
                         <*> labels
                     )
@@ -1709,9 +1722,10 @@ kindOf raw =
         ("one of " <> choices kindName)
         (parseByName (Text.toLower . kindName) (Text.toLower raw))
 
-knownRole :: [AgentRole] -> Text -> Either Failure AgentRole
-knownRole roles raw
-    | AgentRole raw `elem` roles = Right (AgentRole raw)
+-- | A role of the family of one of these roles, as named: a family's member is its own role.
+knownRole :: Steps -> [AgentRole] -> Text -> Either Failure AgentRole
+knownRole steps roles raw
+    | inFamilies steps roles raw = Right (AgentRole raw)
     | otherwise =
         Left
             (usage ("no role " <> raw) ("one of " <> Text.unwords (map roleText roles)))
@@ -1719,10 +1733,14 @@ knownRole roles raw
 {- | A role a step runs as, else a child run by its id: a run id never names a
 role, which the step table spells in full.
 -}
-asker :: [AgentRole] -> Text -> Either Failure Asker
-asker roles raw
-    | AgentRole raw `elem` roles = Right (Subagent (AgentRole raw))
+asker :: Steps -> [AgentRole] -> Text -> Either Failure Asker
+asker steps roles raw
+    | inFamilies steps roles raw = Right (Subagent (AgentRole raw))
     | otherwise = ChildRun <$> runId raw
+
+-- | Whether the role named is in the family of one of these roles.
+inFamilies :: Steps -> [AgentRole] -> Text -> Bool
+inFamilies steps roles raw = familyOf steps (AgentRole raw) `elem` roles
 
 {- | A run's notes dir, one spelling of it: the log's start and the same-dir
 check both hold this value. Unquoted, as the brief's init line prints it, and

@@ -209,6 +209,41 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                ]
 
+        it
+            "moves each reviewer by a reviewer family member's spawn and hand-back, then moves on to judge by itself"
+            $ \world -> do
+                joinFamily world "security-reviewer" "reviewer"
+                grouped world
+                spawnReviewerAs world "security-reviewer" "a1" "blockers"
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "security-reviewer" "a1" "READY\nOk.\n")
+                spawnReviewerAs world "security-reviewer" "a2" "G1"
+                waiting <- succeeded =<< state world ["next"]
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "security-reviewer" "a2" "READY\nOk.\n")
+                judging <- succeeded =<< state world ["next"]
+
+                (take 2 waiting, take 1 judging)
+                    `shouldBe` ( ["RUN wait for each reviewer", "  at review_agents: 1 of 2 reviewers done"]
+                               ,
+                                   [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   ]
+                               )
+
+        it "takes a reviewer family member's hand-back by hand, naming its reviewer" $ \world -> do
+            joinFamily world "security-reviewer" "reviewer"
+            grouped world
+            spawnReviewerAs world "security-reviewer" "a1" "blockers"
+            handed <-
+                stateIn
+                    world
+                    "READY\nOk.\n"
+                    ["handback", "security-reviewer", "--reviewer", "blockers"]
+
+            handed.code `shouldBe` 0
+
         it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
             atGroup world
             _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
@@ -398,14 +433,18 @@ count kind world = length . filter (== kind) <$> loggedEvents world
 
 -- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
 spawnReviewer :: IORef World -> Text -> Text -> IO ()
-spawnReviewer world agent reviewer = do
+spawnReviewer world = spawnReviewerAs world "reviewer"
+
+-- | 'spawnReviewer' of an agent of this role.
+spawnReviewerAs :: IORef World -> Text -> Text -> Text -> IO ()
+spawnReviewerAs world role agent reviewer = do
     _ <-
         succeeded
             =<< hook
                 world
                 "spawn"
-                (spawnedWith "reviewer" agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
-    _ <- succeeded =<< hook world "bind" (spawnResultOf "reviewer" agent)
+                (spawnedWith role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
     pure ()
 
 reviewerLines :: IORef World -> IO [Text]

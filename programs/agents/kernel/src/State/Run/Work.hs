@@ -1138,14 +1138,14 @@ retryLeft :: (Eq i) => Kind w i a s -> Fuel -> Work i a s n -> i -> Bool
 retryLeft kind fuel work node =
     toInteger (tries kind work node) <= toInteger (atFuel fuel kind.retries)
 
-{- | The node a worker of this role works, by its brief's first line that
-opens with the prefix and names one: only the kind's worker works one, so
-another role's prompt quoting the line names none.
+{- | The node a worker of this family works, by its brief's first line that
+opens with the prefix and names one: only the kind's worker's family works
+one, so another role's prompt quoting the line names none.
 -}
 briefNode ::
     Kind w i a s -> Text -> (Text -> Maybe i) -> AgentRole -> Text -> Maybe i
-briefNode kind prefix parse role brief
-    | role == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
+briefNode kind prefix parse family brief
+    | family == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
     | otherwise = Nothing
 
 -- | What follows the prefix on each line that opens with it, stripped.

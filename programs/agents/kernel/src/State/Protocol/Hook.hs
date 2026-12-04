@@ -68,7 +68,7 @@ module State.Protocol.Hook (
     silent,
     offAdvice,
     followedAt,
-    beside,
+    spawnedBeside,
     tracked,
     atWork,
     spawnedAt,
@@ -175,7 +175,7 @@ import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
 import State.Step.Fan qualified as Fan
 import State.Step.Gather qualified as Gather
 import State.Step.Ticket qualified as Ticket
-import State.Table (Steps, agentRoles, stepsRunBy)
+import State.Table (Steps, agentRoles, checker, familyOf, stepsRunBy)
 import System.FilePath ((</>))
 
 data HookName
@@ -672,7 +672,7 @@ bindOf steps tool toolCall input output = case tool of
             <$> (textAt "agentId" =<< outputObject)
       where
         worker = case AgentRole <$> textAt "subagent_type" input of
-            Just role | role `elem` flowRoles steps -> Just role
+            Just role | inFlows steps role -> Just role
             _ -> Nothing
     Read -> Nothing
     Edit -> Nothing
@@ -745,20 +745,22 @@ worker.
 isLead :: Steps -> Maybe Agent -> Bool
 isLead steps = \case
     Nothing -> True
-    Just agent -> maybe True (`notElem` flowRoles steps) agent.role
+    Just agent -> maybe True (not . inFlows steps) agent.role
 
--- | Every role a flow spawns: a step's runner, or one spawned beside the advice.
-flowRoles :: Steps -> [AgentRole]
-flowRoles steps = agentRoles steps <> beside
+-- | Whether a flow spawns this role's family: a step's runner, or one spawned beside the advice.
+inFlows :: Steps -> AgentRole -> Bool
+inFlows steps role = familyOf steps role `elem` (agentRoles steps <> beside)
 
-{- | A role whose hand-back this hook reads: a step's runner. Its spawn is
-logged, so the lead hands back only once it returned; a reviewer or checker
-spawned beside reports to its spawner alone.
+{- | A role whose hand-back this hook reads: one of a step's runner's
+family. Its spawn is logged, so the lead hands back only once it returned; a
+reviewer or checker spawned beside reports to its spawner alone.
 -}
 tracked :: Steps -> AgentRole -> Bool
-tracked steps role = role `elem` agentRoles steps
+tracked steps role = familyOf steps role `elem` agentRoles steps
 
--- | The agent's role, when it is a step's runner, whose hand-back the run reads ('tracked').
+{- | The agent's role, when its family runs a step, whose hand-back the run
+reads ('tracked'): its own role, which the hand-back records.
+-}
 trackedRole :: Steps -> Agent -> Maybe AgentRole
 trackedRole steps agent = case agent.role of
     Just role | tracked steps role -> Just role
@@ -778,13 +780,13 @@ the run is. A child run records its own in its parent's run.
 -}
 followedAt :: Steps -> OpenGraph -> RunState -> AgentRole -> Bool
 followedAt steps g state role =
-    role `notElem` beside
+    not (spawnedBeside steps role)
         || or
             [ stepName s == place.name
             | At place <- [state.at]
             , AnyStep _ (SomeStep s) <- runs
             ]
-        || ( any ((== role) . (.role)) (ledger g state)
+        || ( any ((== familyOf steps role) . (.family)) (ledger g state)
                 && or
                     [ stepName s == metered.step
                     | metered <- forks g state
@@ -855,7 +857,11 @@ opening scope l s = case l of
 next to the review-lead, a fact-gap researcher, a checker for the full check.
 -}
 beside :: [AgentRole]
-beside = map AgentRole ["reviewer", "researcher", "checker"]
+beside = [Fan.reviewer, Fan.researcher, checker]
+
+-- | Whether this role's family is spawned beside the advised role ('beside').
+spawnedBeside :: Steps -> AgentRole -> Bool
+spawnedBeside steps role = familyOf steps role `elem` beside
 
 {- | The hooks stay silent on a run that is over, bound by its draft PR to
 another branch than HEAD's (@Nothing@: a detached HEAD), or whose drafted PR
@@ -888,16 +894,16 @@ boundBranch envelopes = case [ draft.branch
     branch : _ -> Just branch
     [] -> Nothing
 
-{- | The warning on a spawn off the advice: a flow role that is neither the
-advised one nor one spawned beside it. Implementer slices run one after
+{- | The warning on a spawn off the advice: a flow role whose family is
+neither the advised one nor one spawned beside it. Implementer slices run one after
 another, so at the slices' await or the refactor a slice's implementer
 spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
-    | spawned `notElem` flowRoles steps = Nothing
-    | spawned == advised || spawned `elem` beside = Nothing
-    | spawned == Fan.implementer
+    | not (inFlows steps spawned) = Nothing
+    | family == advised || spawnedBeside steps spawned = Nothing
+    | family == Fan.implementer
         && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
     | otherwise =
@@ -908,6 +914,7 @@ offAdvice steps at advised spawned
                 <> roleText spawned
             )
   where
+    family = familyOf steps spawned
     atStep names = case at of
         At place -> place.name `elem` names
         Out -> False
@@ -976,11 +983,14 @@ spanOfCall run toolCall logged =
     SpanId . (.seq)
         <$> find ((== spanStartedSource run toolCall) . (.source)) logged
 
--- | A span's start: the spawn, by the harness the session runs on, under the span of its spawner, if any.
-spanStartOf :: Harness -> Maybe SpanId -> Spawn -> SpanStart
-spanStartOf harness parent spawn =
+{- | A span's start: the spawn, with its role's family, by the harness the
+session runs on, under the span of its spawner, if any.
+-}
+spanStartOf :: Steps -> Harness -> Maybe SpanId -> Spawn -> SpanStart
+spanStartOf steps harness parent spawn =
     SpanStart
         { role = spawn.role
+        , family = familyOf steps spawn.role
         , harness
         , brief = spawn.brief
         , parent

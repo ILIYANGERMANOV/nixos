@@ -84,6 +84,7 @@ import State.Step.Catalog (
     outcomeEvent,
     termSteps,
  )
+import State.Step.Fan qualified as Fan
 import State.Step.Fuel (Outcome (Running, Skipping), Sing (Skip))
 
 -- | A rung of the chain a question climbs; the user is the top.
@@ -141,7 +142,7 @@ role flowName = case flowName of
             Lead
     ReviewFlow ->
         RoleDef
-            (AgentRole "review-lead")
+            Fan.reviewLead
             (SomeFlow (Handle AskHandler (Handle AwaitHandler reviewRun)))
             Lead
 

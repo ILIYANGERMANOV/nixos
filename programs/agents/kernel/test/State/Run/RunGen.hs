@@ -144,7 +144,7 @@ import State.Step.Plan (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import State.Step.Ticket (Outcome (..))
-import State.Table (Steps, parseSteps)
+import State.Table (Steps, parseRoles, parseSteps)
 import System.Environment (getEnv)
 
 g :: OpenGraph
@@ -553,8 +553,12 @@ runAt = runUnder start
 runUnder :: Start -> [Event] -> RunState
 runUnder from events = either (error . show) id (replay g (logOf (Started from :| events)))
 
--- | The flows' step table the build exports as STATE_STEPS (kernel/default.nix).
+-- | The flows' step table and the roles' families the build exports as STATE_STEPS and STATE_ROLES (kernel/default.nix).
 loadSteps :: IO Steps
 loadSteps = do
+    roles <- LBS.readFile =<< getEnv "STATE_ROLES"
     table <- LBS.readFile =<< getEnv "STATE_STEPS"
-    either (fail . Text.unpack . Text.unlines) pure (parseSteps table)
+    either
+        (fail . Text.unpack . Text.unlines)
+        pure
+        (parseRoles roles >>= (`parseSteps` table))

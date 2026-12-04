@@ -109,6 +109,8 @@ let
     inherit (roleLib) mkRole discover;
     derived = deriveLib.derive flows.table;
   };
+  # Each role's family, as the kernel reads it (lib/role.nix's `families`).
+  families = roleLib.families roles;
   # `ctx`: the review diff in a cached folder, on PATH in every session.
   ctx = import ./ctx { inherit pkgs; };
   # `state` and `state-hook`: the flows' event log, advice and hooks (the
@@ -116,6 +118,7 @@ let
   state = import ./kernel {
     inherit pkgs haskell;
     inherit (flows) steps;
+    roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
   };
   profiles = import ./profiles {
@@ -305,6 +308,21 @@ in
         fuel = ./instructions/topics/fuel.md;
         flows = ../../docs/harness/FLOWS.md;
       };
+    }
+    {
+      # The families reach `state` with no environment of the caller's, as a
+      # hook, a sandbox or a dry run calls it: `state roles` lists each.
+      name = "state-roles";
+      path = pkgs.runCommand "state-roles" { } ''
+        env -i ${state}/bin/state roles > listed
+        ${lib.concatStrings (
+          lib.mapAttrsToList (name: family: ''
+            grep -Fxq ${lib.escapeShellArg "${name} ${family}"} listed \
+              || { echo "state roles lacks ${name} ${family}:" >&2; cat listed >&2; exit 1; }
+          '') families
+        )}
+        touch "$out"
+      '';
     }
     {
       # #360's no_delegated_word, law Principal-blind: a flow never branches

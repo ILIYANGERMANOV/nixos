@@ -1,13 +1,15 @@
 module State.TableSpec (spec) where
 
-import Data.Aeson (Value (..), decode, encode)
+import Data.Aeson (Value (..), decode, eitherDecode, encode)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString.Lazy qualified as LBS
 import Data.Either (fromLeft)
+import Data.Foldable (for_)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
-import State.Category.Flow (Runner (..))
+import Data.Text (Text)
+import State.Category.Flow (AgentRole (..), Runner (..))
 import State.Category.Graph (
     GroupAt (..),
     GroupOf (..),
@@ -23,21 +25,91 @@ import State.Category.Step (
 import State.Role (FlowName)
 import State.Run.RunGen (flowGraph, loadSteps)
 import State.Step.Catalog (AnyStep (..), stepNamed)
-import State.Table (Row (..), Runner (..), namingProblems, parseSteps, row)
+import State.Table (
+    Row (..),
+    Runner (..),
+    families,
+    familyOf,
+    heads,
+    namingProblems,
+    parseRoles,
+    parseSteps,
+    row,
+ )
 import System.Environment (getEnv)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 
 spec :: Spec
 spec = describe "State.Table" $ do
-    -- The build exports the flows' table as STATE_STEPS (kernel/default.nix).
+    -- The build exports the flows' table as STATE_STEPS, the roles' families as STATE_ROLES (kernel/default.nix).
     table <- runIO (LBS.readFile =<< getEnv "STATE_STEPS")
+    rolesJson <- runIO (LBS.readFile =<< getEnv "STATE_ROLES")
     let rows =
             fromMaybe (error "STATE_STEPS is not a JSON object") (decode table >>= asObject)
+        listed = either error id (eitherDecode rolesJson) :: Map.Map Text Text
+        roles = either (error . show) id (parseRoles rolesJson)
+        problems = fromLeft [] . parseSteps roles
         reparse = problems . encode . Object
         rowNamed key = fromMaybe (error "no such row") (KeyMap.lookup key rows)
+        -- 'Steps' and 'Roles' have no Eq: what is checked is the list of problems.
+        roleProblems = fromLeft [] . parseRoles . encode
+        withRoles members = Map.union (Map.fromList members) listed
 
     it "steps_match" $
         problems table `shouldBe` []
+
+    describe "the roles' families" $ do
+        it "reads the roles the build lists, each in a family whose head is its own" $ do
+            steps <- loadSteps
+            for_ (families steps) $ \(_, family) -> familyOf steps family `shouldBe` family
+
+        it "lists every family the kernel names, each its own" $ do
+            steps <- loadSteps
+            for_ heads $ \head' -> lookup head' (families steps) `shouldBe` Just head'
+
+        it "puts a role the list lacks, a harness's own agent, in its own family" $ do
+            steps <- loadSteps
+            familyOf steps (AgentRole "Explore") `shouldBe` AgentRole "Explore"
+
+        it "puts a member in its head's family, under its own name" $
+            either
+                (const Nothing)
+                (\steps -> Just (familyOf steps (AgentRole "spike")))
+                ( parseRoles (encode (withRoles [("spike", "researcher")]))
+                    >>= (`parseSteps` table)
+                )
+                `shouldBe` Just (AgentRole "researcher")
+
+        it "refuses a family that names no role" $
+            roleProblems (withRoles [("spike", "scout")])
+                `shouldBe` ["spike: its family scout is no role that is its own family"]
+
+        it "refuses a family two levels deep" $
+            roleProblems (withRoles [("spike", "researcher"), ("probe", "spike")])
+                `shouldBe` ["probe: its family spike is no role that is its own family"]
+
+        it "refuses a list that misses a family the kernel names" $
+            roleProblems (Map.delete "checker" listed)
+                `shouldBe` [ "checker: the kernel names this family, which the list misses or puts in another"
+                           ]
+
+        it "refuses a list that puts a family the kernel names in another" $
+            roleProblems (Map.insert "fixer" "implementer" listed)
+                `shouldBe` [ "fixer: the kernel names this family, which the list misses or puts in another"
+                           ]
+
+        it "refuses a row run by a family's member, as its head runs the family's steps" $
+            fromLeft
+                []
+                ( parseRoles (encode (withRoles [("spike", "researcher")]))
+                    >>= ( `parseSteps`
+                            encode
+                                ( Object
+                                    (KeyMap.insert "research" (setField "runner" "spike" (rowNamed "research")) rows)
+                                )
+                        )
+                )
+                `shouldBe` ["research: spike is in researcher's family, so researcher runs the step"]
 
     -- A group names its runner in the term ('State.Category.Flow.Group'), so the fold needs no table: it must be the table's.
     it "runs each forked step's group by the table's runner of that step" $ do
@@ -102,8 +174,6 @@ spec = describe "State.Table" $ do
             namingProblems [review] [clean] (Set.fromList [clean, withRows])
                 `shouldBe` ["review.rows: no layer reads this outcome"]
   where
-    -- 'Steps' has no Eq: what is checked is the list of problems.
-    problems = fromLeft [] . parseSteps
     asObject = \case
         Object obj -> Just obj
         _ -> Nothing

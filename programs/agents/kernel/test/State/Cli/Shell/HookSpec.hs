@@ -22,13 +22,15 @@ import State.Category.Flow (scopePath)
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
+    AgentRole (..),
     Branch (..),
     Envelope (..),
-    Event (Instructed, SessionStarted, SpanEnded),
+    Event (Instructed, SessionStarted, SpanEnded, SpanStarted),
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
     Session (..),
+    SpanStart (..),
     Usage (..),
     tookIn,
     verbatimText,
@@ -572,6 +574,30 @@ spec = describe "state-hook over the doubles" $ do
                                         `Text.isInfixOf` closed
                                     && "recorded 8 span_ended -> gather/notes" `Text.isInfixOf` closed
                             _ -> False
+
+            it
+                "records a researcher family member's spawn and hand-back as a researcher's, under its own role, and the gather moves on to its notes"
+                $ \world -> do
+                    joinFamily world "spike" "researcher"
+                    _ <- drive world researching
+
+                    spawn <- hook world "spawn" (spawned "spike")
+                    _ <- hook world "bind" (spawnResult "spike")
+                    enough <- state world ["record", "gather.enough"]
+                    back <- hook world "handback" (handedBack "spike")
+                    spans <-
+                        logged world <&> \envelopes ->
+                            [(start.role, start.family) | Envelope {event = SpanStarted start} <- envelopes]
+
+                    (contextOf spawn, enough.code, contextOf back)
+                        `shouldSatisfy` \case
+                            (Just opened, 0, Just closed) ->
+                                "recorded event 4 gather/research.spawned -> gather" `Text.isInfixOf` opened
+                                    && "recorded event 7 gather/research.handed_back -> gather/researchers"
+                                        `Text.isInfixOf` closed
+                                    && "recorded 8 span_ended -> gather/notes" `Text.isInfixOf` closed
+                            _ -> False
+                    spans `shouldBe` [(AgentRole "spike", AgentRole "researcher")]
 
             it
                 "gives a researcher whose spawn led back to the gather's pick the research section of its brief alone"
