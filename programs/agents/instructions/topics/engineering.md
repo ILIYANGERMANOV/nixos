@@ -1,8 +1,6 @@
 # Engineering
 
-Apply to all code you write, modify or review, in any language. UI work
-(components, screens, layouts, styling): read
-`~/.claude/skills/ui-coding/SKILL.md` first.
+Apply to all code you write, modify or review, in any language.
 
 ## Simplicity
 

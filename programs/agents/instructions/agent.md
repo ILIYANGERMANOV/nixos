@@ -8,6 +8,9 @@ Base instructions for every agent.
   skill means reading `~/.claude/skills/<name>/SKILL.md` and following it,
   with your prompt as its input. A skill already in your context is loaded:
   never read it again.
+- Before you write, modify or review UI (components, screens, layouts,
+  styling), read `~/.claude/skills/ui-coding/SKILL.md`: it holds the UI rules
+  the engineering instructions leave out.
 - Before starting a branch, `git fetch origin main`. Branch from `origin/main`
   and diff against it, so you never build on or compare with a stale checkout.
 
