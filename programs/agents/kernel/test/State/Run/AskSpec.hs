@@ -77,7 +77,7 @@ spec = describe "State.Run.Ask" $ do
     describe "triage" $ do
         it "refuses a ruling where the row forwards" $
             beforeConfirm Lead (Reading Design (RuleOn proposal)) (asking Design)
-                `shouldBe` Left (MayNotRule Lead Design)
+                `shouldBe` Left (MayNotRule qid Lead Design)
 
         it "refuses a Security ruling with no basis" $
             beforeConfirm
@@ -102,7 +102,7 @@ spec = describe "State.Run.Ask" $ do
 
         it "refuses a forward of a Fact at the 10x, so no Fact reaches the user" $
             beforeConfirm Orchestrator (Reading Fact PassOn) (asking Fact)
-                `shouldBe` Left (MustAnswer Orchestrator Fact)
+                `shouldBe` Left (MustAnswer qid Orchestrator Fact)
 
         it
             "lets the engineer and the 10x forward a Pick, so the user's may cell is reachable"
@@ -113,7 +113,7 @@ spec = describe "State.Run.Ask" $ do
 
         it "refuses a forward at the user, the top of the chain" $
             beforeConfirm User (Reading Pick PassOn) (asking Pick)
-                `shouldBe` Left (MustAnswer User Pick)
+                `shouldBe` Left (MustAnswer qid User Pick)
 
         it "refuses any choice on a kind the row never sees" $
             beforeConfirm User (Reading Fact (RuleOn proposal)) (asking Fact)
@@ -206,7 +206,7 @@ spec = describe "State.Run.Ask" $ do
 
         it "still refuses a Fact put to the user, which the row answers" $
             route ToUser (upFrom Confirmed (ByUser OwnPr)) Lead (asking Fact)
-                `shouldBe` Left (MustAnswer Lead Fact)
+                `shouldBe` Left (MustAnswer qid Lead Fact)
 
     describe "once the run's plan is confirmed under the user" $ do
         it "accepts a ruling the row forwards" $
@@ -246,7 +246,7 @@ spec = describe "State.Run.Ask" $ do
                 Lead
                 (Reading Design (RuleOn proposal))
                 (asking Design)
-                `shouldBe` Left (MayNotRule Lead Design)
+                `shouldBe` Left (MayNotRule qid Lead Design)
 
     it "spells a question on one line as #360's wire format" $
         questionLine (Question qid Design (oneLine "change the data model?"))

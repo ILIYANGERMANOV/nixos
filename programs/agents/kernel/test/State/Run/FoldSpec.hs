@@ -430,7 +430,9 @@ spec = describe "State.Run.Fold" $ do
                 map
                     (void . tenXRun . (spent <>) . pure)
                     [RuledOn (QId (runId "r") 2) retry, Forwarded (QId (runId "r") 2) TheUser]
-                    `shouldBe` [Left (NotAllowed (MayNotRule Role.Orchestrator Ask.Stuck)), Right ()]
+                    `shouldBe` [ Left (NotAllowed (MayNotRule (QId (runId "r") 2) Role.Orchestrator Ask.Stuck))
+                               , Right ()
+                               ]
         it
             "reopens the fan-out at its merge for a parked task sent an agent, so its child's init joins"
             $ atName
@@ -1277,7 +1279,7 @@ spec = describe "State.Run.Fold" $ do
             let unasked = QId run 1000
             case replay g (logOf (logged <> pure (Answered unasked (Chose "yes") TheUser))) of
                 Left (NotPending qid) -> qid === unasked
-                Left (Barred (AfterStop _)) -> state.stopped /== Nothing
+                Left (Barred _ (AfterStop _)) -> state.stopped /== Nothing
                 refused -> annotateShow refused >> failure
 
     describe "a void" $ do
@@ -1392,7 +1394,7 @@ spec = describe "State.Run.Fold" $ do
         replay
             g
             (logOf (started :| fuelSet Balanced : [Stopped stop, stepTook ResearchSpawned]))
-            `shouldBe` Left (Barred (AfterStop stop))
+            `shouldBe` Left (Barred run (AfterStop stop))
 
     it "logs a refusal after a stop" $
         (.refused)
@@ -1413,7 +1415,7 @@ spec = describe "State.Run.Fold" $ do
 
     it "refuses a reopen of a run that did not stop" $
         replay g (logOf (started :| [fuelSet Balanced, Reopened "why"]))
-            `shouldBe` Left (Barred NotStopped)
+            `shouldBe` Left (Barred run NotStopped)
 
     it "refuses a second stop, naming the first" $
         replay
@@ -1421,7 +1423,7 @@ spec = describe "State.Run.Fold" $ do
             ( logOf
                 (started :| fuelSet Balanced : [Stopped stop, Stopped (Stop Failed "again")])
             )
-            `shouldBe` Left (Barred (AfterStop stop))
+            `shouldBe` Left (Barred run (AfterStop stop))
 
     it "takes an answer coming down after a stop, the run still stopped" $
         (\state -> (state.pending, state.stopped))
@@ -1448,7 +1450,7 @@ spec = describe "State.Run.Fold" $ do
         map
             afterFinish
             [Stopped stop, Overridden (StateName "gather") "back", Reopened "why"]
-            `shouldBe` replicate 3 (Left (Barred AfterFinish))
+            `shouldBe` replicate 3 (Left (Barred run AfterFinish))
 
     it "logs a note after the run finished, still at out" $
         (.at) <$> afterFinish (Noted "outcome" "shipped" mempty)
@@ -2462,7 +2464,7 @@ questions = describe "questions" $ do
         replay
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Design, RuledOn (q 1) proposal]))
-            `shouldBe` Left (NotAllowed (MayNotRule Role.Lead Design))
+            `shouldBe` Left (NotAllowed (MayNotRule (q 1) Role.Lead Design))
 
     it
         "rules on a question its row forwards once the plan is confirmed, and refuses its forward to the user"
@@ -2495,7 +2497,7 @@ questions = describe "questions" $ do
         $ replay
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Fact, Forwarded (q 1) TheUser]))
-            `shouldBe` Left (NotAllowed (MustAnswer Role.Lead Fact))
+            `shouldBe` Left (NotAllowed (MustAnswer (q 1) Role.Lead Fact))
 
     it "refuses a ruling on a question retagged Security that names no basis" $
         replay
@@ -2537,7 +2539,7 @@ questions = describe "questions" $ do
         replay
             g
             (logOf (started :| fuelSet Balanced : [ask 1 Design, Forwarded (q 1) parent]))
-            `shouldBe` Left (NotAbove parent)
+            `shouldBe` Left (NotAbove (q 1) parent)
 
     it "refuses an answer to a question the run never forwarded" $
         replay

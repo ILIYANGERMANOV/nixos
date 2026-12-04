@@ -22,6 +22,9 @@ module State.Protocol.Record (
     capRecords,
     sliceAddUsage,
     requirementAddUsage,
+    Slot (..),
+    slotName,
+    slot,
     Args (..),
     option,
     options,
@@ -276,6 +279,57 @@ spawnChildOption flow =
         ReviewFlow -> "a review-lead with it"
         ArchitectFlow -> "an architect with it"
 
+{- | A value a fix line names that only the agent knows: the kernel fills
+every other one (a run, a qid, a task, a seq). Placeholders follow git's
+usage markup, lowercase words joined by dashes in angle brackets.
+-}
+data Slot
+    = WhySlot
+    | AnswerSlot
+    | CostSlot
+    | BriefSlot
+    | TextSlot
+    | QuestionSlot
+    | TitleSlot
+    | -- | A new task's, slice's or epic's id, or an existing one the agent picks.
+      IdSlot
+    | BranchSlot
+    | ShaSlot
+    | PrSlot
+    | -- | The seq of a line of the run, as @state dump@ prints it.
+      SeqSlot
+    | NotesSlot
+    | OwnerSlot
+    | RepoSlot
+    | SlugSlot
+    deriving stock (Eq, Show, Enum, Bounded)
+
+-- | The slot's placeholder, @<why>@, as the reader sees it in a fix.
+slotName :: Slot -> Text
+slotName = \case
+    WhySlot -> "<why>"
+    AnswerSlot -> "<answer>"
+    CostSlot -> "<cost>"
+    BriefSlot -> "<brief>"
+    TextSlot -> "<text>"
+    QuestionSlot -> "<question>"
+    TitleSlot -> "<title>"
+    IdSlot -> "<id>"
+    BranchSlot -> "<branch>"
+    ShaSlot -> "<sha>"
+    PrSlot -> "<pr-url>"
+    SeqSlot -> "<seq>"
+    NotesSlot -> "<notes-dir>"
+    OwnerSlot -> "<owner>"
+    RepoSlot -> "<repo>"
+    SlugSlot -> "<slug>"
+
+{- | The slot as one argument of a fix line: double-quoted, so the value the
+agent puts in stays one word, and a bare @<why>@ is no redirection.
+-}
+slot :: Slot -> Text
+slot s = "\"" <> slotName s <> "\""
+
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
 sliceAddUsage = "state slice add <id> [--after <id>,...] \"<brief>\""
@@ -295,7 +349,10 @@ capRecords g place atCap = case atCap of
     Refuse -> exits
     Stop ->
         exits
-            <> [commandOption "state stop rounds <why>" "stops the run: the budget is used up"]
+            <> [ commandOption
+                    ("state stop rounds " <> slot WhySlot)
+                    "stops the run: the budget is used up"
+               ]
     Extend -> extendOption : if null exits then outs else exits
   where
     exits = [recordOption g event edge | (event, edge) <- leaving g place]
@@ -307,7 +364,7 @@ extend =
     atRoot
         ( Recordable
             "extend"
-            "<why>"
+            (slot WhySlot)
             []
             (fmap (Plain . Extended) . because . (.positional))
         )
