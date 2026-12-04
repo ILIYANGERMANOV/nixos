@@ -97,7 +97,6 @@ HEAD_TAIL_LINES = {"n", "lines"}
 HEAD_TAIL_BYTES = {"c", "bytes"}
 # The obsolete `-5` for `-n 5`.
 OBSOLETE_COUNT = re.compile(r"-(\d+)")
-DEFAULT_COUNT = "10"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,9 +121,30 @@ class From:
     start: int
 
 
-# The lines a print shows. None where no line range says which: a regex, a
-# byte count, all but the last lines.
-type Lines = Span | Last | From | None
+@dataclass(frozen=True, slots=True)
+class NoRange:
+    """No line range says what prints: a regex, a byte count, all but the last lines."""
+
+
+# The lines a print shows.
+type Lines = Span | Last | From | NoRange
+
+
+@dataclass(frozen=True, slots=True)
+class LineCount:
+    """A head or tail line count as typed: `5`, `+5`, `-5`."""
+
+    count: str
+
+
+@dataclass(frozen=True, slots=True)
+class Bytes:
+    """A head or tail byte count, `-c`: it says no lines."""
+
+
+# The count a head or tail print takes, the last one given winning.
+type Count = LineCount | Bytes
+DEFAULT_COUNT = LineCount("10")
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,19 +220,19 @@ def read_fix(path: str, lines: Lines) -> str:
     match span(path, lines):
         case Span(offset, limit):
             return f"Read {path} offset={offset} limit={limit}"
-        case None if whole_read_size(path) > MAX_BYTES:
+        case NoRange() if whole_read_size(path) > MAX_BYTES:
             return f"rg -n <pattern> {path}, then Read {path} with offset and limit"
-        case None:
+        case NoRange():
             return f"Read {path}"
 
 
-def span(path: str, lines: Lines) -> Span | None:
+def span(path: str, lines: Lines) -> Span | NoRange:
     match lines:
         case Last(count):
             return Span(max(1, line_count(path) - count + 1), count)
         case From(start):
             return Span(start, max(1, line_count(path) - start + 1))
-        case Span() | None:
+        case Span() | NoRange():
             return lines
 
 
@@ -360,7 +380,7 @@ def object_size(repo: str, spec: str) -> int:
 def sed_prints(cwd: str, args: list[str]) -> Iterator[TrackedPrint]:
     match sed_print(args):
         case SedPrint(script, inputs):
-            lines = None if script is None else sed_lines(script)
+            lines = NoRange() if script is None else sed_lines(script)
             yield from tracked_prints(cwd, inputs, lines)
         case None:
             pass
@@ -433,46 +453,45 @@ def sed_lines(script: str) -> Lines:
             end = max(start, int(found[2] or start))
             return Span(start, end - start + 1)
         case _:
-            return None
+            return NoRange()
 
 
 def count_prints(
-    cwd: str, args: list[str], lines: Callable[[str | None], Lines]
+    cwd: str, args: list[str], lines: Callable[[Count], Lines]
 ) -> Iterator[TrackedPrint]:
-    """A head or tail print, `lines` reading its line count."""
+    """A head or tail print, `lines` reading its count."""
     words = [f"-n{w[1:]}" if OBSOLETE_COUNT.fullmatch(w) else w for w in args]
     options = list(parse_options(HEAD_TAIL, words))
     inputs = [value for name, value in options if not name]
-    yield from tracked_prints(cwd, inputs, lines(line_count_given(options)))
+    yield from tracked_prints(cwd, inputs, lines(count_given(options)))
 
 
-def line_count_given(options: list[tuple[str, str]]) -> str | None:
-    """The line count as typed, the last one given winning; None for a byte count."""
+def count_given(options: list[tuple[str, str]]) -> Count:
     counts = [
-        value if name in HEAD_TAIL_LINES else None
+        LineCount(value) if name in HEAD_TAIL_LINES else Bytes()
         for name, value in options
         if name in HEAD_TAIL_LINES | HEAD_TAIL_BYTES
     ]
     return counts[-1] if counts else DEFAULT_COUNT
 
 
-def head_lines(count: str | None) -> Lines:
+def head_lines(count: Count) -> Lines:
     """`-n -5`, all but the last 5, is no range Read takes."""
     match count:
-        case str() if count.isdigit():
-            return Span(1, int(count))
-        case _:
-            return None
+        case LineCount(typed) if typed.isdigit():
+            return Span(1, int(typed))
+        case LineCount() | Bytes():
+            return NoRange()
 
 
-def tail_lines(count: str | None) -> Lines:
+def tail_lines(count: Count) -> Lines:
     match count:
-        case str() if count.isdigit():
-            return Last(int(count))
-        case str() if count.startswith("+") and count[1:].isdigit():
-            return From(max(1, int(count[1:])))
-        case _:
-            return None
+        case LineCount(typed) if typed.isdigit():
+            return Last(int(typed))
+        case LineCount(typed) if typed.startswith("+") and typed[1:].isdigit():
+            return From(max(1, int(typed[1:])))
+        case LineCount() | Bytes():
+            return NoRange()
 
 
 def tracked_prints(
