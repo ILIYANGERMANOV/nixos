@@ -8,12 +8,14 @@
 # is the bare origin.git beside the state dir, read by path, so a call from a
 # dir with no remote sees it too: a PR's head commit is its head branch there,
 # read on every call. `pr list --json` lists the open PRs, newest first,
-# filtered by `--head`.
+# filtered by `--head`; with no `--json` it prints them as gh does to a pipe.
+# `repo view --json` names the one repo, its default branch main.
 #
 # `pr merge --squash --match-head-commit` squashes the head onto the base in
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
-# the repo's owner calls. `api` answers a compare and the base's check-runs.
+# the repo's owner calls. `api` answers a compare, the base's check-runs, the
+# branches and the default branch's root contents.
 #
 # Each PR has one run, numbered as the PR. `pr checks` is green, or with
 # HARNESS_DRY_RUN_CI=red-once red while PR #1's head is still the first commit
@@ -47,9 +49,17 @@ main() {
       ;;
     "pr list")
       parse_flags "$@"
-      # gh prints a table with no --json: no flow reads one yet.
-      [[ -n $fields && -z $target ]] || no_fake "$@"
-      list
+      [[ -z $target ]] || no_fake "$@"
+      if [[ -n $fields ]]; then
+        list
+      else
+        list_lines
+      fi
+      ;;
+    "repo view")
+      parse_flags "$@"
+      [[ -n $fields ]] || no_fake "$@"
+      repo_view
       ;;
     "pr edit")
       parse_flags "$@"
@@ -226,6 +236,22 @@ list() {
   print "$out"
 }
 
+# The open PRs as gh prints them to a pipe: number, title, head and state,
+# tab separated. gh adds a created-at column; no PR here stores one.
+list_lines() {
+  local fields=number,title,headRefName,isDraft jq_filter
+  jq_filter='.[] | [.number, .title, .headRefName, (if .isDraft then "DRAFT" else "OPEN" end)] | @tsv'
+  list
+}
+
+repo_view() {
+  local out
+  out=$(jq -n -c --arg r "$repo" --arg f "$fields" "$pick"' {nameWithOwner: $r,
+    defaultBranchRef: {name: "main"}, url: "https://github.com/\($r)",
+    sshUrl: "git@github.com:\($r).git"} | pick($f)')
+  print "$out"
+}
+
 # The stored PR $1 with what GitHub derives: its head commit, and mergeable,
 # always MERGEABLE since a conflict makes `pr merge` fail loudly instead.
 pr_object() {
@@ -355,8 +381,26 @@ api() {
     repos/*/*/commits/HEAD/check-runs*)
       print '{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}'
       ;;
+    repos/*/*/branches) branches ;;
+    repos/*/*/contents) contents ;;
     *) no_fake "$@" ;;
   esac
+}
+
+branches() {
+  local out
+  out=$(git --git-dir="$origin" for-each-ref --format='%(refname:short) %(objectname)' refs/heads |
+    jq -R -s -c 'split("\n") | map(select(. != "") | split(" ") | {name: .[0], commit: {sha: .[1]}})')
+  print "$out"
+}
+
+# The root of main, as GitHub lists a directory: blobs are files, trees dirs.
+contents() {
+  local out
+  out=$(git --git-dir="$origin" ls-tree main |
+    jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") as [$meta, $name] | ($meta | split(" ")) as [$mode, $type, $sha]
+      | {name: $name, path: $name, sha: $sha, type: (if $type == "tree" then "dir" else "file" end)})')
+  print "$out"
 }
 
 # Compares <base>...<head> in $1 as GitHub does: the head's commits ahead of

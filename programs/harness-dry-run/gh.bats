@@ -467,6 +467,42 @@ origin() {
   [[ $stderr == *'gh api repos/o/r/merges'* ]]
 }
 
+@test "api contents lists the default branch's root" {
+  pr_adding a
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+
+  run gh api repos/harness-dry-run/toy/contents --jq '.[] | [.name, .type] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a.txt\tfile' ]
+}
+
+@test "api branches lists the origin's branches at their heads" {
+  pr_adding a
+
+  run gh api repos/harness-dry-run/toy/branches --jq '.[] | [.name, .commit.sha] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "a"$'\t'"$(origin rev-parse a)"$'\n'"feat"$'\t'"$(origin rev-parse feat)"$'\n'"main"$'\t'"$(origin rev-parse main)" ]
+}
+
+@test "repo view names the repo, its default branch and its URLs" {
+  run gh repo view harness-dry-run/toy --json nameWithOwner,defaultBranchRef,url,sshUrl
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"nameWithOwner":"harness-dry-run/toy","defaultBranchRef":{"name":"main"},"url":"https://github.com/harness-dry-run/toy","sshUrl":"git@github.com:harness-dry-run/toy.git"}' ]
+}
+
+@test "pr list with no --json prints the open PRs as gh does to a pipe" {
+  gh pr create --draft --title t --body b >/dev/null
+  pr_adding a
+
+  run gh pr list --repo harness-dry-run/toy
+
+  [ "$status" -eq 0 ]
+  [ "$output" = $'2\tadd a\ta\tOPEN\n1\tt\tfeat\tDRAFT' ]
+}
+
 @test "with red-once, only PR #1's first head is red" {
   pr_adding a
   pr_adding b
