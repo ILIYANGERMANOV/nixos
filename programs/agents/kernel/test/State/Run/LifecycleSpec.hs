@@ -4,7 +4,7 @@ module State.Run.LifecycleSpec (spec) where
 import Hedgehog (Gen, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import State.Run.Event (Event (..), Stop (..), StopReason (..))
-import State.Run.EventGen (genEvent, genStanding, genStop)
+import State.Run.EventGen (genEvent, genGap, genStanding, genStop)
 import State.Run.Lifecycle
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -33,6 +33,12 @@ spec = describe "State.Run.Lifecycle" $ do
     it "logs a fact in any standing, leaving it as it stood" . hedgehog $ do
         standing <- forAll genStanding
         transition Logs standing === Right standing
+
+    it "logs a harness gap in any standing, as it logs the gap's moves"
+        . hedgehog
+        $ do
+            gap <- forAll genGap
+            effectOf (Gapped gap) === Logs
 
     it "takes a stopped run back to live on a reopen, whatever stopped it"
         . hedgehog

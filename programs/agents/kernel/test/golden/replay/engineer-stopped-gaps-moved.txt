@@ -28,6 +28,7 @@ STOP replan the plan needs the store research first
 
 == state resume
 resume run 00010203 (engineer), stopped at gather, fuel max
+reopen: state init --resume 00010203 --reopen "<why>"   (takes stopped run 00010203 over where it stopped, binds this session)
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none

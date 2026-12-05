@@ -42,8 +42,8 @@ data Barred
 
 {- | One row per event, no @_@: a new event gets its row before it builds.
 'Logs' holds what may land after a stop or the end: a refusal, feedback,
-what the harness saw, a gap's or a need's status, an answer coming down,
-a note and an artifact.
+what the harness saw, a gap and its status, a need's status, an answer
+coming down, a note and an artifact.
 -}
 effectOf :: Event -> Effect
 effectOf = \case
@@ -51,6 +51,7 @@ effectOf = \case
     FedBack _ _ -> Logs
     Observed _ -> Logs
     SelfResumed _ -> Logs
+    Gapped _ -> Logs
     GapMoved _ _ -> Logs
     UserNeededDone _ _ -> Logs
     Voided _ _ -> Logs
@@ -62,7 +63,6 @@ effectOf = \case
     Started _ -> Works
     Targeted _ -> Works
     Extended _ -> Works
-    Gapped _ -> Works
     Took _ _ -> Works
     Overridden _ _ -> Works
     Asked _ _ -> Works
