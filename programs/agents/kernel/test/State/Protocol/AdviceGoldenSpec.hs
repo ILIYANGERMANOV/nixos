@@ -330,7 +330,7 @@ arms =
     , Resume (runId "c1") "with the answer to c1:1: postgres"
     , TriageStop (runId "c1") (Just (TaskId "t1")) (Stop Blocked "no access")
     , TriageHandback (AgentRole "implementer") (oneLine "FAILED tests red")
-    , AwaitWorker (Worker (AgentRole "fixer") 7 OnNoNode)
+    , AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode)
     , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
     , AwaitMerge
         ((TaskId "t1", Just (Url "https://pr/1")) :| [(TaskId "t2", Nothing)])
