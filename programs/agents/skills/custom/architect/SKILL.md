@@ -311,7 +311,7 @@ whether to go on: yes is `state record extend <why>`, no is
 - **Context budget.** At it, run `state note --topic <t> "<text>"` for what
   matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line and rerun it. Then run what
-  `state next` prints: its launch line starts the successor. With none, tell
+  `state next` prints: its launch line starts the successor. With no launch line, tell
   the user `/architect resume <run>`.
 - **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
   permission wall, slow CI) when you hit it: `state record gap --kind <k>

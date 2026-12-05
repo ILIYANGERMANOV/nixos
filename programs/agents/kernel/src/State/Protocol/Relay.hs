@@ -91,10 +91,11 @@ data Drain = Drained | Busy
     deriving stock (Eq, Show)
 
 {- | How a session that handed its run over ends: a launcher (@AGENT_RELAY@)
-starts its successor session and ends this one, or the session just ends and
-the run is resumed by hand (a spawned lead's caller resumes it).
+starts its successor session and ends this one, the user resumes a run they
+started with its resume prompt (@/engineer resume <run>@), or the session
+just ends and its caller resumes it (a spawned lead).
 -}
-data Ending = Launches Text | EndsByHand
+data Ending = Launches Text | UserResumes Text | EndsByHand
     deriving stock (Eq, Show)
 
 {- | The line that runs the launcher: @<launcher> <run> <restart> '<prompt>'@,

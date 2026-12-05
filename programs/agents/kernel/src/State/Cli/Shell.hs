@@ -3583,11 +3583,13 @@ relayEnding launcher run =
                     command
                     id'
                     (Relay.restarts (keptEvents run))
-                    ("/" <> leadSkillName (flowSkill flow) <> " resume " <> id')
+                    (resumePrompt flow)
                 )
+        (Nothing, Ask.TheUser, Just flow) -> Relay.UserResumes (resumePrompt flow)
         _ -> Relay.EndsByHand
   where
     id' = runIdText run.state.run
+    resumePrompt flow = "/" <> leadSkillName (flowSkill flow) <> " resume " <> id'
 
 {- | A hand-back line under a parent carries the run, a line per task ruled
 IMPORTANT and its rulings (law Audit), and is delivered.

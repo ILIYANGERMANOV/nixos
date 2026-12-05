@@ -1664,6 +1664,12 @@ drained ending handing workers tasks advice =
             ( line
             , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
             )
+        Relay.UserResumes prompt ->
+            ( "state show"
+            , "the handover is recorded: end this session and tell the user to resume the run in a fresh one with `"
+                <> prompt
+                <> "`"
+            )
         Relay.EndsByHand ->
             ( "state show"
             , "the handover is recorded: end this session, a fresh one takes the run on"

@@ -161,6 +161,18 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                            , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
                            )
 
+    it "names the user's resume line once a root run handed over with no launcher" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s1"
+
+        byHand <- succeeded =<< state world ["next"]
+
+        byHand
+            `shouldSatisfy` any (("`/engineer resume " <> run <> "`") `Text.isInfixOf`)
+
     it "names the launcher once handed over at a fork of child runs" $ \world -> do
         run <- boundLead world
         drained world
