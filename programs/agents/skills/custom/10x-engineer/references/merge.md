@@ -2,10 +2,6 @@
 
 One merge at a time. A wake only says where to look: re-read everything live.
 
-Never merge a task with an IMPORTANT ruling, its child's or yours on its
-child's question, an epic child included: it is `delivered`, its PR left
-open for the user. The kernel refuses its merge (`ruled_important`).
-
 Under a parent, `state next` at merge hands back `AWAIT merge <PR>...`. The
 top merges each by this loop, then resumes that child with "Merged `<PR>`.":
 the child runs `state record task <id> merged <PR>`, then `state next`.

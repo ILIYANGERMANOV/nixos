@@ -69,7 +69,7 @@ the usage snippet among them.
 
 <details><summary>Decided without you</summary>
 
-<each ruling made without asking the user, one why each, IMPORTANT ones first>
+<each ruling made without asking the user, one why each, IMPORTANT ones first, in bold>
 
 </details>
 
@@ -121,7 +121,8 @@ Security-sensitive: <topics>
   commands run, their trimmed output, screenshots. Omit when there is none.
 - **Decided without you** - only the rulings the agent made without asking
   the user, one "why" each. An IMPORTANT ruling (`state rule --important`)
-  goes first, its line opening `IMPORTANT:`. Omit when there are none.
+  goes first, its whole line bold: `**IMPORTANT: <answer> - <why>**`. Omit
+  when there are none.
 - **Known gaps** - what will not work or will not be done once merged, in the
   diff or the feature: an unhandled edge case or unhappy path, a risk, a known
   bug, a trade-off, a shortcut. Each with why it is accepted. Unhappy paths

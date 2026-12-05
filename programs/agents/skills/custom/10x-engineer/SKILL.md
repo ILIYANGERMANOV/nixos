@@ -377,10 +377,8 @@ line 1 names, in review, or `kept` for a round task, which skips the queue;
 with none named, `state next` prints the record. Record its branch's head,
 `state record task head <id> <sha>`, here and after each fixer's push. A
 task is delivered when its work is done and its PR is left open for the user,
-not merged: `state record task <id> delivered <url>`. A task whose READY
-has a `Ruling IMPORTANT` line, or whose child's question you ruled
-`--important`, is delivered, never merged: `state next` advises it and refuses its merge
-(`ruled_important`); the user merges it. Notify as the engineer skill's Ship
+not merged: `state record task <id> delivered <url>`. An IMPORTANT ruling
+never holds a merge: it is a bold line in the PR body. Notify as the engineer skill's Ship
 does in a run with no parent: the PR's `## What & Why` and its optional next
 steps, each ready to paste: `/qa <PR>` in a fresh session for a UI or runtime
 change, `/chief feedback for <PR>: ...` for a review or feedback, and
@@ -424,8 +422,7 @@ merged tasks are gone. It reports and never closes anything. Fix what fails,
 then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,
-yours and the children's, IMPORTANT first. Each IMPORTANT task is reported as
-delivered, unmerged, for the user to review and merge.
+yours and the children's, IMPORTANT first, in bold.
 
 ## Epics
 
@@ -434,12 +431,12 @@ delivered, unmerged, for the user to review and merge.
   `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
 - Child PRs target `epic/<name>`. You merge one after its reviews and green
   CI, with no user tap, by the same loop minus the approval gate. A child
-  with an IMPORTANT ruling is delivered instead: the user merges it. It never
-  blocks the final PR, whose body lists each such PR at the top, to merge
-  first.
+  with an IMPORTANT ruling merges like any other.
 - Children of a later wave branch from the epic.
 - After the last child, open the final PR to `main` with `pr-description`. It
   lists every `Closes #n`, since issues auto-close only on the default branch.
+  Its "Decided without you" rolls up every child PR's IMPORTANT rulings, in
+  bold, the same way.
   Add its task (Breakdown) with `--base on_default --branch epic/<name>`
   and a `--worktree`, so a fixer can rebase it. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
