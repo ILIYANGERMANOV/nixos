@@ -106,7 +106,7 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   | `RESUME <child> with the answer to <qid>: <a>` | Engineers: Resume |
   | `AWAIT ci <PR>...` | Engineers: CI |
   | `AWAIT children <task>...` | end the turn: a hand-back wakes you |
-  | `AWAIT merge <task\|PR>...` | Merge: the merge loop on each approval wake; a PR is a child's |
+  | `AWAIT merge <task\|PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
   | `triage: <status>`, `RUN state ask ... - triage:` | Failures |
 
   A child's `state` records its hand-back in your run; `state next` names
@@ -407,7 +407,7 @@ Merge order, safest first:
 
 The user approves on GitHub. Push one line saying how many PRs wait.
 
-**Merge loop.** On an approval wake, follow
+**Merge loop.** On an approval wake, or at once for an epic child, follow
 `${CLAUDE_SKILL_DIR}/references/merge.md`.
 
 **Next round.** The user wants another round on a task's PR: Round on a PR.

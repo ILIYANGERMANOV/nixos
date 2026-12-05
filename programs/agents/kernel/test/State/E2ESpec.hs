@@ -2272,6 +2272,9 @@ spec = describe "the state binary" $ do
                     left <- succeeded =<< state bin repo ["next"]
                     recorded left `shouldBe` []
                     left `shouldSatisfy` mentions "AWAIT merge t1"
+                    left
+                        `shouldSatisfy` mentions
+                            "An epic child merges once reviewed and green, with no approval wait"
                     early <- state bin repo ["record", "merge.done", prUrlString]
                     early.code `shouldBe` 2
                     _ <-
