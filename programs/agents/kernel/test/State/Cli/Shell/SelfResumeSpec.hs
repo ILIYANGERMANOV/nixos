@@ -150,12 +150,10 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             _ <- succeeded =<< state world goal
             _ <- succeeded =<< state world handover
             -- The lead's shell names its session, as the SessionStart hook exports it.
-            modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+            exported world "STATE_SESSION" "s1"
 
             byHand <- succeeded =<< state world ["next"]
-            modifyIORef'
-                world
-                (\w -> w {env = Map.insert "AGENT_RELAY" "fake-relay" w.env})
+            exported world "AGENT_RELAY" "fake-relay"
             launched <- succeeded =<< state world ["next"]
 
             (take 1 byHand, take 1 launched)
@@ -169,14 +167,8 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         _ <- succeeded =<< state world goal
         _ <- succeeded =<< state world spawnReview
         _ <- succeeded =<< state world handover
-        modifyIORef'
-            world
-            ( \w ->
-                w
-                    { env =
-                        Map.insert "AGENT_RELAY" "fake-relay" (Map.insert "STATE_SESSION" "s1" w.env)
-                    }
-            )
+        exported world "STATE_SESSION" "s1"
+        exported world "AGENT_RELAY" "fake-relay"
 
         launched <- succeeded =<< state world ["next"]
 
@@ -283,11 +275,13 @@ limited world = do
         world
         limitsFile
         "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
-    modifyIORef'
-        world
-        (\w -> w {env = Map.insert "AGENT_CONTEXT_LIMITS" limitsFile w.env})
+    exported world "AGENT_CONTEXT_LIMITS" limitsFile
   where
     limitsFile = "/etc/context.json"
+
+-- | An environment variable the commands and hooks the test runs next see.
+exported :: IORef World -> String -> String -> IO ()
+exported world name value = modifyIORef' world (\w -> w {env = Map.insert name value w.env})
 
 -- | The lead's context past its warn limit alone: the run drains.
 drained :: IORef World -> IO ()

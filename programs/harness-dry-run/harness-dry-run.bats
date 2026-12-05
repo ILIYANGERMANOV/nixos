@@ -184,7 +184,8 @@ auto
   git -C "$run/origin.git" show main:CLAUDE.md | grep -qF 'test "$(cat hello.txt)" = hello'
 }
 
-@test "a push to the PR's head branch moves refs/pull/1/head, a push before the PR moves nothing" {
+# The smoke run's repo on a new branch feat, with one commit.
+on_feat_branch() {
   logged_in
   harness_dry_run smoke Max
   run=$(run_dir)
@@ -192,11 +193,21 @@ auto
   cd "$run/repo" || return 1
   git checkout -q -b feat
   git commit -q --allow-empty -m one
-  git push -q origin feat
-  run -1 git -C "$run/origin.git" rev-parse -q --verify refs/pull/1/head
+}
 
+@test "a push before the PR moves no refs/pull/1/head" {
+  on_feat_branch
+
+  git push -q origin feat
+
+  run -1 git -C "$run/origin.git" rev-parse -q --verify refs/pull/1/head
+}
+
+@test "a push to the PR's head branch moves refs/pull/1/head, a push to another branch does not" {
+  on_feat_branch
   echo '{"headRefName": "feat"}' >"$run/gh/pr.json"
   git commit -q --allow-empty -m two
+
   git push -q origin feat
   git push -q origin HEAD~1:refs/heads/other
 

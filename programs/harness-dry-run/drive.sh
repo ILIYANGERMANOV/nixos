@@ -88,7 +88,8 @@ pending_record() {
 }
 
 # Ends the predecessor in the kernel, then starts the successor, both in the
-# worktree record $1 names, on its prompt. See relay.sh for the record.
+# worktree record $1 names, on its prompt. It sets drive's cwd there, so later
+# wakes resume in it. See relay.sh for the record.
 successor() {
   local lines
   mapfile -t lines <"$1"

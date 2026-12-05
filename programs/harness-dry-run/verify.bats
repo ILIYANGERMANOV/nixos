@@ -110,21 +110,33 @@ a_passing_run() {
   [ "$status" -eq 0 ] || fail "exit $status: $output"
 }
 
-@test "unhappy passes only on a red CI answer followed by a green one" {
+ci_answered() { printf '%s\n' "$@" >>"$dir/gh/checks.log"; }
+
+@test "unhappy fails a run CI never answered" {
   a_passing_run
-  ci_answered() { printf '%s\n' "$@" >>"$dir/gh/checks.log"; }
 
   run --separate-stderr verify --unhappy "$dir"
+
   [ "$status" -eq 1 ]
   [[ $output == *"FAIL CI answered red, then green"* ]]
+}
 
+@test "unhappy fails a run whose red CI answer no green one followed" {
+  a_passing_run
   ci_answered "pass aaa" "fail bbb"
+
   run --separate-stderr verify --unhappy "$dir"
+
   [ "$status" -eq 1 ]
   [[ $output == *"FAIL CI answered red, then green"* ]]
+}
 
-  ci_answered "pass ccc"
+@test "unhappy passes a run whose red CI answer a green one followed" {
+  a_passing_run
+  ci_answered "pass aaa" "fail bbb" "pass ccc"
+
   run --separate-stderr verify --unhappy "$dir"
+
   [ "$status" -eq 0 ] || fail "exit $status: $output"
   [[ $output == *"PASS CI answered red, then green"* ]]
 }

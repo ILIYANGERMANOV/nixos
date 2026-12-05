@@ -113,8 +113,9 @@ task='Add hello.txt at the repo root holding exactly the line `hello`.'
 # Low: a lead holds about 43k at `state init` or `state init --resume` and
 # about 54k by its slice, and the run peaks near 71k. warn sits above the
 # first, since a lead already past it drains at its first call once bound,
-# and below the slice, so the first lead drains before its implementer. A successor crosses it too, so a run hands over two or three
-# times. Workers' limits are out of reach: only the lead drains.
+# and below the slice, so the first lead drains before its implementer. A
+# successor crosses it too, so a run hands over two or three times. Workers'
+# limits are out of reach: only the lead drains.
 warn_tokens=50000
 stop_tokens=60000
 unreachable_tokens=100000000

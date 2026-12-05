@@ -66,14 +66,20 @@ push_commit() {
   [ "$output" = '{"headRefName":"feat"}' ]
 }
 
-@test "pr list --head lists the branch's PR, and none for another branch" {
+@test "pr list --head lists the branch's PR" {
   gh pr create --draft --title t --body b
 
   run gh pr list --head feat --json url,isDraft
+
   [ "$status" -eq 0 ]
   [ "$output" = '[{"url":"https://github.com/harness-dry-run/toy/pull/1","isDraft":true}]' ]
+}
+
+@test "pr list --head of another branch lists nothing" {
+  gh pr create --draft --title t --body b
 
   run gh pr list --head other --json url --jq length
+
   [ "$status" -eq 0 ]
   [ "$output" = 0 ]
 }
