@@ -14,8 +14,8 @@
 # `pr merge --squash --match-head-commit` squashes the head onto the base in
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
-# the repo's owner calls. `api` answers a compare, the base's check-runs, the
-# branches and the default branch's root contents.
+# the repo's owner calls. `api` answers a compare, the base's check-runs, a
+# PR's commits, the branches and the default branch's root contents.
 #
 # Each PR has one run, numbered as the PR. `pr checks` is green, or with
 # HARNESS_DRY_RUN_CI=red-once red while PR #1's head is still the first commit
@@ -381,6 +381,12 @@ api() {
     repos/*/*/commits/HEAD/check-runs*)
       print '{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}'
       ;;
+    repos/*/*/pulls/*/commits)
+      target=${2#repos/*/*/pulls/}
+      target=${target%/commits}
+      resolve_pr
+      pr_commits
+      ;;
     repos/*/*/branches) branches ;;
     repos/*/*/contents) contents ;;
     *) no_fake "$@" ;;
@@ -392,6 +398,20 @@ branches() {
   refs=$(git --git-dir="$origin" for-each-ref --format='%(refname:short) %(objectname)' refs/heads)
   out=$(jq -R -s -c 'split("\n") | map(select(. != "") | split(" ") | {name: .[0], commit: {sha: .[1]}})' <<<"$refs")
   print "$out"
+}
+
+# PR $pr's commits ahead of its base, oldest first, as GitHub lists them.
+pr_commits() {
+  local base oid shas sha message commits out=()
+  base=$(jq -r .baseRefName "$pr")
+  oid=$(pr_head "$pr")
+  shas=$(git --git-dir="$origin" rev-list --reverse "$base..$oid")
+  for sha in $shas; do
+    message=$(git --git-dir="$origin" log -1 --format=%B "$sha")
+    out+=("$(jq -n -c --arg sha "$sha" --arg m "$message" '{sha: $sha, commit: {message: $m}}')")
+  done
+  commits=$(jq -s -c . <<<"${out[*]-}")
+  print "$commits"
 }
 
 # The root of main, as GitHub lists a directory: blobs are files, trees dirs.

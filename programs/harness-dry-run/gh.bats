@@ -453,6 +453,18 @@ origin() {
   [ "$(gh api "repos/o/r/compare/main...$(origin rev-parse main)" --jq '[.status, .behind_by] | @tsv')" = $'identical\t0' ]
 }
 
+@test "api pulls commits lists the PR's commits ahead of its base, oldest first" {
+  pr_adding a
+  echo more >>a.txt
+  git commit -q -am "more a"
+  git push -q origin a
+
+  run gh api repos/harness-dry-run/toy/pulls/1/commits --jq '.[] | [.sha, .commit.message] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(origin rev-parse a~1)"$'\ta\n'"$(origin rev-parse a)"$'\tmore a' ]
+}
+
 @test "api check-runs on the base's head has one green run" {
   run gh api 'repos/harness-dry-run/toy/commits/HEAD/check-runs?per_page=100' \
     --jq '[.total_count, ([.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length)]'
