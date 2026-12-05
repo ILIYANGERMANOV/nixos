@@ -22,39 +22,7 @@ still_open
 nothing_to_extend
   fix: state next
 no_single_state
-  fix: state override fuel "<why>"
-  fix: state override gather "<why>"
-  fix: state override gather/researchers "<why>"
-  fix: state override gather/notes "<why>"
-  fix: state override gather/research "<why>"
-  fix: state override interview "<why>"
-  fix: state override plan "<why>"
-  fix: state override skip_refine "<why>"
-  fix: state override simplify_plan "<why>"
-  fix: state override standards_plan "<why>"
-  fix: state override align_plan "<why>"
-  fix: state override present "<why>"
-  fix: state override confirm "<why>"
-  fix: state override adjust "<why>"
-  fix: state override draft "<why>"
-  fix: state override slice "<why>"
-  fix: state override implement_slice "<why>"
-  fix: state override implementers "<why>"
-  fix: state override implement "<why>"
-  fix: state override skip_refactor "<why>"
-  fix: state override refactor "<why>"
-  fix: state override spawn_review "<why>"
-  fix: state override review "<why>"
-  fix: state override judged "<why>"
-  fix: state override pick "<why>"
-  fix: state override fix "<why>"
-  fix: state override re_review "<why>"
-  fix: state override describe "<why>"
-  fix: state override visual "<why>"
-  fix: state override simplify_pr "<why>"
-  fix: state override await_ci "<why>"
-  fix: state override fix_pr "<why>"
-  fix: state override ready "<why>"
+  fix: state override "<state>" "<why>"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready
 asked_twice
   fix: state next  # its answer is awaited
 not_pending
@@ -167,15 +135,15 @@ reviewer_exists
 reviewer_dropped
   fix: state next
 requirement_unjudged
-  fix: state requirements  # then give each one a --verdict
+  fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
 grouped_not_live
-  fix: state requirements  # then record group.done with each live requirement in exactly one group; past group, override to group first
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
 groups_overlap
-  fix: state requirements  # then record group.done with each live requirement in exactly one group; past group, override to group first
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
 requirement_ungrouped
-  fix: state requirements  # then record group.done with each live requirement in exactly one group; past group, override to group first
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
 too_many_groups
-  fix: state requirements  # then record group.done with each live requirement in exactly one group; past group, override to group first
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
 swept_alone
   fix: state record group.done
 not_at_fan
@@ -185,7 +153,7 @@ not_voidable
 void_breaks
   fix: state void "<seq>" "<why>" && state void 4 "<why>"  # the later line that needs it first
 unknown_gap
-  fix: state show  # it lists the run's gaps
+  fix: state gap wontfix r7f2:4 'it'\''s out of scope'
 gap_closed
   fix: state record gap "<text>" --evidence r7f2:5  # only if it came back
 span_not_open
@@ -199,15 +167,17 @@ epic_not_ready
 unknown_epic
   fix: state epic open auth --repo "<owner>/<repo>" --branch "<branch>"
 no_active_instruction
-  fix: state resume  # it lists the instructions in force; record it without --replaces if it replaces none
+  fix: state record instructed goal "<text>" --replaces 6
+  fix: state record instructed goal "<text>" --replaces 3
+  fix: state record instructed goal "<text>"  # if it replaces none
 no_open_need
-  fix: state resume  # it lists what is owed to the user, each as run:seq
+  fix: state record user_needed r7f2:2 --done
 file_unreadable
   fix: # write it first, or name the file at its path, then run the command again
 unknown_event
   fix: state dump r7f2  # name a line it prints
 outside_run_tree
-  fix: state resume  # it lists what is owed to the user, each as run:seq
+  fix: state record user_needed a1b2:3 --done
 sql_not_read_only
   fix: state sql "SELECT * FROM v_steps"
 sql_not_one_statement
@@ -232,3 +202,13 @@ out_of_successors
   fix: state next
 never_sent
   fix: state reviewer spawned blockers  # if its spawn went unrecorded
+unknown_gap
+  fix: state next  # the run has no open gap
+no_active_instruction
+  fix: state record instructed goal "<text>"  # if it replaces none
+no_open_need
+  fix: state next  # the run has no open need
+outside_run_tree
+  fix: state next  # the run has no open need
+grouped_not_live
+  fix: state override group "<why>" && state record group.done  # no requirement is live: no group

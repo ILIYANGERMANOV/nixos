@@ -11,6 +11,8 @@ module State.Protocol.Record (
     usageOf,
     depsOf,
     recordCommand,
+    recordFix,
+    commented,
     Option (..),
     commandOption,
     recordOption,
@@ -19,6 +21,8 @@ module State.Protocol.Record (
     extendOption,
     spawnChildOption,
     capRecords,
+    capFixes,
+    groupDone,
     sliceAddUsage,
     requirementAddUsage,
     Slot (..),
@@ -206,6 +210,31 @@ recordCommand event =
     name = eventText event
     step = snd (unqualify name)
 
+{- | The @state record@ line for an event as a fix runs it: each positional a
+quoted 'Slot'. A flow's events take optional flags alone: the line leaves
+them out, and its comment names them.
+-}
+recordFix :: EventName -> Text
+recordFix event = case [r | r <- recordables, r.name == snd (unqualify name)] of
+    r : _ -> flagged r.flags (Text.unwords ("state record" : name : map slot r.fills))
+    [] -> "state record " <> name
+  where
+    name = eventText event
+    flagged flags line = case flags of
+        [] -> line
+        _ ->
+            line
+                `commented` ( "with "
+                                <> Text.intercalate ", " (map (("--" <>) . (.name)) flags)
+                                <> " as it needs"
+                            )
+
+-- | A fix line and when it fits, as a trailing shell comment.
+commented :: Text -> Text -> Text
+commented line condition = line <> "  # " <> condition
+
+infixl 5 `commented`
+
 {- | One way on from where the run is: the exact command, and what taking
 it means, where the run goes next among it. An option that spawns names
 the agent, not how it runs: whether in the background is the run's
@@ -291,6 +320,20 @@ data Slot
     | OwnerSlot
     | RepoSlot
     | SlugSlot
+    | -- | A file the step wrote: a plan, a doc.
+      PathSlot
+    | -- | The branch a draft PR merges into.
+      BaseSlot
+    | FuelSlot
+    | TierSlot
+    | -- | A failing CI check's name.
+      CheckSlot
+    | -- | A URL that is no PR's: a ticket's.
+      UrlSlot
+    | -- | A requirement's verdict, as @--verdict@ takes it after the @=@.
+      VerdictSlot
+    | -- | A state of the flow, as @state override@ names it.
+      StateSlot
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The slot's placeholder, @<why>@, as the reader sees it in a fix.
@@ -312,6 +355,14 @@ slotName = \case
     OwnerSlot -> "<owner>"
     RepoSlot -> "<repo>"
     SlugSlot -> "<slug>"
+    PathSlot -> "<path>"
+    BaseSlot -> "<base>"
+    FuelSlot -> "<fuel>"
+    TierSlot -> "<tier>"
+    CheckSlot -> "<check>"
+    UrlSlot -> "<url>"
+    VerdictSlot -> "<verdict>"
+    StateSlot -> "<state>"
 
 {- | The slot as one argument of a fix line: double-quoted, so the value the
 agent puts in stays one word, and a bare @<why>@ is no redirection.
@@ -334,7 +385,15 @@ the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
 or an @extend@ (with the step's own outcomes when no way leaves).
 -}
 capRecords :: OpenGraph -> Place -> AtCap -> [Option]
-capRecords g place atCap = case atCap of
+capRecords = capOptions recordCommand
+
+-- | 'capRecords' as fix lines run them ('recordFix').
+capFixes :: OpenGraph -> Place -> AtCap -> [Text]
+capFixes g place = map (.command) . capOptions recordFix g place
+
+-- | 'capRecords', each event's line rendered so.
+capOptions :: (EventName -> Text) -> OpenGraph -> Place -> AtCap -> [Option]
+capOptions render g place atCap = case atCap of
     Refuse -> exits
     Stop ->
         exits
@@ -344,8 +403,13 @@ capRecords g place atCap = case atCap of
                ]
     Extend -> extendOption : if null exits then outs else exits
   where
-    exits = [recordOption g event edge | (event, edge) <- leaving g place]
-    outs = [recordOption g event edge | (event, edge) <- outOf place g.edges]
+    exits = [way event edge | (event, edge) <- leaving g place]
+    outs = [way event edge | (event, edge) <- outOf place g.edges]
+    way event edge = commandOption (render event) (goes g edge)
+
+-- | The event that records a review's requirement groups.
+groupDone :: EventName
+groupDone = builtEvent GroupS GroupDone
 
 -- | The user's yes to one more interview round, and why.
 extend :: Recordable
@@ -354,6 +418,7 @@ extend =
         ( Recordable
             "extend"
             (slot WhySlot)
+            [WhySlot]
             []
             (fmap (Plain . Extended) . because . (.positional))
         )
@@ -371,11 +436,14 @@ atRoot r =
         }
 
 {- | An event @state record@ takes: its name, its positionals' usage, the
-@--name value@ flags it takes, and the parser of both.
+slot a fix line puts for each positional ('recordFix'), the @--name value@
+flags it takes, and the parser of both. A root event's fills are none: no
+flow's edge records one, so no fix line names it so.
 -}
 data Recordable = Recordable
     { name :: Text
     , positional :: Text
+    , fills :: [Slot]
     , flags :: [Flag]
     , parse :: Args -> Either Text Recording
     }
@@ -407,6 +475,7 @@ recordables =
         $ Recordable
             "gap"
             "<text>"
+            []
             [ Flag "kind" ("<" <> choices gapKindText <> ">") Optional
             , Flag "severity" ("<" <> choices severityText <> ">") Optional
             , Flag "area" "<area>" Optional
@@ -419,6 +488,7 @@ recordables =
         $ Recordable
             "instructed"
             ("<" <> choices Codec.instructionKindText <> "> <verbatim>")
+            []
             [Flag "replaces" "<seq>" Optional]
         $ \a -> case a.positional of
             raw : words'@(_ : _) -> do
@@ -445,6 +515,7 @@ recordables =
         $ Recordable
             "user_needed"
             "<text> | <run:seq>"
+            []
             [ Flag "blocks" "<task>,..." Optional
             , Flag "url" "<url>" Optional
             , Flag "done" "" Switch
@@ -457,11 +528,11 @@ recordables =
     , nothing DiscussAsked
     , nothing NotesDone
     ]
-        <> [ outcome (builtEvent Fuel LevelSet) ("<" <> choices fuelName <> ">") [] $ \a -> case a.positional of
+        <> [ outcome (builtEvent Fuel LevelSet) ("<" <> choices fuelName <> ">") [FuelSlot] [] $ \a -> case a.positional of
                 [raw] -> Plain . tookIn a.scope . LevelSet <$> known "fuel" parseFuel raw
                 _ -> Left "one level"
            , extend
-           , outcome (builtEvent PlanS PlanDone) "<path>" [] $ \a -> case a.positional of
+           , outcome (builtEvent PlanS PlanDone) "<path>" [PathSlot] [] $ \a -> case a.positional of
                 [path] ->
                     Right
                         ( NamesFile
@@ -477,12 +548,12 @@ recordables =
            , nothing ConfirmConfirmed
            , nothing ConfirmAdjusted
            , nothing ConfirmQuestions
-           , outcome (builtEvent Adjust AdjustDone) "<correction>" [] $ \a ->
+           , outcome (builtEvent Adjust AdjustDone) "<correction>" [TextSlot] [] $ \a ->
                 maybe
                     (Left "the user's correction, one line")
                     (Right . Plain . tookIn a.scope . AdjustDone)
                     (parseCorrection (Text.unwords a.positional))
-           , outcome (builtEvent Draft DraftDone) "<url> <base> <branch>" [] $ \a -> case a.positional of
+           , outcome (builtEvent Draft DraftDone) "<url> <base> <branch>" [PrSlot, BaseSlot, BranchSlot] [] $ \a -> case a.positional of
                 [link, base, branch] ->
                     Right
                         ( Plain
@@ -508,17 +579,17 @@ recordables =
            , atHead Visual VisualDone
            , atHead SimplifyPR SimplifyPrDone
            , atHead AwaitCi AwaitCiGreen
-           , outcome (builtEvent AwaitCi (uncurry AwaitCiRed)) "<check>..." [] $ \a -> case a.positional of
+           , outcome (builtEvent AwaitCi (uncurry AwaitCiRed)) "<check>..." [CheckSlot] [] $ \a -> case a.positional of
                 check : more ->
                     Right
                         (AtHead (\sha -> tookIn a.scope (AwaitCiRed sha (fmap Check (check :| more)))))
                 [] -> Left "the failing checks"
            , atHead FixPR FixPrDone
-           , url "the PR's url" Ready ReadyDone
-           , url "the PR's url" Ready ReadySkipped
-           , url "the issue's url" WriteTicket TicketWritten
+           , url "the PR's url" PrSlot Ready ReadyDone
+           , url "the PR's url" PrSlot Ready ReadySkipped
+           , url "the issue's url" UrlSlot WriteTicket TicketWritten
            , nothing ExplainDone
-           , outcome (builtEvent Doc DocWritten) "<path>" [] $ \a -> case a.positional of
+           , outcome (builtEvent Doc DocWritten) "<path>" [PathSlot] [] $ \a -> case a.positional of
                 [path] -> Right (Plain (tookIn a.scope (DocWritten (Text.unpack path))))
                 _ -> Left "the doc's path"
            , nothing BriefConfirmed
@@ -534,6 +605,7 @@ recordables =
                         <> prStateNames
                         <> "> <pr> | head <id> <sha> | <id> parked <why>"
                     )
+                    []
                     [Flag "pr" "<url>" Optional]
                 $ \a -> case a.positional of
                     -- Before a move: no task state is named head.
@@ -576,7 +648,7 @@ recordables =
                 _ -> Left "the child run you resume"
            ]
         <> concat
-            [ [url "the PR's url" (Merge fan) (MergeDone fan), nothing (MergeNextRound fan)]
+            [ [url "the PR's url" PrSlot (Merge fan) (MergeDone fan), nothing (MergeNextRound fan)]
             | fan <- fanOuts
             ]
         -- Each pick's label and each skip's choice, as the flows draw them.
@@ -584,24 +656,24 @@ recordables =
         -- Last: a stopgap is only for a fact no typed event above fits.
         <> [stopgap]
   where
-    flowOutcome o = outcome (Catalog.outcomeEvent o) "" [] $ \a -> case a.positional of
+    flowOutcome o = outcome (Catalog.outcomeEvent o) "" [] [] $ \a -> case a.positional of
         [] -> Right (Plain (Took a.scope o))
         _ -> Left "no arguments"
     -- The plan is the tasks added at the step: @state task add@ records each.
-    breakdown fan = outcome (builtEvent (Breakdown fan) (BreakdownDone fan)) "" [] $ \a -> case a.positional of
+    breakdown fan = outcome (builtEvent (Breakdown fan) (BreakdownDone fan)) "" [] [] $ \a -> case a.positional of
         [] -> Right (Plain (tookIn a.scope (BreakdownDone fan TasksAdded)))
         _ -> Left "no arguments: state task add records each task first"
-    named name usageText build = atRoot (Recordable name usageText [] (build . (.positional)))
+    named name usageText build = atRoot (Recordable name usageText [] [] (build . (.positional)))
     moving task = MovesTask (TaskId task)
     prStateNames = Text.intercalate "|" (map fst Codec.prStates)
     outcome event = Recordable (eventText event)
-    nothing done = outcome (Catalog.outcomeEvent (Catalog.outcome done)) "" [] $ \a -> case a.positional of
+    nothing done = outcome (Catalog.outcomeEvent (Catalog.outcome done)) "" [] [] $ \a -> case a.positional of
         [] -> Right (Plain (tookIn a.scope done))
         _ -> Left "no arguments"
-    atHead s done = outcome (builtEvent s done) "" [] $ \a -> case a.positional of
+    atHead s done = outcome (builtEvent s done) "" [] [] $ \a -> case a.positional of
         [] -> Right (AtHead (tookIn a.scope . done))
         _ -> Left "no arguments: the head is HEAD"
-    commitAt s done unstated = outcome (builtEvent s done) "" [Flag "touches" "<area>,...|none" Optional] $ \a -> case a.positional of
+    commitAt s done unstated = outcome (builtEvent s done) "" [] [Flag "touches" "<area>,...|none" Optional] $ \a -> case a.positional of
         [] ->
             (\areas -> AtHead (\sha -> tookIn a.scope (done (Commit sha areas))))
                 <$> maybe
@@ -612,6 +684,7 @@ recordables =
     picks s done judging = outcome
         (builtEvent s done)
         ""
+        []
         [ Flag "row" "<label>" Repeated
         , Flag "verdict" ("R<n>=<" <> choices judgementText <> ">") Repeated
         ]
@@ -629,6 +702,7 @@ recordables =
         outcome
             (builtEvent TierS TierDone)
             ("<" <> tierChoices <> ">")
+            [TierSlot]
             [Flag switch "" Switch | switch <- factSwitches]
             $ \a -> case a.positional of
                 [raw] -> case tieredBy (`switched` a) raw of
@@ -637,12 +711,12 @@ recordables =
                     Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
                     Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
                 _ -> Left ("one tier: " <> tierChoices)
-    url noun s done = outcome (builtEvent s done) "<url>" [] $ \a -> case a.positional of
+    url noun filled s done = outcome (builtEvent s done) "<url>" [filled] [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
     -- Each argument one group, its ids by commas; no argument, no group.
     grouping =
-        outcome (builtEvent GroupS GroupDone) "[R<n>,... ...]" [] $ \a ->
+        outcome groupDone "[R<n>,... ...]" [] [] $ \a ->
             Plain . tookIn a.scope . GroupDone <$> traverse requirementGroup a.positional
     requirementGroup raw =
         traverse
@@ -746,6 +820,7 @@ stopgap =
         $ Recordable
             "stopgap"
             "<key> <json> | <key>"
+            []
             [ Flag "unset" "" Switch
             , Flag "task" "<id>" Optional
             , Flag "reason" "<r>" Required

@@ -262,7 +262,7 @@ import State.Protocol.Hook (
     wants,
  )
 import State.Protocol.Hook qualified as Hook
-import State.Protocol.Record (Option (..), Recording (..))
+import State.Protocol.Record (Option (..), Recording (..), commented)
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
@@ -1710,8 +1710,8 @@ moveGap ref move =
     inRunOf
         ref
         (GapMoved ref.seq move)
-        (Fold.UnknownGap ref.seq)
-        "state resume names the open gaps as <run:seq>"
+        (Fold.UnknownGap ref.seq move [])
+        ("state resume" `commented` "it names the open gaps, each as run:seq")
 
 {- | @state record user_needed <run:seq> --done@: the need's close,
 appended to the need's own run as a gap move is ('inRunOf'), when that run
@@ -1727,13 +1727,15 @@ closeNeed ref note =
         Right Nothing -> pure (Left noRun)
         Right (Just caller) ->
             ((==) <$> rootRun caller <*> rootRun ref.run) >>= \case
-                False -> pure (Left (outsideRunTree ref caller))
+                False ->
+                    replayedRun caller
+                        <&> Left . either id (outsideRunTree ref caller . Fold.openNeeds)
                 True ->
                     inRunOf
                         ref
                         (UserNeededDone ref.seq note)
-                        (Fold.NoOpenNeed ref.seq)
-                        "state resume lists what is owed to the user as <run:seq>"
+                        (Fold.NoOpenNeed ref.seq [])
+                        ("state resume" `commented` "it lists what is owed to the user, each as run:seq")
 
 {- | The run a run's tree grows from: its parent's root, else itself. A run
 the store lacks, or whose first line this state cannot read, is its own root.

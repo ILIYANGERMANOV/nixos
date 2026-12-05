@@ -82,6 +82,7 @@ import State.Category.Flow (
     ScopePath,
     namedState,
     qualify,
+    qualifyEvent,
     qualifyText,
     unqualify,
  )
@@ -128,11 +129,14 @@ import State.Protocol.Record (
     Recordable (..),
     Recording (..),
     Slot (..),
-    capRecords,
+    capFixes,
+    commented,
     depsOf,
     extend,
     extendOption,
+    groupDone,
     recordCommand,
+    recordFix,
     recordables,
     slot,
     slotName,
@@ -458,7 +462,11 @@ resumeInit run = "state init --resume " <> runIdText run
 pathWord :: FilePath -> Text
 pathWord path = case shellPath path of
     Just _ -> Text.pack path
-    Nothing -> "'" <> Text.replace "'" "'\\''" (Text.pack path) <> "'"
+    Nothing -> quotedWord (Text.pack path)
+
+-- | Text as one word of a POSIX shell line: single-quoted, each quote in it escaped.
+quotedWord :: Text -> Text
+quotedWord text = "'" <> Text.replace "'" "'\\''" text <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text
@@ -1755,10 +1763,10 @@ data CommandRefusal
     | -- | Evidence naming a line no run stores: the run, and the seq.
       UnknownEvent EventRef
     | {- | A need's close naming a line of a run outside the caller's run
-      tree, the store lacking it too: the line, and the caller's run. Only
-      told, as neither run may take it.
+      tree, the store lacking it too: the line, the caller's run, and its
+      open needs. Only told, as neither run may take it.
       -}
-      OutsideRunTree EventRef RunId
+      OutsideRunTree EventRef RunId [EventRef]
     | -- | A @state sql@ statement not run. Only told, as no run takes it.
       SqlRefused SqlRefusal
     | {- | A final pick judging these requirements not met while a Re-review
@@ -1800,7 +1808,7 @@ explainRefusal g fuel at = \case
             ("event " <> eventRefText ref)
             "no run in the store has such a line"
             (pure ("state dump " <> runIdText ref.run `commented` "name a line it prints"))
-    OutsideRunTree ref caller -> outsideRunTree ref caller
+    OutsideRunTree ref caller open -> outsideRunTree ref caller open
     SqlRefused refusal -> sqlRefused refusal
     ReReviewLeft rids ->
         let unmet = Text.unwords (map Requirement.requirementIdText (toList rids))
@@ -1828,15 +1836,13 @@ explainRefusal g fuel at = \case
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
 -}
-outsideRunTree :: EventRef -> RunId -> Failure
-outsideRunTree ref caller =
+outsideRunTree :: EventRef -> RunId -> [EventRef] -> Failure
+outsideRunTree ref caller open =
     Failure
         BadInput
-        ((refusalCode (OutsideRunTree ref caller)).codeText <> " " <> eventRefText ref)
+        ((refusalCode (OutsideRunTree ref caller open)).codeText <> " " <> eventRefText ref)
         ("no run of run " <> runIdText caller <> "'s tree has such a line")
-        ( pure
-            ("state resume" `commented` "it lists what is owed to the user, each as run:seq")
-        )
+        (needCloses open)
 
 -- | A @state sql@ statement not run, told with its code.
 sqlRefused :: SqlRefusal -> Failure
@@ -1904,7 +1910,7 @@ explain g fuel at = \case
                 <> tshow allowed
                 <> " at this Fuel, all spent"
             )
-            (atPlace (\place -> map (.command) (capRecords g place cap.atCap)))
+            (atPlace (\place -> capFixes g place cap.atCap))
     StillOpen open ->
         refused
             ("leaving " <> atText at)
@@ -1916,12 +1922,17 @@ explain g fuel at = \case
             ("the run is at " <> atText at <> ", where no budget asks the user to go on")
             goOn
     NoSingleState (StateName name) ->
-        choose
+        refused
             ("override to " <> name)
             "the flow has no single state of that name"
-            ( fmap
-                override
-                (fromMaybe allStates (nonEmpty (filter (namesState name) stateNames)))
+            ( override (slot StateSlot)
+                `commented` ( "one of: "
+                                <> Text.unwords
+                                    ( case filter (namesState name) stateNames of
+                                        [] -> stateNames
+                                        matching -> matching
+                                    )
+                            )
             )
     AskedTwice qid ->
         refused
@@ -2160,34 +2171,42 @@ explain g fuel at = \case
                 (requirementAdd `commented` "it takes the next free id")
     ReviewerRefused refusal -> reviewerRefused refusal
     -- The command that judges them varies by step: the requirements file names each to judge.
-    Unjudged missing ->
+    Unjudged event missing ->
         refused
             "the verdicts recorded"
             ( "live requirements lack a verdict at their version now: "
                 <> Text.unwords (map Requirement.requirementIdText (toList missing))
             )
-            ("state requirements" `commented` "then give each one a --verdict")
-    Ungroupable refusal -> case refusal of
+            ( Text.unwords
+                ( "state record"
+                    : eventText event
+                    : [ "--verdict " <> Requirement.requirementIdText rid <> "=" <> slot VerdictSlot
+                      | rid <- toList missing
+                      ]
+                )
+                `commented` "with the --row and --verdict flags it had"
+            )
+    Ungroupable live refusal -> case refusal of
         Requirement.NotLive ids ->
             refused
                 "the requirement groups"
                 ("no live requirement has " <> requirementIds ids <> ": unknown or dropped")
-                regroupFix
+                (regroupFix live)
         Requirement.Overlapping ids ->
             refused
                 "the requirement groups"
                 (requirementIds ids <> " sit in more than one group: each sits in exactly one")
-                regroupFix
+                (regroupFix live)
         Requirement.Ungrouped ids ->
             refused
                 "the requirement groups"
                 (requirementIds ids <> " sit in no group: each live requirement sits in one")
-                regroupFix
+                (regroupFix live)
         Requirement.TooManyGroups count cap ->
             refused
                 "the requirement groups"
                 (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
-                regroupFix
+                (regroupFix live)
     SweptAlone ->
         refused
             "the requirement groups"
@@ -2212,12 +2231,11 @@ explain g fuel at = \case
                     <> " && "
                     <> voidLine (tshow n) `commented` "the later line that needs it first"
                 )
-    -- The run's gaps are listed by the run alone.
-    UnknownGap n ->
-        refused
+    UnknownGap n move open ->
+        choose
             ("gap " <> tshow n)
             "the run logged no gap at this seq"
-            ("state show" `commented` "it lists the run's gaps")
+            (orNext "the run has no open gap" (map (`gapMoveLine` move) open))
     GapClosed ref closure ->
         refused
             ("gap " <> eventRefText ref)
@@ -2269,26 +2287,30 @@ explain g fuel at = \case
                 "unknown_epic"
                 ("the run never opened epic " <> epicNameText epic)
                 (epicOpen (epicNameText epic))
-    -- The instructions in force are listed by the resume packet alone.
-    NoActiveInstruction n ->
-        refused
+    NoActiveInstruction n kind inForce ->
+        choose
             ("the replaced instruction " <> tshow n)
             "the run logged no instruction in force at this seq: none, or one replaced already"
-            ( "state resume"
-                `commented` "it lists the instructions in force; record it without --replaces if it replaces none"
+            ( NonEmpty.reverse
+                ( (instructed `commented` "if it replaces none")
+                    :| [instructed <> " --replaces " <> tshow seq' | seq' <- inForce]
+                )
             )
-    NoOpenNeed n ->
-        refused
+      where
+        instructed =
+            "state record instructed " <> Codec.instructionKindText kind <> " " <> slot TextSlot
+    NoOpenNeed n open ->
+        choose
             ("need " <> tshow n)
             "the run logged no open need at this seq: none, or one done already"
-            ("state resume" `commented` "it lists what is owed to the user, each as run:seq")
+            (needCloses open)
   where
     refused what why fix = Failure BadInput what why (pure fix)
     choose = Failure BadInput
     -- The run's own way on: where the remedy is to continue or wait for a worker.
     goOn = "state next"
     records = atPlace $ \place ->
-        [ recordCommand event
+        [ recordFix event
         | (event, edge) <- shownEdges g place
         , fuelTakes fuel place.name event
         , event.outcome /= handedBackOutcome
@@ -2300,7 +2322,6 @@ explain g fuel at = \case
         Out -> Nothing
         Exit -> Nothing
     stateNames = map (stateNameText . placeName) (Set.toList (places g))
-    allStates = fromMaybe (pure "start") (nonEmpty stateNames)
     -- A state's own name, or its name in a scope.
     namesState name state = state == name || ("/" <> name) `Text.isSuffixOf` state
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
@@ -2357,10 +2378,29 @@ explain g fuel at = \case
     versionText (Work.Revision n) = "v" <> tshow n
     reviewer = ("reviewer " <>) . reviewerIdText
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
-    -- The groups are drawn whole: the requirements file lists the live ones.
-    regroupFix =
-        "state requirements"
-            `commented` "then record group.done with each live requirement in exactly one group; past group, override to group first"
+    {- One group of every live requirement is a partition within any cap: the
+    group step records it, so a run elsewhere is moved there first. -}
+    regroupFix live =
+        Text.intercalate
+            " && "
+            ( [override (stateNameText groupEvent.step) | not atGroup]
+                <> [ Text.unwords
+                        ( "state record"
+                            : eventText groupEvent
+                            : [Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)]
+                        )
+                   ]
+            )
+            `commented` ( if null live
+                            then "no requirement is live: no group"
+                            else "one group of every live requirement"
+                        )
+    (groupEvent, atGroup) = case at of
+        At place ->
+            let event = qualifyEvent place.scope groupDone
+             in (event, placeName place == event.step)
+        Out -> (groupDone, False)
+        Exit -> (groupDone, False)
     reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
     -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
@@ -2548,11 +2588,26 @@ explain g fuel at = \case
                     <> sliceIdText one `commented` "if the plan no longer needs it"
                ]
 
--- | A fix line and when it fits, as a trailing shell comment.
-commented :: Text -> Text -> Text
-commented line condition = line <> "  # " <> condition
+-- | The fix lines, or with none @state next@, saying why.
+orNext :: Text -> [Text] -> NonEmpty Text
+orNext none = fromMaybe (pure ("state next" `commented` none)) . nonEmpty
 
-infixl 5 `commented`
+-- | The close of each open need, @run:seq@ named.
+needCloses :: [EventRef] -> NonEmpty Text
+needCloses open =
+    orNext
+        "the run has no open need"
+        ["state record user_needed " <> eventRefText ref <> " --done" | ref <- open]
+
+-- | The gap command that moves the gap of this @run:seq@ so.
+gapMoveLine :: EventRef -> GapMove -> Text
+gapMoveLine ref = \case
+    Gap.Propose pr -> byPr "proposed" pr
+    Gap.Close (Gap.Fixed pr) -> byPr "fixed" pr
+    Gap.Close (Gap.WontFix why) ->
+        "state gap wontfix " <> eventRefText ref <> " " <> quotedWord (Ask.oneLineText why)
+  where
+    byPr move pr = Text.unwords ["state gap", move, eventRefText ref, "--pr", uriText pr]
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -2604,7 +2659,7 @@ refusalCode =
                 Reviewer.KeptLocked {} -> "reviewer_locked"
                 Reviewer.SpanRefused spanned -> spanCode Reviewer.kind.noun spanned
             Unjudged {} -> "requirement_unjudged"
-            Ungroupable inner -> case inner of
+            Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
                 Requirement.Overlapping {} -> "groups_overlap"
                 Requirement.Ungrouped {} -> "requirement_ungrouped"

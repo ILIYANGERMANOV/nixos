@@ -1038,7 +1038,7 @@ spec = describe "State.Cli.Command" $ do
         it "fixes a re-review past the cap by the loop's exit alone" $
             (explain g Balanced (runAt picking).at (OutOfBudget (capOf "Re-reviews") 3)).fixes
                 `shouldBe` pure
-                    "state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                    "state record pick.final  # with --row, --verdict as it needs"
 
         it
             "fixes a breakdown refused while agents work by the in-place edit at its own fan-out"
