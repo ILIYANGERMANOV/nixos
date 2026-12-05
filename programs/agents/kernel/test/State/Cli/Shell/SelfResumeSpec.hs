@@ -40,6 +40,39 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                     False
                     (\said -> all (`Text.isInfixOf` said) ["never stop dead", "`state next` names"])
 
+    it
+        "logs a crossing the hook missed at the next call past the limit, as a stale or failed call skips one"
+        $ \world -> do
+            _ <- drive world atResearch
+            limited world
+
+            below <- hook world "context" (contextAt 80 90)
+            warned <- hook world "context" (contextAt 110 120)
+            stopped <- hook world "context" (contextAt 210 230)
+
+            events <- loggedEvents world
+            (contextOf below, filter selfResume events)
+                `shouldBe` (Nothing, ["drain_started", "hard_stop_crossed"])
+            map (fmap ("handover mode" `Text.isInfixOf`) . contextOf) [warned, stopped]
+                `shouldBe` [Just True, Just False]
+
+    it "logs a successor session's own crossing past the limit" $ \world -> do
+        run <- boundLead world
+        drained world
+        resumed <- succeeded =<< state world ["init", "--resume", run]
+        _ <-
+            succeeded
+                =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+
+        predecessor <- hook world "context" (contextAt 150 160)
+        successor <- hook world "context" (asSession "s2" (contextAt 150 160))
+
+        events <- loggedEvents world
+        (contextOf predecessor, filter selfResume events)
+            `shouldBe` (Nothing, ["drain_started", "drain_started"])
+        contextOf successor
+            `shouldSatisfy` maybe False ("handover mode" `Text.isInfixOf`)
+
     it "records nothing when AGENT_CONTEXT_LIMITS names no file" $ \world -> do
         _ <- drive world atResearch
 
@@ -76,6 +109,25 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
             (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
+    it
+        "tells a predecessor denied a spawn after its handover to run what state next prints"
+        $ \world -> do
+            _ <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+
+            denied <- hook world "route" (spawned "implementer")
+
+            denialOf denied
+                `shouldSatisfy` maybe
+                    False
+                    ( \said ->
+                        all
+                            (`Text.isInfixOf` said)
+                            ["unless it is recorded", "what `state next` prints"]
+                    )
+
     it "lets a session resumed by hand after a drain with no handover spawn" $ \world -> do
         run <- boundLead world
         drained world
@@ -98,18 +150,68 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             _ <- succeeded =<< state world goal
             _ <- succeeded =<< state world handover
             -- The lead's shell names its session, as the SessionStart hook exports it.
-            modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+            exported world "STATE_SESSION" "s1"
 
             byHand <- succeeded =<< state world ["next"]
-            modifyIORef'
-                world
-                (\w -> w {env = Map.insert "AGENT_RELAY" "fake-relay" w.env})
+            exported world "AGENT_RELAY" "fake-relay"
             launched <- succeeded =<< state world ["next"]
 
             (take 1 byHand, take 1 launched)
                 `shouldBe` ( ["RUN state show"]
                            , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
                            )
+
+    it "names the user's resume line once a root run handed over with no launcher" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s1"
+
+        byHand <- succeeded =<< state world ["next"]
+
+        byHand
+            `shouldSatisfy` any (("`/engineer resume " <> run <> "`") `Text.isInfixOf`)
+
+    it "names no resume line once a child run handed over with no launcher" $ \world -> do
+        parent <- tenXAtFanOut world
+        atWorktree world childWorktree
+        started <-
+            state world ["init", "--notes", "/child", "--parent", parent, "--task", "t1"]
+        _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s1"
+
+        byHand <- succeeded =<< state world ["next"]
+
+        (take 1 byHand, any ("resume" `Text.isInfixOf`) byHand)
+            `shouldBe` (["RUN state show"], False)
+
+    it "names the launcher once handed over at a fork of child runs" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world spawnReview
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s1"
+        exported world "AGENT_RELAY" "fake-relay"
+
+        launched <- succeeded =<< state world ["next"]
+
+        take 1 launched
+            `shouldBe` ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+
+    it "hands over rather than brief a child run while it drains" $ \world -> do
+        _ <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world spawnReview
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
 
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
@@ -201,11 +303,13 @@ limited world = do
         world
         limitsFile
         "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
-    modifyIORef'
-        world
-        (\w -> w {env = Map.insert "AGENT_CONTEXT_LIMITS" limitsFile w.env})
+    exported world "AGENT_CONTEXT_LIMITS" limitsFile
   where
     limitsFile = "/etc/context.json"
+
+-- | An environment variable the commands and hooks the test runs next see.
+exported :: IORef World -> String -> String -> IO ()
+exported world name value = modifyIORef' world (\w -> w {env = Map.insert name value w.env})
 
 -- | The lead's context past its warn limit alone: the run drains.
 drained :: IORef World -> IO ()
@@ -232,6 +336,15 @@ goal = ["record", "instructed", "goal", "build it"]
 
 handover :: [Text]
 handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+
+-- | The run moved to the engineer's fork of its child review run.
+spawnReview :: [Text]
+spawnReview = ["override", "spawn_review", "the", "test", "starts", "here"]
+
+-- | The handover the advice names while no agent is at work, its placeholders unfilled.
+handoverLine :: Text
+handoverLine =
+    "state handover --reason context --summary \"<where the work stands>\" --next \"<the next step>\""
 
 userHandover :: [Text]
 userHandover = ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]

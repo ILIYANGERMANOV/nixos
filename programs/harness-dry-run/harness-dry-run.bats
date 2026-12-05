@@ -22,13 +22,24 @@ setup() {
   printf '#!%s\nenv >%q/env\nprintf "%%s\\n" "$@" >%q/argv\npwd -P >%q/cwd\n' \
     "$BASH" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
   chmod +x "$harness/bin/claude-kategory"
-  stub nix "echo \"\$*\" >>'$BATS_TEST_TMPDIR/nix.log'; echo '$harness'"
+  # The harness's runtime, holding the kernel the driver runs.
+  runtime="$BATS_TEST_TMPDIR/runtime"
+  mkdir -p "$runtime"
+  stub nix "echo \"\$*\" >>'$BATS_TEST_TMPDIR/nix.log'
+case \$1 in
+  build) echo '$harness' ;;
+  eval) printf %s '$runtime' ;;
+esac"
 
   export claude_bin="$BATS_TEST_TMPDIR/bin/claude"
   stub claude "env >'$BATS_TEST_TMPDIR/env'; pwd -P >'$BATS_TEST_TMPDIR/cwd'"
 }
 
-harness_dry_run() { bash -euo pipefail "$BATS_TEST_DIRNAME/harness-dry-run.sh" "$@"; }
+# The script as default.nix assembles it: the driver's functions, then the cli.
+harness_dry_run() {
+  bash -euo pipefail -c "$(cat "$BATS_TEST_DIRNAME/drive.sh" "$BATS_TEST_DIRNAME/harness-dry-run.sh")" \
+    harness-dry-run "$@"
+}
 
 logged_in() {
   mkdir -p "$config"
@@ -53,12 +64,13 @@ recorded_env() { sed -n "s/^$1=//p" "$BATS_TEST_TMPDIR/env"; }
   [ ! -e "$BATS_TEST_TMPDIR/nix.log" ]
 }
 
-@test "it builds the checkout's harness-dry-run-harness" {
+@test "it builds the checkout's harness-dry-run-harness and puts its runtime first on the world's PATH" {
   logged_in
 
   harness_dry_run smoke Max
 
-  [ "$(cat "$BATS_TEST_TMPDIR/nix.log")" = "build --no-link --print-out-paths $BATS_TEST_TMPDIR/checkout#harness-dry-run-harness" ]
+  [ "$(head -n 1 "$BATS_TEST_TMPDIR/nix.log")" = "build --no-link --print-out-paths $BATS_TEST_TMPDIR/checkout#harness-dry-run-harness" ]
+  [[ $(recorded_env PATH) == "$runtime:"* ]]
 }
 
 @test "the harness runs in a run-dir HOME and kernel store, never the real ones" {
@@ -154,4 +166,160 @@ auto
   [ "$(recorded_env HOME)" = "$run/home" ]
   [ -d "$config" ]
   run -1 grep -E '^(GH_TOKEN|GITHUB_TOKEN)=' "$BATS_TEST_TMPDIR/env"
+}
+
+@test "usage lists the happy and unhappy flows" {
+  run --separate-stderr harness_dry_run
+
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"flows: smoke | happy | unhappy"* ]]
+}
+
+@test "the toy repo's CLAUDE.md names its one check" {
+  logged_in
+
+  harness_dry_run smoke Max
+
+  run=$(run_dir)
+  git -C "$run/origin.git" show main:CLAUDE.md | grep -qF 'test "$(cat hello.txt)" = hello'
+}
+
+# The smoke run's repo on a new branch feat, with one commit.
+on_feat_branch() {
+  logged_in
+  harness_dry_run smoke Max
+  run=$(run_dir)
+  export HARNESS_DRY_RUN_GH_STATE="$run/gh"
+  cd "$run/repo" || return 1
+  git checkout -q -b feat
+  git commit -q --allow-empty -m one
+}
+
+@test "a push before the PR moves no refs/pull/1/head" {
+  on_feat_branch
+
+  git push -q origin feat
+
+  run -1 git -C "$run/origin.git" rev-parse -q --verify refs/pull/1/head
+}
+
+@test "a push to the PR's head branch moves refs/pull/1/head, a push to another branch does not" {
+  on_feat_branch
+  echo '{"headRefName": "feat"}' >"$run/gh/pr.json"
+  git commit -q --allow-empty -m two
+
+  git push -q origin feat
+  git push -q origin HEAD~1:refs/heads/other
+
+  [ "$(git -C "$run/origin.git" rev-parse refs/pull/1/head)" = "$(git rev-parse HEAD)" ]
+}
+
+# A claude-kategory that plays session n from $BATS_TEST_TMPDIR/session.<n>, a
+# bash snippet run in the world, records its argv and cwd as argv.<n> and
+# cwd.<n>, and prints a result as `claude -p --output-format json` does.
+scripted_sessions() {
+  printf '#!%s
+t=%q
+n=$(($(cat "$t/count" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$t/count"
+printf "%%s\\n" "$@" >"$t/argv.$n"
+pwd -P >"$t/cwd.$n"
+env >"$t/env"
+if [ -f "$t/session.$n" ]; then . "$t/session.$n"; fi
+printf "{\\"session_id\\":\\"sid-%%s\\",\\"duration_ms\\":2500,\\"num_turns\\":3,\\"subtype\\":\\"success\\",\\"permission_denials\\":[]}\\n" "$n"
+' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
+  # The kernel's root run, as the line session snippets write to root.
+  printf '#!%s
+t=%q
+case "$1 ${2-}" in
+  "sql "*) echo header; cat "$t/root" 2>/dev/null || true ;;
+  "relay ended") pwd -P >>"$t/ended" ;;
+esac
+' "$BASH" "$BATS_TEST_TMPDIR" >"$runtime/state"
+  chmod +x "$runtime/state"
+  stub harness-dry-run-verify "echo \"\$*\" >'$BATS_TEST_TMPDIR/verified'; echo \"\$HARNESS_DRY_RUN_CI\" >'$BATS_TEST_TMPDIR/ci'"
+}
+
+# Session $1's snippet: what the run looks like when it ends.
+plays() { printf '%s\n' "$2" >"$BATS_TEST_TMPDIR/session.$1"; }
+
+root_is() { printf 'echo "%s" >"%s/root"' "$1" "$BATS_TEST_TMPDIR"; }
+
+@test "happy wakes an engineer run until its root run finishes, then verifies the run dir" {
+  logged_in
+  scripted_sessions
+  url=https://github.com/harness-dry-run/toy/pull/1
+  plays 1 "$(root_is "active	1	confirm	")"
+  plays 2 "$(root_is "active	0	ship/await_ci	$url")"
+  plays 3 "$(root_is "active	0	ship/ready	$url")"
+  plays 4 "$(root_is "finished	0	exit	$url")"
+
+  run --separate-stderr harness_dry_run happy Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  run=$(run_dir)
+  [ "$(sed -n '1,5p' "$BATS_TEST_TMPDIR/argv.1")" = "--model
+haiku
+-p
+/engineer Add hello.txt at the repo root holding exactly the line \`hello\`.
+Fuel: Low" ]
+  grep -qx -- '--resume' "$BATS_TEST_TMPDIR/argv.2"
+  grep -qx sid-1 "$BATS_TEST_TMPDIR/argv.2"
+  grep -qx 'Take the option marked Recommended.' "$BATS_TEST_TMPDIR/argv.2"
+  grep -qx "CI finished on $url." "$BATS_TEST_TMPDIR/argv.3"
+  grep -qx sid-3 "$BATS_TEST_TMPDIR/argv.4"
+  grep -qx 'Continue.' "$BATS_TEST_TMPDIR/argv.4"
+  [ ! -e "$BATS_TEST_TMPDIR/session.5" ] && [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 4 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/verified")" = "$run" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/ci")" = green ]
+  [ "$(recorded_env AGENT_RELAY)" = harness-dry-run-relay ]
+  [ "$(recorded_env AGENT_CONTEXT_LIMITS)" = "$run/limits.json" ]
+  [ "$(jq '.main.warn < .main.stop and .main.stop < .other.warn' "$run/limits.json")" = true ]
+  [[ $stderr == *"4 sessions, 3 wakes"* ]]
+}
+
+@test "unhappy ends the predecessor and starts the successor where the relay recorded it, and verifies CI red then green" {
+  logged_in
+  scripted_sessions
+  wt="$BATS_TEST_TMPDIR/worktree"
+  mkdir -p "$wt"
+  plays 1 "$(root_is "active	0	slice	")
+mkdir -p \"\$HARNESS_DRY_RUN_RELAY_DIR\"
+printf '%s\n' r 1 '/engineer resume r' '$wt' >\"\$HARNESS_DRY_RUN_RELAY_DIR/r-1\""
+  plays 2 "$(root_is "finished	0	exit	")"
+
+  run --separate-stderr harness_dry_run unhappy Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  run=$(run_dir)
+  [ "$(cat "$BATS_TEST_TMPDIR/ended")" = "$wt" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/cwd.2")" = "$wt" ]
+  [ "$(sed -n '3,4p' "$BATS_TEST_TMPDIR/argv.2")" = "-p
+/engineer resume r" ]
+  run -1 grep -qx -- '--resume' "$BATS_TEST_TMPDIR/argv.2"
+  [ "$(cat "$BATS_TEST_TMPDIR/verified")" = "--unhappy $run" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/ci")" = red-once ]
+}
+
+@test "the driver gives up after its wake cap and still verifies" {
+  logged_in
+  scripted_sessions
+  plays 1 "$(root_is "active	0	slice	")"
+
+  run --separate-stderr harness_dry_run happy Low
+
+  [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 21 ]
+  [[ $stderr == *"20 wakes and the run is still active at slice; giving up"* ]]
+  [ -e "$BATS_TEST_TMPDIR/verified" ]
+}
+
+@test "verify's verdict is the dry run's exit status" {
+  logged_in
+  scripted_sessions
+  plays 1 "$(root_is "stopped	0	slice	")"
+  stub harness-dry-run-verify "exit 1"
+
+  run --separate-stderr harness_dry_run happy Low
+
+  [ "$status" -eq 1 ]
 }

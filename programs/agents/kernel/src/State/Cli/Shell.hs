@@ -274,7 +274,7 @@ import State.Protocol.Hook (
  )
 import State.Protocol.Hook qualified as Hook
 import State.Protocol.Record (Option (..), Recording (..))
-import State.Protocol.Relay (ContextLimits, ContextSize (..))
+import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
@@ -622,18 +622,7 @@ jobReply steps name input call job = case job of
                 Edits _ -> pure Quiet
                 Writes _ -> pure Quiet
                 Spawns spawned -> maybe Quiet Deny <$> spawnHeld call.session run spawned
-            Nothing -> do
-                began <-
-                    maybe
-                        (pure Nothing)
-                        (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
-                        slot
-                let lead = leadOf ((.role) =<< call.agent) began
-                resumable <- case lead of
-                    SkillLead _ -> liveHere call.cwd
-                    RoleLead -> pure Nothing
-                    NotLead -> pure Nothing
-                pure (maybe Quiet Deny (Route.gate lead resumable gate))
+            Nothing -> maybe Quiet Deny <$> unboundGate call slot gate
     Asks want ->
         callerBinding call >>= \(slot, bound) ->
             replyOf job
@@ -646,6 +635,23 @@ jobReply steps name input call job = case job of
             replyOf job
                 <$> telling name bound (bindAnswer steps name call bind slot bound)
     Ends end -> replyOf job <$> agentsEnded steps input call end
+
+{- | Why the gate denies a call of a caller bound to no run ('Route.gate'):
+none for an agent that leads nothing.
+-}
+unboundGate :: (Shell es) => Call -> Maybe Slot -> Gate -> Eff es (Maybe Text)
+unboundGate call slot gate = do
+    began <-
+        maybe
+            (pure Nothing)
+            (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
+            slot
+    let lead = leadOf ((.role) =<< call.agent) began
+    resumable <- case lead of
+        SkillLead _ -> liveHere call.cwd
+        RoleLead -> pure Nothing
+        NotLead -> pure Nothing
+    pure (Route.gate lead resumable gate)
 
 {- | The context limits @AGENT_CONTEXT_LIMITS@ names (@hooks/context.json@):
 none when it names no file, so the hook records nothing. A file that does not
@@ -835,7 +841,15 @@ wantAt steps name call want bound linked = case want of
         maybe (pure "") (endLinked call.session (endingOf message) usage) linked
     Hook.HandedBack {} -> atRun steps name call want bound
     ResumeRun _ -> atRun steps name call want bound
-    SpawnRole _ _ -> atRun steps name call want bound
+    -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
+    SpawnRole role _ -> case bound of
+        Just _ -> atRun steps name call want bound
+        Nothing ->
+            slotFor call.session (keyOf call.agent)
+                >>= \slot ->
+                    unboundGate call slot (Spawns role) >>= \case
+                        Just _ -> pure ""
+                        Nothing -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
     ContextGrew _ _ -> atRun steps name call want bound
 
@@ -1551,25 +1565,29 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
-    -- The log is read only once the context crossed a limit: the hook runs after every tool.
-    ContextGrew toolCall size ->
+    -- The log is read only once the context reached a limit: the hook runs after every tool.
+    ContextGrew toolCall tokens ->
         contextLimits >>= \case
             Left why -> pure why
             Right Nothing -> pure ""
             Right (Just limits) ->
-                case Relay.crossings (Relay.limitsFor limits ((.role) =<< call.agent)) size of
-                    [] -> pure ""
-                    crossed -> onHook Nothing $ \stamp run ->
-                        let logged =
-                                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
-                                | step <- Relay.crossedStep size.tokens <$> crossed
-                                ]
-                         in case commit stamp run logged of
-                                Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                                Right (written, _) ->
-                                    ( map (.envelope) written
-                                    , recordedLines written <> foldMap Relay.crossingText crossed
-                                    )
+                let own = Relay.limitsFor limits ((.role) =<< call.agent)
+                 in case Relay.reached own tokens of
+                        [] -> pure ""
+                        _ -> onHook Nothing $ \stamp run ->
+                            case Relay.crossings own tokens call.session (keptLines run) of
+                                [] -> ([], "")
+                                crossed ->
+                                    let logged =
+                                            [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                                            | step <- Relay.crossedStep tokens <$> crossed
+                                            ]
+                                     in case commit stamp run logged of
+                                            Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                                            Right (written, _) ->
+                                                ( map (.envelope) written
+                                                , recordedLines written <> foldMap Relay.crossingText crossed
+                                                )
   where
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead
@@ -2299,9 +2317,7 @@ handOver steps handover = do
                             <> foldMap
                                 (\w -> "handover " <> numberedText run.state.run w.envelope.seq <> "\n")
                                 [w | w <- written, HandedOver _ <- [w.envelope.event]]
-                            <> "resume with: "
-                            <> resumeInit run.state.run
-                            <> "\n"
+                            <> handedOverAdvice run.state.run handover.reason
                     drain = drainOf steps run.state
                     -- The drain finished only once no agent is at work, whatever the reason.
                     drained =
@@ -2325,6 +2341,20 @@ handOver steps handover = do
                         -- so the log has nothing to warn of; the agent fills and reruns.
                         (missing : more, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
             )
+
+{- | What a handover says to run next. A context handover ends with
+'nextLine': @state next@ names the relay that starts the successor, while a
+@resume with:@ line misled a predecessor into taking its own run over. A
+user's handover leaves the session leading, so it names the init a fresh
+agent runs.
+-}
+handedOverAdvice :: RunId -> Event.HandoverReason -> Text
+handedOverAdvice run = \case
+    Event.Context -> nextLine
+    Event.User -> resumeLine
+    Event.Crash -> resumeLine
+  where
+    resumeLine = "resume with: " <> resumeInit run <> "\n"
 
 -- | A context handover refused while agents are at work: exit 2.
 stillAtWork :: Failure
@@ -3553,11 +3583,13 @@ relayEnding launcher run =
                     command
                     id'
                     (Relay.restarts (keptEvents run))
-                    ("/" <> leadSkillName (flowSkill flow) <> " resume " <> id')
+                    (resumePrompt flow)
                 )
+        (Nothing, Ask.TheUser, Just flow) -> Relay.UserResumes (resumePrompt flow)
         _ -> Relay.EndsByHand
   where
     id' = runIdText run.state.run
+    resumePrompt flow = "/" <> leadSkillName (flowSkill flow) <> " resume " <> id'
 
 {- | A hand-back line under a parent carries the run, a line per task ruled
 IMPORTANT and its rulings (law Audit), and is delivered.
@@ -4360,7 +4392,8 @@ holds held =
 {- | @state init --resume <run>@: the run taken over at this worktree, from
 any other, even one removed: moved here ('relocated'), its registered files
 the notes dir lost restored ('restored'), its run line printed, which binds
-the caller ('Hook.bindOf'), then its resume packet. A child the log places
+the caller ('Hook.bindOf'), then its resume packet and the run line again:
+the bind survives a @head@ or a @tail@ of the long output. A child the log places
 in a worktree of its own resumes there, which the @cd@ line names; one whose
 worktree is gone is told how to add it back.
 -}
@@ -4383,7 +4416,11 @@ takeOverRun run here = do
             Right loaded -> do
                 files <- restored loaded
                 packet <- resumePacket (Just run) Nothing
-                pure ((\text -> runLines "resumed" run <> files <> cd <> text) <$> packet)
+                pure
+                    ( ( \text -> runLines "resumed" run <> files <> cd <> text <> renderBinding run <> "\n"
+                      )
+                        <$> packet
+                    )
     ownGone path =
         Failure
             BadInput

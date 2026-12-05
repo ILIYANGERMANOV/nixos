@@ -322,7 +322,8 @@ gate lead resumable call = case lead of
             resumeInit run
                 <> " takes run "
                 <> runIdText run
-                <> " over and binds this session; a new run: "
+                -- The hook binds from the init's printed run line, which a pipe can cut.
+                <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: "
                 <> fresh
     denial fix act =
         failureText
