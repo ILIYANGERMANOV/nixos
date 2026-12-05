@@ -1,5 +1,6 @@
 module State.Cli.ViewSpec (spec) where
 
+import Data.Bifunctor (bimap)
 import Data.Either (fromRight)
 import Data.Foldable (for_, toList)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -195,6 +196,18 @@ spec = describe "the texts that need no run" $ do
                                 <> " --base <branch>"
                             )
                         )
+
+        it
+            "tells a review-lead to record its Fuel line only after the line that starts its run"
+            $ do
+                let (kids, run) = forkedAt (Agents (AgentRole "review-lead"))
+                    split =
+                        break ("state init" `Text.isInfixOf`)
+                            . Text.lines
+                            <$> briefAt steps kids run (AgentRole "review-lead") Nothing
+                    fuelSetBefore = any ("fuel.set" `Text.isInfixOf`)
+                (bimap fuelSetBefore (drop 1) <$> split)
+                    `shouldBe` Right (False, ["Then record the Fuel line: state record fuel.set <level>."])
 
         it
             "tells a worker at a fork of agents of a role that leads no flow no lead's start"

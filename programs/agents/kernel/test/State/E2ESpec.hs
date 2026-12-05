@@ -2272,6 +2272,9 @@ spec = describe "the state binary" $ do
                     left <- succeeded =<< state bin repo ["next"]
                     recorded left `shouldBe` []
                     left `shouldSatisfy` mentions "AWAIT merge t1"
+                    left
+                        `shouldSatisfy` mentions
+                            "An epic child merges once reviewed and green, with no approval wait"
                     early <- state bin repo ["record", "merge.done", prUrlString]
                     early.code `shouldBe` 2
                     _ <-
@@ -3040,14 +3043,20 @@ spec = describe "the state binary" $ do
                     `shouldBe` ["state init --notes <dir> --parent " <> run <> " --task t1"]
 
             it
-                "gives a run at no fan-out a brief to fill in, ending in the line that starts a child with no task"
+                "gives a run at no fan-out a brief to fill in, ending in the line that starts a child with no task, then its Fuel line"
                 $ \repo -> do
                     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "chief"]
                     brief <- succeeded =<< state bin repo ["brief", "engineer"]
-                    (take 3 brief, filter ("## " `Text.isPrefixOf`) brief, take 1 (reverse brief))
+                    ( take 3 brief
+                        , filter ("## " `Text.isPrefixOf`) brief
+                        , drop (length brief - 2) brief
+                        )
                         `shouldBe` ( ["Fuel: <low|balanced|max>", "Base: <branch>", "Branch: <branch>"]
                                    , ["## The user's words", "## Plan", "## Acceptance criteria"]
-                                   , ["state init --notes <dir> --parent " <> parent]
+                                   ,
+                                       [ "state init --notes <dir> --parent " <> parent
+                                       , "Then record the Fuel line: state record fuel.set <level>."
+                                       ]
                                    )
 
         describe "the hooks" $ do

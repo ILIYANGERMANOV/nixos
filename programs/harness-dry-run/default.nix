@@ -17,6 +17,7 @@ let
     name = "gh";
     runtimeInputs = [
       pkgs.coreutils
+      pkgs.flock
       pkgs.git
       pkgs.jq
     ];
@@ -25,7 +26,20 @@ let
 
   # kategory's harness with the fake gh in place of the real one, so hooks and
   # the kernel find it first: kategory's runtime goes ahead of the caller's PATH.
-  harness = kategory.override { inherit gh; };
+  # Its lead's sleeper sleeps two minutes, not past the stall threshold: under
+  # `claude -p` a pending asyncRewake hook holds the session open, so the
+  # driver's every wake would wait the whole sleep. The short sleep's check
+  # finds no stall and exits 0, the session ends and the driver resumes it.
+  harness = kategory.override {
+    inherit gh;
+    wakeSleep = 120;
+  };
+
+  # The seconds the claude-wake a harness's settings run on Stop sleeps: its
+  # `sleep_seconds=` line, from wake/default.nix's toShellVars.
+  wakeSleepOf =
+    target:
+    ''"$(grep -oP '^sleep_seconds=\K[0-9]+' "$(jq -r '.hooks.Stop[].hooks[] | select(.asyncRewake) | .command' ${target.settingsFile})")"'';
 
   # The launcher a run's AGENT_RELAY names: see relay.sh. Its `state` is the
   # harness's, on the lead's PATH.
@@ -43,11 +57,12 @@ let
       pkgs.coreutils
       pkgs.gnugrep
       pkgs.git
+      pkgs.jq
     ];
     text = shellCheck.fragment ./verify.sh;
   };
 in
-{
+rec {
   inherit
     gh
     harness
@@ -74,9 +89,14 @@ in
     '';
   };
 
-  # The gh that the harness's PATH finds first is the fake.
-  check = pkgs.runCommand "harness-dry-run-check" { } ''
+  # The gh that the harness's PATH finds first is the fake, its lead's sleeper
+  # sleeps 120 s where the real harness's sleeps 1860 s, and the cli builds:
+  # its shellcheck runs on drive.sh and harness-dry-run.sh joined.
+  check = pkgs.runCommand "harness-dry-run-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
     [ "$(PATH=${harness.runtimePath} command -v gh)" = ${pkgs.lib.getExe gh} ]
+    [ ${wakeSleepOf harness} = 120 ]
+    [ ${wakeSleepOf kategory} = 1860 ]
+    [ -x ${pkgs.lib.getExe cli} ]
     touch "$out"
   '';
 }

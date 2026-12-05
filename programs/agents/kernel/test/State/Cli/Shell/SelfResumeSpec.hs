@@ -5,15 +5,17 @@ the launcher: it runs @state relay@ and starts the successor's session.
 -}
 module State.Cli.Shell.SelfResumeSpec (spec) where
 
+import Control.Monad ((<=<))
 import Data.Aeson (Value (..), object, (.=))
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (IORef, modifyIORef')
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Cli.Shell.World
+import State.Run.RunGen (breakdownArgs, plainTask)
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
@@ -92,6 +94,59 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             `shouldBe` (Nothing, map (const True) bigWork)
 
     it
+        "lets a drain spawn the engineer a task recorded spawning before it waits on, once"
+        $ \world -> do
+            _ <- boundTenX world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            drained world
+
+            -- Both hooks fire on one spawn call, the spawn hook's span logged first.
+            spanned <- hook world "spawn" (spawned "engineer")
+            routed <- hook world "route" (spawned "engineer")
+            again <- hook world "route" (spawnedAs "engineer" "a2")
+
+            events <- loggedEvents world
+            (spanned.code, denialOf routed, isJust (denialOf again))
+                `shouldBe` (0, Nothing, True)
+            filter (== "spawn_refused") events `shouldBe` []
+
+    it
+        "advises the spawn a drain owes for a task recorded spawning before it, then awaits the task"
+        $ \world -> do
+            _ <- boundTenX world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            drained world
+
+            owed <- succeeded =<< state world ["next"]
+            _ <- succeeded =<< hook world "spawn" (spawned "engineer")
+            paid <- succeeded =<< state world ["next"]
+
+            (take 1 owed, take 1 paid)
+                `shouldBe` (["SPAWN engineer --task t1 background: yes"], ["AWAIT children t1"])
+
+    it "refuses the engineer of a task recorded spawning after the drain started" $ \world -> do
+        _ <- boundTenX world
+        drained world
+        _ <- state world ["record", "spawning", "t1"]
+
+        routed <- hook world "route" (spawned "engineer")
+
+        isJust (denialOf routed) `shouldBe` True
+
+    it
+        "refuses to record a task spawning once the drain started, naming the handover"
+        $ \world -> do
+            _ <- boundTenX world
+            drained world
+
+            refused <- state world ["record", "spawning", "t1"]
+
+            events <- loggedEvents world
+            (refused.code, filter (== "spawning") events) `shouldBe` (2, [])
+            Text.unlines refused.err
+                `shouldSatisfy` \said -> all (`Text.isInfixOf` said) ["state handover", "`state next`"]
+
+    it
         "keeps the predecessor in handover mode after its handover, and lets its successor spawn"
         $ \world -> do
             run <- boundLead world
@@ -110,12 +165,10 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
     it
-        "tells a predecessor denied a spawn after its handover to run what state next prints"
+        "tells a predecessor denied a spawn while it drains to record its handover"
         $ \world -> do
             _ <- boundLead world
             drained world
-            _ <- succeeded =<< state world goal
-            _ <- succeeded =<< state world handover
 
             denied <- hook world "route" (spawned "implementer")
 
@@ -127,6 +180,27 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                             (`Text.isInfixOf` said)
                             ["unless it is recorded", "what `state next` prints"]
                     )
+
+    it
+        "names the launch line state next prints to a predecessor denied a spawn after its handover"
+        $ \world -> do
+            _ <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            exported world "STATE_SESSION" "s1"
+            exported world "AGENT_RELAY" "fake-relay"
+            advised <- succeeded =<< state world ["next"]
+            launch <-
+                maybe
+                    (fail "state next printed no RUN line")
+                    pure
+                    (Text.stripPrefix "RUN " =<< listToMaybe advised)
+
+            denied <- hook world "route" (spawned "implementer")
+
+            denialOf denied
+                `shouldSatisfy` maybe False (("`" <> launch <> "`") `Text.isInfixOf`)
 
     it "lets a session resumed by hand after a drain with no handover spawn" $ \world -> do
         run <- boundLead world
@@ -160,6 +234,21 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                 `shouldBe` ( ["RUN state show"]
                            , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
                            )
+
+    it "prints the launch line state next prints as a context handover's last line" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        exported world "STATE_SESSION" "s1"
+        exported world "AGENT_RELAY" "fake-relay"
+
+        handedOver <- succeeded =<< state world handover
+        advised <- succeeded =<< state world ["next"]
+
+        (take 1 (reverse handedOver), take 1 advised)
+            `shouldBe` ( ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+                       , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+                       )
 
     it "names the user's resume line once a root run handed over with no launcher" $ \world -> do
         run <- boundLead world
@@ -294,6 +383,16 @@ boundLead world = do
     started <- state world ["init", "--notes", "/notes"]
     _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
     _ <- driveOn world atResearch
+    runOf world
+
+-- | The lead's session bound to a 10x run at its fan-out of two free tasks, t1 and t2; the run's id.
+boundTenX :: IORef World -> IO Text
+boundTenX world = do
+    started <- state world ["init", "--notes", "/notes", "--flow", "10x"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+    mapM_
+        (succeeded <=< state world)
+        (breakdownArgs [plainTask "t1" [], plainTask "t2" []])
     runOf world
 
 -- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.

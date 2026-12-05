@@ -1,16 +1,32 @@
 # shellcheck shell=bash
-# A fake `gh` for a dry run, over one PR, #1, in $HARNESS_DRY_RUN_GH_STATE/pr.json.
-# Every call is logged to calls.log first. A `pr` call names the PR by number
-# or URL, or else means the current branch's PR, failing as gh words it when
-# there is none. `--json` picks fields and `--jq` filters, as gh does;
-# `--repo` is accepted and ignored, there being one repo. The head commit is
-# the head branch on origin, read on every call. `pr list --json` lists that
-# PR, or nothing, filtered by `--head`.
+# A fake `gh` for a dry run, over the PRs in $HARNESS_DRY_RUN_GH_STATE/prs,
+# one gh-shaped object per PR as <number>.json, numbered from 1 in creation
+# order. Every call is logged to calls.log first. A `pr` call names the PR by
+# number or URL, or else means the current branch's newest PR, failing as gh
+# words it when there is none. `--json` picks fields and `--jq` filters, as
+# gh does; `--repo` is accepted and ignored, there being one repo. That repo
+# is the bare origin.git beside the state dir, read by path, so a call from a
+# dir with no remote sees it too: a PR's head commit is its head branch there,
+# read on every call. `pr list --json` lists the open PRs, newest first,
+# filtered by `--head`; with no `--json` it prints them as gh does to a pipe.
+# `repo view --json` names the one repo, its default branch main.
 #
-# `pr checks` is green, or with HARNESS_DRY_RUN_CI=red-once red while the head
-# is still the first commit it checked, so a fix pushed after turns it green.
-# It answers at once, so --watch changes nothing. Each answer is logged to
-# checks.log as `<pass|fail> <sha>`. Its one run, 1, fails as a runner lost
+# `pr merge --squash --match-head-commit` squashes the head onto the base in
+# origin.git as GitHub does. `pr review --approve` is refused, as GitHub
+# refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
+# the repo's owner calls. `api` answers a compare, a commit's check-runs, a
+# PR's commits, the branches and the default branch's root contents.
+#
+# Each head an open PR's branch reaches gets its own run, as a push does on
+# GitHub, numbered from 1 in the order the fake first sees the heads: any CI
+# call first gives every open PR's current head a run. So a push or rebase
+# gets a new run, and the old head keeps its old one. `pr checks` shows the
+# current head's run, `run list` lists the runs newest first, and
+# `commits/<sha>/check-runs` shows that head's run; a commit with no PR run,
+# such as the base's head, has one green push check. A run is green, or with
+# HARNESS_DRY_RUN_CI=red-once PR #1's first run is red until rerun. CI answers
+# at once, so --watch changes nothing. Each `pr checks` answer is logged to
+# checks.log as `<pass|fail> <sha>`. The red run fails as a runner lost
 # mid-job does: `run view 1` and its `--log-failed` show that, and
 # `run rerun 1` turns it green on the same head.
 #
@@ -18,9 +34,16 @@
 # here, never get a silent success.
 
 dir=${HARNESS_DRY_RUN_GH_STATE:?"fake gh: HARNESS_DRY_RUN_GH_STATE is not set"}
-pr="$dir/pr.json"
 printf '%s\n' "$*" >>"$dir/calls.log"
-url=https://github.com/harness-dry-run/toy/pull/1
+prs="$dir/prs"
+# One run per line: its id, its PR's number, its head and when it started,
+# tab separated, the id being the line's number.
+runs="$dir/ci/runs.tsv"
+origin="$dir/../origin.git"
+repo=harness-dry-run/toy
+runs_url="https://github.com/$repo/actions/runs"
+# The user, the repo's owner, as a review's author.
+owner=harness-dry-run
 
 main() {
   case "${1-} ${2-}" in
@@ -35,9 +58,17 @@ main() {
       ;;
     "pr list")
       parse_flags "$@"
-      # gh prints a table with no --json: no flow reads one yet.
-      [[ -n $fields && -z $target ]] || no_fake "$@"
-      list
+      [[ -z $target ]] || no_fake "$@"
+      if [[ -n $fields ]]; then
+        list
+      else
+        list_lines
+      fi
+      ;;
+    "repo view")
+      parse_flags "$@"
+      [[ -n $fields ]] || no_fake "$@"
+      repo_view
       ;;
     "pr edit")
       parse_flags "$@"
@@ -45,19 +76,37 @@ main() {
       [[ -n $body && -z $title$base ]] || no_fake "$@"
       resolve_pr
       # shellcheck disable=SC2016 # a jq filter, $body is jq's
-      update '.body = $body'
-      echo "$url"
+      update '.body = $body' --arg body "$body"
+      pr_url "$n"
       ;;
     "pr ready")
       parse_flags "$@"
       resolve_pr
       update '.isDraft = false'
       ;;
+    "pr merge")
+      parse_flags "$@"
+      # Only a squash pinned to the head read is faked, as the merge loop runs it.
+      [[ $squash == true && -n $match ]] || no_fake "$@"
+      resolve_pr
+      merge
+      ;;
+    "pr review")
+      parse_flags "$@"
+      [[ $approve == true ]] || no_fake "$@"
+      resolve_pr
+      approve
+      ;;
     "pr checks")
       parse_flags "$@"
-      [[ -z $fields$jq_filter ]] || no_fake "$@"
+      [[ -z $jq_filter || -n $fields ]] || no_fake "$@"
       resolve_pr
       checks
+      ;;
+    "run list")
+      parse_flags "$@"
+      [[ -z $target$title$body$base$head ]] || no_fake "$@"
+      run_list
       ;;
     "run view")
       parse_flags "$@"
@@ -72,11 +121,16 @@ main() {
     "run rerun")
       parse_flags "$@"
       resolve_run
-      touch "$dir/rerun"
-      echo "Requested rerun of run 1"
+      touch "$dir/ci/$id.rerun"
+      echo "Requested rerun of run $id"
       ;;
     "issue create")
       echo https://github.com/harness-dry-run/toy/issues/1
+      ;;
+    api\ *)
+      parse_flags "$@"
+      [[ -z $target ]] || no_fake "$@"
+      api "$@"
       ;;
     *) no_fake "$@" ;;
   esac
@@ -87,13 +141,16 @@ no_fake() {
   exit 1
 }
 
-# Sets target, fields, jq_filter, title, body, base, head, draft and log from
-# the flags the faked calls share, after the two words naming the call. A flag
-# none of them knows is no fake.
+# Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
+# match, approve, on_branch, on_commit and limit from the flags the faked
+# calls share, after the two words naming the call. A flag none of them knows
+# is no fake.
 parse_flags() {
   local call=("$@")
   shift 2
-  target="" fields="" jq_filter="" title="" body="" base="" head="" draft=false log=false
+  target="" fields="" jq_filter="" title="" body="" base="" head="" match=""
+  on_branch="" on_commit="" limit=20
+  draft=false log=false squash=false approve=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
     case "$1" in
@@ -105,8 +162,14 @@ parse_flags() {
       --body-file | -F) body=$(cat "$2") ;;
       --base | -B) base=$2 ;;
       --head | -H) head=$2 ;;
+      --match-head-commit) match=$2 ;;
+      --branch) on_branch=$2 ;;
+      --commit) on_commit=$2 ;;
+      --limit | -L) limit=$2 ;;
       --draft | -d) draft=true && shift && continue ;;
       --log | --log-failed) log=true && shift && continue ;;
+      --squash | -s) squash=true && shift && continue ;;
+      --approve | -a) approve=true && shift && continue ;;
       --watch | --failed) shift && continue ;;
       -*) no_fake "${call[@]}" ;;
       *) target=$1 && shift && continue ;;
@@ -115,11 +178,12 @@ parse_flags() {
   done
 }
 
-# Fails as gh does unless the call names the fake's PR or runs on its branch.
+# Sets n and pr to the PR the call names, or the current branch's, failing as
+# gh does when there is none.
 resolve_pr() {
   case "$target" in
     "")
-      local remotes branch head=""
+      local remotes branch all
       # Outside a repo, such as a 10x run's notes dir, there is no remote.
       remotes=$(git remote 2>/dev/null || true)
       if [[ -z $remotes ]]; then
@@ -127,36 +191,47 @@ resolve_pr() {
         exit 1
       fi
       branch=$(git branch --show-current)
-      if [[ -f $pr ]]; then
-        head=$(head_ref)
-      fi
-      if [[ $head != "$branch" ]]; then
+      all=$(all_prs)
+      n=$(jq -r --arg b "$branch" 'map(select(.headRefName == $b)) | last | .number // empty' <<<"$all")
+      if [[ -z $n ]]; then
         echo "no pull requests found for branch \"$branch\"" >&2
         exit 1
       fi
       ;;
-    1 | */pull/1)
-      if [[ ! -f $pr ]]; then
-        not_found
+    *)
+      n=${target##*/}
+      if [[ ! $n =~ ^[0-9]+$ || ! -f $prs/$n.json ]]; then
+        echo "GraphQL: Could not resolve to a PullRequest with the number of $n. (repository.pullRequest)" >&2
+        exit 1
       fi
       ;;
-    *) not_found ;;
   esac
+  pr="$prs/$n.json"
 }
 
+# Sets id, n, pr and sha to the run the call names, its PR and its head.
 resolve_run() {
-  case "$target" in
-    1 | */runs/1) ;;
-    *)
-      echo "failed to get run: HTTP 404: Not Found (https://api.github.com/repos/harness-dry-run/toy/actions/runs/$target)" >&2
-      exit 1
-      ;;
-  esac
+  local found
+  id=${target##*/}
+  register_runs
+  found=$(awk -F'\t' -v id="$id" '$1 == id' "$runs")
+  if [[ -z $found ]]; then
+    echo "failed to get run: HTTP 404: Not Found (https://api.github.com/repos/$repo/actions/runs/$id)" >&2
+    exit 1
+  fi
+  IFS=$'\t' read -r id n sha _ <<<"$found"
+  pr="$prs/$n.json"
 }
 
-not_found() {
-  echo "GraphQL: Could not resolve to a PullRequest with the number of ${target##*/}. (repository.pullRequest)" >&2
-  exit 1
+# Every PR as a JSON array, in number order.
+all_prs() {
+  local files=("$prs"/*.json)
+  # With no PR the glob stays as written.
+  if [[ -f ${files[0]} ]]; then
+    jq -c -s 'sort_by(.number)' "${files[@]}"
+  else
+    echo '[]'
+  fi
 }
 
 # The --json fields of a PR object, as a jq function.
@@ -165,102 +240,377 @@ pick='def pick($f): . as $p | reduce ($f | split(","))[] as $k ({}; .[$k] = $p[$
 
 view() {
   local out
-  out=$(pr_object)
+  out=$(pr_object "$pr")
   if [[ -n $fields ]]; then
     out=$(jq -c --arg f "$fields" "$pick"' pick($f)' <<<"$out")
   fi
   print "$out"
 }
 
-# The open PRs, the fake's one or none, matching --head when it is given.
+# The open PRs, newest first, matching --head when it is given.
 list() {
-  local out='[]' ref=""
-  if [[ -f $pr ]]; then
-    ref=$(head_ref)
-  fi
-  if [[ -n $ref && ${head:-$ref} == "$ref" ]]; then
-    out=$(pr_object)
-    out="[$out]"
-  fi
-  out=$(jq -c --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")
+  local all numbers out
+  all=$(all_prs)
+  numbers=$(jq -r --arg h "$head" \
+    'map(select(.state == "OPEN" and ($h == "" or .headRefName == $h))) | reverse[] | .number' <<<"$all")
+  out=$(for m in $numbers; do pr_object "$prs/$m.json"; done)
+  out=$(jq -c -s --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")
   print "$out"
 }
 
-pr_object() {
-  local oid
-  oid=$(head_oid)
-  jq -c --arg oid "$oid" '. + {headRefOid: $oid}' "$pr"
+# The open PRs as gh prints them to a pipe: number, title, head and state,
+# tab separated. gh adds a created-at column; no PR here stores one.
+list_lines() {
+  local fields=number,title,headRefName,isDraft jq_filter
+  jq_filter='.[] | [.number, .title, .headRefName, (if .isDraft then "DRAFT" else "OPEN" end)] | @tsv'
+  list
 }
 
-# Prints a JSON answer, through --jq when it is given.
+repo_view() {
+  local out
+  out=$(jq -n -c --arg r "$repo" --arg f "$fields" "$pick"' {nameWithOwner: $r,
+    defaultBranchRef: {name: "main"}, url: "https://github.com/\($r)",
+    sshUrl: "git@github.com:\($r).git"} | pick($f)')
+  print "$out"
+}
+
+# The stored PR $1 with what GitHub derives: its head commit, and mergeable,
+# always MERGEABLE since a conflict makes `pr merge` fail loudly instead.
+pr_object() {
+  local oid
+  oid=$(pr_head "$1")
+  jq -c --arg oid "$oid" '. + {headRefOid: $oid, mergeable: "MERGEABLE"}' "$1"
+}
+
+# Prints a JSON answer, through --jq when it is given, compact as gh prints
+# to a pipe.
 print() {
   local out=$1
   if [[ -n $jq_filter ]]; then
-    jq -r "$jq_filter" <<<"$out"
+    jq -r -c "$jq_filter" <<<"$out"
   else
     printf '%s\n' "$out"
   fi
 }
 
+# Takes the next number under a lock, since children may create PRs at once,
+# and refuses a second open PR from a head into the same base, as gh does.
 create() {
+  local all existing url
   head=${head:-$(git branch --show-current)}
-  jq -n -c --arg url "$url" --arg base "${base:-main}" --arg head "$head" \
-    --argjson draft "$draft" --arg title "$title" --arg body "$body" \
-    '{number: 1, url: $url, baseRefName: $base, headRefName: $head, isDraft: $draft,
-      state: "OPEN", title: $title, body: $body, comments: [], reviews: [], commits: []}' >"$pr"
+  base=${base:-main}
+  mkdir -p "$prs"
+  {
+    flock 9
+    all=$(all_prs)
+    existing=$(jq -r --arg h "$head" --arg b "$base" \
+      'map(select(.state == "OPEN" and .headRefName == $h and .baseRefName == $b)) | first | .url // empty' <<<"$all")
+    if [[ -n $existing ]]; then
+      printf 'a pull request for branch "%s" into branch "%s" already exists:\n%s\n' "$head" "$base" "$existing" >&2
+      exit 1
+    fi
+    n=$(jq length <<<"$all")
+    n=$((n + 1))
+    url=$(pr_url "$n")
+    # Written aside and moved in, so a reader never sees half a PR.
+    jq -n -c --argjson n "$n" --arg url "$url" --arg base "$base" --arg head "$head" \
+      --argjson draft "$draft" --arg title "$title" --arg body "$body" \
+      '{number: $n, url: $url, baseRefName: $base, headRefName: $head, isDraft: $draft,
+        state: "OPEN", title: $title, body: $body, comments: [], reviews: [], commits: []}' \
+      >"$prs/.$n.new"
+    mv "$prs/.$n.new" "$prs/$n.json"
+  } 9>"$dir/lock"
   echo "$url"
 }
 
+pr_url() {
+  echo "https://github.com/$repo/pull/$1"
+}
+
+# Rewrites the PR through the jq filter $1, with the jq arguments after it.
 update() {
-  jq -c --arg body "$body" "$1" "$pr" >"$pr.new"
+  jq -c "${@:2}" "$1" "$pr" >"$pr.new"
   mv "$pr.new" "$pr"
 }
 
+# Merges as gh and GitHub do: a merged PR only warns; a closed or draft PR or
+# a head moved since --match-head-commit's read is refused.
+merge() {
+  local state draft title target_base oid
+  state=$(jq -r .state "$pr")
+  draft=$(jq -r .isDraft "$pr")
+  title=$(jq -r .title "$pr")
+  target_base=$(jq -r .baseRefName "$pr")
+  case $state in
+    MERGED)
+      echo "! Pull request $repo#$n was already merged" >&2
+      return 0
+      ;;
+    CLOSED) refuse "Pull Request is closed" ;;
+    OPEN) ;;
+    *)
+      echo "fake gh: PR #$n's state is OPEN, CLOSED or MERGED, not $state" >&2
+      exit 1
+      ;;
+  esac
+  [[ $draft == false ]] || refuse "Pull Request is still a draft"
+  oid=$(pr_head "$pr")
+  [[ $oid == "$match" ]] || refuse "Head branch was modified. Review and try the merge again."
+  squash_onto "$target_base" "$oid" "$title (#$n)"
+  update '.state = "MERGED"'
+  echo "✓ Squashed and merged pull request $repo#$n ($title)" >&2
+}
+
+refuse() {
+  echo "GraphQL: $1 (mergePullRequest)" >&2
+  exit 1
+}
+
+# Squashes commit $2 onto branch $1 in origin.git with message $3, as one
+# commit GitHub makes, by plumbing: a bare repo has no worktree to merge in.
+# The update is a compare-and-swap, so a base moved meanwhile fails it.
+squash_onto() {
+  local ref="refs/heads/$1" old tree new
+  old=$(git --git-dir="$origin" rev-parse --verify "$ref")
+  tree=$(git --git-dir="$origin" merge-tree --write-tree "$old" "$2") ||
+    refuse "Pull Request is not mergeable"
+  new=$(GIT_AUTHOR_NAME=$owner GIT_AUTHOR_EMAIL=$owner@example.invalid \
+    GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com \
+    git --git-dir="$origin" commit-tree "$tree" -p "$old" -m "$3")
+  git --git-dir="$origin" update-ref "$ref" "$new" "$old"
+}
+
+# An approval by the owner at the head, the only review a flow gets.
+approve() {
+  local oid now
+  if [[ ${HARNESS_DRY_RUN_AS_OWNER-} != 1 ]]; then
+    echo "failed to create review: GraphQL: Can not approve your own pull request (addPullRequestReview)" >&2
+    exit 1
+  fi
+  oid=$(pr_head "$pr")
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  # shellcheck disable=SC2016 # a jq filter, $owner, $oid and $now are jq's
+  update '.reviews += [{author: {login: $owner}, authorAssociation: "OWNER", body: "",
+    state: "APPROVED", commit: {oid: $oid}, submittedAt: $now}]' \
+    --arg owner "$owner" --arg oid "$oid" --arg now "$now"
+  echo "✓ Approved pull request $repo#$n" >&2
+}
+
+# The REST calls the merge loop makes, on any owner and repo.
+api() {
+  case "$2" in
+    repos/*/*/compare/*...*) compare "${2#repos/*/*/compare/}" ;;
+    repos/*/*/commits/*/check-runs*)
+      target=${2#repos/*/*/commits/}
+      check_runs "${target%%/check-runs*}"
+      ;;
+    repos/*/*/pulls/*/commits)
+      target=${2#repos/*/*/pulls/}
+      target=${target%/commits}
+      resolve_pr
+      pr_commits
+      ;;
+    repos/*/*/branches) branches ;;
+    repos/*/*/contents) contents ;;
+    *) no_fake "$@" ;;
+  esac
+}
+
+branches() {
+  local refs out
+  refs=$(git --git-dir="$origin" for-each-ref --format='%(refname:short) %(objectname)' refs/heads)
+  out=$(jq -R -s -c 'split("\n") | map(select(. != "") | split(" ") | {name: .[0], commit: {sha: .[1]}})' <<<"$refs")
+  print "$out"
+}
+
+# PR $pr's commits ahead of its base, oldest first, as GitHub lists them.
+pr_commits() {
+  local base oid shas sha message commits out=()
+  base=$(jq -r .baseRefName "$pr")
+  oid=$(pr_head "$pr")
+  shas=$(git --git-dir="$origin" rev-list --reverse "$base..$oid")
+  for sha in $shas; do
+    message=$(git --git-dir="$origin" log -1 --format=%B "$sha")
+    out+=("$(jq -n -c --arg sha "$sha" --arg m "$message" '{sha: $sha, commit: {message: $m}}')")
+  done
+  commits=$(jq -s -c . <<<"${out[*]-}")
+  print "$commits"
+}
+
+# The root of main, as GitHub lists a directory: blobs are files, trees dirs.
+contents() {
+  local tree out
+  tree=$(git --git-dir="$origin" ls-tree main)
+  out=$(jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") as [$meta, $name] | ($meta | split(" ")) as [$mode, $type, $sha]
+      | {name: $name, path: $name, sha: $sha, type: (if $type == "tree" then "dir" else "file" end)})' <<<"$tree")
+  print "$out"
+}
+
+# Compares <base>...<head> in $1 as GitHub does: the head's commits ahead of
+# the base and the base's behind it, from their merge base.
+compare() {
+  local base=${1%%...*} head=${1#*...} counts behind ahead status out
+  if ! git --git-dir="$origin" rev-parse -q --verify "$base^{commit}" >/dev/null ||
+    ! git --git-dir="$origin" rev-parse -q --verify "$head^{commit}" >/dev/null; then
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1
+  fi
+  counts=$(git --git-dir="$origin" rev-list --left-right --count "$base...$head")
+  read -r behind ahead <<<"$counts"
+  case "$behind $ahead" in
+    "0 0") status=identical ;;
+    "0 "*) status=ahead ;;
+    *" 0") status=behind ;;
+    *) status=diverged ;;
+  esac
+  out=$(jq -n -c --arg s "$status" --argjson a "$ahead" --argjson b "$behind" \
+    '{status: $s, ahead_by: $a, behind_by: $b, total_commits: $a}')
+  print "$out"
+}
+
 checks() {
-  local sha verdict
-  sha=$(head_oid)
-  verdict=$(verdict "$sha")
+  local branch id verdict out
+  register_runs
+  sha=$(pr_head "$pr")
+  id=$(head_run "$n" "$sha")
+  if [[ -z $id ]]; then
+    branch=$(jq -r .headRefName "$pr")
+    echo "no checks reported on the '$branch' branch" >&2
+    exit 1
+  fi
+  verdict=$(verdict "$id")
   echo "$verdict $sha" >>"$dir/checks.log"
-  printf 'ci\t%s\t0s\thttps://github.com/harness-dry-run/toy/actions/runs/1\n' "$verdict"
+  if [[ -n $fields ]]; then
+    out=$(jq -n -c --arg v "$verdict" --arg link "$runs_url/$id" --arg f "$fields" "$pick"'
+      [{name: "ci", workflow: "ci", event: "pull_request", description: "", link: $link,
+        bucket: $v, state: (if $v == "pass" then "SUCCESS" else "FAILURE" end)} | pick($f)]')
+    # gh pr checks --json exits 0 whatever the checks say.
+    print "$out"
+    return
+  fi
+  printf 'ci\t%s\t0s\t%s/%s\n' "$verdict" "$runs_url" "$id"
   # gh pr checks exits 1 on a failed check, with or without --watch.
   [[ $verdict == pass ]] || exit 1
 }
 
+# The runs as `gh run list` gives them, newest first, at most --limit, those
+# of --branch and --commit only when given.
+run_list() {
+  local ids run objects=() out
+  register_runs
+  ids=$(tac "$runs" | cut -f1)
+  for run in $ids; do
+    objects+=("$(run_object "$run")")
+  done
+  out=$(jq -c -s --arg b "$on_branch" --arg c "$on_commit" --argjson l "$limit" \
+    'map(select(($b == "" or .headBranch == $b) and ($c == "" or .headSha == $c))) | .[:$l]' <<<"${objects[*]-}")
+  if [[ -n $fields ]]; then
+    out=$(jq -c --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")
+    print "$out"
+  else
+    # As gh prints to a pipe: status, conclusion, title, workflow, branch,
+    # event, id, elapsed and start.
+    jq -r '.[] | [.status, .conclusion, .displayTitle, .workflowName, .headBranch, .event,
+      .databaseId, "0s", .createdAt] | @tsv' <<<"$out"
+  fi
+}
+
+# Run $1 as gh's --json fields of a workflow run name it.
+run_object() {
+  local found m sha created verdict attempt=1
+  found=$(awk -F'\t' -v id="$1" '$1 == id' "$runs")
+  IFS=$'\t' read -r _ m sha created <<<"$found"
+  verdict=$(verdict "$1")
+  [[ ! -f $dir/ci/$1.rerun ]] || attempt=2
+  jq -c --argjson id "$1" --arg sha "$sha" --arg created "$created" --arg v "$verdict" \
+    --arg url "$runs_url/$1" --argjson attempt "$attempt" \
+    '{databaseId: $id, number: $id, attempt: $attempt, headSha: $sha, headBranch: .headRefName,
+      status: "completed", conclusion: (if $v == "pass" then "success" else "failure" end),
+      name: "ci", workflowName: "ci", displayTitle: .title, event: "pull_request", url: $url,
+      createdAt: $created, startedAt: $created, updatedAt: $created}' "$prs/$m.json"
+}
+
+# Commit $1's check runs as GitHub's REST API lists them: each PR run on
+# that head, or, for a commit no PR run checked, one green push check.
+check_runs() {
+  local ref=$1 sha ids run verdict checks=() out
+  # HEAD is the default branch's head, as on GitHub, whatever origin.git's
+  # own HEAD names.
+  [[ $ref != HEAD ]] || ref=main
+  sha=$(git --git-dir="$origin" rev-parse -q --verify "$ref^{commit}") || {
+    echo "gh: No commit found for SHA: $1 (HTTP 422)" >&2
+    exit 1
+  }
+  register_runs
+  ids=$(awk -F'\t' -v s="$sha" '$3 == s {print $1}' "$runs")
+  for run in $ids; do
+    verdict=$(verdict "$run")
+    checks+=("$(jq -n -c --argjson id "$run" --arg sha "$sha" --arg url "$runs_url/$run" --arg v "$verdict" \
+      '{id: $id, name: "ci", head_sha: $sha, status: "completed",
+        conclusion: (if $v == "pass" then "success" else "failure" end), html_url: $url, details_url: $url}')")
+  done
+  if ((${#checks[@]} == 0)); then
+    checks=("$(jq -n -c --arg sha "$sha" '{name: "ci", head_sha: $sha, status: "completed", conclusion: "success"}')")
+  fi
+  out=$(jq -c -s '{total_count: length, check_runs: .}' <<<"${checks[*]}")
+  print "$out"
+}
+
+# Gives every open PR's pushed head that has no run yet its run, numbered
+# next, under the lock: children call gh at once.
+register_runs() {
+  local all heads m branch sha known count now
+  mkdir -p "$dir/ci"
+  {
+    flock 9
+    touch "$runs"
+    all=$(all_prs)
+    heads=$(jq -r '.[] | select(.state == "OPEN") | [.number, .headRefName] | @tsv' <<<"$all")
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    while IFS=$'\t' read -r m branch; do
+      # With no open PR the here-string is one empty line.
+      [[ -n $m ]] || continue
+      sha=$(head_oid "$branch")
+      known=$(head_run "$m" "$sha")
+      [[ -n $sha && -z $known ]] || continue
+      count=$(wc -l <"$runs")
+      printf '%s\t%s\t%s\t%s\n' "$((count + 1))" "$m" "$sha" "$now" >>"$runs"
+    done <<<"$heads"
+  } 9>"$dir/lock"
+}
+
+# The id of PR #$1's run on head $2, or nothing when it has none.
+head_run() {
+  awk -F'\t' -v m="$1" -v s="$2" '$2 == m && $3 == s {print $1}' "$runs"
+}
+
 # The run as `gh run view` sums it up, X failed and ✓ passed.
 run_summary() {
-  local branch sha now mark=✓
-  branch=$(head_ref)
-  sha=$(head_oid)
-  now=$(verdict "$sha")
+  local branch now mark=✓
+  branch=$(jq -r .headRefName "$pr")
+  now=$(verdict "$id")
   [[ $now == pass ]] || mark=X
-  printf '\n%s %s ci · 1\nTriggered via pull_request\n\nJOBS\n%s ci in 0s (ID 1)\n' \
-    "$mark" "$branch" "$mark"
+  printf '\n%s %s ci · %s\nTriggered via pull_request\n\nJOBS\n%s ci in 0s (ID %s)\n' \
+    "$mark" "$branch" "$id" "$mark" "$id"
   [[ $now == fail ]] || return 0
-  printf '\nTo see what failed, try: gh run view 1 --log-failed\n'
+  printf '\nTo see what failed, try: gh run view %s --log-failed\n' "$id"
 }
 
 # The failed steps' log, as gh prints it: job, step, then the line. Nothing
 # while the run is green.
 run_log() {
-  local sha now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
-  sha=$(head_oid)
-  now=$(verdict "$sha")
+  local now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
+  now=$(verdict "$id")
   [[ $now == fail ]] || return 0
   printf '%s ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.\n' "$at"
   printf '%s ##[error]The operation was canceled.\n' "$at"
 }
 
-# The CI verdict on the head commit $1. The first head it sees is the one
-# red-once fails.
+# The CI verdict of run $1, pass or fail.
 verdict() {
-  local first
-  if [[ ! -f $dir/first-checked-sha ]]; then
-    echo "$1" >"$dir/first-checked-sha"
-  fi
-  first=$(cat "$dir/first-checked-sha")
   case "${HARNESS_DRY_RUN_CI-green}" in
     green) echo pass ;;
-    red-once) red_once "$1" "$first" ;;
+    red-once) red_once "$1" ;;
     *)
       echo "fake gh: HARNESS_DRY_RUN_CI is green or red-once, not $HARNESS_DRY_RUN_CI" >&2
       exit 1
@@ -268,24 +618,29 @@ verdict() {
   esac
 }
 
-# Red on the first head $2 until a rerun, green on any later head.
+# Red on PR #1's first run $1 until a rerun, green on any other: one child's
+# CI is red once.
 red_once() {
-  if [[ $1 == "$2" && ! -f $dir/rerun ]]; then
+  local first
+  first=$(awk -F'\t' '$2 == 1 {print $1; exit}' "$runs")
+  if [[ $1 == "$first" && ! -f $dir/ci/$1.rerun ]]; then
     echo fail
   else
     echo pass
   fi
 }
 
-head_oid() {
-  local ref line
-  ref=$(head_ref)
-  line=$(git ls-remote origin "refs/heads/$ref")
-  echo "${line%%[[:space:]]*}"
+# The head commit of the PR stored in file $1.
+pr_head() {
+  local ref
+  ref=$(jq -r .headRefName "$1")
+  head_oid "$ref"
 }
 
-head_ref() {
-  jq -r .headRefName "$pr"
+# The commit branch $1 is at on origin, or nothing before its first push, as
+# gh shows a PR whose head is gone. Exit 1 is that absence; any other fails.
+head_oid() {
+  git --git-dir="$origin" rev-parse -q --verify "refs/heads/$1" || [[ $? == 1 ]]
 }
 
 main "$@"

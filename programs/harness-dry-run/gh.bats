@@ -285,3 +285,330 @@ pr view --json url' ]
   [[ $stderr == *HARNESS_DRY_RUN_GH_STATE* ]]
   [ ! -e "$BATS_TEST_TMPDIR/gh/calls.log" ]
 }
+
+# main on origin at the setup's commit, then branch $1 off it adding $1.txt,
+# pushed, with an open PR into ${2:-main}.
+pr_adding() {
+  git rev-parse -q --verify main >/dev/null || git branch main
+  git push -q origin main
+  git switch -q -c "$1" main
+  echo "$1" >"$1.txt"
+  git add "$1.txt"
+  git commit -q -m "$1"
+  git push -q origin "$1"
+  gh pr create --base "${2:-main}" --head "$1" --title "add $1" --body b >/dev/null
+}
+
+origin() {
+  git --git-dir="$BATS_TEST_TMPDIR/origin.git" "$@"
+}
+
+@test "PRs are numbered from 1 in creation order, each at its own head" {
+  pr_adding a
+  pr_adding b
+
+  [ "$(gh pr view 1 --json number,url,headRefName --jq '[.number, .url, .headRefName] | @tsv')" = $'1\thttps://github.com/harness-dry-run/toy/pull/1\ta' ]
+  [ "$(gh pr view 2 --json url,headRefOid --jq '[.url, .headRefOid] | @tsv')" = "https://github.com/harness-dry-run/toy/pull/2"$'\t'"$(origin rev-parse b)" ]
+  [ "$(gh pr view --json number --jq .number)" = 2 ]
+}
+
+@test "PRs created at once each take their own number" {
+  for b in b1 b2 b3 b4 b5 b6; do
+    gh pr create --head "$b" --title "$b" --body b >/dev/null &
+  done
+  wait
+
+  [ "$(gh pr list --json number --jq 'map(.number) | sort | @csv')" = 1,2,3,4,5,6 ]
+}
+
+@test "a second PR from a head into the same base fails as gh words it" {
+  pr_adding a
+
+  run --separate-stderr gh pr create --base main --head a --title t --body b
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'a pull request for branch "a" into branch "main" already exists:'*/pull/1* ]]
+}
+
+@test "pr list lists the open PRs, newest first" {
+  pr_adding a
+  pr_adding b
+  pr_adding c
+  gh pr merge 2 --squash --match-head-commit "$(origin rev-parse b)" 2>/dev/null
+
+  [ "$(gh pr list --json number --jq 'map(.number) | @csv')" = 3,1 ]
+}
+
+@test "pr view by --repo from a dir with no remote reads the head from origin" {
+  pr_adding a
+  cd "$BATS_TEST_TMPDIR"
+
+  run gh pr view 1 --repo harness-dry-run/toy --json state,headRefOid,mergeable,reviews
+
+  [ "$output" = '{"state":"OPEN","headRefOid":"'"$(origin rev-parse a)"'","mergeable":"MERGEABLE","reviews":[]}' ]
+}
+
+@test "pr merge squashes the head onto the base as GitHub, and the PR is merged" {
+  pr_adding a epic
+  git push -q origin main:epic
+  old=$(origin rev-parse epic)
+
+  run --separate-stderr gh pr merge 1 --repo harness-dry-run/toy --squash --match-head-commit "$(origin rev-parse a)"
+
+  [ "$status" -eq 0 ]
+  [ "$stderr" = '✓ Squashed and merged pull request harness-dry-run/toy#1 (add a)' ]
+  [ "$(origin show epic:a.txt)" = a ]
+  [ "$(origin rev-parse epic^)" = "$old" ]
+  [ "$(origin log -1 --format='%s|%cn <%ce>' epic)" = 'add a (#1)|GitHub <noreply@github.com>' ]
+  [ "$(origin rev-parse main)" = "$old" ]
+  [ "$(gh pr view 1 --json state --jq .state)" = MERGED ]
+}
+
+@test "pr merge of a stale head is refused and changes nothing" {
+  pr_adding a
+  stale=$(origin rev-parse a)
+  push_commit
+  base=$(origin rev-parse main)
+
+  run --separate-stderr gh pr merge 1 --squash --match-head-commit "$stale"
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'Head branch was modified'* ]]
+  [ "$(origin rev-parse main)" = "$base" ]
+  [ "$(gh pr view 1 --json state --jq .state)" = OPEN ]
+}
+
+@test "pr merge of a draft is refused" {
+  pr_adding a
+  git switch -q -c d main
+  git commit -q --allow-empty -m d
+  git push -q origin d
+  gh pr create --draft --head d --title d --body b
+
+  run --separate-stderr gh pr merge 2 --squash --match-head-commit "$(origin rev-parse d)"
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'still a draft'* ]]
+}
+
+@test "pr merge of a merged PR warns and succeeds, merging nothing more" {
+  pr_adding a
+  sha=$(origin rev-parse a)
+  gh pr merge 1 --squash --match-head-commit "$sha" 2>/dev/null
+  merged=$(origin rev-parse main)
+
+  run --separate-stderr gh pr merge 1 --squash --match-head-commit "$sha"
+
+  [ "$status" -eq 0 ]
+  [ "$stderr" = '! Pull request harness-dry-run/toy#1 was already merged' ]
+  [ "$(origin rev-parse main)" = "$merged" ]
+}
+
+@test "pr merge of a conflicting head fails loudly and changes nothing" {
+  pr_adding a
+  git switch -q -c also-a main
+  echo other >a.txt
+  git add a.txt
+  git commit -q -m other
+  git push -q origin also-a
+  gh pr create --head also-a --title other --body b
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+  base=$(origin rev-parse main)
+
+  run --separate-stderr gh pr merge 2 --squash --match-head-commit "$(origin rev-parse also-a)"
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'not mergeable'* ]]
+  [ "$(origin rev-parse main)" = "$base" ]
+}
+
+@test "pr review --approve by the PR's author is refused" {
+  pr_adding a
+
+  run --separate-stderr gh pr review 1 --approve
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'Can not approve your own pull request'* ]]
+  [ "$(gh pr view 1 --json reviews --jq '.reviews | length')" = 0 ]
+}
+
+@test "pr review --approve as the owner adds an approval at the head" {
+  pr_adding a
+
+  HARNESS_DRY_RUN_AS_OWNER=1 run --separate-stderr gh pr review 1 --approve
+
+  [ "$status" -eq 0 ]
+  [ "$stderr" = '✓ Approved pull request harness-dry-run/toy#1' ]
+  [ "$(gh pr view 1 --json reviews --jq '.reviews[] | [.author.login, .authorAssociation, .state, .commit.oid] | @tsv')" = "harness-dry-run"$'\t'OWNER$'\t'APPROVED$'\t'"$(origin rev-parse a)" ]
+}
+
+@test "api compare counts the head's commits ahead of and behind the base" {
+  pr_adding a
+  pr_adding b
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+
+  run gh api "repos/harness-dry-run/toy/compare/main...$(origin rev-parse b)"
+
+  [ "$output" = '{"status":"diverged","ahead_by":1,"behind_by":1,"total_commits":1}' ]
+  [ "$(gh api "repos/o/r/compare/main...$(origin rev-parse main)" --jq '[.status, .behind_by] | @tsv')" = $'identical\t0' ]
+}
+
+@test "api pulls commits lists the PR's commits ahead of its base, oldest first" {
+  pr_adding a
+  echo more >>a.txt
+  git commit -q -am "more a"
+  git push -q origin a
+
+  run gh api repos/harness-dry-run/toy/pulls/1/commits --jq '.[] | [.sha, .commit.message] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(origin rev-parse a~1)"$'\ta\n'"$(origin rev-parse a)"$'\tmore a' ]
+}
+
+@test "api check-runs on the base's head has one green run" {
+  git push -q origin HEAD:main
+
+  run gh api 'repos/harness-dry-run/toy/commits/HEAD/check-runs?per_page=100' \
+    --jq '[.total_count, ([.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length)]'
+
+  [ "$output" = '[1,0]' ]
+}
+
+@test "an api path with no fake fails naming it" {
+  run --separate-stderr gh api repos/o/r/merges
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'gh api repos/o/r/merges'* ]]
+}
+
+@test "api contents lists the default branch's root" {
+  pr_adding a
+  gh pr merge 1 --squash --match-head-commit "$(origin rev-parse a)" 2>/dev/null
+
+  run gh api repos/harness-dry-run/toy/contents --jq '.[] | [.name, .type] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a.txt\tfile' ]
+}
+
+@test "api branches lists the origin's branches at their heads" {
+  pr_adding a
+
+  run gh api repos/harness-dry-run/toy/branches --jq '.[] | [.name, .commit.sha] | @tsv'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = "a"$'\t'"$(origin rev-parse a)"$'\n'"feat"$'\t'"$(origin rev-parse feat)"$'\n'"main"$'\t'"$(origin rev-parse main)" ]
+}
+
+@test "repo view names the repo, its default branch and its URLs" {
+  run gh repo view harness-dry-run/toy --json nameWithOwner,defaultBranchRef,url,sshUrl
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"nameWithOwner":"harness-dry-run/toy","defaultBranchRef":{"name":"main"},"url":"https://github.com/harness-dry-run/toy","sshUrl":"git@github.com:harness-dry-run/toy.git"}' ]
+}
+
+@test "pr list with no --json prints the open PRs as gh does to a pipe" {
+  gh pr create --draft --title t --body b >/dev/null
+  pr_adding a
+
+  run gh pr list --repo harness-dry-run/toy
+
+  [ "$status" -eq 0 ]
+  [ "$output" = $'2\tadd a\ta\tOPEN\n1\tt\tfeat\tDRAFT' ]
+}
+
+@test "with red-once, only PR #1's first head is red" {
+  pr_adding a
+  pr_adding b
+
+  run red_once pr checks 2
+  [ "$status" -eq 0 ]
+  run red_once pr checks 1
+  [ "$status" -eq 1 ]
+}
+
+@test "runs are numbered in the order their heads are first seen, and an unknown run is not found" {
+  pr_adding a
+  pr_adding b
+
+  run gh run view 2
+  [[ $output == *'✓ b ci · 2'* ]]
+  [ "$(gh pr checks 2 | cut -f4)" = https://github.com/harness-dry-run/toy/actions/runs/2 ]
+  run --separate-stderr gh run view 3
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'HTTP 404'* ]]
+}
+
+@test "a push to a PR's branch gets a new run, and pr checks links the new head's" {
+  pr_adding a
+  first=$(gh pr checks 1 | cut -f4)
+
+  push_commit
+  run gh pr checks 1
+
+  [ "$status" -eq 0 ]
+  [ "$first" = https://github.com/harness-dry-run/toy/actions/runs/1 ]
+  [ "$(cut -f4 <<<"$output")" = https://github.com/harness-dry-run/toy/actions/runs/2 ]
+}
+
+@test "pr checks --json gives the head's run's check in gh's shape, red without failing the call" {
+  pr_adding a
+
+  run red_once pr checks 1 --json name,state,bucket,link,workflow
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"name":"ci","state":"FAILURE","bucket":"fail","link":"https://github.com/harness-dry-run/toy/actions/runs/1","workflow":"ci"}]' ]
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/checks.log")" = "fail $(origin rev-parse a)" ]
+}
+
+@test "run list gives each head its run, newest first, filtered by --branch, in gh's JSON shape" {
+  pr_adding a
+  old=$(origin rev-parse a)
+  red_once pr checks 1 || true
+  push_commit
+  pr_adding b
+
+  run red_once run list --branch a --json databaseId,headSha,headBranch,status,conclusion,event
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"databaseId":2,"headSha":"'"$(origin rev-parse a)"'","headBranch":"a","status":"completed","conclusion":"success","event":"pull_request"},{"databaseId":1,"headSha":"'"$old"'","headBranch":"a","status":"completed","conclusion":"failure","event":"pull_request"}]' ]
+  [ "$(gh run list --json databaseId --jq '[.[].databaseId] | @tsv')" = $'3\t2\t1' ]
+  [ "$(gh run list --commit "$old" --limit 5 --json databaseId --jq '.[].databaseId')" = 1 ]
+}
+
+@test "run list with no --json prints the runs as gh does to a pipe" {
+  pr_adding a
+
+  run gh run list --branch a
+
+  [ "$status" -eq 0 ]
+  [[ $output == $'completed\tsuccess\tadd a\tci\ta\tpull_request\t1\t0s\t'* ]]
+}
+
+@test "api check-runs on a PR head's SHA shows that head's run, old heads keeping theirs" {
+  pr_adding a
+  old=$(origin rev-parse a)
+  red_once pr checks 1 || true
+  push_commit
+  new=$(origin rev-parse a)
+
+  [ "$(red_once api "repos/harness-dry-run/toy/commits/$new/check-runs" --jq '.check_runs[] | [.id, .head_sha, .conclusion, .html_url] | @tsv')" = "2"$'\t'"$new"$'\tsuccess\thttps://github.com/harness-dry-run/toy/actions/runs/2' ]
+  [ "$(red_once api "repos/harness-dry-run/toy/commits/$old/check-runs" --jq '[.total_count, .check_runs[0].conclusion] | @tsv')" = $'1\tfailure' ]
+}
+
+@test "api check-runs on an unknown SHA fails as GitHub words it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/commits/0123abc/check-runs
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'No commit found for SHA: 0123abc (HTTP 422)'* ]]
+}
+
+@test "pr checks on a PR whose head is not pushed reports no checks, as gh does" {
+  git switch -q -c unpushed
+  gh pr create --head unpushed --title t --body b >/dev/null
+
+  run --separate-stderr gh pr checks 1
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"no checks reported on the 'unpushed' branch"* ]]
+}

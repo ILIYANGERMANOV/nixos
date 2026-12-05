@@ -16,7 +16,9 @@ that reaches it is told again to hand over and run the launcher.
 A drain lasts from a @drain_started@ to the next handover. Handover mode
 ('Mode') belongs to the session that drained and lasts until it ends: its
 successor, or a session resumed by hand after a drain with no handover, is a
-new session and leads until its own warn limit. A relay lets one successor
+new session and leads until its own warn limit. While it drains, it still
+spawns the agent of each task it recorded @spawning@ before ('owing'): the
+drain waits on that task. A relay lets one successor
 start per handover, and none once the run stopped (@state stop@, the kill
 switch), finished, or started 'maxRestarts' successors: the user then
 resumes by hand. The 10x runs at most 'maxChildLeads' child leads at once.
@@ -26,6 +28,7 @@ module State.Protocol.Relay (
     relay,
     Ending (..),
     launchLine,
+    endingCommand,
     relayLogged,
     predecessorEnded,
     restarts,
@@ -35,9 +38,12 @@ module State.Protocol.Relay (
     Mode (..),
     Handing (..),
     modeOf,
+    Owing (..),
+    owing,
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    drainFix,
     handoverCommand,
     maxChildLeads,
     childLeadsAtWork,
@@ -55,9 +61,10 @@ module State.Protocol.Relay (
 import Data.Aeson (FromJSON (..), withObject, (.:))
 import Data.Aeson.Types (Parser)
 import Data.List (find)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Numeric.Natural (Natural)
@@ -65,8 +72,11 @@ import State.Category.Flow (AgentRole (..))
 import State.Role (leads)
 import State.Run.Event (
     Envelope (..),
-    Event (HandedOver, SelfResumed),
+    Event (HandedOver, Restarted, SelfResumed, SpanStarted, Spawning),
     SessionId,
+    SpanStart (..),
+    TaskId,
+    TaskRef (..),
  )
 import State.Run.Fold (RunState (..), Standing (..))
 import State.Run.SelfResume (
@@ -225,25 +235,82 @@ modeOf session logged = case session of
     Nothing
         | draining (map (.event) logged) -> HandsOver Drains
         | otherwise -> Leads
-    Just own -> case break (drainedBy own) (reverse logged) of
+    Just own -> case break (drainedBy (Just own)) (reverse logged) of
         (_, []) -> Leads
         (since, _ : _)
             | any (handedOver . (.event)) since -> HandsOver HandedOn
             | otherwise -> HandsOver Drains
   where
-    drainedBy own envelope =
-        envelope.session == Just own
-            && not (null [() | SelfResumed (DrainStarted _) <- [envelope.event]])
     handedOver event = not (null [() | HandedOver _ <- [event]])
 
-{- | Why the lead may not spawn this role, in this mode and with these child
-leads at work: in handover mode, any but a researcher; no child lead past
-the cap.
+-- | The envelope is a @drain_started@ of this session; with none, of any.
+drainedBy :: Maybe SessionId -> Envelope -> Bool
+drainedBy session envelope =
+    maybe True ((== envelope.session) . Just) session
+        && not (null [() | SelfResumed (DrainStarted _) <- [envelope.event]])
+
+{- | Whether the session's drain still owes a spawn, and to which tasks,
+oldest first: a task recorded @spawning@ before the drain started waits on
+the agent the lead sends it, and the drain waits on that task, so its spawn
+is no new work.
 -}
-spawnRefusal :: Mode -> Natural -> Maybe AgentRole -> Maybe SpawnRefusal
-spawnRefusal mode leadsAtWork role = case mode of
+data Owing = Owes (NonEmpty TaskId) | OwesNone
+    deriving stock (Eq, Show)
+
+{- | The session's 'Owing', from the run's log (oldest first): each task
+recorded @spawning@ before its newest @drain_started@ owes one spawn, and
+each spawn of the lead that is no researcher's pays the oldest debt. The
+hook asking about a spawn leaves out that spawn's own span. A @spawning@
+since the drain is new work, so it owes none; a restart frees every task's
+worker, so it clears them all. The spawn hook sees only a role, never the
+task, so a spawn matches a record by count, not by task.
+-}
+owing :: Maybe SessionId -> [Envelope] -> Owing
+owing session logged = maybe OwesNone Owes (nonEmpty (foldl' owe [] tallies))
+  where
+    drainAt =
+        maybe 0 fst (listToMaybe (reverse (filter (drainedBy session . snd) indexed)))
+    indexed = zip [0 :: Int ..] logged
+    tallies =
+        [ tally
+        | (at, envelope) <- indexed
+        , tally <- tallyOf (at < drainAt) envelope.event
+        ]
+    owe :: [TaskId] -> Tally -> [TaskId]
+    owe owed = \case
+        Records task -> owed <> [task]
+        Pays -> drop 1 owed
+        Clears -> []
+
+-- | What an event does to a drain's debt of spawns ('owing').
+data Tally = Records TaskId | Pays | Clears
+
+{- | The event's 'Tally', before the drain or since it: a @spawning@ owes
+only before it; a spawn the lead made itself (its span under no other)
+pays, a researcher's apart.
+-}
+tallyOf :: Bool -> Event -> [Tally]
+tallyOf beforeDrain event =
+    [Records ref.task | beforeDrain, Spawning ref <- [event]]
+        <> [ Pays
+           | SpanStarted start <- [event]
+           , isNothing start.parent
+           , not (spawnsInHandover (Just start.role))
+           ]
+        <> [Clears | Restarted <- [event]]
+
+{- | Why the lead may not spawn this role, in this mode, its drain owing so,
+and with these child leads at work: in handover mode, any but a researcher,
+unless the drain owes the spawn; no child lead past the cap.
+-}
+spawnRefusal ::
+    Mode -> Owing -> Natural -> Maybe AgentRole -> Maybe SpawnRefusal
+spawnRefusal mode owed leadsAtWork role = case mode of
     Leads -> capped
-    HandsOver _ -> held
+    HandsOver Drains -> case owed of
+        Owes _ -> capped
+        OwesNone -> held
+    HandsOver HandedOn -> held
   where
     held = if spawnsInHandover role then capped else Just Draining
     capped
@@ -257,17 +324,57 @@ would lose.
 spawnsInHandover :: Maybe AgentRole -> Bool
 spawnsInHandover = (== Just (AgentRole "researcher"))
 
--- | Why a spawn is denied, and the fix, as the route hook tells the lead.
-spawnHeldText :: SpawnRefusal -> Text
-spawnHeldText = \case
-    Draining ->
-        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, run "
-            <> quotedHandover
-            <> " unless it is recorded, then run what `state next` prints: it ends this session"
+{- | Why a spawn is denied, and the fix, as the route hook tells the lead
+in this mode, its session ending so: before its handover, drain and record
+it; after it, the line that ends the session, as @state next@ names it.
+-}
+spawnHeldText :: Mode -> Ending -> SpawnRefusal -> Text
+spawnHeldText mode ending = \case
+    Draining -> case mode of
+        HandsOver HandedOn ->
+            let (command, why) = endingCommand ending
+             in "state: the lead handed its run over, its context past its warn limit: it starts no new work\nfix: run `"
+                    <> command
+                    <> "` in Bash, as written: "
+                    <> why
+        HandsOver Drains -> drainingText
+        -- 'spawnRefusal' holds no spawn as draining while the session leads.
+        Leads -> drainingText
     AtCap ->
         "state: "
             <> tshow maxChildLeads
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
+  where
+    drainingText =
+        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: "
+            <> drainFix
+
+-- | How a lead in handover mode ends its drain: its successor session takes on the work it holds back.
+drainFix :: Text
+drainFix =
+    "let the agents at work hand back, run "
+        <> quotedHandover
+        <> " unless it is recorded, then run what `state next` prints: it ends this session"
+
+{- | The command that ends a session that handed its run over, and what
+running it means: the launch line, else @state show@ and who resumes.
+-}
+endingCommand :: Ending -> (Text, Text)
+endingCommand = \case
+    Launches line ->
+        ( line
+        , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
+        )
+    UserResumes prompt ->
+        ( "state show"
+        , "the handover is recorded: end this session and tell the user to resume the run in a fresh one with `"
+            <> prompt
+            <> "`"
+        )
+    EndsByHand ->
+        ( "state show"
+        , "the handover is recorded: end this session, a fresh one takes the run on"
+        )
 
 -- | The command a lead in handover mode records its handover with.
 handoverCommand :: Text

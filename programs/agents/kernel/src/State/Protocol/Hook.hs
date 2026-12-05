@@ -482,8 +482,8 @@ data Gate
     = RunsShell Text
     | Edits (Maybe FilePath)
     | Writes (Maybe FilePath)
-    | -- | A spawn, of the role its input names, if any.
-      Spawns (Maybe AgentRole)
+    | -- | A spawn, of the role its input names, if any, by its call, if named.
+      Spawns (Maybe AgentRole) (Maybe ToolCallId)
     deriving stock (Eq, Show)
 
 -- | What a hook asks of the worktree's run.
@@ -618,13 +618,13 @@ wants steps hook event = case hook of
         AgentError {} -> undeclared
         SessionEnded {} -> undeclared
     RouteHook -> case event of
-        BeforeTool call tool _ input _ ->
+        BeforeTool call tool toolCall input _ ->
             Right $
                 Routes <$> case tool of
                     Shell -> RunsShell <$> textAt "command" input
                     Edit -> Just (Edits (fileOf call input))
                     Write -> Just (Writes (fileOf call input))
-                    Delegate -> Just (Spawns (AgentRole <$> textAt "subagent_type" input))
+                    Delegate -> Just (Spawns (AgentRole <$> textAt "subagent_type" input) toolCall)
                     Read -> Nothing
                     HandbackTool -> Nothing
                     Web -> Nothing

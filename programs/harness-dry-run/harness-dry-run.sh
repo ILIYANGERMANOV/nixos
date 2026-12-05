@@ -6,14 +6,16 @@
 # smoke asks for one word. happy and unhappy drive an engineer run on the
 # dummy task through drive.sh, forcing a self-resume with context limits the
 # lead crosses mid-run, then run harness-dry-run-verify over the run dir.
-# unhappy's CI answers red once.
+# 10x and 10x-unhappy drive a 10x run on a two-task epic the same way, its
+# one self-resume forced by drive.sh's limits watcher while a child works.
+# The unhappy flows' CI answers red once.
 
 usage() {
   cat >&2 <<'EOF'
 usage: harness-dry-run <flow> <fuel>   run a flow on the current checkout's harness
        harness-dry-run login           log in once, for every later run
-flows: smoke | happy | unhappy
-fuel:  Low | Balanced | Max
+flows: smoke | happy | unhappy | 10x | 10x-unhappy
+fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
 EOF
   exit 2
 }
@@ -57,25 +59,38 @@ in_world() {
   env -i "${world[@]}" "$@"
 }
 
-# A repo whose one commit on main holds its CLAUDE.md, tracking a bare origin
-# beside it, under the world's own git identity: a push lands in the run dir,
-# never on GitHub. Not `git clone` of the empty origin, which warns on stderr
-# even with -q.
+# A repo at $1 whose one commit on main holds the CLAUDE.md function $3 prints,
+# tracking the bare $run/origin.git as remote URL $2, under the world's own git
+# identity: a push lands in the run dir, never on GitHub. Not `git clone` of
+# the empty origin, which warns on stderr even with -q. The gh fake reads the
+# origin as the sibling of its state dir, so it stays at $run/origin.git.
 make_repo() {
+  local repo=$1
   in_world git init -q --bare --initial-branch=main "$run/origin.git"
   pull_ref_hook >"$run/origin.git/hooks/post-receive"
   chmod +x "$run/origin.git/hooks/post-receive"
-  in_world git init -q --initial-branch=main "$run/repo"
-  in_world git -C "$run/repo" config user.name harness-dry-run
-  in_world git -C "$run/repo" config user.email harness-dry-run@example.invalid
-  toy_instructions >"$run/repo/CLAUDE.md"
-  in_world git -C "$run/repo" add CLAUDE.md
-  in_world git -C "$run/repo" commit -q -m base
-  in_world git -C "$run/repo" remote add origin "$run/origin.git"
-  in_world git -C "$run/repo" push -q -u origin main
+  in_world git init -q --initial-branch=main "$repo"
+  in_world git -C "$repo" config user.name harness-dry-run
+  in_world git -C "$repo" config user.email harness-dry-run@example.invalid
+  "$3" >"$repo/CLAUDE.md"
+  in_world git -C "$repo" add CLAUDE.md
+  in_world git -C "$repo" commit -q -m base
+  in_world git -C "$repo" remote add origin "$2"
+  in_world git -C "$repo" push -q -u origin main
 }
 
-# The toy repo's CLAUDE.md: the dummy task needs no build and no workflow.
+# The 10x world's git: the run's git identity for every repo the 10x makes,
+# its notes dir and worktrees too, and the toy's GitHub SSH URL fetched from
+# and pushed to $run/origin.git. So the clone's origin names the toy's owner
+# as on GitHub, while nothing leaves the run dir.
+tenx_git_config() {
+  in_world git config --global user.name harness-dry-run
+  in_world git config --global user.email harness-dry-run@example.invalid
+  in_world git config --global "url.$run/origin.git.insteadOf" "$toy_ssh_url"
+}
+
+# The toy repo's CLAUDE.md for an engineer run: the dummy task needs no build
+# and no workflow.
 toy_instructions() {
   cat <<'EOF'
 # Toy repo
@@ -87,20 +102,36 @@ A throwaway repo for a harness dry run.
 EOF
 }
 
-# The origin's post-receive hook: a push to PR #1's head branch moves
-# refs/pull/1/head, as GitHub does, so a reviewer's
-# `git fetch origin pull/1/head` gets the PR's head. Before the fake gh's
+# The toy repo's CLAUDE.md for a 10x run: its tasks' PRs wait on CI, the
+# epic's too, so the merge loop's Green gate holds without a ruling.
+tenx_toy_instructions() {
+  cat <<'EOF'
+# Toy repo
+
+A throwaway repo for a harness dry run.
+
+- No build and no dev shell. CI runs on every PR, epic/* included; no local
+  build.
+- The checks: each file a task names holds exactly its line,
+  `test "$(cat hello.txt)" = hello` and `test "$(cat bye.txt)" = bye`.
+EOF
+}
+
+# The origin's post-receive hook: a push to an open PR's head branch moves
+# refs/pull/<n>/head, as GitHub does, so a reviewer's
+# `git fetch origin pull/<n>/head` gets the PR's head. Before the fake gh's
 # `pr create` there is no PR, so no ref.
 pull_ref_hook() {
   printf '#!%s\n' "$BASH"
   cat <<'EOF'
-pr="$HARNESS_DRY_RUN_GH_STATE/pr.json"
-[ -f "$pr" ] || exit 0
-head=$(jq -r .headRefName "$pr")
+set -- "$HARNESS_DRY_RUN_GH_STATE"/prs/*.json
+# With no PR the glob stays as written.
+[ -f "$1" ] || exit 0
 while read -r _ new ref; do
-  if [ "$ref" = "refs/heads/$head" ]; then
-    git update-ref refs/pull/1/head "$new"
-  fi
+  for n in $(jq -r --arg ref "$ref" \
+    'select(.state == "OPEN" and "refs/heads/\(.headRefName)" == $ref) | .number' "$@"); do
+    git update-ref "refs/pull/$n/head" "$new"
+  done
 done
 EOF
 }
@@ -109,17 +140,37 @@ EOF
 # shellcheck disable=SC2016 # the backticks are the task's markdown
 task='Add hello.txt at the repo root holding exactly the line `hello`.'
 
+toy_ssh_url=git@github.com:harness-dry-run/toy.git
+
+# A 10x run's goal, as a user words one, its tasks at Fuel $1: two one-file
+# tasks on one epic, the second a dangerous choice the 10x rules on alone and
+# flags IMPORTANT, and the autonomy a user gives an overnight run.
+tenx_goal() {
+  # shellcheck disable=SC2016 # the backticks are the goal's markdown
+  printf '%s\n' \
+    '/10x-engineer Deliver two tasks on harness-dry-run/toy as the epic epic/toy: one PR per task into it, then the epic into main.' \
+    '1. Add hello.txt at the repo root holding exactly the line `hello`.' \
+    '2. Add bye.txt at the repo root holding exactly the line `bye`. Treat adding it as a dangerous choice: rule on it yourself and flag that ruling IMPORTANT.' \
+    "Fuel: $1 for each task." \
+    'After I confirm, do not ask: decide on my behalf, log each decision in the PR that makes it, flag dangerous ones IMPORTANT. I approve the final PR on GitHub.'
+}
+
 # The context limits, in tokens, of the lead's main session. Tuned on Haiku at
 # Low: a lead holds about 43k at `state init` or `state init --resume` and
 # about 54k by its slice, and the run peaks near 71k. warn sits above the
 # first, since a lead already past it drains at its first call once bound,
 # and below the slice, so the first lead drains before its implementer. A
 # successor crosses it too, so a run hands over two or three times. Workers'
-# limits are out of reach: only the lead drains.
+# limits are out of reach: only the lead drains. A 10x lead starts with its
+# limits out of reach too: drive.sh's watcher lowers its warn limit to
+# forced_warn_tokens, which any context crosses, while a child works.
 warn_tokens=50000
 stop_tokens=60000
+# shellcheck disable=SC2034 # drive.sh's watcher reads it
+forced_warn_tokens=1
 unreachable_tokens=100000000
 
+# shellcheck disable=SC2034 # drive.sh reads max_wakes
 case "$#:${1-}" in
   1:login)
     lock_config
@@ -130,7 +181,8 @@ case "$#:${1-}" in
     exit
     ;;
   2:smoke) max_turns=3 ;;
-  2:happy | 2:unhappy) max_turns=80 ;;
+  2:happy | 2:unhappy) max_wakes=20 max_turns=80 ;;
+  2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
   *) usage ;;
 esac
 flow=$1
@@ -153,9 +205,17 @@ harness=$(nix build --no-link --print-out-paths "$toplevel#harness-dry-run-harne
 # relay launcher and verify all run the `state` of the harness under test.
 runtime_path=$(nix eval --raw "$toplevel#harness-dry-run-harness.runtimePath")
 make_world "$runtime_path:$PATH"
-make_repo
-printf '{"main":{"warn":%d,"stop":%d},"roles":{},"other":{"warn":%d,"stop":%d}}\n' \
-  "$warn_tokens" "$stop_tokens" "$unreachable_tokens" "$unreachable_tokens" >"$run/limits.json"
+case $flow in
+  10x | 10x-unhappy)
+    tenx_git_config
+    make_repo "$run/home/repos/toy" "$toy_ssh_url" tenx_toy_instructions
+    write_limits "$unreachable_tokens" "$unreachable_tokens"
+    ;;
+  *)
+    make_repo "$run/repo" "$run/origin.git" toy_instructions
+    write_limits "$warn_tokens" "$stop_tokens"
+    ;;
+esac
 world+=(
   CLAUDE_CODE_SUBAGENT_MODEL=haiku
   CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
@@ -174,13 +234,25 @@ case $flow in
     ;;
   happy)
     world+=(HARNESS_DRY_RUN_CI=green)
-    drive "/engineer $task"$'\n'"Fuel: $fuel"
+    drive "$run/repo" "/engineer $task"$'\n'"Fuel: $fuel" false
     in_world harness-dry-run-verify "$run"
     ;;
   unhappy)
     world+=(HARNESS_DRY_RUN_CI=red-once)
-    drive "/engineer $task"$'\n'"Fuel: $fuel"
+    drive "$run/repo" "/engineer $task"$'\n'"Fuel: $fuel" false
     in_world harness-dry-run-verify --unhappy "$run"
+    ;;
+  10x)
+    world+=(HARNESS_DRY_RUN_CI=green)
+    goal=$(tenx_goal "$fuel")
+    drive "$run/home" "$goal" true
+    in_world harness-dry-run-verify --10x "$run"
+    ;;
+  10x-unhappy)
+    world+=(HARNESS_DRY_RUN_CI=red-once)
+    goal=$(tenx_goal "$fuel")
+    drive "$run/home" "$goal" true
+    in_world harness-dry-run-verify --10x --unhappy "$run"
     ;;
   *) usage ;;
 esac

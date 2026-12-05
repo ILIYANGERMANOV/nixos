@@ -6,11 +6,15 @@ until the limit lifts.
 
 A check that woke the lead restarts its clock, so two sleepers never both
 wake it for the same silence; a check that slept never does.
+
+Before its check, a sleeper polls 'childEnded': a lead's hand-back from a
+child it spawned starts the lead's next turn, so the sleeper may end early.
 -}
 module State.Run.Wake (
     WakeInputs (..),
     wake,
     quietFor,
+    childEnded,
     usageLimitAt,
     reminder,
 ) where
@@ -18,10 +22,16 @@ module State.Run.Wake (
 import Control.Monad (mfilter)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isNothing, listToMaybe)
 import Data.Text (Text)
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
-import State.Run.Event (Envelope (..), Event (..))
+import State.Run.Event (
+    Envelope (..),
+    Event (..),
+    SpanId,
+    SpanStart (..),
+    spansOf,
+ )
 import State.Run.Fold (Pending (..), Standing (..), Waits (..))
 import State.Run.Id (Key (..))
 import State.Run.Observation (
@@ -72,6 +82,27 @@ quietFor now logged =
         | line <- NonEmpty.toList (NonEmpty.reverse logged)
         , Observed (WakeChecked (Woke _) _) <- [line.event]
         ]
+
+{- | A span the lead spawned that ended since the newest @wake_armed@, if
+any. An agent's own spawn ends to that agent, starting no turn of the
+lead's, so it is none; a log never armed has none.
+-}
+childEnded :: NonEmpty Envelope -> Maybe SpanId
+childEnded logged =
+    listToMaybe
+        [ ended
+        | line <- sinceArm
+        , SpanEnded ended _ _ <- [line.event]
+        , ended `elem` leadSpawned
+        ]
+  where
+    sinceArm = case break armed (reverse (NonEmpty.toList logged)) of
+        (after, _ : _) -> reverse after
+        (_, []) -> []
+    armed line = case line.event of
+        Observed (WakeArmed _) -> True
+        _ -> False
+    leadSpawned = [span' | (span', start) <- spansOf logged, isNothing start.parent]
 
 {- | When a usage limit stopped the main agent, if that is the newest such
 stop and the run did nothing since: the lead's turn ended on it.

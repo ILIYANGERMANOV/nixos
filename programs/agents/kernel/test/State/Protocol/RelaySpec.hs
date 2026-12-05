@@ -1,6 +1,8 @@
 module State.Protocol.RelaySpec (spec) where
 
 import Data.Foldable (for_)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
@@ -11,10 +13,20 @@ import State.Run.Event (
     Envelope (..),
     Event (..),
     Handover (..),
+    Harness (..),
     SessionId (..),
+    SpanStart (..),
     Stop (..),
+    TaskRef (..),
  )
-import State.Run.EventGen (genSelfResume, genText, genVerbatim, line)
+import State.Run.EventGen (
+    genSelfResume,
+    genTaskId,
+    genTaskRef,
+    genText,
+    genVerbatim,
+    line,
+ )
 import State.Run.Fold (Standing (..))
 import State.Run.SelfResume (
     RelayRefusal (..),
@@ -145,14 +157,66 @@ spec = describe "State.Protocol.Relay" $ do
                 leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
                 role <- forAll (Gen.maybe genRole)
                 cover 10 "a researcher" (role == Just researcher)
-                spawnRefusal (HandsOver handing) leadsAtWork role
+                spawnRefusal (HandsOver handing) OwesNone leadsAtWork role
                     === if role == Just researcher then Nothing else Just Draining
+
+        it "lets a drain that owes a spawn spawn any role, below the cap" . hedgehog $ do
+            leadsAtWork <- forAll (Gen.integral (Range.linear 0 9))
+            role <- forAll (Gen.maybe genRole)
+            owed <- forAll (Owes <$> Gen.nonEmpty (Range.linear 1 3) genTaskId)
+            spawnRefusal (HandsOver Drains) owed leadsAtWork role === Nothing
+            spawnRefusal (HandsOver HandedOn) owed leadsAtWork role
+                === if role == Just researcher then Nothing else Just Draining
+
+    describe "owing" $ do
+        it
+            "owes a spawn per task recorded spawning before the drain, oldest first, less the lead's spawns, never one recorded since"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                recorded <- forAll (Gen.list (Range.linear 0 4) genTaskRef)
+                spawnedBefore <- forAll (Gen.int (Range.linear 0 4))
+                recordedSince <- forAll (Gen.int (Range.linear 0 4))
+                spawnedSince <- forAll (Gen.int (Range.linear 0 4))
+                task <- forAll genTaskRef
+                role <- forAll (Gen.filter (/= researcher) genRole)
+                let drain = SelfResumed (DrainStarted (Tokens 1))
+                    records = map Spawning
+                    spawns n = replicate n (leadSpawn role)
+                    logged =
+                        events
+                            <> records recorded
+                            <> spawns spawnedBefore
+                            <> [drain]
+                            <> records (replicate recordedSince task)
+                            <> spawns spawnedSince
+                    unpaid = drop (spawnedBefore + spawnedSince) (map (.task) recorded)
+                cover 10 "owes" (not (null unpaid))
+                owing Nothing (numbered logged)
+                    === maybe OwesNone Owes (NonEmpty.nonEmpty unpaid)
+
+        it "owes nothing once a restart freed the tasks, nor a researcher's spawn pays"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                task <- forAll genTaskRef
+                let drain = SelfResumed (DrainStarted (Tokens 1))
+                    owes = owing Nothing . numbered . (events <>)
+                ( owes [Spawning task, drain, leadSpawn researcher]
+                    , owes [Spawning task, Restarted, drain]
+                    , owes [Spawning task, drain, leadSpawn (AgentRole "engineer")]
+                    , owes [drain, Spawning task]
+                    )
+                    === (Owes (task.task :| []), OwesNone, OwesNone, OwesNone)
 
     describe "the 10x cap" $ do
         it "refuses a child lead past 10 at work, and no other role" . hedgehog $ do
             leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
             role <- forAll genRole
-            let refused = spawnRefusal Leads leadsAtWork (Just role)
+            owed <-
+                forAll
+                    (Gen.choice [Owes <$> Gen.nonEmpty (Range.linear 1 3) genTaskId, pure OwesNone])
+            let refused = spawnRefusal Leads owed leadsAtWork (Just role)
             cover 10 "at the cap" (leadsAtWork >= maxChildLeads)
             refused
                 === if role == AgentRole "engineer" && leadsAtWork >= maxChildLeads
@@ -227,6 +291,18 @@ genLog = do
                 , (1, pure Restarted)
                 ]
             )
+
+-- | The lead's own spawn of this role: its span under no other.
+leadSpawn :: AgentRole -> Event
+leadSpawn role =
+    SpanStarted
+        SpanStart
+            { role
+            , harness = Harness "claude-code"
+            , brief = "Work."
+            , parent = Nothing
+            , model = Nothing
+            }
 
 genHandover :: Gen Event
 genHandover =
