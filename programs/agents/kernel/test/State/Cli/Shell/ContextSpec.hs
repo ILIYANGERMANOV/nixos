@@ -378,10 +378,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
         it "names the init that takes the run over on a user's handover" $ \world -> do
             run <- goalRun world
 
-            ran <-
-                state
-                    world
-                    ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]
+            ran <- handoverFor "user" world
 
             drop 1 ran.out `shouldBe` ["resume with: state init --resume " <> run]
 
@@ -509,12 +506,15 @@ goalRun :: IORef World -> IO Text
 goalRun world = startedIn world ["--goal", "ship the fix"]
 
 handover :: IORef World -> IO Ran
-handover world =
+handover = handoverFor "context"
+
+handoverFor :: Text -> IORef World -> IO Ran
+handoverFor reason world =
     state
         world
         [ "handover"
         , "--reason"
-        , "context"
+        , reason
         , "--summary"
         , "half done"
         , "--next"

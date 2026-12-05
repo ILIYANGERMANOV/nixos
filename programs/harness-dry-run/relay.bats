@@ -20,18 +20,36 @@ relay() { bash -euo pipefail "$BATS_TEST_DIRNAME/relay.sh" "$@"; }
 
 launches() { state sql "SELECT count(*) FROM events WHERE type = 'successor_launched'" | tail -n 1; }
 
-@test "after a context handover it logs the launch, records the successor and tells the lead to end" {
-  state handover --reason context --summary "where it stands" --next "go on" >/dev/null
+handed_over() { state handover --reason context --summary "where it stands" --next "go on" >/dev/null; }
+
+@test "after a context handover it logs the successor's launch" {
+  handed_over
+
+  run --separate-stderr relay "$run_id" 1 "/engineer resume $run_id"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  [ "$(launches)" -eq 1 ]
+}
+
+@test "after a context handover it records the run, restart, prompt and worktree" {
+  handed_over
+
+  run --separate-stderr relay "$run_id" 1 "/engineer resume $run_id"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  [ "$(cat "$HARNESS_DRY_RUN_RELAY_DIR/$run_id-1")" = "$run_id
+1
+/engineer resume $run_id
+$(pwd -P)" ]
+}
+
+@test "after a context handover it tells the lead to end its session" {
+  handed_over
 
   run --separate-stderr relay "$run_id" 1 "/engineer resume $run_id"
 
   [ "$status" -eq 0 ] || fail "exit $status: $stderr"
   [[ $output == *"end this session now"* ]]
-  [ "$(launches)" -eq 1 ]
-  [ "$(cat "$HARNESS_DRY_RUN_RELAY_DIR/$run_id-1")" = "$run_id
-1
-/engineer resume $run_id
-$(pwd -P)" ]
 }
 
 @test "with no handover the kernel refuses, and nothing is recorded" {
@@ -43,7 +61,7 @@ $(pwd -P)" ]
 }
 
 @test "anything but three arguments is a usage error, and the kernel is not asked" {
-  state handover --reason context --summary "where it stands" --next "go on" >/dev/null
+  handed_over
 
   run --separate-stderr relay "$run_id" 1
 

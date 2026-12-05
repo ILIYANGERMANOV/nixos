@@ -29,8 +29,11 @@ url=https://github.com/harness-dry-run/toy/pull/1
   [ "$(wake active "" 0 ship/await_ci "$url")" = "ci $url" ]
 }
 
-@test "any other state, or no run yet, is told to continue" {
+@test "an active run at any other step is told to continue" {
   [ "$(wake active "" 0 slice "$url")" = continue ]
+}
+
+@test "a session that left no run yet is told to continue" {
   [ "$(wake "" "" 0 "" "")" = continue ]
 }
 
