@@ -87,20 +87,21 @@ A throwaway repo for a harness dry run.
 EOF
 }
 
-# The origin's post-receive hook: a push to PR #1's head branch moves
-# refs/pull/1/head, as GitHub does, so a reviewer's
-# `git fetch origin pull/1/head` gets the PR's head. Before the fake gh's
+# The origin's post-receive hook: a push to an open PR's head branch moves
+# refs/pull/<n>/head, as GitHub does, so a reviewer's
+# `git fetch origin pull/<n>/head` gets the PR's head. Before the fake gh's
 # `pr create` there is no PR, so no ref.
 pull_ref_hook() {
   printf '#!%s\n' "$BASH"
   cat <<'EOF'
-pr="$HARNESS_DRY_RUN_GH_STATE/pr.json"
-[ -f "$pr" ] || exit 0
-head=$(jq -r .headRefName "$pr")
+set -- "$HARNESS_DRY_RUN_GH_STATE"/prs/*.json
+# With no PR the glob stays as written.
+[ -f "$1" ] || exit 0
 while read -r _ new ref; do
-  if [ "$ref" = "refs/heads/$head" ]; then
-    git update-ref refs/pull/1/head "$new"
-  fi
+  for n in $(jq -r --arg ref "$ref" \
+    'select(.state == "OPEN" and "refs/heads/\(.headRefName)" == $ref) | .number' "$@"); do
+    git update-ref "refs/pull/$n/head" "$new"
+  done
 done
 EOF
 }

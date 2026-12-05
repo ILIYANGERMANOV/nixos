@@ -203,15 +203,32 @@ on_feat_branch() {
   run -1 git -C "$run/origin.git" rev-parse -q --verify refs/pull/1/head
 }
 
-@test "a push to the PR's head branch moves refs/pull/1/head, a push to another branch does not" {
+# PR #$1 from head branch $2 in state $3, as the fake gh stores it.
+pr_from() {
+  mkdir -p "$run/gh/prs"
+  printf '{"number": %s, "headRefName": "%s", "state": "%s"}\n' "$1" "$2" "$3" >"$run/gh/prs/$1.json"
+}
+
+@test "a push to an open PR's head branch moves its refs/pull/<n>/head, a push to another branch does not" {
   on_feat_branch
-  echo '{"headRefName": "feat"}' >"$run/gh/pr.json"
+  pr_from 1 other OPEN
+  pr_from 2 feat OPEN
   git commit -q --allow-empty -m two
 
   git push -q origin feat
-  git push -q origin HEAD~1:refs/heads/other
+  git push -q origin HEAD~1:refs/heads/elsewhere
 
-  [ "$(git -C "$run/origin.git" rev-parse refs/pull/1/head)" = "$(git rev-parse HEAD)" ]
+  [ "$(git -C "$run/origin.git" rev-parse refs/pull/2/head)" = "$(git rev-parse HEAD)" ]
+  run -1 git -C "$run/origin.git" rev-parse -q --verify refs/pull/1/head
+}
+
+@test "a push to a merged PR's head branch moves no refs/pull/<n>/head" {
+  on_feat_branch
+  pr_from 1 feat MERGED
+
+  git push -q origin feat
+
+  run -1 git -C "$run/origin.git" rev-parse -q --verify refs/pull/1/head
 }
 
 # A claude-kategory that plays session n from $BATS_TEST_TMPDIR/session.<n>, a

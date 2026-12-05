@@ -17,6 +17,7 @@ let
     name = "gh";
     runtimeInputs = [
       pkgs.coreutils
+      pkgs.flock
       pkgs.git
       pkgs.jq
     ];
