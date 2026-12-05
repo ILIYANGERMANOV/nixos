@@ -4516,12 +4516,13 @@ lawRuns =
     [
         ( "an engineer run"
         , \bin repo -> do
-            _ <- drive bin repo balancedPath
-            for_
-                [ ["record", "gap", "the plan step was slow"]
-                , ["record", "stopgap", "a.b", "\"x\"", "--reason", "r"]
-                ]
-                (succeeded <=< state bin repo)
+            -- A stopgap is work, which a finished run refuses; a gap logs.
+            _ <-
+                drive
+                    bin
+                    repo
+                    (Record ["stopgap", "a.b", "\"x\"", "--reason", "r"] : balancedPath)
+            void (succeeded =<< state bin repo ["record", "gap", "the plan step was slow"])
         )
     , ("a 10x run at its fan-out", \bin repo -> void (tenXAtFanOut bin repo))
     ]
