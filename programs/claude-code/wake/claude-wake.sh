@@ -7,8 +7,18 @@
 # exits 1, and a failed check exits 0.
 #
 #   arm     `state wake arm`: no live run exits at once, with no sleep
-#   sleep   $sleep_seconds, past the kernel's stall threshold
+#   sleep   $sleep_seconds, past the kernel's stall threshold, in polls of
+#           $poll_seconds: `state wake ended` exiting 0 (a child the lead
+#           spawned ended since the arm) exits 0 at once
 #   check   `state wake check`: its exit 2 and reminder pass through
+#
+# The early exit is for a lead run as `claude -p "<prompt>"`: Claude Code
+# holds its turn open until an asyncRewake hook exits, so a child's
+# hand-back would wait out the whole sleep. Exiting lets the turn close and
+# the child's notification start the next one, whose Stop arms again. Only a
+# child's end may exit early: no other event is sure to start a turn.
+
+poll_seconds=10
 
 main() {
   local payload agent session cwd
@@ -22,7 +32,16 @@ main() {
   export STATE_SESSION="$session"
 
   "$state" wake arm >/dev/null 2>&1 || exit 0
-  sleep "$sleep_seconds"
+  # A deadline on the clock, not a count of polls: their own time must not
+  # push the check past the hook's timeout.
+  local now deadline
+  now=$(date +%s)
+  deadline=$((now + sleep_seconds))
+  while ((now < deadline)); do
+    sleep "$poll_seconds"
+    ! "$state" wake ended >/dev/null 2>&1 || exit 0
+    now=$(date +%s)
+  done
   check
 }
 

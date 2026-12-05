@@ -500,7 +500,9 @@ data Told
     = Said Text
     | -- | Wake the lead, exit 2: what to tell it, on stderr, as its hook hands it back.
       Woken Text
-    | -- | No live run to arm a sleeper for or to check, or a wake that failed, exit 1: why, on stderr.
+    | {- | No live run to arm a sleeper for or to check, no child ended since
+      the arm, or a wake that failed, exit 1: why, on stderr.
+      -}
       Unwatched Text
 
 -- | A command's text, said.
@@ -2452,10 +2454,12 @@ relayEnded =
                     Right (written, _) -> (map (.envelope) written, Right (recordedLines written))
             )
 
-{- | @state wake arm|check@, on the run 'resumedRun' names: the session's,
-else the worktree's. Arming logs @wake_armed@ in a live run; a run over, or
-none, needs no sleeper and logs nothing. A check logs its @wake_checked@ in
-any run, and wakes the lead when 'Wake.wake' says so.
+{- | @state wake arm|ended|check@, on the run 'resumedRun' names: the
+session's, else the worktree's. Arming logs @wake_armed@ in a live run; a run
+over, or none, needs no sleeper and logs nothing. @ended@ logs nothing, as a
+sleeper polls it: it names the span 'Wake.childEnded' finds, else exits 1. A
+check logs its @wake_checked@ in any run, and wakes the lead when 'Wake.wake'
+says so.
 -}
 wake :: (Shell es) => WakeStep -> Eff es (Either Failure Told)
 wake step =
@@ -2474,6 +2478,18 @@ wake step =
             Fold.RunActive -> logged stamp run (Observation.WakeArmed (quietOf stallAfter)) Said
             Fold.RunStopped _ -> ([], Right (Unwatched (ended run "is stopped")))
             Fold.RunFinished -> ([], Right (Unwatched (ended run "finished")))
+        Poll ->
+            ( []
+            , Right $ case Wake.childEnded run.logged of
+                Just (SpanId spanSeq) ->
+                    Said ("span " <> tshow spanSeq <> " ended since the wake armed\n")
+                Nothing ->
+                    Unwatched
+                        ( "run "
+                            <> runIdText run.state.run
+                            <> ": no span the lead spawned ended since the wake armed\n"
+                        )
+            )
         Check ->
             let quiet = quietOf (Wake.quietFor stamp.ts run.logged)
                 decision =

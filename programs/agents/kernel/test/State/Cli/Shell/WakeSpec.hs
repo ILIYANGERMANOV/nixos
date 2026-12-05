@@ -51,6 +51,34 @@ spec = describe "a lead's wake over the doubles" $ before newWorld $ do
             (ran.code, take 1 ran.err)
                 `shouldBe` (1, ["state wake: not inside a git work tree - fatal: not a git repository"])
 
+    describe "state wake ended" $ do
+        it
+            "names a child the lead spawned that handed back since the arm, logging nothing"
+            $ \world -> do
+                _ <- drive world atResearch
+                child <- spawnedResearcher world
+                _ <- succeeded =<< state world ["wake", "arm"]
+                _ <- succeeded =<< hook world "handback" (handedBack "researcher")
+                before' <- loggedEvents world
+
+                ended <- state world ["wake", "ended"]
+                after' <- loggedEvents world
+
+                ((ended.code, ended.out), after')
+                    `shouldBe` ((0, ["span " <> child <> " ended since the wake armed"]), before')
+
+        it "names none, exit 1, when its child handed back before the arm" $ \world -> do
+            _ <- drive world atResearch
+            _ <- spawnedResearcher world
+            _ <- succeeded =<< hook world "handback" (handedBack "researcher")
+            _ <- succeeded =<< state world ["wake", "arm"]
+            run <- runOf world
+
+            ended <- state world ["wake", "ended"]
+
+            (ended.code, ended.err)
+                `shouldBe` (1, ["run " <> run <> ": no span the lead spawned ended since the wake armed"])
+
     describe "state wake check" $ do
         it "lets the lead of a run that logged within 30 minutes sleep, logged" $ \world -> do
             _ <- startedRun world
@@ -126,6 +154,12 @@ spec = describe "a lead's wake over the doubles" $ before newWorld $ do
             filter (`elem` wakeLines) (map (Text.dropWhile (/= 'w')) shown)
                 `shouldBe` wakeLines
   where
+    -- The lead spawns a researcher, as its hooks record it; its span's seq, counted from 1.
+    spawnedResearcher world = do
+        _ <- succeeded =<< hook world "spawn" (spawned "researcher")
+        _ <- hook world "bind" (spawnResult "researcher")
+        Text.pack . show . (+ 1) . length . takeWhile (/= "span_started")
+            <$> loggedEvents world
     wakeLines =
         [ "wake armed: wakes the lead past 30m quiet"
         , "wake checked: woke (silent), quiet 31m"

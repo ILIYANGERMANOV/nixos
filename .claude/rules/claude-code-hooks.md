@@ -153,6 +153,15 @@ and OpenCode's plugin would block on it. It runs `state wake arm`, sleeps past
 the stall threshold (`kernel/stall.json`), then `state wake check`, whose exit
 2 alone wakes the lead.
 
+It sleeps in 10 s polls of `state wake ended`, which exits 0 once a span the
+lead spawned ended since the newest arm; the sleeper then exits 0. Claude
+Code runs an asyncRewake hook inline in a text `-p "<prompt>"` session, the
+turn open until it exits, so the child's notification would wait out the
+sleep. Exiting lets it start the lead's next turn, whose `Stop` arms again.
+Only a child's end exits early: no other event is sure to start a turn. A
+child that ends just before the arm, its notification still in flight, is
+not seen: that turn waits the full sleep, as before.
+
 ### Secret files
 
 The `Read` deny rules and the shell's `secret-guard` are in
