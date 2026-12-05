@@ -31,7 +31,7 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -56,7 +56,7 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
-import State.Cli.Command (pathWord)
+import State.Cli.Command (pathWord, resumeInit)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
@@ -103,6 +103,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch,
+    Child (run),
     Envelope (..),
     Event (Observed, SelfResumed),
     Note (..),
@@ -148,7 +149,7 @@ import State.Run.Id (SliceId, eventRefText, numberedText)
 import State.Run.Observation (observationLine)
 import State.Run.SelfResume (selfResumeLine)
 import State.Run.Stall (Stall (..), Subject (..))
-import State.Run.Work (Breakdown (..), Work (..), asWork)
+import State.Run.Work (Breakdown (..), ChildRun (child), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -571,7 +572,9 @@ briefHere steps g at agent =
 
 {- | A child engineer's brief head: its task's fields, then the line that
 starts its run under this one, on the task's flow: in the task's worktree and
-notes dir when the breakdown names them.
+notes dir when the breakdown names them. A task whose child run waits on its
+lead ('Work.waiting') is rejoined, never started again: its worktree holds
+that run, so a new run's init there is refused.
 -}
 taskBrief :: RunState -> TaskWork -> Task -> Text
 taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
@@ -581,19 +584,28 @@ taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
             ""
             (\path -> "cd " <> Text.pack (shellPathText path) <> " && ")
             found.worktree
-            <> initLine
-                state
-                found.flow
-                ( maybe
-                    "<dir>"
-                    ( engineerNotes
-                        (Task.rounds fan found.id)
-                        (Work.tries Task.kind fan found.id)
-                        found.branch
-                    )
-                    found.repo
-                )
-                (Just (taskIdText found.id))
+            <> case waitingChild of
+                Just child -> resumeInit child <> "\n"
+                Nothing ->
+                    initLine
+                        state
+                        found.flow
+                        ( maybe
+                            "<dir>"
+                            ( engineerNotes
+                                (Task.rounds fan found.id)
+                                (Work.tries Task.kind fan found.id)
+                                found.branch
+                            )
+                            found.repo
+                        )
+                        (Just (taskIdText found.id))
+    waitingChild =
+        listToMaybe
+            [ c.child.run
+            | c <- Work.waiting Task.kind fan
+            , ((.id) <$> Task.childTask fan c.child.run) == Just found.id
+            ]
     taskLines task =
         [ "Task: " <> taskIdText task.id
         , "Title: " <> nonBlankText task.title

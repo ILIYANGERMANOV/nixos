@@ -262,6 +262,62 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         byHand
             `shouldSatisfy` any (("`/engineer resume " <> run <> "`") `Text.isInfixOf`)
 
+    it
+        "refuses state next and state record from a session that has not taken a handed-over run over, naming its take-over"
+        $ \world -> do
+            run <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            handedOver <- loggedEvents world
+            exported world "STATE_SESSION" "s2"
+
+            advanced <- state world ["next"]
+            record <- state world goal
+
+            after <- loggedEvents world
+            (map (.code) [advanced, record], after == handedOver)
+                `shouldBe` ([2, 2], True)
+            map (.err) [advanced, record]
+                `shouldSatisfy` all
+                    (any (("fix: state init --resume " <> run) `Text.isPrefixOf`))
+
+    it "lets a session that has not taken a handed-over run over read it" $ \world -> do
+        _ <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s2"
+
+        shown <- state world ["show"]
+
+        shown.code `shouldBe` 0
+
+    it "lets a caller of no known session drive a handed-over run" $ \world -> do
+        _ <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+
+        advanced <- state world ["next"]
+
+        advanced.code `shouldBe` 0
+
+    it "lets the session that took a handed-over run over drive it" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s2"
+        resumed <- succeeded =<< state world ["init", "--resume", run]
+        _ <-
+            succeeded
+                =<< hook world "bind" (asSession "s2" (leadInitRan (Text.unlines resumed)))
+
+        advanced <- state world ["next"]
+
+        advanced.code `shouldBe` 0
+
     it "names no resume line once a child run handed over with no launcher" $ \world -> do
         parent <- tenXAtFanOut world
         atWorktree world childWorktree

@@ -2030,6 +2030,26 @@ spec = describe "state over the doubles" $ do
                         2
                         ["state init --notes <dir> --flow 10x --parent " <> run <> " --task t1"]
 
+            it
+                "briefs an engineer to rejoin the child run its task waits on, never a new one"
+                $ \world -> do
+                    parent <-
+                        tenXAtFanOutOf
+                            world
+                            [ (plainTask "t1" [])
+                                { branch = Branch "feat/x"
+                                , repo = Just (Repo "o" "r")
+                                , worktree = shellPath "/wt/t1"
+                                }
+                            ]
+                    child <- childRun world parent "/child" "t1"
+                    _ <- askedQId world ["--kind", "Design", "which", "store?"]
+                    atWorktree world "/work"
+
+                    brief <- succeeded =<< state world ["brief", "engineer", "--task", "t1"]
+
+                    drop 10 brief `shouldBe` ["cd /wt/t1 && state init --resume " <> child]
+
             it "briefs an engineer to init in its task's worktree and its repo's notes dir" $ \world -> do
                 run <-
                     tenXAtFanOutOf

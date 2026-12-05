@@ -1782,9 +1782,11 @@ execute steps = \case
         orNoRun
             <$> handingBack
                 steps
-                ( \stamp run ->
-                    let (new, _, out) = adviceOf steps facts told top stamp run
-                     in (eventsOnly new, Right out)
+                ( \stamp run -> case untaken stamp run of
+                    Just failure -> (eventsOnly [], Left failure)
+                    Nothing ->
+                        let (new, _, out) = adviceOf steps facts told top stamp run
+                         in (eventsOnly new, Right out)
                 )
     HandbackOf role child worked -> saying $ do
         input <- Console.readStdin
@@ -1839,26 +1841,28 @@ execute steps = \case
                         again <- rereadable
                         handingBack
                             steps
-                            ( \stamp run ->
-                                ending
-                                    again
-                                    (readBytes (toList file))
-                                    stamp
-                                    run
-                                    ( planOf
-                                        steps
-                                        stamp.head
-                                        file
-                                        unknown
-                                        reviewing
-                                        judged
-                                        run.g
-                                        run.state
-                                        (keptLines run)
-                                        (Relay.modeOf stamp.session (keptLines run))
-                                        (nextAsk run)
-                                        command
-                                    )
+                            ( \stamp run -> case heldFor command stamp run of
+                                Just failure -> (eventsOnly [], Left failure)
+                                Nothing ->
+                                    ending
+                                        again
+                                        (readBytes (toList file))
+                                        stamp
+                                        run
+                                        ( planOf
+                                            steps
+                                            stamp.head
+                                            file
+                                            unknown
+                                            reviewing
+                                            judged
+                                            run.g
+                                            run.state
+                                            (keptLines run)
+                                            (Relay.modeOf stamp.session (keptLines run))
+                                            (nextAsk run)
+                                            command
+                                        )
                             )
                             <&> \case
                                 -- With no run, nothing says where the run is: every event is named.
@@ -3799,6 +3803,52 @@ heldInHandover mode event = case (mode, event) of
             )
     (Relay.HandsOver _, _) -> Right ()
     (Relay.Leads, _) -> Right ()
+
+{- | Why the command waits for the caller to take the run over ('untaken'):
+a @state record@ moves the run on as its lead. Every other command, a read
+or the run's own question, goes on.
+-}
+heldFor :: RunCommand -> Stamp -> Loaded -> Maybe Failure
+heldFor command stamp run = case command of
+    Record _ -> untaken stamp run
+    RecordUnknown _ -> Nothing
+    Brief _ _ -> Nothing
+    ShowRun -> Nothing
+    Override _ _ -> Nothing
+    Void _ _ -> Nothing
+    AskOwn {} -> Nothing
+    AskFrom {} -> Nothing
+    RuleOn {} -> Nothing
+    Forward _ _ -> Nothing
+    Retry _ _ -> Nothing
+    Answer {} -> Nothing
+    Park _ _ -> Nothing
+    StopRun _ -> Nothing
+    Pending -> Nothing
+    ListRequirements -> Nothing
+    NoteOn {} -> Nothing
+    MoveEpic _ _ -> Nothing
+
+{- | A session that never took the run over, after its lead handed it over
+('Hook.awaitsTakeOver'), neither advances nor records it: its @state init
+--resume@ logs the restart that tells the advice the lead's agents are gone,
+so a RESUME names a fresh agent, never a message to one that ended. Nothing
+is logged.
+-}
+untaken :: Stamp -> Loaded -> Maybe Failure
+untaken stamp run =
+    if Hook.awaitsTakeOver stamp.session (keptLines run)
+        then
+            Just
+                ( Failure
+                    BadInput
+                    ("run " <> runIdText run.state.run <> " waits for this session to take it over")
+                    "its lead handed the run over, and only the session that takes it over leads it"
+                    ( resumeInit run.state.run
+                        <> ", run alone, takes the run over and binds this session; then `state next`"
+                    )
+                )
+        else Nothing
 
 {- | Why a command plans no events: a failure it only tells, or a refusal it
 also logs as @refused@.
