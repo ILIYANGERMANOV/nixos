@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2312 # a masked failure fails the assertion around it
 # The driver's pure decisions: its wake, one case per state a session can
-# leave the run in, and the limits watcher's. harness-dry-run.bats drives
-# whole flows through them.
+# leave the run in, the limits watcher's and its count of Continue answers.
+# harness-dry-run.bats drives whole flows through them.
 
 load ../shell-check/test_helper
 
@@ -67,4 +67,10 @@ final=https://github.com/harness-dry-run/toy/pull/3
 
   [ "$status" -eq 1 ]
   [[ $stderr == *"limits_for takes 0 or 1"* ]]
+}
+
+@test "Continue answers to the same root facts count up, and any change starts over" {
+  [ "$(continues continue $'active\t0\tmerge\t' $'active\t0\tmerge\t' 2)" = 3 ]
+  [ "$(continues continue $'active\t0\tmerge\t' $'active\t0\tslice\t' 2)" = 1 ]
+  [ "$(continues answer $'active\t1\tmerge\t' $'active\t0\tmerge\t' 2)" = 0 ]
 }

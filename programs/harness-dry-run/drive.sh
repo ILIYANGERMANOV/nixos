@@ -40,6 +40,24 @@ wake() {
   esac
 }
 
+# The Continue answers in a row the lead got at the same root facts, once
+# wake decision $1 meets facts $2, after $4 of them at facts $3. A lead that
+# ends its turn at the same facts after each Continue is asking the user
+# something by chat, and Continue never answers it.
+continues() {
+  local decision=$1 facts=$2 last=$3 count=$4
+  case $decision in
+    continue)
+      if [[ $facts == "$last" ]]; then
+        echo $((count + 1))
+      else
+        echo 1
+      fi
+      ;;
+    *) echo 0 ;;
+  esac
+}
+
 # Which context limits the main session needs now, a pure decision over
 # whether a root task has an agent at work and whether the root run started a
 # drain, each 0 or 1. Prints one of:
@@ -60,11 +78,17 @@ limits_for() {
   esac
 }
 
+# The Continue answers in a row at the same root facts after which the run
+# is stuck: the driver stops it as failed rather than answer forever.
+max_continues=3
+
 # Runs the run from prompt $2 in dir $1 until wake says stop, then prints the
 # totals. With $3 true the limits watcher runs beside it. Never fails on a
-# session's exit status: verify judges the run.
+# session's exit status: verify judges the run. Fails when the run is stuck,
+# past max_continues.
 drive() {
   local cwd=$1 decision facts record status awaiting step pr_url unapproved urls watcher wakes=0
+  local continued=0 continued_on="" stuck=false
   sessions=0 api_ms=0 denials=0
   mkdir -p "$run/sessions" "$run/relay/ended"
   if [[ $3 == true ]]; then
@@ -81,6 +105,13 @@ drive() {
     unapproved=$(unapproved_prs)
     decision=$(wake "$status" "$record" "${awaiting:-0}" "$step" "$pr_url" "$unapproved")
     [[ $decision != stop ]] || break
+    continued=$(continues "$decision" "$facts" "$continued_on" "$continued")
+    continued_on=$facts
+    if ((continued > max_continues)); then
+      echo "harness-dry-run: the run is still $status at $step after $max_continues Continue answers in a row; stopping it as failed" >&2
+      stuck=true
+      break
+    fi
     if ((wakes == max_wakes)); then
       echo "harness-dry-run: $max_wakes wakes and the run is still $status at $step; giving up" >&2
       break
@@ -100,6 +131,7 @@ drive() {
   done
   [[ -z ${watcher-} ]] || stop_watcher "$watcher"
   echo "harness-dry-run: $sessions sessions, $wakes wakes, $((api_ms / 1000))s in sessions, ${SECONDS}s in total, $denials auto-mode denials" >&2
+  [[ $stuck == false ]]
 }
 
 # The root run's status, questions awaiting the user, step and PR URL, tab

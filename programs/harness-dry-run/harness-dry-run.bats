@@ -332,13 +332,27 @@ printf '%s\n' r 1 '/engineer resume r' '$wt' >\"\$HARNESS_DRY_RUN_RELAY_DIR/r-1\
 @test "the driver gives up after its wake cap and still verifies" {
   logged_in
   scripted_sessions
-  plays 1 "$(root_is "active	0	slice	")"
+  for n in $(seq 21); do plays "$n" "$(root_is "active	0	step$n	")"; done
 
   run --separate-stderr harness_dry_run happy Low
 
   [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 21 ]
-  [[ $stderr == *"20 wakes and the run is still active at slice; giving up"* ]]
+  [[ $stderr == *"20 wakes and the run is still active at step21; giving up"* ]]
   [ -e "$BATS_TEST_TMPDIR/verified" ]
+}
+
+@test "a lead that ends the same way after 3 Continue answers fails the dry run, unverified" {
+  logged_in
+  scripted_sessions
+  plays 1 "$(root_is "active	0	merge	")"
+
+  run --separate-stderr harness_dry_run happy Low
+
+  [ "$status" -eq 1 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 4 ]
+  [[ $stderr == *"the run is still active at merge after 3 Continue answers in a row; stopping it as failed"* ]]
+  [[ $stderr == *"4 sessions, 3 wakes"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/verified" ]
 }
 
 @test "verify's verdict is the dry run's exit status" {

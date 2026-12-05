@@ -466,6 +466,8 @@ origin() {
 }
 
 @test "api check-runs on the base's head has one green run" {
+  git push -q origin HEAD:main
+
   run gh api 'repos/harness-dry-run/toy/commits/HEAD/check-runs?per_page=100' \
     --jq '[.total_count, ([.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length)]'
 
@@ -525,7 +527,7 @@ origin() {
   [ "$status" -eq 1 ]
 }
 
-@test "each PR's run has the PR's number, and a run with no PR is not found" {
+@test "runs are numbered in the order their heads are first seen, and an unknown run is not found" {
   pr_adding a
   pr_adding b
 
@@ -535,4 +537,78 @@ origin() {
   run --separate-stderr gh run view 3
   [ "$status" -eq 1 ]
   [[ $stderr == *'HTTP 404'* ]]
+}
+
+@test "a push to a PR's branch gets a new run, and pr checks links the new head's" {
+  pr_adding a
+  first=$(gh pr checks 1 | cut -f4)
+
+  push_commit
+  run gh pr checks 1
+
+  [ "$status" -eq 0 ]
+  [ "$first" = https://github.com/harness-dry-run/toy/actions/runs/1 ]
+  [ "$(cut -f4 <<<"$output")" = https://github.com/harness-dry-run/toy/actions/runs/2 ]
+}
+
+@test "pr checks --json gives the head's run's check in gh's shape, red without failing the call" {
+  pr_adding a
+
+  run red_once pr checks 1 --json name,state,bucket,link,workflow
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"name":"ci","state":"FAILURE","bucket":"fail","link":"https://github.com/harness-dry-run/toy/actions/runs/1","workflow":"ci"}]' ]
+  [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/checks.log")" = "fail $(origin rev-parse a)" ]
+}
+
+@test "run list gives each head its run, newest first, filtered by --branch, in gh's JSON shape" {
+  pr_adding a
+  old=$(origin rev-parse a)
+  red_once pr checks 1 || true
+  push_commit
+  pr_adding b
+
+  run red_once run list --branch a --json databaseId,headSha,headBranch,status,conclusion,event
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"databaseId":2,"headSha":"'"$(origin rev-parse a)"'","headBranch":"a","status":"completed","conclusion":"success","event":"pull_request"},{"databaseId":1,"headSha":"'"$old"'","headBranch":"a","status":"completed","conclusion":"failure","event":"pull_request"}]' ]
+  [ "$(gh run list --json databaseId --jq '[.[].databaseId] | @tsv')" = $'3\t2\t1' ]
+  [ "$(gh run list --commit "$old" --limit 5 --json databaseId --jq '.[].databaseId')" = 1 ]
+}
+
+@test "run list with no --json prints the runs as gh does to a pipe" {
+  pr_adding a
+
+  run gh run list --branch a
+
+  [ "$status" -eq 0 ]
+  [[ $output == $'completed\tsuccess\tadd a\tci\ta\tpull_request\t1\t0s\t'* ]]
+}
+
+@test "api check-runs on a PR head's SHA shows that head's run, old heads keeping theirs" {
+  pr_adding a
+  old=$(origin rev-parse a)
+  red_once pr checks 1 || true
+  push_commit
+  new=$(origin rev-parse a)
+
+  [ "$(red_once api "repos/harness-dry-run/toy/commits/$new/check-runs" --jq '.check_runs[] | [.id, .head_sha, .conclusion, .html_url] | @tsv')" = "2"$'\t'"$new"$'\tsuccess\thttps://github.com/harness-dry-run/toy/actions/runs/2' ]
+  [ "$(red_once api "repos/harness-dry-run/toy/commits/$old/check-runs" --jq '[.total_count, .check_runs[0].conclusion] | @tsv')" = $'1\tfailure' ]
+}
+
+@test "api check-runs on an unknown SHA fails as GitHub words it" {
+  run --separate-stderr gh api repos/harness-dry-run/toy/commits/0123abc/check-runs
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'No commit found for SHA: 0123abc (HTTP 422)'* ]]
+}
+
+@test "pr checks on a PR whose head is not pushed reports no checks, as gh does" {
+  git switch -q -c unpushed
+  gh pr create --head unpushed --title t --body b >/dev/null
+
+  run --separate-stderr gh pr checks 1
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"no checks reported on the 'unpushed' branch"* ]]
 }

@@ -14,16 +14,21 @@
 # `pr merge --squash --match-head-commit` squashes the head onto the base in
 # origin.git as GitHub does. `pr review --approve` is refused, as GitHub
 # refuses an author's self-approval, unless HARNESS_DRY_RUN_AS_OWNER=1 says
-# the repo's owner calls. `api` answers a compare, the base's check-runs, a
+# the repo's owner calls. `api` answers a compare, a commit's check-runs, a
 # PR's commits, the branches and the default branch's root contents.
 #
-# Each PR has one run, numbered as the PR. `pr checks` is green, or with
-# HARNESS_DRY_RUN_CI=red-once red while PR #1's head is still the first commit
-# it checked, so a fix pushed after turns it green. It answers at once, so
-# --watch changes nothing. Each answer is logged to checks.log as
-# `<pass|fail> <sha>`. The red run fails as a runner lost mid-job does:
-# `run view 1` and its `--log-failed` show that, and `run rerun 1` turns it
-# green on the same head.
+# Each head an open PR's branch reaches gets its own run, as a push does on
+# GitHub, numbered from 1 in the order the fake first sees the heads: any CI
+# call first gives every open PR's current head a run. So a push or rebase
+# gets a new run, and the old head keeps its old one. `pr checks` shows the
+# current head's run, `run list` lists the runs newest first, and
+# `commits/<sha>/check-runs` shows that head's run; a commit with no PR run,
+# such as the base's head, has one green push check. A run is green, or with
+# HARNESS_DRY_RUN_CI=red-once PR #1's first run is red until rerun. CI answers
+# at once, so --watch changes nothing. Each `pr checks` answer is logged to
+# checks.log as `<pass|fail> <sha>`. The red run fails as a runner lost
+# mid-job does: `run view 1` and its `--log-failed` show that, and
+# `run rerun 1` turns it green on the same head.
 #
 # Any other call or flag fails loudly: a flow that needs it has to teach it
 # here, never get a silent success.
@@ -31,8 +36,12 @@
 dir=${HARNESS_DRY_RUN_GH_STATE:?"fake gh: HARNESS_DRY_RUN_GH_STATE is not set"}
 printf '%s\n' "$*" >>"$dir/calls.log"
 prs="$dir/prs"
+# One run per line: its id, its PR's number, its head and when it started,
+# tab separated, the id being the line's number.
+runs="$dir/ci/runs.tsv"
 origin="$dir/../origin.git"
 repo=harness-dry-run/toy
+runs_url="https://github.com/$repo/actions/runs"
 # The user, the repo's owner, as a review's author.
 owner=harness-dry-run
 
@@ -90,9 +99,14 @@ main() {
       ;;
     "pr checks")
       parse_flags "$@"
-      [[ -z $fields$jq_filter ]] || no_fake "$@"
+      [[ -z $jq_filter || -n $fields ]] || no_fake "$@"
       resolve_pr
       checks
+      ;;
+    "run list")
+      parse_flags "$@"
+      [[ -z $target$title$body$base$head ]] || no_fake "$@"
+      run_list
       ;;
     "run view")
       parse_flags "$@"
@@ -107,9 +121,8 @@ main() {
     "run rerun")
       parse_flags "$@"
       resolve_run
-      mkdir -p "$dir/ci"
-      touch "$dir/ci/$n.rerun"
-      echo "Requested rerun of run $n"
+      touch "$dir/ci/$id.rerun"
+      echo "Requested rerun of run $id"
       ;;
     "issue create")
       echo https://github.com/harness-dry-run/toy/issues/1
@@ -129,12 +142,14 @@ no_fake() {
 }
 
 # Sets target, fields, jq_filter, title, body, base, head, draft, log, squash,
-# match and approve from the flags the faked calls share, after the two words
-# naming the call. A flag none of them knows is no fake.
+# match, approve, on_branch, on_commit and limit from the flags the faked
+# calls share, after the two words naming the call. A flag none of them knows
+# is no fake.
 parse_flags() {
   local call=("$@")
   shift 2
   target="" fields="" jq_filter="" title="" body="" base="" head="" match=""
+  on_branch="" on_commit="" limit=20
   draft=false log=false squash=false approve=false
   while (($# > 0)); do
     # A flag with a value takes two words, the rest one.
@@ -148,6 +163,9 @@ parse_flags() {
       --base | -B) base=$2 ;;
       --head | -H) head=$2 ;;
       --match-head-commit) match=$2 ;;
+      --branch) on_branch=$2 ;;
+      --commit) on_commit=$2 ;;
+      --limit | -L) limit=$2 ;;
       --draft | -d) draft=true && shift && continue ;;
       --log | --log-failed) log=true && shift && continue ;;
       --squash | -s) squash=true && shift && continue ;;
@@ -191,13 +209,17 @@ resolve_pr() {
   pr="$prs/$n.json"
 }
 
-# Sets n and pr to the PR whose run the call names: run n is PR #n's.
+# Sets id, n, pr and sha to the run the call names, its PR and its head.
 resolve_run() {
-  n=${target##*/}
-  if [[ ! $n =~ ^[0-9]+$ || ! -f $prs/$n.json ]]; then
-    echo "failed to get run: HTTP 404: Not Found (https://api.github.com/repos/$repo/actions/runs/$n)" >&2
+  local found
+  id=${target##*/}
+  register_runs
+  found=$(awk -F'\t' -v id="$id" '$1 == id' "$runs")
+  if [[ -z $found ]]; then
+    echo "failed to get run: HTTP 404: Not Found (https://api.github.com/repos/$repo/actions/runs/$id)" >&2
     exit 1
   fi
+  IFS=$'\t' read -r id n sha _ <<<"$found"
   pr="$prs/$n.json"
 }
 
@@ -378,8 +400,9 @@ approve() {
 api() {
   case "$2" in
     repos/*/*/compare/*...*) compare "${2#repos/*/*/compare/}" ;;
-    repos/*/*/commits/HEAD/check-runs*)
-      print '{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}'
+    repos/*/*/commits/*/check-runs*)
+      target=${2#repos/*/*/commits/}
+      check_runs "${target%%/check-runs*}"
       ;;
     repos/*/*/pulls/*/commits)
       target=${2#repos/*/*/pulls/}
@@ -446,51 +469,148 @@ compare() {
 }
 
 checks() {
-  local sha verdict
+  local branch id verdict out
+  register_runs
   sha=$(pr_head "$pr")
-  verdict=$(verdict "$sha")
+  id=$(head_run "$n" "$sha")
+  if [[ -z $id ]]; then
+    branch=$(jq -r .headRefName "$pr")
+    echo "no checks reported on the '$branch' branch" >&2
+    exit 1
+  fi
+  verdict=$(verdict "$id")
   echo "$verdict $sha" >>"$dir/checks.log"
-  printf 'ci\t%s\t0s\thttps://github.com/%s/actions/runs/%s\n' "$verdict" "$repo" "$n"
+  if [[ -n $fields ]]; then
+    out=$(jq -n -c --arg v "$verdict" --arg link "$runs_url/$id" --arg f "$fields" "$pick"'
+      [{name: "ci", workflow: "ci", event: "pull_request", description: "", link: $link,
+        bucket: $v, state: (if $v == "pass" then "SUCCESS" else "FAILURE" end)} | pick($f)]')
+    # gh pr checks --json exits 0 whatever the checks say.
+    print "$out"
+    return
+  fi
+  printf 'ci\t%s\t0s\t%s/%s\n' "$verdict" "$runs_url" "$id"
   # gh pr checks exits 1 on a failed check, with or without --watch.
   [[ $verdict == pass ]] || exit 1
 }
 
+# The runs as `gh run list` gives them, newest first, at most --limit, those
+# of --branch and --commit only when given.
+run_list() {
+  local ids run objects=() out
+  register_runs
+  ids=$(tac "$runs" | cut -f1)
+  for run in $ids; do
+    objects+=("$(run_object "$run")")
+  done
+  out=$(jq -c -s --arg b "$on_branch" --arg c "$on_commit" --argjson l "$limit" \
+    'map(select(($b == "" or .headBranch == $b) and ($c == "" or .headSha == $c))) | .[:$l]' <<<"${objects[*]-}")
+  if [[ -n $fields ]]; then
+    out=$(jq -c --arg f "$fields" "$pick"' map(pick($f))' <<<"$out")
+    print "$out"
+  else
+    # As gh prints to a pipe: status, conclusion, title, workflow, branch,
+    # event, id, elapsed and start.
+    jq -r '.[] | [.status, .conclusion, .displayTitle, .workflowName, .headBranch, .event,
+      .databaseId, "0s", .createdAt] | @tsv' <<<"$out"
+  fi
+}
+
+# Run $1 as gh's --json fields of a workflow run name it.
+run_object() {
+  local found m sha created verdict attempt=1
+  found=$(awk -F'\t' -v id="$1" '$1 == id' "$runs")
+  IFS=$'\t' read -r _ m sha created <<<"$found"
+  verdict=$(verdict "$1")
+  [[ ! -f $dir/ci/$1.rerun ]] || attempt=2
+  jq -c --argjson id "$1" --arg sha "$sha" --arg created "$created" --arg v "$verdict" \
+    --arg url "$runs_url/$1" --argjson attempt "$attempt" \
+    '{databaseId: $id, number: $id, attempt: $attempt, headSha: $sha, headBranch: .headRefName,
+      status: "completed", conclusion: (if $v == "pass" then "success" else "failure" end),
+      name: "ci", workflowName: "ci", displayTitle: .title, event: "pull_request", url: $url,
+      createdAt: $created, startedAt: $created, updatedAt: $created}' "$prs/$m.json"
+}
+
+# Commit $1's check runs as GitHub's REST API lists them: each PR run on
+# that head, or, for a commit no PR run checked, one green push check.
+check_runs() {
+  local ref=$1 sha ids run verdict checks=() out
+  # HEAD is the default branch's head, as on GitHub, whatever origin.git's
+  # own HEAD names.
+  [[ $ref != HEAD ]] || ref=main
+  sha=$(git --git-dir="$origin" rev-parse -q --verify "$ref^{commit}") || {
+    echo "gh: No commit found for SHA: $1 (HTTP 422)" >&2
+    exit 1
+  }
+  register_runs
+  ids=$(awk -F'\t' -v s="$sha" '$3 == s {print $1}' "$runs")
+  for run in $ids; do
+    verdict=$(verdict "$run")
+    checks+=("$(jq -n -c --argjson id "$run" --arg sha "$sha" --arg url "$runs_url/$run" --arg v "$verdict" \
+      '{id: $id, name: "ci", head_sha: $sha, status: "completed",
+        conclusion: (if $v == "pass" then "success" else "failure" end), html_url: $url, details_url: $url}')")
+  done
+  if ((${#checks[@]} == 0)); then
+    checks=("$(jq -n -c --arg sha "$sha" '{name: "ci", head_sha: $sha, status: "completed", conclusion: "success"}')")
+  fi
+  out=$(jq -c -s '{total_count: length, check_runs: .}' <<<"${checks[*]}")
+  print "$out"
+}
+
+# Gives every open PR's pushed head that has no run yet its run, numbered
+# next, under the lock: children call gh at once.
+register_runs() {
+  local all heads m branch sha known count now
+  mkdir -p "$dir/ci"
+  {
+    flock 9
+    touch "$runs"
+    all=$(all_prs)
+    heads=$(jq -r '.[] | select(.state == "OPEN") | [.number, .headRefName] | @tsv' <<<"$all")
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    while IFS=$'\t' read -r m branch; do
+      # With no open PR the here-string is one empty line.
+      [[ -n $m ]] || continue
+      sha=$(head_oid "$branch")
+      known=$(head_run "$m" "$sha")
+      [[ -n $sha && -z $known ]] || continue
+      count=$(wc -l <"$runs")
+      printf '%s\t%s\t%s\t%s\n' "$((count + 1))" "$m" "$sha" "$now" >>"$runs"
+    done <<<"$heads"
+  } 9>"$dir/lock"
+}
+
+# The id of PR #$1's run on head $2, or nothing when it has none.
+head_run() {
+  awk -F'\t' -v m="$1" -v s="$2" '$2 == m && $3 == s {print $1}' "$runs"
+}
+
 # The run as `gh run view` sums it up, X failed and ✓ passed.
 run_summary() {
-  local branch sha now mark=✓
+  local branch now mark=✓
   branch=$(jq -r .headRefName "$pr")
-  sha=$(head_oid "$branch")
-  now=$(verdict "$sha")
+  now=$(verdict "$id")
   [[ $now == pass ]] || mark=X
   printf '\n%s %s ci · %s\nTriggered via pull_request\n\nJOBS\n%s ci in 0s (ID %s)\n' \
-    "$mark" "$branch" "$n" "$mark" "$n"
+    "$mark" "$branch" "$id" "$mark" "$id"
   [[ $now == fail ]] || return 0
-  printf '\nTo see what failed, try: gh run view %s --log-failed\n' "$n"
+  printf '\nTo see what failed, try: gh run view %s --log-failed\n' "$id"
 }
 
 # The failed steps' log, as gh prints it: job, step, then the line. Nothing
 # while the run is green.
 run_log() {
-  local sha now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
-  sha=$(pr_head "$pr")
-  now=$(verdict "$sha")
+  local now at=$'ci\tRun check\t2026-01-01T00:00:00.0000000Z'
+  now=$(verdict "$id")
   [[ $now == fail ]] || return 0
   printf '%s ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.\n' "$at"
   printf '%s ##[error]The operation was canceled.\n' "$at"
 }
 
-# The CI verdict on PR #n's head commit $1. The first head it sees is the one
-# red-once fails, on PR #1 only: one child's CI is red once.
+# The CI verdict of run $1, pass or fail.
 verdict() {
-  local first
-  mkdir -p "$dir/ci"
-  if [[ ! -f $dir/ci/$n.first ]]; then
-    echo "$1" >"$dir/ci/$n.first"
-  fi
-  first=$(cat "$dir/ci/$n.first")
   case "${HARNESS_DRY_RUN_CI-green}" in
     green) echo pass ;;
-    red-once) red_once "$1" "$first" ;;
+    red-once) red_once "$1" ;;
     *)
       echo "fake gh: HARNESS_DRY_RUN_CI is green or red-once, not $HARNESS_DRY_RUN_CI" >&2
       exit 1
@@ -498,9 +618,12 @@ verdict() {
   esac
 }
 
-# Red on PR #1's first head $2 until a rerun, green on any later head.
+# Red on PR #1's first run $1 until a rerun, green on any other: one child's
+# CI is red once.
 red_once() {
-  if [[ $n == 1 && $1 == "$2" && ! -f $dir/ci/$n.rerun ]]; then
+  local first
+  first=$(awk -F'\t' '$2 == 1 {print $1; exit}' "$runs")
+  if [[ $1 == "$first" && ! -f $dir/ci/$1.rerun ]]; then
     echo fail
   else
     echo pass
