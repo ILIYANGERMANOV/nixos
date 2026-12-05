@@ -1855,6 +1855,7 @@ execute steps = \case
                                         run.g
                                         run.state
                                         (keptLines run)
+                                        (Relay.modeOf stamp.session (keptLines run))
                                         (nextAsk run)
                                         command
                                     )
@@ -2898,10 +2899,12 @@ planOf ::
     RunState ->
     -- | The run's log, voided lines left out.
     [Envelope] ->
+    -- | The caller session's place in a handover.
+    Relay.Mode ->
     QId ->
     RunCommand ->
     Either Unplanned Plan
-planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept next = \case
+planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mode next = \case
     -- A review run under a parent reviews the parent's requirements: it edits none of its own.
     Record (AddsRequirement _) | ParentLog _ <- reviewing -> Left (Told parentsRequirements)
     Record (Plain (RequirementChanged _ _))
@@ -2954,6 +2957,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept ne
             n = first + genericLength registered
         event <-
             unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
+        unlogged (heldInHandover mode event)
         -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
         case reviewing of
             OwnLog -> Right ()
@@ -3759,6 +3763,23 @@ record stamp run sources = \case
 -- | Why the fold refused, told from where the run is and at its Fuel.
 explainIn :: OpenGraph -> RunState -> Fold.Refusal -> Failure
 explainIn g state = explain g (Fold.fuelOf state) state.at
+
+{- | A task's @spawning@ is refused in handover mode: the spawn hook refuses
+that spawn, so the record would hold the drain on an agent never sent.
+The successor session spawns the task.
+-}
+heldInHandover :: Relay.Mode -> Event -> Either Failure ()
+heldInHandover mode event = case (mode, event) of
+    (Relay.HandsOver _, Spawning ref) ->
+        Left
+            ( Failure
+                BadInput
+                ("spawning " <> taskIdText ref.task)
+                "the lead hands its run over, its context past its warn limit: it spawns no new task"
+                Relay.drainFix
+            )
+    (Relay.HandsOver _, _) -> Right ()
+    (Relay.Leads, _) -> Right ()
 
 {- | Why a command plans no events: a failure it only tells, or a refusal it
 also logs as @refused@.

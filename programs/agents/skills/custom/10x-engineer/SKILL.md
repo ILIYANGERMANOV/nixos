@@ -104,7 +104,7 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   |---|---|
   | `SPAWN engineer --task <id> background: yes\|no` | Engineers: Spawn |
   | `SPAWN 10x --task <id> background: yes\|no` | Engineers: Spawn, a 10x child |
-  | `RESUME <child> with the answer to <qid>: <a>` | Engineers: Resume |
+  | `RESUME <child> with the answer to <qid>: <a>`, or a fresh agent | Engineers: Resume |
   | `AWAIT ci <PR>...` | Engineers: CI |
   | `AWAIT children <task>...` | end the turn: a hand-back wakes you |
   | `AWAIT merge <task\|PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
@@ -323,7 +323,10 @@ Never relay worker text verbatim.
 
 **Resume.** On `RESUME`: `state record resumed <child>`, then `SendMessage` the child, or past about an idle
 hour a fresh `engineer` with its spawn prompt, saying "Answer to `<qid>`:
-`<a>`, in your run already. Run `state next`." A ruling also goes into its PR
+`<a>`, in your run already. Run `state next`." A line naming a fresh agent
+(its agent died with an old session, as after a handover) never takes
+`SendMessage`: the fresh agent's `state init` line rejoins the child's run
+in its worktree. A ruling also goes into its PR
 body's "Decided without you". A child whose run stopped is never resumed:
 Failures.
 

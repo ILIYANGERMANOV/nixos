@@ -1049,17 +1049,27 @@ atOnce at ended state =
     -- A resume or a spawn starts a child lead: at most 'maxChildLeads' work at once.
     room = fromIntegral (childLeadRoom state)
     resumes =
-        [ ( task
-          , Resume
-                c.child.run
-                ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
+        [ ( task.id
+          , answered
+                c
+                task
+                ("the answer to " <> qidText qid <> ": " <> replyText kind answer)
           )
         | (qid, kind, answer) <- given state
         , Just c <- [Work.askedBy here qid]
         , c `elem` waiting
-        , Tasked task <- [Task.childTaskId c.child]
+        , Just task <- [Task.childTask here c.child.run]
         ]
             <> lost
+    -- A message reaches only an agent of this session: one a restart lost takes a fresh agent.
+    answered c task reply = case c.agent of
+        Work.InSession -> Resume c.child.run ("with " <> reply)
+        Work.LostAtRestart ->
+            resumeFresh
+                c.child.run
+                "lost at a restart"
+                (taskRole task)
+                ("with its spawn prompt and " <> reply)
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
     -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.

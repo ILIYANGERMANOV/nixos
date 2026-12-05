@@ -43,6 +43,7 @@ module State.Protocol.Relay (
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    drainFix,
     handoverCommand,
     maxChildLeads,
     childLeadsAtWork,
@@ -343,9 +344,15 @@ spawnHeldText mode ending = \case
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
   where
     drainingText =
-        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, run "
-            <> quotedHandover
-            <> " unless it is recorded, then run what `state next` prints: it ends this session"
+        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: "
+            <> drainFix
+
+-- | How a lead in handover mode ends its drain: its successor session takes on the work it holds back.
+drainFix :: Text
+drainFix =
+    "let the agents at work hand back, run "
+        <> quotedHandover
+        <> " unless it is recorded, then run what `state next` prints: it ends this session"
 
 {- | The command that ends a session that handed its run over, and what
 running it means: the launch line, else @state show@ and who resumes.

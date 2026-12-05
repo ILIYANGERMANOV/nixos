@@ -1043,6 +1043,36 @@ spec = describe "State.Protocol.Advice" $ do
         it "resumes a child with the ruling on its question" $
             next noFacts (tenXAt (t1 :| []) (fromChild <> [RuledOn asks.qid ruling]))
                 `shouldBe` Resume (runId "c1") "with the answer to c1:1: confirmed"
+        it
+            "resumes a child whose agent a restart lost as a fresh agent, with the answer"
+            $ map
+                (next noFacts . tenXAt (t1 :| []))
+                [ fromChild <> [Restarted, RuledOn asks.qid ruling]
+                , fromChild <> [RuledOn asks.qid ruling, Restarted]
+                ]
+                `shouldBe` replicate
+                    2
+                    ( Resume
+                        (runId "c1")
+                        "lost at a restart: a fresh engineer with its spawn prompt and the answer to c1:1: confirmed"
+                    )
+        it "resumes by message a child that asked again after its fresh agent started" $ do
+            let asks2 = Question (QId (runId "c1") 2) Design (oneLine "which queue?")
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    ( fromChild
+                        <> [ Restarted
+                           , RuledOn asks.qid ruling
+                           , Resumed (runId "c1") Nothing
+                           , HandedBack (runId "c1") Nothing (AsksUp asks2.qid)
+                           , Asked (Asking asks2 (StateName "engineers") (ChildRun (runId "c1"))) mempty
+                           , RuledOn asks2.qid ruling
+                           ]
+                    )
+                )
+                `shouldBe` Resume (runId "c1") "with the answer to c1:2: confirmed"
         it "resumes a child with the answer that came down for its question" $
             next
                 noFacts

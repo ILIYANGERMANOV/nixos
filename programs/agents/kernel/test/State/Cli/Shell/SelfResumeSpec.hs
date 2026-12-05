@@ -120,6 +120,19 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         isJust (denialOf routed) `shouldBe` True
 
     it
+        "refuses to record a task spawning once the drain started, naming the handover"
+        $ \world -> do
+            _ <- boundTenX world
+            drained world
+
+            refused <- state world ["record", "spawning", "t1"]
+
+            events <- loggedEvents world
+            (refused.code, filter (== "spawning") events) `shouldBe` (2, [])
+            Text.unlines refused.err
+                `shouldSatisfy` \said -> all (`Text.isInfixOf` said) ["state handover", "`state next`"]
+
+    it
         "keeps the predecessor in handover mode after its handover, and lets its successor spawn"
         $ \world -> do
             run <- boundLead world
