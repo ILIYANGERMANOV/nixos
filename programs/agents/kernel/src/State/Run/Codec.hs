@@ -94,6 +94,7 @@ eventType = \case
     Gapped _ -> "gap"
     Took scope outcome -> eventText (tookEvent scope outcome)
     Stopped _ -> "stop"
+    Reopened _ -> "reopened"
     Overridden _ _ -> "overridden"
     Refused _ -> "refused"
     Asked _ _ -> "asked"

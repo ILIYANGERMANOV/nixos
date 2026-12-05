@@ -104,6 +104,7 @@ import State.Run.EventGen (
     bareGap,
     corrected,
     fuelSet,
+    genEvent,
     genInstruction,
     genNonBlank,
     genObservation,
@@ -114,6 +115,7 @@ import State.Run.EventGen (
     genReply,
     genSaid,
     genSpanEnding,
+    genStop,
     genTaskState,
     hookLine,
     line,
@@ -764,12 +766,7 @@ spec = describe "State.Run.Fold" $ do
             "takes a task's held wake off every fan-out's state, in the fan-out holding the task"
             $ fmap (.notes.held) . Map.elems . (.fans)
                 <$> twoFansRun
-                    ( bothDone
-                        <> [ TaskMoved (refTo "t1") (Merged (Url "pr"))
-                           , stepTook (MergeDone engineers (Url "pr"))
-                           , Held (refTo "t1") (Url "pr2")
-                           ]
-                    )
+                    (bothDone <> [Held (refTo "t1") (Url "pr2")])
                 `shouldBe` Right [[(t1, Url "pr2")]]
 
     describe "a flow with a scoped copy" $ do
@@ -901,7 +898,8 @@ spec = describe "State.Run.Fold" $ do
     it "a_logged_only_event_leaves_the_run_state_unchanged" . hedgehog $ do
         flow <- forAll (Gen.element [g, tenXGraph])
         events <- forAll (genAcceptedOn [] flow)
-        cut <- forAll (Gen.int (Range.linear 0 (length events)))
+        -- A generated run is over only after its last event: a stop lands while it is live.
+        cut <- forAll (Gen.int (Range.linear 0 (max 0 (length events - 1))))
         settled <-
             forAll
                 ( Gen.element
@@ -1190,7 +1188,8 @@ spec = describe "State.Run.Fold" $ do
             . hedgehog
             $ do
                 (state, logged) <- forAll genAskLog
-                let forwarded = [p | p <- state.pending, p.waits /= ForTriage]
+                let forwarded =
+                        [p | p <- state.pending, p.waits /= ForTriage, isNothing state.stopped]
                 open <- if null forwarded then discard else forAll (Gen.element forwarded)
                 why <- forAll genOneLine
                 reply <- forAll genReply
@@ -1233,7 +1232,7 @@ spec = describe "State.Run.Fold" $ do
             let unasked = QId run 1000
             case replay g (logOf (logged <> pure (Answered unasked (Chose "yes") TheUser))) of
                 Left (NotPending qid) -> qid === unasked
-                Left (AfterStop _) -> state.stopped /== Nothing
+                Left (Barred (AfterStop _)) -> state.stopped /== Nothing
                 refused -> annotateShow refused >> failure
 
     describe "a request switch" $ do
@@ -1383,6 +1382,46 @@ spec = describe "State.Run.Fold" $ do
             (Right state.at, append g state hooked {seq = 3})
                 `shouldBe` ((.at) <$> replay g (line 0 started :| []), Right AlreadyLogged)
 
+    {- A stop then a reopen at any point a generated run is live: the
+    run is frozen as it stood (law Freeze), goes on as if never stopped, and
+    the spliced log is still a fold. A generated run is over only after its
+    last event, so the cut stops short of it. -}
+    it "a_stop_then_reopen_leaves_the_run_as_it_was_and_the_fold_law_holds"
+        . hedgehog
+        $ do
+            events <- forAll genAccepted
+            cut <- forAll (Gen.int (Range.linear 0 (max 0 (length events - 1))))
+            stopping <- forAll genStop
+            let (before, rest) = splitAt cut events
+                spliced = started :| before <> [Stopped stopping, Reopened "fixed"] <> rest
+            live <- evalEither (replay g (logOf (started :| before)))
+            frozen <-
+                evalEither (replay g (logOf (started :| before <> [Stopped stopping])))
+            reopened <-
+                evalEither
+                    (replay g (logOf (started :| before <> [Stopped stopping, Reopened "fixed"])))
+            (unseen frozen) {stopped = Nothing} === unseen live
+            unseen reopened === unseen live
+            -- The spliced lines shift every later seq, which rounds record: compare where it ends.
+            fmap (.at) (replay g (logOf spliced))
+                === fmap (.at) (replay g (logOf (started :| events)))
+            split <- forAll (Gen.int (Range.linear 1 (length spliced)))
+            let (start, after) = NonEmpty.splitAt split (logOf spliced)
+            firstPart <- evalMaybe (NonEmpty.nonEmpty start)
+            (replay g firstPart >>= \state -> fold g state after)
+                === replay g (logOf spliced)
+
+    it "while_stopped_no_event_the_run_takes_moves_it" . hedgehog $ do
+        events <- forAll genAccepted
+        cut <- forAll (Gen.int (Range.linear 0 (max 0 (length events - 1))))
+        let walked = take cut events <> [Stopped (Stop Blocked "why")]
+        state <- evalEither (replay g (logOf (started :| walked)))
+        event <- forAll genEvent
+        case append g state (line (fromIntegral (length walked) + 1) event) of
+            Right (Appended after) -> after.at === state.at
+            Right AlreadyLogged -> success
+            Left _ -> success
+
     it "state_is_a_fold" . hedgehog $ do
         events <- forAll genAccepted
         split <- forAll (Gen.int (Range.linear 1 (length events + 1)))
@@ -1426,12 +1465,67 @@ spec = describe "State.Run.Fold" $ do
         replay
             g
             (logOf (started :| fuelSet Balanced : [Stopped stop, stepTook ResearchSpawned]))
-            `shouldBe` Left (AfterStop stop)
+            `shouldBe` Left (Barred (AfterStop stop))
 
     it "logs a refusal after a stop" $
         (.refused)
             <$> replay g (logOf (started :| fuelSet Balanced : [Stopped stop, Refused note]))
             `shouldBe` Right (Just note)
+
+    it "goes on where it stopped after a reopen" $
+        (.at)
+            <$> replay
+                g
+                ( logOf
+                    ( started :| fuelSet Balanced
+                        : [Stopped stop, Reopened "fixed", stepTook ResearchSpawned]
+                    )
+                )
+            `shouldBe` (.at)
+                <$> replay g (logOf (started :| [fuelSet Balanced, stepTook ResearchSpawned]))
+
+    it "refuses a reopen of a run that did not stop" $
+        replay g (logOf (started :| [fuelSet Balanced, Reopened "why"]))
+            `shouldBe` Left (Barred NotStopped)
+
+    it "refuses a second stop, naming the first" $
+        replay
+            g
+            ( logOf
+                (started :| fuelSet Balanced : [Stopped stop, Stopped (Stop Failed "again")])
+            )
+            `shouldBe` Left (Barred (AfterStop stop))
+
+    it "takes an answer coming down after a stop, the run still stopped" $
+        (\state -> (state.pending, state.stopped))
+            <$> replay
+                g
+                ( logOf
+                    ( started :| fuelSet Balanced
+                        : [ Asked
+                                ( Asking
+                                    (Question asked Design (oneLine "a question"))
+                                    (StateName "implement")
+                                    Itself
+                                )
+                                mempty
+                          , Forwarded asked TheUser
+                          , Stopped stop
+                          , Answered asked (Chose "yes") TheUser
+                          ]
+                    )
+                )
+            `shouldBe` Right ([], Just stop)
+
+    it "takes no stop, override or reopen after the run finished, but logs a note" $
+        let finished = started :| fuelSet Balanced : happyPath
+            after event = replay g (logOf (finished <> pure event))
+         in ( map
+                after
+                [Stopped stop, Overridden (StateName "gather") "back", Reopened "why"]
+            , (.at) <$> after (Noted "outcome" "shipped" mempty)
+            )
+                `shouldBe` (replicate 3 (Left (Barred AfterFinish)), Right Out)
 
     it "warns of a refusal until the next event" $
         (.refused)
@@ -1468,6 +1562,7 @@ spec = describe "State.Run.Fold" $ do
   where
     note = Note (RefusalCode "no_edge") "no edge" "state next"
     stop = Stop Blocked "why"
+    asked = QId run 1
 
 -- | The engineer's gather, past its Fuel step.
 gatherPlace :: Place
@@ -2603,8 +2698,8 @@ questions = describe "questions" $ do
                        , Right [StateName "implement"]
                        )
 
-    it "ends every pending question at a stop" $
-        (.pending)
+    it "keeps every pending question, forwarded or not, at a stop" $
+        map (\p -> (p.asking.question.qid, p.waits)) . (.pending)
             <$> replay
                 g
                 ( logOf
@@ -2612,7 +2707,7 @@ questions = describe "questions" $ do
                         : [ask 1 Design, Forwarded (q 1) TheUser, ask 2 Pick, Stopped halt]
                     )
                 )
-            `shouldBe` Right []
+            `shouldBe` Right [(q 1, ForAnswer), (q 2, ForTriage)]
 
     it "refuses a ruling where the run's row forwards" $
         replay
@@ -2830,15 +2925,12 @@ questions = describe "questions" $ do
             (any (\ruling -> Set.member ruling.qid security) state.rulings)
         kinds === map (const Security) kinds
 
-    it "every_ask_ends_answered_or_stopped" . hedgehog $ do
+    it "every_ask_ends_answered_or_frozen_by_a_stop" . hedgehog $ do
         (asker, rungs) <- forAll genChain
         question <- forAll genQuestion
         rung0 <- evalMaybe (NonEmpty.nonEmpty rungs)
-        (logs, end) <-
-            climb
-                asker
-                (Question (QId (NonEmpty.head rung0).run 1) question.kind question.text)
-                rungs
+        let first = QId (NonEmpty.head rung0).run 1
+        (logs, end) <- climb asker (Question first question.kind question.text) rungs
         -- About 13% of runs: a 100-test run misses 1% on about 1 seed in a million.
         cover 1 "stopped" (end == Halt)
         cover 10 "reached the user" (any (elem TheUser . forwardedTo) logs)
@@ -2848,7 +2940,10 @@ questions = describe "questions" $ do
             (any (\events -> not (null [qid | RuledOn qid _ <- events])) logs)
         for_ (zip rungs logs) $ \(rung, events) -> do
             state <- evalEither (replay g (runLog rung events))
-            state.pending === []
+            -- A stop freezes the question where it stood, for a reopen.
+            map (.asking.question.qid) state.pending === case end of
+                Answer _ -> []
+                Halt -> [first]
             -- An answer that came down, given again, is no news; another is refused.
             for_ [(qid, answer, by) | Answered qid answer by <- events] $ \(qid, answer, by) -> do
                 again <-

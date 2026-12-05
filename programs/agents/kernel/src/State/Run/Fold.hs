@@ -4,9 +4,9 @@ log the fold accepts is a path of @Run(F)@ (law Trace soundness). Every loop
 holds a capped step whose meter bounds it, and the stuck rule short-circuits
 it (law Bounded).
 
-A question stays pending until this run rules on it, the answer comes down
-after a forward, or the run stops. Each is checked against the run's own row
-of 'State.Run.Ask.authority', the row of the role its flow runs.
+A question stays pending until this run rules on it or the answer comes down
+after a forward: a stop freezes it, for a reopen. Each is checked against the
+run's own row of 'State.Run.Ask.authority', the row of the role its flow runs.
 -}
 module State.Run.Fold (
     RunState (..),
@@ -54,6 +54,7 @@ module State.Run.Fold (
     upward,
     forwardRefused,
     Refusal (..),
+    Barred (..),
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
@@ -265,6 +266,12 @@ import State.Run.Event (
 import State.Run.Event qualified as Event
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
+import State.Run.Lifecycle (
+    Barred (..),
+    Standing (..),
+    effectOf,
+    transition,
+ )
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
@@ -309,6 +316,7 @@ data RunState = RunState
     -- ^ The rounds so far of each loop the run is inside, oldest first.
     , seen :: Set EventId
     , stopped :: Maybe Stop
+    -- ^ The stop the run stands at, until a reopen: 'applyEvent' alone writes it.
     , refused :: Maybe Note
     -- ^ The refusal logged last, until the next event.
     , pending :: [Pending]
@@ -564,8 +572,8 @@ data Refusal
       NotStarted
     | StartedTwice
     | OtherRun RunId
-    | -- | Nothing happens after a @stop@ but a logged refusal.
-      AfterStop Stop
+    | -- | The run's standing takes the event no more ("State.Run.Lifecycle").
+      Barred Barred
     | -- | The flow has no edge on this event where the run is.
       NoEdge Node EventName
     | -- | The run's Fuel never skips this step.
@@ -785,6 +793,7 @@ runStart = \case
     Gapped _ -> Nothing
     Took _ _ -> Nothing
     Stopped _ -> Nothing
+    Reopened _ -> Nothing
     Overridden _ _ -> Nothing
     Refused _ -> Nothing
     Asked _ _ -> Nothing
@@ -848,6 +857,7 @@ outcomeOf = \case
     Gapped _ -> Nothing
     Took scope outcome -> Just (scope, outcome)
     Stopped _ -> Nothing
+    Reopened _ -> Nothing
     Overridden _ _ -> Nothing
     Refused _ -> Nothing
     Asked _ _ -> Nothing
@@ -969,10 +979,27 @@ fromChild from after = case from of
     Itself -> after
     Subagent role -> after {untriaged = triagedBy role after.untriaged}
 
--- | A refusal is logged whatever the run's state; anything else needs a run going. @n@ is the event's seq.
+{- | The event's row of the lifecycle table ('transition') decides whether
+the run's standing takes it, and the run's stop is written from the standing
+it leaves, here alone. Then the event's own arm runs. @n@ is the event's seq.
+-}
 applyEvent ::
     OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
-applyEvent g state n = \case
+applyEvent g state n event = do
+    standing <-
+        Bifunctor.first Barred (transition (effectOf event) (standingOf state))
+    after <- applyArm g state n event
+    Right after {stopped = stopOf standing}
+  where
+    stopOf = \case
+        RunStopped stop -> Just stop
+        RunActive -> Nothing
+        RunFinished -> Nothing
+
+-- | What the event does to the run, once its standing takes it ('applyEvent').
+applyArm ::
+    OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
+applyArm g state n = \case
     Refused note -> Right state {refused = Just note}
     -- Feedback is logged only, at any step and after a stop too: the run reads it nowhere.
     FedBack _ _ -> Right state
@@ -992,7 +1019,9 @@ applyEvent g state n = \case
         | stepAwaits s ->
             going (working <$> handle AwaitHandler g state (Settles n scope outcome))
         | otherwise -> going (working <$> took g state n scope outcome)
-    Stopped stop -> going (Right state {stopped = Just stop, pending = []})
+    -- A stop and a reopen change nothing but the standing: the run is frozen as it stood.
+    Stopped _ -> Right state
+    Reopened _ -> Right state
     Overridden name _ -> going (overridden g n state name)
     Asked asking _ -> going (handle AskHandler g state (Asks asking))
     RetaggedSecurity qid -> going (handle AskHandler g state (Retags qid))
@@ -1145,12 +1174,10 @@ applyEvent g state n = \case
         Just _ -> Right state {needs = Map.delete target state.needs, refused = Nothing}
         Nothing -> Left (NoOpenNeed target)
     {- No refusal is cleared and nothing joins: what the run decides never
-    reads a stopgap, so @state next@ is the same with or without one. A
-    stopped run still takes none. -}
+    reads a stopgap, so @state next@ is the same with or without one. -}
     StopgapSet at value reason ->
-        unlessStopped
-            (Right state {stopgaps = Map.insert at (Stopgap n value reason) state.stopgaps})
-    StopgapUnset at _ -> unlessStopped (Right state {stopgaps = Map.delete at state.stopgaps})
+        Right state {stopgaps = Map.insert at (Stopgap n value reason) state.stopgaps}
+    StopgapUnset at _ -> Right state {stopgaps = Map.delete at state.stopgaps}
     -- A slice's event is taken at any step: the lead plans and edits slices as it goes.
     SliceAdded slice -> going (inSlices (Slice.added (fuelOf state) n slice))
     SliceChanged slice -> going (inSlices (Slice.changed slice))
@@ -1202,11 +1229,13 @@ applyEvent g state n = \case
     inFanOf scoped change = case scoped of
         Just fan -> inFanAt fan change state
         Nothing -> Left NotAtFan
-    -- After any event, a state that goes on by itself does ('joined').
-    going next = unlessStopped ((\moved -> joined g n moved {refused = Nothing}) <$> next)
-    unlessStopped next = case state.stopped of
-        Just stop -> Left (AfterStop stop)
-        Nothing -> next
+    {- After the event, a state that goes on by itself does ('joined'): only
+    while the run is live, so nothing moves a stopped run. -}
+    going next = settled . (\moved -> moved {refused = Nothing}) <$> next
+    settled moved = case standingOf state of
+        RunActive -> joined g n moved
+        RunStopped _ -> moved
+        RunFinished -> moved
 
 {- | The gap of this seq moved on, as 'Gap.transition' allows. A repeat
 is no line at all ('append'), so it never reaches here; met, it changes nothing.
@@ -2708,10 +2737,6 @@ nodeName = \case
 -- | The PR the run recorded last: the one it published, else its draft.
 recordedPr :: RunState -> Maybe Url
 recordedPr state = state.published <|> (.url) <$> state.drafted
-
--- | Where a run stands: it goes on, it stopped, or it left its flow.
-data Standing = RunActive | RunStopped Stop | RunFinished
-    deriving stock (Show)
 
 standingOf :: RunState -> Standing
 standingOf state = case (state.stopped, state.at) of
