@@ -246,7 +246,8 @@ if [ -f "$t/session.$n" ]; then . "$t/session.$n"; fi
 printf "{\\"session_id\\":\\"sid-%%s\\",\\"duration_ms\\":2500,\\"num_turns\\":3,\\"subtype\\":\\"success\\",\\"permission_denials\\":[]}\\n" "$n"
 ' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
   # The kernel's root run, as the lines session snippets write: its run state
-  # to root, its tasks' PRs in review on main to reviews, and the watcher's
+  # to root, its tasks' PRs in review on main to reviews, its epics' PRs
+  # ready for review to epics, and the watcher's
   # facts (a child at work, a drain started) to watch.
   printf '#!%s
 t=%q
@@ -254,6 +255,7 @@ case "$1 ${2-}" in
   "sql "*drain_started*)
     if [ -f "$t/watch.busy" ]; then rm "$t/watch.busy"; echo "Error: database is locked" >&2; exit 1; fi
     echo header; cat "$t/watch" 2>/dev/null || true ;;
+  "sql "*ready_for_review*) echo header; cat "$t/reviews" "$t/epics" 2>/dev/null || true ;;
   "sql "*in_review*) echo header; cat "$t/reviews" 2>/dev/null || true ;;
   "sql "*) echo header; cat "$t/root" 2>/dev/null || true ;;
   "relay ended") pwd -P >>"$t/ended" ;;
@@ -426,6 +428,23 @@ $(root_is "active	0	merge	")"
   [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 3 ]
   head=$(git -C "$run/origin.git" rev-parse epic/toy)
   [ "$(jq -c '[.reviews[] | [.author.login, .state, .commit.oid]]' "$run/gh/prs/1.json")" = "[[\"harness-dry-run\",\"APPROVED\",\"$head\"]]" ]
+}
+
+@test "a 10x epic's PR to main ready for review is approved as the owner, and the run hears it" {
+  logged_in
+  scripted_sessions
+  url=https://github.com/harness-dry-run/toy/pull/1
+  plays 1 "git -C \"\$HOME/repos/toy\" push -q origin main:refs/heads/epic/toy
+gh pr create --base main --head epic/toy --title final --body 'the epic' >/dev/null
+echo $url >\"\$t/epics\"
+$(root_is "active	0	merge	")"
+  plays 2 "$(root_is "finished	0	exit	")"
+
+  run --separate-stderr harness_dry_run 10x Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  grep -qx "I approved $url on GitHub." "$BATS_TEST_TMPDIR/argv.2"
+  [ "$(jq -r '.reviews[0].state' "$(run_dir)/gh/prs/1.json")" = APPROVED ]
 }
 
 # A session snippet line: waits up to ten seconds for main's warn limit to be

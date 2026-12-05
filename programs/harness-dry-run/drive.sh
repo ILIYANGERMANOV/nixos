@@ -13,7 +13,7 @@
 # Which wake follows a session's end, a pure decision over the root run's
 # status (empty before `state init`), its unconsumed relay record (empty for
 # none), the count of its questions awaiting the user, its flow step, its PR's
-# URL (empty before the draft) and the URLs of its tasks' PRs to main that wait
+# URL (empty before the draft) and the URLs of its PRs to main that wait
 # on the user's approval, space separated (empty for none). Prints one of:
 #   stop | relay <record> | answer | approve <url>... | ci <url> | continue
 wake() {
@@ -115,13 +115,16 @@ root_facts() {
   tail -n +2 <<<"$rows"
 }
 
-# The URLs of the root run's tasks waiting in review on a PR to main whose
-# head has no approval yet, space separated: the user's to approve. An epic's
-# child skips the approval; its final PR to main does not.
+# The URLs of the root run's PRs to main waiting on review whose head has no
+# approval yet, space separated: the user's to approve. Those are its tasks'
+# PRs on main in review and its epics' final PRs ready for review. An epic's
+# child skips the approval; its epic's final PR does not.
 unapproved_prs() {
   local rows pr_urls url approved urls=()
   rows=$(in_world state sql "SELECT t.pr_url FROM tasks t JOIN runs r ON r.id = t.run_id
-    WHERE r.parent_run_id IS NULL AND t.status = 'in_review' AND t.base_kind = 'on_default'")
+    WHERE r.parent_run_id IS NULL AND t.status = 'in_review' AND t.base_kind = 'on_default'
+    UNION ALL SELECT e.pr_url FROM epics e JOIN runs r ON r.id = e.run_id
+    WHERE r.parent_run_id IS NULL AND e.status = 'ready_for_review'")
   pr_urls=$(tail -n +2 <<<"$rows")
   while read -r url; do
     # With no row the here-string is one empty line.
