@@ -7,9 +7,10 @@
 # exits 1, and a failed check exits 0.
 #
 #   arm     `state wake arm`: no live run exits at once, with no sleep
-#   sleep   $sleep_seconds, past the kernel's stall threshold, in polls of
-#           $poll_seconds: `state wake ended` exiting 0 (a child the lead
-#           spawned ended since the arm) exits 0 at once
+#   sleep   $sleep_seconds, past the kernel's stall threshold (but for
+#           harness-dry-run's), in polls of $poll_seconds: `state wake
+#           ended` exiting 0 (a child the lead spawned ended since the
+#           arm) exits 0 at once
 #   check   `state wake check`: its exit 2 and reminder pass through
 #
 # The early exit is for a lead run as `claude -p "<prompt>"`: Claude Code

@@ -29,31 +29,40 @@ let
   # an event its own turn's Stop hook logs a moment later never makes the
   # check fall short. Claude kills it two minutes past that.
   wakeSleep = (lib.importJSON agents.state.stall).seconds + 60;
-  wake = import ./wake {
-    inherit pkgs lib;
-    inherit (agents) state;
-    sleepSeconds = wakeSleep;
-  };
-  codegen = import ./codegen/profile.nix {
-    inherit pkgs lib;
-    inherit (agents.skills) mkSkillFarm;
-    inherit (agents) renderLead foldTargets;
-    inherit (settings) withSecretFileGuard;
-    # A profile's hooks, every event's entry running the adapter over them,
-    # and the lead's sleeper.
-    withHooks =
-      hooks: flavorSettings:
-      hookSettings.withWake
-        {
-          command = lib.getExe wake;
-          timeout = wakeSleep + 120;
-        }
-        (
-          hookSettings.withHooks (claudeHookAdapter.hookFor (
-            agents.hooks.manifest hooks
-          )) hooks flavorSettings
-        );
-  };
+  # The lead's sleeper, sleeping `seconds` before its check.
+  mkWake =
+    seconds:
+    import ./wake {
+      inherit pkgs lib;
+      inherit (agents) state;
+      sleepSeconds = seconds;
+    };
+  wake = mkWake wakeSleep;
+  # codegen whose settings run the lead's sleeper sleeping `seconds`: the
+  # flavors' at `wakeSleep`, kategory's at its own.
+  mkCodegen =
+    seconds:
+    import ./codegen/profile.nix {
+      inherit pkgs lib;
+      inherit (agents.skills) mkSkillFarm;
+      inherit (agents) renderLead foldTargets;
+      inherit (settings) withSecretFileGuard;
+      # A profile's hooks, every event's entry running the adapter over them,
+      # and the lead's sleeper.
+      withHooks =
+        hooks: flavorSettings:
+        hookSettings.withWake
+          {
+            command = lib.getExe (mkWake seconds);
+            timeout = seconds + 120;
+          }
+          (
+            hookSettings.withHooks (claudeHookAdapter.hookFor (
+              agents.hooks.manifest hooks
+            )) hooks flavorSettings
+          );
+    };
+  codegen = mkCodegen wakeSleep;
   renderAgents = import ./codegen/role.nix {
     inherit pkgs lib;
     inherit (agents) renderRole;
@@ -262,7 +271,8 @@ rec {
   # existing check changes. Overridable for programs/harness-dry-run's gh.
   kategory = lib.makeOverridable (import ./kategory) {
     inherit pkgs lib claude-code;
-    inherit (codegen) mkTarget;
+    mkTarget = seconds: (mkCodegen seconds).mkTarget;
+    inherit wakeSleep;
     inherit (agents) foldTargets;
     profile = factoryProfile;
     settings = lib.recursiveUpdate settings.base factoryExtraSettings;

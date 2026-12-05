@@ -7,7 +7,11 @@
   pkgs,
   lib,
   claude-code,
+  # seconds -> codegen's mkTarget, its settings running the lead's sleeper
+  # sleeping that long before its check.
   mkTarget,
+  # How long the lead's sleeper sleeps: programs/harness-dry-run shortens it.
+  wakeSleep,
   foldTargets,
   # The folded factory profile and its settings, as claude-factory gets them.
   profile,
@@ -48,7 +52,7 @@ let
     lib.filter (lib.hasInfix "~/.claude/") deny
   );
 
-  target = mkTarget {
+  target = mkTarget wakeSleep {
     inherit name profile;
     settings = lib.recursiveUpdate (removeAttrs settings userKeys) {
       permissions.deny = settings.permissions.deny ++ deny ++ denyHere;
