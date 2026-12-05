@@ -69,7 +69,7 @@ the usage snippet among them.
 
 <details><summary>Decided without you</summary>
 
-<each ruling made without asking the user, one why each, IMPORTANT ones first, in bold>
+<each ruling made without asking the user, one why each, IMPORTANT ones first, each in bold>
 
 </details>
 

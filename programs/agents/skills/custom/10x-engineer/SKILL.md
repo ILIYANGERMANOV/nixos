@@ -422,7 +422,7 @@ merged tasks are gone. It reports and never closes anything. Fix what fails,
 then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,
-yours and the children's, IMPORTANT first, in bold.
+yours and the children's, IMPORTANT ones first, each in bold.
 
 ## Epics
 
