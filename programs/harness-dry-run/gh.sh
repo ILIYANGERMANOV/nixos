@@ -388,18 +388,18 @@ api() {
 }
 
 branches() {
-  local out
-  out=$(git --git-dir="$origin" for-each-ref --format='%(refname:short) %(objectname)' refs/heads |
-    jq -R -s -c 'split("\n") | map(select(. != "") | split(" ") | {name: .[0], commit: {sha: .[1]}})')
+  local refs out
+  refs=$(git --git-dir="$origin" for-each-ref --format='%(refname:short) %(objectname)' refs/heads)
+  out=$(jq -R -s -c 'split("\n") | map(select(. != "") | split(" ") | {name: .[0], commit: {sha: .[1]}})' <<<"$refs")
   print "$out"
 }
 
 # The root of main, as GitHub lists a directory: blobs are files, trees dirs.
 contents() {
-  local out
-  out=$(git --git-dir="$origin" ls-tree main |
-    jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") as [$meta, $name] | ($meta | split(" ")) as [$mode, $type, $sha]
-      | {name: $name, path: $name, sha: $sha, type: (if $type == "tree" then "dir" else "file" end)})')
+  local tree out
+  tree=$(git --git-dir="$origin" ls-tree main)
+  out=$(jq -R -s -c 'split("\n") | map(select(. != "") | split("\t") as [$meta, $name] | ($meta | split(" ")) as [$mode, $type, $sha]
+      | {name: $name, path: $name, sha: $sha, type: (if $type == "tree" then "dir" else "file" end)})' <<<"$tree")
   print "$out"
 }
 
