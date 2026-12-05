@@ -58,7 +58,9 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   subagents. You plan, triage, ask and merge.
 - **Only you own wakes.** A subagent cannot receive one. `add_repo`,
   `subscribe_pr_activity`, CI waits, user questions, `PushNotification` and
-  `gh pr merge` stay here.
+  `gh pr merge` stay here. A session without `add_repo` or
+  `subscribe_pr_activity` skips `add_repo` and waits on CI by your
+  instructions' fallback. It never asks the user about either.
 - **Under a parent**, your brief's `state init` line naming a `--parent`, or
   `--child` as a subagent: no wakes, no merges, no user questions, Confirm's
   included (`state next` hands it up), no READY notify, no review queue. Spawn
