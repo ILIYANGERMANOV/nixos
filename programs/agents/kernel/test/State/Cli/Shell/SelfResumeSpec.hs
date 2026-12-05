@@ -173,6 +173,22 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         byHand
             `shouldSatisfy` any (("`/engineer resume " <> run <> "`") `Text.isInfixOf`)
 
+    it "names no resume line once a child run handed over with no launcher" $ \world -> do
+        parent <- tenXAtFanOut world
+        atWorktree world childWorktree
+        started <-
+            state world ["init", "--notes", "/child", "--parent", parent, "--task", "t1"]
+        _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started.out))
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world handover
+        exported world "STATE_SESSION" "s1"
+
+        byHand <- succeeded =<< state world ["next"]
+
+        (take 1 byHand, any ("resume" `Text.isInfixOf`) byHand)
+            `shouldBe` (["RUN state show"], False)
+
     it "names the launcher once handed over at a fork of child runs" $ \world -> do
         run <- boundLead world
         drained world
