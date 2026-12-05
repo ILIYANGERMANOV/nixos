@@ -301,7 +301,7 @@ import State.Run.Ask qualified as Ask
 import State.Run.Card qualified as Card
 import State.Run.Codec (
     eventType,
-    reasonText,
+    stopText,
     taskIdText,
  )
 import State.Run.Codec qualified as Codec
@@ -4375,12 +4375,7 @@ placeRefused what = \case
         Failure
             BadInput
             what
-            ( "it stopped: "
-                <> reasonText stop.reason
-                <> " "
-                <> stop.why
-                <> ", so it works in no worktree"
-            )
+            ("it stopped: " <> stopText stop <> ", so it works in no worktree")
             (reopenInit run "\"<why>\"" <> " takes it over where it stopped")
     Place.Finished ->
         Failure

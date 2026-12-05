@@ -173,7 +173,13 @@ import State.Run.Ask (
     replyWords,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Codec (areaText, handoverReasonText, judgementText, reasonText)
+import State.Run.Codec (
+    areaText,
+    handoverReasonText,
+    judgementText,
+    reasonText,
+    stopText,
+ )
 import State.Run.Codec qualified as Codec
 import State.Run.Epic (EpicMove (..))
 import State.Run.Epic qualified as Epic
@@ -1943,7 +1949,7 @@ explain g fuel at = \case
         AfterStop stop ->
             refused
                 "the event"
-                ("the run stopped: " <> reasonText stop.reason <> " " <> stop.why)
+                ("the run stopped: " <> stopText stop)
                 "state init --resume <run> --reopen \"<why>\" takes it over where it stopped"
         NotStopped ->
             refused

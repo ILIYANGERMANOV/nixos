@@ -1383,38 +1383,34 @@ spec = describe "State.Run.Fold" $ do
                 `shouldBe` ((.at) <$> replay g (line 0 started :| []), Right AlreadyLogged)
 
     {- A stop then a reopen at any point a generated run is live: the
-    run is frozen as it stood (law Freeze), goes on as if never stopped, and
-    the spliced log is still a fold. A generated run is over only after its
-    last event, so the cut stops short of it. -}
-    it "a_stop_then_reopen_leaves_the_run_as_it_was_and_the_fold_law_holds"
-        . hedgehog
-        $ do
-            events <- forAll genAccepted
-            cut <- forAll (Gen.int (Range.linear 0 (max 0 (length events - 1))))
-            stopping <- forAll genStop
-            let (before, rest) = splitAt cut events
-                spliced = started :| before <> [Stopped stopping, Reopened "fixed"] <> rest
-            live <- evalEither (replay g (logOf (started :| before)))
-            frozen <-
-                evalEither (replay g (logOf (started :| before <> [Stopped stopping])))
-            reopened <-
-                evalEither
-                    (replay g (logOf (started :| before <> [Stopped stopping, Reopened "fixed"])))
-            (unseen frozen) {stopped = Nothing} === unseen live
-            unseen reopened === unseen live
-            -- The spliced lines shift every later seq, which rounds record: compare where it ends.
-            fmap (.at) (replay g (logOf spliced))
-                === fmap (.at) (replay g (logOf (started :| events)))
-            split <- forAll (Gen.int (Range.linear 1 (length spliced)))
-            let (start, after) = NonEmpty.splitAt split (logOf spliced)
-            firstPart <- evalMaybe (NonEmpty.nonEmpty start)
-            (replay g firstPart >>= \state -> fold g state after)
-                === replay g (logOf spliced)
+    run is frozen as it stood (law Freeze), and goes on as if never stopped. -}
+    it "a_stop_then_reopen_leaves_the_run_as_it_was" . hedgehog $ do
+        (before, rest) <- liveCut
+        stopping <- forAll genStop
+        live <- evalEither (replay g (logOf (started :| before)))
+        frozen <-
+            evalEither (replay g (logOf (started :| before <> [Stopped stopping])))
+        reopened <-
+            evalEither
+                (replay g (logOf (started :| before <> [Stopped stopping, Reopened "fixed"])))
+        (unseen frozen) {stopped = Nothing} === unseen live
+        unseen reopened === unseen live
+        -- The spliced lines shift every later seq, which rounds record: compare where it ends.
+        fmap (.at) (replay g (logOf (spliced before stopping rest)))
+            === fmap (.at) (replay g (logOf (started :| before <> rest)))
+
+    it "a_log_with_a_stop_and_reopen_is_a_fold" . hedgehog $ do
+        (before, rest) <- liveCut
+        stopping <- forAll genStop
+        let whole = logOf (spliced before stopping rest)
+        split <- forAll (Gen.int (Range.linear 1 (length whole)))
+        let (start, after) = NonEmpty.splitAt split whole
+        firstPart <- evalMaybe (NonEmpty.nonEmpty start)
+        (replay g firstPart >>= \state -> fold g state after) === replay g whole
 
     it "while_stopped_no_event_the_run_takes_moves_it" . hedgehog $ do
-        events <- forAll genAccepted
-        cut <- forAll (Gen.int (Range.linear 0 (max 0 (length events - 1))))
-        let walked = take cut events <> [Stopped (Stop Blocked "why")]
+        (before, _) <- liveCut
+        let walked = before <> [Stopped (Stop Blocked "why")]
         state <- evalEither (replay g (logOf (started :| walked)))
         event <- forAll genEvent
         case append g state (line (fromIntegral (length walked) + 1) event) of
@@ -1517,15 +1513,15 @@ spec = describe "State.Run.Fold" $ do
                 )
             `shouldBe` Right ([], Just stop)
 
-    it "takes no stop, override or reopen after the run finished, but logs a note" $
-        let finished = started :| fuelSet Balanced : happyPath
-            after event = replay g (logOf (finished <> pure event))
-         in ( map
-                after
-                [Stopped stop, Overridden (StateName "gather") "back", Reopened "why"]
-            , (.at) <$> after (Noted "outcome" "shipped" mempty)
-            )
-                `shouldBe` (replicate 3 (Left (Barred AfterFinish)), Right Out)
+    it "takes no stop, override or reopen after the run finished" $
+        map
+            afterFinish
+            [Stopped stop, Overridden (StateName "gather") "back", Reopened "why"]
+            `shouldBe` replicate 3 (Left (Barred AfterFinish))
+
+    it "logs a note after the run finished, still at out" $
+        (.at) <$> afterFinish (Noted "outcome" "shipped" mempty)
+            `shouldBe` Right Out
 
     it "warns of a refusal until the next event" $
         (.refused)
@@ -1563,6 +1559,18 @@ spec = describe "State.Run.Fold" $ do
     note = Note (RefusalCode "no_edge") "no edge" "state next"
     stop = Stop Blocked "why"
     asked = QId run 1
+    {- A generated run cut where it is still live, the events before and
+    after: it is over only after its last event, so the cut stops short of it. -}
+    liveCut :: PropertyT IO ([Event], [Event])
+    liveCut = do
+        events <- forAll genAccepted
+        cut <- forAll (Gen.int (Range.linear 0 (max 0 (length events - 1))))
+        pure (splitAt cut events)
+    spliced before stopping rest =
+        started :| before <> [Stopped stopping, Reopened "fixed"] <> rest
+    -- The event, logged once the run walked its happy path to out.
+    afterFinish event =
+        replay g (logOf ((started :| fuelSet Balanced : happyPath) <> pure event))
 
 -- | The engineer's gather, past its Fuel step.
 gatherPlace :: Place

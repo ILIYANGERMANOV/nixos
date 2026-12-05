@@ -91,8 +91,8 @@ import State.Run.Card (Card (..), Standing (..))
 import State.Run.Codec (
     branchText,
     flowText,
-    reasonText,
     repoText,
+    stopText,
     taskIdText,
     topicText,
     urlText,
@@ -111,7 +111,6 @@ import State.Run.Event (
     Shape (..),
     Slice (..),
     Start (..),
-    Stop (..),
     Task (..),
     TaskId,
     labelsOf,
@@ -192,7 +191,7 @@ showRun steps g state kept =
                 , old <- map asWork fan.replaced
                 , Just listed <- [old.breakdown]
                 ]
-            <> [ "stopped: " <> reasonText stop.reason <> " " <> stop.why
+            <> [ "stopped: " <> stopText stop
                | Just stop <- [state.stopped]
                ]
             <> [ "refused: " <> note.message <> "; fix: " <> note.fix
