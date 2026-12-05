@@ -290,9 +290,6 @@ rec {
       flavors = packages ++ [ factory.wrapper ];
       # Each flavor's lead instructions, by flavor name.
       leads = lib.listToAttrs (map (flavor: lib.nameValuePair flavor.name flavor.instructions) flavors);
-    in
-    pkgs.linkFarm "claude-config" {
-      relay = relayE2e;
       config = import ./config-check.nix {
         inherit pkgs lib;
         inherit (agents.skills) frontmatter;
@@ -324,7 +321,17 @@ rec {
           budget.ceilings
         ];
       };
-    };
+    in
+    # linkFarm drops config's passthru: `just skill-budget` builds `.report`.
+    (pkgs.linkFarm "claude-config" {
+      relay = relayE2e;
+      inherit config;
+    }).overrideAttrs
+      (old: {
+        passthru = old.passthru // {
+          inherit (config) report;
+        };
+      });
 
   inherit (activation) activationScript shellActivationScript;
 }
