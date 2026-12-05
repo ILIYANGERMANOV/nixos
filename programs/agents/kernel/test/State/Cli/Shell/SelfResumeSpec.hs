@@ -110,6 +110,20 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                 `shouldBe` (0, Nothing, True)
             filter (== "spawn_refused") events `shouldBe` []
 
+    it
+        "advises the spawn a drain owes for a task recorded spawning before it, then awaits the task"
+        $ \world -> do
+            _ <- boundTenX world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            drained world
+
+            owed <- succeeded =<< state world ["next"]
+            _ <- succeeded =<< hook world "spawn" (spawned "engineer")
+            paid <- succeeded =<< state world ["next"]
+
+            (take 1 owed, take 1 paid)
+                `shouldBe` (["SPAWN engineer --task t1 background: yes"], ["AWAIT children t1"])
+
     it "refuses the engineer of a task recorded spawning after the drain started" $ \world -> do
         _ <- boundTenX world
         drained world

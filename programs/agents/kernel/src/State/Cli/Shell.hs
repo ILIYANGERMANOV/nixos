@@ -3615,8 +3615,9 @@ settledAdvice steps facts stamp run =
             Advice.drained
                 (relayEnding facts.launcher settled.state (keptEvents settled))
                 handing
+                (Relay.owing stamp.session (keptLines settled))
                 (Hook.atWork steps settled.state)
-                [task | fan <- Map.elems settled.state.fans, task <- Set.toList fan.atWork]
+                settled.state.fans
                 advice
     settle current = case due facts current.state of
         Nothing -> ([], current, [])

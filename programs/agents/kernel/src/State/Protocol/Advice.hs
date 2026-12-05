@@ -1087,9 +1087,12 @@ atOnce at ended state =
         , not (Work.settledAt Task.kind here task.id)
         , Nothing <- [Work.latest c]
         ]
-    taskRole task = (Role.role task.flow).name
     retryable task =
         if Work.retryLeft Task.kind (fuelOf state) here task then Just task else Nothing
+
+-- | The role whose agent works on the task: its flow's lead.
+taskRole :: Task -> AgentRole
+taskRole task = (Role.role task.flow).name
 
 -- | A child run whose agent is gone, resumed by a fresh agent of its role: why it is gone, and what the agent starts from.
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
@@ -1623,20 +1626,42 @@ handedOn = Run . uncurry one . Relay.endingCommand
 no new work, a researcher alone. While the lead drains, a spawn of any other
 role, a resume or an option that starts work (a spawn, a child run's brief)
 is held: the run waits on a worker or the child leads at work, and once none
-is, hands over. Its other lines, such as recording a hand-back, stand. Once
-handed over, the successor takes the run on: every line but the run's end
-gives way to that wait, then the successor's launch.
+is, hands over. Its other lines, such as recording a hand-back, stand. The
+spawn the drain owes ('Relay.owing') comes first: its task waits on it, as
+the drain waits on the task. Once handed over, the successor takes the run
+on: every line but the run's end gives way to that wait, then the
+successor's launch.
 -}
 drained ::
-    Relay.Ending -> Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
-drained end handing workers tasks advice =
+    Relay.Ending ->
+    Relay.Handing ->
+    Relay.Owing ->
+    [Worker] ->
+    Map ScopedFan TaskWork ->
+    Advice ->
+    Advice
+drained end handing owing workers fans advice =
     advice
-        { action = fromMaybe waited (kept advice.action)
-        , more = mapMaybe kept advice.more
+        { action = first
+        , more = rest
         , leads = filter keptOption advice.leads
         , facts = drainFact : advice.facts
         }
   where
+    (first, rest) = case owedSpawns of
+        owed : others -> (owed, others <> mapMaybe kept (advice.action : advice.more))
+        [] -> (fromMaybe waited (kept advice.action), mapMaybe kept advice.more)
+    owedSpawns = case (handing, owing) of
+        (Relay.Drains, Relay.Owes owed) ->
+            [ Spawn (taskRole task) (Just (ForTask task.id))
+            | taskId <- toList owed
+            , fan <- Map.elems fans
+            , Set.member taskId fan.atWork
+            , Just task <- [Task.lookupTask fan taskId]
+            ]
+        (Relay.Drains, Relay.OwesNone) -> []
+        (Relay.HandedOn, _) -> []
+    tasks = [task | fan <- Map.elems fans, task <- Set.toList fan.atWork]
     waited = case (workers, NonEmpty.nonEmpty tasks, handing) of
         (worker : _, _, _) -> AwaitWorker worker
         ([], Just atWork, _) -> AwaitChildren atWork

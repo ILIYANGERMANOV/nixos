@@ -61,6 +61,7 @@ module State.Protocol.Relay (
 import Data.Aeson (FromJSON (..), withObject, (.:))
 import Data.Aeson.Types (Parser)
 import Data.List (find)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
@@ -74,6 +75,8 @@ import State.Run.Event (
     Event (HandedOver, Restarted, SelfResumed, SpanStarted, Spawning),
     SessionId,
     SpanStart (..),
+    TaskId,
+    TaskRef (..),
  )
 import State.Run.Fold (RunState (..), Standing (..))
 import State.Run.SelfResume (
@@ -246,11 +249,12 @@ drainedBy session envelope =
     maybe True ((== envelope.session) . Just) session
         && not (null [() | SelfResumed (DrainStarted _) <- [envelope.event]])
 
-{- | Whether the session's drain still owes a spawn: a task recorded
-@spawning@ before the drain started waits on the agent the lead sends it,
-and the drain waits on that task, so its spawn is no new work.
+{- | Whether the session's drain still owes a spawn, and to which tasks,
+oldest first: a task recorded @spawning@ before the drain started waits on
+the agent the lead sends it, and the drain waits on that task, so its spawn
+is no new work.
 -}
-data Owing = Owes | OwesNone
+data Owing = Owes (NonEmpty TaskId) | OwesNone
     deriving stock (Eq, Show)
 
 {- | The session's 'Owing', from the run's log (oldest first): each task
@@ -262,9 +266,7 @@ worker, so it clears them all. The spawn hook sees only a role, never the
 task, so a spawn matches a record by count, not by task.
 -}
 owing :: Maybe SessionId -> [Envelope] -> Owing
-owing session logged = case foldl' owe 0 tallies of
-    0 -> OwesNone
-    _ -> Owes
+owing session logged = maybe OwesNone Owes (nonEmpty (foldl' owe [] tallies))
   where
     drainAt =
         maybe 0 fst (listToMaybe (reverse (filter (drainedBy session . snd) indexed)))
@@ -274,14 +276,14 @@ owing session logged = case foldl' owe 0 tallies of
         | (at, envelope) <- indexed
         , tally <- tallyOf (at < drainAt) envelope.event
         ]
-    owe :: Natural -> Tally -> Natural
+    owe :: [TaskId] -> Tally -> [TaskId]
     owe owed = \case
-        Records -> owed + 1
-        Pays -> owed - min owed 1
-        Clears -> 0
+        Records task -> owed <> [task]
+        Pays -> drop 1 owed
+        Clears -> []
 
 -- | What an event does to a drain's debt of spawns ('owing').
-data Tally = Records | Pays | Clears
+data Tally = Records TaskId | Pays | Clears
 
 {- | The event's 'Tally', before the drain or since it: a @spawning@ owes
 only before it; a spawn the lead made itself (its span under no other)
@@ -289,7 +291,7 @@ pays, a researcher's apart.
 -}
 tallyOf :: Bool -> Event -> [Tally]
 tallyOf beforeDrain event =
-    [Records | beforeDrain, Spawning _ <- [event]]
+    [Records ref.task | beforeDrain, Spawning ref <- [event]]
         <> [ Pays
            | SpanStarted start <- [event]
            , isNothing start.parent
@@ -306,7 +308,7 @@ spawnRefusal ::
 spawnRefusal mode owed leadsAtWork role = case mode of
     Leads -> capped
     HandsOver Drains -> case owed of
-        Owes -> capped
+        Owes _ -> capped
         OwesNone -> held
     HandsOver HandedOn -> held
   where
