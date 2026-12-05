@@ -686,9 +686,21 @@ naming the run: none for a run whose log does not read.
 -}
 spawnHeld ::
     (Shell es) => Maybe SessionId -> RunId -> Maybe AgentRole -> Eff es (Maybe Text)
-spawnHeld session run spawned =
-    onLog (\_ loaded -> ([], Right (spawnRefusalIn session loaded spawned))) run
-        <&> either (const Nothing) (fmap (aboutRun run . Relay.spawnHeldText))
+spawnHeld session run spawned = do
+    launcher <- relayLauncher
+    onLog (\_ loaded -> ([], Right (heldText launcher loaded))) run
+        <&> either (const Nothing) (fmap (aboutRun run))
+  where
+    heldText launcher loaded =
+        Relay.spawnHeldText
+            (Relay.modeOf session (keptLines loaded))
+            (relayEnding launcher loaded)
+            <$> spawnRefusalIn session loaded spawned
+
+-- | The launcher @AGENT_RELAY@ names, which starts a successor session: none when unset or empty.
+relayLauncher :: (Shell es) => Eff es (Maybe Text)
+relayLauncher =
+    fmap Text.pack . Monad.mfilter (not . null) <$> lookupEnv "AGENT_RELAY"
 
 {- | Why the run refuses this session's spawn of this role: none once the
 run is over.
@@ -4874,8 +4886,7 @@ readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
     reply <- Gh.prView =<< runShape
     (ended, lastLogged) <- partitionEithers <$> childLogs
-    launcher <-
-        fmap Text.pack . Monad.mfilter (not . null) <$> lookupEnv "AGENT_RELAY"
+    launcher <- relayLauncher
     let facts changed pr = Facts changed pr ended lastLogged launcher
     case pullRequestOf reply of
         Left why -> pure (facts Nothing Nothing, ["PR sync skipped - " <> why])

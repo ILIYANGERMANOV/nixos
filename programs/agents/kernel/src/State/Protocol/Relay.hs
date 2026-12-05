@@ -26,6 +26,7 @@ module State.Protocol.Relay (
     relay,
     Ending (..),
     launchLine,
+    endingCommand,
     relayLogged,
     predecessorEnded,
     restarts,
@@ -257,17 +258,51 @@ would lose.
 spawnsInHandover :: Maybe AgentRole -> Bool
 spawnsInHandover = (== Just (AgentRole "researcher"))
 
--- | Why a spawn is denied, and the fix, as the route hook tells the lead.
-spawnHeldText :: SpawnRefusal -> Text
-spawnHeldText = \case
-    Draining ->
-        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, run "
-            <> quotedHandover
-            <> " unless it is recorded, then run what `state next` prints: it ends this session"
+{- | Why a spawn is denied, and the fix, as the route hook tells the lead
+in this mode, its session ending so: before its handover, drain and record
+it; after it, the line that ends the session, as @state next@ names it.
+-}
+spawnHeldText :: Mode -> Ending -> SpawnRefusal -> Text
+spawnHeldText mode ending = \case
+    Draining -> case mode of
+        HandsOver HandedOn ->
+            let (command, why) = endingCommand ending
+             in "state: the lead handed its run over, its context past its warn limit: it starts no new work\nfix: run `"
+                    <> command
+                    <> "` in Bash, as written: "
+                    <> why
+        HandsOver Drains -> drainingText
+        -- 'spawnRefusal' holds no spawn as draining while the session leads.
+        Leads -> drainingText
     AtCap ->
         "state: "
             <> tshow maxChildLeads
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
+  where
+    drainingText =
+        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: let the agents at work hand back, run "
+            <> quotedHandover
+            <> " unless it is recorded, then run what `state next` prints: it ends this session"
+
+{- | The command that ends a session that handed its run over, and what
+running it means: the launch line, else @state show@ and who resumes.
+-}
+endingCommand :: Ending -> (Text, Text)
+endingCommand = \case
+    Launches line ->
+        ( line
+        , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
+        )
+    UserResumes prompt ->
+        ( "state show"
+        , "the handover is recorded: end this session and tell the user to resume the run in a fresh one with `"
+            <> prompt
+            <> "`"
+        )
+    EndsByHand ->
+        ( "state show"
+        , "the handover is recorded: end this session, a fresh one takes the run on"
+        )
 
 -- | The command a lead in handover mode records its handover with.
 handoverCommand :: Text

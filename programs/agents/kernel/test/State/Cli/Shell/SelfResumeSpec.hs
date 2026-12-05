@@ -9,7 +9,7 @@ import Data.Aeson (Value (..), object, (.=))
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (IORef, modifyIORef')
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
@@ -110,12 +110,10 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             (isJust (denialOf predecessor), denialOf successor) `shouldBe` (True, Nothing)
 
     it
-        "tells a predecessor denied a spawn after its handover to run what state next prints"
+        "tells a predecessor denied a spawn while it drains to record its handover"
         $ \world -> do
             _ <- boundLead world
             drained world
-            _ <- succeeded =<< state world goal
-            _ <- succeeded =<< state world handover
 
             denied <- hook world "route" (spawned "implementer")
 
@@ -127,6 +125,27 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                             (`Text.isInfixOf` said)
                             ["unless it is recorded", "what `state next` prints"]
                     )
+
+    it
+        "names the launch line state next prints to a predecessor denied a spawn after its handover"
+        $ \world -> do
+            _ <- boundLead world
+            drained world
+            _ <- succeeded =<< state world goal
+            _ <- succeeded =<< state world handover
+            exported world "STATE_SESSION" "s1"
+            exported world "AGENT_RELAY" "fake-relay"
+            advised <- succeeded =<< state world ["next"]
+            launch <-
+                maybe
+                    (fail "state next printed no RUN line")
+                    pure
+                    (Text.stripPrefix "RUN " =<< listToMaybe advised)
+
+            denied <- hook world "route" (spawned "implementer")
+
+            denialOf denied
+                `shouldSatisfy` maybe False (("`" <> launch <> "`") `Text.isInfixOf`)
 
     it "lets a session resumed by hand after a drain with no handover spawn" $ \world -> do
         run <- boundLead world

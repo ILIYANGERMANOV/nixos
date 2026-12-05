@@ -1632,21 +1632,7 @@ drained ending handing workers tasks advice =
                     "no agent is at work: hand the run over, a fresh session takes it on"
                 )
         ([], Nothing, Relay.HandedOn) -> Run (one command why)
-    (command, why) = case ending of
-        Relay.Launches line ->
-            ( line
-            , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
-            )
-        Relay.UserResumes prompt ->
-            ( "state show"
-            , "the handover is recorded: end this session and tell the user to resume the run in a fresh one with `"
-                <> prompt
-                <> "`"
-            )
-        Relay.EndsByHand ->
-            ( "state show"
-            , "the handover is recorded: end this session, a fresh one takes the run on"
-            )
+    (command, why) = Relay.endingCommand ending
     drainFact =
         "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
     kept action = case handing of
