@@ -28,6 +28,7 @@ module State.Cli.Command (
     initFix,
     pathWord,
     resumeInit,
+    reopenInit,
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
@@ -278,9 +279,10 @@ import Text.Read (readMaybe)
 data Command
     = Init InitArgs
     | {- | The run takes over at this worktree, moving here if it is elsewhere,
-      its lost notes restored, and binds the caller.
+      its lost notes restored, and binds the caller; a stopped run reopened
+      first, saying why (@--reopen@).
       -}
-      InitResume RunId
+      InitResume RunId (Maybe Text)
     | {- | The hand-back on stdin, from this role, of this child run when it
       names none, and of the node its worker worked.
       -}
@@ -469,6 +471,10 @@ worktree, and binds the session that runs it: only init's output binds (the
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run
 
+-- | 'resumeInit' of a stopped run, which it reopens saying why: the why a shell word.
+reopenInit :: RunId -> Text -> Text
+reopenInit run why = resumeInit run <> " --reopen " <> why
+
 -- | A path as a shell line reads it back: bare when it can be, else single-quoted.
 pathWord :: FilePath -> Text
 pathWord path = case shellPath path of
@@ -623,7 +629,7 @@ commandInfo steps scope =
         mconcat
             [ sub
                 "init"
-                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume"
+                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume, a stopped one with --reopen"
                 (resumeArgs <|> initArgs)
             , Optparse.command
                 "record"
@@ -1535,11 +1541,17 @@ repoOf raw =
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =
-    fmap InitResume . runId
+    (\run reopen -> (`InitResume` reopen) <$> runId run)
         <$> textOption
             "resume"
             "<run>"
             "the run to take over in this worktree, from any other, with its notes restored"
+        <*> optional
+            ( textOption
+                "reopen"
+                "<why>"
+                "a stopped run goes on where it stopped, saying why"
+            )
 
 initArgs :: Optparse.Parser (Either Failure Command)
 initArgs =

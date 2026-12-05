@@ -413,6 +413,23 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                ]
                            )
 
+        it "is told how to add its worktree back once stopped, the reopen kept" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            cdInto world "/work"
+            refused <- state world ["init", "--resume", child, "--reopen", "access granted"]
+            (refused.code, drop 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "fix: git worktree prune && git worktree add --detach "
+                                    <> Text.pack (ownWorktreeOf child)
+                                    <> ", then state init --resume "
+                                    <> child
+                                    <> " --reopen 'access granted'"
+                               ]
+                           )
+
         it "removes its worktree once it hands back, which moves the engineer to pick" $ \world -> do
             engineer <- engineerAtReview world
             _ <- succeeded =<< state world ["next"]
