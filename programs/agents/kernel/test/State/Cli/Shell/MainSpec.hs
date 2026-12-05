@@ -2320,7 +2320,7 @@ spec = describe "state over the doubles" $ do
             it "prints its version with --version, exit 0" $ \world -> do
                 ran <- state world ["--version"]
 
-                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.6.0"], [])
+                (ran.code, ran.out, ran.err) `shouldBe` (0, ["0.7.0"], [])
 
             it "prints a command's help on stdout, exit 0" $ \world -> do
                 ran <- state world ["record", "--help"]

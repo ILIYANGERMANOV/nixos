@@ -76,7 +76,7 @@ let
     }:
     mkDerivation {
       pname = "state";
-      version = "0.6.0";
+      version = "0.7.0";
       # The lint configs too, so `haskell-lint` reads the source through `src`.
       src = lib.fileset.toSource {
         root = ./.;
