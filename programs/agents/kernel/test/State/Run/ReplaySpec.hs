@@ -35,7 +35,7 @@ import State.Run.Event (
     stepTook,
  )
 import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
-import State.Run.RunGen (g, loadSteps, reviewGraph, tenXGraph)
+import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
 import State.Step.Review (Outcome (PickFinal))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
@@ -66,6 +66,33 @@ spec = describe "an in-flight log, as stored" $ do
     whose await goes on by itself.
     -}
     awaited <- runIO (stored "review-awaited")
+    {- An architect run that parked a forwarded question, reached out, then
+    logged its answer, a note and a report: the rows the live store holds
+    after out.
+    -}
+    afterOut <- runIO (stored "architect-logged-after-out")
+    {- An engineer run that stopped at gather with a question to triage, one
+    forwarded and one parked, then logged its gaps' moves and was reopened.
+    -}
+    reopened <- runIO (stored "engineer-stopped-reopened")
+    it
+        "replays a finished run's answer, note and artifact logged after out, still at out"
+        ( golden
+            "replay/architect-logged-after-out.txt"
+            (views steps architectGraph (replayed architectGraph afterOut))
+        )
+    it
+        "replays gap moves logged after a stop, the run still stopped where it stopped"
+        ( golden
+            "replay/engineer-stopped-gaps-moved.txt"
+            (views steps g (replayed g (rowsUpTo 14 reopened)))
+        )
+    it
+        "replays a stop then a reopen to the live run at the stopping step, its pending, forwarded and parked questions back"
+        ( golden
+            "replay/engineer-stopped-reopened.txt"
+            (views steps g (replayed g reopened))
+        )
     it
         "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
         ( golden
