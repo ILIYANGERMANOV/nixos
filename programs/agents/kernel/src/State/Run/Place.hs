@@ -11,12 +11,11 @@ creating, removing and resuming it compute the path, never store it. It
 goes once nothing more runs there ('ownWorktreeGoes').
 -}
 module State.Run.Place (
-    Liveness (..),
-    liveness,
     Held (..),
     Relocation (..),
     Refusal (..),
     relocate,
+    ended,
     heldBy,
     Placement (..),
     place,
@@ -26,24 +25,12 @@ module State.Run.Place (
     ownWorktreeGoes,
 ) where
 
-import Data.Text (Text)
 import State.Artifact (AbsPath, absPath, absPathText, pathComponent)
 import State.Run.Ask (Parent (..), Principal (..))
-import State.Run.Codec (reasonText)
-import State.Run.Event (RunId, Stop (..))
-import State.Run.Fold (RunState, Standing (..), standingOf)
+import State.Run.Event (RunId, Stop)
+import State.Run.Fold (Standing (..))
 import State.Run.Id (runIdText)
 import System.FilePath ((</>))
-
--- | Whether a run goes on, or why it ended.
-data Liveness = Live | Ended Text
-    deriving stock (Eq, Show)
-
-liveness :: RunState -> Liveness
-liveness state = case standingOf state of
-    RunActive -> Live
-    RunStopped stop -> Ended ("stopped: " <> reasonText stop.reason <> " " <> stop.why)
-    RunFinished -> Ended "finished"
 
 -- | A live run at a worktree, and its notes dir, which a refusal names.
 data Held = Held {run :: RunId, notes :: FilePath}
@@ -55,20 +42,29 @@ data Relocation = Stays | Moves | Refused Refusal
 
 -- | Why a run may not work at a worktree.
 data Refusal
-    = -- | The run ended, saying why: an ended run works nowhere.
-      RunEnded Text
+    = -- | The run stopped, and why: it works nowhere until reopened.
+      Stopped RunId Stop
+    | -- | The run left its flow: it works nowhere, ever.
+      Finished
     | -- | Another live run is at the worktree.
       HeldBy Held
     deriving stock (Eq, Show)
 
-{- | The run, by its liveness and the worktree its log places it at, placed
+{- | The run, by its standing and the worktree its log places it at, placed
 at this worktree, given the live runs there: a take-over or a move.
 -}
-relocate :: RunId -> Liveness -> AbsPath -> AbsPath -> [Held] -> Relocation
-relocate run alive at top live = case (alive, heldBy run live) of
-    (Ended why, _) -> Refused (RunEnded why)
-    (Live, Just other) -> Refused (HeldBy other)
-    (Live, Nothing) -> if at == top then Stays else Moves
+relocate :: RunId -> Standing -> AbsPath -> AbsPath -> [Held] -> Relocation
+relocate run standing at top live = case (ended run standing, heldBy run live) of
+    (Just refusal, _) -> Refused refusal
+    (Nothing, Just other) -> Refused (HeldBy other)
+    (Nothing, Nothing) -> if at == top then Stays else Moves
+
+-- | Why the run, by its standing, works in no worktree; none while it is live.
+ended :: RunId -> Standing -> Maybe Refusal
+ended run = \case
+    RunActive -> Nothing
+    RunStopped stop -> Just (Stopped run stop)
+    RunFinished -> Just Finished
 
 {- | A live run at a worktree other than this run, if any: a run may start,
 or come, only where none is.

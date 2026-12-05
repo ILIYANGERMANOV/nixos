@@ -28,6 +28,7 @@ module State.Cli.Command (
     initFix,
     pathWord,
     resumeInit,
+    reopenInit,
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
@@ -172,7 +173,13 @@ import State.Run.Ask (
     replyWords,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Codec (areaText, handoverReasonText, judgementText, reasonText)
+import State.Run.Codec (
+    areaText,
+    handoverReasonText,
+    judgementText,
+    reasonText,
+    stopText,
+ )
 import State.Run.Codec qualified as Codec
 import State.Run.Epic (EpicMove (..))
 import State.Run.Epic qualified as Epic
@@ -220,7 +227,12 @@ import State.Run.Event (
     taskNoText,
  )
 import State.Run.Feedback qualified as Feedback
-import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
+import State.Run.Fold (
+    Answer (about, given),
+    Barred (..),
+    Refusal (..),
+    RunState (..),
+ )
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
 import State.Run.Gap qualified as Gap
@@ -273,9 +285,10 @@ import Text.Read (readMaybe)
 data Command
     = Init InitArgs
     | {- | The run takes over at this worktree, moving here if it is elsewhere,
-      its lost notes restored, and binds the caller.
+      its lost notes restored, and binds the caller; a stopped run reopened
+      first, saying why (@--reopen@).
       -}
-      InitResume RunId
+      InitResume RunId (Maybe Text)
     | {- | The hand-back on stdin, from this role, of this child run when it
       names none, and of the node its worker worked.
       -}
@@ -466,6 +479,10 @@ worktree, and binds the session that runs it: only init's output binds (the
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run
 
+-- | 'resumeInit' of a stopped run, which it reopens saying why: the why a shell word.
+reopenInit :: RunId -> Text -> Text
+reopenInit run why = resumeInit run <> " --reopen " <> why
+
 -- | A path as a shell line reads it back: bare when it can be, else single-quoted.
 pathWord :: FilePath -> Text
 pathWord path = case shellPath path of
@@ -620,7 +637,7 @@ commandInfo steps scope =
         mconcat
             [ sub
                 "init"
-                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume"
+                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume, a stopped one with --reopen"
                 (resumeArgs <|> initArgs)
             , Optparse.command
                 "record"
@@ -1537,11 +1554,17 @@ repoOf raw =
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =
-    fmap InitResume . runId
+    (\run reopen -> (`InitResume` reopen) <$> runId run)
         <$> textOption
             "resume"
             "<run>"
             "the run to take over in this worktree, from any other, with its notes restored"
+        <*> optional
+            ( textOption
+                "reopen"
+                "<why>"
+                "a stopped run goes on where it stopped, saying why"
+            )
 
 initArgs :: Optparse.Parser (Either Failure Command)
 initArgs =
@@ -1929,11 +1952,22 @@ explain g fuel at = \case
             "the line"
             ("it is run " <> runIdText run <> "'s, not this log's")
             "state show"
-    AfterStop stop ->
-        refused
-            "the event"
-            ("the run stopped: " <> reasonText stop.reason <> " " <> stop.why)
-            "state init --notes <a new dir>"
+    Barred barred -> case barred of
+        AfterStop stop ->
+            refused
+                "the event"
+                ("the run stopped: " <> stopText stop)
+                "state init --resume <run> --reopen \"<why>\" takes it over where it stopped"
+        NotStopped ->
+            refused
+                "the reopen"
+                "the run did not stop: it goes on as it is"
+                "state init --resume <run>"
+        AfterFinish ->
+            refused
+                "the event"
+                "the run finished: it takes no more work"
+                "state init --notes <a new dir>"
     -- A child's event where the run stands at its fan-out's breakdown or merge: its own state takes it.
     NoEdge _ event
         | event.outcome `elem` [spawnedOutcome, handedBackOutcome]
@@ -2539,7 +2573,10 @@ refusalCode =
             NotStarted -> "not_started"
             StartedTwice -> "started_twice"
             OtherRun {} -> "other_run"
-            AfterStop {} -> "after_stop"
+            Barred inner -> case inner of
+                AfterStop {} -> "after_stop"
+                NotStopped -> "not_stopped"
+                AfterFinish -> "after_finish"
             NoEdge {} -> "no_edge"
             NotSkippable {} -> "not_skippable"
             OutOfBudget {} -> "out_of_budget"

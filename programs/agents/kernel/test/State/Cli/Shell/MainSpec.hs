@@ -203,24 +203,28 @@ spec = describe "state over the doubles" $ do
                 (ran.code, ran.out)
                     `shouldBe` (0, ["started 04050607", "run 04050607", "next: state next"])
 
-            it "starts a run once per notes dir, and refuses one there after it stopped" $ \world -> do
-                run <- startedRun world
-                again <- succeeded =<< state world ["init", "--notes", Text.pack notes]
-                _ <- succeeded =<< state world ["stop", "replan", "the", "plan", "is", "wrong"]
+            it
+                "starts a run once per notes dir, and refuses one there after it stopped, telling how to reopen it"
+                $ \world -> do
+                    run <- startedRun world
+                    again <- succeeded =<< state world ["init", "--notes", Text.pack notes]
+                    _ <- succeeded =<< state world ["stop", "replan", "the", "plan", "is", "wrong"]
 
-                refused <- state world ["init", "--notes", "/notes"]
+                    refused <- state world ["init", "--notes", "/notes"]
 
-                again
-                    `shouldBe` ["resumed " <> run, "run " <> run, "next: state next"]
-                (refused.code, refused.err)
-                    `shouldBe` ( 2
-                               ,
-                                   [ "state init: --notes /notes, run "
-                                        <> run
-                                        <> " - it stopped: replan the plan is wrong, so it works in no worktree"
-                                   , "fix: state init --notes <a new dir> starts a new run"
-                                   ]
-                               )
+                    again
+                        `shouldBe` ["resumed " <> run, "run " <> run, "next: state next"]
+                    (refused.code, refused.err)
+                        `shouldBe` ( 2
+                                   ,
+                                       [ "state init: --notes /notes, run "
+                                            <> run
+                                            <> " - it stopped: replan the plan is wrong, so it works in no worktree"
+                                       , "fix: state init --resume "
+                                            <> run
+                                            <> " --reopen \"<why>\" takes it over where it stopped"
+                                       ]
+                                   )
 
             it "refuses a run in a notes dir whose run finished" $ \world -> do
                 _ <- drive world trivialPath
@@ -907,6 +911,106 @@ spec = describe "state over the doubles" $ do
 
                 filter ("restored " `Text.isPrefixOf`) resumed `shouldBe` []
                 fileBytes world "/work/plan.md" `shouldReturn` Nothing
+
+            it "refuses a stopped run without --reopen, telling how to reopen it" $ \world -> do
+                run <- startedRun world
+                _ <- succeeded =<< state world ["stop", "replan", "the", "plan", "is", "wrong"]
+
+                refused <- state world ["init", "--resume", run]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state init: run "
+                                        <> run
+                                        <> " - it stopped: replan the plan is wrong, so it works in no worktree"
+                                   , "fix: state init --resume "
+                                        <> run
+                                        <> " --reopen \"<why>\" takes it over where it stopped"
+                                   ]
+                               )
+
+            it
+                "reopens a stopped run in place, and state next goes on where it stopped"
+                $ \world -> do
+                    run <- startedRun world
+                    going <- succeeded =<< state world ["next"]
+                    _ <- succeeded =<< state world ["stop", "replan", "the", "plan", "is", "wrong"]
+                    stopped <- loggedEvents world
+
+                    resumed <-
+                        succeeded
+                            =<< state world ["init", "--resume", run, "--reopen", "the plan holds"]
+                    after <- succeeded =<< state world ["next"]
+
+                    take 1 resumed `shouldBe` ["resumed " <> run]
+                    drop (length stopped) <$> loggedEvents world
+                        `shouldReturn` ["reopened"]
+                    take 1 after `shouldBe` take 1 going
+
+            it "brings a stopped run's pending, forwarded and parked questions back" $ \world -> do
+                run <- startedRun world
+                _ <- state world ["ask", "--kind", "Fact", "which", "store", "is", "used?"]
+                _ <- state world ["ask", "--kind", "Design", "which", "store?"]
+                [asked, _] <-
+                    succeeded =<< state world ["ask", "--kind", "Pick", "which", "rows?"]
+                _ <-
+                    succeeded
+                        =<< state
+                            world
+                            [ "answer"
+                            , Text.drop (Text.length "asked ") asked
+                            , "--park"
+                            , "after"
+                            , "the"
+                            , "release"
+                            ]
+                held <- succeeded =<< state world ["show"]
+                _ <- succeeded =<< state world ["stop", "blocked", "no", "access"]
+
+                _ <-
+                    succeeded
+                        =<< state world ["init", "--resume", run, "--reopen", "access granted"]
+                after <- succeeded =<< state world ["show"]
+
+                after `shouldBe` held
+                after
+                    `shouldContain` [ "pending:"
+                                    , "  " <> run <> ":2 Fact to triage from this run: which store is used?"
+                                    , "  " <> run <> ":3 Design forwarded from this run: which store?"
+                                    , "  "
+                                        <> run
+                                        <> ":5 Pick parked (after the release) from this run: which rows?"
+                                    ]
+
+            it "refuses --reopen of a live run, telling how to take it over" $ \world -> do
+                run <- startedRun world
+
+                refused <- state world ["init", "--resume", run, "--reopen", "why not"]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state init: the reopen - the run did not stop: it goes on as it is"
+                                   , "fix: state init --resume <run>"
+                                   ]
+                               )
+                drop 1 <$> loggedEvents world `shouldReturn` ["refused"]
+
+            it "refuses --reopen of a finished run" $ \world -> do
+                _ <- drive world trivialPath
+                shown : _ <- succeeded =<< state world ["show"]
+                let run = Text.takeWhile (/= ' ') (Text.drop (Text.length "run: ") shown)
+
+                refused <- state world ["init", "--resume", run, "--reopen", "one more go"]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state init: the event - the run finished: it takes no more work"
+                                   , "fix: state init --notes <a new dir>"
+                                   ]
+                               )
 
         describe "the review loop" $ do
             it "asks Stuck when rounds 1 and 2 pick the same row" $ \world -> do

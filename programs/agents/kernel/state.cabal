@@ -115,6 +115,7 @@ library
     State.Run.Gap
     State.Run.Id
     State.Run.IJson
+    State.Run.Lifecycle
     State.Run.Observation
     State.Run.Place
     State.Run.SelfResume
@@ -269,6 +270,7 @@ test-suite state-test
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
+    State.Run.LifecycleSpec
     State.Run.PlaceSpec
     State.Run.ReplaySpec
     State.Run.RunGen

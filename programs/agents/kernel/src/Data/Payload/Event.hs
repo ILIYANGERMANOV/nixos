@@ -404,6 +404,7 @@ eventData = \case
             <> pair "evidence" (list evidenceEncoding gap.evidence)
     Took _ outcome -> outcomeData outcome
     Stopped stop -> stopData stop
+    Reopened why -> "reason" .= why
     Overridden (StateName to) why -> "to" .= to <> "reason" .= why
     Refused note ->
         "code" .= note.code.codeText <> "message" .= note.message <> "fix" .= note.fix
@@ -533,6 +534,7 @@ eventOf kind obj = case kind of
     "extend" -> Extended <$> obj .: "reason"
     "gap" -> Gapped <$> gapOf obj
     "stop" -> Stopped <$> stopOf obj
+    "reopened" -> Reopened <$> obj .: "reason"
     "overridden" -> Overridden . StateName <$> obj .: "to" <*> obj .: "reason"
     {- The required @code@ changes v1 in place, against the rule that a new
     required key bumps the version: no store with the older shape shipped

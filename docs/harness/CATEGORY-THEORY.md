@@ -343,6 +343,21 @@ This is a partial right action of the free monoid `Log` on run states
 the state is rebuilt by replaying the event log, and outside reads (such
 as GitHub) count only once they are logged as events.
 
+Before its edge, each line meets one total table, the run's lifecycle
+([Lifecycle.hs][lifecycle]). `effectOf` gives every event one effect, and
+`transition` says which standing that effect leaves:
+
+| Effect | `RunActive` | `RunStopped s` | `RunFinished` |
+|---|---|---|---|
+| `Logs` (a refusal, feedback, an observation, a self-resume's step, a gap and its moves, a need's status, a void, an answer coming down, a note, an artifact; and what the hooks record on their own: a session's start and restart, a span's start and end, an agent's end) | stays | stays | stays |
+| `Works` (any other event) | stays | refused `after_stop` | refused `after_finish` |
+| `Stops s'` | `RunStopped s'` | refused `after_stop` | refused `after_finish` |
+| `Reopens` | refused `not_stopped` | `RunActive` | refused `after_finish` |
+
+A stop freezes the run: it writes the standing and nothing else, so its
+questions, tasks and place survive. A `reopened` thaws it. No row leaves
+`RunFinished`. A new standing is a column, a new event one row.
+
 ## The principles we build with
 
 - **Laws over special cases.** State an equation for every flow, then test
@@ -410,7 +425,7 @@ otherwise. Names are the current test names.
 | Chain | the parent rules on what the child forwards | `AskSpec` `handlers_compose`, "lets the parent rule on what the child forwards" |
 | Ceiling | no event lowers a `Security` question; a `Security` ruling names its basis | `AskSpec` `no_event_retags_security`, `security_ruling_needs_basis`; `FoldSpec` `no_event_retags_security` |
 | Total authority | every rung and kind has a rule | `AskSpec` `authority_table_is_total`; `-Wall -Werror` refuses a missed case |
-| Total asks | every question ends answered or stopped | `FoldSpec` `every_ask_ends_answered_or_stopped` |
+| Total asks | every question ends answered, or a stop freezes it open for a reopen | `FoldSpec` `every_ask_ends_answered_or_frozen_by_a_stop` |
 | Principal-blind | the advice is the same whoever started the run, up to delivery | `ArchitectureSpec.hs` keeps the principal out of every flow module; `AdviceSpec` `advice_is_equal_under_any_principal_of_one_task_shape_up_to_delivery` |
 | Stopgap-blind | the advice is the same with or without stopgap events: the kernel never reads one | `AdviceSpec` `advice_is_equal_with_or_without_stopgaps` |
 
@@ -430,6 +445,9 @@ otherwise. Names are the current test names.
 | Log is a fold | replaying a prefix, then folding the rest, is replaying the whole | `FoldSpec` `state_is_a_fold`, `replaying_a_prefix_then_appending_the_rest_is_replaying_the_whole`, `live_appends_reach_the_run_the_log_replays` |
 | Idempotent append | a line whose id is already logged changes nothing | `FoldSpec` `append_is_idempotent_by_id`, "logs a hook record fired twice once" |
 | Void | a voided line replays as if never logged | `FoldSpec` `a_void_replays_as_the_line_never_logged` |
+| Total lifecycle | each effect has one row in each standing | `Run/LifecycleSpec.hs` "has one row for each effect in each standing"; `-Wall -Werror` refuses a missed event |
+| Freeze | a stop then a reopen leaves the run as it was; while stopped, nothing the run takes moves it | `FoldSpec` `a_stop_then_reopen_leaves_the_run_as_it_was`, `a_log_with_a_stop_and_reopen_is_a_fold`, `while_stopped_no_event_the_run_takes_moves_it` |
+| Reopen | a reopen takes any stopped run back to live; nothing leaves a finished run | `LifecycleSpec` "takes a stopped run back to live on a reopen, whatever stopped it", "never leaves a finished run" |
 | Total fold | an event with no edge where the run is gets a `Refusal`, never a throw | `FoldSpec` "refuses an event with no edge where the run is"; `-Wall -Werror` refuses a missed case |
 | Dense seq | a run's seqs run densely from 1 | the store throws on a gap or duplicate ([Events.hs][store]) |
 | Round trip | an event's row decodes to what was encoded, for every event type | `Data/Payload/EventSpec.hs` `envelope_row_round_trips`, `dump_line_round_trips` (through `state dump`'s line), each labelled by event type |
@@ -525,6 +543,7 @@ work graph a fork schedules).
 [fuel]: ../../programs/agents/kernel/src/State/Category/Fuel.hs
 [event]: ../../programs/agents/kernel/src/State/Run/Event.hs
 [fold-file]: ../../programs/agents/kernel/src/State/Run/Fold.hs
+[lifecycle]: ../../programs/agents/kernel/src/State/Run/Lifecycle.hs
 [fold]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L486
 [derive]: ../../programs/agents/lib/derive.nix
 [part]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Graph.hs#L311

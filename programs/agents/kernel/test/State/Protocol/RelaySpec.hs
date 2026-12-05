@@ -16,11 +16,12 @@ import State.Run.Event (
     Harness (..),
     SessionId (..),
     SpanStart (..),
-    Stop (..),
     TaskRef (..),
  )
 import State.Run.EventGen (
     genSelfResume,
+    genStanding,
+    genStop,
     genTaskId,
     genTaskRef,
     genText,
@@ -312,12 +313,6 @@ genHandover =
                 <*> genVerbatim
                 <*> Gen.nonEmpty (Range.linear 1 2) genVerbatim
             )
-
-genStanding :: Gen Standing
-genStanding = Gen.choice [pure RunActive, pure RunFinished, RunStopped <$> genStop]
-
-genStop :: Gen Stop
-genStop = Stop <$> Gen.enumBounded <*> genText
 
 genDrain :: Gen Drain
 genDrain = Gen.element [Drained, Busy]

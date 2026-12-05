@@ -381,6 +381,27 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         filter (`elem` ["drain_finished", "relay_refused", "successor_launched"]) events
             `shouldBe` ["relay_refused", "successor_launched"]
 
+    it "refuses the relay of a stopped run, telling how the user reopens it" $ \world -> do
+        run <- startedRun world
+        drained world
+        _ <- succeeded =<< state world goal
+        _ <- succeeded =<< state world userHandover
+        _ <- succeeded =<< state world ["stop", "blocked", "no", "access"]
+
+        refused <- state world relaySuccessor
+
+        (refused.code, refused.err)
+            `shouldBe` ( 2
+                       ,
+                           [ "state relay: no successor for run "
+                                <> run
+                                <> " - the run is stopped (state stop)"
+                           , "fix: the user resumes it by hand, if at all: state init --resume "
+                                <> run
+                                <> " --reopen \"<why>\""
+                           ]
+                       )
+
     it "logs each step of a self-resume, which state show lists" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")

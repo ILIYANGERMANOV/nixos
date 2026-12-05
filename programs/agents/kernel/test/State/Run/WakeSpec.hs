@@ -19,7 +19,6 @@ import State.Run.Event (
     SpanEnding (..),
     SpanId (..),
     SpanStart (..),
-    Stop (..),
     TokenWord (..),
     unreported,
  )
@@ -28,7 +27,7 @@ import State.Run.EventGen (
     genObservation,
     genOneLine,
     genQuestion,
-    genText,
+    genStop,
     genWakeDecision,
     line,
  )
@@ -287,9 +286,6 @@ genLogUntil newest = do
             , Observed <$> genObservation
             , Observed <$> (WakeChecked <$> genWakeDecision <*> pure (Quiet 0))
             ]
-
-genStop :: Gen Stop
-genStop = Stop <$> Gen.enumBounded <*> genText
 
 genWaits :: Gen Waits
 genWaits = Gen.choice [pure ForTriage, genAbove]

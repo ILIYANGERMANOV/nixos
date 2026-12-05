@@ -2,6 +2,8 @@
 module State.Run.EventGen (
     genEnvelope,
     genEvent,
+    genStop,
+    genStanding,
     genTier,
     genFacts,
     genInstruction,
@@ -165,6 +167,7 @@ import State.Run.Id (
     newSliceId,
     parseEventId,
  )
+import State.Run.Lifecycle (Standing (..))
 import State.Run.Observation (
     Observation (..),
     Quiet (..),
@@ -221,7 +224,8 @@ genEvent =
         , Extended <$> genText
         , Gapped <$> genGap
         , Took <$> genScopePath <*> (Gen.element templates >>= like)
-        , Stopped <$> (Stop <$> Gen.enumBounded <*> genText)
+        , Stopped <$> genStop
+        , Reopened <$> genText
         , Overridden . StateName <$> genText <*> genText
         , Refused <$> (Note . RefusalCode <$> genText <*> genText <*> genText)
         , Asked
@@ -1064,6 +1068,12 @@ genDigest = Digest <$> genHex 16
 
 genHex :: Int -> Gen Text
 genHex n = Gen.text (Range.singleton n) (Gen.element ("0123456789abcdef" :: String))
+
+genStop :: Gen Stop
+genStop = Stop <$> Gen.enumBounded <*> genText
+
+genStanding :: Gen Standing
+genStanding = Gen.choice [pure RunActive, pure RunFinished, RunStopped <$> genStop]
 
 genText :: Gen Text
 genText = Gen.text (Range.linear 0 20) Gen.unicode

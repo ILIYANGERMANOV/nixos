@@ -87,7 +87,7 @@ stateCalls steps cwd command =
     readsOne = \case
         Init _ -> False
         -- It names its run, and takes it over wherever it runs.
-        InitResume _ -> False
+        InitResume {} -> False
         Help -> False
         Render _ _ -> False
         Reviewers {} -> False
@@ -144,7 +144,7 @@ reachOf = \case
         NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
-    InitResume _ -> OwnRun
+    InitResume {} -> OwnRun
     HandbackOf {} -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun

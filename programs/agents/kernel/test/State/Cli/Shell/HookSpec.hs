@@ -358,6 +358,36 @@ spec = describe "state-hook over the doubles" $ do
                     done <- succeeded =<< state world ["next"]
                     take 1 done `shouldBe` ["HANDBACK READY " <> prUrl]
 
+                it "keeps the review-leads' span ends and usage after the run finished" $ \world -> do
+                    _ <- startedIn world ["--child"]
+                    _ <- driveOn world (Record ["fuel.set", "balanced"] : toImplement)
+                    for_ ["a1", "a2"] $ \lead -> do
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" lead)
+                        succeeded =<< hook world "bind" (spawnResultOf "review-lead" lead)
+                    _ <-
+                        driveOn
+                            world
+                            [ ChildReview [] []
+                            , Record ["pick.final"]
+                            , Handback "fixer" ready
+                            , Handback "fixer" ready
+                            , Handback "fixer" simplified
+                            , Record ["await_ci.green"]
+                            , Record ["ready.done", prUrl]
+                            ]
+                    finished <- logged world
+
+                    stopped <-
+                        hook
+                            world
+                            "stop"
+                            (agentStopUsing "review-lead" "a2" (object ["input_tokens" .= (1200 :: Int)]) [])
+
+                    events <- drop (length finished) <$> logged world
+                    -- a2's own end keeps its tokens; a1, no longer running, ends with none.
+                    (stopped.code, [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events])
+                        `shouldBe` (0, [Just 1200, Nothing])
+
                 it
                     "ends no other lead's span by the fallback for a child that handed back already"
                     $ \world -> do
