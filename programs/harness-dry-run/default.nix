@@ -43,6 +43,7 @@ let
       pkgs.coreutils
       pkgs.gnugrep
       pkgs.git
+      pkgs.jq
     ];
     text = shellCheck.fragment ./verify.sh;
   };
