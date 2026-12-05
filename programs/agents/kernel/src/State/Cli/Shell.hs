@@ -700,7 +700,7 @@ spawnHeld session run spawned toolCall = do
     heldText launcher loaded =
         Relay.spawnHeldText
             (Relay.modeOf session (keptLines loaded))
-            (relayEnding launcher loaded)
+            (relayEnding launcher loaded.state (keptEvents loaded))
             <$> spawnRefusalIn session loaded spawned toolCall
 
 -- | The launcher @AGENT_RELAY@ names, which starts a successor session: none when unset or empty.
@@ -2340,15 +2340,24 @@ refused first, one fix line per item.
 handOver :: (Shell es) => Steps -> Handover -> Eff es (Either Failure Text)
 handOver steps handover = do
     again <- rereadable
+    launcher <- relayLauncher
     fmap (.text) . orNoRun
         <$> appendingOn
             ( \stamp run ->
-                let said written =
+                let said after written =
                         foldMap (uncurry (artifactLine run.state.run)) (artifactsWritten written)
                             <> foldMap
                                 (\w -> "handover " <> numberedText run.state.run w.envelope.seq <> "\n")
                                 [w | w <- written, HandedOver _ <- [w.envelope.event]]
-                            <> handedOverAdvice run.state.run handover.reason
+                            <> handedOverAdvice
+                                after.run
+                                after.start
+                                ( relayEnding
+                                    launcher
+                                    after
+                                    (keptEvents run <> map (.envelope.event) written)
+                                )
+                                handover.reason
                     drain = drainOf steps run.state
                     -- The drain finished only once no agent is at work, whatever the reason.
                     drained =
@@ -2366,22 +2375,30 @@ handOver steps handover = do
                                 stamp
                                 run
                                 ( Right
-                                    (Plan (drained <> [HandedOver handover]) (\_ written -> printed (said written)))
+                                    ( Plan
+                                        (drained <> [HandedOver handover])
+                                        (\after written -> printed (said after written))
+                                    )
                                 )
                         -- No Refused event: the check guards no edge of the run's flow,
                         -- so the log has nothing to warn of; the agent fills and reruns.
                         (missing : more, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
             )
 
-{- | What a handover says to run next. A context handover ends with
-'nextLine': @state next@ names the relay that starts the successor, while a
-@resume with:@ line misled a predecessor into taking its own run over. A
-user's handover leaves the session leading, so it names the init a fresh
-agent runs.
+{- | What a handover says to run next. A context handover whose launcher
+starts the successor ends with the launch line @state next@ prints, so the
+lead runs it with no second call: a lead under @-p@ skipped that call (live
+run 11). Without a launcher it ends with 'nextLine', not a @resume with:@
+line: that misled a predecessor into taking its own run over. A user's handover
+leaves the session leading, so it names the init a fresh agent runs.
 -}
-handedOverAdvice :: RunId -> Event.HandoverReason -> Text
-handedOverAdvice run = \case
-    Event.Context -> nextLine
+handedOverAdvice ::
+    RunId -> Start -> Relay.Ending -> Event.HandoverReason -> Text
+handedOverAdvice run start ending' = \case
+    Event.Context -> case ending' of
+        Relay.Launches _ -> deliver start (Advice.handedOn ending') <> "\n"
+        Relay.UserResumes _ -> nextLine
+        Relay.EndsByHand -> nextLine
     Event.User -> resumeLine
     Event.Crash -> resumeLine
   where
@@ -3596,7 +3613,7 @@ settledAdvice steps facts stamp run =
         Relay.Leads -> advice
         Relay.HandsOver handing ->
             Advice.drained
-                (relayEnding facts.launcher settled)
+                (relayEnding facts.launcher settled.state (keptEvents settled))
                 handing
                 (Hook.atWork steps settled.state)
                 [task | fan <- Map.elems settled.state.fans, task <- Set.toList fan.atWork]
@@ -3618,25 +3635,26 @@ settledAdvice steps facts stamp run =
 {- | How the session ends once it handed its run over: the launcher starts
 the successor of a run the user started, under the skill its flow begins
 with; a spawned lead's caller resumes it, and with no launcher the user does.
+The events are the run's kept log, which counts its restarts.
 -}
-relayEnding :: Maybe Text -> Loaded -> Relay.Ending
-relayEnding launcher run =
+relayEnding :: Maybe Text -> RunState -> [Event] -> Relay.Ending
+relayEnding launcher state events =
     case ( launcher
-         , Ask.deliver run.state.start.principal
-         , ledOf (runFlowName run.state.start.flow)
+         , Ask.deliver state.start.principal
+         , ledOf (runFlowName state.start.flow)
          ) of
         (Just command, Ask.TheUser, Just flow) ->
             Relay.Launches
                 ( Relay.launchLine
                     command
                     id'
-                    (Relay.restarts (keptEvents run))
+                    (Relay.restarts events)
                     (resumePrompt flow)
                 )
         (Nothing, Ask.TheUser, Just flow) -> Relay.UserResumes (resumePrompt flow)
         _ -> Relay.EndsByHand
   where
-    id' = runIdText run.state.run
+    id' = runIdText state.run
     resumePrompt flow = "/" <> leadSkillName (flowSkill flow) <> " resume " <> id'
 
 {- | A hand-back line under a parent carries the run, a line per task ruled

@@ -311,8 +311,8 @@ whether to go on: yes is `state record extend <why>`, no is
 - **Context budget.** At it, run `state note --topic <t> "<text>"` for what
   matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line and rerun it. Then run the whole
-  `RUN` line `state next` prints in Bash, as written: it launches the
-  successor. Only when it prints no launch line, tell the user
+  `RUN` line the handover ends with in Bash, as written: it launches the
+  successor. Only when it ends with no launch line, tell the user
   `/architect resume <run>`.
 - **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
   permission wall, slow CI) when you hit it: `state record gap --kind <k>

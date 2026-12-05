@@ -221,6 +221,21 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                            , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
                            )
 
+    it "prints the launch line state next prints as a context handover's last line" $ \world -> do
+        run <- boundLead world
+        drained world
+        _ <- succeeded =<< state world goal
+        exported world "STATE_SESSION" "s1"
+        exported world "AGENT_RELAY" "fake-relay"
+
+        handedOver <- succeeded =<< state world handover
+        advised <- succeeded =<< state world ["next"]
+
+        (take 1 (reverse handedOver), take 1 advised)
+            `shouldBe` ( ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+                       , ["RUN fake-relay " <> run <> " 1 '/engineer resume " <> run <> "'"]
+                       )
+
     it "names the user's resume line once a root run handed over with no launcher" $ \world -> do
         run <- boundLead world
         drained world

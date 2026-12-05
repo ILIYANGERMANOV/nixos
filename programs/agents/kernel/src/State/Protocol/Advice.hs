@@ -23,6 +23,7 @@ module State.Protocol.Advice (
     waitedOn,
     heldBy,
     drained,
+    handedOn,
     deliver,
     deliverMore,
     handsBack,
@@ -1614,6 +1615,10 @@ heldBy start workers advice = case workers of
             <> " \"<why>\" for a lost one"
         ]
 
+-- | What ends a session that handed its run over: its launch line, else @state show@ and who resumes.
+handedOn :: Relay.Ending -> Action
+handedOn = Run . uncurry one . Relay.endingCommand
+
 {- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
 no new work, a researcher alone. While the lead drains, a spawn of any other
 role, a resume or an option that starts work (a spawn, a child run's brief)
@@ -1624,7 +1629,7 @@ gives way to that wait, then the successor's launch.
 -}
 drained ::
     Relay.Ending -> Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
-drained ending handing workers tasks advice =
+drained end handing workers tasks advice =
     advice
         { action = fromMaybe waited (kept advice.action)
         , more = mapMaybe kept advice.more
@@ -1641,8 +1646,7 @@ drained ending handing workers tasks advice =
                     Relay.handoverCommand
                     "no agent is at work: hand the run over, a fresh session takes it on"
                 )
-        ([], Nothing, Relay.HandedOn) -> Run (one command why)
-    (command, why) = Relay.endingCommand ending
+        ([], Nothing, Relay.HandedOn) -> handedOn end
     drainFact =
         "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
     kept action = case handing of
