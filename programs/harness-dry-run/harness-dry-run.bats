@@ -251,7 +251,9 @@ printf "{\\"session_id\\":\\"sid-%%s\\",\\"duration_ms\\":2500,\\"num_turns\\":3
   printf '#!%s
 t=%q
 case "$1 ${2-}" in
-  "sql "*drain_started*) echo header; cat "$t/watch" 2>/dev/null || true ;;
+  "sql "*drain_started*)
+    if [ -f "$t/watch.busy" ]; then rm "$t/watch.busy"; echo "Error: database is locked" >&2; exit 1; fi
+    echo header; cat "$t/watch" 2>/dev/null || true ;;
   "sql "*in_review*) echo header; cat "$t/reviews" 2>/dev/null || true ;;
   "sql "*) echo header; cat "$t/root" 2>/dev/null || true ;;
   "relay ended") pwd -P >>"$t/ended" ;;
@@ -453,6 +455,22 @@ $(root_is "finished	0	exit	")"
   [ "$(jq -c '[.main.warn, .main.stop, .other.warn]' "$t/limits.restored")" = '[100000000,100000000,100000000]' ]
   [[ $stderr == *"main's warn limit is now 1"* ]]
   [[ $stderr == *"main's limits are out of reach again"* ]]
+  [[ $stderr != *"watcher failed"* ]]
+}
+
+@test "in a 10x run the watcher outlives a failed poll of a busy store" {
+  logged_in
+  scripted_sessions
+  plays 1 "printf '1\t0\n' >\"\$t/watch\"
+$(main_warn_becomes 1 limits.low)
+$(root_is "finished	0	exit	")"
+  touch "$BATS_TEST_TMPDIR/watch.busy"
+
+  run --separate-stderr harness_dry_run 10x Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  [ ! -e "$BATS_TEST_TMPDIR/watch.busy" ]
+  [ "$(jq .main.warn "$BATS_TEST_TMPDIR/limits.low")" -eq 1 ]
   [[ $stderr != *"watcher failed"* ]]
 }
 

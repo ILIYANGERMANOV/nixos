@@ -149,10 +149,15 @@ approve() {
 watch_limits() {
   local rows facts at_work drain_started lowered=false
   while :; do
-    rows=$(in_world state sql "SELECT
+    # A poll that fails, the store busy with a session's write, is skipped:
+    # the next one reads it.
+    if ! rows=$(in_world state sql "SELECT
       EXISTS (SELECT 1 FROM tasks t WHERE t.run_id = r.id AND t.at_work = 1),
       EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.type = 'drain_started')
-      FROM runs r WHERE r.parent_run_id IS NULL")
+      FROM runs r WHERE r.parent_run_id IS NULL" 2>/dev/null); then
+      sleep 1
+      continue
+    fi
     # No row before `state init`.
     facts=$(tail -n +2 <<<"$rows")
     IFS=$'\t' read -r at_work drain_started <<<"$facts"
