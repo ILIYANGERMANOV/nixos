@@ -151,6 +151,7 @@ watch_limits() {
   while :; do
     # A poll that fails, the store busy with a session's write, is skipped:
     # the next one reads it.
+    # shellcheck disable=SC2310 # a failed poll is retried, never fatal
     if ! rows=$(in_world state sql "SELECT
       EXISTS (SELECT 1 FROM tasks t WHERE t.run_id = r.id AND t.at_work = 1),
       EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.type = 'drain_started')

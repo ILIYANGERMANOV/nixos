@@ -49,7 +49,7 @@ let
     text = shellCheck.fragment ./verify.sh;
   };
 in
-{
+rec {
   inherit
     gh
     harness
@@ -76,9 +76,11 @@ in
     '';
   };
 
-  # The gh that the harness's PATH finds first is the fake.
+  # The gh that the harness's PATH finds first is the fake, and the cli
+  # builds: its shellcheck runs on drive.sh and harness-dry-run.sh joined.
   check = pkgs.runCommand "harness-dry-run-check" { } ''
     [ "$(PATH=${harness.runtimePath} command -v gh)" = ${pkgs.lib.getExe gh} ]
+    [ -x ${pkgs.lib.getExe cli} ]
     touch "$out"
   '';
 }
