@@ -10,6 +10,6 @@ Available options:
   --cost <c>               what the answer costs
   --basis <event-id>|obvious:<why>
                            the event that answered it, or why it is obvious
-  --important              listed first: the user sees it before a merge
+  --important              listed first, bold in the PR body
   --raise security         raise the question to a Security one first
   -h,--help                Show this help text

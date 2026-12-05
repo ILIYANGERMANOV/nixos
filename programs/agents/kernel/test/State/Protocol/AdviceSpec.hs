@@ -948,45 +948,24 @@ spec = describe "State.Protocol.Advice" $ do
                                , offering ["state record merge.done <url>", "state record merge.next_round"]
                                ]
         it
-            "delivers a task whose child ruled IMPORTANT at merge, never awaiting its merge"
+            "records and awaits the merge of a task ruled IMPORTANT, by its child or the run, like any other"
             $ do
-                let finished =
+                let byChild =
                         [ Spawned (childOf "c1" "t1")
                         , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Important)
                         ]
-                    inReview = finished <> [TaskMoved (refTo "t1") (InReview prUrl)]
+                    byRun =
+                        fromChild
+                            <> [ RuledOn asks.qid ruling {weight = Important}
+                               , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                               ]
                 map
                     (next noFacts . tenXAt (t1 :| []))
-                    [finished, inReview, inReview <> [TaskMoved (refTo "t1") (Delivered prUrl)]]
-                    `shouldBe` [ offering ["state record task t1 delivered <url>"]
-                               , offering ["state record task t1 delivered https://pr/1"]
-                               , offering ["state record merge.done <url>", "state record merge.next_round"]
+                    [byChild, byRun, byChild <> [TaskMoved (refTo "t1") (InReview prUrl)]]
+                    `shouldBe` [ offering ["state record task t1 review <url>"]
+                               , offering ["state record task t1 review <url>"]
+                               , AwaitMerge ((TaskId "t1", Just prUrl) :| [])
                                ]
-        it "delivers a task whose child's question the run ruled IMPORTANT" $
-            next
-                noFacts
-                ( tenXAt
-                    (t1 :| [])
-                    ( fromChild
-                        <> [ RuledOn asks.qid ruling {weight = Important}
-                           , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
-                           , TaskMoved (refTo "t1") (InReview prUrl)
-                           ]
-                    )
-                )
-                `shouldBe` offering ["state record task t1 delivered https://pr/1"]
-        it
-            "delivers a task whose child ruled IMPORTANT at the fan-out, not awaiting its dependent's merge"
-            $ next
-                noFacts
-                ( tenXAt
-                    (t1 :| [plainTask "t2" ["t1"]])
-                    [ Spawned (childOf "c1" "t1")
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Important)
-                    , TaskMoved (refTo "t1") (InReview prUrl)
-                    ]
-                )
-                `shouldBe` offering ["state record task t1 delivered https://pr/1"]
         {- parallel's identity law as a run sees it: @parallel g f@ is @traverse f@,
         so its results come back in the items' order, whatever order the
         children hand back in.

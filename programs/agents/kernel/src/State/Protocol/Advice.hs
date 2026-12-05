@@ -1036,7 +1036,7 @@ atOnce at ended state =
             | (child, stop) <- Work.untriaged Task.kind here
             , Tasked task <- [Task.childTaskId child]
             ]
-        , record = owedRecords here
+        , record = recordsFinished here
         , resume = take room resumes
         , spawn =
             take
@@ -1084,13 +1084,13 @@ atOnce at ended state =
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
 resumeFresh child gone role from = Resume child (gone <> ": a fresh " <> roleText role <> " " <> from)
 
-{- | At a fan-out's merge: make the records owed ('owedRecords'), await the
+{- | At a fan-out's merge: make the records owed ('recordsFinished'), await the
 unmerged, then record the merge. With every task parked nothing merged, so
 the run stops honestly instead.
 -}
 atMerge :: NonEmpty Option -> TaskWork -> Action
 atMerge records fan = case ( Task.allParked fan
-                           , fmap snd (listToMaybe (owedRecords fan))
+                           , fmap snd (listToMaybe (recordsFinished fan))
                            , NonEmpty.nonEmpty (Task.unmerged fan)
                            ) of
     (True, _, _) ->
@@ -1099,34 +1099,6 @@ atMerge records fan = case ( Task.allParked fan
     (False, Just record, _) -> record
     (False, Nothing, Just tasks) -> AwaitMerge (withPrs fan tasks)
     (False, Nothing, Nothing) -> Run records
-
-{- | The task records a fan-out owes: each finished task's PR
-('recordsFinished'), then each delivery ('deliveries').
--}
-owedRecords :: TaskWork -> [(TaskId, Action)]
-owedRecords fan = recordsFinished fan <> deliveries fan
-
-{- | Each task whose PR is in review or CI and 'Task.ruledImportant', in
-the breakdown's order: the run delivers it, and the user merges its PR.
-'recordsFinished' delivers one with no PR recorded; a round in progress
-waits for its child.
--}
-deliveries :: TaskWork -> [(TaskId, Action)]
-deliveries fan =
-    [ (task.id, Run (one (recordTask task.id (Delivered pr)) Task.deliveredWhy))
-    | task <- Work.nodesOf Task.kind fan
-    , Task.ruledImportant fan task.id
-    , Just pr <- [awaitingMerge =<< Work.statusOf fan task.id]
-    ]
-  where
-    awaitingMerge = \case
-        InReview pr -> Just pr
-        InCi pr -> Just pr
-        Round _ -> Nothing
-        Merged _ -> Nothing
-        Kept _ -> Nothing
-        Parked _ _ -> Nothing
-        Delivered _ -> Nothing
 
 -- | Each task with its PR, which a run above can wait on: it cannot read the task ids.
 withPrs :: (Functor f) => TaskWork -> f TaskId -> f (TaskId, Maybe Url)
@@ -1137,15 +1109,16 @@ none ('State.Protocol.Handback' records the rest), in the breakdown's order.
 -}
 recordsFinished :: TaskWork -> [(TaskId, Action)]
 recordsFinished fan =
-    [ (task.id, Run (one (recordTask task.id recorded) why))
+    [ ( task.id
+      , Run
+            ( one
+                (recordTask task.id (InReview (Url "<url>")))
+                "its child finished: record its PR"
+            )
+      )
     | task <- Work.nodesOf Task.kind fan
     , Work.unrecorded Task.kind fan task.id
-    , let (recorded, why) = case Task.ruledImportant fan task.id of
-            True -> (Delivered pr, Task.deliveredWhy)
-            False -> (InReview pr, "its child finished: record its PR")
     ]
-  where
-    pr = Url "<url>"
 
 recordTask :: TaskId -> TaskState -> Text
 recordTask task recorded =

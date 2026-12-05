@@ -231,7 +231,8 @@ data Proposal = Proposal
     deriving stock (Eq, Show)
 
 {- | How much a ruling matters to the user: an 'Important' one is a call the
-user would want to see before the work merges.
+user would want to see, so it is listed first and bold in the PR body. It
+never holds a merge.
 -}
 data Weight = Routine | Important
     deriving stock (Eq, Ord, Show, Enum, Bounded)
