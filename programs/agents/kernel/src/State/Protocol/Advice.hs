@@ -177,6 +177,7 @@ import State.Run.Ask (
 import State.Run.Ask qualified as Ask
 import State.Run.Codec (
     reasonText,
+    stopText,
     taskIdText,
     taskStateArgs,
     taskStateName,
@@ -1756,7 +1757,7 @@ deliver start = \case
                 (Text.unwords [maybe (taskIdText task) urlText pr | (task, pr) <- toList tasks])
     Run (option :| []) -> "RUN " <> option.command
     Run (_ :| _ : _) -> "RUN one option below"
-    Stopped stop -> above ("STOP " <> reasonText stop.reason <> " " <> stop.why) (stopLine stop)
+    Stopped stop -> above ("STOP " <> stopText stop) (stopLine stop)
     Done end -> above ("DONE" <> named) (tokenWordText ReadyWord <> named)
       where
         named = foldMap (" " <>) (endRefs end)

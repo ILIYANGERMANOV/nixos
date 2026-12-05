@@ -6,6 +6,7 @@ watchdog wait, which the hooks and the log spell alike. The log's payload is "Da
 module State.Run.Codec (
     eventType,
     areaText,
+    stopText,
     reasonText,
     handoverReasonText,
     sliceEndingText,
@@ -94,6 +95,7 @@ eventType = \case
     Gapped _ -> "gap"
     Took scope outcome -> eventText (tookEvent scope outcome)
     Stopped _ -> "stop"
+    Reopened _ -> "reopened"
     Overridden _ _ -> "overridden"
     Refused _ -> "refused"
     Asked _ _ -> "asked"
@@ -284,6 +286,10 @@ waitingText :: Waiting -> Text
 waitingText = \case
     Ci -> "ci"
     Merge -> "merge"
+
+-- | A stop as a person reads it: its reason, then why.
+stopText :: Stop -> Text
+stopText stop = reasonText stop.reason <> " " <> stop.why
 
 reasonText :: StopReason -> Text
 reasonText = \case

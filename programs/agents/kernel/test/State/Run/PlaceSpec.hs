@@ -32,14 +32,18 @@ spec :: Spec
 spec = describe "State.Run.Place" $ do
     describe "relocate" $ do
         it "keeps a live run at the worktree it is at" $
-            relocate r1 Live w1 w1 [Held r1 "/n1"] `shouldBe` Stays
+            relocate r1 RunActive w1 w1 [Held r1 "/n1"] `shouldBe` Stays
         it "moves a live run to a worktree no live run holds" $
-            relocate r1 Live w1 w2 [] `shouldBe` Moves
+            relocate r1 RunActive w1 w2 [] `shouldBe` Moves
         it "refuses a worktree another live run holds, naming it" $
-            relocate r1 Live w1 w2 [Held r2 "/n2"]
+            relocate r1 RunActive w1 w2 [Held r2 "/n2"]
                 `shouldBe` Refused (HeldBy (Held r2 "/n2"))
-        it "refuses a run that ended, saying why" $
-            relocate r1 (Ended "finished") w1 w2 [] `shouldBe` Refused (RunEnded "finished")
+        it "refuses a stopped run, naming it and its stop, wherever it goes" $
+            [relocate r1 (RunStopped stop) w1 top [] | top <- [w1, w2]]
+                `shouldBe` replicate 2 (Refused (Stopped r1 stop))
+        it "refuses a finished run, wherever it goes" $
+            [relocate r1 RunFinished w1 top [] | top <- [w1, w2]]
+                `shouldBe` replicate 2 (Refused Finished)
     describe "heldBy" $
         it "names another live run, never the run itself" $
             (heldBy r1 [Held r1 "/n1"], heldBy r2 [Held r1 "/n1"])
@@ -112,7 +116,7 @@ spec = describe "State.Run.Place" $ do
             annotateShow placed
             assert
                 ( all
-                    (\w -> length [() | (Live, at) <- Map.elems placed, at == w] <= 1)
+                    (\w -> length [() | (RunActive, at) <- Map.elems placed, at == w] <= 1)
                     worktrees
                 )
 
@@ -132,10 +136,10 @@ genOp =
 
 -- | Each op as the shell decides it: a start by 'heldBy', a take-over or move by 'relocate'.
 applied ::
-    Map RunId (Liveness, AbsPath) -> (Int, Op) -> Map RunId (Liveness, AbsPath)
+    Map RunId (Standing, AbsPath) -> (Int, Op) -> Map RunId (Standing, AbsPath)
 applied placed (n, op) = case op of
     Start w -> case heldBy (idOf n) (heldAt (worktrees !! w)) of
-        Nothing -> Map.insert (idOf n) (Live, worktrees !! w) placed
+        Nothing -> Map.insert (idOf n) (RunActive, worktrees !! w) placed
         Just _ -> placed
     Take k w -> case Map.lookup (idOf k) placed of
         Nothing -> placed
@@ -143,9 +147,9 @@ applied placed (n, op) = case op of
             Stays -> placed
             Moves -> Map.insert (idOf k) (alive, worktrees !! w) placed
             Refused _ -> placed
-    End k -> Map.adjust (\(_, at) -> (Ended "finished", at)) (idOf k) placed
+    End k -> Map.adjust (\(_, at) -> (RunFinished, at)) (idOf k) placed
   where
-    heldAt w = [Held run "/notes" | (run, (Live, at)) <- Map.toList placed, at == w]
+    heldAt w = [Held run "/notes" | (run, (RunActive, at)) <- Map.toList placed, at == w]
 
 stop :: Stop
 stop = Stop Failed "no access"

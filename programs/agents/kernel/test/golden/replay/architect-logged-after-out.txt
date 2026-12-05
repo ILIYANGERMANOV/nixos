@@ -1,0 +1,35 @@
+== state show
+run: 00010203 (architect)
+step: out
+fuel: balanced
+answered:
+  00010203:3 Pick: Where does the CI work go? A) its own issue B) under the epic - A) its own issue, not linked to the epic
+hooks:
+  architect/research.spawned: the spawn hook, as the lead spawns a researcher
+  architect/research.handed_back: the handback hook, at its hand-back
+  review/review_code.spawned: the spawn hook, as the lead spawns a review-lead
+  review/review_code.handed_back: the handback hook, at its hand-back
+  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+
+== state next
+DONE /notes/notes.md
+  at the end: the flow is done
+  fuel: balanced
+
+== state resume
+resume run 00010203 (architect), finished at out, fuel balanced
+goal: none - log it: state record instructed goal '<the user's request, word for word>'
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+decisions (1, oldest first):
+  00010203:3 Pick: Where does the CI work go? A) its own issue B) under the epic - A) its own issue, not linked to the epic
+notes by topic: ci 1 (last 00010203:9)
+  load: state sql "select text from notes where run_id = '00010203' and topic = 'ci'"
+
+context map (load on demand, or in a subagent):
+  files (load: state artifact show <run:seq>, unless path only):
+    report 00010203:10 /notes/report.md 7 bytes
+  raw log: state dump 00010203
+

@@ -12,9 +12,15 @@ import State.Run.Event (
     Event (..),
     Handover (..),
     SessionId (..),
-    Stop (..),
  )
-import State.Run.EventGen (genSelfResume, genText, genVerbatim, line)
+import State.Run.EventGen (
+    genSelfResume,
+    genStanding,
+    genStop,
+    genText,
+    genVerbatim,
+    line,
+ )
 import State.Run.Fold (Standing (..))
 import State.Run.SelfResume (
     RelayRefusal (..),
@@ -236,12 +242,6 @@ genHandover =
                 <*> genVerbatim
                 <*> Gen.nonEmpty (Range.linear 1 2) genVerbatim
             )
-
-genStanding :: Gen Standing
-genStanding = Gen.choice [pure RunActive, pure RunFinished, RunStopped <$> genStop]
-
-genStop :: Gen Stop
-genStop = Stop <$> Gen.enumBounded <*> genText
 
 genDrain :: Gen Drain
 genDrain = Gen.element [Drained, Busy]

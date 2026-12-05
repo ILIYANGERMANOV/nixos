@@ -2,6 +2,8 @@ not_started
 started_twice
 other_run
 after_stop
+not_stopped
+after_finish
 no_edge
 not_skippable
 out_of_budget

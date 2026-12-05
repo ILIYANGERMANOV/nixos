@@ -36,7 +36,7 @@ import State.Run.EventGen (
     runId,
     sliceId,
  )
-import State.Run.Fold (Refusal (..))
+import State.Run.Fold (Barred (..), Refusal (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..))
 import State.Run.RunGen (g)
@@ -102,7 +102,9 @@ samples =
         [ NotStarted
         , StartedTwice
         , OtherRun run
-        , AfterStop (Stop Blocked "why")
+        , Barred (AfterStop (Stop Blocked "why"))
+        , Barred NotStopped
+        , Barred AfterFinish
         , NoEdge Out (EventName (StateName "plan") (OutcomeName "done"))
         , NotSkippable "engineer/ready"
         , OutOfBudget cap 3

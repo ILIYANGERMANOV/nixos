@@ -135,7 +135,11 @@ asking :: [Event] -> Gen (NonEmpty Envelope)
 asking events = do
     let first = line 1 started
     (rest, ended) <- go (replayed (first :| [])) [first] 2 events
-    stop <- Gen.element [[], [Event.Stopped (Stop Blocked "stuck")]]
+    -- A run that left its flow takes no stop: only a live one ends on one.
+    stop <-
+        if Fold.over (replayed (first :| rest))
+            then pure []
+            else Gen.element [[], [Event.Stopped (Stop Blocked "stuck")]]
     pure (first :| rest <> [line (ended + 1) event | ended > 1, event <- stop])
   where
     replayed = either (error . show) id . Fold.replay g

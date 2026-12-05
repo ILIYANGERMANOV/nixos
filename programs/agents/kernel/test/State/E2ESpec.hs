@@ -733,6 +733,47 @@ spec = describe "the state binary" $ do
             sort <$> readIORef codes `shouldReturn` [0, 2]
 
         it
+            "reopens a stopped run in a new worktree: refused without --reopen, then moved there where it stopped"
+            $ \repo -> do
+                old <- worktree repo "old"
+                run <- goalRun bin old
+                going <- succeeded =<< state bin old ["next"]
+                _ <-
+                    succeeded =<< state bin old ["stop", "replan", "the", "plan", "is", "wrong"]
+                new <- worktree repo "new"
+
+                refused <- state bin new ["init", "--resume", Text.unpack run]
+                printed <-
+                    succeeded
+                        =<< state
+                            bin
+                            new
+                            ["init", "--resume", Text.unpack run, "--reopen", "the plan holds"]
+                after <- succeeded =<< state bin new ["next"]
+                rows <- dumpOf bin new run
+
+                ( refused.code
+                    , drop 1 refused.err
+                    , take 1 printed
+                    , [ kind
+                      | row <- rows
+                      , kind <- ["\"reopened\"", "\"worktree_moved\""]
+                      , kind `Text.isInfixOf` row
+                      ]
+                    , take 1 after
+                    )
+                    `shouldBe` ( 2
+                               ,
+                                   [ "fix: state init --resume "
+                                        <> run
+                                        <> " --reopen \"<why>\" takes it over where it stopped"
+                                   ]
+                               , ["resumed " <> run]
+                               , ["\"reopened\"", "\"worktree_moved\""]
+                               , take 1 going
+                               )
+
+        it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
             $ \repo -> do
                 _ <- drive bin repo (Record ["fuel.set", "balanced"] : gathered)
@@ -829,7 +870,13 @@ spec = describe "the state binary" $ do
                 succeeded =<< state bin repo ["stop", "replan", "the", "plan", "is", "wrong"]
             refused <- state bin repo ["init", "--notes", repo.notes]
             (refused.code, drop 1 refused.err)
-                `shouldBe` (2, ["fix: state init --notes <a new dir> starts a new run"])
+                `shouldBe` ( 2
+                           ,
+                               [ "fix: state init --resume "
+                                    <> run
+                                    <> " --reopen \"<why>\" takes it over where it stopped"
+                               ]
+                           )
 
         it
             "fixes a refused event by the arrows this Fuel takes, never a skip it refuses"
@@ -4469,12 +4516,13 @@ lawRuns =
     [
         ( "an engineer run"
         , \bin repo -> do
-            _ <- drive bin repo balancedPath
-            for_
-                [ ["record", "gap", "the plan step was slow"]
-                , ["record", "stopgap", "a.b", "\"x\"", "--reason", "r"]
-                ]
-                (succeeded <=< state bin repo)
+            -- A stopgap is work, which a finished run refuses; a gap logs.
+            _ <-
+                drive
+                    bin
+                    repo
+                    (Record ["stopgap", "a.b", "\"x\"", "--reason", "r"] : balancedPath)
+            void (succeeded =<< state bin repo ["record", "gap", "the plan step was slow"])
         )
     , ("a 10x run at its fan-out", \bin repo -> void (tenXAtFanOut bin repo))
     ]
