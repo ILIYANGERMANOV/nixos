@@ -40,7 +40,7 @@ who owns each decision.
   commands, labels); mechanical internal names are yours.
   Once your plan is confirmed, or told to use your judgment, decide, never
   ask the user; `--important` flags a dangerous ruling (blockers.md). Each
-  ruling goes in the PR body's "Decided without you", IMPORTANT first, bold.
+  ruling goes in the PR body's "Decided without you", IMPORTANT ones first, each in bold.
 - **Facts are yours.** Research facts with researchers. Only you spawn them;
   workers never do.
 - **Workers stop on a blocker.** `state brief <role>` prints the stop rule into
