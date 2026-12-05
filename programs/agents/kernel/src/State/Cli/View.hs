@@ -477,10 +477,10 @@ sliceBrief steps g state agent slice =
     version = Slice.liveVersion state.slices slice
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
-would give it, where its run starts as to Fuel, the request in the user's
-words, the plan it carries out and when it is done, then the line that
-starts its run under this one. Unlike a task's child, nothing records its
-Fuel line for it.
+would give it, the request in the user's words, the plan it carries out and
+when it is done, then the line that starts its run under this one and, after
+it, what that new run records as to Fuel. Unlike a task's child, nothing
+records its Fuel line for it.
 -}
 untaskedBrief :: RunState -> AbsPath -> FlowName -> Text
 untaskedBrief state worktree = \case
@@ -500,17 +500,16 @@ reviewBrief :: RunState -> AbsPath -> Text
 reviewBrief state worktree =
     Text.unlines
         [ "Fuel: " <> maybe "<low|balanced|max>" fuelLabel state.fuel
-        , "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
         , "It reviews the parent run's requirements (state requirements lists them) and hands back once."
         , ""
+        , "cd "
+            <> pathWord (absPathText worktree)
+            <> " && "
+            <> Text.stripEnd (initLine state ReviewFlow "<dir>" Nothing)
+            <> " "
+            <> maybe "--base <branch>" (("--pr " <>) . urlText) (Fold.recordedPr state)
+        , fuelStep ReviewFlow
         ]
-        <> "cd "
-        <> pathWord (absPathText worktree)
-        <> " && "
-        <> Text.stripEnd (initLine state ReviewFlow "<dir>" Nothing)
-        <> " "
-        <> maybe "--base <branch>" (("--pr " <>) . urlText) (Fold.recordedPr state)
-        <> "\n"
 
 -- | A brief for a child engineer or 10x that takes no task.
 requestBrief :: RunState -> FlowName -> Text
@@ -519,11 +518,6 @@ requestBrief state flow =
         [ "Fuel: <low|balanced|max>"
         , "Base: <branch>"
         , "Branch: <branch>"
-        , case fixedFuel flow of
-            Nothing ->
-                "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
-            Just fuel ->
-                "Your run starts past fuel, at " <> fuelLabel fuel <> ": record no fuel.set."
         , ""
         , "## The user's words"
         , "<the request, verbatim>"
@@ -536,6 +530,18 @@ requestBrief state flow =
         , ""
         ]
         <> initLine state flow "<dir>" Nothing
+        <> fuelStep flow
+        <> "\n"
+
+{- | What a child run started by a brief's init line records as to Fuel. It
+follows the init line, never precedes it: a literal reader ran a fuel.set
+named above the line on the parent run, before the child's existed.
+-}
+fuelStep :: FlowName -> Text
+fuelStep flow = case fixedFuel flow of
+    Nothing -> "Then record the Fuel line: state record fuel.set <level>."
+    Just fuel ->
+        "Your run starts past fuel, at " <> fuelLabel fuel <> ": record no fuel.set."
 
 {- | A step runner's brief where the run is: the task text of the step the
 run is at, else of the step whose spawn led there, as a researcher's leads
