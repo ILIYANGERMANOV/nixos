@@ -933,12 +933,14 @@ spanEnd state span' spanEnding usage = (endSource,) <$> Fold.endSpan state span'
 {- | A slice's worker stopped with its span, as @state slice stopped@
 records it: none when the span works no slice of the plan, so a brief
 naming another never keeps its span open, or a stop the lead recorded
-holds already ('Slice.holds').
+holds already ('Slice.holds'). A run that is over moves no slice: only its
+span ends.
 -}
 sliceHalted :: RunState -> SpanLink -> [(Source, Event)]
 sliceHalted state link =
     [ (sliceStoppedSource link.run link.spanId, SliceMoved slice WorkerStopped)
-    | Just slice <- [Fold.spanSlice state link.spanId]
+    | not (Fold.over state)
+    , Just slice <- [Fold.spanSlice state link.spanId]
     , not (Slice.holds (Fold.fuelOf state) slice WorkerStopped state.slices)
     , Right _ <- [Work.known Slice.kind slice state.slices]
     ]
@@ -2419,7 +2421,7 @@ relayOutcome run = \case
     refusalOf = \case
         StoppedRun ->
             ( "the run is stopped (state stop)"
-            , "the user resumes it by hand, if at all: " <> resumeInit run
+            , "the user resumes it by hand, if at all: " <> reopenInit run "\"<why>\""
             )
         FinishedRun -> ("the run finished", "nothing to resume")
         AgentsAtWork ->

@@ -171,6 +171,7 @@ import State.Run.RunGen (
     toSlice,
     within,
  )
+import State.Run.Trigger (Trigger (ByInit))
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
@@ -1523,6 +1524,41 @@ spec = describe "State.Run.Fold" $ do
         (.at) <$> afterFinish (Noted "outcome" "shipped" mempty)
             `shouldBe` Right Out
 
+    it "logs a session's start and its restart after the run finished, still at out" $
+        map
+            (fmap (.at) . afterFinish)
+            [ SessionStarted (Session (Harness "claude-code") Nothing ByInit Nothing)
+            , Restarted
+            ]
+            `shouldBe` replicate 2 (Right Out)
+
+    it "keeps a span's end after the run finished, closing the span" $
+        (\state -> (state.at, state.workers))
+            <$> replay
+                g
+                ( logOf
+                    ( started :| fuelSet Balanced
+                        : spanOf "review-lead"
+                        : happyPath
+                            <> [SpanEnded (SpanId 2) NoHandback unreported]
+                    )
+                )
+            `shouldBe` Right (Out, [])
+
+    it "keeps a span's start and end after a stop, the run still stopped" $
+        (\state -> (state.stopped, state.workers))
+            <$> replay
+                g
+                ( logOf
+                    ( started :| fuelSet Balanced
+                        : [ Stopped stop
+                          , spanOf "fixer"
+                          , SpanEnded (SpanId 3) NoHandback unreported
+                          ]
+                    )
+                )
+            `shouldBe` Right (Just stop, [])
+
     it "warns of a refusal until the next event" $
         (.refused)
             <$> replay
@@ -1571,6 +1607,9 @@ spec = describe "State.Run.Fold" $ do
     -- The event, logged once the run walked its happy path to out.
     afterFinish event =
         replay g (logOf ((started :| fuelSet Balanced : happyPath) <> pure event))
+    spanOf role =
+        SpanStarted
+            (SpanStart (AgentRole role) (Harness "claude-code") "do it" Nothing Nothing)
 
 -- | The engineer's gather, past its Fuel step.
 gatherPlace :: Place

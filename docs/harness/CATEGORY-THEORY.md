@@ -349,7 +349,7 @@ Before its edge, each line meets one total table, the run's lifecycle
 
 | Effect | `RunActive` | `RunStopped s` | `RunFinished` |
 |---|---|---|---|
-| `Logs` (a refusal, feedback, a gap's move, an answer, a note, an artifact) | stays | stays | stays |
+| `Logs` (a refusal, feedback, an observation, a self-resume's step, a gap and its moves, a need's status, a void, an answer coming down, a note, an artifact; and what the hooks record on their own: a session's start and restart, a span's start and end, an agent's end) | stays | stays | stays |
 | `Works` (any other event) | stays | refused `after_stop` | refused `after_finish` |
 | `Stops s'` | `RunStopped s'` | refused `after_stop` | refused `after_finish` |
 | `Reopens` | refused `not_stopped` | `RunActive` | refused `after_finish` |
@@ -446,7 +446,7 @@ otherwise. Names are the current test names.
 | Idempotent append | a line whose id is already logged changes nothing | `FoldSpec` `append_is_idempotent_by_id`, "logs a hook record fired twice once" |
 | Void | a voided line replays as if never logged | `FoldSpec` `a_void_replays_as_the_line_never_logged` |
 | Total lifecycle | each effect has one row in each standing | `Run/LifecycleSpec.hs` "has one row for each effect in each standing"; `-Wall -Werror` refuses a missed event |
-| Freeze | a stop then a reopen leaves the run as it was; while stopped, nothing the run takes moves it | `FoldSpec` `a_stop_then_reopen_leaves_the_run_as_it_was_and_the_fold_law_holds`, `while_stopped_no_event_the_run_takes_moves_it` |
+| Freeze | a stop then a reopen leaves the run as it was; while stopped, nothing the run takes moves it | `FoldSpec` `a_stop_then_reopen_leaves_the_run_as_it_was`, `a_log_with_a_stop_and_reopen_is_a_fold`, `while_stopped_no_event_the_run_takes_moves_it` |
 | Reopen | a reopen takes any stopped run back to live; nothing leaves a finished run | `LifecycleSpec` "takes a stopped run back to live on a reopen, whatever stopped it", "never leaves a finished run" |
 | Total fold | an event with no edge where the run is gets a `Refusal`, never a throw | `FoldSpec` "refuses an event with no edge where the run is"; `-Wall -Werror` refuses a missed case |
 | Dense seq | a run's seqs run densely from 1 | the store throws on a gap or duplicate ([Events.hs][store]) |

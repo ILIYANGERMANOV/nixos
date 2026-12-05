@@ -42,8 +42,11 @@ data Barred
 
 {- | One row per event, no @_@: a new event gets its row before it builds.
 'Logs' holds what may land after a stop or the end: a refusal, feedback,
-what the harness saw, a gap and its status, a need's status, an answer
-coming down, a note and an artifact.
+what the harness saw, a self-resume's step, a gap and its moves, a need's
+status, a void, an answer coming down, a note and an artifact. What the
+harness hooks record on their own is 'Logs' too, as they fire in any
+standing: a session's start and its restart, a span's start and end, an
+agent ended with no hand-back.
 -}
 effectOf :: Event -> Effect
 effectOf = \case
@@ -58,6 +61,11 @@ effectOf = \case
     Answered {} -> Logs
     Noted {} -> Logs
     ArtifactLogged {} -> Logs
+    SessionStarted _ -> Logs
+    Restarted -> Logs
+    SpanStarted _ -> Logs
+    SpanEnded {} -> Logs
+    AgentEnded _ -> Logs
     Stopped stop -> Stops stop
     Reopened _ -> Reopens
     Started _ -> Works
@@ -80,16 +88,11 @@ effectOf = \case
     TaskAdded _ _ -> Works
     TaskChanged _ _ -> Works
     TaskDropped _ -> Works
-    Restarted -> Works
     WorkerHandedBack _ _ -> Works
-    AgentEnded _ -> Works
     Suspended _ _ -> Works
     Focused _ -> Works
     WorktreeMoved _ _ -> Works
     HandedOver _ -> Works
-    SessionStarted _ -> Works
-    SpanStarted _ -> Works
-    SpanEnded {} -> Works
     EpicMoved _ _ -> Works
     TaskHead _ _ -> Works
     TaskBaseChanged {} -> Works

@@ -274,8 +274,11 @@ from the same state.
   <child>`; the parent's log records `Resumed`.
 - **A stopped run.** A stop freezes the run: its questions (pending,
   forwarded, parked), tasks and place stay as they were. After a stop the
-  run still logs a refusal, feedback, a gap's move, an answer coming down, a
-  note or an artifact; any other event is refused `after_stop`.
+  run still logs a refusal, feedback, what the harness saw, a self-resume's
+  step, a gap and its moves, a need's status, a void, an answer coming
+  down, a note or an artifact. It logs what the hooks record on their own
+  too: a session's start and its restart, a span's start and end, an agent
+  ended with no hand-back. Any other event is refused `after_stop`.
   `state init --resume <run> --reopen "<why>"` logs `reopened` and takes the
   run over: `state next` gives the action at the step where it stopped. Any
   stop reason reopens. A finished run never does: it takes only those logged
