@@ -496,11 +496,12 @@ checks() {
 # The runs as `gh run list` gives them, newest first, at most --limit, those
 # of --branch and --commit only when given.
 run_list() {
-  local ids run objects=() out
+  local lines i objects=() out
   register_runs
-  ids=$(tac "$runs" | cut -f1)
-  for run in $ids; do
-    objects+=("$(run_object "$run")")
+  mapfile -t lines <"$runs"
+  # The register appends, so its last line is the newest run.
+  for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+    objects+=("$(run_object "${lines[i]%%$'\t'*}")")
   done
   out=$(jq -c -s --arg b "$on_branch" --arg c "$on_commit" --argjson l "$limit" \
     'map(select(($b == "" or .headBranch == $b) and ($c == "" or .headSha == $c))) | .[:$l]' <<<"${objects[*]-}")
