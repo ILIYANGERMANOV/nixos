@@ -623,7 +623,8 @@ jobReply steps name input call job = case job of
                             Nothing -> pure Quiet
                 Edits _ -> pure Quiet
                 Writes _ -> pure Quiet
-                Spawns spawned -> maybe Quiet Deny <$> spawnHeld call.session run spawned
+                Spawns spawned toolCall ->
+                    maybe Quiet Deny <$> spawnHeld call.session run spawned toolCall
             Nothing -> maybe Quiet Deny <$> unboundGate call slot gate
     Asks want ->
         callerBinding call >>= \(slot, bound) ->
@@ -685,8 +686,13 @@ contextLimits =
 naming the run: none for a run whose log does not read.
 -}
 spawnHeld ::
-    (Shell es) => Maybe SessionId -> RunId -> Maybe AgentRole -> Eff es (Maybe Text)
-spawnHeld session run spawned = do
+    (Shell es) =>
+    Maybe SessionId ->
+    RunId ->
+    Maybe AgentRole ->
+    Maybe ToolCallId ->
+    Eff es (Maybe Text)
+spawnHeld session run spawned toolCall = do
     launcher <- relayLauncher
     onLog (\_ loaded -> ([], Right (heldText launcher loaded))) run
         <&> either (const Nothing) (fmap (aboutRun run))
@@ -695,25 +701,35 @@ spawnHeld session run spawned = do
         Relay.spawnHeldText
             (Relay.modeOf session (keptLines loaded))
             (relayEnding launcher loaded)
-            <$> spawnRefusalIn session loaded spawned
+            <$> spawnRefusalIn session loaded spawned toolCall
 
 -- | The launcher @AGENT_RELAY@ names, which starts a successor session: none when unset or empty.
 relayLauncher :: (Shell es) => Eff es (Maybe Text)
 relayLauncher =
     fmap Text.pack . Monad.mfilter (not . null) <$> lookupEnv "AGENT_RELAY"
 
-{- | Why the run refuses this session's spawn of this role: none once the
-run is over.
+{- | Why the run refuses this session's spawn of this role, by this call:
+none once the run is over. The spawn and route hooks both ask, in either
+order, so the call's own span, which the spawn hook logs, is left out.
 -}
 spawnRefusalIn ::
-    Maybe SessionId -> Loaded -> Maybe AgentRole -> Maybe SpawnRefusal
-spawnRefusalIn session run spawned
+    Maybe SessionId ->
+    Loaded ->
+    Maybe AgentRole ->
+    Maybe ToolCallId ->
+    Maybe SpawnRefusal
+spawnRefusalIn session run spawned toolCall
     | Fold.over run.state = Nothing
     | otherwise =
         Relay.spawnRefusal
-            (Relay.modeOf session (keptLines run))
+            (Relay.modeOf session logged)
+            (Relay.owing session (filter (not . ownSpan) logged))
             (Relay.childLeadsAtWork run.state)
             spawned
+  where
+    logged = keptLines run
+    ownSpan envelope =
+        Just envelope.source == (spanStartedSource run.state.run <$> toolCall)
 
 -- | Marks the caller a lead of the skill it began; a disk error is told, the skill begins regardless.
 markLead :: (Shell es) => Call -> LeadSkill -> Eff es Text
@@ -856,12 +872,12 @@ wantAt steps name call want bound linked = case want of
     Hook.HandedBack {} -> atRun steps name call want bound
     ResumeRun _ -> atRun steps name call want bound
     -- The route hook denies an unbound lead's spawn: no agent runs, so its run records none.
-    SpawnRole role _ -> case bound of
+    SpawnRole role spawn -> case bound of
         Just _ -> atRun steps name call want bound
         Nothing ->
             slotFor call.session (keyOf call.agent)
                 >>= \slot ->
-                    unboundGate call slot (Spawns role) >>= \case
+                    unboundGate call slot (Spawns role ((.toolCall) <$> spawn)) >>= \case
                         Just _ -> pure ""
                         Nothing -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
@@ -1494,7 +1510,7 @@ runAnswer steps call found want = case want of
                                     <> adviceText
                                     <> foldMap (<> "\n") warning
                                 )
-        onHook facts.pr $ \stamp run -> case spawnRefusalIn stamp.session run spawned of
+        onHook facts.pr $ \stamp run -> case spawnRefusalIn stamp.session run spawned ((.toolCall) <$> spawn) of
             -- The route hook denies it: the refusal is logged in place of a span, as no agent runs.
             Just why ->
                 either

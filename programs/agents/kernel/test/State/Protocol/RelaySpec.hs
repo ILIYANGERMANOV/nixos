@@ -11,10 +11,18 @@ import State.Run.Event (
     Envelope (..),
     Event (..),
     Handover (..),
+    Harness (..),
     SessionId (..),
+    SpanStart (..),
     Stop (..),
  )
-import State.Run.EventGen (genSelfResume, genText, genVerbatim, line)
+import State.Run.EventGen (
+    genSelfResume,
+    genTaskRef,
+    genText,
+    genVerbatim,
+    line,
+ )
 import State.Run.Fold (Standing (..))
 import State.Run.SelfResume (
     RelayRefusal (..),
@@ -145,14 +153,62 @@ spec = describe "State.Protocol.Relay" $ do
                 leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
                 role <- forAll (Gen.maybe genRole)
                 cover 10 "a researcher" (role == Just researcher)
-                spawnRefusal (HandsOver handing) leadsAtWork role
+                spawnRefusal (HandsOver handing) OwesNone leadsAtWork role
                     === if role == Just researcher then Nothing else Just Draining
+
+        it "lets a drain that owes a spawn spawn any role, below the cap" . hedgehog $ do
+            leadsAtWork <- forAll (Gen.integral (Range.linear 0 9))
+            role <- forAll (Gen.maybe genRole)
+            spawnRefusal (HandsOver Drains) Owes leadsAtWork role === Nothing
+            spawnRefusal (HandsOver HandedOn) Owes leadsAtWork role
+                === if role == Just researcher then Nothing else Just Draining
+
+    describe "owing" $ do
+        it
+            "owes a spawn per task recorded spawning before the drain, less the lead's spawns, never one recorded since"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                recorded <- forAll (Gen.int (Range.linear 0 4))
+                spawnedBefore <- forAll (Gen.int (Range.linear 0 4))
+                recordedSince <- forAll (Gen.int (Range.linear 0 4))
+                spawnedSince <- forAll (Gen.int (Range.linear 0 4))
+                task <- forAll genTaskRef
+                role <- forAll (Gen.filter (/= researcher) genRole)
+                let drain = SelfResumed (DrainStarted (Tokens 1))
+                    records n = replicate n (Spawning task)
+                    spawns n = replicate n (leadSpawn role)
+                    logged =
+                        events
+                            <> records recorded
+                            <> spawns spawnedBefore
+                            <> [drain]
+                            <> records recordedSince
+                            <> spawns spawnedSince
+                cover 10 "owes" (spawnedBefore + spawnedSince < recorded)
+                owing Nothing (numbered logged)
+                    === if spawnedBefore + spawnedSince < recorded then Owes else OwesNone
+
+        it "owes nothing once a restart freed the tasks, nor a researcher's spawn pays"
+            . hedgehog
+            $ do
+                events <- forAll genLog
+                task <- forAll genTaskRef
+                let drain = SelfResumed (DrainStarted (Tokens 1))
+                    owes = owing Nothing . numbered . (events <>)
+                ( owes [Spawning task, drain, leadSpawn researcher]
+                    , owes [Spawning task, Restarted, drain]
+                    , owes [Spawning task, drain, leadSpawn (AgentRole "engineer")]
+                    , owes [drain, Spawning task]
+                    )
+                    === (Owes, OwesNone, OwesNone, OwesNone)
 
     describe "the 10x cap" $ do
         it "refuses a child lead past 10 at work, and no other role" . hedgehog $ do
             leadsAtWork <- forAll (Gen.integral (Range.linear 0 20))
             role <- forAll genRole
-            let refused = spawnRefusal Leads leadsAtWork (Just role)
+            owed <- forAll (Gen.element [Owes, OwesNone])
+            let refused = spawnRefusal Leads owed leadsAtWork (Just role)
             cover 10 "at the cap" (leadsAtWork >= maxChildLeads)
             refused
                 === if role == AgentRole "engineer" && leadsAtWork >= maxChildLeads
@@ -227,6 +283,18 @@ genLog = do
                 , (1, pure Restarted)
                 ]
             )
+
+-- | The lead's own spawn of this role: its span under no other.
+leadSpawn :: AgentRole -> Event
+leadSpawn role =
+    SpanStarted
+        SpanStart
+            { role
+            , harness = Harness "claude-code"
+            , brief = "Work."
+            , parent = Nothing
+            , model = Nothing
+            }
 
 genHandover :: Gen Event
 genHandover =

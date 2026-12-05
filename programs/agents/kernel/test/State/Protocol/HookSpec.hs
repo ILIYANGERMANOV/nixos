@@ -482,7 +482,9 @@ spec = describe "the hooks" $ do
 
         it "routes an edit, a write and a spawn, for the gate to weigh" $
             map (\tool -> shell Nothing tool "") [Edit, Write, Delegate]
-                `shouldBe` map (Right . Just . Routes) [Edits Nothing, Writes Nothing, Spawns Nothing]
+                `shouldBe` map
+                    (Right . Just . Routes)
+                    [Edits Nothing, Writes Nothing, Spawns Nothing Nothing]
 
         it
             "routes an edit or write with its file, joined to the caller's directory when relative"
