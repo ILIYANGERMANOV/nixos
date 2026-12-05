@@ -116,7 +116,7 @@ Unranked, save the first: easy work through tools is the core principle, and the
   It is one simple rule, easy for a weak model to follow.
   The goal: work outside the scope becomes a follow-up issue.
   A dangerous decision is still made: an irreversible data or stored-format change, auth, secrets or a deploy.
-  The goal: it is flagged IMPORTANT, and its PR is left unmerged for the user.
+  The goal: it is flagged IMPORTANT, in bold in its PR body, and never blocks a merge.
   The goal: the end report lists all decisions, IMPORTANT first.
   The user may check in and correct a decision; nobody has to watch.
   The goal: each decision is visible in the PR body and in `state`.

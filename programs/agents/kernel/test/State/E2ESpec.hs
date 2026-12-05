@@ -1720,7 +1720,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` ["stopped", "HANDBACK FAILED no access", "Run: " <> child, ruling]
 
             it
-                "lists a child's IMPORTANT ruling first, and delivers its task instead of merging it"
+                "lists a child's IMPORTANT ruling first, and merges its task like any other"
                 $ \repo -> do
                     parent <- tenXAtFanOut bin repo
                     _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
@@ -1763,16 +1763,12 @@ spec = describe "the state binary" $ do
                                     (Text.unlines (["READY " <> prUrl, "Run: " <> child] <> map Text.strip rulings))
                                 )
                                 ["handback", "engineer"]
-                    fix <- fixOf bin repo ["record", "task", "t1", "merged", prUrlString]
-                    advised <- succeeded =<< state bin repo ["next"]
-                    (rulings, fix, take 1 advised)
-                        `shouldBe` (
-                                       [ "  Ruling IMPORTANT " <> important <> " Pick: sqlite - one file - a migration"
-                                       , "  Ruling " <> routine <> " Pick: zod - already used - none"
-                                       ]
-                                   , "state record task t1 delivered " <> prUrl
-                                   , ["RUN state record task t1 delivered " <> prUrl]
-                                   )
+                    _ <-
+                        succeeded =<< state bin repo ["record", "task", "t1", "merged", prUrlString]
+                    rulings
+                        `shouldBe` [ "  Ruling IMPORTANT " <> important <> " Pick: sqlite - one file - a migration"
+                                   , "  Ruling " <> routine <> " Pick: zod - already used - none"
+                                   ]
 
         describe "an engineer's slices" $ do
             it

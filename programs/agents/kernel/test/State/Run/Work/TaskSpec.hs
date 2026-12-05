@@ -429,16 +429,9 @@ spec = describe "State.Run.Work.Task" $ do
         it "is ruled important only when its child's READY carried such a ruling" $
             map (fmap (`ruledImportant` t1) . finishedAs) [Routine, Important]
                 `shouldBe` [Right False, Right True]
-        it "is refused a merge, the fix its delivery" $
-            (finishedAs Important >>= moved 4 t1 (Merged (Url "https://pr/1")))
-                `shouldBe` Left (RuledImportant t1 (Just (Url "https://pr/1")))
-        it "keeps the round from ending until it is delivered" $
-            map
-                (>>= closed)
-                [ finishedAs Important
-                , finishedAs Important >>= moved 4 t1 (Delivered (Url "https://pr/1"))
-                ]
-                `shouldBe` [Left (RuledImportant t1 (Just (Url "https://pr/1"))), Right ()]
+        it "merges like any other, and its round closes" $
+            (finishedAs Important >>= moved 4 t1 (Merged (Url "https://pr/1")) >>= closed)
+                `shouldBe` Right ()
         it
             "makes its run's READY important to the run above, naming the task and its PR"
             $ map
@@ -452,7 +445,10 @@ spec = describe "State.Run.Work.Task" $ do
                 )
                 [Routine, Important]
                 `shouldBe` [ Right (Right [])
-                           , Right (Right ["task t1 https://pr/1: " <> deliveredWhy])
+                           , Right
+                                ( Right
+                                    ["task t1 https://pr/1: a ruling on its work is IMPORTANT: bold in its PR body"]
+                                )
                            ]
 
     describe "a base change" $ do

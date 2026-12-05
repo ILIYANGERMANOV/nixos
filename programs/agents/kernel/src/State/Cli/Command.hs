@@ -209,8 +209,7 @@ import State.Run.Event (
     Task (..),
     TaskId (..),
     TaskNo,
-    TaskState (Delivered, Kept),
-    Url (..),
+    TaskState (Kept),
     Verbatim,
     parseRunId,
     parseRunLabel,
@@ -737,7 +736,7 @@ commandInfo steps scope =
                         Routine
                         Important
                         ( Optparse.long "important"
-                            <> Optparse.help "listed first: the user sees it before a merge"
+                            <> Optparse.help "listed first, bold in the PR body"
                         )
                     <*> optional raiseOption
             , sub "retry" "Retry a stopped child's task, printing its brief" $
@@ -2173,15 +2172,6 @@ explain g fuel at = \case
                     <> ": a merged task moves no more"
                 )
                 "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
-        Task.RuledImportant task url ->
-            refused
-                ("task " <> Codec.taskIdText task <> " merged")
-                Task.deliveredWhy
-                ( "state record task "
-                    <> Codec.taskIdText task
-                    <> " "
-                    <> Codec.taskStateArgs (Delivered (fromMaybe (Url "<url>") url))
-                )
     SliceRefused refusal -> sliceRefused refusal
     NoSlice ->
         refused
@@ -2570,7 +2560,6 @@ refusalCode =
                 Task.NotARound {} -> "not_a_round"
                 Task.NotItsRound {} -> "not_its_round"
                 Task.TaskMerged {} -> "task_merged"
-                Task.RuledImportant {} -> "ruled_important"
                 Task.NoTaskAdded -> "no_task_added"
                 Task.Taken {} -> "task_id_taken"
             SliceRefused inner -> spanCode Slice.kind.noun inner
