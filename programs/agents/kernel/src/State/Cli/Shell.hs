@@ -134,6 +134,7 @@ import State.Cli.Command (
     pathWord,
     refusalCode,
     refusedNote,
+    reopenInit,
     resumeInit,
     retryOf,
     reviewInitFix,
@@ -300,6 +301,7 @@ import State.Run.Ask qualified as Ask
 import State.Run.Card qualified as Card
 import State.Run.Codec (
     eventType,
+    stopText,
     taskIdText,
  )
 import State.Run.Codec qualified as Codec
@@ -372,9 +374,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
 import State.Run.Observation qualified as Observation
 import State.Run.Place (
-    Liveness (..),
     Relocation (Moves, Stays),
-    liveness,
     relocate,
  )
 import State.Run.Place qualified as Place
@@ -933,12 +933,14 @@ spanEnd state span' spanEnding usage = (endSource,) <$> Fold.endSpan state span'
 {- | A slice's worker stopped with its span, as @state slice stopped@
 records it: none when the span works no slice of the plan, so a brief
 naming another never keeps its span open, or a stop the lead recorded
-holds already ('Slice.holds').
+holds already ('Slice.holds'). A run that is over moves no slice: only its
+span ends.
 -}
 sliceHalted :: RunState -> SpanLink -> [(Source, Event)]
 sliceHalted state link =
     [ (sliceStoppedSource link.run link.spanId, SliceMoved slice WorkerStopped)
-    | Just slice <- [Fold.spanSlice state link.spanId]
+    | not (Fold.over state)
+    , Just slice <- [Fold.spanSlice state link.spanId]
     , not (Slice.holds (Fold.fuelOf state) slice WorkerStopped state.slices)
     , Right _ <- [Work.known Slice.kind slice state.slices]
     ]
@@ -1724,7 +1726,7 @@ execute steps = \case
             scopeRuns top args >>= \case
                 True -> execute steps Next
                 False -> saying (initRun top args)
-    InitResume run -> saying $ inWorktree (takeOverRun run)
+    InitResume run reopen -> saying $ inWorktree (takeOverRun run reopen)
     Move target -> saying $ inWorktree (`moveRun` target)
     Focus target summary ->
         saying $
@@ -2419,7 +2421,7 @@ relayOutcome run = \case
     refusalOf = \case
         StoppedRun ->
             ( "the run is stopped (state stop)"
-            , "the user resumes it by hand, if at all: " <> resumeInit run
+            , "the user resumes it by hand, if at all: " <> reopenInit run "\"<why>\""
             )
         FinishedRun -> ("the run finished", "nothing to resume")
         AgentsAtWork ->
@@ -4065,7 +4067,9 @@ or replay holds no worktree, as a dead run must never block one.
 -}
 heldIn :: [(RunId, Either Log.Unread Log.Logged)] -> [Place.Held]
 heldIn logs =
-    [Place.Held state.run state.start.notes | (state, Live, _) <- placedStates logs]
+    [ Place.Held state.run state.start.notes
+    | (state, Fold.RunActive, _) <- placedStates logs
+    ]
 
 {- | The run here: the live run the store places at this worktree's top,
 else the run it placed there last, which ended.
@@ -4220,13 +4224,14 @@ initRun here args = do
         Place.Refuse holder -> Left (initRefused principal ("--notes " <> Text.pack notes) holder)
     notesHeld home worktree runs =
         case ( [ (state, at)
-               | (state, Live, at) <- runs
+               | (state, Fold.RunActive, at) <- runs
                , at == worktree || Just at == ownWorktree home state.run
                ]
-             , [(state, at) | (state, Live, at) <- runs, at /= worktree]
-             , [ (state, why)
-               | (state, Ended why, at) <- runs
+             , [(state, at) | (state, Fold.RunActive, at) <- runs, at /= worktree]
+             , [ (state, refusal)
+               | (state, standing, at) <- runs
                , at == worktree || Just at == ownWorktree home state.run
+               , Just refusal <- [Place.ended state.run standing]
                ]
              ) of
             ((state, at) : _, _, _) -> Right (Just (state.run, at))
@@ -4240,11 +4245,11 @@ initRun here args = do
                         (resumeInit state.run)
                     )
             -- One that ended leaves its notes to no other start here: a 10x's next round gives its engineer a fresh dir.
-            ([], [], (state, why) : _) ->
+            ([], [], (state, refusal) : _) ->
                 Left
                     ( placeRefused
                         ("--notes " <> Text.pack notes <> ", run " <> runIdText state.run)
-                        (Place.RunEnded why)
+                        refusal
                     )
             ([], [], []) -> Right Nothing
 
@@ -4353,11 +4358,11 @@ initRefused principal what held = case principal of
     ByUser _ -> placeRefused what (Place.HeldBy held)
     ByCaller _ -> placeRefused what (Place.HeldBy held)
 
--- | Each run's state, liveness and the worktree its log places it at; one that does not read or replay is none.
+-- | Each run's state, standing and the worktree its log places it at; one that does not read or replay is none.
 placedStates ::
-    [(RunId, Either Log.Unread Log.Logged)] -> [(RunState, Liveness, AbsPath)]
+    [(RunId, Either Log.Unread Log.Logged)] -> [(RunState, Fold.Standing, AbsPath)]
 placedStates logs =
-    [ (state, liveness state, worktreeOf state.start (first :| rest))
+    [ (state, Fold.standingOf state, worktreeOf state.start (first :| rest))
     | (run, Right Log.Logged {events = first : rest}) <- logs
     , Right (_, state) <- [replayed run (first :| rest)]
     ]
@@ -4368,11 +4373,17 @@ named: an init's notes dir, the run taken over, a move's target.
 -}
 placeRefused :: Text -> Place.Refusal -> Failure
 placeRefused what = \case
-    Place.RunEnded why ->
+    Place.Stopped run stop ->
         Failure
             BadInput
             what
-            ("it " <> why <> ", so it works in no worktree")
+            ("it stopped: " <> stopText stop <> ", so it works in no worktree")
+            (reopenInit run "\"<why>\"" <> " takes it over where it stopped")
+    Place.Finished ->
+        Failure
+            BadInput
+            what
+            "it finished, so it works in no worktree"
             "state init --notes <a new dir> starts a new run"
     Place.HeldBy held ->
         Failure
@@ -4390,15 +4401,17 @@ holds held =
         <> Text.pack held.notes
 
 {- | @state init --resume <run>@: the run taken over at this worktree, from
-any other, even one removed: moved here ('relocated'), its registered files
+any other, even one removed: a stopped one reopened when @--reopen@ says
+why, moved here ('relocated'), its registered files
 the notes dir lost restored ('restored'), its run line printed, which binds
 the caller ('Hook.bindOf'), then its resume packet and the run line again:
 the bind survives a @head@ or a @tail@ of the long output. A child the log places
 in a worktree of its own resumes there, which the @cd@ line names; one whose
 worktree is gone is told how to add it back.
 -}
-takeOverRun :: (Shell es) => RunId -> FilePath -> Eff es (Either Failure Text)
-takeOverRun run here = do
+takeOverRun ::
+    (Shell es) => RunId -> Maybe Text -> FilePath -> Eff es (Either Failure Text)
+takeOverRun run reopen here = do
     own <- (`ownWorktree` run) <$> stateHomeHere
     at <-
         onLog
@@ -4411,7 +4424,7 @@ takeOverRun run here = do
         _ -> takenOver (topPath here) ""
   where
     takenOver top cd =
-        either (pure . Left) (relocated ("run " <> runIdText run) run) top >>= \case
+        either (pure . Left) (relocated ("run " <> runIdText run) run reopen) top >>= \case
             Left failure -> pure (Left failure)
             Right loaded -> do
                 files <- restored loaded
@@ -4430,7 +4443,7 @@ takeOverRun run here = do
             ( "git worktree prune && git worktree add --detach "
                 <> pathWord (absPathText path)
                 <> ", then "
-                <> resumeInit run
+                <> maybe (resumeInit run) (reopenInit run . shellWord) reopen
             )
 
 -- | What init prints of its run: the verb and the run, then the binding line a hook parses ('Hook.bindOf').
@@ -4439,31 +4452,37 @@ runLines verb run =
     Text.unlines [verb <> " " <> runIdText run, renderBinding run]
 
 {- | The run placed at this worktree, under the store's write lock over the
-live runs there ('relocate'): its move logged when it was elsewhere. Its
-log as it was before the move.
+live runs there ('relocate'): reopened first when a why is given, then its
+move logged when it was elsewhere, in one append. The fold alone refuses a
+reopen: of a run that did not stop, or that finished. Its log as it was
+before.
 -}
 relocated ::
-    (Shell es) => Text -> RunId -> AbsPath -> Eff es (Either Failure Loaded)
-relocated what run top = do
+    (Shell es) =>
+    Text -> RunId -> Maybe Text -> AbsPath -> Eff es (Either Failure Loaded)
+relocated what run reopen top = do
     repo <- FileSystem.inDirectory (absPathText top) originRepoHere
     onLogAt
         top
         ( \held stamp loaded ->
-            case relocate
-                run
-                (liveness loaded.state)
-                (worktreeOf loaded.state.start loaded.logged)
-                top
-                held of
-                Stays -> ([], Right loaded)
-                Moves ->
+            let reopening = maybe [] (pure . Reopened) reopen
+                logging events =
                     (loaded <$)
-                        <$> record
-                            stamp
-                            loaded
-                            (repeat Cli)
-                            (Right (Plan [WorktreeMoved top repo] (\_ _ -> mempty)))
-                Place.Refused refusal -> ([], Left (placeRefused what refusal))
+                        <$> record stamp loaded (repeat Cli) (Right (Plan events (\_ _ -> mempty)))
+             in case commit stamp loaded (map (Cli,) reopening) of
+                    Left refusal ->
+                        (loaded <$)
+                            <$> record stamp loaded [] (Left (Refusing (FoldRefused refusal)))
+                    Right (_, reopened) ->
+                        case relocate
+                            run
+                            (Fold.standingOf reopened.state)
+                            (worktreeOf loaded.state.start loaded.logged)
+                            top
+                            held of
+                            Stays -> logging reopening
+                            Moves -> logging (reopening <> [WorktreeMoved top repo])
+                            Place.Refused refusal -> ([], Left (placeRefused what refusal))
         )
         run
         <&> \case
@@ -4530,7 +4549,7 @@ moveRun here target = do
         <*> (topPath =<< elsewhere =<< to) of
         Left failure -> pure (Left failure)
         Right (moving, toTop) ->
-            relocated (Text.pack target) moving toTop
+            relocated (Text.pack target) moving Nothing toTop
                 <&> fmap
                     ( const
                         ("moved " <> runIdText moving <> " to " <> pathText toTop <> "\n" <> nextLine)

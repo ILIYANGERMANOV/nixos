@@ -326,6 +326,16 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             said <- succeeded =<< state world ["next"]
 
             filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
+
+        it "ends a worker's span the lead stops after the run stopped, moving no slice" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< state world ["stop", "blocked", "no", "access"]
+
+            _ <- succeeded =<< hook world "stop" (stopCall "a1")
+
+            (,) <$> count "slice_stopped" world <*> count "span_ended" world
+                `shouldReturn` (0, 1)
   where
     -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]

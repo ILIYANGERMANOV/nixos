@@ -44,7 +44,7 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (roleText)
 import State.Category.Fuel (fuelName)
 import State.Category.Step (SomeOutcome (..), stateNameText)
-import State.Cli.Command (pathWord, resumeInit)
+import State.Cli.Command (pathWord, reopenInit, resumeInit)
 import State.Cli.View (
     answerLine,
     epicRow,
@@ -331,19 +331,28 @@ place input =
     (worktree, repo) = placeOf input.state.start (kept input)
 
 {- | How a fresh session takes an active run over, from any worktree: only
-init binds a session. A run that ended takes no one over.
+init binds a session. A stopped run is reopened first, saying why; a
+finished one takes no one over.
 -}
 takeOver :: Input -> [Text]
 takeOver input = case standingOf input.state of
     RunActive ->
         [ "take over: "
-            <> resumeInit input.state.run
+            <> resumeInit run
             <> "   (takes run "
-            <> runIdText input.state.run
+            <> runIdText run
             <> " over in this worktree, binds this session)"
         ]
-    RunStopped _ -> []
+    RunStopped _ ->
+        [ "reopen: "
+            <> reopenInit run "\"<why>\""
+            <> "   (takes stopped run "
+            <> runIdText run
+            <> " over where it stopped, binds this session)"
+        ]
     RunFinished -> []
+  where
+    run = input.state.run
 
 -- | The latest handover: why, its summary and its next steps, in full.
 handover :: Input -> [Text]

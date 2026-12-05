@@ -253,8 +253,10 @@ data Event
       in: the one event that moves the run. 'tookEvent' is its name on the wire.
       -}
       Took ScopePath AnyOutcome
-    | -- | Terminal: it ends every question still pending too.
+    | -- | The run stops: frozen, it keeps every question and task as they stand.
       Stopped Stop
+    | -- | A stopped run goes on where it stopped, and why (@state init --resume --reopen@).
+      Reopened Text
     | {- | A question for this run to rule on or forward: its own, or one handed
       up to it, under the id it was first asked by, and the labels it was
       asked with. The fold reads the 'Asking' alone.
@@ -686,6 +688,7 @@ labelsOf = \case
     Gapped {} -> mempty
     Took {} -> mempty
     Stopped {} -> mempty
+    Reopened {} -> mempty
     RetaggedSecurity {} -> mempty
     RuledOn {} -> mempty
     Forwarded {} -> mempty
@@ -750,6 +753,7 @@ isObservation = \case
     Gapped {} -> False
     Took {} -> False
     Stopped {} -> False
+    Reopened {} -> False
     RetaggedSecurity {} -> False
     RuledOn {} -> False
     Forwarded {} -> False

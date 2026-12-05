@@ -90,7 +90,7 @@ only picks what the advice offers at the used-up step
 | Mode | Offers | Used where | Why |
 |---|---|---|---|
 | Refuse | the loop's exits | re-reviews | a review loop has a safe exit: `pick.final` |
-| Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds | going on without a person would waste work |
+| Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds | going on without a person would waste work. The stop freezes the run; `state init --resume <run> --reopen "<why>"` takes it on where it stopped |
 | Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions, chief requests | more may be fine, but the user decides |
 
 An `extend` grants again every extendable meter that holds the run

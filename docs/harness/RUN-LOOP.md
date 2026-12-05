@@ -84,7 +84,7 @@ state next = load the log -> settledAdvice (record due events) -> advise -> held
 | `PARKED <qid> <why>` | the run's own question is parked above it | waits for the answer |
 | `AWAIT <ci\|merge\|worker\|children> <refs>` | the run waits on something outside it | ends its turn; a hook or the parent wakes it |
 | `RESUME <child> <with>` | a child run can go on: its answer came, or its CI | resumes that child |
-| `STOP <reason> <why>` | the run stopped (`blocked`, `failed`, `replan`, `rounds`) | reports it |
+| `STOP <reason> <why>` | the run stopped (`blocked`, `failed`, `replan`, `rounds`): a stop freezes it, for a reopen | reports it |
 | `DONE <refs>` | the run reached its end | reports what it names (a PR url, notes) |
 | `HANDBACK <line>` | a run with a caller: its own form of ASK, AWAIT, STOP or DONE | hands back to its caller with `<line>` |
 
@@ -163,7 +163,7 @@ To look inside a run, or keep what a fresh agent needs:
 | `state tasks` | prints each request's card, then each child run, with resume advice for a stopped one |
 | `state render mermaid --flow <f>` | prints the flow's graph (the flow, not one run's walk through it) |
 | `state init --goal "<goal>"` | logs `started` with the git top as `worktree` and `origin`'s GitHub `owner/name` as `repo`, then the goal word for word as an `instructed` goal |
-| `state init --resume <run>` | takes the run over in this worktree, from any other, even a removed one: logs `worktree_moved` when it moves, restores the registered files its notes dir lost, binds the session and prints the resume packet |
+| `state init --resume <run> [--reopen "<why>"]` | takes the run over in this worktree, from any other, even a removed one: logs `worktree_moved` when it moves, restores the registered files its notes dir lost, binds the session and prints the resume packet. A stopped run is refused unless `--reopen` names why: then `reopened` is logged first, in the same transaction, and the run goes on where it stopped. A live run given `--reopen`, or a finished run, is refused |
 | `state move <dir>` | logs `worktree_moved`: the run now lives in that worktree |
 | `state artifact <path\|url> --kind <k> [--span <seq>]` | logs `artifact`, made by that span when `--span` names one. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
 | `state artifact show <run:seq>` | prints an artifact's stored bytes or its URL; exit 3 when its bytes were not stored, 4 when the line is no artifact |
@@ -186,7 +186,7 @@ To look inside a run, or keep what a fresh agent needs:
 | `state record instructed <goal\|scope\|rule\|permission> '<words>' [--replaces <seq>]` | logs `instructed`: the user's instruction word for word; `--replaces` retires an earlier one. `goal` only when the user changes the goal. `state record --help` glosses each kind and says which row holds which fact |
 | `state record user_needed '<text>' [--blocks t3,t4] [--url <u>]`, `state record user_needed <run:seq> --done [--note <n>]` | logs `user_needed` the moment the user must do something by hand, and `user_needed_done` in the need's own run once it is done. It tells no one: still ask or hand back |
 | `state record stopgap <key> <json>\|--unset [--task <id>] --reason <r>` | logs `stopgap_set` or `stopgap_unset`: a keyed value read back later, `--unset` when it ends. Last resort: only when no typed command fits; prose context is a `note`. Never a secret. The value is I-JSON (RFC 7493), at most 1024 bytes; the kernel never reads it |
-| `state resume [<run>] [--until <seq>]` | prints the packet a fresh agent resumes from: the take-over command, the goal (a spawned lead's is its brief), the user's instructions, the last handover's summary and next steps, what moved since it, where the run works, the plan and notes to read first, owed work (with what the user must do by hand), epics, tasks with their base, PR and head (a replaced breakdown's too, as they stood), questions, every decision oldest first, open workers, blocker gaps, stopgaps, notes, then a context map of every other file, URL, child run and session with the command that loads it. With no run named, the run `STATE_SESSION` is bound to, else the live run the run store places at this worktree. The harness's adapter sets `STATE_SESSION` for each shell. `--until <seq>` prints it as it was after that line. A line it cannot read refuses it |
+| `state resume [<run>] [--until <seq>]` | prints the packet a fresh agent resumes from: the take-over command (with `--reopen` for a stopped run), the goal (a spawned lead's is its brief), the user's instructions, the last handover's summary and next steps, what moved since it, where the run works, the plan and notes to read first, owed work (with what the user must do by hand), epics, tasks with their base, PR and head (a replaced breakdown's too, as they stood), questions, every decision oldest first, open workers, blocker gaps, stopgaps, notes, then a context map of every other file, URL, child run and session with the command that loads it. With no run named, the run `STATE_SESSION` is bound to, else the live run the run store places at this worktree. The harness's adapter sets `STATE_SESSION` for each shell. `--until <seq>` prints it as it was after that line. A line it cannot read refuses it |
 
 To read every run at once, and never to decide (`state next`, `show`,
 `tasks` and `resume` read the fold):
@@ -272,6 +272,20 @@ from the same state.
   `state init --resume <run>`.
 - **A child run.** A 10x or chief wakes a child that waits with `RESUME
   <child>`; the parent's log records `Resumed`.
+- **A stopped run.** A stop freezes the run: its questions (pending,
+  forwarded, parked), tasks and place stay as they were. After a stop the
+  run still logs a refusal, feedback, what the harness saw, a self-resume's
+  step, a gap and its moves, a need's status, a void, an answer coming
+  down, a note or an artifact. It logs what the hooks record on their own
+  too: a session's start and its restart, a span's start and end, an agent
+  ended with no hand-back. Any other event is refused `after_stop`.
+  `state init --resume <run> --reopen "<why>"` logs `reopened` and takes the
+  run over: `state next` gives the action at the step where it stopped. Any
+  stop reason reopens. A finished run never does: it takes only those logged
+  facts, and anything else is refused `after_finish`. A reopened lead's
+  children stay stopped. One table decides all this
+  ([`Lifecycle.hs`][lifecycle], drawn in
+  [CATEGORY-THEORY](CATEGORY-THEORY.md#fold-the-log-acts-on-run-states)).
 
 What the agent remembers is a convenience; what the log says is the truth.
 The limits that end a run on purpose are in [GUARDRAILS](GUARDRAILS.md).
@@ -309,3 +323,4 @@ record; PR state comes from GitHub) and
 [fold]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L486
 [resumehook]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/hooks.nix#L13
 [restartof]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Protocol/Hook.hs#L676
+[lifecycle]: ../../programs/agents/kernel/src/State/Run/Lifecycle.hs
