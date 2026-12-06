@@ -348,8 +348,9 @@ data PrRef = BranchPr | PrAt Url
     deriving stock (Eq, Show)
 
 {- | The PR a run's sync reads. A review of a PR reads that PR, whatever
-its shape: it runs on a detached HEAD in its own worktree. Any other run
-reads what its shape names: its branch's PR, or its round's.
+its shape: a child review runs on a detached HEAD in its own worktree,
+where no branch names it. Any other run reads what its shape names: its
+branch's PR, or its round's.
 -}
 prRef :: RunFlow -> Shape -> PrRef
 prRef flow runShape = case flow of
