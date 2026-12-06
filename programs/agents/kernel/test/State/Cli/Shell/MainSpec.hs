@@ -2215,24 +2215,24 @@ spec = describe "state over the doubles" $ do
                         `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
 
             it
-                "briefs an architect's engineer child to record its Fuel line after its init line, and a 10x child that it runs at Max"
+                "briefs an architect's engineer child to record its Fuel line after its init line"
                 $ \world -> do
                     _ <- startedIn world ["--flow", "architect"]
-                    -- Whether a line before the init line names fuel.set, and the lines after it.
-                    let afterInit brief =
-                            let (heading, rest) = break ("state init" `Text.isPrefixOf`) brief
-                             in (any ("fuel.set" `Text.isInfixOf`) heading, drop 1 rest)
 
                     engineer <- succeeded =<< state world ["brief", "engineer"]
-                    tenX <- succeeded =<< state world ["brief", "10x"]
 
-                    (afterInit engineer, afterInit tenX)
-                        `shouldBe` (
-                                       ( False
-                                       , ["Then record the Fuel line: state record fuel.set <level>."]
-                                       )
-                                   , (False, ["Your run starts past fuel, at Max: record no fuel.set."])
+                    afterInit engineer
+                        `shouldBe` ( False
+                                   , ["Then record the Fuel line: state record fuel.set <level>."]
                                    )
+
+            it "briefs an architect's 10x child that it runs at Max, after its init line" $ \world -> do
+                _ <- startedIn world ["--flow", "architect"]
+
+                tenX <- succeeded =<< state world ["brief", "10x"]
+
+                afterInit tenX
+                    `shouldBe` (False, ["Your run starts past fuel, at Max: record no fuel.set."])
 
             it "gives a review-lead the plan-wrong line, not the stop rule" $ \world -> do
                 _ <- drive world []
@@ -2513,6 +2513,12 @@ lowSkips =
     [ "  Low: skip it when the task is trivial: state record skip_refine.skip"
     , "  Low: skip it when the task is trivial: state record skip_refactor.skip"
     ]
+
+-- | Whether a brief line before its init line names fuel.set, and the lines after the init line.
+afterInit :: [Text] -> (Bool, [Text])
+afterInit brief = (any ("fuel.set" `Text.isInfixOf`) heading, drop 1 rest)
+  where
+    (heading, rest) = break ("state init" `Text.isPrefixOf`) brief
 
 -- | 'toImplement' with the proposal's run recorded by the agent, as at Low, where the kernel leaves it the skip.
 ranProposal :: [Act]
