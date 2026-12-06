@@ -24,6 +24,7 @@ module State.Run.Work.Reviewer (
     briefReviewer,
     sent,
     ended,
+    replaced,
     moved,
     holds,
     sendable,
@@ -203,6 +204,13 @@ ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.span
         WithHandback word _ -> endingOf word
         NoHandback -> Failed
         FinalMessage _ -> Failed
+
+{- | A reviewer's worker handed back with this token after its span ended
+on a closing message: the failure that message counted ('ended') ends as
+the hand-back says, so a @READY@ does the reviewer.
+-}
+replaced :: ReviewerId -> TokenWord -> ReviewerWork -> ReviewerWork
+replaced reviewer word = Work.amended reviewer (endingOf word)
 
 {- | The lead's record of a reviewer's worker, when a hook missed it: sent,
 or handed back with this token. Refused for a reviewer the plan lacks. A

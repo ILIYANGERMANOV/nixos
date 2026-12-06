@@ -77,6 +77,7 @@ module State.Run.Work (
     closed,
     retried,
     ended,
+    amended,
     halt,
     versionOf,
     attemptsOf,
@@ -713,6 +714,23 @@ ended kind node version ending work = do
         (False, Nothing, False) -> Left (NeverSent node version)
   where
     tried = attemptsOf work node
+
+{- | A real hand-back replaced the closing message the node's last attempt
+ended on, which failed it: that attempt ends so instead, counted toward the
+same version. Any other last attempt holds: a retry sent since runs, or
+ended, by its own worker.
+-}
+amended :: (Ord i) => i -> Ending -> Work i a s n -> Work i a s n
+amended node ending work = work {spans = Map.adjust amend node work.spans}
+  where
+    amend attempts = case reverse attempts of
+        Attempt briefed (Over counted Failed) : older ->
+            reverse older <> [Attempt briefed (Over counted ending)]
+        Attempt _ (Over _ Completed) : _ -> attempts
+        Attempt _ (Over _ HandedOver) : _ -> attempts
+        Attempt _ (Over _ Halted) : _ -> attempts
+        Attempt _ Runs : _ -> attempts
+        [] -> attempts
 
 {- | The lead stopped the node's span workers: each attempt running ends
 'Halted' at the version it was briefed at. With none running it holds.

@@ -1139,13 +1139,18 @@ applyArm g state n = \case
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
         (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
-            -- A real hand-back replaces the closing message the span ended on.
-            -- Its step moves by the hand-back's own events, never by this end.
-            (WithHandback _ _, (before, worker : after)) ->
+            {- A real hand-back replaces the closing message the span ended on.
+            Its step moves by the hand-back's own events, never by this end;
+            a reviewer, which the message failed, ends as the hand-back says. -}
+            (WithHandback word _, (before, worker : after)) ->
                 Right
                     state
                         { messageEnded = before <> after
                         , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
+                        , reviewers = case worker.node of
+                            OnReviewer reviewer -> Reviewer.replaced reviewer word state.reviewers
+                            OnSlice _ -> state.reviewers
+                            OnNoNode -> state.reviewers
                         }
             (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
             (NoHandback, _) -> Left (SpanNotOpen ended)

@@ -517,12 +517,13 @@ spec = describe "State.Run.Fold" $ do
 
     describe "an await over span work" $ do
         -- A fork of span workers straight from the start, joined at collect.
-        let awaiting name =
+        let awaiting = awaitingBy implementer
+            awaitingBy role name =
                 either
                     (error . show)
                     id
                     ( graph
-                        ( Combinator.parallel (Group name (Agents implementer)) Id
+                        ( Combinator.parallel (Group name (Agents role)) Id
                             :> Do Collect
                             :> Do Refactor
                         )
@@ -556,6 +557,31 @@ spec = describe "State.Run.Fold" $ do
         it "leaves the review agents' await once every reviewer settles" $
             after reviewAgents (planted <> reviewed g1 <> reviewed g2)
                 `shouldBe` Right (Just (StateName "refactor"))
+        it
+            "leaves the review agents' await at a real hand-back that replaces a closing message" $
+            let reviewer = AgentRole "reviewer"
+                briefed =
+                    SpanStarted
+                        ( SpanStart
+                            reviewer
+                            (Harness "claude-code")
+                            "Review it.\nReviewer: G2\n"
+                            Nothing
+                            Nothing
+                        )
+                closed =
+                    planted
+                        <> reviewed g1
+                        <> [briefed, SpanEnded (SpanId 5) (FinalMessage "Looks fine.") unreported]
+                reviewing events =
+                    atName <$> replay (awaitingBy reviewer reviewAgents) (logOf (started :| events))
+             in ( reviewing closed
+                , reviewing
+                    ( closed
+                        <> [SpanEnded (SpanId 5) (WithHandback ReadyWord "READY reviewed") unreported]
+                    )
+                )
+                    `shouldBe` (Right (Just (StateName "review_agents")), Right (Just (StateName "refactor")))
         it "leaves another group's await whatever slices and reviewers are open" $
             after "others" (sliced <> planted)
                 `shouldBe` Right (Just (StateName "refactor"))
