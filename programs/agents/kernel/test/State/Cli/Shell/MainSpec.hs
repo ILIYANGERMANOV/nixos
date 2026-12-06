@@ -2595,18 +2595,6 @@ reviewRound label verdicts =
     , Record (["pick.loop", "--row", label] <> verdicts)
     ]
 
--- | A run started here and bound to session @s1@, whose shell names it as the SessionStart hook exports it; its id.
-boundRun :: IORef World -> IO Text
-boundRun world = do
-    started <- succeeded =<< state world ["init", "--notes", "/notes"]
-    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started))
-    sessionExported world
-    runOf world
-
--- | The lead's shell names its session @s1@, as the SessionStart hook exports it.
-sessionExported :: IORef World -> IO ()
-sessionExported world = modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
-
 -- | @state next@'s refusal with no run in the worktree, and its fix.
 noRunWith :: Text -> [Text]
 noRunWith fix =

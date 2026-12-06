@@ -58,6 +58,8 @@ module State.Cli.Shell.World (
     fileBytes,
     prUrl,
     notes,
+    boundRun,
+    sessionExported,
     sessionStart,
     sessionStartIn,
     asSession,
@@ -756,6 +758,18 @@ asSession session event = case decode event of
     Just (Object fields) -> encode (Object (KeyMap.insert "session" (String session) fields))
     Just other -> error ("a test's hook event is no object: " <> show other)
     Nothing -> error "a test's hook event is no JSON"
+
+-- | A run started here and bound to session @s1@, whose shell names it as the SessionStart hook exports it; its id.
+boundRun :: IORef World -> IO Text
+boundRun world = do
+    started <- succeeded =<< state world ["init", "--notes", "/notes"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started))
+    sessionExported world
+    runOf world
+
+-- | The lead's shell names its session @s1@, as the SessionStart hook exports it.
+sessionExported :: IORef World -> IO ()
+sessionExported world = modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
 
 sessionStart :: LBS.ByteString
 sessionStart = sessionStartIn "/work"

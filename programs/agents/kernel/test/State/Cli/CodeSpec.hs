@@ -27,7 +27,8 @@ import State.Cli.Command (
 import State.Cli.Query (SqlRefusal (..))
 import State.Cli.Route (Segment (..), segments, stateCommands)
 import State.Golden (golden)
-import State.Protocol.Record (Slot (..), slotName)
+import State.Protocol.Record (slotName)
+import State.Protocol.SlotFill (fill)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Lane (BlockersLane), ReviewerId (LaneId))
 import State.Role (Rung (..))
@@ -298,38 +299,6 @@ events: a refusal's fix is told where the run is.
 -}
 fixesOf :: CommandRefusal -> NonEmpty Text
 fixesOf = (.fixes) . explainRefusal g Balanced (runAt [fuelSet Balanced]).at
-
--- | The line with each slot filled as an agent would: a free-text value holds a space.
-fill :: Text -> Text
-fill line =
-    foldr (\s -> Text.replace (slotName s) (filler s)) line [minBound .. maxBound]
-  where
-    filler = \case
-        WhySlot -> "it is so"
-        AnswerSlot -> "yes please"
-        CostSlot -> "an hour"
-        BriefSlot -> "do the thing"
-        TextSlot -> "it must hold"
-        QuestionSlot -> "which one, a or b?"
-        TitleSlot -> "a title"
-        -- A task's, slice's and epic's id, and a group's reviewer's.
-        IdSlot -> "G9"
-        BranchSlot -> "feat-x"
-        ShaSlot -> "0123456789abcdef0123456789abcdef01234567"
-        PrSlot -> "https://github.com/o/r/pull/1"
-        SeqSlot -> "3"
-        NotesSlot -> "/tmp/notes-x/"
-        OwnerSlot -> "o"
-        RepoSlot -> "r"
-        SlugSlot -> "s"
-        PathSlot -> "/tmp/notes-x/plan one.md"
-        BaseSlot -> "main"
-        FuelSlot -> "balanced"
-        TierSlot -> "code"
-        CheckSlot -> "ci / build"
-        UrlSlot -> "https://github.com/o/r/issues/1"
-        VerdictSlot -> "met"
-        StateSlot -> "plan"
 
 -- | The ids a refusal names: the run's, its question, task, slice and reviewer.
 data Ids = Ids
