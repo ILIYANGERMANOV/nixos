@@ -2390,7 +2390,7 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["RUN one option below"]
                     done
                         `shouldContain` [ "  options:"
-                                        , "    state record merge.done <pr-url> - the flow ends"
+                                        , "    state record merge.done " <> prUrl <> " - the flow ends"
                                         , "    state record merge.next_round - back to gather, the round loop's next round"
                                         ]
 
@@ -3687,10 +3687,10 @@ spec = describe "the state binary" $ do
                         released <- succeeded =<< state bin w1 ["next"]
                         after <- logLines bin repo
 
-                        take 1 held `shouldBe` ["AWAIT worker researcher span 5"]
+                        take 1 held `shouldBe` ["AWAIT worker researcher (spawned at event 5)"]
                         held
                             `shouldSatisfy` mentions
-                                "state handback: researcher span 5 is still at work - its hand-back is not recorded"
+                                "state handback: researcher (spawned at event 5) is still at work - its hand-back is not recorded"
                         heldUp `shouldBe` before
                         take 1 released `shouldSatisfy` mentions "HANDBACK AWAIT ci"
                         after `shouldSatisfy` (> before)
