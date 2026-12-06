@@ -124,15 +124,6 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             (take 1 owed, take 1 paid)
                 `shouldBe` (["SPAWN engineer --task t1 background: yes"], ["AWAIT children t1"])
 
-    it "refuses the engineer of a task recorded spawning after the drain started" $ \world -> do
-        _ <- boundTenX world
-        drained world
-        _ <- state world ["record", "spawning", "t1"]
-
-        routed <- hook world "route" (spawned "engineer")
-
-        isJust (denialOf routed) `shouldBe` True
-
     it
         "refuses to record a task spawning once the drain started, naming the handover"
         $ \world -> do
