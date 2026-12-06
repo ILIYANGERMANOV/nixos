@@ -40,7 +40,8 @@ Available commands:
   task                     Add a task to the breakdown, change one, or drop one
   slice                    Add, change or drop a slice; record its worker or its
                            merge
-  requirement              Add, change or drop a requirement, by its id R<n>
+  requirement              Add, change or drop a requirement, by its id
+                           R<number>
   requirements             Print the run's requirements (a review child: its
                            parent's)
   feedback                 Log the user's feedback, its sentiment and words: the
@@ -63,7 +64,7 @@ Available commands:
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck
 stop reasons: blocked|failed|replan|rounds
-roles: researcher simplify-plan standards-plan reviewer implementer refactorer fixer review-lead
+roles: researcher simplify-plan standards-plan reviewer implementer refactorer fixer review-lead pr-describer pr-visualizer pr-simplifier ci-fixer
 areas (--touches): interface|data-model|auth
 
 Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure.

@@ -34,6 +34,7 @@ import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
+import State.Cli.Shell.World (reviewerRole)
 import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
@@ -45,6 +46,7 @@ import State.Run.RunGen (
     breakdownArgs,
     plainTask,
     refinedTranscript,
+    resumeTail,
     roundTask,
     taskAddArgs,
  )
@@ -305,7 +307,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` (
                                    [ "RUN state rule "
                                         <> qid
-                                        <> " --answer <a> --why <w> --cost <c> - Design "
+                                        <> " --answer <answer> --why <why> --cost <cost> - Design "
                                         <> qid
                                         <> ": which store?"
                                    ]
@@ -1430,7 +1432,7 @@ spec = describe "the state binary" $ do
                     `shouldSatisfy` all ("HANDBACK NEEDS_DECISION Design " `Text.isPrefixOf`)
                 recorded moved `shouldBe` ["fuel.set -> gather"]
                 pending `shouldSatisfy` mentions qid
-                take 1 resumed `shouldBe` ["RUN state record fuel.set <low|balanced|max>"]
+                take 1 resumed `shouldBe` ["RUN state record fuel.set <fuel>"]
                 shownAsking `shouldSatisfy` mentions (qid <> " Design: which store? - postgres")
                 siblingRuled `shouldBe` siblingAsked
                 shownSibling `shouldSatisfy` (not . mentions qid)
@@ -1465,7 +1467,7 @@ spec = describe "the state binary" $ do
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
-                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
+                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
                                    ]
                     exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
                     recorded exited `shouldBe` ["pick.final -> describe"]
@@ -1482,7 +1484,7 @@ spec = describe "the state binary" $ do
                 advice <- succeeded =<< state bin repo ["next"]
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -1857,7 +1859,13 @@ spec = describe "the state binary" $ do
                     _ <- succeeded =<< state bin repo ["forward", q2]
                     first <- succeeded =<< state bin repo ["next"]
                     take 1 first
-                        `shouldBe` ["RESUME " <> c1 <> " with the answer to " <> Text.pack q1 <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> c1
+                                        <> " with the answer to "
+                                        <> Text.pack q1
+                                        <> ": postgres"
+                                        <> resumeTail c1
+                                   ]
                     _ <- succeeded =<< state bin repo ["record", "resumed", Text.unpack c1]
                     userHolds <- succeeded =<< state bin repo ["next"]
                     map
@@ -1867,7 +1875,13 @@ spec = describe "the state binary" $ do
                     _ <- succeeded =<< state bin repo ["answer", q2, "use", "a", "vault"]
                     second <- succeeded =<< state bin repo ["next"]
                     take 1 second
-                        `shouldBe` ["RESUME " <> c2 <> " with the answer to " <> Text.pack q2 <> ": use a vault"]
+                        `shouldBe` [ "RESUME "
+                                        <> c2
+                                        <> " with the answer to "
+                                        <> Text.pack q2
+                                        <> ": use a vault"
+                                        <> resumeTail c2
+                                   ]
                     _ <- succeeded =<< state bin repo ["record", "resumed", Text.unpack c2]
                     twice <- state bin repo ["record", "resumed", Text.unpack c2]
                     twice.code `shouldBe` 2
@@ -1886,7 +1900,8 @@ spec = describe "the state binary" $ do
                     other.code `shouldBe` 2
                     relay bin repo ["HANDBACK READY " <> prUrl, "Run: " <> c1]
                     third <- succeeded =<< state bin repo ["next"]
-                    take 1 third `shouldBe` ["AWAIT children t2"]
+                    take 1 third
+                        `shouldBe` ["AWAIT children: tasks t2 - end your turn; each hand-back wakes you"]
 
             it
                 "runs a parked task again once its child is resumed, and takes that child's hand-back"
@@ -1905,7 +1920,8 @@ spec = describe "the state binary" $ do
                         (succeeded <=< state bin repo)
                     -- Parking settled the fan-out; the resume reopened it, to await its child.
                     awaited <- succeeded =<< state bin repo ["next"]
-                    take 1 awaited `shouldBe` ["AWAIT children t1"]
+                    take 1 awaited
+                        `shouldBe` ["AWAIT children: tasks t1 - end your turn; each hand-back wakes you"]
                     relay bin repo ["HANDBACK READY " <> prUrl, "Run: " <> c1]
 
             it "writes every ruling down to a child that asked two questions" $ \repo -> do
@@ -1930,7 +1946,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` [True, True]
                 -- Resumed once, with its latest question's answer: the earlier one is in its log.
                 take 1 resumed
-                    `shouldBe` ["RESUME " <> c1 <> " with the answer to " <> q2 <> ": kafka"]
+                    `shouldBe` ["RESUME " <> c1 <> " with the answer to " <> q2 <> ": kafka" <> resumeTail c1]
 
             it "asks the user its own breakdown Confirm, and refuses to rule on it" $ \repo -> do
                 _ <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
@@ -1977,7 +1993,13 @@ spec = describe "the state binary" $ do
                             ]
                 resume <- succeeded =<< state bin repo ["next"]
                 take 1 resume
-                    `shouldBe` ["RESUME " <> c1 <> " with the answer to " <> qid <> ": confirmed"]
+                    `shouldBe` [ "RESUME "
+                                    <> c1
+                                    <> " with the answer to "
+                                    <> qid
+                                    <> ": confirmed"
+                                    <> resumeTail c1
+                               ]
 
             it "refuses a task added with no base, naming the option" $ \repo -> do
                 _ <- tenXAtFanOut bin repo
@@ -2055,7 +2077,8 @@ spec = describe "the state binary" $ do
                     take 1 spawn `shouldBe` ["SPAWN engineer --task t1 background: yes"]
                     _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
                     waits <- succeeded =<< state bin repo ["next"]
-                    take 1 waits `shouldBe` ["AWAIT children t1"]
+                    take 1 waits
+                        `shouldBe` ["AWAIT children: tasks t1 - end your turn; each hand-back wakes you"]
                     twice <- state bin repo ["record", "spawning", "t1"]
                     twice.code `shouldBe` 2
 
@@ -2072,7 +2095,7 @@ spec = describe "the state binary" $ do
                     triage <- succeeded =<< state bin repo ["next"]
                     again `shouldBe` once
                     take 1 triage
-                        `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from "
+                        `shouldBe` [ "RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from "
                                         <> c1
                                         <> " <question> - triage: FAILED no access"
                                    ]
@@ -2138,7 +2161,7 @@ spec = describe "the state binary" $ do
                 relay bin repo ["HANDBACK BLOCKED no access to the registry", "Run: " <> c1]
                 triage <- succeeded =<< state bin repo ["next"]
                 take 1 triage
-                    `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from "
+                    `shouldBe` [ "RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from "
                                     <> c1
                                     <> " <question> - triage: BLOCKED no access to the registry"
                                ]
@@ -2184,7 +2207,7 @@ spec = describe "the state binary" $ do
                     take 1 triage
                         `shouldBe` [ "RUN state rule "
                                         <> qid
-                                        <> " --answer <a> --why <w> --cost <c> - Stuck "
+                                        <> " --answer <answer> --why <why> --cost <cost> - Stuck "
                                         <> qid
                                         <> ": retry?"
                                    ]
@@ -2256,7 +2279,10 @@ spec = describe "the state binary" $ do
                                    , map (.run) children
                                    , take
                                         1
-                                        [ "RESUME " <> child.run <> " reopened: a fresh engineer with its spawn prompt"
+                                        [ "RESUME "
+                                            <> child.run
+                                            <> " reopened: a fresh engineer with its spawn prompt"
+                                            <> resumeTail child.run
                                         | child <- children
                                         ]
                                    )
@@ -2319,7 +2345,7 @@ spec = describe "the state binary" $ do
                         , mentions ("state init --resume " <> child.run) reopened
                         , length (filter ("\"reopened\"" `Text.isInfixOf`) own)
                         )
-                        `shouldBe` ("state retry k3 --reopen --why <w>", True, 1)
+                        `shouldBe` ("state retry k3 --reopen --why <why>", True, 1)
 
             it "refuses a second reopen once the task's one retry is spent" $ \repo -> do
                 (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
@@ -2373,12 +2399,16 @@ spec = describe "the state binary" $ do
                         succeeded
                             =<< state bin repo ["record", "task", "t2", "parked", "out", "of", "scope"]
                     awaiting <- succeeded =<< state bin repo ["next"]
-                    take 1 awaiting `shouldBe` ["AWAIT ci " <> prUrl]
+                    take 1 awaiting
+                        `shouldBe` [ "AWAIT ci "
+                                        <> prUrl
+                                        <> " - wait for CI as your skill says, then record its result"
+                                   ]
                     for_ [["await_ci.green"], ["ready.done", prUrlString]] $ \argv -> succeeded =<< state bin w1 ("record" : argv)
                     _ <- succeeded =<< state bin w1 ["next"]
                     left <- succeeded =<< state bin repo ["next"]
                     recorded left `shouldBe` []
-                    left `shouldSatisfy` mentions "AWAIT merge t1"
+                    left `shouldSatisfy` mentions "AWAIT merge tasks t1"
                     left
                         `shouldSatisfy` mentions
                             "An epic child merges once reviewed and green, with no approval wait"
@@ -2390,7 +2420,7 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["RUN one option below"]
                     done
                         `shouldContain` [ "  options:"
-                                        , "    state record merge.done <url> - the flow ends"
+                                        , "    state record merge.done " <> prUrl <> " - the flow ends"
                                         , "    state record merge.next_round - back to gather, the round loop's next round"
                                         ]
 
@@ -2413,7 +2443,14 @@ spec = describe "the state binary" $ do
                         ]
                         (succeeded <=< state bin repo . ("record" :))
                     waits <- succeeded =<< state bin repo ["next"]
-                    (recorded waits, take 1 waits) `shouldBe` ([], ["AWAIT ci " <> prUrl])
+                    (recorded waits, take 1 waits)
+                        `shouldBe` ( []
+                                   ,
+                                       [ "AWAIT ci "
+                                            <> prUrl
+                                            <> " - wait for CI as your skill says, then record its result"
+                                       ]
+                                   )
                     _ <-
                         succeeded =<< state bin repo ["record", "task", "t1", "review", prUrlString]
                     left <- succeeded =<< state bin repo ["next"]
@@ -2443,9 +2480,14 @@ spec = describe "the state binary" $ do
                                 ]
                     advice <- succeeded =<< state bin repo ["next"]
                     take 3 advice
-                        `shouldBe` [ "RESUME " <> c1 <> " with the answer to " <> qid <> ": confirmed"
+                        `shouldBe` [ "RESUME "
+                                        <> c1
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": confirmed"
+                                        <> resumeTail c1
                                    , "SPAWN engineer --task fix background: yes"
-                                   , "  at engineers: children at work - each runs on its own; do what each unindented line says, then state next"
+                                   , "  at engineers: children at work"
                                    ]
 
             it "runs from init to done, its child through the engineer flow" $ \repo -> do
@@ -2809,9 +2851,21 @@ spec = describe "the state binary" $ do
                 take 1 midAsked `shouldSatisfy` mentions ("state forward " <> qid)
                 take 1 topAsked `shouldSatisfy` mentions ("state rule " <> qid)
                 take 1 topResume
-                    `shouldBe` ["RESUME " <> midRun <> " with the answer to " <> qid <> ": postgres"]
+                    `shouldBe` [ "RESUME "
+                                    <> midRun
+                                    <> " with the answer to "
+                                    <> qid
+                                    <> ": postgres"
+                                    <> resumeTail midRun
+                               ]
                 take 1 midResume
-                    `shouldBe` ["RESUME " <> grandRun <> " with the answer to " <> qid <> ": postgres"]
+                    `shouldBe` [ "RESUME "
+                                    <> grandRun
+                                    <> " with the answer to "
+                                    <> qid
+                                    <> ": postgres"
+                                    <> resumeTail grandRun
+                               ]
                 map (mentions (qid <> " Design")) shown `shouldBe` [True, True, True]
                 map (mentions "postgres") shown `shouldBe` [True, True, True]
                 Just again `shouldBe` lastMaybe shown
@@ -2843,7 +2897,11 @@ spec = describe "the state binary" $ do
                                    ]
                     map (take 1) [grandAwait, midAwait]
                         `shouldBe` replicate 2 ["HANDBACK AWAIT ci " <> prUrl]
-                    take 1 topAwait `shouldBe` ["AWAIT ci " <> prUrl]
+                    take 1 topAwait
+                        `shouldBe` [ "AWAIT ci "
+                                        <> prUrl
+                                        <> " - wait for CI as your skill says, then record its result"
+                                   ]
 
         describe "a child run's own worktree" $ do
             -- Pinned, so a fork the derivation stops finding fails here and is not silently untried.
@@ -3156,7 +3214,10 @@ spec = describe "the state binary" $ do
                     resumed `shouldSatisfy` mentions "restarted"
                     lost <- succeeded =<< state bin repo ["next"]
                     take 1 lost
-                        `shouldBe` [ "RESUME " <> c1 <> " lost at a restart: a fresh engineer with its spawn prompt"
+                        `shouldBe` [ "RESUME "
+                                        <> c1
+                                        <> " lost at a restart: a fresh engineer with its spawn prompt"
+                                        <> resumeTail c1
                                    ]
 
             it "records no restart at a compaction, which keeps the lead's child" $ \repo -> do
@@ -3211,7 +3272,10 @@ spec = describe "the state binary" $ do
                                    , []
                                    , 1
                                    ,
-                                       [ "RESUME " <> c1 <> " lost at a restart: a fresh engineer with its spawn prompt"
+                                       [ "RESUME "
+                                            <> c1
+                                            <> " lost at a restart: a fresh engineer with its spawn prompt"
+                                            <> resumeTail c1
                                        ]
                                    )
 
@@ -3702,10 +3766,12 @@ spec = describe "the state binary" $ do
                         released <- succeeded =<< state bin w1 ["next"]
                         after <- logLines bin repo
 
-                        take 1 held `shouldBe` ["AWAIT worker researcher span 5"]
+                        take 1 held
+                            `shouldBe` [ "AWAIT worker researcher (spawned at event 5) - end your turn; its hand-back wakes you"
+                                       ]
                         held
                             `shouldSatisfy` mentions
-                                "state handback: researcher span 5 is still at work - its hand-back is not recorded"
+                                "state handback: researcher (spawned at event 5) is still at work - its hand-back is not recorded"
                         heldUp `shouldBe` before
                         take 1 released `shouldSatisfy` mentions "HANDBACK AWAIT ci"
                         after `shouldSatisfy` (> before)
@@ -4958,7 +5024,11 @@ reviewedIn bin lead groups judgement = do
                     bin
                     lead
                     "READY\nReviewed.\n"
-                    ["handback", "reviewer", "--reviewer", reviewer]
+                    [ "handback"
+                    , Text.unpack (reviewerRole (Text.pack reviewer))
+                    , "--reviewer"
+                    , reviewer
+                    ]
         )
         reviewers
     mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]
@@ -5072,14 +5142,14 @@ toSimplifyPr =
         : toImplement
             <> [ ChildReview [] ["--row", "B1"]
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
                ]
 
 balancedPath :: [Act]
 balancedPath =
     toSimplifyPr
-        <> [ Handback "fixer" simplified
+        <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrlString]
            ]
@@ -5115,9 +5185,9 @@ cleanPath =
         : toImplement
             <> [ ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               , Handback "fixer" simplified
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
+               , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrlString]
                ]
@@ -5162,9 +5232,9 @@ trivialPath =
             <> [ Record ["skip_refactor.skip"]
                , ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               , Handback "fixer" simplified
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
+               , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrlString]
                ]

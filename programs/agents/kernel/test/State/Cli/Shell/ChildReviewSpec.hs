@@ -135,7 +135,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 recorded picked `shouldBe` ["pick.final -> describe"]
                 lastEvent world
                     `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
-                take 1 described `shouldBe` ["SPAWN fixer background: yes"]
+                take 1 described `shouldBe` ["SPAWN pr-describer background: yes"]
 
         it "takes the child's rows and verdicts into a pick that types none" $ \world -> do
             engineer <- engineerAtReview world

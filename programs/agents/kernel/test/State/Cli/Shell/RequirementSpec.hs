@@ -98,7 +98,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
         (ran.code, take 1 ran.err)
             `shouldBe` ( 2
                        ,
-                           [ "state requirement: requirement R01 - a requirement's id is R<n>, as state requirements prints it"
+                           [ "state requirement: requirement R01 - a requirement's id is R<number>, as state requirements prints it"
                            ]
                        )
 
@@ -155,7 +155,9 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
             atPick world []
             ran <- state world ["record", "pick.final", "--verdict", "tests pass=met"]
             (ran.code, take 1 ran.err)
-                `shouldBe` (2, ["state record: record pick.final - tests pass=met is not R<n>=<verdict>"])
+                `shouldBe` ( 2
+                           , ["state record: record pick.final - tests pass=met is not R<number>=<verdict>"]
+                           )
 
 {- | At the review's second pick, past a child review that judged none, a
 fix and a re-review: its verdicts are the lead's, the first pick's the

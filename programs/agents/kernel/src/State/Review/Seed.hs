@@ -187,20 +187,23 @@ lockedReviewers fuel tier facts (GroupCount groups) = case fuel of
         | otherwise -> balanced
     Balanced -> balanced
     Max -> case tier of
-        DocsOnly sweep _ -> swept sweep <> [HouseRules]
+        DocsOnly sweep _ -> swept sweep <> ruleLanes
         Code _ -> everyLane
         Sensitive -> everyLane
   where
     balanced = case tier of
-        DocsOnly sweep _ -> swept sweep <> [HouseRules | facts.changesModel]
+        DocsOnly sweep _ -> swept sweep <> modelLanes
         Code _ -> codeRow
         Sensitive -> codeRow
     codeRow =
         [Blockers depth]
             <> [Regressions | groups == 0]
-            <> [HouseRules | facts.changesModel]
+            <> modelLanes
             <> [Tests | facts.changesTests]
-    everyLane = [Blockers depth, Regressions, HouseRules, Tests]
+    everyLane = [Blockers depth, Regressions] <> ruleLanes <> [Tests]
+    modelLanes = [lane | facts.changesModel, lane <- ruleLanes]
+    -- The three lanes that split one house-rules review: each runs wherever one does.
+    ruleLanes = [HouseRules, DataModel, Scream]
     swept = \case
         SweepHit -> [Blockers Standard]
         SweepClean -> []

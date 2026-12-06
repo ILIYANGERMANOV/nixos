@@ -174,6 +174,7 @@ import State.Run.Fold (
     RunState (..),
     Worker (..),
     forks,
+    leadsChildRuns,
     ledger,
     over,
     unvoided,
@@ -907,13 +908,15 @@ atWork :: Steps -> RunState -> [Worker]
 atWork steps state = filter (tracked steps . (.role)) state.workers
 
 {- | Whether the run records this step runner's hand-back: one also spawned
-beside the advice while the run is at a step the role runs, or while the flow
-forks its step and the run's 'ledger' has a child of its role open, wherever
-the run is. A child run records its own in its parent's run.
+beside the advice, or leading the run's child runs, while the run is at a step
+the role runs, or while the flow forks its step and the run's 'ledger' has a
+child of its role open, wherever the run is. A child run records its own in
+its parent's run, so its lead's own hand-back past that child's await is no
+step's: it ends the lead's span alone (a review-lead's, once the run is at pick).
 -}
 followedAt :: Steps -> OpenGraph -> RunState -> AgentRole -> Bool
 followedAt steps g state role =
-    not (spawnedBeside steps role)
+    not (spawnedBeside steps role || leadsChildRuns g (familyOf steps role))
         || or
             [ stepName s == place.name
             | At place <- [state.at]
@@ -1027,14 +1030,14 @@ boundBranch envelopes = case [ draft.branch
     [] -> Nothing
 
 {- | The warning on a spawn off the advice: a flow role whose family is
-neither the advised one nor one spawned beside it. Implementer slices run one after
+neither the advised role's nor one spawned beside it. Implementer slices run one after
 another, so at the slices' await or the refactor a slice's implementer
 spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | not (inFlows steps spawned) = Nothing
-    | family == advised || spawnedBeside steps spawned = Nothing
+    | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
     | family == Fan.implementer
         && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing

@@ -27,14 +27,30 @@ let
       review = "${skills.pragmatic-review}/references";
     in
     {
+      # A requirement group, which the first group's regressions fold reaches.
       reviewer = [
         "${review}/bar.md"
-        "${review}/blockers.md"
+        "${review}/regressions.md"
       ];
       review-lead = [
         "${review}/first-pass.md"
         "${review}/bar.md"
       ];
+      blockers-reviewer = [
+        "${review}/bar.md"
+        "${review}/blockers.md"
+      ];
+      regressions-reviewer = [
+        "${review}/bar.md"
+        "${review}/regressions.md"
+      ];
+      data-model-reviewer = [
+        "${review}/bar.md"
+        "${review}/data-model.md"
+      ];
+      house-rules-reviewer = [ "${review}/bar.md" ];
+      scream-reviewer = [ "${review}/bar.md" ];
+      tests-reviewer = [ "${review}/bar.md" ];
     };
 
   # Keyed by the records, so a new role has no ceiling in budget.json and fails

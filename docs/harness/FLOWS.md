@@ -295,7 +295,11 @@ stateDiagram-v2
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
-| `fixer` | `fix`, `describe`, `visual`, `simplify_pr`, `fix_pr` | fixes rows, writes the PR text and its visuals, fixes red CI |
+| `fixer` | `fix` | fixes the review rows a pick chose |
+| `pr-describer` | `describe` | writes the PR body, row R0, and fixes the final round's rows |
+| `pr-visualizer` | `visual` | adds the PR body's visuals, row V0 |
+| `pr-simplifier` | `simplify_pr` | shortens the PR body, row S0, and hands back `Simplified: <sha>` |
+| `ci-fixer` | `fix_pr` | fixes red CI or rebases, and edits the body when the fix changes it |
 | await | `*/researchers`, `implementers`, `review`, `review_agents`, `engineers`, `delegates` | waits for every worker or child run to hand back. An await over child runs (`review`, `engineers`, `delegates`) counts only the child runs: the span the spawn hook opens for each is telemetry |
 | join | `implement`, `judged` | passes at once after its await: no one records it |
 | fan-out | `spawn_engineers`, `spawn_delegates`, `spawn_review` | starts one child run per task, or one child review run |

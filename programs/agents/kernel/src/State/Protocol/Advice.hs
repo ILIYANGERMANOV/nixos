@@ -6,6 +6,7 @@ principal and interface need.
 module State.Protocol.Advice (
     Facts (..),
     nothingRead,
+    known,
     changedLinesOf,
     PullRequest (..),
     Readiness (..),
@@ -27,6 +28,7 @@ module State.Protocol.Advice (
     drained,
     handedOn,
     deliver,
+    copiedAsWritten,
     Expected (..),
     expected,
     expectedText,
@@ -40,9 +42,7 @@ module State.Protocol.Advice (
     taskLine,
     childBudget,
     pickInto,
-    missedHandback,
-    missedSpawn,
-    missedStepSpawn,
+    missedStepHook,
 ) where
 
 import Control.Applicative ((<|>))
@@ -94,6 +94,7 @@ import State.Category.Graph (
     Node (..),
     OpenGraph (..),
     Place (..),
+    innermost,
     placeName,
     shownOrder,
  )
@@ -106,6 +107,7 @@ import State.Category.Meter (
  )
 import State.Category.Step (
     EventName (..),
+    OutcomeName (..),
     Sing,
     SomeStep (..),
     StateName,
@@ -130,14 +132,17 @@ import State.Protocol.Handback (
  )
 import State.Protocol.Record (
     Option (..),
+    Slot (..),
     Starts (..),
     capRecords,
     commandOption,
     extendOption,
+    fillWith,
     goes,
     recordCommand,
     recordOption,
     sliceAddUsage,
+    slotName,
     spawnChildOption,
  )
 import State.Protocol.Relay (childLeadRoom)
@@ -230,6 +235,7 @@ import State.Run.Fold (
     Triaging (..),
     Waits (..),
     Worker (..),
+    WorkerNode (..),
     askedAt,
     askingChildren,
     awaitedBy,
@@ -238,6 +244,7 @@ import State.Run.Fold (
     childFlowAt,
     correction,
     currentFan,
+    fanAt,
     fanIn,
     fuelOf,
     given,
@@ -318,6 +325,74 @@ data Facts = Facts
 -- | The facts of a command that reads none: no PR, no changed lines, no child's log, no launcher.
 nothingRead :: Facts
 nothingRead = Facts Nothing Nothing [] [] Nothing
+
+{- | A slot's value where the run already knows it, so the advice prints it
+filled and the agent copies the line as written. Every other slot is the
+agent's to fill. A 10x child's base and branch are its parent task's
+'State.Step.Artifact.Base', a name and no git branch: they stay the agent's
+until the draft names them.
+-}
+known :: Facts -> RunState -> Slot -> Maybe Text
+known facts state = \case
+    NotesSlot -> Just (Text.pack state.start.notes)
+    FuelSlot -> fuelName <$> state.fuel
+    PrSlot -> urlText <$> prUrl facts state
+    BaseSlot -> (\(Branch base) -> base) . (.base) <$> draft
+    BranchSlot -> (\(Branch branch) -> branch) . (.branch) <$> draft
+    WhySlot -> Nothing
+    AnswerSlot -> Nothing
+    CostSlot -> Nothing
+    BriefSlot -> Nothing
+    TextSlot -> Nothing
+    QuestionSlot -> Nothing
+    TitleSlot -> Nothing
+    -- Which slice or reviewer a line names is the line's: its call site fills it.
+    IdSlot -> Nothing
+    ShaSlot -> Nothing
+    SeqSlot -> Nothing
+    OwnerSlot -> Nothing
+    RepoSlot -> Nothing
+    SlugSlot -> Nothing
+    PathSlot -> Nothing
+    TierSlot -> Nothing
+    CheckSlot -> Nothing
+    -- A ticket's url is recorded once, by the step that writes it.
+    UrlSlot -> Nothing
+    VerdictSlot -> Nothing
+    StateSlot -> Nothing
+  where
+    draft = (.draft) <$> facts.pr <|> state.drafted
+
+-- | The advice with each slot the run knows filled ('known').
+filledIn :: (Text -> Text) -> Advice -> Advice
+filledIn fill advice =
+    advice
+        { action = filledAction advice.action
+        , more = map filledAction advice.more
+        , at = fmap fill advice.at
+        , leads = map filledOption advice.leads
+        , facts = map fill advice.facts
+        , prompt = fill advice.prompt
+        }
+  where
+    filledOption option = option {command = fill option.command, means = fill option.means}
+    -- Only a 'Run' prints lines a step's prose or usage wrote; every other action's are the kernel's own.
+    filledAction = \case
+        Run options -> Run (fmap filledOption options)
+        same@(Spawn _ _) -> same
+        same@(Ask _ _) -> same
+        same@(Triage _ _) -> same
+        same@(AwaitAnswer _) -> same
+        same@(OnHold _ _) -> same
+        same@(AwaitOn _ _) -> same
+        same@(Resume _ _) -> same
+        same@(TriageStop {}) -> same
+        same@(TriageHandback _ _) -> same
+        same@(AwaitWorker _) -> same
+        same@(AwaitChildren _) -> same
+        same@(AwaitMerge _) -> same
+        same@(Stopped _) -> same
+        same@(Done _) -> same
 
 {- | @git diff --numstat@'s added plus deleted lines, as the Quality table
 counts them: generated lockfiles and binary files add none.
@@ -570,14 +645,15 @@ waitedOn state = filter waits state.pending
 -- | The next action, from the run's state alone.
 advise :: Steps -> OpenGraph -> Facts -> RunState -> Advice
 advise steps g facts state =
-    Advice
-        action
-        more
-        (atLine steps g state action)
-        leads
-        (factLines g facts state)
-        prompt
-        notify
+    filledIn (fillWith (known facts state)) $
+        Advice
+            action
+            more
+            (atLine steps g state action more)
+            leads
+            (factLines g facts state)
+            prompt
+            notify
   where
     plain next = (next, "")
     askedKinds = map (.kind) state.askedHere
@@ -601,8 +677,9 @@ advise steps g facts state =
     stepLeads place = case stepNamed place.name of
         Just (AnyStep _ (SomeStep s)) ->
             ( case (row steps s).runner of
+                -- A hook records these from the worker's spawn and hand-back: no command of the agent's.
                 Agent _ _ ->
-                    [ commandOption (eventText event) (goes g edge)
+                    [ commandOption (outcomeWords event.outcome) (goes g edge)
                     | (event, edge) <- shownEdges g place
                     , along edge
                     ]
@@ -772,7 +849,9 @@ advise steps g facts state =
                 <> fuelName level
                 <> ". Record it, unless the request names another."
         Nothing ->
-            "\nNo Fuel given yet: take your brief's or the request's Fuel line; with none, ask the user once."
+            "\nNo Fuel given yet: take your brief's or the request's Fuel line; with none, ask the user once: "
+                <> Text.intercalate ", " (map fuelName [minBound .. maxBound])
+                <> "."
     -- A pick asks the user its branch at most once, and only when the request leaves it open.
     routePrompt
         | Ask.Pick `elem` askedKinds =
@@ -914,6 +993,19 @@ childLines owed budget pick open =
         Closes | open == 0 -> "state next"
         Closes | open == 1 -> "end your turn until it hands back"
         Closes -> "end your turn until they hand back"
+
+{- | Whether a budget's meter shows at the run's node: at its capped state,
+or where the run is in the loop that state is innermost in, so its options
+spend it or ask about it. A meter of an outer loop shows from that loop's
+own states only, as the inner loop's options never spend it.
+-}
+meterHere :: OpenGraph -> Node -> Place -> Bool
+meterHere g node capped = case node of
+    At place ->
+        place == capped
+            || maybe False (\loop -> innermost g place == Just loop) (innermost g capped)
+    Out -> False
+    Exit -> False
 
 -- | @Re-reviews: 1 of 3 used, 2 left@: what a budget spent of what the run's Fuel allows.
 spentText :: Budget -> Text
@@ -1250,8 +1342,9 @@ atReviewers fuel work = case reviewersAtOnce fuel work of
 -- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
 reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
 reviewersAtOnce fuel work =
-    [ Spawn Reviewer.kind.worker (Just (ForReviewer (reviewerId reviewer)))
+    [ Spawn (Reviewer.roleOf id') (Just (ForReviewer id'))
     | reviewer <- Reviewer.sendable fuel work
+    , let id' = reviewerId reviewer
     ]
 
 {- | What the lead does at once at the slices' await, in the plan's order: pipe
@@ -1493,14 +1586,24 @@ factLines g facts state =
            , place.name `elem` [namedState gatherName, stepName PlanS]
            , Just c <- [correction state]
            ]
-        <> map (spentText . snd) (shownBudgets g state)
+        <> [ spentText budget
+           | (metered, budget) <- shownBudgets g state
+           , meterHere g state.at metered.place
+           ]
         <> ["changed lines: " <> tshow changed | Just changed <- [facts.changedLines]]
         <> [ "PR: " <> urlText pr.draft.url <> readinessText pr.readiness
            | Just pr <- [facts.pr]
            ]
+        {- A fan-out's tasks show where its options move them, at the fan-out,
+        and once a child took one up, wherever the run is: a re-plan
+        still triages its children.
+        -}
         <> [ taskLine fan (map (.asking.question.qid) state.pending) task
-           | fan <- Map.elems state.fans
-           , task <- Work.nodesOf Task.kind fan
+           | (scoped, fan) <- Map.toList state.fans
+           , let tasks = Work.nodesOf Task.kind fan
+           , fanAt state.at == Just scoped
+                || any (isJust . Work.latestChildOf Task.kind fan . (.id)) tasks
+           , task <- tasks
            ]
         <> [ sliceLine
                 (fuelOf state)
@@ -1673,7 +1776,7 @@ drained end handing owing workers fans advice =
             Run
                 ( one
                     Relay.handoverCommand
-                    "no agent is at work: hand the run over, a fresh session takes it on"
+                    "no agent is at work: hand the run over to a fresh session"
                 )
         ([], Nothing, Relay.HandedOn) -> handedOn end
     drainFact =
@@ -1725,6 +1828,17 @@ drained end handing owing workers fans advice =
         SpawnsAgent -> False
         BriefsChild -> False
 
+-- | An outcome in words, as a reader says it: @handed back@.
+outcomeWords :: OutcomeName -> Text
+outcomeWords (OutcomeName outcome) = Text.replace "_" " " outcome
+
+-- | The id of the task, slice or reviewer a spawn takes.
+assignmentId :: Assignment -> Text
+assignmentId = \case
+    ForTask task -> taskIdText task
+    ForSlice slice -> sliceIdText slice
+    ForReviewer reviewer -> reviewerIdText reviewer
+
 {- | Whether a spawn may run in the background where the interface can. A
 reviewer runs in the foreground: its review-lead is often a subagent, and a
 subagent's background children die at its hand-back.
@@ -1736,9 +1850,15 @@ inBackground = \case
     Just (ForSlice _) -> True
     Nothing -> True
 
--- | A worker as the advice names it: by its span, as a span knows no agent id.
+{- | A worker as the advice names it, after its role: by the slice or
+reviewer its brief names, else by the event that spawned it, as a span
+knows no agent id.
+-}
 workerName :: Worker -> Text
-workerName worker = "span " <> tshow worker.spawnedAt
+workerName worker = case worker.node of
+    OnSlice slice -> "on slice " <> sliceIdText slice
+    OnReviewer reviewer -> "for reviewer " <> reviewerIdText reviewer
+    OnNoNode -> "(spawned at event " <> tshow worker.spawnedAt <> ")"
 
 {- | The advice as its first line, for this principal and interface: the only
 place either is read.
@@ -1765,59 +1885,128 @@ deliver start = \case
         above
             ("ASK " <> questionLine question <> " - " <> askUserAsText question.qid)
             (tokenLine (NeedsDecision (Asks question)))
-    OnHold question why -> "PARKED " <> qidText question.qid <> " " <> oneLineText why
+    OnHold question why ->
+        "PARKED "
+            <> qidText question.qid
+            <> " "
+            <> oneLineText why
+            <> " - end your turn"
     AwaitOn waiting refs -> awaiting waiting refs
-    Resume child with -> "RESUME " <> runIdText child <> " " <> with
+    Resume child with ->
+        "RESUME "
+            <> runIdText child
+            <> " "
+            <> with
+            <> " - run state record resumed "
+            <> runIdText child
+            <> ", then resume it as your skill says"
     TriageStop child task stop ->
         "RUN "
             <> foldMap
-                ( \t -> "state retry " <> taskIdText t <> " --why <w> | " <> reopenRetry t <> " | "
+                ( \t ->
+                    "state retry "
+                        <> taskIdText t
+                        <> " --why "
+                        <> slotName WhySlot
+                        <> " | "
+                        <> reopenRetry t
+                        <> " | "
                 )
                 task
             <> askFrom (runIdText child) (stopLine stop)
     TriageHandback (AgentRole role) line -> "RUN " <> askFrom role (oneLineText line)
-    AwaitWorker worker -> await <> " worker " <> roleText worker.role <> " " <> workerName worker
-    AwaitChildren tasks -> await <> " children " <> Text.unwords (map taskIdText (toList tasks))
+    AwaitWorker worker ->
+        await
+            <> " worker "
+            <> roleText worker.role
+            <> " "
+            <> workerName worker
+            <> " - end your turn; its hand-back wakes you"
+    AwaitChildren tasks ->
+        await
+            <> " children: tasks "
+            <> Text.unwords (map taskIdText (toList tasks))
+            <> " - end your turn; each hand-back wakes you"
     -- Task ids mean nothing above this run: it hands up the PRs.
     AwaitMerge tasks
         | has Event.Await ->
-            awaiting Merge (Text.unwords (map (taskIdText . fst) (toList tasks)))
+            awaiting
+                Merge
+                ("tasks " <> Text.unwords (map (taskIdText . fst) (toList tasks)))
         | otherwise ->
             awaiting
                 Merge
                 (Text.unwords [maybe (taskIdText task) urlText pr | (task, pr) <- toList tasks])
     Run (option :| []) -> "RUN " <> option.command
     Run (_ :| _ : _) -> "RUN one option below"
-    Stopped stop -> above ("STOP " <> stopText stop) (stopLine stop)
+    Stopped stop ->
+        above
+            ("STOP " <> stopText stop <> " - the run is over: say why in one line")
+            (stopLine stop)
     Done end -> above ("DONE" <> named) (tokenWordText ReadyWord <> named)
       where
         named = foldMap (" " <>) (endRefs end)
   where
     above = upTo (Ask.deliver start.principal)
     has op = Set.member op start.interface
-    assignmentArg = \case
-        ForTask task -> " --task " <> taskIdText task
-        ForSlice slice -> " --slice " <> sliceIdText slice
-        ForReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+    assignmentArg assignment = " --" <> assignmentFlag <> " " <> assignmentId assignment
+      where
+        assignmentFlag = case assignment of
+            ForTask _ -> "task"
+            ForSlice _ -> "slice"
+            ForReviewer _ -> "reviewer"
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
-    awaiting waiting refs =
-        (if has Event.Await then "" else "HANDBACK ")
-            <> await
-            <> " "
-            <> waitingText waiting
-            <> " "
-            <> refs
+    awaiting waiting refs
+        | has Event.Await =
+            line <> " - " <> awaitingHow waiting
+        | otherwise = "HANDBACK " <> line
+      where
+        line = await <> " " <> waitingText waiting <> " " <> refs
+    awaitingHow = \case
+        Ci -> "wait for CI as your skill says, then record its result"
+        Merge -> "run your skill's merge loop"
     await = tokenWordText AwaitWord
     askFrom from line = "state ask --kind <kind> --from " <> from <> " <question> - triage: " <> line
     ruleLine question =
         "RUN state rule "
             <> qidText question.qid
-            <> " --answer <a> --why <w> --cost <c>"
+            <> " --answer "
+            <> slotName AnswerSlot
+            <> " --why "
+            <> slotName WhySlot
+            <> " --cost "
+            <> slotName CostSlot
             -- 'Ask.rule' refuses a Security ruling with no basis.
             <> ( if question.kind == Ask.Security
                     then " --basis <event-id>|obvious:<why>"
                     else ""
                )
+
+{- | Whether the agent takes 'deliver''s line as written: a command it
+runs, a spawn line the skills parse, a question it asks through @state ask@,
+the run's end, or a line it hands back. Every other line names a wait or a
+child in words, so 'deliver' ends it with what to do, after @ - @. Read
+for the same principal and interface as 'deliver'.
+-}
+copiedAsWritten :: Start -> Action -> Bool
+copiedAsWritten start = \case
+    Spawn _ _ -> True
+    Ask _ _ -> True
+    Triage _ _ -> True
+    TriageStop {} -> True
+    TriageHandback _ _ -> True
+    Run _ -> True
+    Done _ -> True
+    AwaitAnswer _ -> handedUp
+    Stopped _ -> handedUp
+    AwaitOn _ _ -> not (Set.member Event.Await start.interface)
+    AwaitMerge _ -> not (Set.member Event.Await start.interface)
+    OnHold _ _ -> False
+    Resume _ _ -> False
+    AwaitWorker _ -> False
+    AwaitChildren _ -> False
+  where
+    handedUp = byAbove (Ask.deliver start.principal) False True
 
 {- | The first call an agent makes on an advice, as the kernel means it: what
 a dry run holds a model's first tool call to. Each is one call, or no call;
@@ -1903,7 +2092,7 @@ expectedText = \case
 
 -- | The command that reopens the task's stopped child under its id.
 reopenRetry :: TaskId -> Text
-reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why <w>"
+reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why " <> slotName WhySlot
 
 {- | The unindented lines after the advice's first: each other action it
 takes at once, none when the first hands the run back, which ends its turn.
@@ -1998,8 +2187,8 @@ agent that knows nothing of the kernel, then at the slices' or the
 reviewers' await one line per fact of how its work moves on. A step that
 waits says so: the advice's first line, an await or its hand-back, comes first.
 -}
-atLine :: Steps -> OpenGraph -> RunState -> Action -> NonEmpty Text
-atLine steps g state action = case state.at of
+atLine :: Steps -> OpenGraph -> RunState -> Action -> [Action] -> NonEmpty Text
+atLine steps g state action more = case state.at of
     At place
         | place.name == slicesAwait -> case slices of
             [] -> atPlace place ("no slice in the plan" <> stillRunning) :| []
@@ -2011,17 +2200,17 @@ atLine steps g state action = case state.at of
                         <> tshow (length slices)
                         <> " slices merged"
                     )
-                    :| [ "the await ends by itself once every live slice is merged or dropped"
-                       , "spawns are recorded by the hook, best effort: "
-                            <> missedSpawn id "state slice spawned <id>"
-                       , "hand-backs are recorded by the hook, best effort: "
-                            <> missedHandback id (roleText Slice.kind.worker <> " --slice <id>")
+                    :| [ "next: the await ends by itself once every live slice is merged or dropped"
+                       , missedHook
+                            id
+                            (Just (spawnedId "state slice spawned "))
+                            (spawnedId (roleText Slice.kind.worker <> " --slice "))
                        ]
     At place
         | place.name == stepName TierS ->
-            atPlace place (meaning place) :| reviewsLines state.start.flow
+            stepLines place (reviewsLines state.start.flow)
         | place.name == stepName GroupS ->
-            atPlace place (meaning place) :| seededLines (fuelOf state) state.tiered
+            stepLines place (seededLines (fuelOf state) state.tiered)
         | place.name == reviewersAwait ->
             atPlace
                 place
@@ -2030,54 +2219,68 @@ atLine steps g state action = case state.at of
                     <> tshow (length reviewers)
                     <> " reviewers done"
                 )
-                :| [ "the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
+                :| [ "next: the await ends by itself once every reviewer is done"
+                   , "spawn every reviewer SPAWN names, each as the role it names, in the foreground, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
-                        <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
-                   , "spawns are recorded by the hook, best effort: "
-                        <> missedSpawn id "state reviewer spawned <id>"
-                   , "hand-backs are recorded by the hook, best effort: "
-                        <> missedHandback id (roleText Reviewer.kind.worker <> " --reviewer <id>")
+                        <> " "
+                        <> slotName IdSlot
+                        <> ", the id SPAWN names: its spawn and hand-back move that reviewer"
+                   , missedHook
+                        id
+                        (Just (spawnedId "state reviewer spawned "))
+                        (spawnedRole <> " --reviewer " <> spawnedId "")
                    ]
-    At place -> atPlace place (meaning place) :| []
+    At place -> stepLines place []
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []
   where
+    -- The role and id the one advised SPAWN names; with several, or none, the agent's to fill.
+    spawned = case [(role, assignmentId a) | Spawn role (Just a) <- action : more] of
+        [roleAndId] -> Just roleAndId
+        _ -> Nothing
+    spawnedId command = command <> maybe (slotName IdSlot) snd spawned
+    spawnedRole = maybe "<role>" (roleText . fst) spawned
     atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
+    -- What kind of step the run is at, what to do there, its facts, then what to do if a hook missed.
+    stepLines place facts =
+        let (what, how, missed) = meaning place
+         in atPlace place what :| (("next: " <> how) : facts <> toList missed)
     meaning place
         | isPick place.name =
-            "a branch you pick - take one option below, then state next"
+            ("a branch you pick", "take one option below, then state next", Nothing)
         | Just _ <- skipHere place.name =
-            "an optional block - take one option below, then state next"
+            ("an optional block", "take one option below, then state next", Nothing)
         | otherwise = case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> case (row steps s).runner of
                 Inline
                     | awaits action ->
-                        "a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next"
+                        ( "a wait"
+                        , "do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next"
+                        , Nothing
+                        )
                     | otherwise ->
-                        "a step you run - do the task below, run the option that fits its result, then state next"
+                        ( "a step you run"
+                        , "do the task below, run the option that fits its result, then state next"
+                        , Nothing
+                        )
                 Agent role _ ->
-                    "a step "
-                        <> withArticle (roleText role)
-                        <> " subagent runs - spawn it with the task below; "
-                        <> hooked role (spawnedAt place)
-                        <> "; then state next"
+                    ( "a step " <> withArticle (roleText role) <> " subagent runs"
+                    , "spawn it with the task below, then state next"
+                    , -- A background worker's hand-back line lands in its own
+                      -- transcript, not the lead's: a hook can miss it.
+                      Just
+                        ( missedHook
+                            id
+                            (("state record " <>) . eventText <$> spawnedAt place)
+                            (roleText role)
+                        )
+                    )
             Nothing ->
-                "children at work - each runs on its own; do what each unindented line says, then state next"
-    {- A hook can miss its line: the advice names the command that records it
-    by hand. A background worker's hand-back line lands in its own transcript,
-    not the lead's, so only advice still naming its spawn shows it missed.
-    -}
-    hooked role = \case
-        Just spawned ->
-            "its spawn and hand-back are recorded by the hooks, best effort: "
-                <> missedSpawn id ("state record " <> eventText spawned)
-                <> "; "
-                <> missedHandback id (roleText role)
-        Nothing ->
-            "its hand-back is recorded by the hook, best effort: "
-                <> missedHandback id (roleText role)
+                ( "children at work"
+                , "each runs on its own; do what each unindented line says, then state next"
+                , Nothing
+                )
     spawnedAt place =
         listToMaybe
             [event | (event, _) <- shownEdges g place, event.outcome == spawnedOutcome]
@@ -2127,10 +2330,12 @@ no requirement group gets. A diff swept alone takes no group at all.
 -}
 seededLines :: Fuel -> Maybe Tiered -> [Text]
 seededLines fuel = \case
-    Nothing -> ["no tier recorded: the locked reviewers follow from tier.done"]
+    Nothing ->
+        [ "no tier recorded: the locked reviewers follow from the tier state record tier.done records"
+        ]
     Just tiered
         | sweptAlone fuel tiered.tier ->
-            [ "a trivial diff at Low is swept alone: record group.done with no group; no reviewer runs and you judge every requirement"
+            [ "a trivial diff at Low is swept alone: run state record group.done with no group; no reviewer runs and you judge every requirement"
             ]
     Just tiered ->
         ("locked reviewers the kernel seeds, never dropped: " <> lockedNames grouped)
@@ -2142,44 +2347,40 @@ seededLines fuel = \case
         seeded = lockedReviewers fuel tiered.tier tiered.facts . GroupCount
         grouped = seeded 1
 
-{- | How to record a worker's missed spawn by hand, through @code@ as
-'missedHandback'. A spawn hook prints no line of its own (it logs a span),
-so the sign it fired is the advice counting the worker. A spawn recorded
-by hand opens no span, so the advice may count it no more after: it is
-recorded once.
--}
-missedSpawn :: (Text -> Text) -> Text -> Text
-missedSpawn code command =
-    "after a spawn, if "
-        <> nextOrShow code
-        <> " does not count that worker as running, run "
-        <> code command
-        <> " once"
+{- | The one line that says how to record by hand what a hook missed: the
+worker's spawn when the step names the command that records it, then its
+hand-back, piped into @state handback@ with its role as given. Each command
+goes through @code@: the advice prints it bare, a skill as a code span
+('State.Cli.Render.hooksRule').
 
--- | 'missedSpawn' for any step's spawn, where a child run's own init records it.
-missedStepSpawn :: (Text -> Text) -> Text
-missedStepSpawn code =
-    missedSpawn code "state record <step>.spawned"
+A spawn hook prints no line of its own (it logs a span), so the sign it
+fired is @state next@ counting the worker; a spawn recorded by hand opens no
+span, so it is recorded once. A spawn recorded by hand links no agent to its
+span, so no hook records that worker's hand-back; else the hand-back is
+piped only while @state next@ still counts the worker, so never twice.
+-}
+missedHook :: (Text -> Text) -> Maybe Text -> Text -> Text
+missedHook code spawn role =
+    "if a hook missed: "
+        <> Text.intercalate "; " (map missedSpawn (toList spawn) <> [missedHandback])
+  where
+    missedSpawn command =
+        "after the spawn, if "
+            <> code "state next"
+            <> " does not count it running, run "
+            <> code command
+            <> " once"
+    missedHandback =
+        "at its hand-back, if you recorded its spawn by hand or "
+            <> code "state next"
+            <> " still counts it running, pipe it into "
+            <> code ("state handback " <> role)
+
+-- | 'missedHook' for any step's worker, where a child run's own init records its spawn.
+missedStepHook :: (Text -> Text) -> Text
+missedStepHook code =
+    missedHook code (Just "state record <step>.spawned") "<role>"
         <> "; a child run's init records its own spawn"
-
-{- | How to record a worker's missed hand-back by hand, its role as given,
-each command through @code@: the advice prints it bare, a skill as a code
-span ('State.Cli.Render.hooksRule'). A spawn recorded by hand links no
-agent to its span, so no hook records that worker's hand-back.
--}
-missedHandback :: (Text -> Text) -> Text -> Text
-missedHandback code role =
-    "after a worker's hand-back arrives, pipe it into "
-        <> code ("state handback " <> role)
-        <> " if you recorded its spawn by hand, or if "
-        <> nextOrShow code
-        <> " still counts that worker as running (a "
-        <> code "SPAWN"
-        <> " still advised, or an await still waiting on it); otherwise never"
-
--- | The commands whose advice counts a worker as running, each through @code@.
-nextOrShow :: (Text -> Text) -> Text
-nextOrShow code = code "state next" <> " or " <> code "state show"
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text

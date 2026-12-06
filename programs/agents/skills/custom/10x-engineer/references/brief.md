@@ -106,8 +106,9 @@ line is your first command.
 
 ## Fixer prompt
 
-For CI failures, requested changes and rebases, a fresh
-`subagent_type: fixer` agent, background as the SPAWN line says:
+A fresh agent, background as the SPAWN line says. CI failures and rebases go
+to `subagent_type: ci-fixer`, which also edits the body when its fix changes
+what it says. Requested changes go to `subagent_type: fixer`:
 
 ```text
 <the data line from SKILL.md's Rules>
@@ -120,11 +121,11 @@ of `READY <PR URL>`, `NEEDS_DECISION <question>`, `BLOCKED <reason>` or
 ~/.claude/skills/engineer/references/blockers.md, pasted as it stands>
 ```
 
-A rebase fixer gets the PR's live `headRefOid` as `<old head>`, and in place of
+A rebase ci-fixer gets the PR's live `headRefOid` as `<old head>`, and in place of
 the push line:
 
 ```sh
-git rebase --abort             # only if a dead fixer left one in progress
+git rebase --abort             # only if a dead ci-fixer left one in progress
 git fetch origin <branch> <base>
 git status --porcelain         # must print nothing
 git rev-list <old head>..HEAD  # must print nothing

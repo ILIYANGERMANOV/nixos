@@ -71,7 +71,7 @@ keeps only those. Every other row becomes a follow-up issue, linked in
 `## Follow-ups`, or goes in `Known gaps`, with why, when ruled won't-fix. A Not met verdict never does:
 `Not met always` below. `pick.loop` sends the chosen rows to a fixer,
 then a `re_review`. `pick.final`, with no row chosen and no Not met, or
-no Re-review left, goes on to describe, the final fixer.
+no Re-review left, goes on to describe: Final rows below.
 
 A row's `--row <label>` is a short slug you give its finding, such as
 `null-email`, the same slug when that finding comes back: the stuck guard
@@ -83,10 +83,10 @@ row: with no surviving Major and no Not met, `pick.final` with no `--row`, the U
 A return that starts `NEEDS_DECISION plan wrong` is a question: fix and
 record no row, security included. A re-plan's round 1 finds the rows again.
 
-## Final fixer
+## Final rows
 
-The loop's one exit, at every Fuel. One fixer gets R0 and the last review's
-chosen rows, and nothing reviews it. Of those rows it fixes what is safe and
+The loop's one exit, at every Fuel. At describe, one pr-describer gets R0
+and the last review's chosen rows, and nothing reviews it. Of those rows it fixes what is safe and
 small. Security rows are always fixed, and blockers only when your Re-reviews row
 says so, as Picking rows says. Every other surviving house-rule row or Major
 row you do not fix becomes a follow-up issue, linked in `## Follow-ups`,
@@ -94,13 +94,14 @@ when planned for later, or goes in `Known gaps` when ruled won't-fix, with
 the reason. The fix's size
 decides fix or record, never drop. A row that blocks the feature is a question.
 
-R0 writes the full facts. V0 adds the visuals. S0 owns the shape.
+R0 writes the full facts. Then a pr-visualizer adds the visuals, row V0,
+and a pr-simplifier owns the shape, row S0.
 
 ## Not met always
 
 A Not met verdict on a requirement or a plan decision never goes in
 `## Follow-ups`, at any Fuel: `pick.loop` fixes it and a `re_review`
-checks it. With no Re-review left, the final fixer fixes it. A Not met it
+checks it. With no Re-review left, the pr-describer fixes it. A Not met it
 cannot fix is a question.
 
 ## Later rounds and the CI fix
@@ -109,6 +110,6 @@ A requirement a `--fixes` review answers "unchanged" keeps its latest verdict.
 A fixer names what its fix touched on its report's `Touches:` line, which is
 recorded with it: `interface`, `data-model`, `auth` or `none`, never a file. One that touches what your Full review of a fix to
 row names gets a review of the whole branch: no `--fixes`. So does an
-implementer's CI fix with no `Touches:` line. A CI fixer also gets R0 when
-its fix changes what the body says, in place after S0. A CI fix notifies
+implementer's CI fix with no `Touches:` line. The ci-fixer edits the body
+in place when its fix changes what the body says. A CI fix notifies
 nobody: the next notification is on ready.

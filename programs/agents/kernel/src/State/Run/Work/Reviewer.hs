@@ -15,6 +15,7 @@ group, numbered past every group the plan ever had, so no id comes back.
 module State.Run.Work.Reviewer (
     ReviewerWork,
     kind,
+    roleOf,
     Refusal (..),
     planted,
     dropped,
@@ -52,6 +53,7 @@ import State.Review.Reviewer (
     Reviewer (..),
     ReviewerId (..),
     laneOf,
+    laneRole,
     originText,
     parseReviewerId,
     reviewerId,
@@ -77,6 +79,14 @@ import State.Step.Fan qualified as Fan
 
 -- | No status is recorded of a reviewer: its lifecycle is its workers'.
 type ReviewerWork = Work ReviewerId Reviewer Void ()
+
+{- | The role a reviewer runs as: a lane's own role, or the generic
+reviewer for a group. Each is in the kind's worker's family.
+-}
+roleOf :: ReviewerId -> AgentRole
+roleOf = \case
+    LaneId lane -> laneRole lane
+    GroupId _ -> Fan.reviewer
 
 {- | A reviewer per node, as a span. Its caps by Fuel: live reviewers per
 plan ('reviewersAt'); retries and successors of a version.

@@ -72,7 +72,7 @@ The caps by Fuel:
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 5 | 8 | 100 | one more add is refused |
+| Reviewers per plan | 7 | 10 | 100 | one more add is refused |
 | Retries per reviewer | 1 | 1 | 2 | as for a slice |
 | Successors per reviewer | 1 | 2 | 3 | as for a slice |
 | Requirement groups | 1 | 4 | all | a `group.done` with more groups is refused |

@@ -204,7 +204,9 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             paid <- succeeded =<< state world ["next"]
 
             (take 1 owed, take 1 paid)
-                `shouldBe` (["SPAWN engineer --task t1 background: yes"], ["AWAIT children t1"])
+                `shouldBe` ( ["SPAWN engineer --task t1 background: yes"]
+                           , ["AWAIT children: tasks t1 - end your turn; each hand-back wakes you"]
+                           )
 
     it
         "refuses to record a task spawning once the drain started, naming the handover"
