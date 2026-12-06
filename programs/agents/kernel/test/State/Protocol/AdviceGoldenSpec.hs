@@ -2,11 +2,14 @@
 main printed it: a change to the kernel's algebra (such as the Route) must
 leave what @state next@ tells an agent in these flows as it was. Beside them,
 the line 'deliver' prints for each 'Action' arm, for a user's lead and a
-child's: the dry-run harness reads its advice kinds from these files.
+child's, and the text each start gives, each with the first call the kernel
+expects ('expected', 'beginExpected'): the dry-run harness reads its cases
+from these files.
 -}
 module State.Protocol.AdviceGoldenSpec (spec) where
 
 import Control.Applicative ((<|>))
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
@@ -17,17 +20,22 @@ import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
+import State.Cli.View (WorkerBegin (..), beginExpected, beginText)
 import State.Golden (golden)
 import State.Protocol.Advice (
     Action (..),
     Assignment (..),
     End (..),
+    Expected,
     Facts (..),
     advise,
     deliver,
+    expected,
+    expectedText,
     nothingRead,
  )
 import State.Protocol.Advice qualified as Advice (Action (Stopped))
+import State.Protocol.Hook (Begin (..), LeadSkill (..), leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
@@ -133,8 +141,13 @@ spec = describe "the advice at every state" $ do
                 | fuel <- [Low, Balanced, Max]
                 ]
             )
-    it "of each action, as a user's lead and a child's deliver it, is as pinned" $
-        golden "advice/arms.txt" (Text.unlines (concatMap armLines arms))
+    it
+        "of each action, as a user's lead and a child's deliver it, and of each start, with the call each expects, is as pinned"
+        $ golden
+            "advice/arms.txt"
+            ( Text.unlines
+                (concatMap (armLines steps) arms <> concatMap (beginLines steps) begins)
+            )
   where
     -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
     reviewAt =
@@ -301,16 +314,24 @@ sliceScenes =
                     unreported
                ]
 
-{- | Each line 'deliver' prints for an action, under its arm's name and its
-lead: the user's, which may do anything, and a fan-out child's, which may
-do nothing of its own and hands its questions to its parent.
+{- | Each line 'deliver' prints for an action, under its arm's name, its
+lead and the lead skill it runs under: the user's lead, which may do
+anything, and a fan-out child's, which may do nothing of its own and hands
+its questions to its parent. An @expect:@ line follows for each call the
+kernel expects first: any one of them is on the advice.
 -}
-armLines :: Action -> [Text]
-armLines action =
-    [ "== " <> armName action <> ", " <> lead <> " lead\n" <> deliver from action
+armLines :: Steps -> Action -> [Text]
+armLines steps action =
+    [ Text.intercalate
+        "\n"
+        ( ("== " <> name <> ", " <> lead <> " lead, " <> leadSkillName skill)
+            : deliver from action
+            : expectLines (toList (expected steps from action))
+        )
     | (lead, from) <- [("user", userLead), ("child", childLead)]
     ]
   where
+    (name, skill) = armOf action
     userLead = start {interface = Set.fromList [minBound .. maxBound]}
     childLead =
         start
@@ -347,27 +368,73 @@ arms =
   where
     question = Question (QId (runId "r7f2") 1) Design (oneLine "which store?")
 
--- | An action's arm, so a new 'Action' constructor stops the build here.
-armName :: Action -> Text
-armName = \case
-    Spawn {} -> "spawn"
-    Ask {} -> "ask"
-    Triage _ RulesOrForwards -> "triage, rules or forwards"
-    Triage _ RulesOnly -> "triage, rules only"
-    Triage _ ForwardsOnly -> "triage, forwards only"
-    AwaitAnswer {} -> "await answer"
-    OnHold {} -> "on hold"
-    AwaitOn {} -> "await on"
-    Resume {} -> "resume"
-    TriageStop {} -> "triage stop"
-    TriageHandback {} -> "triage hand-back"
-    AwaitWorker {} -> "await worker"
-    AwaitChildren {} -> "await children"
-    AwaitMerge {} -> "await merge"
-    Run (_ :| []) -> "run one"
-    Run (_ :| _ : _) -> "run several"
-    Advice.Stopped {} -> "stopped"
-    Done {} -> "done"
+{- | An action's arm, and the lead skill whose run meets it: the 10x's for
+its children's arms, the engineer's for the rest. A new 'Action'
+constructor stops the build here until it names both.
+-}
+armOf :: Action -> (Text, LeadSkill)
+armOf = \case
+    Spawn {} -> ("spawn", EngineerSkill)
+    Ask {} -> ("ask", EngineerSkill)
+    Triage _ RulesOrForwards -> ("triage, rules or forwards", EngineerSkill)
+    Triage _ RulesOnly -> ("triage, rules only", EngineerSkill)
+    Triage _ ForwardsOnly -> ("triage, forwards only", EngineerSkill)
+    AwaitAnswer {} -> ("await answer", EngineerSkill)
+    OnHold {} -> ("on hold", EngineerSkill)
+    AwaitOn {} -> ("await on", EngineerSkill)
+    Resume {} -> ("resume", TenXSkill)
+    TriageStop {} -> ("triage stop", TenXSkill)
+    TriageHandback {} -> ("triage hand-back", EngineerSkill)
+    AwaitWorker {} -> ("await worker", EngineerSkill)
+    AwaitChildren {} -> ("await children", TenXSkill)
+    AwaitMerge {} -> ("await merge", TenXSkill)
+    Run (_ :| []) -> ("run one", EngineerSkill)
+    Run (_ :| _ : _) -> ("run several", EngineerSkill)
+    Advice.Stopped {} -> ("stopped", EngineerSkill)
+    Done {} -> ("done", EngineerSkill)
+
+{- | The text a start gives, under its kind and who starts (@lead@, @worker@
+for any role, or a lead skill's name), with its @expect:@ line; none for a
+start whose text names no first call.
+-}
+beginLines :: Steps -> (Text, Text, Maybe WorkerBegin, Begin) -> [Text]
+beginLines steps (kind, who, begun, begin) =
+    [ Text.intercalate
+        "\n"
+        ( ("== begin " <> kind <> ", " <> who)
+            : Text.stripEnd
+                (beginText steps ((g,runAt [],absolutePath "/work",) <$> begun) begin)
+            : expectLines [expect]
+        )
+    | Just expect <- [beginExpected begun begin]
+    ]
+
+{- | Each start a hook gives text for: a spawned lead, a spawned worker at
+each begin with no job of its own (a job's brief is the spawner's), and
+each lead skill typed and called.
+-}
+begins :: [(Text, Text, Maybe WorkerBegin, Begin)]
+begins =
+    ("spawned lead", "lead", Nothing, SpawnedLead)
+        : [ ( "spawned worker, " <> kind
+            , "worker"
+            , Just begun
+            , SpawnedWorker (AgentRole "implementer")
+            )
+          | (kind, begun) <-
+                [ ("leads a fork", LeadsFork)
+                , ("span closed", SpanClosed)
+                , ("unresolved", Unresolved)
+                ]
+          ]
+            <> [ (kind, leadSkillName skill, Nothing, begin skill)
+               | skill <- [minBound .. maxBound]
+               , (kind, begin) <-
+                    [("typed skill", (`TypedSkill` Nothing)), ("called skill", CalledSkill)]
+               ]
+
+expectLines :: [Expected] -> [Text]
+expectLines = map (("expect: " <>) . expectedText)
 
 noFacts :: Facts
 noFacts = nothingRead

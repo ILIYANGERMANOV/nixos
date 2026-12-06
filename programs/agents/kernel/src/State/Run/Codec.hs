@@ -198,16 +198,16 @@ sliceEndingText = \case
 takes there: the hand-back's spelling of a stop. The log's is
 "Data.Payload.Event"'s @reason@ and @detail@.
 -}
-stopToken :: StopReason -> (Text, Text)
+stopToken :: StopReason -> (TokenWord, Text)
 stopToken = \case
-    Blocked -> ("BLOCKED", "")
-    Failed -> ("FAILED", "")
-    Replan -> ("NEEDS_DECISION", "plan wrong: ")
-    OutOfRounds -> ("BLOCKED", "out of rounds: ")
+    Blocked -> (BlockedWord, "")
+    Failed -> (FailedWord, "")
+    Replan -> (NeedsDecisionWord, "plan wrong: ")
+    OutOfRounds -> (BlockedWord, "out of rounds: ")
 
 -- | A stop's hand-back token and its payload.
 stopWire :: Stop -> (Text, Text)
-stopWire stop = (word, prefix <> stop.why)
+stopWire stop = (tokenWordText word, prefix <> stop.why)
   where
     (word, prefix) = stopToken stop.reason
 
@@ -226,7 +226,7 @@ parseStop token payload =
         [ Stop reason why
         | reason <- sortOn (Text.null . snd . stopToken) [minBound .. maxBound]
         , let (word, prefix) = stopToken reason
-        , word == token
+        , tokenWordText word == token
         , Just why <- [Text.stripPrefix prefix payload]
         ]
 
