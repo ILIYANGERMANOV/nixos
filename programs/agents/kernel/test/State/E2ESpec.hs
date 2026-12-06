@@ -2402,7 +2402,9 @@ spec = describe "the state binary" $ do
                     take 1 awaiting
                         `shouldBe` [ "AWAIT ci "
                                         <> prUrl
-                                        <> " - wait for CI as your skill says, then record its result"
+                                        <> " - run `pr-ci-wait "
+                                        <> prUrl
+                                        <> "` as a background shell task; its last line names the outcome"
                                    ]
                     for_ [["await_ci.green"], ["ready.done", prUrlString]] $ \argv -> succeeded =<< state bin w1 ("record" : argv)
                     _ <- succeeded =<< state bin w1 ["next"]
@@ -2448,7 +2450,9 @@ spec = describe "the state binary" $ do
                                    ,
                                        [ "AWAIT ci "
                                             <> prUrl
-                                            <> " - wait for CI as your skill says, then record its result"
+                                            <> " - run `pr-ci-wait "
+                                            <> prUrl
+                                            <> "` as a background shell task; its last line names the outcome"
                                        ]
                                    )
                     _ <-
@@ -2900,7 +2904,9 @@ spec = describe "the state binary" $ do
                     take 1 topAwait
                         `shouldBe` [ "AWAIT ci "
                                         <> prUrl
-                                        <> " - wait for CI as your skill says, then record its result"
+                                        <> " - run `pr-ci-wait "
+                                        <> prUrl
+                                        <> "` as a background shell task; its last line names the outcome"
                                    ]
 
         describe "a child run's own worktree" $ do

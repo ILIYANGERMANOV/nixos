@@ -10,7 +10,9 @@ import State.Category.Graph (OpenGraph)
 import State.Protocol.Advice (
     Action (..),
     Advice (..),
+    Awaited (..),
     End (..),
+    Prs (..),
     advise,
     drained,
     heldBy,
@@ -32,7 +34,6 @@ import State.Run.Event (
     DraftPr (..),
     Event (Started),
     Start (..),
-    Waiting (Ci),
  )
 import State.Run.EventGen (logOf, start)
 import State.Run.Fold (
@@ -144,7 +145,7 @@ spec = describe "the advice lint" $ do
         it "a hand-back line, copied as written, with no tail" $
             firstLineProblems
                 childLead
-                (AwaitOn Ci "https://pr/1")
+                (AwaitOn (CiOn (PrsKnown (Url "https://pr/1" :| []))))
                 "HANDBACK AWAIT ci https://pr/1"
                 `shouldBe` []
         it "a long missed-hook fallback" $
