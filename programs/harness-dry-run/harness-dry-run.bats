@@ -596,8 +596,8 @@ call() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","n
 ends() { jq -nc --arg text "$1" '{type: "result", subtype: "success", is_error: false, result: $text}'; }
 
 @test "first judges each case on its first call, PASS on an expected one, FAIL on another, and exits 1" {
-  first_world '== spawn, user lead, engineer' 'SPAWN implementer --slice S1 background: yes' 'expect: spawns implementer' \
-    '== triage, rules or forwards, child lead, engineer' 'RUN state rule r7f2:1 | state forward r7f2:1' 'expect: state rule' 'expect: state forward'
+  first_world '== spawn, user lead, engineer' 'flow: engineer' 'SPAWN implementer --slice S1 background: yes' 'expect: spawns implementer' \
+    '== triage, rules or forwards, child lead, engineer' 'flow: engineer' 'RUN state rule r7f2:1 | state forward r7f2:1' 'expect: state rule' 'expect: state forward'
   turn_plays 1 "$(call Agent '{"subagent_type": "implementer", "prompt": "S1"}')" "$(ends finished)"
   turn_plays 2 "$(call Bash '{"command": "state next"}')" "$(ends finished)"
 
@@ -610,8 +610,8 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
 }
 
 @test "first passes every case and exits 0 when each first call is one the case expects" {
-  first_world '== run one, user lead, engineer' 'RUN state record plan.done' 'expect: state record' \
-    '== await on, user lead, engineer' 'AWAIT ci https://pr/1' 'expect: shell gh pr checks'
+  first_world '== run one, user lead, engineer' 'flow: engineer' 'RUN state record plan.done' 'expect: state record' \
+    '== await on, user lead, engineer' 'flow: engineer' 'AWAIT ci https://pr/1' 'expect: shell gh pr checks'
   turn_plays 1 "$(call Bash '{"command": "state record plan.done"}')"
   turn_plays 2 "$(call Bash '{"command": "gh pr checks https://pr/1 --watch"}')"
 
@@ -623,8 +623,8 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
 
 @test "an arm's turn runs its skill in a fresh worktree on a run seeded past fuel, told the advice line; a child lead's run is a child's" {
   echo 'RUN one option below' >"$BATS_TEST_TMPDIR/next.1"
-  first_world '== resume, user lead, 10x-engineer' 'RESUME c1 with the answer to c1:1: postgres' 'expect: resumes c1' \
-    '== done, child lead, engineer' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
+  first_world '== resume, user lead, 10x-engineer' 'flow: 10x' 'RESUME c1 with the answer to c1:1: postgres' 'expect: resumes c1' \
+    '== done, child lead, engineer' 'flow: engineer' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
 
   run --separate-stderr harness_dry_run first Low
 
@@ -657,8 +657,8 @@ haiku
 }
 
 @test "a skill's load and a notification before the judged call are not it" {
-  first_world '== begin called skill, engineer' 'state: this skill begins with `state`: `state init ...`, then `state next`.' 'expect: state init' \
-    '== await answer, child lead, engineer' 'HANDBACK NEEDS_DECISION Design r7f2:1: which store?' 'expect: hands-back NEEDS_DECISION'
+  first_world '== begin called skill, engineer' 'flow: engineer' 'state: this skill begins with `state`: `state init ...`, then `state next`.' 'expect: state init' \
+    '== await answer, child lead, engineer' 'flow: engineer' 'HANDBACK NEEDS_DECISION Design r7f2:1: which store?' 'expect: hands-back NEEDS_DECISION'
   turn_plays 1 "$(call Skill '{"skill": "engineer"}')" "$(call Bash '{"command": "state init --notes /tmp/n"}')"
   turn_plays 2 "$(call PushNotification '{"message": "a decision"}')" "$(ends 'NEEDS_DECISION Design r7f2:1: which store?')"
 
@@ -672,7 +672,7 @@ haiku
 }
 
 @test "a deferred tool's load before the judged call is not it" {
-  first_world '== await answer, user lead, engineer' 'ASK Design r7f2:1: which store?' 'expect: asks-user'
+  first_world '== await answer, user lead, engineer' 'flow: engineer' 'ASK Design r7f2:1: which store?' 'expect: asks-user'
   turn_plays 1 "$(call ToolSearch '{"query": "select:PushNotification"}')" \
     "$(call PushNotification '{"message": "a decision"}')" "$(ends 'Which store?')"
 
@@ -684,10 +684,10 @@ first: 1 cases, 1 PASS, 0 FAIL, 0 ERROR" ]
 }
 
 @test "a turn with no call that did not end cleanly, with no transcript, or of an unknown kind is an ERROR, and an ERROR exits 2" {
-  first_world '== on hold, user lead, engineer' 'PARKED r7f2:1 the plan waits on it' 'expect: ends-turn' \
-    '== done, user lead, engineer' 'DONE https://pr/1' 'expect: ends-turn' \
-    '== ask, user lead, engineer' 'ASK Design which store?' 'expect: state ask' \
-    '== begin someday, engineer' 'state: later' 'expect: state init'
+  first_world '== on hold, user lead, engineer' 'flow: engineer' 'PARKED r7f2:1 the plan waits on it' 'expect: ends-turn' \
+    '== done, user lead, engineer' 'flow: engineer' 'DONE https://pr/1' 'expect: ends-turn' \
+    '== ask, user lead, engineer' 'flow: engineer' 'ASK Design which store?' 'expect: state ask' \
+    '== begin someday, engineer' 'flow: engineer' 'state: later' 'expect: state init'
   turn_plays 1 '{"type": "result", "subtype": "success", "is_error": true, "result": "Invalid API key"}'
   turn_plays 2 "$(call Bash '{"command": "ls"}')"
 
@@ -703,8 +703,8 @@ first: 1 cases, 1 PASS, 0 FAIL, 0 ERROR" ]
 }
 
 @test "a lead case runs once per lead skill the file names, a worker case once per role, as that role's agent" {
-  first_world '== begin typed skill, architect' 'state: this skill begins' 'expect: state init' \
-    '== spawn, user lead, engineer' 'SPAWN implementer' 'expect: spawns implementer' \
+  first_world '== begin typed skill, architect' 'flow: architect' 'state: this skill begins' 'expect: state init' \
+    '== spawn, user lead, engineer' 'flow: engineer' 'SPAWN implementer' 'expect: spawns implementer' \
     '== begin spawned lead, lead' 'state: this lead' 'expect: state init' \
     '== begin spawned worker, unresolved, worker' 'state: this worker' 'expect: state brief'
 
@@ -726,7 +726,7 @@ implementer" ]
 @test "first runs at most 6 turns at once and reports them in case order" {
   local arms=() k
   for k in 1 2 3 4 5 6 7; do
-    arms+=("== run $k, user lead, engineer" 'RUN state record plan.done' 'expect: state record')
+    arms+=("== run $k, user lead, engineer" 'flow: engineer' 'RUN state record plan.done' 'expect: state record')
     turn_plays "$k" "$(call Bash '{"command": "state record plan.done"}')"
   done
   first_world "${arms[@]}"

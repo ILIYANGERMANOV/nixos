@@ -21,6 +21,7 @@ import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
 import State.Cli.View (WorkerBegin (..), beginExpected, beginText)
+import State.FlowName (flowText, ledFlow)
 import State.Golden (golden)
 import State.Protocol.Advice (
     Action (..),
@@ -35,7 +36,7 @@ import State.Protocol.Advice (
     nothingRead,
  )
 import State.Protocol.Advice qualified as Advice (Action (Stopped))
-import State.Protocol.Hook (Begin (..), LeadSkill (..), leadSkillName)
+import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
@@ -317,21 +318,23 @@ sliceScenes =
 {- | Each line 'deliver' prints for an action, under its arm's name, its
 lead and the lead skill it runs under: the user's lead, which may do
 anything, and a fan-out child's, which may do nothing of its own and hands
-its questions to its parent. An @expect:@ line follows for each call the
-kernel expects first: any one of them is on the advice.
+its questions to its parent. The skill's @flow:@ line follows, then an
+@expect:@ line for each call the kernel expects first: any one of them is on
+the advice.
 -}
 armLines :: Steps -> Action -> [Text]
 armLines steps action =
     [ Text.intercalate
         "\n"
-        ( ("== " <> name <> ", " <> lead <> " lead, " <> leadSkillName skill)
-            : deliver from action
-            : expectLines (toList (expected steps from action))
+        ( ("== " <> name <> ", " <> lead <> " lead, " <> whoName who)
+            : flowLines who
+                <> (deliver from action : expectLines (toList (expected steps from action)))
         )
     | (lead, from) <- [("user", userLead), ("child", childLead)]
     ]
   where
-    (name, skill) = armOf action
+    (name, flow) = armOf action
+    who = Skill flow
     userLead = start {interface = Set.fromList [minBound .. maxBound]}
     childLead =
         start
@@ -368,43 +371,62 @@ arms =
   where
     question = Question (QId (runId "r7f2") 1) Design (oneLine "which store?")
 
-{- | An action's arm, and the lead skill whose run meets it: the 10x's for
+{- | An action's arm, and the led flow whose run meets it: the 10x's for
 its children's arms, the engineer's for the rest. A new 'Action'
 constructor stops the build here until it names both.
 -}
-armOf :: Action -> (Text, LeadSkill)
+armOf :: Action -> (Text, LedFlow)
 armOf = \case
-    Spawn {} -> ("spawn", EngineerSkill)
-    Ask {} -> ("ask", EngineerSkill)
-    Triage _ RulesOrForwards -> ("triage, rules or forwards", EngineerSkill)
-    Triage _ RulesOnly -> ("triage, rules only", EngineerSkill)
-    Triage _ ForwardsOnly -> ("triage, forwards only", EngineerSkill)
-    AwaitAnswer {} -> ("await answer", EngineerSkill)
-    OnHold {} -> ("on hold", EngineerSkill)
-    AwaitOn {} -> ("await on", EngineerSkill)
-    Resume {} -> ("resume", TenXSkill)
-    TriageStop {} -> ("triage stop", TenXSkill)
-    TriageHandback {} -> ("triage hand-back", EngineerSkill)
-    AwaitWorker {} -> ("await worker", EngineerSkill)
-    AwaitChildren {} -> ("await children", TenXSkill)
-    AwaitMerge {} -> ("await merge", TenXSkill)
-    Run (_ :| []) -> ("run one", EngineerSkill)
-    Run (_ :| _ : _) -> ("run several", EngineerSkill)
-    Advice.Stopped {} -> ("stopped", EngineerSkill)
-    Done {} -> ("done", EngineerSkill)
+    Spawn {} -> ("spawn", Engineer)
+    Ask {} -> ("ask", Engineer)
+    Triage _ RulesOrForwards -> ("triage, rules or forwards", Engineer)
+    Triage _ RulesOnly -> ("triage, rules only", Engineer)
+    Triage _ ForwardsOnly -> ("triage, forwards only", Engineer)
+    AwaitAnswer {} -> ("await answer", Engineer)
+    OnHold {} -> ("on hold", Engineer)
+    AwaitOn {} -> ("await on", Engineer)
+    Resume {} -> ("resume", TenX)
+    TriageStop {} -> ("triage stop", TenX)
+    TriageHandback {} -> ("triage hand-back", Engineer)
+    AwaitWorker {} -> ("await worker", Engineer)
+    AwaitChildren {} -> ("await children", TenX)
+    AwaitMerge {} -> ("await merge", TenX)
+    Run (_ :| []) -> ("run one", Engineer)
+    Run (_ :| _ : _) -> ("run several", Engineer)
+    Advice.Stopped {} -> ("stopped", Engineer)
+    Done {} -> ("done", Engineer)
 
-{- | The text a start gives, under its kind and who starts (@lead@, @worker@
-for any role, or a lead skill's name), with its @expect:@ line; none for a
-start whose text names no first call.
+{- | Who a case is for: any lead skill, any worker role, or one lead skill,
+named by the flow it runs. The harness's first flow reads the skill's flow
+from its @flow:@ line, so the kernel stays the one owner of that mapping.
 -}
-beginLines :: Steps -> (Text, Text, Maybe WorkerBegin, Begin) -> [Text]
+data Who = AnyLead | AnyWorker | Skill LedFlow
+
+whoName :: Who -> Text
+whoName = \case
+    AnyLead -> "lead"
+    AnyWorker -> "worker"
+    Skill flow -> leadSkillName (flowSkill flow)
+
+flowLines :: Who -> [Text]
+flowLines = \case
+    AnyLead -> []
+    AnyWorker -> []
+    Skill flow -> ["flow: " <> flowText (ledFlow flow)]
+
+{- | The text a start gives, under its kind and who starts, with its
+@flow:@ and @expect:@ lines; none for a start whose text names no first call.
+-}
+beginLines :: Steps -> (Text, Who, Maybe WorkerBegin, Begin) -> [Text]
 beginLines steps (kind, who, begun, begin) =
     [ Text.intercalate
         "\n"
-        ( ("== begin " <> kind <> ", " <> who)
-            : Text.stripEnd
-                (beginText steps ((g,runAt [],absolutePath "/work",) <$> begun) begin)
-            : expectLines [expect]
+        ( ("== begin " <> kind <> ", " <> whoName who)
+            : flowLines who
+                <> ( Text.stripEnd
+                        (beginText steps ((g,runAt [],absolutePath "/work",) <$> begun) begin)
+                        : expectLines [expect]
+                   )
         )
     | Just expect <- [beginExpected begun begin]
     ]
@@ -413,11 +435,11 @@ beginLines steps (kind, who, begun, begin) =
 each begin with no job of its own (a job's brief is the spawner's), and
 each lead skill typed and called.
 -}
-begins :: [(Text, Text, Maybe WorkerBegin, Begin)]
+begins :: [(Text, Who, Maybe WorkerBegin, Begin)]
 begins =
-    ("spawned lead", "lead", Nothing, SpawnedLead)
+    ("spawned lead", AnyLead, Nothing, SpawnedLead)
         : [ ( "spawned worker, " <> kind
-            , "worker"
+            , AnyWorker
             , Just begun
             , SpawnedWorker (AgentRole "implementer")
             )
@@ -427,8 +449,8 @@ begins =
                 , ("unresolved", Unresolved)
                 ]
           ]
-            <> [ (kind, leadSkillName skill, Nothing, begin skill)
-               | skill <- [minBound .. maxBound]
+            <> [ (kind, Skill flow, Nothing, begin (flowSkill flow))
+               | flow <- [minBound .. maxBound]
                , (kind, begin) <-
                     [("typed skill", (`TypedSkill` Nothing)), ("called skill", CalledSkill)]
                ]

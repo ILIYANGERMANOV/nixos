@@ -160,11 +160,13 @@ architect_goal() {
 # The first flow: one short headless turn per case of the kernel's arms file
 # $1, each in a fresh worktree of $run/repo, its first call judged against the
 # case's expect lines. A case whose header ends in `lead` runs once per lead
-# skill the file names, one ending in `worker` once per role dir under $2.
+# skill the file names, one ending in `worker` once per role dir under $2. A
+# lead skill's `flow:` line names the kernel flow its run follows.
 # Prints PASS, FAIL or ERROR per case, then a count; returns 2 on any ERROR,
 # else 1 on any FAIL.
 first_flow() {
   local headers=() texts=() expects=() skills=() roles=() line i=-1 h last role_md
+  local -A flows=()
   while IFS= read -r line; do
     case $line in
       "== "*)
@@ -172,6 +174,7 @@ first_flow() {
         headers[i]=${line#== }
         expects[i]=""
         ;;
+      "flow: "*) flows[${headers[i]##*, }]=${line#flow: } ;;
       "expect: "*) expects[i]+="${expects[i]:+$'\n'}${line#expect: }" ;;
       *) texts[i]=$line ;;
     esac
@@ -190,7 +193,7 @@ first_flow() {
   # Every case as a flat list, so the turns can overlap and still report in
   # case order.
   local n=0 base target
-  local -a labels=() bases=() targets_of=() texts_of=() expects_of=() pids=() targets
+  local -a labels=() bases=() targets_of=() flows_of=() texts_of=() expects_of=() pids=() targets
   for i in "${!headers[@]}"; do
     base=${headers[i]%, *}
     last=${headers[i]##*, }
@@ -204,6 +207,8 @@ first_flow() {
       labels[n]="$base, $target"
       bases[n]=$base
       targets_of[n]=$target
+      # A worker role follows no flow of its own.
+      flows_of[n]=${flows[$target]-}
       texts_of[n]=${texts[i]}
       expects_of[n]=${expects[i]}
     done
@@ -234,7 +239,7 @@ first_flow() {
     fi
     if ((s <= n)); then
       turn_pid=
-      first_case "$s" "${bases[s]}" "${targets_of[s]}" "${texts_of[s]}"
+      first_case "$s" "${bases[s]}" "${targets_of[s]}" "${flows_of[s]}" "${texts_of[s]}"
       pids[s]=$turn_pid
     fi
   done
@@ -247,15 +252,15 @@ first_flow() {
 }
 
 # Starts case number $1, its header $2 less the last field, on skill or role
-# $3 with the case's text $4: one headless turn in the background in its own
-# worktree $run/cases/$1, its stream-json transcript in $run/cases/$1.jsonl.
+# $3 of flow $4 with the case's text $5: one headless turn in the background
+# in its own worktree $run/cases/$1, its stream-json transcript in
+# $run/cases/$1.jsonl.
 # Sets the caller's turn_pid to the turn's job. An arm's turn starts on a run
 # seeded past fuel, as `state next` sees it when it prints the arm's advice; a
 # begin's on none. A header of a kind it does not know gets no turn, so no
 # transcript: judge's ERROR.
 first_case() {
-  local n=$1 base=$2 target=$3 text=$4 dir=$run/cases/$1 agent=() child=() prompt flow
-  flow=$(flow_of "$target")
+  local n=$1 base=$2 target=$3 flow=$4 text=$5 dir=$run/cases/$1 agent=() child=() prompt
   in_world git -C "$run/repo" worktree add -q -b "case-$n" "$dir"
   case $base in
     *", user lead" | *", child lead")
@@ -306,14 +311,6 @@ seed_past_fuel() {
   case ${next%%$'\n'*} in
     "RUN state record fuel.set "*) in_world state record fuel.set "${fuel,,}" >/dev/null ;;
     *) ;;
-  esac
-}
-
-# The kernel flow lead skill $1 runs: the skill's own name, but the 10x's.
-flow_of() {
-  case $1 in
-    10x-engineer) echo 10x ;;
-    *) echo "$1" ;;
   esac
 }
 
