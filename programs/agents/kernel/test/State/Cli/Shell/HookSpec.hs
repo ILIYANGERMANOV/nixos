@@ -1167,6 +1167,11 @@ spec = describe "state-hook over the doubles" $ do
 
                     said.out `shouldSatisfy` any (Text.isInfixOf "starts a user's run")
 
+            it "denies a lead's init with a command after it" $ \world -> do
+                said <- hook world "route" (stateCall "state init --notes /n | tail -3")
+
+                said.out `shouldSatisfy` any (Text.isInfixOf "run state init alone")
+
             it "denies a non-parent run a record or a stop in the child's run" $ \world -> do
                 parent <- startedRun world
                 _ <- directChildAt world parent
