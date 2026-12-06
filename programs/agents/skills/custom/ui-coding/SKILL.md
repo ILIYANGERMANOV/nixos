@@ -1,6 +1,7 @@
 ---
 name: ui-coding
 description: How to build UI - reuse existing components before writing new ones, slot-based composition, pure presentational components, minimal state derived during render, variant unions over boolean flags, mobile-first layouts that survive long text and overflow, and semantic color tokens so components work in light and dark theme without per-component overrides. Examples are React and Tailwind; the principles apply to any UI framework, Jetpack Compose included. Use whenever writing, modifying or reviewing UI - components, screens, layouts or styling.
+disable-model-invocation: true
 ---
 
 # UI Coding

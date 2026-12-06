@@ -150,8 +150,8 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | interview | you | asked: gather |
 | plan | you | done: skip_refine |
 | skip_refine | you | run: simplify_plan; skip: present |
-| simplify_plan | researcher | done: standards_plan |
-| standards_plan | researcher | done: align_plan |
+| simplify_plan | simplify-plan | done: standards_plan |
+| standards_plan | standards-plan | done: align_plan |
 | align_plan | reviewer | done: present |
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: draft; questions: present |
@@ -208,8 +208,7 @@ Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
 the external systems, the standards that apply. Plan the topics from the
 prompt and file names (`rg -l`, `ls`), never by reading the files. One researcher per group, in parallel, as many as your
-Researchers Fuel row allows, each prompt filled in as `## Callers` in
-`~/.claude/skills/researcher/SKILL.md` says. An answer that opens a new fact
+Researchers Fuel row allows. An answer that opens a new fact
 gap gets research too.
 
 Gather is a choice, one pick at a time, in any order, as `state next` lists
@@ -219,8 +218,9 @@ spawn you recorded by hand: pipe that hand-back first.
 At either Fuel cap the user's yes is `state record extend <why>`, no is
 `gather.enough`.
 
-Interview with the `grilling` skill, and `domain-modeling` too when the task
-changes the domain language or the architecture - your call. It covers the
+Interview as `~/.claude/skills/grilling/SKILL.md` says. When the task changes
+the domain language or the architecture - your call - read
+`~/.claude/skills/domain-modeling/SKILL.md` too. It covers the
 technical design questions a PRD would settle: interfaces, data model,
 failure modes, what is out of scope. Each question goes through Ask. Fold in
 research results as they land. Skip grilling's last confirmation: `confirm`

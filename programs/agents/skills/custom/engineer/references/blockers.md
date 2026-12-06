@@ -94,8 +94,8 @@ commit: a `READY` without it counts the slice done. Commits are never
 reverted unless the user asks. The same question back in 2 rounds in a row, whatever the commit,
 trips the stuck guard.
 
-**Fact path.** One researcher per fact gap, prompted per `## Callers` in the
-researcher skill with the question in it; it does not count against
+**Fact path.** One researcher per fact gap, its prompt holding what the
+research step's task lists, with the question in it; it does not count against
 Gather's. Write a delta plan: what the facts change. Run the refine passes
 on it as Propose does, unless Low skips them. Record the fact and the delta in
 the PR body, `state rule` the question, then resume. A fact that changes a

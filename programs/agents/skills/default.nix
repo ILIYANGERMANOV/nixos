@@ -1,7 +1,6 @@
 {
   pkgs,
   lib ? pkgs.lib,
-  externalSrcs ? { },
   ...
 }:
 
@@ -22,41 +21,26 @@ let
   # upstream can reorganise its categories without breaking this list. A missing
   # or ambiguous name aborts evaluation.
   #
-  # To add a source:
-  #   1. declare the repo as a `flake = false` input in flake.nix
-  #   2. forward it through adapters/agents.nix as `externalSrcs.<name>`
-  #   3. add an entry here
-  sources = {
-    mattpocock = {
-      src = externalSrcs.mattpocock;
-      roots = [ "skills" ];
-      skills = [
-        "grill-with-docs" # the entry point
-        # "grilling" is forked into ./custom (one question at a time as plain
-        # text), because grill-me and grill-with-docs both delegate to it.
-        "domain-modeling" # delegated to by grill-with-docs
-        "grill-me" # non-code variant of grill-with-docs
-        "setup-matt-pocock-skills" # per-repo setup, run once via /setup-matt-pocock-skills
-      ];
-    };
-  };
+  # Empty today. To add a source: .claude/rules/agents-skills.md, "Adding a
+  # skill".
+  sources = { };
 
   # Custom skills committed under ./custom. Only names listed here are installed;
   # any other directory stays committed as a draft. See ./custom/README.md.
   custom = [
     "10x-engineer" # /10x-engineer - run engineers across issues and repos, merge what the user approved, factory only
-    "android" # Android and Kotlin Multiplatform builds on the factory's global toolchain, factory only
+    "android" # Android and Kotlin Multiplatform builds on the factory's global toolchain, read by path, factory only
     "architect" # /architect - design talk on abstraction levels on the state kernel: an issue, a doc or one child engineer
-    "category-theory-doc" # Category Theory model of a design, model-invoked when asked for one
+    "category-theory-doc" # Category Theory model of a design; a user command (/category-theory-doc) with no reader until the standards-plan lens reads it by path (#612 task p3)
+    "domain-modeling" # fork of mattpocock's domain-modeling, read by path when a task changes the domain model
     "engineer" # /engineer - deliver a feature end to end; preloaded by the engineer agent
-    "grilling" # fork of mattpocock's grilling, one text question at a time; grill-me and grill-with-docs delegate to it
+    "grilling" # fork of mattpocock's grilling, one text question at a time; the engineer's interview reads it by path
     "pr-description" # PR body from the repo template or a default format, model-invoked before gh pr create
     "pragmatic-review" # /pragmatic-review - diff and PR review; also invoked by engineer
     "qa" # /qa - plan, run and record QA proof on a PR, report-only on bugs, only when the user asks
     "refactor" # /refactor - behaviour-preserving cleanup of a diff; preloaded by the refactorer agent
-    "researcher" # /researcher - bounded research with a notes file; preloaded by the researcher agent
     "self-improve" # /self-improve - measure past sessions and fix the agent setup's bottlenecks, factory and claude-all only
-    "ui-coding" # UI-specific rules on top of the engineering instructions, model-invoked on UI work
+    "ui-coding" # UI-specific rules on top of the engineering instructions, read by path on UI work
   ];
 
   # Custom skills go through the same resolution as external sources so they get

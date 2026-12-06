@@ -299,7 +299,7 @@ typing = describe "typeHandback" $ do
     it
         "records each refine pass done on its runner's findings, which open with no token"
         $ [ typed (runAt (fuelSet Balanced : take n happyPath)) role findings
-          | (n, role) <- [(7, "researcher"), (8, "researcher"), (9, "reviewer")]
+          | (n, role) <- [(7, "simplify-plan"), (8, "standards-plan"), (9, "reviewer")]
           ]
             `shouldBe` [ Right (Typed [stepTook SimplifyPlanDone] Nothing)
                        , Right (Typed [stepTook StandardsPlanDone] Nothing)
@@ -309,13 +309,13 @@ typing = describe "typeHandback" $ do
     it "records a refine pass done on a NEEDS_DECISION, then triages its decision" $
         typed
             (runAt (fuelSet Balanced : take 8 happyPath))
-            "researcher"
+            "standards-plan"
             "NEEDS_DECISION keep both?"
             `shouldBe` Right
                 ( Typed
                     [ stepTook StandardsPlanDone
                     , Event.WorkerHandedBack
-                        (AgentRole "researcher")
+                        (AgentRole "standards-plan")
                         (oneLine "NEEDS_DECISION keep both?")
                     ]
                     (Just (oneLine "NEEDS_DECISION keep both?"))
@@ -335,11 +335,14 @@ typing = describe "typeHandback" $ do
     it "leaves a refine pass's BLOCKED to triage alone" $
         typed
             (runAt (fuelSet Balanced : take 8 happyPath))
-            "researcher"
+            "standards-plan"
             "BLOCKED no access"
             `shouldBe` Right
                 ( Typed
-                    [Event.WorkerHandedBack (AgentRole "researcher") (oneLine "BLOCKED no access")]
+                    [ Event.WorkerHandedBack
+                        (AgentRole "standards-plan")
+                        (oneLine "BLOCKED no access")
+                    ]
                     (Just (oneLine "BLOCKED no access"))
                 )
 

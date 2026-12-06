@@ -20,6 +20,9 @@ requests.
   direnv is not installed here, so an `.envrc` does nothing.
 - Dev servers you start for testing must bind to a port in 3000-3099; only
   that range is reachable from the person's devices. Say which port you used.
+- Before a Gradle task or a change to an Android or Kotlin Multiplatform
+  build, read `~/.claude/skills/android/SKILL.md`: it holds this machine's
+  toolchain and one-build-at-a-time rules.
 
 ## Boundaries
 

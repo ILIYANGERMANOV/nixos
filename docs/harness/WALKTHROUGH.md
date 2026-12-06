@@ -14,8 +14,8 @@ notes           merge the research into one notes file
   |
 plan            write plan.md
   |
-simplify        researcher
-standards       researcher
+simplify        simplify-plan
+standards       standards-plan
 align           reviewer
   |
 present         show the plan
@@ -172,14 +172,15 @@ Read: [FLOWS: engineer](FLOWS.md#engineer).
 ## 5 Refine: simplify, standards, align
 
 ```text
-state next:  SPAWN researcher background: yes     (simplify_plan, then standards_plan)
+state next:  SPAWN simplify-plan background: yes  (simplify_plan)
+state next:  SPAWN standards-plan background: yes (standards_plan)
 state next:  SPAWN reviewer background: yes       (align_plan)
 ```
 
 - At Max the refine block always runs. The kernel took `skip_refine.run`
   itself, half a second after `plan.done`.
-- Two researchers and one reviewer each read the plan once. The hand-back
-  hook recorded each `*.done`.
+- A simplify-plan, a standards-plan and a reviewer each read the plan
+  once. The hand-back hook recorded each `*.done`.
 - Each time the lead also recorded the same `*.done`. The run had moved on
   already, so the kernel refused it. Nothing changed: the hook's line
   stands.

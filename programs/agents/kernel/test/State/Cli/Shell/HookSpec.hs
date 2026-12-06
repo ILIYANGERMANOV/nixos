@@ -202,12 +202,12 @@ spec = describe "state-hook over the doubles" $ do
                 (again.out, length twice) `shouldBe` ([], length once)
 
             it
-                "records a researcher's hand-back at the step it runs beside, the plan simplification"
+                "records a simplify-plan's hand-back at the step it runs, the plan simplification"
                 $ \world -> do
                     _ <- drive world (Record ["fuel.set", "balanced"] : gathered <> [Planned])
-                    _ <- hook world "bind" (spawnResult "researcher")
+                    _ <- hook world "bind" (spawnResult "simplify-plan")
 
-                    said <- hook world "handback" (handedBack "researcher")
+                    said <- hook world "handback" (handedBack "simplify-plan")
 
                     said.code `shouldBe` 0
                     contextOf said
@@ -703,7 +703,7 @@ spec = describe "state-hook over the doubles" $ do
                 contextOf said
                     `shouldSatisfy` maybe
                         False
-                        ("state: the advice is SPAWN researcher, not implementer" `Text.isInfixOf`)
+                        ("state: the advice is SPAWN simplify-plan, not implementer" `Text.isInfixOf`)
 
             it
                 "records a researcher's spawn at its research state, and its hand-back and return, which moves the waiting gather on to its notes"
