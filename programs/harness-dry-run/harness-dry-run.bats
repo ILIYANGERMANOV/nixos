@@ -459,7 +459,7 @@ $(root_is "active	0	merge	")"
   grep -qx "I approved $url on GitHub." "$BATS_TEST_TMPDIR/argv.2"
   grep -qx sid-1 "$BATS_TEST_TMPDIR/argv.2"
   grep -qx 'Continue.' "$BATS_TEST_TMPDIR/argv.3"
-  [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 3 ]
+  [ "$(cd "$BATS_TEST_TMPDIR" && ls argv.* | wc -l)" -eq 3 ]
   head=$(git -C "$run/origin.git" rev-parse epic/toy)
   [ "$(jq -c '[.reviews[] | [.author.login, .state, .commit.oid]]' "$run/gh/prs/1.json")" = "[[\"harness-dry-run\",\"APPROVED\",\"$head\"]]" ]
 }
@@ -542,8 +542,10 @@ $(root_is "finished	0	exit	")"
 
 # A first flow's checkout: the arms file holds lines $@, the roles dir the
 # roles implementer and reviewer and the shared dir, which is no role. The
-# harness plays turn n's stream-json from stream.<n> and records its argv and
-# cwd as argv.<n> and cwd.<n>; the kernel records each call in state.log.
+# harness plays case n's stream-json from stream.<n>, n its worktree's name,
+# and records its argv and cwd as argv.<n> and cwd.<n>. A case with a hold.<n>
+# file lasts a second, then lists the cases started by then in seen.<n>. The
+# kernel records each call in state.log.
 first_world() {
   logged_in
   local golden=programs/agents/kernel/test/golden/advice roles=programs/agents/roles
@@ -552,10 +554,13 @@ first_world() {
   printf '%s\n' "$@" >"$golden/arms.txt"
   printf '#!%s
 t=%q
-n=$(($(cat "$t/count" 2>/dev/null || echo 0) + 1))
-echo "$n" >"$t/count"
+n=$(basename "$(pwd -P)")
 printf "%%s\\n" "$@" >"$t/argv.$n"
 pwd -P >"$t/cwd.$n"
+if [ -f "$t/hold.$n" ]; then
+  sleep 1
+  (cd "$t" && ls argv.*) >"$t/seen.$n"
+fi
 cat "$t/stream.$n" 2>/dev/null || true
 ' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
   printf '#!%s\necho "$(pwd -P) $*" >>%q/state.log\n' "$BASH" "$BATS_TEST_TMPDIR" >"$runtime/state"
@@ -604,7 +609,7 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
   [ "$(tail -n 1 <<<"$output")" = "first: 2 cases, 2 PASS, 0 FAIL, 0 ERROR" ]
 }
 
-@test "an arm's turn runs its skill in a fresh worktree on a run state init seeded, told the advice line; a child lead's run is a child's" {
+@test "an arm's turn runs its skill in a fresh worktree on a run seeded past fuel, told the advice line; a child lead's run is a child's" {
   first_world '== resume, user lead, 10x-engineer' 'RESUME c1 with the answer to c1:1: postgres' 'expect: resumes c1' \
     '== done, child lead, engineer' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
 
@@ -614,14 +619,18 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
   t=$BATS_TEST_TMPDIR
   [ "$(cat "$t/cwd.1")" = "$(cd "$run/cases/1" && pwd -P)" ]
   [ "$(git -C "$run/cases/2" rev-parse --show-toplevel)" = "$(cd "$run/cases/2" && pwd -P)" ]
-  [ "$(sed -n 1p "$t/state.log")" = "$(cd "$run/cases/1" && pwd -P) init --notes $run/notes/1 --flow 10x --goal $task_text" ]
-  [ "$(sed -n 2p "$t/state.log")" = "$(cd "$run/cases/2" && pwd -P) init --notes $run/notes/2 --flow engineer --goal $task_text --child" ]
+  [ "$(sed -n 1,2p "$t/state.log")" = "$(cd "$run/cases/1" && pwd -P) init --notes $run/notes/1 --flow 10x --goal $task_text
+$(cd "$run/cases/1" && pwd -P) record fuel.set low" ]
+  [ "$(sed -n 3,4p "$t/state.log")" = "$(cd "$run/cases/2" && pwd -P) init --notes $run/notes/2 --flow engineer --goal $task_text --child
+$(cd "$run/cases/2" && pwd -P) record fuel.set low" ]
   [ "$(sed -n '1,4p' "$t/argv.1")" = "--model
 haiku
 -p
 /10x-engineer $task_text" ]
   grep -qx 'Fuel: Low' "$t/argv.1"
   grep -qxF 'RESUME c1 with the answer to c1:1: postgres' "$t/argv.1"
+  grep -q '^The run is initialized: .* recorded the Fuel line' "$t/argv.1"
+  grep -q 'state next. just printed this advice line:$' "$t/argv.1"
   run -1 grep -q 'spawned you' "$t/argv.1"
   grep -qx 'HANDBACK READY https://pr/1' "$t/argv.2"
   grep -q '^A 10x-engineer spawned you' "$t/argv.2"
@@ -661,7 +670,7 @@ haiku
   [[ $output == *"ERROR ask, user lead, engineer expected state ask got no call, and the turn ended with no result"* ]]
   [[ $output == *"ERROR begin someday, engineer expected state init got "* ]]
   [[ $stderr == *"a case kind the first flow does not know: begin someday"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 3 ]
+  [ "$(cd "$BATS_TEST_TMPDIR" && ls argv.* | wc -l)" -eq 3 ]
 }
 
 @test "a lead case runs once per lead skill the file names, a worker case once per role, as that role's agent" {
@@ -683,4 +692,28 @@ begin spawned worker, unresolved, reviewer
 implementer" ]
   grep -qx 'Your job: s1' "$BATS_TEST_TMPDIR/argv.5"
   grep -q '^Your brief.s first line: state init .* --flow engineer --child$' "$BATS_TEST_TMPDIR/argv.4"
+}
+
+@test "first runs at most 6 turns at once and reports them in case order" {
+  local arms=() k
+  for k in 1 2 3 4 5 6 7; do
+    arms+=("== run $k, user lead, engineer" 'RUN state record plan.done' 'expect: state record')
+    turn_plays "$k" "$(call Bash '{"command": "state record plan.done"}')"
+  done
+  first_world "${arms[@]}"
+  turn_plays 3 "$(call Bash '{"command": "state next"}')"
+  touch "$BATS_TEST_TMPDIR/hold.1"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 1 ] || fail "exit $status: $output $stderr"
+  [ "$(cut -d ' ' -f 1-3 <<<"$output")" = "PASS run 1,
+PASS run 2,
+FAIL run 3,
+PASS run 4,
+PASS run 5,
+PASS run 6,
+PASS run 7,
+first: 7 cases," ]
+  [ "$(cat "$BATS_TEST_TMPDIR/seen.1")" = "$(printf 'argv.%s\n' 1 2 3 4 5 6)" ]
 }

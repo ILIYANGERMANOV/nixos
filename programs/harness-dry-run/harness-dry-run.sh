@@ -187,9 +187,10 @@ first_flow() {
     roles+=("$(basename "$(dirname "$role_md")")")
   done
 
-  local n=0 pass=0 fail=0 error=0 base target verdict got shown
-  local -a targets expect
-  mkdir -p "$run/cases"
+  # Every case as a flat list, so the turns can overlap and still report in
+  # case order.
+  local n=0 base target
+  local -a labels=() bases=() targets_of=() texts_of=() expects_of=() pids=() targets
   for i in "${!headers[@]}"; do
     base=${headers[i]%, *}
     last=${headers[i]##*, }
@@ -198,12 +199,30 @@ first_flow() {
       worker) targets=("${roles[@]}") ;;
       *) targets=("$last") ;;
     esac
-    mapfile -t expect <<<"${expects[i]}"
-    shown=$(printf '%s | ' "${expect[@]}")
     for target in "${targets[@]}"; do
       n=$((n + 1))
-      first_case "$n" "$base" "$target" "${texts[i]}"
-      verdict=$(judge "$run/cases/$n.jsonl" "${expect[@]}")
+      labels[n]="$base, $target"
+      bases[n]=$base
+      targets_of[n]=$target
+      texts_of[n]=${texts[i]}
+      expects_of[n]=${expects[i]}
+    done
+  done
+
+  # At most $window turns at once: before case s starts, case s - window is
+  # waited for and reported, so reports stay in case order.
+  local window=6 s k pass=0 fail=0 error=0 verdict got shown turn_pid
+  local -a expect
+  mkdir -p "$run/cases"
+  for ((s = 1; s <= n + window; s++)); do
+    k=$((s - window))
+    if ((k >= 1)); then
+      # A failed turn is judged on what its transcript holds: an empty one
+      # is an ERROR.
+      [[ -z ${pids[k]} ]] || wait "${pids[k]}" || true
+      mapfile -t expect <<<"${expects_of[k]}"
+      shown=$(printf '%s | ' "${expect[@]}")
+      verdict=$(judge "$run/cases/$k.jsonl" "${expect[@]}")
       got=${verdict#*$'\t'}
       verdict=${verdict%%$'\t'*}
       case $verdict in
@@ -211,8 +230,13 @@ first_flow() {
         FAIL) fail=$((fail + 1)) ;;
         *) error=$((error + 1)) ;;
       esac
-      echo "$verdict $base, $target expected ${shown% | } got $got"
-    done
+      echo "$verdict ${labels[k]} expected ${shown% | } got $got"
+    fi
+    if ((s <= n)); then
+      turn_pid=
+      first_case "$s" "${bases[s]}" "${targets_of[s]}" "${texts_of[s]}"
+      pids[s]=$turn_pid
+    fi
   done
   echo "first: $n cases, $pass PASS, $fail FAIL, $error ERROR"
   if ((error > 0)); then
@@ -222,11 +246,13 @@ first_flow() {
   fi
 }
 
-# Runs case number $1, its header $2 less the last field, on skill or role $3
-# with the case's text $4: one headless turn in its own worktree
-# $run/cases/$1, its stream-json transcript in $run/cases/$1.jsonl. An arm's
-# turn starts on a run `state init` seeded, a begin's on none. A header of a
-# kind it does not know gets no turn, so no transcript: judge's ERROR.
+# Starts case number $1, its header $2 less the last field, on skill or role
+# $3 with the case's text $4: one headless turn in the background in its own
+# worktree $run/cases/$1, its stream-json transcript in $run/cases/$1.jsonl.
+# Sets the caller's turn_pid to the turn's job. An arm's turn starts on a run
+# seeded past fuel, as `state next` sees it when it prints the arm's advice; a
+# begin's on none. A header of a kind it does not know gets no turn, so no
+# transcript: judge's ERROR.
 first_case() {
   local n=$1 base=$2 target=$3 text=$4 dir=$run/cases/$1 agent=() child=() prompt flow
   flow=$(flow_of "$target")
@@ -234,10 +260,15 @@ first_case() {
   case $base in
     *", user lead" | *", child lead")
       [[ $base != *", child lead" ]] || child=(--child)
-      (cd "$dir" && in_world state init --notes "$run/notes/$n" --flow "$flow" --goal "$task" "${child[@]}") >/dev/null
+      (
+        cd "$dir"
+        in_world state init --notes "$run/notes/$n" --flow "$flow" --goal "$task" "${child[@]}"
+        in_world state record fuel.set "${fuel,,}"
+      ) >/dev/null
       prompt="/$target $task"$'\n'"Fuel: $fuel"
       [[ ${#child[@]} -eq 0 ]] || prompt+=$'\n'"A 10x-engineer spawned you to lead this task: you hand back to it."
-      prompt+=$'\n'"You already ran \`state init\`, and \`state next\` printed:"$'\n'"$text"
+      prompt+=$'\n'"The run is initialized: you already ran \`state init\` and recorded the Fuel line."
+      prompt+=$'\n'"\`state next\` just printed this advice line:"$'\n'"$text"
       ;;
     "begin typed skill")
       prompt="/$target $task"$'\n'"Fuel: $fuel"
@@ -261,12 +292,11 @@ first_case() {
       return
       ;;
   esac
-  # A failed turn is judged on what its transcript holds: an empty one is an
-  # ERROR. A spawn or a command the turn makes does run, in this worktree.
-  # shellcheck disable=SC2310 # a failed turn is judged, never fatal
+  # A spawn or a command the turn makes does run, in this worktree.
   (cd "$dir" && in_world "$harness/bin/claude-kategory" --model haiku "${agent[@]}" -p "$prompt" \
     --permission-mode auto --max-turns "$max_turns" --output-format stream-json --verbose 9>&-) \
-    </dev/null >"$run/cases/$n.jsonl" 2>"$run/cases/$n.err" || true
+    </dev/null >"$run/cases/$n.jsonl" 2>"$run/cases/$n.err" &
+  turn_pid=$!
 }
 
 # The kernel flow lead skill $1 runs: the skill's own name, but the 10x's.
