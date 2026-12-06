@@ -170,6 +170,7 @@ let
       inherit pkgs lib;
       inherit (import ../playwright { inherit pkgs; }) qa;
       haskell = import ../haskell { inherit pkgs; };
+      shellCheck = import ../shell-check { inherit pkgs; };
     }).skills.mkCheck
       factory.admin.skills;
 

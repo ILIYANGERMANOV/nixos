@@ -7,6 +7,9 @@
   # programs/haskell, whose mkPackage gives the kernel its dev tooling. An
   # argument: its scripts' shell-check is not the agent frontend's to reach.
   haskell,
+  # programs/shell-check, which builds the agents' own scripts. An argument for
+  # the same reason as `haskell`.
+  shellCheck,
   # name -> decrypted-file path, for the secrets THIS host provides. Paths only,
   # never values. A server or secret file whose secret is absent is dropped.
   secrets ? { },
@@ -315,6 +318,8 @@ let
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
   vale-house = import ./vale { inherit pkgs; };
+  # `pr-ci-wait`: the lead's CI wait on a PR, on PATH beside `ctx`.
+  pr-ci-wait = import ./pr-ci-wait { inherit pkgs shellCheck; };
   profiles = import ./profiles {
     inherit (profileLib) mkProfile;
     inherit
@@ -326,6 +331,7 @@ let
       ctx
       state
       vale-house
+      pr-ci-wait
       ;
     inherit (pkgs) ast-grep;
   };
