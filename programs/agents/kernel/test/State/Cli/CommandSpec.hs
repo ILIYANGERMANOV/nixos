@@ -1,5 +1,6 @@
 module State.Cli.CommandSpec (spec) where
 
+import Control.Monad ((>=>))
 import Data.Either (fromLeft, fromRight)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -672,9 +673,8 @@ spec = describe "State.Cli.Command" $ do
         it
             "parses each fix of a missing --tier to its tier, its words kept, past a -- too"
             $ map
-                ( \argv ->
-                    refusal argv
-                        >>= traverse (fmap tieredText . parse . fixArgv) . toList . (.fixes)
+                ( refusal
+                    >=> traverse (fmap tieredText . parse . fixArgv) . toList . (.fixes)
                 )
                 [ ["note", "--topic", "x", "--", "-1", "is", "it"]
                 , ["artifact", "a.md", "--kind", "plan", "--label", "design"]
