@@ -475,7 +475,7 @@ in
     simplify_pr = {
       runner = "fixer";
       lead = "Describe: a fixer on row S0.";
-      task = "Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.";
+      task = "Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.";
       tools = [
         "read"
         "edit"
