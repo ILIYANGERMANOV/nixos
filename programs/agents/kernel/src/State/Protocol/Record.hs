@@ -205,18 +205,17 @@ recordCommand event =
         ( "state record "
             <> name
             <> " "
-            <> foldMap usageOf [r | r <- recordables, r.name == step]
+            <> foldMap usageOf (recordablesOf event)
         )
   where
     name = eventText event
-    step = snd (unqualify name)
 
 {- | The @state record@ line for an event as a fix runs it: each positional a
 quoted 'Slot'. A flow's events take optional flags alone: the line leaves
 them out, and its comment names them.
 -}
 recordFix :: EventName -> Text
-recordFix event = case [r | r <- recordables, r.name == snd (unqualify name)] of
+recordFix event = case recordablesOf event of
     r : _ -> flagged r.flags (Text.unwords ("state record" : name : map slot r.fills))
     [] -> "state record " <> name
   where
@@ -229,6 +228,10 @@ recordFix event = case [r | r <- recordables, r.name == snd (unqualify name)] of
                                 <> Text.intercalate ", " (map (("--" <>) . (.name)) flags)
                                 <> " as it needs"
                             )
+
+-- | The recordables an event takes, by its step's name: an event in a scope takes its step's.
+recordablesOf :: EventName -> [Recordable]
+recordablesOf event = [r | r <- recordables, r.name == snd (unqualify (eventText event))]
 
 -- | A fix line and when it fits, as a trailing shell comment.
 commented :: Text -> Text -> Text

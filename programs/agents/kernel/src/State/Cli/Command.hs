@@ -2471,8 +2471,6 @@ explain g fuel at = \case
   where
     refused what why fix = Failure BadInput what why (pure fix)
     choose = Failure BadInput
-    -- The run's own way on: where the remedy is to continue or wait for a worker.
-    goOn = "state next"
     records = atPlace $ \place ->
         [ recordFix event
         | (event, edge) <- shownEdges g place
@@ -2755,7 +2753,11 @@ explain g fuel at = \case
 
 -- | The fix lines, or with none @state next@, saying why.
 orNext :: Text -> [Text] -> NonEmpty Text
-orNext none = fromMaybe (pure ("state next" `commented` none)) . nonEmpty
+orNext none = fromMaybe (pure (goOn `commented` none)) . nonEmpty
+
+-- | The run's own way on: the fix where the remedy is to continue or wait for a worker.
+goOn :: Text
+goOn = "state next"
 
 -- | The close of each open need, @run:seq@ named.
 needCloses :: [EventRef] -> NonEmpty Text

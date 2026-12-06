@@ -927,7 +927,7 @@ resumed ::
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
 resumed kind fuel stamp run work = case lookupChild work run of
-    Nothing -> Left (UnknownChild run (map (.child.run) (running work)))
+    Nothing -> Left (unknownChild run work)
     Just found -> case (live found, kind.childNode found.child) of
         (True, Tasked node)
             | Set.member node work.atWork -> Left (AtWork node)
@@ -985,7 +985,7 @@ handedBack ::
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
 handedBack kind run said work = case lookupChild work run of
-    Nothing -> Left (UnknownChild run (map (.child.run) (running work)))
+    Nothing -> Left (unknownChild run work)
     Just found
         | live found ->
             Right
@@ -998,6 +998,10 @@ handedBack kind run said work = case lookupChild work run of
     add childRun
         | childRun.child.run == run = childRun {said = childRun.said <> [Heard said]}
         | otherwise = childRun
+
+-- | No child of that run was spawned: the refusal names the children running.
+unknownChild :: RunId -> Work i a s n -> ChildRefusal i
+unknownChild run work = UnknownChild run (map (.child.run) (running work))
 
 {- | Every worker at work died with the lead's session: their children wait
 on the lead, and each span worker, of that session, ends as if stopped.
