@@ -1331,6 +1331,24 @@ spec = describe "state over the doubles" $ do
 
                 map (uncurry (==)) . ownAsked <$> logged world `shouldReturn` [True]
 
+            it "finishes a reopen a crash cut after the child's reopened, writing that once" $ \world -> do
+                parent <- tenXAtFanOut world
+                child <- childRun world parent "/child" "t1"
+                _ <- succeeded =<< state world ["stop", "replan", "the", "lead", "died"]
+                atWorktree world "/work"
+                stopped <- length <$> loggedEvents world
+                let reopen = state world ["retry", "t1", "--reopen", "--why", "the plan holds"]
+                _ <- succeeded =<< reopen
+                -- The crash: the lead's records of the reopen never landed.
+                editLog world (take stopped)
+
+                rerun <- succeeded =<< reopen
+
+                lead <- drop stopped <$> loggedEvents world
+                own <- filter (== "reopened") <$> loggedEventsIn world "/child"
+                (any (("state init --resume " <> child) `Text.isInfixOf`) rerun, lead, own)
+                    `shouldBe` (True, ["asked", "ruled", "resumed"], ["reopened"])
+
             it "numbers_every_own_question_the_kernel_logs_by_the_seq_of_its_line" $ \_ -> hedgehog $ do
                 writes <-
                     forAll (Gen.list (Range.linear 1 10) (Gen.element [minBound .. maxBound]))

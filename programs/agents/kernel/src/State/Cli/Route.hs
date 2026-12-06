@@ -136,7 +136,7 @@ reachOf = \case
         AskFrom {} -> OwnRun
         RuleOn {} -> OwnRun
         Forward _ _ -> OwnRun
-        Retry _ _ -> OwnRun
+        Retry {} -> OwnRun
         Park _ _ -> OwnRun
         StopRun _ -> OwnOrChildRun
         Pending -> OwnRun

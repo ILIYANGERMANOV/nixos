@@ -1,0 +1,43 @@
+== state show
+run: f2b1968b (10x)
+step: engineers
+fuel: max
+Rounds: 0 of 50 used, 50 left
+task t1: child 57eb3f34 running, tries 2
+rulings:
+  Ruling f2b1968b:12 Stuck: reopen - the plan holds - the stopped child run again, under its id
+hooks:
+  gather/research.spawned: the spawn hook, as the lead spawns a researcher
+  gather/research.handed_back: the handback hook, at its hand-back
+  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+
+== state next
+RESUME 57eb3f34 reopened: a fresh engineer with its spawn prompt
+  at engineers: children at work - each runs on its own; do what each unindented line says, then state next
+  fuel: max
+  Rounds: 0 of 50 used, 50 left
+  task t1: child 57eb3f34 running, tries 2
+
+== state resume
+resume run f2b1968b (10x), active at engineers, fuel max
+take over: state init --resume f2b1968b   (takes run f2b1968b over in this worktree, binds this session)
+goal: none - log it: state record instructed goal '<the user's request, word for word>'
+where:
+  worktree: /tmp/state-e2e/work   repo: none
+  pr: none yet
+  notes dir: /tmp/state-e2e/notes
+tasks (breakdown f2b1968b:4, in breakdown order):
+  id  status   at_work  base        pr  head  child run
+  t1  running  no       on_default  -   -     57eb3f34
+decisions (1, oldest first):
+  Ruling f2b1968b:12 Stuck: reopen - the plan holds - the stopped child run again, under its id
+
+context map (load on demand, or in a subagent):
+  child runs
+    57eb3f34 t1 active - notes dir -
+      load: state resume 57eb3f34
+  sessions
+    s0 - 2026-12-06T11:47:17.686Z to 2026-12-06T11:47:17.913Z transcript -
+    s1 claude-code 2026-12-06T11:47:17.826Z to 2026-12-06T11:47:17.826Z transcript /tmp/state-e2e/s1.jsonl
+  raw log: state dump f2b1968b
+

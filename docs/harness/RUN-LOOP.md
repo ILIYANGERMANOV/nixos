@@ -78,7 +78,7 @@ state next = load the log -> settledAdvice (record due events) -> advise -> held
 | `ASK <Kind> <question>` | the run must ask a question of its own | asks it with `state ask --kind <Kind>` |
 | `ASK <question> - <how>` | a forwarded question waits on the user | asks the user, then records `state answer` |
 | `RUN state rule <qid> ... \| state forward <qid> - <question>` | a question from a worker or child waits on this run | rules on it, or forwards it up |
-| `RUN state retry <task> ... \| state ask ... --from <who> ...` | a stopped child or a worker's hand-back waits on triage | retries the task, or asks about it |
+| `RUN state retry <task> ... \| state retry <task> --reopen ... \| state ask ... --from <who> ...` | a stopped child or a worker's hand-back waits on triage | retries the task with a new child, reopens the stopped child, or asks about it |
 | `RUN <command>` | one command to run | runs it |
 | `RUN one option below` | several options, listed below | picks one |
 | `PARKED <qid> <why>` | the run's own question is parked above it | waits for the answer |
@@ -271,7 +271,9 @@ from the same state.
   `/<role> resume <run>` in a fresh session, whose first command is
   `state init --resume <run>`.
 - **A child run.** A 10x or chief wakes a child that waits with `RESUME
-  <child>`; the parent's log records `Resumed`.
+  <child>`; the parent's log records `Resumed`. A stopped child takes no
+  `Resumed` this way: `state record resumed <child>` is refused, and its
+  `fix:` names the reopen (A stopped child, below).
 - **A stopped run.** A stop freezes the run: its questions (pending,
   forwarded, parked), tasks and place stay as they were. After a stop the
   run still logs a refusal, feedback, what the harness saw, a self-resume's
@@ -282,10 +284,31 @@ from the same state.
   `state init --resume <run> --reopen "<why>"` logs `reopened` and takes the
   run over: `state next` gives the action at the step where it stopped. Any
   stop reason reopens. A finished run never does: it takes only those logged
-  facts, and anything else is refused `after_finish`. A reopened lead's
-  children stay stopped. One table decides all this
-  ([`Lifecycle.hs`][lifecycle], drawn in
+  facts, and anything else is refused `after_finish`. Reopening a lead
+  leaves its children stopped: the lead reopens each itself (next). One
+  table decides all this ([`Lifecycle.hs`][lifecycle], drawn in
   [CATEGORY-THEORY](CATEGORY-THEORY.md#fold-the-log-acts-on-run-states)).
+- **A stopped child.** Its lead reopens it under the same id, in the lead's
+  worktree: `state retry <task> --reopen --why "<w>"`. It is a retry, so
+  it triages the stop as a Stuck question and rules it `reopen`.
+  - It takes only the task's latest child, once the lead heard its stop,
+    even after the lead asked that stop as a question (`state ask
+    --from`). A stop the lead never heard is piped in first with `state
+    handback <role>`.
+  - It spends a retry, as a new child would: `tries` counts children and
+    reopens. With no retry left it is refused, and its `fix:` forwards a
+    Stuck question to the user.
+  - It writes the child's log first, `reopened`, then the lead's: the
+    question, its ruling and `Resumed`. The child's `reopened` is keyed by
+    a hook digest of the lead, the child and the seq of the child's stop,
+    so a second copy is a no-op. The lead's three are one transaction
+    under its lock. A crash between the two logs is finished by the same
+    command run again: the child's copy is a no-op, and the lead's three
+    are written. Once both are written, the lead's log shows the child
+    reopened, so a rerun writes nothing and prints the brief again.
+  - It prints the task's brief. Its init line, `state init --resume
+    <child>`, rejoins the child in its worktree, where it stopped. The
+    lead's `state next` prints `RESUME <child> reopened`.
 
 What the agent remembers is a convenience; what the log says is the truth.
 The limits that end a run on purpose are in [GUARDRAILS](GUARDRAILS.md).

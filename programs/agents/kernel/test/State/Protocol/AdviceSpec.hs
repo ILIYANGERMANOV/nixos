@@ -1201,7 +1201,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ deliver start (TriageStop (runId "c1") task (Stop Blocked "no access"))
               | task <- [Just (TaskId "t1"), Nothing]
               ]
-                `shouldBe` [ "RUN state retry t1 --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
+                `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
                            , "RUN state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
                            ]
 

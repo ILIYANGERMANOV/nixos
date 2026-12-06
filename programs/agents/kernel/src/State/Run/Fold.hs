@@ -1021,9 +1021,10 @@ applyArm g state n = \case
         | otherwise -> going (working <$> took g state n scope outcome)
     {- A stop changes nothing but the standing: the run is frozen as it stood.
     A reopen goes on by itself where it can ('joined'): spans that ended while
-    it was stopped may have emptied the await it stands at. -}
+    it was stopped may have emptied the await it stands at. A refusal logged
+    while it was stopped no longer holds once it is reopened. -}
     Stopped _ -> Right state
-    Reopened _ -> Right (joined g n state)
+    Reopened _ -> Right (joined g n state {refused = Nothing})
     Overridden name _ -> going (overridden g n state name)
     Asked asking _ -> going (handle AskHandler g state (Asks asking))
     RetaggedSecurity qid -> going (handle AskHandler g state (Retags qid))
@@ -1050,9 +1051,9 @@ applyArm g state n = \case
     -- A resumed child runs again: at the fan-out's merge, it reopens the fan-out for its hand-back.
     Resumed child _ -> going $ case childHolder state child of
         Just holder ->
-            inFanAt holder.fan (Task.resumed (Stamp n) child) state
+            inFanAt holder.fan (Task.resumed (fuelOf state) (Stamp n) child) state
                 >>= reopened g n holder.fan
-        Nothing -> inFanOf (fanAt state.at) (Task.resumed (Stamp n) child)
+        Nothing -> inFanOf (fanAt state.at) (Task.resumed (fuelOf state) (Stamp n) child)
     -- An untasked child hands back wherever the run is, as an agent child does.
     HandedBack child _ said -> going $ case (untaskedFan state child, childHolder state child) of
         (Just fan, _) -> inFanAt fan (Task.handedBack child said) state

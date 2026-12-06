@@ -8,6 +8,9 @@ load ../shell-check/test_helper
 setup() {
   dir="$BATS_TEST_TMPDIR/run"
   export HOME="$dir/home" XDG_STATE_HOME="$dir/state"
+  # An agent session running bats exports its own: the kernel then takes it
+  # for the run's lead and refuses the hooks fired as session s1.
+  unset STATE_SESSION CLAUDE_CODE_SESSION_ID
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   mkdir -p "$HOME" "$dir/gh"
   git init -q --bare --initial-branch=main "$dir/origin.git"

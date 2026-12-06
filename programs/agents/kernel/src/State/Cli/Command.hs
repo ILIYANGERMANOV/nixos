@@ -8,6 +8,7 @@ module State.Cli.Command (
     WakeStep (..),
     Until (seq),
     RunCommand (..),
+    Retrying (..),
     Location (..),
     locationOf,
     BriefPart (..),
@@ -46,6 +47,7 @@ module State.Cli.Command (
     openQid,
     notOpenYet,
     retryOf,
+    reopenedAlready,
     answeredQid,
     notStarted,
     help,
@@ -352,6 +354,10 @@ the lead spawned that ended since, then its check.
 data WakeStep = Arm | Poll | Check
     deriving stock (Eq, Show)
 
+-- | How a retry takes the task again: a new child, or the stopped one reopened under its id.
+data Retrying = Afresh | Reopen
+    deriving stock (Eq, Show)
+
 -- | A command on the worktree's run, read and written under the log's lock.
 data RunCommand
     = Record Recording
@@ -370,7 +376,7 @@ data RunCommand
       RuleOn Text Raise Proposal
     | Forward Text Raise
     | -- | A stopped child's task taken again: its stop triaged as Stuck and ruled a retry, and why.
-      Retry TaskId OneLine
+      Retry TaskId Retrying OneLine
     | -- | The answer that came down; by the run's principal unless named.
       Answer Text Reply (Maybe Above)
     | -- | A pending question left open for a later answer, and why.
@@ -759,8 +765,14 @@ commandInfo steps scope =
                         )
                     <*> optional raiseOption
             , sub "retry" "Retry a stopped child's task, printing its brief" $
-                (\task why -> OnRun . Retry (TaskId task) <$> oneLine why)
+                (\task retrying why -> OnRun . Retry (TaskId task) retrying <$> oneLine why)
                     <$> textArgument "<task>"
+                    <*> Optparse.flag
+                        Afresh
+                        Reopen
+                        ( Optparse.long "reopen"
+                            <> Optparse.help "reopen the stopped child under its id, to go on where it stopped"
+                        )
                     <*> textOption "why" "<w>" "why another try may succeed"
             , sub "forward" "Forward a question up, to the parent run or the user" $
                 (\qid raise -> OnRun . Forward qid <$> raising raise)
@@ -2780,16 +2792,18 @@ closest name events = case (sameStep, events) of
         (step, _) -> [e | e@(event, _) <- events, (step <> ".") `Text.isPrefixOf` event]
 
 {- | The task's latest child, whose stop awaits triage, while a retry is
-left ('Work.retryLeft'): what @state retry@ triages and retries.
+left ('Work.retryLeft'): what @state retry@ triages and retries. A reopen
+also takes it once the lead triaged its stop (@state ask --from@), as the
+fold's 'Work.resumed' does: @state record resumed@ on it names the reopen.
 -}
-retryOf :: RunState -> TaskId -> Either Failure (Task, Child, Stop)
-retryOf state task = case ( Task.lookupTask fan task
-                          , lookup
-                                (Tasked task)
-                                [ (Task.childTaskId child, stopped)
-                                | stopped@(child, _) <- Work.untriaged Task.kind fan
-                                ]
-                          ) of
+retryOf :: Retrying -> RunState -> TaskId -> Either Failure (Task, Child, Stop)
+retryOf retrying state task = case ( Task.lookupTask fan task
+                                   , lookup
+                                        (Tasked task)
+                                        [ (Task.childTaskId child, stopped)
+                                        | stopped@(child, _) <- retryable Task.kind fan
+                                        ]
+                                   ) of
     (Nothing, _) -> Left (refused "the breakdown has no such task" "state show")
     (Just _, Nothing) -> Left (refused "no stopped child of it awaits triage" "state next")
     (Just _, Just (child, _))
@@ -2797,7 +2811,7 @@ retryOf state task = case ( Task.lookupTask fan task
             Left
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
-                        <> " children tried it, "
+                        <> " tries (children and reopens), "
                         <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
@@ -2813,12 +2827,29 @@ retryOf state task = case ( Task.lookupTask fan task
     (Just found, Just (child, stop)) -> Right (found, child, stop)
   where
     fan = Fold.taskFan state task
+    retryable = case retrying of
+        Afresh -> Work.untriaged
+        Reopen -> Work.stoppedChildren
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
     retriesSpent :: Natural -> Text
     retriesSpent = \case
         0 -> "it gets no retry"
         1 -> "its one retry is spent"
         n -> "its " <> tshow n <> " retries are spent"
+
+{- | The task and its latest child, when that child was reopened and has not
+handed back since: a reopen run again finds its goal holds, whether or not
+the lead recorded the child resumed since.
+-}
+reopenedAlready :: RunState -> TaskId -> Maybe (Task, RunId)
+reopenedAlready state task = do
+    found <- Task.lookupTask fan task
+    latest <- Work.latestChildOf Task.kind fan task
+    case Work.reopened latest of
+        True -> Just (found, latest.child.run)
+        False -> Nothing
+  where
+    fan = Fold.taskFan state task
 
 {- | A question its asker has not open already, and the run has no answer
 to: the same one again would wait twice on one answer, or again on one

@@ -75,7 +75,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
-import State.Category.Fuel (always)
+import State.Category.Fuel (Fuel, always)
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Run.Ask (OneLine, Weight (..), oneLineText, rulingPrefix)
 import State.Run.Event (
@@ -311,9 +311,9 @@ spawning stamp asking task = first WorkRefused . Work.spawning kind stamp asking
 spawned :: Stamp -> [RunId] -> Child -> TaskWork -> Either Refusal TaskWork
 spawned stamp asking child = first WorkRefused . Work.spawned kind stamp asking child
 
--- | The 10x resumes a child that waits on it ('Work.resumed').
-resumed :: Stamp -> RunId -> TaskWork -> Either Refusal TaskWork
-resumed stamp run = first WorkRefused . Work.resumed kind stamp run
+-- | The 10x resumes a child that waits on it, or reopens a stopped one ('Work.resumed').
+resumed :: Fuel -> Stamp -> RunId -> TaskWork -> Either Refusal TaskWork
+resumed fuel stamp run = first WorkRefused . Work.resumed kind fuel stamp run
 
 -- | A child's hand-back ('Work.handedBack').
 handedBack :: RunId -> Said -> TaskWork -> Either Refusal TaskWork

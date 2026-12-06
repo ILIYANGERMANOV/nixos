@@ -25,6 +25,7 @@ module State.Protocol.Advice (
     drained,
     handedOn,
     deliver,
+    reopenRetry,
     deliverMore,
     handsBack,
     resumeFresh,
@@ -1074,12 +1075,13 @@ atOnce at ended state =
                 ("with its spawn prompt and " <> reply)
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
-    -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
+    {- A child that never handed back and has no agent lost it at a restart,
+    or was reopened: a fresh one resumes its run. -}
     lost =
         [ ( task.id
           , resumeFresh
                 c.child.run
-                "lost at a restart"
+                (if Work.reopened c then "reopened" else "lost at a restart")
                 (taskRole task)
                 "with its spawn prompt"
           )
@@ -1552,7 +1554,7 @@ taskLine fan open task =
                 <> held
             )
   where
-    latestChild = listToMaybe (reverse (Work.childrenOf Task.kind fan task.id))
+    latestChild = Work.latestChildOf Task.kind fan task.id
     childText = case latestChild of
         Nothing -> ["not started"]
         Just c ->
@@ -1767,7 +1769,10 @@ deliver start = \case
     Resume child with -> "RESUME " <> runIdText child <> " " <> with
     TriageStop child task stop ->
         "RUN "
-            <> foldMap (\t -> "state retry " <> taskIdText t <> " --why <w> | ") task
+            <> foldMap
+                ( \t -> "state retry " <> taskIdText t <> " --why <w> | " <> reopenRetry t <> " | "
+                )
+                task
             <> askFrom (runIdText child) (stopLine stop)
     TriageHandback (AgentRole role) line -> "RUN " <> askFrom role (oneLineText line)
     AwaitWorker worker -> await <> " worker " <> roleText worker.role <> " " <> workerName worker
@@ -1812,6 +1817,10 @@ deliver start = \case
                     then " --basis <event-id>|obvious:<why>"
                     else ""
                )
+
+-- | The command that reopens the task's stopped child under its id.
+reopenRetry :: TaskId -> Text
+reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why <w>"
 
 {- | The unindented lines after the advice's first: each other action it
 takes at once, none when the first hands the run back, which ends its turn.

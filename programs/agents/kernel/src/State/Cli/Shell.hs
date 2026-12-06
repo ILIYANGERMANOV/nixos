@@ -109,6 +109,7 @@ import State.Cli.Command (
     Location (..),
     Origin (..),
     Raise (..),
+    Retrying (..),
     RunCommand (..),
     Until (..),
     Usage (..),
@@ -135,6 +136,7 @@ import State.Cli.Command (
     refusalCode,
     refusedNote,
     reopenInit,
+    reopenedAlready,
     resumeInit,
     retryOf,
     reviewInitFix,
@@ -163,6 +165,7 @@ import State.Cli.View (
     briefSection,
     epicRow,
     pendingLines,
+    rejoinBrief,
     showRun,
     sliceBrief,
     taskBrief,
@@ -1828,50 +1831,56 @@ execute steps = \case
                         Ran (Left failure) -> pure (Left failure)
                         Ran (Right (out, ended)) ->
                             Right . (out.text <>) <$> maybe (pure "") ownWorktreeRemoved ended
-    OnRun command ->
+    -- The child's reopened first, then the lead's records of it.
+    OnRun command@(Retry task Reopen why) ->
         saying $
-            -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
-            liftA2 (,)
-                <$> reviewingHere
-                <*> childJudgedHere command
-                >>= \case
-                    Left failure -> pure (Left failure)
-                    Right (reviewing, judged) -> do
-                        -- And the file the command names, and the run's files.
-                        file <- traverse readAt (fileOf command)
-                        unknown <- Monad.filterM unstored (evidenceOf command)
-                        again <- rereadable
-                        handingBack
-                            steps
-                            ( \stamp run -> case heldFor command stamp run of
-                                Just failure -> (eventsOnly [], Left failure)
-                                Nothing ->
-                                    ending
-                                        again
-                                        (readBytes (toList file))
-                                        stamp
-                                        run
-                                        ( planOf
-                                            steps
-                                            stamp.head
-                                            file
-                                            unknown
-                                            reviewing
-                                            judged
-                                            run.g
-                                            run.state
-                                            (keptLines run)
-                                            (Relay.modeOf stamp.session (keptLines run))
-                                            (nextAsk run)
-                                            command
-                                        )
-                            )
-                            <&> \case
-                                -- With no run, nothing says where the run is: every event is named.
-                                NoRun | RecordUnknown name <- command -> Left (anyEvent name)
-                                NoRun -> Left noRun
-                                Ran result -> result
+            reopenedFirst task why >>= \case
+                Left failure -> pure (Left failure)
+                Right () -> onRunCommand command
+    OnRun command -> saying $ onRunCommand command
   where
+    onRunCommand command =
+        -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
+        liftA2 (,)
+            <$> reviewingHere
+            <*> childJudgedHere command
+            >>= \case
+                Left failure -> pure (Left failure)
+                Right (reviewing, judged) -> do
+                    -- And the file the command names, and the run's files.
+                    file <- traverse readAt (fileOf command)
+                    unknown <- Monad.filterM unstored (evidenceOf command)
+                    again <- rereadable
+                    handingBack
+                        steps
+                        ( \stamp run -> case heldFor command stamp run of
+                            Just failure -> (eventsOnly [], Left failure)
+                            Nothing ->
+                                ending
+                                    again
+                                    (readBytes (toList file))
+                                    stamp
+                                    run
+                                    ( planOf
+                                        steps
+                                        stamp.head
+                                        file
+                                        unknown
+                                        reviewing
+                                        judged
+                                        run.g
+                                        run.state
+                                        (keptLines run)
+                                        (Relay.modeOf stamp.session (keptLines run))
+                                        (nextAsk run)
+                                        command
+                                    )
+                        )
+                        <&> \case
+                            -- With no run, nothing says where the run is: every event is named.
+                            NoRun | RecordUnknown name <- command -> Left (anyEvent name)
+                            NoRun -> Left noRun
+                            Ran result -> result
     fileOf = \case
         Record recording -> case recording of
             NamesFile _ path _ -> Just path
@@ -1899,7 +1908,7 @@ execute steps = \case
         AskOwn {} -> Nothing
         AskFrom {} -> Nothing
         RuleOn {} -> Nothing
-        Retry _ _ -> Nothing
+        Retry {} -> Nothing
         Forward _ _ -> Nothing
         Answer {} -> Nothing
         Park _ _ -> Nothing
@@ -2796,6 +2805,10 @@ instance Monoid Output where
 printed :: Text -> Output
 printed text = Output text Nothing Nothing
 
+-- | The line naming the question a command asked.
+askedLine :: Question -> Output
+askedLine question = printed ("asked " <> qidText question.qid <> "\n")
+
 {- | The answer to the question, written down to the child that asked it, if
 one did: the asker read before the answer closed it, the answer after.
 -}
@@ -3031,7 +3044,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         unlogged (notOpenYet state Itself text)
         (question, events, line) <-
             Bifunctor.first (Told . notSent kind) (ownAsk state next how kind text labels)
-        Right (Plan events (\after _ -> asked question <> delivered after line))
+        Right (Plan events (\after _ -> askedLine question <> delivered after line))
     AskFrom kind from text labels ->
         unlogged (notOpenYet state from text) >> do
             let question = Question next kind text
@@ -3040,7 +3053,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
                 ( Plan
                     [Asked asking labels]
                     ( \after _ ->
-                        asked question
+                        askedLine question
                             <> delivered
                                 after
                                 (deliver after.start (Triage question (Fold.triaging after asking)))
@@ -3055,41 +3068,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
                     ( \after _ -> printed ("ruled " <> qidText qid <> "\n") <> writtenDown state after qid
                     )
                 )
-    Retry task why ->
-        unlogged (retryOf state task) <&> \(found, child, stop) ->
-            let question =
-                    Question
-                        next
-                        Ask.Stuck
-                        ( Ask.flattened
-                            ( "retry task "
-                                <> taskIdText task
-                                <> "? child "
-                                <> runIdText child.run
-                                <> ": "
-                                <> Handback.stopLine stop
-                            )
-                        )
-                ruling =
-                    Proposal
-                        (Ask.flattened "retry")
-                        why
-                        (Ask.flattened "another child run on the task")
-                        Nothing
-                        Ask.Routine
-             in Plan
-                    [ Asked (Asking question (askedAt state) (ChildRun child.run)) mempty
-                    , RuledOn question.qid ruling
-                    ]
-                    ( \after _ ->
-                        asked question
-                            <> printed
-                                ( "ruled "
-                                    <> qidText question.qid
-                                    <> " retry\n\n"
-                                    <> taskBrief after (Fold.taskFan after found.id) found
-                                )
-                    )
+    Retry task retrying why -> unlogged (retryPlan state next task retrying why)
     Forward raw raise ->
         open raw >>= \qid ->
             forwardable state qid
@@ -3171,7 +3150,6 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         names ->
             "the role's sections are " <> Text.intercalate ", " (map stateNameText names)
     open = unlogged . openQid state
-    asked question = printed ("asked " <> qidText question.qid <> "\n")
     raised raise qid = case raise of
         AsAsked -> []
         ToSecurity -> [RetaggedSecurity qid]
@@ -3191,6 +3169,61 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
                 <> kindName kind
                 <> " <question>, without --to: the run answers it"
             )
+
+{- | A retry triages the task's stopped child as Stuck and rules it, then
+sends a new child (its brief's init line), or reopens that child under its
+id: the lead resumes it, and the brief's line rejoins it. A reopen that
+already holds logs nothing and prints the brief that rejoins that child.
+-}
+retryPlan ::
+    RunState -> QId -> TaskId -> Retrying -> OneLine -> Either Failure Plan
+retryPlan state next task retrying why = case (retrying, retryOf retrying state task) of
+    (Afresh, found) -> ruled "retry" "another child run on the task" [] <$> found
+    (Reopen, Right found@(_, child, _)) ->
+        Right
+            ( ruled
+                "reopen"
+                "the stopped child run again, under its id"
+                [Event.Resumed child.run (Fold.childRefIn state child.run)]
+                found
+            )
+    (Reopen, Left failure) -> case reopenedAlready state task of
+        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief found child)))
+        Nothing -> Left failure
+  where
+    ruled answer cost after (found, child, stop) =
+        let question =
+                Question
+                    next
+                    Ask.Stuck
+                    ( Ask.flattened
+                        ( "retry task "
+                            <> taskIdText task
+                            <> "? child "
+                            <> runIdText child.run
+                            <> ": "
+                            <> Handback.stopLine stop
+                        )
+                    )
+         in Plan
+                ( [ Asked (Asking question (askedAt state) (ChildRun child.run)) mempty
+                  , RuledOn
+                        question.qid
+                        (Proposal (Ask.flattened answer) why (Ask.flattened cost) Nothing Ask.Routine)
+                  ]
+                    <> after
+                )
+                ( \later _ ->
+                    askedLine question
+                        <> printed
+                            ( "ruled "
+                                <> qidText question.qid
+                                <> " "
+                                <> answer
+                                <> "\n\n"
+                                <> taskBrief later (Fold.taskFan later found.id) found
+                            )
+                )
 
 {- | What a recording takes from the file it names, read before the lock:
 the artifact it registers and the line naming a file it may not read. The
@@ -3329,7 +3362,19 @@ namedEvent g state reviewed judged worktreeHead n = \case
                 )
     NamesFile _ _ event -> Right event
     OnTask task event -> onTask task event
-    OnChild child event -> Right (event (Fold.childRefIn state child))
+    -- A stopped child is resumed only by a reopen, which writes its own log's reopened first.
+    OnChild child event -> case Fold.childRefIn state child of
+        Just ref
+            | Just (Event.Ended _) <-
+                Work.latest =<< Work.lookupChild (Fold.taskFan state ref.task) child ->
+                Left
+                    ( Failure
+                        BadInput
+                        ("resuming child " <> runIdText child)
+                        "it stopped: only a reopen resumes it, and writes its own log too"
+                        (Advice.reopenRetry ref.task)
+                    )
+        ref -> Right (event ref)
     AddsTask task -> Right (TaskAdded (Fold.addedTo state n) task)
     ChangesTask task edit ->
         (\(ref, found) -> TaskChanged ref.breakdown (edit found))
@@ -3822,7 +3867,7 @@ heldFor command stamp run = case command of
     AskFrom {} -> Nothing
     RuleOn {} -> Nothing
     Forward _ _ -> Nothing
-    Retry _ _ -> Nothing
+    Retry {} -> Nothing
     Answer {} -> Nothing
     Park _ _ -> Nothing
     StopRun _ -> Nothing
@@ -4767,6 +4812,46 @@ spawnedIn parent child task worktree =
             parent
   where
     source = Hook (digestOf [runIdText parent, runIdText child])
+
+{- | A reopen's first write: the child's @reopened@, before the lead's
+records of it, as init writes the child before its parent ('spawnedIn').
+The lead's plan is folded first, unwritten, so one it refuses writes
+nothing. Keyed on both runs and the child's stop, a rerun after a crash
+writes it once and goes on to the lead's records. A reopen that already
+holds writes nothing here.
+-}
+reopenedFirst :: (Shell es) => TaskId -> OneLine -> Eff es (Either Failure ())
+reopenedFirst task why =
+    onRun (\stamp run -> ([], reopenTarget stamp run)) >>= \case
+        NoRun -> pure (Left noRun)
+        Ran (Left failure) -> pure (Left failure)
+        Ran (Right Nothing) -> pure (Right ())
+        Ran (Right (Just (parent, child))) -> onLog (childReopened parent) child
+  where
+    reopenTarget stamp run = do
+        plan <- retryPlan run.state (nextAsk run) task Reopen why
+        Bifunctor.bimap
+            (explainIn run.g run.state)
+            ( const
+                (listToMaybe [(run.state.run, child) | Event.Resumed child _ <- plan.events])
+            )
+            (commit stamp run (map (Cli,) plan.events))
+    childReopened parent stamp run =
+        record
+            stamp
+            run
+            [ Hook
+                ( digestOf
+                    [ runIdText parent
+                    , runIdText run.state.run
+                    , maybe "" tshow (lastStop (keptLines run))
+                    , "reopened"
+                    ]
+                )
+            ]
+            (Right (Plan [Reopened (oneLineText why)] (\_ _ -> mempty)))
+            <&> (() <$)
+    lastStop logged = listToMaybe (reverse [line.seq | line <- logged, Stopped _ <- [line.event]])
 
 -- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
 data Begin = Begin
