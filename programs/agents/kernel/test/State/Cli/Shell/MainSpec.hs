@@ -935,7 +935,11 @@ spec = describe "state over the doubles" $ do
                 $ \world -> do
                     run <- startedRun world
                     putFile world "/notes/plan.md" "the plan\n"
-                    _ <- succeeded =<< state world ["artifact", "/notes/plan.md", "--kind", "notes"]
+                    _ <-
+                        succeeded
+                            =<< state
+                                world
+                                ["artifact", "/notes/plan.md", "--kind", "notes", "--tier", "useful"]
                     putFile world "/notes/plan.md" "a newer plan\n"
 
                     resumed <- succeeded =<< state world ["init", "--resume", run]
@@ -946,7 +950,9 @@ spec = describe "state over the doubles" $ do
             it "restores no file the run registered outside its notes dir" $ \world -> do
                 run <- startedRun world
                 putFile world "/work/plan.md" "the plan\n"
-                _ <- succeeded =<< state world ["artifact", "/work/plan.md", "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state world ["artifact", "/work/plan.md", "--kind", "notes", "--tier", "useful"]
                 removeFile world "/work/plan.md"
 
                 resumed <- succeeded =<< state world ["init", "--resume", run]
@@ -1400,7 +1406,7 @@ spec = describe "state over the doubles" $ do
                     for_ (zip [1 :: Int ..] writes) $ \(i, write) ->
                         let text = Text.pack (show i)
                          in case write of
-                                Note -> state world ["note", "--topic", "t", text]
+                                Note -> state world ["note", "--topic", "t", "--tier", "useful", text]
                                 OwnAsk -> state world ["ask", "--kind", "Pick", "q" <> text <> "?"]
                                 AskFrom ->
                                     state

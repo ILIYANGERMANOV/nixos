@@ -1,6 +1,6 @@
 module State.Run.FoldSpec (spec) where
 
-import Control.Monad (void)
+import Control.Monad (foldM, void)
 import Data.Either (isRight)
 import Data.Foldable (for_, toList)
 import Data.List (inits, intercalate)
@@ -2789,8 +2789,8 @@ userFacts = describe "the user's instructions and needs" $ do
             `shouldBe` Right Map.empty
 
     it
-        "keeps each note's and artifact's tier, the latest retier winning, after a stop too" $
-        (.tiers)
+        "keeps each note's and artifact's tier, the latest retier winning, after a stop too"
+        $ (.tiers)
             <$> replayed
                 [ Noted "traps" "cold cache" mempty Core
                 , ArtifactLogged doc Nothing Nothing mempty Archive
@@ -2822,20 +2822,20 @@ userFacts = describe "the user's instructions and needs" $ do
                 "a retier logged"
                 (any (\e -> case e.event of Retiered {} -> True; _ -> False) logged)
             state <- evalEither (replay g logged)
-            case nonEmpty (Map.keys state.tiers) of
-                Nothing -> cover 5 "no item" True
-                Just items -> do
-                    n <- forAll (Gen.element items)
-                    tier <- forAll Gen.enumBounded
-                    let next = (NonEmpty.last logged).seq + 1
-                    case append g state (line next (Retiered n tier)) of
-                        Right (Appended after) -> do
-                            after.tiers === Map.insert n tier state.tiers
-                            after {tiers = state.tiers, seen = state.seen, refused = state.refused}
-                                === state
-                        other -> do
-                            annotateShow other
-                            failure
+            cover 20 "an item to retier" (not (Map.null state.tiers))
+            for_ (nonEmpty (Map.keys state.tiers)) $ \items -> do
+                n <- forAll (Gen.element items)
+                tiers <- forAll (Gen.nonEmpty (Range.linear 1 3) Gen.enumBounded)
+                let retier before (seq', tier) =
+                        case append g before (line seq' (Retiered n tier)) of
+                            Right (Appended after) -> Right after
+                            other -> Left other
+                after <-
+                    evalEither
+                        (foldM retier state (zip [(NonEmpty.last logged).seq + 1 ..] (toList tiers)))
+                after.tiers === Map.insert n (NonEmpty.last tiers) state.tiers
+                after {tiers = state.tiers, seen = state.seen, refused = state.refused}
+                    === state
 
     it
         "retier_of_no_item_is_refused: a seq no live note or artifact has is refused unknown_item"

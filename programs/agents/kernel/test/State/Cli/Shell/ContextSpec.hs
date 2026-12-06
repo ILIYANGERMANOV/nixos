@@ -59,6 +59,7 @@ import State.Run.Event (
     Start (..),
     verbatimText,
  )
+import State.Run.Tier (Tier (..))
 import Test.Hspec (
     Spec,
     before,
@@ -100,7 +101,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             $ \world -> do
                 run <- startedRun world
                 putFile world "/work/notes.md" "hi\n"
-                registered <- state world ["artifact", "notes.md", "--kind", "research"]
+                registered <-
+                    state world ["artifact", "notes.md", "--kind", "research", "--tier", "useful"]
                 removeFile world "/work/notes.md"
                 shown <- state world ["artifact", "show", run <> ":2"]
                 (registered.code, registered.out, shown.code, shown.out)
@@ -119,7 +121,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
 
         it "refuses a missing path and logs the refusal as file_unreadable" $ \world -> do
             _ <- startedRun world
-            ran <- state world ["artifact", "gone.md", "--kind", "notes"]
+            ran <-
+                state world ["artifact", "gone.md", "--kind", "notes", "--tier", "useful"]
             (ran.code, take 1 ran.err)
                 `shouldBe` ( 2
                            ,
@@ -131,7 +134,15 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
         it "registers a URL as given and shows it" $ \world -> do
             run <- startedRun world
             registered <-
-                state world ["artifact", "https://github.com/o/r/issues/7", "--kind", "ticket"]
+                state
+                    world
+                    [ "artifact"
+                    , "https://github.com/o/r/issues/7"
+                    , "--kind"
+                    , "ticket"
+                    , "--tier"
+                    , "useful"
+                    ]
             shown <- state world ["artifact", "show", run <> ":2"]
             (registered.out, shown.out)
                 `shouldBe` (
@@ -144,7 +155,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
 
         it "refuses text that is no URI for a URL's kind and logs nothing" $ \world -> do
             _ <- startedRun world
-            refused <- state world ["artifact", "not a uri", "--kind", "ticket"]
+            refused <-
+                state world ["artifact", "not a uri", "--kind", "ticket", "--tier", "useful"]
             refused.code `shouldBe` 2
             loggedEvents world `shouldReturn` ["started"]
 
@@ -152,7 +164,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             run <- startedRun world
             let big = Text.replicate 1048577 "a"
             putFile world "/work/big.log" big
-            registered <- state world ["artifact", "big.log", "--kind", "download"]
+            registered <-
+                state world ["artifact", "big.log", "--kind", "download", "--tier", "archive"]
             shown <- state world ["artifact", "show", run <> ":2"]
             (registered.out, shown.code, take 1 shown.err)
                 `shouldBe` (
@@ -180,7 +193,10 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                 run <- startedRun world
                 putBytes world "/work/a.bin" bytes
                 _ <-
-                    succeeded =<< state world ["artifact", "a.bin", "--kind", fileKindText kind]
+                    succeeded
+                        =<< state
+                            world
+                            ["artifact", "a.bin", "--kind", fileKindText kind, "--tier", "useful"]
                 state world ["artifact", "show", run <> ":2"]
             (shown.code, shown.stdout) === (0, bytes)
 
@@ -194,7 +210,10 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
         it "refuses a --from that names no artifact, before any write" $ \world -> do
             _ <- startedRun world
             putFile world "/work/a.md" "a"
-            ran <- state world ["artifact", "a.md", "--kind", "plan", "--from", "1"]
+            ran <-
+                state
+                    world
+                    ["artifact", "a.md", "--kind", "plan", "--tier", "core", "--from", "1"]
             ran.code `shouldBe` 2
             loggedEvents world `shouldReturn` ["started"]
 
@@ -204,7 +223,9 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             putFile world "/work/report.md" "r"
             _ <-
                 succeeded
-                    =<< state world ["artifact", "report.md", "--kind", "report", "--span", "2"]
+                    =<< state
+                        world
+                        ["artifact", "report.md", "--kind", "report", "--tier", "useful", "--span", "2"]
             spans <-
                 (\lines' -> [by | ArtifactLogged _ _ by _ _ <- map (.event) lines'])
                     <$> logged world
@@ -213,7 +234,10 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
         it "refuses a --span that starts no span, before any write" $ \world -> do
             _ <- startedRun world
             putFile world "/work/report.md" "r"
-            ran <- state world ["artifact", "report.md", "--kind", "report", "--span", "1"]
+            ran <-
+                state
+                    world
+                    ["artifact", "report.md", "--kind", "report", "--tier", "useful", "--span", "1"]
             ran.code `shouldBe` 2
             loggedEvents world `shouldReturn` ["started"]
 
@@ -264,7 +288,10 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
     describe "note" $
         it "logs the note and prints its row and the next command" $ \world -> do
             run <- startedRun world
-            ran <- state world ["note", "--topic", "traps", "the", "cache", "lies"]
+            ran <-
+                state
+                    world
+                    ["note", "--topic", "traps", "--tier", "core", "the", "cache", "lies"]
             ran.out `shouldBe` ["note " <> run <> ":2 traps", "next: state next"]
             loggedEvents world `shouldReturn` ["started", "note"]
 
@@ -274,7 +301,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             $ \world -> do
                 run <- goalRun world
                 putFile world "/work/notes.md" "n"
-                _ <- state world ["artifact", "notes.md", "--kind", "notes"]
+                _ <- state world ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
                 ran <- handover world
                 ran.out
                     `shouldBe` ["handover " <> run <> ":4", "next: state next"]
@@ -287,8 +314,8 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                 run <- goalRun world
                 putFile world "/work/notes.md" "v1"
                 putFile world "/work/b.md" "b"
-                _ <- state world ["artifact", "notes.md", "--kind", "notes"]
-                _ <- state world ["artifact", "b.md", "--kind", "notes"]
+                _ <- state world ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
+                _ <- state world ["artifact", "b.md", "--kind", "notes", "--tier", "useful"]
                 putFile world "/work/notes.md" "v2"
                 removeFile world "/work/b.md"
                 ran <- handover world
@@ -405,7 +432,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state handover: the packet lacks the plan file - a fresh agent resumes from the packet alone"
-                                   , "fix: state artifact /notes/plan.md --kind plan"
+                                   , "fix: state artifact /notes/plan.md --kind plan --tier core"
                                    ]
                                )
 
@@ -418,7 +445,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
 
             filter ("fix: " `Text.isPrefixOf`) ran.err
                 `shouldBe` [ "fix: state record instructed goal '<the user's request, word for word>'"
-                           , "fix: state artifact /notes/plan.md --kind plan"
+                           , "fix: state artifact /notes/plan.md --kind plan --tier core"
                            ]
 
         it "takes the handover once the plan is registered" $ \world -> do
@@ -426,7 +453,9 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             atPlan world
             _ <- state world ["record", "plan.done", "/notes/plan.md"]
             putFile world "/notes/plan.md" "the plan"
-            _ <- succeeded =<< state world ["artifact", "/notes/plan.md", "--kind", "plan"]
+            _ <-
+                succeeded
+                    =<< state world ["artifact", "/notes/plan.md", "--kind", "plan", "--tier", "core"]
 
             ran <- handover world
 
@@ -442,6 +471,46 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
 
             ran.code `shouldBe` 0
 
+    describe "tiers the kernel writes" $ do
+        it "logs a plan.done's plan as core" $ \world -> do
+            _ <- startedRun world
+            putFile world "/work/plan.md" "the plan"
+            atPlan world
+            _ <- succeeded =<< state world ["record", "plan.done", "plan.md"]
+            artifactTiers world `shouldReturn` [Core]
+
+        it "logs a session's transcript as archive" $ \world -> do
+            _ <- goalRun world
+            _ <- succeeded =<< hook world "resume" sessionStart
+            putFile world transcriptFile "{}\n"
+            _ <- succeeded =<< handover world
+            artifactTiers world `shouldReturn` [Archive]
+
+        it "re-snapshots a changed file at the latest tier its source was moved to" $ \world -> do
+            _ <- goalRun world
+            putFile world "/work/notes.md" "v1"
+            _ <-
+                succeeded
+                    =<< state world ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
+            _ <- succeeded =<< state world ["retier", "3", "--tier", "archive"]
+            _ <- succeeded =<< state world ["retier", "3", "--tier", "core"]
+            putFile world "/work/notes.md" "v2"
+            _ <- succeeded =<< handover world
+            artifactTiers world `shouldReturn` [Useful, Core]
+
+        it
+            "re-snapshots a changed file whose source is voided at the tier it was logged at"
+            $ \world -> do
+                _ <- goalRun world
+                putFile world "/work/notes.md" "v1"
+                _ <-
+                    succeeded
+                        =<< state world ["artifact", "notes.md", "--kind", "notes", "--tier", "archive"]
+                _ <- succeeded =<< state world ["void", "3", "wrong", "file"]
+                putFile world "/work/notes.md" "v2"
+                _ <- succeeded =<< handover world
+                artifactTiers world `shouldReturn` [Archive, Archive]
+
     describe "resume" $
         it "counts the spans the run keeps, a voided one dropped" $ \world -> do
             _ <- startedRun world
@@ -454,7 +523,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
         it "registers a changed file again before stop" $ \world -> do
             _ <- startedRun world
             putFile world "/work/notes.md" "v1"
-            _ <- state world ["artifact", "notes.md", "--kind", "notes"]
+            _ <- state world ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
             putFile world "/work/notes.md" "v2"
             ran <- state world ["stop", "blocked", "no", "access"]
             ran.code `shouldBe` 0
@@ -467,8 +536,12 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                 _ <- startedRun world
                 putFile world "/work/notes.md" "v1"
                 putFile world "/work/b.md" "b"
-                _ <- succeeded =<< state world ["artifact", "notes.md", "--kind", "notes"]
-                _ <- succeeded =<< state world ["artifact", "b.md", "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state world ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
+                _ <-
+                    succeeded
+                        =<< state world ["artifact", "b.md", "--kind", "notes", "--tier", "useful"]
                 _ <- succeeded =<< state world ["override", "ready", "the", "PR", "is", "up"]
                 putFile world "/work/notes.md" "v2"
                 removeFile world "/work/b.md"
@@ -483,7 +556,9 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             child <- untaskedChild world parent
             atWorktree world "/work"
             putFile world "/work/notes.md" "v1"
-            _ <- succeeded =<< state world ["artifact", "notes.md", "--kind", "notes"]
+            _ <-
+                succeeded
+                    =<< state world ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
             _ <- succeeded =<< state world ["record", "architect.enough"]
             _ <- succeeded =<< state world ["record", "architect/notes.done"]
             putFile world "/work/notes.md" "v2"
@@ -571,6 +646,12 @@ transcriptsLogged world =
         , file.kind == Transcript
         ]
     )
+        <$> logged world
+
+-- | The tier each artifact was logged at.
+artifactTiers :: IORef World -> IO [Tier]
+artifactTiers world =
+    (\lines' -> [tier | ArtifactLogged _ _ _ _ tier <- map (.event) lines'])
         <$> logged world
 
 -- | What each artifact logged derives from.

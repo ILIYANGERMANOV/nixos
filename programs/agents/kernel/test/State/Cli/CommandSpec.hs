@@ -642,8 +642,8 @@ spec = describe "State.Cli.Command" $ do
                 _ -> expectationFailure "not a note"
 
         it
-            "refuses a note or artifact with no --tier, a fix per tier repeating its words" $
-            case parseCommand steps ["note", "--topic", "traps", "it's cold"] of
+            "refuses a note or artifact with no --tier, a fix per tier repeating its words"
+            $ case parseCommand steps ["note", "--topic", "traps", "it's cold"] of
                 Right (_, Left failure) ->
                     (failure.what, failure.fixes)
                         `shouldBe` ( "--tier"
@@ -655,8 +655,8 @@ spec = describe "State.Cli.Command" $ do
                 _ -> expectationFailure "not a refusal"
 
         it
-            "takes the tier its fixes add, after the words, to a note, an artifact and a retier" $
-            map
+            "takes the tier its fixes add, after the words, to a note, an artifact and a retier"
+            $ map
                 ( \tier ->
                     tiered
                         <$> traverse

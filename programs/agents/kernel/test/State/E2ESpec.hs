@@ -193,7 +193,19 @@ spec = describe "the state binary" $ do
                     driveOn bin repo [Record ["fuel.set", "low"], Record ["architect.explain"]]
                 _ <-
                     succeeded
-                        =<< state bin repo ["note", "--topic", "design", "--label", "Idea", "one", "store"]
+                        =<< state
+                            bin
+                            repo
+                            [ "note"
+                            , "--topic"
+                            , "design"
+                            , "--tier"
+                            , "core"
+                            , "--label"
+                            , "Idea"
+                            , "one"
+                            , "store"
+                            ]
                 talked <-
                     driveOn
                         bin
@@ -522,8 +534,12 @@ spec = describe "the state binary" $ do
                 run <- Text.unpack <$> goalRun bin repo
                 writeFile (repo.work </> "notes.md") "v1\n"
                 writeFile (repo.work </> "b.md") "b\n"
-                _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
-                _ <- succeeded =<< state bin repo ["artifact", "b.md", "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state bin repo ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
+                _ <-
+                    succeeded
+                        =<< state bin repo ["artifact", "b.md", "--kind", "notes", "--tier", "useful"]
                 writeFile (repo.work </> "notes.md") "v2\n"
                 removeFile (repo.work </> "b.md")
                 handedOver <-
@@ -550,7 +566,9 @@ spec = describe "the state binary" $ do
                 run <- goalRun bin repo
                 let notes = repo.work </> "notes.md"
                 writeFile notes "v1\n"
-                _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state bin repo ["artifact", "notes.md", "--kind", "notes", "--tier", "useful"]
                 removeFile notes
                 _ <-
                     succeeded
@@ -594,7 +612,9 @@ spec = describe "the state binary" $ do
                 run <- goalRun bin old
                 let plan = repo.notes </> "plan.md"
                 writeFile plan "the plan\n"
-                _ <- succeeded =<< state bin old ["artifact", plan, "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state bin old ["artifact", plan, "--kind", "notes", "--tier", "useful"]
                 _ <-
                     succeeded
                         =<< state
@@ -1639,12 +1659,14 @@ spec = describe "the state binary" $ do
                             , "design"
                             , "--label"
                             , "Idea"
+                            , "--tier"
+                            , "useful"
                             , "one"
                             , "store"
                             ]
                         , ["ask", "--kind", "Design", "--label", "design", "which", "store?"]
-                        , ["artifact", "doc.md", "--kind", "plan", "--label", "code"]
-                        , ["note", "--topic", "live", "no", "label"]
+                        , ["artifact", "doc.md", "--kind", "plan", "--label", "code", "--tier", "core"]
+                        , ["note", "--topic", "live", "--tier", "useful", "no", "label"]
                         ]
                         (succeeded <=< state bin repo)
                     noted <-
@@ -1687,6 +1709,53 @@ spec = describe "the state binary" $ do
                                        ]
                                    , [1, 1, 2]
                                    )
+
+        describe "tiers on notes and artifacts" $ do
+            it
+                "refuses a note with no tier and logs nothing; each fix logs it at its tier, a retier moves one, as state sql shows"
+                $ \repo -> do
+                    run <- goalRun bin repo
+                    before <- dumpOf bin repo run
+                    refused <- state bin repo ["note", "--topic", "traps", "it's \"cold\""]
+                    unlogged <- dumpOf bin repo run
+                    let fixes = mapMaybe (Text.stripPrefix "fix: ") refused.err
+                        first = Text.pack (show (length before + 1))
+                        tiers =
+                            succeeded
+                                =<< state
+                                    bin
+                                    repo
+                                    ["sql", "select tier from notes where text = 'it''s \"cold\"' order by id"]
+                    for_ fixes (succeeded <=< shellLine bin repo)
+                    logged <- tiers
+                    _ <-
+                        succeeded =<< state bin repo ["retier", Text.unpack first, "--tier", "archive"]
+                    moved <- tiers
+                    (refused.code, unlogged == before, logged, moved)
+                        `shouldBe` ( 2
+                                   , True
+                                   , ["tier", "core", "useful", "archive"]
+                                   , ["tier", "archive", "useful", "archive"]
+                                   )
+
+            it
+                "logs a plan.done's plan as core, and a handover's re-snapshot of it at its tier, with no --tier"
+                $ \repo -> do
+                    _ <- goalRun bin repo
+                    _ <- driveOn bin repo (Record ["fuel.set", "balanced"] : gathered)
+                    plan <- writtenPlan repo
+                    _ <- succeeded =<< state bin repo ["record", "plan.done", plan]
+                    writeFile plan "a newer plan"
+                    _ <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    tiers <-
+                        succeeded
+                            =<< state bin repo ["sql", "select kind, tier from artifacts order by id"]
+                    tiers `shouldBe` ["kind\ttier", "plan\tcore", "plan\tcore"]
 
         describe "audit" $ do
             it "puts every ruling of a child run in show and in its hand-back" $ \repo -> do
@@ -3548,10 +3617,13 @@ spec = describe "the state binary" $ do
                                 repo
                                 "handback"
                                 (reportedBy repo (worker "e7" "Explore") (ready ""))
-                    _ <- succeeded =<< state bin repo ["note", "--topic", "traps", "it's \"cold\""]
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["note", "--topic", "traps", "--tier", "core", "it's \"cold\""]
                     for_ ["v1\n", "v2\n"] $ \text -> do
                         writeFile (repo.work </> "plan $1.md") text
-                        succeeded =<< state bin repo ["artifact", "plan $1.md", "--kind", "plan"]
+                        succeeded
+                            =<< state bin repo ["artifact", "plan $1.md", "--kind", "plan", "--tier", "core"]
                     loads <- mapMaybe sqlLoaded <$> (succeeded =<< state bin repo ["resume"])
                     -- Each through state sql itself: its rows, under its header.
                     counts <-
