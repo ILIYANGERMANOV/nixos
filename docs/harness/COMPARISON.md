@@ -65,8 +65,8 @@ Fair to the other columns:
 - **Built for this repo first.** It serves this repository and the
   author's headless server first; anyone with Nix can use it
   ([Scope](../../programs/agents/VISION.md#scope)).
-- **No benchmarks yet.** No measured comparison is committed. The
-  `self-improve` analyzer could produce one.
+- **No benchmarks yet.** No measured comparison is committed. The session
+  analyzer (`python3 -I programs/agents/analyze/analyze.py`) could produce one.
 
 [restartOf]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Protocol/Hook.hs#L676
 [hookspec231]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/test/State/Protocol/HookSpec.hs#L496

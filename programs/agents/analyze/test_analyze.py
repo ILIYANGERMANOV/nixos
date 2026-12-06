@@ -1,4 +1,4 @@
-"""Black-box tests for the self-improve analyzer, run by `python-tests`.
+"""Black-box tests for the session analyzer, run by `python-tests`.
 
 Each test writes synthetic transcripts in Claude Code's on-disk layout, runs
 the analyzer's CLI entry point `main(argv)` on them in-process and asserts on the

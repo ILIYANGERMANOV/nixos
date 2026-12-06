@@ -61,10 +61,7 @@ let
     else
       throw "sections: a prompt file is read whole: ${lib.concatStringsSep ", " errors}";
 
-  sources = import ./walk.nix { inherit lib; } {
-    inherit roots;
-    exempt = [ ];
-  };
+  sources = import ./walk.nix { inherit lib; } { inherit roots; };
 
   check =
     let

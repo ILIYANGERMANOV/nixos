@@ -17,10 +17,10 @@ flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
   `secretFiles` and the state hooks
   (`kernel/hooks.nix`).
 - `web-ui` - figma.
-- `pm` - `self-improve`, amplitude, linear.
+- `pm` - amplitude, linear.
 - `local` - `10x-engineer` and its `lead.md` for the lead only: every
   non-factory flavor.
-- `factory` - `10x-engineer`, `self-improve`, `android`, its `agent.md` in
+- `factory` - `10x-engineer`, `android`, its `agent.md` in
   `forAll` and its `lead.md` for the lead only.
 - `headless` - its `lead.md` for the lead only: no user is present, so the
   lead answers every question itself and never ends its turn while work
