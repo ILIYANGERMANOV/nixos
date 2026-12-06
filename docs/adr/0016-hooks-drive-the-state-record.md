@@ -51,12 +51,13 @@ tool call.
   | stop | an agent stops; after a stop call | records that a child run's agent ended with no hand-back |
 
 - **`route` is the one hook that denies.** Each deny prevents a wrong or
-  missing record, and its fix is one command:
+  missing record, and its `fix:` line says what to do instead:
   - a `state` call aimed at another run than the agent's, `fix: cd
     <its worktree> && state ...`; a child's run is read by that child;
   - a subagent's `state init` with no parent run;
   - a `state` call of a session whose run another session's `state init`
-    took over since, `fix: stop`: one session leads a run;
+    took over since, with a `fix:` line that says to stop: one session
+    leads a run;
   - a lead's write before its `state init`: an edit, a write, a spawn,
     `git commit`, `git push`, `gh pr create` and `gh pr merge` (#378).
 

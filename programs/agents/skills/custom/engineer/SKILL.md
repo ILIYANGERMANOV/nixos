@@ -65,8 +65,7 @@ who owns each decision.
   | `STOP <reason>` | the run is over, as `blockers.md`'s Stops says |
   | `recorded <n> <event> -> <state>` | logged for you: read on |
 
-  A `fix:` line names the command that works now: run it. Off the advised
-  arrow: `state override <state> <why>`.
+  Off the advised arrow: `state override <state> <why>`.
 - **Where you work.** A brief naming a worktree, a repo and a base branch puts
   every command in that worktree, every `gh` call on that repo, and every
   diff against `origin/<base>`: `refactor` gets that base ref,
@@ -176,7 +175,7 @@ run. `state next`, `state show` and every hook read the PR from GitHub
 first. Offline (`PR sync skipped`): `state record draft.done <url>
 <base> <branch>` or `ready.done <url>`. Once drafted, the hooks go silent off
 its branch, on a merged or closed PR, or on an older `state`'s log; there
-`state` names the fix: move the notes directory aside and start fresh.
+`state` refuses, and its fix starts a new run in a new notes directory.
 
 ## Steps
 

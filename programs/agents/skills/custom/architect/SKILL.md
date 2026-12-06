@@ -266,7 +266,7 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
      `state next`." Green, it finishes `ready`; red, it runs its CI fix.
    - **Answers.** An answer that could not reach its run: your `state
      answer` (or `state rule`) prints `child <id>: <why>` and its `fix: cd
-     <its worktree> && ...`. Run that as printed, from your worktree, `cd`
+     <its worktree> && ...`. Run that line as written, from your worktree, `cd`
      back, then resume the child as for CI, saying "Answer to `<qid>`:
      `<a>`, in your run already. Run `state next`."
    - Its PR: review it (`review`) when the user asks, and answer impact
@@ -303,10 +303,9 @@ whether to go on: yes is `state record extend <why>`, no is
   | `AWAIT worker <role> <id>` | end the turn: its hand-back wakes you |
   | `STOP <reason>` | the run is over: say why in one line |
 
-  A `fix:` line names the command that works now: run it. A `discuss`
-  question is `state ask --kind <Design|Scope>`: there is no Discuss kind.
-  It puts one recommendation first, plus the alternatives worth weighing,
-  each with its trade-offs.
+  A `discuss` question is `state ask --kind <Design|Scope>`: there is no
+  Discuss kind. It puts one recommendation first, plus the alternatives
+  worth weighing, each with its trade-offs.
 - **Current code.** After `git fetch origin main`: a clean worktree with no
   pushed work, `git merge --ff-only origin/main`; else a fresh worktree from
   `origin/main` (`git worktree add <dir> origin/main`, then `state move
