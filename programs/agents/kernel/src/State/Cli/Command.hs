@@ -383,7 +383,7 @@ data RunCommand
       Park Text OneLine
     | StopRun Stop
     | Pending
-    | -- | The live requirements, as the file pragmatic-review reads.
+    | -- | The run's live requirements (a review child: its parent's).
       ListRequirements
     | -- | A note under its topic, then its text and labels.
       NoteOn Text Text (Set RunLabel)
@@ -864,7 +864,7 @@ commandInfo steps scope =
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
             , sub
                 "requirements"
-                "Print the requirements file pragmatic-review reads"
+                "Print the run's requirements (a review child: its parent's)"
                 (pure (Right (OnRun ListRequirements)))
             , freeText
                 "feedback"
