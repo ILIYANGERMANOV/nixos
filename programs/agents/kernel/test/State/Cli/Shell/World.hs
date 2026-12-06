@@ -72,6 +72,7 @@ module State.Cli.Shell.World (
     spawnedSliceBy,
     agentStarted,
     stateCall,
+    stateCallFrom,
     editCall,
     spawnResult,
     spawnResultOf,
@@ -818,9 +819,13 @@ editCall =
 
 -- | The lead about to run this shell command in the worktree.
 stateCall :: Text -> LBS.ByteString
-stateCall command =
+stateCall = stateCallFrom Null
+
+-- | This agent (the lead: 'Null') about to run this shell command in the worktree.
+stateCallFrom :: Value -> Text -> LBS.ByteString
+stateCallFrom agent command =
     hookEvent
-        Null
+        agent
         [ "event" .= String "beforeTool"
         , "tool" .= String "shell"
         , "call" .= Null
