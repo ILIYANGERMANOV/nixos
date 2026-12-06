@@ -85,6 +85,41 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 fixes `shouldBe` ["cd /work && state record fuel.set max"]
                 for_ fixes (ranAsWritten world)
 
+    describe "the requirement groups no partition: regrouped at group" $ do
+        let judged = ["record", "judge.done", "--verdict", "R1=met", "--verdict", "R2=met"]
+        it "requirement_ungrouped: a requirement added after the groups" $ \world -> do
+            judging world
+            _ <-
+                succeeded =<< state world ["requirement", "add", "--source", "plan", "Three"]
+            fixedAfter world "requirement_ungrouped" (judged <> ["--verdict", "R3=met"])
+
+        it "grouped_not_live: a grouped requirement dropped" $ \world -> do
+            judging world
+            _ <- succeeded =<< state world ["requirement", "drop", "R2"]
+            fixedAfter
+                world
+                "grouped_not_live"
+                ["record", "judge.done", "--verdict", "R1=met"]
+
+        {- Past group, the groups are the planted reviewers': a regroup drops
+        each old one (Reviewer.hs), so no two overlap. Only group.done itself
+        overlaps them, at group, where the fix needs no override. -}
+        it "groups_overlap: at group, one requirement in two groups" $ \world -> do
+            groupedIn world ["R1,R2"]
+            _ <- succeeded =<< state world ["override", "group", "regroup"]
+            fixedAfter world "groups_overlap" ["record", "group.done", "R1,R2", "R2"]
+
+        it "too_many_groups: the Fuel lowered under the groups' count" $ \world -> do
+            judgingIn world ["R1", "R2"]
+            -- Fuel is set only at its step: the run moved there and back.
+            for_
+                [ ["override", "fuel", "less", "time"]
+                , ["record", "fuel.set", "low"]
+                , ["override", "judge", "the", "reviews", "are", "in"]
+                ]
+                (succeeded <=< state world)
+            fixedAfter world "too_many_groups" judged
+
     describe "carrying a value the run checks" $ do
         it "already_forwarded: the forwarded question answered" $ \world -> do
             _ <- startedRun world
@@ -574,14 +609,35 @@ ruling qid = ["rule", qid, "--answer", "yes", "--why", "it fits", "--cost", "non
 
 -- | A review at its reviewers' fan-out: blockers and G1, of R1 and R2, planted.
 grouped :: IORef World -> IO ()
-grouped world = do
+grouped world = groupedIn world ["R1,R2"]
+
+-- | 'grouped' into these groups.
+groupedIn :: IORef World -> [Text] -> IO ()
+groupedIn world groups = do
     _ <- startedIn world ["--flow", "review", "--pr", prUrl]
     for_
         [["record", "fuel.set", "balanced"], ["record", "tier.done", "code"]]
         (succeeded <=< state world)
     addRequirements world
-    _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
+    _ <- succeeded =<< state world (["record", "group.done"] <> groups)
     pure ()
+
+-- | A review at its judge: 'grouped', each reviewer handed back.
+judging :: IORef World -> IO ()
+judging world = judgingIn world ["R1,R2"]
+
+-- | 'judging' of these groups.
+judgingIn :: IORef World -> [Text] -> IO ()
+judgingIn world groups = do
+    groupedIn world groups
+    reviewers <- plantedReviewers <$> (succeeded =<< state world ["tasks"])
+    for_ reviewers $ \reviewer -> do
+        _ <- succeeded =<< state world ["reviewer", "spawned", reviewer]
+        succeeded
+            =<< stateIn
+                world
+                "READY\nReviewed.\n"
+                ["handback", "reviewer", "--reviewer", reviewer]
 
 -- | The call refused with this code, then its first fix line run as written.
 fixedAfter :: IORef World -> Text -> [Text] -> IO ()

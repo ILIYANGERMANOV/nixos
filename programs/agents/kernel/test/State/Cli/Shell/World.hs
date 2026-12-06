@@ -28,6 +28,7 @@ module State.Cli.Shell.World (
     childRun,
     childReview,
     childJudged,
+    plantedReviewers,
     delegating,
     untaskedChild,
     atWorktree,
@@ -509,11 +510,12 @@ childJudged world parent groups judgement = do
         reviewers
     _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
     pure child
-  where
-    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
-    plantedReviewers = concatMap $ \line -> case Text.words line of
-        "reviewer" : reviewer : _ -> [reviewer]
-        _ -> []
+
+-- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+plantedReviewers :: [Text] -> [Text]
+plantedReviewers = concatMap $ \line -> case Text.words line of
+    "reviewer" : reviewer : _ -> [reviewer]
+    _ -> []
 
 -- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
