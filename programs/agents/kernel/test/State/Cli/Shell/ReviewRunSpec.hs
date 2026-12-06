@@ -122,7 +122,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer G1 (group of R1 R2): done"
                                ]
                 take 1 awaited
-                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                ]
                 (partial.code, any ("R2" `Text.isInfixOf`) partial.err) `shouldBe` (2, True)
                 take 1 ended `shouldBe` ["DONE R1=met R2=not-met findings: B1"]
@@ -209,7 +209,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "  the await ends by itself once every reviewer is done"
                                ]
                 take 1 judging
-                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                ]
 
         it
@@ -231,7 +231,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 (take 2 waiting, take 1 judging)
                     `shouldBe` ( ["RUN wait for each reviewer", "  at review_agents: 1 of 2 reviewers done"]
                                ,
-                                   [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                )
 
@@ -380,7 +380,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                , "reviewer G1 (group of R1 R2): done"
                                ]
                 take 1 awaited
-                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                    `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                ]
                 filter (`elem` ["reviewer_spawned", "reviewer_handed_back"]) events
                     `shouldBe` [ "reviewer_spawned"
@@ -414,7 +414,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             awaited <- succeeded =<< state world ["next"]
 
             take 1 awaited
-                `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                            ]
 
         it "log a hand-back once, the hook's first" $ \world -> do

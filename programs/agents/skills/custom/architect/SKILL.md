@@ -300,7 +300,7 @@ whether to go on: yes is `state record extend <why>`, no is
   | `ASK user` | notify the user, then the question as your final text; then `state answer <qid> <answer>`, `--other <text>` for a reply no option covers, `--park <why>` to leave it open |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
   | `RUN one option below` | pick the option that fits and run its command |
-  | `AWAIT worker <role> <id>` | end the turn: its hand-back wakes you |
+  | `AWAIT worker <role> <which>` | end the turn: its hand-back wakes you |
   | `STOP <reason>` | the run is over: say why in one line |
 
   A `discuss` question is `state ask --kind <Design|Scope>`: there is no

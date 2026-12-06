@@ -23,8 +23,8 @@ Build: cut the plan into slices, each one implementer's brief: `state slice add 
 SPAWN implementer --slice S2 background: no
   at implementers: 1 of 4 slices merged
   the await ends by itself once every live slice is merged or dropped
-  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state slice spawned <id> once
-  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback implementer --slice <id> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state slice spawned S2 once
+  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback implementer --slice S2 if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
   fuel: max
   slice S1: merged at 0123456
   slice S2: ready, spawn it now
@@ -80,8 +80,8 @@ SPAWN implementer --slice S3 background: no
 ASK Stuck slice S1 is out of retries, all 1 used at this Fuel: change its brief, drop it, or stop?
   at implementers: 0 of 4 slices merged
   the await ends by itself once every live slice is merged or dropped
-  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state slice spawned <id> once
-  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback implementer --slice <id> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state slice spawned S3 once
+  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback implementer --slice S3 if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
   fuel: low
   slice S1: out of retries, all 1 used at this Fuel; ask the user, then change its brief or drop it
   slice S2: waits on S1

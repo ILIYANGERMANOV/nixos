@@ -305,7 +305,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` (
                                    [ "RUN state rule "
                                         <> qid
-                                        <> " --answer <a> --why <w> --cost <c> - Design "
+                                        <> " --answer <answer> --why <why> --cost <cost> - Design "
                                         <> qid
                                         <> ": which store?"
                                    ]
@@ -1430,7 +1430,7 @@ spec = describe "the state binary" $ do
                     `shouldSatisfy` all ("HANDBACK NEEDS_DECISION Design " `Text.isPrefixOf`)
                 recorded moved `shouldBe` ["fuel.set -> gather"]
                 pending `shouldSatisfy` mentions qid
-                take 1 resumed `shouldBe` ["RUN state record fuel.set <low|balanced|max>"]
+                take 1 resumed `shouldBe` ["RUN state record fuel.set <fuel>"]
                 shownAsking `shouldSatisfy` mentions (qid <> " Design: which store? - postgres")
                 siblingRuled `shouldBe` siblingAsked
                 shownSibling `shouldSatisfy` (not . mentions qid)
@@ -1465,7 +1465,7 @@ spec = describe "the state binary" $ do
                             )
                     advice <- succeeded =<< state bin repo ["next"]
                     filter ("pick.final" `Text.isInfixOf`) advice
-                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
+                        `shouldBe` [ "    state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
                                    ]
                     exited <- succeeded =<< state bin repo ["record", "pick.final", "--row", "R1"]
                     recorded exited `shouldBe` ["pick.final -> describe"]
@@ -1482,7 +1482,7 @@ spec = describe "the state binary" $ do
                 advice <- succeeded =<< state bin repo ["next"]
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -2072,7 +2072,7 @@ spec = describe "the state binary" $ do
                     triage <- succeeded =<< state bin repo ["next"]
                     again `shouldBe` once
                     take 1 triage
-                        `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from "
+                        `shouldBe` [ "RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from "
                                         <> c1
                                         <> " <question> - triage: FAILED no access"
                                    ]
@@ -2138,7 +2138,7 @@ spec = describe "the state binary" $ do
                 relay bin repo ["HANDBACK BLOCKED no access to the registry", "Run: " <> c1]
                 triage <- succeeded =<< state bin repo ["next"]
                 take 1 triage
-                    `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from "
+                    `shouldBe` [ "RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from "
                                     <> c1
                                     <> " <question> - triage: BLOCKED no access to the registry"
                                ]
@@ -2184,7 +2184,7 @@ spec = describe "the state binary" $ do
                     take 1 triage
                         `shouldBe` [ "RUN state rule "
                                         <> qid
-                                        <> " --answer <a> --why <w> --cost <c> - Stuck "
+                                        <> " --answer <answer> --why <why> --cost <cost> - Stuck "
                                         <> qid
                                         <> ": retry?"
                                    ]
@@ -2319,7 +2319,7 @@ spec = describe "the state binary" $ do
                         , mentions ("state init --resume " <> child.run) reopened
                         , length (filter ("\"reopened\"" `Text.isInfixOf`) own)
                         )
-                        `shouldBe` ("state retry k3 --reopen --why <w>", True, 1)
+                        `shouldBe` ("state retry k3 --reopen --why <why>", True, 1)
 
             it "refuses a second reopen once the task's one retry is spent" $ \repo -> do
                 (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
@@ -2390,7 +2390,7 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["RUN one option below"]
                     done
                         `shouldContain` [ "  options:"
-                                        , "    state record merge.done <url> - the flow ends"
+                                        , "    state record merge.done <pr-url> - the flow ends"
                                         , "    state record merge.next_round - back to gather, the round loop's next round"
                                         ]
 

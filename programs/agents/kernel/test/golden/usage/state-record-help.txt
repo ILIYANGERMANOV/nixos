@@ -13,13 +13,13 @@ Available commands:
   instructed               <goal|scope|rule|permission> <verbatim> [--replaces
                            <seq>]
   user_needed              <text> | <run:seq> [--blocks <task>,...] [--url
-                           <url>] [--done] [--note <n>]
+                           <url>] [--done] [--note <text>]
   research.spawned         no arguments
   research.handed_back     no arguments
   interview.asked          no arguments
   discuss.asked            no arguments
   notes.done               no arguments
-  fuel.set                 <low|balanced|max>
+  fuel.set                 <fuel>
   extend                   <why>
   plan.done                <path>
   simplify_plan.done       no arguments
@@ -30,21 +30,21 @@ Available commands:
   confirm.adjusted         no arguments
   confirm.questions        no arguments
   adjust.done              <correction>
-  draft.done               <url> <base> <branch>
+  draft.done               <pr-url> <base> <branch>
   slice.done               no arguments
   refactor.done            no arguments
   pick.final               [--row <label>]... [--verdict
-                           R<n>=<met|not-met|unverified>]...
+                           R<number>=<met|not-met|unverified>]...
   pick.loop                [--row <label>]... [--verdict
-                           R<n>=<met|not-met|unverified>]...
+                           R<number>=<met|not-met|unverified>]...
   fix.done                 [--touches <area>,...|none]
   re_review.clean          no arguments
   re_review.rows           no arguments
   tier.done                <docs-only|code|sensitive> [--changes-model]
                            [--changes-tests] [--sweep-hit] [--trivial]
-  group.done               [R<n>,... ...]
+  group.done               [R<number>,... ...]
   judge.done               [--row <label>]... [--verdict
-                           R<n>=<met|not-met|unverified>]...
+                           R<number>=<met|not-met|unverified>]...
   handback.done            no arguments
   describe.done            no arguments
   visual.done              no arguments
@@ -52,8 +52,8 @@ Available commands:
   await_ci.green           no arguments
   await_ci.red             <check>...
   fix_pr.done              no arguments
-  ready.done               <url>
-  ready.skipped            <url>
+  ready.done               <pr-url>
+  ready.skipped            <pr-url>
   ticket.written           <url>
   explain.done             no arguments
   doc.written              <path>
@@ -68,7 +68,7 @@ Available commands:
   acted                    <task> <url>
   spawning                 <task>
   resumed                  <child run>
-  merge.done               <url>
+  merge.done               <pr-url>
   merge.next_round         no arguments
   gather.enough            no arguments
   gather.research          no arguments
@@ -86,7 +86,7 @@ Available commands:
   architect.doc            no arguments
   architect.engineer       no arguments
   stopgap                  <key> <json> | <key> [--unset] [--task <id>] --reason
-                           <r>
+                           <why>
 
 A commit event records HEAD. Record a fact by the first row that fits:
 - user_needed '<text>' the moment the user must act by hand. It tells no one:
@@ -96,6 +96,6 @@ A commit event records HEAD. Record a fact by the first row that fits:
   standing do or don't; permission: what the user allows. --replaces <seq>
   retires an earlier one.
 - state note --topic <t> '<text>' for prose context.
-- stopgap <key> <json> --reason <r> for a keyed value read back later, only when
-  no typed row fits; stopgap <key> --unset --reason <r> when it ends.
+- stopgap <key> <json> --reason <why> for a keyed value read back later, only
+  when no typed row fits; stopgap <key> --unset --reason <why> when it ends.
 Never a secret in any row. Single quotes keep the words verbatim in the shell.

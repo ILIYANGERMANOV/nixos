@@ -785,9 +785,9 @@ commandInfo steps scope =
                     <$> textArgument "<qid>"
                     -- The words past an option's one: an unquoted answer, why or cost, refused below.
                     <*> many (Optparse.strArgument @Text (Optparse.metavar "" <> Optparse.internal))
-                    <*> textOption "answer" "<a>" "the answer"
-                    <*> textOption "why" "<w>" "why it is the answer"
-                    <*> textOption "cost" "<c>" "what the answer costs"
+                    <*> textOption "answer" (slotName AnswerSlot) "the answer"
+                    <*> textOption "why" (slotName WhySlot) "why it is the answer"
+                    <*> textOption "cost" (slotName CostSlot) "what the answer costs"
                     <*> optional
                         ( textOption
                             "basis"
@@ -810,7 +810,7 @@ commandInfo steps scope =
                         ( Optparse.long "reopen"
                             <> Optparse.help "reopen the stopped child under its id, to go on where it stopped"
                         )
-                    <*> textOption "why" "<w>" "why another try may succeed"
+                    <*> textOption "why" (slotName WhySlot) "why another try may succeed"
             , sub "forward" "Forward a question up, to the parent run or the user" $
                 (\qid raise -> OnRun . Forward qid <$> raising raise)
                     <$> textArgument "<qid>"
@@ -855,7 +855,7 @@ commandInfo steps scope =
                 )
             , freeText "note" "Note context for a fresh agent, under a topic" $
                 (\topic labels text -> OnRun . NoteOn topic text <$> labels)
-                    <$> textOption "topic" "<t>" "what the note is about"
+                    <$> textOption "topic" "<topic>" "what the note is about"
                     <*> labelsOption
                     <*> sentence "<text>"
             , sub
@@ -886,7 +886,7 @@ commandInfo steps scope =
                 )
             , sub
                 "requirement"
-                "Add, change or drop a requirement, by its id R<n>"
+                "Add, change or drop a requirement, by its id R<number>"
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
             , sub
                 "requirements"
@@ -931,7 +931,11 @@ commandInfo steps scope =
                     <*> textOption "tier" tierChoices "the diff's tier, as tier.done takes it"
                     <*> (concat <$> traverse factSwitch factSwitches)
                     <*> optional
-                        (textOption "groups" "<n>" "how many requirement groups it draws (default 0)")
+                        ( textOption
+                            "groups"
+                            "<number>"
+                            "how many requirement groups it draws (default 0)"
+                        )
                 )
             , sub "handover" "Hand the run over to a fresh agent" $
                 ( \reason summary first' rest ->
@@ -1300,7 +1304,7 @@ commandInfo steps scope =
     requirementIdOf raw =
         parsedOr
             ("requirement " <> raw)
-            "a requirement's id is R<n>, as state requirements prints it"
+            "a requirement's id is R<number>, as state requirements prints it"
             (Requirement.parseRequirementId raw)
     requirementTextOf raw =
         parsedOr
@@ -1355,7 +1359,7 @@ commandInfo steps scope =
         , "- user_needed '<text>' the moment the user must act by hand. It tells no one: still ask or hand back. Then user_needed <run:seq> --done once done."
         , "- instructed <kind> '<words>' for the user's words verbatim. goal: what to build, only when the user changes it; scope: what is in or out; rule: a standing do or don't; permission: what the user allows. --replaces <seq> retires an earlier one."
         , "- state note --topic <t> '<text>' for prose context."
-        , "- stopgap <key> <json> --reason <r> for a keyed value read back later, only when no typed row fits; stopgap <key> --unset --reason <r> when it ends."
+        , "- stopgap <key> <json> --reason <why> for a keyed value read back later, only when no typed row fits; stopgap <key> --unset --reason <why> when it ends."
         , "Never a secret in any row. Single quotes keep the words verbatim in the shell."
         ]
     -- A bullet's lines after its first hang under its text.

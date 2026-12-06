@@ -1022,7 +1022,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the event - the run finished: it takes no more work"
-                                   , "fix: state init --notes \"<notes-dir>\"  # a new run, in a new notes dir"
+                                   , "fix: state init --notes \"<notes>\"  # a new run, in a new notes dir"
                                    ]
                                )
 
@@ -1058,7 +1058,7 @@ spec = describe "state over the doubles" $ do
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )

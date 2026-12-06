@@ -28,6 +28,7 @@ module State.Protocol.Record (
     requirementAddUsage,
     Slot (..),
     slotName,
+    fillWith,
     slot,
     Args (..),
     option,
@@ -53,7 +54,6 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (ScopePath, nameText, roleText, unqualify)
 import State.Category.Fuel (
     choices,
-    fuelName,
     parseByName,
     parseFuel,
  )
@@ -376,7 +376,7 @@ slotName = \case
     ShaSlot -> "<sha>"
     PrSlot -> "<pr-url>"
     SeqSlot -> "<seq>"
-    NotesSlot -> "<notes-dir>"
+    NotesSlot -> "<notes>"
     OwnerSlot -> "<owner>"
     RepoSlot -> "<repo>"
     SlugSlot -> "<slug>"
@@ -388,6 +388,14 @@ slotName = \case
     UrlSlot -> "<url>"
     VerdictSlot -> "<verdict>"
     StateSlot -> "<state>"
+
+-- | The line with each slot filled by its value, where it has one.
+fillWith :: (Slot -> Maybe Text) -> Text -> Text
+fillWith value line =
+    foldr
+        (\s filled -> maybe filled (\v -> Text.replace (slotName s) v filled) (value s))
+        line
+        [minBound .. maxBound]
 
 {- | The slot as one argument of a fix line: double-quoted, so the value the
 agent puts in stays one word, and a bare @<why>@ is no redirection.
@@ -545,7 +553,7 @@ recordables =
             [ Flag "blocks" "<task>,..." Optional
             , Flag "url" "<url>" Optional
             , Flag "done" "" Switch
-            , Flag "note" "<n>" Optional
+            , Flag "note" (slotName TextSlot) Optional
             ]
         $ \a -> if switched "done" a then needDone a else needed a
     , nothing ResearchSpawned
@@ -556,14 +564,14 @@ recordables =
     ]
         <> [ outcome
                 (builtEvent Fuel LevelSet)
-                ("<" <> choices fuelName <> ">")
+                (slotName FuelSlot)
                 [FuelSlot]
                 []
                 $ \a -> case a.positional of
                     [raw] -> Plain . tookIn a.scope . LevelSet <$> known "fuel" parseFuel raw
                     _ -> Left "one level"
            , extend
-           , outcome (builtEvent PlanS PlanDone) "<path>" [PathSlot] [] $ \a -> case a.positional of
+           , outcome (builtEvent PlanS PlanDone) (slotName PathSlot) [PathSlot] [] $ \a -> case a.positional of
                 [path] ->
                     Right
                         ( NamesFile
@@ -586,8 +594,8 @@ recordables =
                     (parseCorrection (Text.unwords a.positional))
            , outcome
                 (builtEvent Draft DraftDone)
-                "<url> <base> <branch>"
-                [PrSlot, BaseSlot, BranchSlot]
+                (Text.unwords (map slotName draftSlots))
+                draftSlots
                 []
                 $ \a -> case a.positional of
                     [link, base, branch] ->
@@ -625,7 +633,7 @@ recordables =
            , url "the PR's url" PrSlot Ready ReadySkipped
            , url "the issue's url" UrlSlot WriteTicket TicketWritten
            , nothing ExplainDone
-           , outcome (builtEvent Doc DocWritten) "<path>" [PathSlot] [] $ \a -> case a.positional of
+           , outcome (builtEvent Doc DocWritten) (slotName PathSlot) [PathSlot] [] $ \a -> case a.positional of
                 [path] -> Right (Plain (tookIn a.scope (DocWritten (Text.unpack path))))
                 _ -> Left "the doc's path"
            , nothing BriefConfirmed
@@ -694,6 +702,7 @@ recordables =
         -- Last: a stopgap is only for a fact no typed event above fits.
         <> [stopgap]
   where
+    draftSlots = [PrSlot, BaseSlot, BranchSlot]
     flowOutcome o = outcome (Catalog.outcomeEvent o) "" [] [] $ \a -> case a.positional of
         [] -> Right (Plain (Took a.scope o))
         _ -> Left "no arguments"
@@ -724,7 +733,7 @@ recordables =
         ""
         []
         [ Flag "row" "<label>" Repeated
-        , Flag "verdict" ("R<n>=<" <> choices judgementText <> ">") Repeated
+        , Flag "verdict" ("R<number>=<" <> choices judgementText <> ">") Repeated
         ]
         $ \a -> case a.positional of
             [] ->
@@ -749,12 +758,12 @@ recordables =
                     Left TrivialSensitive -> Left "a sensitive diff is never trivial: drop --trivial"
                     Left SweepOffDocs -> Left "only a docs-only diff is swept: drop --sweep-hit"
                 _ -> Left ("one tier: " <> tierChoices)
-    url noun filled s done = outcome (builtEvent s done) "<url>" [filled] [] $ \a -> case a.positional of
+    url noun filled s done = outcome (builtEvent s done) (slotName filled) [filled] [] $ \a -> case a.positional of
         [raw] -> Right (Plain (tookIn a.scope (done (Url raw))))
         _ -> Left noun
     -- Each argument one group, its ids by commas; no argument, no group.
     grouping =
-        outcome groupDone "[R<n>,... ...]" [] [] $ \a ->
+        outcome groupDone "[R<number>,... ...]" [] [] $ \a ->
             Plain . tookIn a.scope . GroupDone <$> traverse requirementGroup a.positional
     requirementGroup raw =
         traverse
@@ -767,7 +776,7 @@ recordables =
             | Just rid <- Requirement.parseRequirementId requirement
             , Just j <- Text.stripPrefix "=" judgement ->
                 (rid,) <$> known "verdict" (parseByName judgementText) j
-        _ -> Left (raw <> " is not R<n>=<verdict>")
+        _ -> Left (raw <> " is not R<number>=<verdict>")
     known :: Text -> (Text -> Maybe a) -> Text -> Either Text a
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 
@@ -861,10 +870,10 @@ stopgap =
             []
             [ Flag "unset" "" Switch
             , Flag "task" "<id>" Optional
-            , Flag "reason" "<r>" Required
+            , Flag "reason" (slotName WhySlot) Required
             ]
         $ \a -> do
-            reason <- oneLine "why, as --reason <r>" (fromMaybe "" (option "reason" a))
+            reason <- oneLine "why, as --reason <why>" (fromMaybe "" (option "reason" a))
             event <- case (switched "unset" a, a.positional) of
                 (False, [raw, json]) -> do
                     key <- keyOf raw
@@ -893,7 +902,7 @@ ijsonRefusalText = \case
             <> Text.justifyRight 4 '0' (Text.toUpper (Text.pack (showHex (ord c) "")))
             <> ", which I-JSON forbids: drop it"
     TopLevelNull ->
-        "the value is null: to clear the key, state record stopgap <key> --unset --reason <r>"
+        "the value is null: to clear the key, state record stopgap <key> --unset --reason <why>"
     OverCap octets ->
         "the value takes "
             <> Text.pack (show octets)

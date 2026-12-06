@@ -1,8 +1,8 @@
 == fuel
-RUN state record fuel.set <low|balanced|max>
+RUN state record fuel.set balanced
   at fuel: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record fuel.set <low|balanced|max> - on to tier
+    state record fuel.set balanced - on to tier
   fuel: balanced
 Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.
 The Fuel given: balanced. Record it, unless the request names another.
@@ -14,17 +14,17 @@ RUN state record tier.done <docs-only|code|sensitive> [--changes-model] [--chang
   options:
     state record tier.done <docs-only|code|sensitive> [--changes-model] [--changes-tests] [--sweep-hit] [--trivial] - on to group
   fuel: balanced
-Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.
+Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.
 
 == group
-RUN state record group.done [R<n>,... ...]
+RUN state record group.done [R<number>,... ...]
   at group: a step you run - do the task below, run the option that fits its result, then state next
   locked reviewers the kernel seeds, never dropped: blockers
   with no requirement group, also regressions
   options:
-    state record group.done [R<n>,... ...] - on to review_agents
+    state record group.done [R<number>,... ...] - on to review_agents
   fuel: balanced
-Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
+Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.
 
 == review_agents
 SPAWN reviewer --reviewer blockers background: no
@@ -39,12 +39,12 @@ SPAWN reviewer --reviewer G1 background: no
 Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.
 
 == judge
-RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]...
+RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]...
   at judge: a step you run - do the task below, run the option that fits its result, then state next
   options:
-    state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to handback
+    state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced
-Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.
+Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then run `state record judge.done`.
 
 == handback
 RUN state record handback.done
@@ -52,5 +52,5 @@ RUN state record handback.done
   options:
     state record handback.done - the flow ends
   fuel: balanced
-Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.
+Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then run `state record handback.done`.
 

@@ -16,21 +16,21 @@ ASK Design which store?
 expect: state ask
 == triage, rules or forwards, user lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> | state forward r7f2:1 - Design r7f2:1: which store?
 expect: state rule
 expect: state forward
 == triage, rules or forwards, child lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> | state forward r7f2:1 - Design r7f2:1: which store?
 expect: state rule
 expect: state forward
 == triage, rules only, user lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> - Design r7f2:1: which store?
 expect: state rule
 == triage, rules only, child lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> - Design r7f2:1: which store?
 expect: state rule
 == triage, forwards only, user lead, engineer
 flow: engineer
@@ -74,12 +74,12 @@ RESUME c1 with the answer to c1:1: postgres
 expect: resumes c1
 == triage stop, user lead, 10x-engineer
 flow: 10x
-RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
+RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
 expect: state retry
 expect: state ask
 == triage stop, child lead, 10x-engineer
 flow: 10x
-RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
+RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
 expect: state retry
 expect: state ask
 == triage hand-back, user lead, engineer
@@ -92,11 +92,11 @@ RUN state ask --kind <kind> --from implementer <question> - triage: FAILED tests
 expect: state ask
 == await worker, user lead, engineer
 flow: engineer
-AWAIT worker fixer span 7
+AWAIT worker fixer (spawned at event 7)
 expect: ends-turn
 == await worker, child lead, engineer
 flow: engineer
-AWAIT worker fixer span 7
+AWAIT worker fixer (spawned at event 7)
 expect: ends-turn
 == await children, user lead, 10x-engineer
 flow: 10x

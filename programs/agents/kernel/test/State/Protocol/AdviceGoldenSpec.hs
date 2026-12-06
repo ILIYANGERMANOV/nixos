@@ -36,6 +36,7 @@ import State.Protocol.Advice (
     nothingRead,
  )
 import State.Protocol.Advice qualified as Advice (Action (Stopped))
+import State.Protocol.AdviceLint (lint)
 import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
@@ -110,38 +111,42 @@ import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
 import State.Step.ReviewRun (Outcome (TierDone))
 import State.Table (Steps)
-import Test.Hspec (Spec, describe, it, runIO)
+import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 
 spec :: Spec
 spec = describe "the advice at every state" $ do
     steps <- runIO loadSteps
-    it "of the engineer, at each Fuel, is as main printed it" $
-        golden
-            "advice/engineer.txt"
-            ( Text.unlines
-                [everyState steps g (runAt [fuelSet fuel]) | fuel <- [Low, Balanced, Max]]
-            )
-    it "of the 10x, at its fan-out of two tasks, is as main printed it" $
-        golden
-            "advice/10x.txt"
-            ( everyState
+    let engineer =
+            [everyState steps g (runAt [fuelSet fuel]) | fuel <- [Low, Balanced, Max]]
+        tenX =
+            everyState
                 steps
                 tenXGraph
                 (tenXAt (plainTask "t1" [] :| [plainTask "t2" ["t1"]]) [])
-            )
+        slices = map (slicesAt steps) sliceScenes
+        review = everyState steps reviewGraph reviewAt
+        architect =
+            [ everyState steps architectGraph (architectAt fuel)
+            | fuel <- [Low, Balanced, Max]
+            ]
+    it "of the engineer, at each Fuel, is as main printed it" $
+        golden "advice/engineer.txt" (Text.unlines (map blocks engineer))
+    it "of the 10x, at its fan-out of two tasks, is as main printed it" $
+        golden "advice/10x.txt" (blocks tenX)
     it "of the engineer's slices, at slice and their await, is as pinned" $
-        golden "advice/slices.txt" (Text.unlines (map (slicesAt steps) sliceScenes))
+        golden "advice/slices.txt" (Text.unlines (map block slices))
     it
         "of a review run, its blockers and one group planted, none sent, is as pinned"
-        $ golden "advice/review.txt" (everyState steps reviewGraph reviewAt)
+        $ golden "advice/review.txt" (blocks review)
     it "of the architect, at each Fuel, is as main printed it" $
-        golden
-            "advice/architect.txt"
-            ( Text.unlines
-                [ everyState steps architectGraph (architectAt fuel)
-                | fuel <- [Low, Balanced, Max]
-                ]
-            )
+        golden "advice/architect.txt" (Text.unlines (map blocks architect))
+    it "of every flow the goldens pin breaks no advice lint rule" $
+        [ (title, violation)
+        | Printout title run text <-
+            concat engineer <> tenX <> slices <> review <> concat architect
+        , violation <- lint run text
+        ]
+            `shouldBe` []
     it
         "of each action, as a user's lead and a child's deliver it, and of each start, with the call each expects, is as pinned"
         $ golden
@@ -204,9 +209,9 @@ events past the draft PR.
 data Scene = Scene Text Fuel [Event]
 
 -- | What @state next@ prints for a scene, under its title.
-slicesAt :: Steps -> Scene -> Text
+slicesAt :: Steps -> Scene -> Printout
 slicesAt steps (Scene title fuel events) =
-    "== " <> title <> "\n" <> printed run (advise steps g noFacts run)
+    Printout title run (printed run (advise steps g noFacts run))
   where
     run = runAt (fuelSet fuel : toSlice <> events)
 
@@ -462,15 +467,24 @@ noFacts :: Facts
 noFacts = nothingRead
 
 -- | The run moved to each state of the graph in turn, and what @state next@ prints there.
-everyState :: Steps -> OpenGraph -> RunState -> Text
+everyState :: Steps -> OpenGraph -> RunState -> [Printout]
 everyState steps flowGraph run =
-    Text.unlines
-        [ "== "
-            <> stateNameText (placeName place)
-            <> "\n"
-            <> printed moved (advise steps flowGraph noFacts moved)
-        | place <- Set.toList (places flowGraph)
-        , -- A parallel's fork state and a pure join pass at once: no run rests there.
-        isNothing (forkPasses flowGraph place <|> joinPasses flowGraph place)
-        , let moved = run {at = At place}
-        ]
+    [ Printout
+        (stateNameText (placeName place))
+        moved
+        (printed moved (advise steps flowGraph noFacts moved))
+    | place <- Set.toList (places flowGraph)
+    , -- A parallel's fork state and a pure join pass at once: no run rests there.
+    isNothing (forkPasses flowGraph place <|> joinPasses flowGraph place)
+    , let moved = run {at = At place}
+    ]
+
+-- | What @state next@ prints for a run, under its title.
+data Printout = Printout Text RunState Text
+
+-- | The printouts as a golden pins them, each under its title.
+blocks :: [Printout] -> Text
+blocks = Text.unlines . map block
+
+block :: Printout -> Text
+block (Printout title _ text) = "== " <> title <> "\n" <> text
