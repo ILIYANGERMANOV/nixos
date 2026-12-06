@@ -4,6 +4,7 @@
   "fixer": 6070,
   "implementer": 6220,
   "instructions": 9250,
+  "qa-planner": 6985,
   "qa-runner": 4060,
   "refactorer": 8785,
   "repo-instructions": 2060,
@@ -12,5 +13,6 @@
   "reviewer": 10025,
   "shared": 1895,
   "simplify-plan": 6140,
+  "spike": 6375,
   "standards-plan": 7390
 }

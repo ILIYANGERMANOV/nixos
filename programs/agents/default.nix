@@ -253,14 +253,6 @@ let
           task = "p15";
         }
         {
-          file = ./skills/custom/qa/references/planner.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-          ];
-          task = "p15";
-        }
-        {
           file = ./skills/custom/refactor/SKILL.md;
           phrases = [ phrase.delegated ];
           task = "p9";

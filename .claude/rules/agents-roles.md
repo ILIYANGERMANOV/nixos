@@ -36,12 +36,13 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `roles/golden.nix` pins every derived record; changing it is a reviewed
   change to what a role may do.
 - Every spawn site in a skill or shared instruction names a role, never
-  `general-purpose`: research, spikes and probes `researcher`; the simplify
-  and standards refine passes `simplify-plan` and `standards-plan`; slices
-  `implementer`; `refactor` `refactorer`; a delegated `engineer` `engineer`;
-  review passes `review-lead`; review briefs, skill dry runs, QA evidence and
-  the 10x audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
-  `checker`; the QA executor `qa-runner`.
+  `general-purpose`: research and probes `researcher`; the 10x spike
+  `spike`; the simplify and standards refine passes `simplify-plan` and
+  `standards-plan`; slices `implementer`; `refactor` `refactorer`; a
+  delegated `engineer` `engineer`; review passes `review-lead`; review
+  briefs, skill dry runs, QA evidence and the 10x audit `reviewer`; fixes and
+  PR-body rewrites `fixer`; a long check `checker`; the QA planner
+  `qa-planner`; the QA executor `qa-runner`.
 
 ### The shape of a role.md
 

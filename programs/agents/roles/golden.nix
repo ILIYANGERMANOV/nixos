@@ -71,6 +71,21 @@
       "topics/glossary.md"
     ];
   };
+  qa-planner = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   qa-runner = {
     capabilities = [
       "read"
@@ -142,6 +157,22 @@
   simplify-plan = {
     capabilities = [
       "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  spike = {
+    capabilities = [
+      "read"
+      "edit"
       "shell"
       "web"
     ];

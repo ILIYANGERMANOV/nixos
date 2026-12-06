@@ -588,5 +588,31 @@ in
       prose = [ "topics/engineering.md" ];
       ops = [ ];
     };
+    # The /qa skill's planner.
+    qa_plan = {
+      role = "qa-planner";
+      tools = [
+        "read"
+        "shell"
+        "web"
+      ];
+      skills = [ ];
+      prose = researchProse;
+      ops = [ ];
+    };
+    # The 10x skill's spike: one technical question, settled in a throwaway
+    # clone or worktree.
+    spike = {
+      role = "spike";
+      tools = [
+        "read"
+        "edit"
+        "shell"
+        "web"
+      ];
+      skills = [ ];
+      prose = researchProse;
+      ops = [ ];
+    };
   };
 }

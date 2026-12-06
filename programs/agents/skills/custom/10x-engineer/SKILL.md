@@ -198,10 +198,12 @@ Check that each repo's CI runs on PRs to `epic/*` before planning an epic
 there; if it does not, say so in the breakdown.
 
 A technical unknown that could change the plan gets one quick spike, a
-researcher too: one question, a verdict, evidence. Spawned as the SPAWN line says, in a throwaway
-worktree (`git -C <clone> worktree add --detach /tmp/<unique-dir>/<spike>
-origin/main`, `<clone>` as `${CLAUDE_SKILL_DIR}/references/brief.md` defines
-it), nothing pushed. Remove the worktree when it hands back.
+`subagent_type: spike` agent, which the hooks track as a researcher. Spawn it
+as the SPAWN line says, given the question, Fuel, the notes directory and a
+throwaway worktree (`git -C <clone> worktree add --detach
+/tmp/<unique-dir>/<spike> origin/main`, `<clone>` as
+`${CLAUDE_SKILL_DIR}/references/brief.md` defines it). Remove the worktree
+when it hands back.
 
 Invoke `grilling` for every design and UX question, up front, and skip its
 last confirmation: `confirm` is the only one. An issue in the design-issue
