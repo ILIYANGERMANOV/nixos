@@ -143,8 +143,8 @@ which steps a trivial task skips, by your run's Fuel.
 | interview | you | asked: gather |
 | plan | you | done: skip_refine |
 | skip_refine | you | run: simplify_plan; skip: present |
-| simplify_plan | researcher | done: standards_plan |
-| standards_plan | researcher | done: align_plan |
+| simplify_plan | simplify-plan | done: standards_plan |
+| standards_plan | standards-plan | done: align_plan |
 | align_plan | reviewer | done: present |
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: breakdown; questions: present |
@@ -188,8 +188,7 @@ leave that repo out and tell the user.
 List what you need to know, the standards that apply included, and group it
 into topics; you plan them yourself. One `subagent_type: researcher` agent
 per group, background as the SPAWN line says, given each repo's clone path, with notes under
-`/tmp/<unique-dir>/`, as many as your Researchers Fuel row allows. Its prompt:
-`## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.
+`/tmp/<unique-dir>/`, as many as your Researchers Fuel row allows.
 As the engineer's, the gather is a choice of research and questions, in any
 order, one pick each: `gather.research`, `gather.interview` (then
 `interview.asked`), `gather.enough`. The hooks record each spawn and
@@ -199,10 +198,12 @@ Check that each repo's CI runs on PRs to `epic/*` before planning an epic
 there; if it does not, say so in the breakdown.
 
 A technical unknown that could change the plan gets one quick spike, a
-researcher too: one question, a verdict, evidence. Spawned as the SPAWN line says, in a throwaway
-worktree (`git -C <clone> worktree add --detach /tmp/<unique-dir>/<spike>
-origin/main`, `<clone>` as `${CLAUDE_SKILL_DIR}/references/brief.md` defines
-it), nothing pushed. Remove the worktree when it hands back.
+`subagent_type: spike` agent, which the hooks track as a researcher. Spawn it
+as the SPAWN line says, given the question, Fuel, the notes directory and a
+throwaway worktree (`git -C <clone> worktree add --detach
+/tmp/<unique-dir>/<spike> origin/main`, `<clone>` as
+`${CLAUDE_SKILL_DIR}/references/brief.md` defines it). Remove the worktree
+when it hands back.
 
 Interview as `~/.claude/skills/grilling/SKILL.md` says, for every design and
 UX question, up front, and skip its last confirmation: `confirm` is the only

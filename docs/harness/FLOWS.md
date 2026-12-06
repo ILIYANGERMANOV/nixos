@@ -288,7 +288,9 @@ stateDiagram-v2
 | Runner | States | What it does |
 |---|---|---|
 | lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
-| `researcher` | `research`, `simplify_plan`, `standards_plan` | finds facts; reports where a plan could be simpler or follow a standard |
+| `researcher` | `research` | finds facts |
+| `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
+| `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
 | `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one locked lane or one requirement group |
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |

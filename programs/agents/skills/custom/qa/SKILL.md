@@ -177,10 +177,9 @@ planner; the plan shows the pick, and the user confirms it at approval.
 
 ### 2. Plan
 
-Spawn a fresh planner, a `subagent_type: researcher` agent, in the
-foreground. Brief: read `${CLAUDE_SKILL_DIR}/references/planner.md` and follow it; the PR; the
-instructions verbatim (or "none: derive scope from the acceptance criteria and
-diff"); `<run>/repos.md`, `<run>/pr.diff` and the `QA.md` sections it needs;
+Spawn a fresh planner, a `subagent_type: qa-planner` agent, in the
+foreground. Prompt: the PR; the instructions verbatim (or "none: derive
+scope from the acceptance criteria and diff"); `<run>/repos.md`, `<run>/pr.diff` and the `QA.md` sections it needs;
 any conflict between them; the test data step 1 resolved; whether the wallet
 is available; the run directory. It writes the plan to `<run>/plan.md` and
 returns its path, blockers, the funds each spending item needs and, for each

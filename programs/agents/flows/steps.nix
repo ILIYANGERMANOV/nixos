@@ -55,6 +55,10 @@ let
     builtins.attrNames (builtins.readDir ../roles)
   );
 
+  # A research role's prose: researching.md, the rules every role that finds
+  # facts follows, on top of the engineering instructions.
+  researchProse = [ "shared/researching.md" ] ++ engProse;
+
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
   # subagent's run spawns in the foreground. A lead's text defers to it.
   spawnMode = "in the background or not as its SPAWN line says";
@@ -66,6 +70,12 @@ let
     "topics/engineering.md"
     "topics/glossary.md"
   ];
+
+  # What every refine pass holds to, and where it writes its findings: the
+  # pass name gives the file, so the lead finds each pass's table.
+  refineRules =
+    pass:
+    "You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `<notes>/refine-${pass}.md`, `<notes>` the directory your prompt names.";
 
   # The findings every refine pass hands back, one table the lead applies to
   # the plan. GFM splits a row on a bare pipe, hence the escape.
@@ -214,15 +224,15 @@ in
   steps = {
     research = {
       runner = "researcher";
-      lead = "Gather: spawn a researcher per open fact group, ${spawnMode}, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task:";
-      task = "Research the open fact group your prompt names, as the researcher skill says.";
+      lead = "Gather: spawn a researcher per open fact group, ${spawnMode}, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task:";
+      task = "Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.";
       tools = [
         "read"
         "shell"
         "web"
       ];
-      skills = [ "researcher" ];
-      prose = engProse;
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
       flows = [
         "engineer"
@@ -273,16 +283,16 @@ in
       ];
     };
     simplify_plan = {
-      runner = "researcher";
-      lead = "Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings.";
-      task = "Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. ${findingFormat}";
+      runner = "simplify-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings.";
+      task = "Review the plan your prompt names for where it could be simpler, as your role says. ${refineRules "simplify"} ${findingFormat}";
       tools = [
         "read"
         "shell"
         "web"
       ];
-      skills = [ "researcher" ];
-      prose = engProse;
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
       flows = [
         "engineer"
@@ -290,16 +300,16 @@ in
       ];
     };
     standards_plan = {
-      runner = "researcher";
-      lead = "Propose: one researcher, naming the plan, the research notes paths and the notes directory.";
-      task = "Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. ${findingFormat}";
+      runner = "standards-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory.";
+      task = "Review the plan your prompt names against the standards that apply to it, as your role says. ${refineRules "standards"} ${findingFormat}";
       tools = [
         "read"
         "shell"
         "web"
       ];
-      skills = [ "researcher" ];
-      prose = engProse;
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
       flows = [
         "engineer"
@@ -309,7 +319,7 @@ in
     align_plan = {
       runner = "reviewer";
       lead = "Propose: one reviewer, naming the plan and the notes directory.";
-      task = "Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. ${findingFormat}";
+      task = "Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. ${refineRules "align"} ${findingFormat}";
       tools = [
         "read"
         "shell"
@@ -590,6 +600,32 @@ in
       ];
       skills = [ ];
       prose = [ "topics/engineering.md" ];
+      ops = [ ];
+    };
+    # The /qa skill's planner.
+    qa_plan = {
+      role = "qa-planner";
+      tools = [
+        "read"
+        "shell"
+        "web"
+      ];
+      skills = [ ];
+      prose = researchProse;
+      ops = [ ];
+    };
+    # The 10x skill's spike: one technical question, settled in a throwaway
+    # clone or worktree.
+    spike = {
+      role = "spike";
+      tools = [
+        "read"
+        "edit"
+        "shell"
+        "web"
+      ];
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
     };
   };

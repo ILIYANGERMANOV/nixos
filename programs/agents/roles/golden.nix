@@ -31,6 +31,8 @@
       "spawn:researcher"
       "spawn:review-lead"
       "spawn:reviewer"
+      "spawn:simplify-plan"
+      "spawn:standards-plan"
     ];
     prose = [
       "topics/engineering.md"
@@ -68,6 +70,21 @@
       "topics/glossary.md"
     ];
   };
+  qa-planner = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   qa-runner = {
     capabilities = [
       "read"
@@ -100,9 +117,10 @@
       "shell"
       "web"
     ];
-    skills = [ "researcher" ];
+    skills = [ ];
     operations = [ ];
     prose = [
+      "shared/researching.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"
@@ -208,6 +226,52 @@
     skills = [ "pragmatic-review" ];
     operations = [ "spawn:reviewer" ];
     prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  simplify-plan = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  spike = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  standards-plan = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
       "topics/engineering.md"
       "topics/fuel.md"
       "topics/glossary.md"

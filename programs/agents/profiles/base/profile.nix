@@ -24,7 +24,6 @@
     "pragmatic-review"
     "qa"
     "refactor"
-    "researcher"
     "ui-coding"
   ];
   instructions = mkInstructions {
