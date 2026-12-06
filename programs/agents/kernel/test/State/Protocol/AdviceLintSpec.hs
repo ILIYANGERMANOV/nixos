@@ -2,7 +2,6 @@ module State.Protocol.AdviceLintSpec (spec) where
 
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isJust)
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (cover, discard, forAll, forAllWith, (===))
@@ -32,14 +31,10 @@ import State.Run.Event (
     Branch (..),
     DraftPr (..),
     Event (Started),
-    Link (..),
-    Parent (..),
-    Principal (..),
-    Shape (..),
     Start (..),
     Waiting (Ci),
  )
-import State.Run.EventGen (logOf, runId, start)
+import State.Run.EventGen (logOf, start)
 import State.Run.Fold (
     RunState (..),
     Worker (..),
@@ -49,6 +44,7 @@ import State.Run.Fold (
  )
 import State.Run.RunGen (
     architectGraph,
+    childLead,
     g,
     genAcceptedOn,
     loadSteps,
@@ -56,7 +52,7 @@ import State.Run.RunGen (
     runAt,
     tenXGraph,
  )
-import State.Step.Artifact (PlanCall (..), Url (..))
+import State.Step.Artifact (Url (..))
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -97,8 +93,8 @@ spec = describe "the advice lint" $ do
     -- The generated runs never hold a hand-back behind a worker: the shell's 'heldBy' alone.
     it
         "flags nothing state next prints for a child's lead held by its worker at work"
-        $ let held = heldBy child [fixer] (stub (Done (OutputEnd Nothing)))
-              run = fresh {start = child}
+        $ let held = heldBy childLead [fixer] (stub (Done (OutputEnd Nothing)))
+              run = fresh {start = childLead}
            in lint run held (printed run held) `shouldBe` []
 
     describe "flags" $ do
@@ -147,7 +143,7 @@ spec = describe "the advice lint" $ do
                 `shouldBe` []
         it "a hand-back line, copied as written, with no tail" $
             firstLineProblems
-                child
+                childLead
                 (AwaitOn Ci "https://pr/1")
                 "HANDBACK AWAIT ci https://pr/1"
                 `shouldBe` []
@@ -170,7 +166,6 @@ spec = describe "the advice lint" $ do
     run1 = Run (commandOption "state next" "read the advice" :| [])
     fixer = Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode
     awaitWorker = AwaitWorker fixer
-    child = snd (last principals)
     draft =
         DraftPr (Url "https://github.com/o/r/pull/1") (Branch "main") (Branch "feat-x")
 
@@ -196,13 +191,4 @@ flows =
 
 -- | A user's lead, which may do anything, and a fan-out child's, which may do nothing of its own.
 principals :: [(Text, Start)]
-principals =
-    [ ("user", start)
-    ,
-        ( "child"
-        , start
-            { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
-            , interface = Set.empty
-            }
-        )
-    ]
+principals = [("user", start), ("child", childLead)]

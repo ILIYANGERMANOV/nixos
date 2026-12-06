@@ -1957,10 +1957,10 @@ deliver start = \case
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
     awaiting waiting refs
         | has Event.Await =
-            line waiting refs <> " - " <> awaitingHow waiting
-        | otherwise = "HANDBACK " <> line waiting refs
+            line <> " - " <> awaitingHow waiting
+        | otherwise = "HANDBACK " <> line
       where
-        line w r = await <> " " <> waitingText w <> " " <> r
+        line = await <> " " <> waitingText waiting <> " " <> refs
     awaitingHow = \case
         Ci -> "wait for CI as your skill says, then record its result"
         Merge -> "run your skill's merge loop"

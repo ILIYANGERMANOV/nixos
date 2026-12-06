@@ -20,6 +20,7 @@ module State.Run.RunGen (
     taskJson,
     taskAddArgs,
     resumeTail,
+    childLead,
     breakdownArgs,
     childOf,
     refTo,
@@ -272,6 +273,14 @@ breakdownArgs tasks =
 resumeTail :: Text -> Text
 resumeTail child =
     " - run state record resumed " <> child <> ", then resume it as your skill says"
+
+-- | A fan-out child's lead, which can do nothing of its own.
+childLead :: Start
+childLead =
+    start
+        { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
+        , interface = Set.empty
+        }
 
 {- | @state task add@'s arguments for this task, every option given, so the
 task it records is this one whole.

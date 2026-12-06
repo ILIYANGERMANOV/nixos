@@ -54,9 +54,6 @@ import State.Run.Event (
     Event (..),
     Harness (..),
     LedFlow (..),
-    Link (..),
-    Parent (..),
-    PlanCall (..),
     Principal (..),
     RunFlow (..),
     Shape (..),
@@ -92,6 +89,7 @@ import State.Run.Fold (
  )
 import State.Run.RunGen (
     architectGraph,
+    childLead,
     g,
     loadSteps,
     mergeSha,
@@ -350,14 +348,9 @@ armLines steps action =
     (name, flow) = armOf action
     who = Skill flow
 
--- | A user's lead, whose interface can do anything, and a fan-out child's, which can do nothing of its own.
-userLead, childLead :: Start
+-- | A user's lead, whose interface can do anything.
+userLead :: Start
 userLead = start {interface = Set.fromList [minBound .. maxBound]}
-childLead =
-    start
-        { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
-        , interface = Set.empty
-        }
 
 -- | One action per arm of 'deliver', 'Run' with one option and with several.
 arms :: [Action]
