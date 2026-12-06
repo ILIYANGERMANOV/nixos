@@ -110,7 +110,7 @@ import State.Run.EventGen (
     uri,
     verbatim,
  )
-import State.Run.Fold (Refusal (..), RunState (..), childFlowAt)
+import State.Run.Fold (Break (..), Refusal (..), RunState (..), childFlowAt)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..))
 import State.Run.RunGen (
@@ -1034,10 +1034,17 @@ spec = describe "State.Cli.Command" $ do
         it
             "explains a void that breaks the replay by what breaks, fixing it by voiding the later line first"
             $ (\failure -> (failure.why, failure.fixes))
-                (explain g Balanced (runAt fueled).at (VoidBreaks 0 NotStarted))
-                `shouldBe` ( "the log without it does not replay: the log - its first line is not started"
+                (explain g Balanced (runAt fueled).at (VoidBreaks 5 (BreaksAt 6 StartedTwice)))
+                `shouldBe` ( "the log without it does not replay: line 6 refuses, started - the run has started already"
                            , pure
-                                "state void \"<seq>\" \"<why>\" && state void 0 \"<why>\"  # the later line that needs it first"
+                                "state void 6 \"<why>\" && state void 5 \"<why>\"  # the later line that needs it first"
+                           )
+
+        it "refuses a void of the started line for good, the run going on" $
+            (\failure -> (failure.why, failure.fixes))
+                (explain g Balanced (runAt fueled).at (VoidBreaks 0 StartGone))
+                `shouldBe` ( "it is the run's started line: the log without it has no run"
+                           , pure "state next  # the run keeps its started line"
                            )
 
         it

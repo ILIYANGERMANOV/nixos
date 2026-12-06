@@ -58,7 +58,7 @@ import State.Run.EventGen (
     sliceId,
     uri,
  )
-import State.Run.Fold (Barred (..), Refusal (..), RunState (..))
+import State.Run.Fold (Barred (..), Break (..), Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..), sliceIdText)
 import State.Run.RunGen (flowGraph, g, loadSteps, runAt)
@@ -103,7 +103,10 @@ spec = do
                 ( FoldRefused
                     ( VoidBreaks
                         3
-                        (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown ids.task))))
+                        ( BreaksAt
+                            4
+                            (FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown ids.task))))
+                        )
                     )
                 )
                 `shouldBe` RefusalCode "void_breaks"
@@ -201,7 +204,8 @@ linesProblems steps refusal fixes =
 is @state next@ (D3), and only these codes' may be. A wrong child's or
 reviewer's id gets it too: the refusal holds only the id given, and @next@
 names the run's own. A gap or need to close gets it only when the run has
-none open; an event refused, only at a state that records none.
+none open; an event refused, only at a state that records none; a void,
+only of the run's started line.
 -}
 continues :: [Text]
 continues =
@@ -233,6 +237,7 @@ continues =
     , "reviewer_exists"
     , "reviewer_dropped"
     , "not_at_fan"
+    , "void_breaks"
     , "span_not_open"
     , "epic_exists"
     , "unknown_gap"
@@ -441,7 +446,7 @@ constructorSamples given =
         , SweptAlone
         , NotAtFan
         , NotVoidable 4
-        , VoidBreaks 4 NotStarted
+        , VoidBreaks 4 (BreaksAt 5 StartedTwice)
         , UnknownGap
             5
             (Gap.Close (Gap.WontFix (oneLine "it's out of scope")))

@@ -72,10 +72,8 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 tenXAtFanOutOf
                     world
                     [plainTask "t0" [], plainTask "t1" [], plainTask "t2" ["t1"]]
-            -- Seq 5 adds t1, seq 6 t2 after it: the agent reads the 6 off state dump.
-            fixes <- refusedWith world "void_breaks" ["void", "5", "a", "wrong", "task"]
-            for_ (take 1 fixes) $
-                ranFilled world (\case SeqSlot -> "6"; other -> filler other)
+            -- Seq 5 adds t1, seq 6 t2 after it: the fix names 6 itself.
+            fixedAfter world "void_breaks" ["void", "5", "a", "wrong", "task"]
 
         it
             "outside the run's worktree: the call run in the worktree of the session's run"
@@ -157,6 +155,18 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
             run <- runOf world
             _ <- succeeded =<< state world ["record", "gap", "a", "gap"]
             fixedAfter world "unknown_gap" ["gap", "wontfix", run <> ":2", "out of scope"]
+
+        it "unknown_gap: a PR URL holding ; and & still moves the gap as one command" $ \world -> do
+            _ <- tenXAtFanOut world
+            run <- runOf world
+            _ <- succeeded =<< state world ["record", "gap", "a", "gap"]
+            fixes <-
+                refusedWith
+                    world
+                    "unknown_gap"
+                    ["gap", "proposed", run <> ":9", "--pr", "https://github.com/o/r/pull/1;x&y"]
+            map (fmap length . segments) fixes `shouldBe` [Just 1]
+            for_ fixes (ranAsWritten world)
 
     describe "at a 10x's fan-out, the 10x's own refusals" $ do
         it
@@ -337,6 +347,13 @@ goingOn =
         , \code world -> do
             _ <- startedRun world
             fixedAfter world code (taskAddArgs (plainTask "t1" []))
+        )
+    ,
+        ( "void_breaks"
+        , \code world -> do
+            _ <- startedRun world
+            -- Seq 1 is the run's started line.
+            fixedAfter world code ["void", "1", "the", "wrong", "run"]
         )
     ,
         ( "nothing_to_extend"

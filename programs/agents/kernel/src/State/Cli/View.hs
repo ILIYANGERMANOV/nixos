@@ -62,7 +62,7 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
-import State.Cli.Command (fixLines, noteFixes, pathWord, resumeInit)
+import State.Cli.Command (noteLines, pathWord, resumeInit)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
@@ -112,7 +112,6 @@ import State.Run.Event (
     Child (run),
     Envelope (..),
     Event (Observed, SelfResumed),
-    Note (..),
     Repo (..),
     RunId,
     RunLabel,
@@ -214,7 +213,7 @@ showRun steps g state kept =
                | Just stop <- [state.stopped]
                ]
             <> concat
-                [ ("refused: " <> note.message) : fixLines (noteFixes note)
+                [ noteLines note
                 | Just note <- [state.refused]
                 ]
             <> section "reviewers:" (reviewerLines state)

@@ -47,6 +47,7 @@ module State.Run.Fold (
     upward,
     forwardRefused,
     Refusal (..),
+    Break (..),
     Barred (..),
     RequirementsAt (..),
     requirementsAt,
@@ -566,8 +567,8 @@ data Refusal
       NotAtFan
     | -- | A void naming no line the run replays: no such seq, a line voided already, or a void.
       NotVoidable Natural
-    | -- | A void of this seq leaves a log that does not replay, for this refusal.
-      VoidBreaks Natural Refusal
+    | -- | A void of this seq leaves a log that does not replay, so.
+      VoidBreaks Natural Break
     | {- | A gap's status event naming a seq whose line is no gap of the run:
       the seq, the move, and the run's open gaps.
       -}
@@ -588,6 +589,14 @@ data Refusal
       NoOpenNeed Natural [EventRef]
     deriving stock (Eq, Show)
 
+-- | Why a log less a voided line does not replay.
+data Break
+    = -- | No kept line starts the run: the voided line is its @started@ line.
+      StartGone
+    | -- | The kept line at this seq refuses so without the voided one.
+      BreaksAt Natural Refusal
+    deriving stock (Eq, Show)
+
 {- | An id already in the log, or an answer the run holds already, is not
 appended twice: the append is a no-op.
 -}
@@ -599,8 +608,12 @@ names. Their ids stay seen, so a hook fired again does not log its voided
 line anew.
 -}
 replay :: OpenGraph -> NonEmpty Envelope -> Either Refusal RunState
-replay g logged = do
-    lines' <- trace g logged
+replay g = Bifunctor.first breakRefusal . replayTo g
+
+-- | 'replay', telling the line that refuses.
+replayTo :: OpenGraph -> NonEmpty Envelope -> Either Break RunState
+replayTo g logged = do
+    lines' <- traceTo g logged
     let after = snd (NonEmpty.last lines')
     Right
         after
@@ -614,14 +627,25 @@ log line by line, as the requests' cards do, sees.
 -}
 trace ::
     OpenGraph -> NonEmpty Envelope -> Either Refusal (NonEmpty (Envelope, RunState))
-trace g logged = case fst (unvoided (NonEmpty.toList logged)) of
-    [] -> Left NotStarted
+trace g = Bifunctor.first breakRefusal . traceTo g
+
+-- | The refusal a replay meets, less the line it meets it at.
+breakRefusal :: Break -> Refusal
+breakRefusal = \case
+    StartGone -> NotStarted
+    BreaksAt _ refusal -> refusal
+
+-- | 'trace', telling the line that refuses.
+traceTo ::
+    OpenGraph -> NonEmpty Envelope -> Either Break (NonEmpty (Envelope, RunState))
+traceTo g logged = case fst (unvoided (NonEmpty.toList logged)) of
+    [] -> Left StartGone
     first : rest -> do
-        state <- begin g first
+        state <- Bifunctor.first (const StartGone) (begin g first)
         NonEmpty.reverse <$> foldM next ((first, state) :| []) rest
   where
     next done@((_, state) :| _) envelope =
-        append g state envelope <&> \case
+        Bifunctor.first (BreaksAt envelope.seq) (append g state envelope) <&> \case
             Appended after -> NonEmpty.cons (envelope, after) done
             AlreadyLogged -> done
 
@@ -647,7 +671,8 @@ appendTo g state logged envelope
         | n `notElem` map (.seq) (fst (unvoided (NonEmpty.toList logged))) =
             Left (NotVoidable n)
         | otherwise =
-            Appended <$> Bifunctor.first (VoidBreaks n) (replay g (logged <> pure envelope))
+            Appended
+                <$> Bifunctor.first (VoidBreaks n) (replayTo g (logged <> pure envelope))
 
 -- | The log's events after a state: @fold (a <> b) = fold a >=> fold b@.
 fold :: OpenGraph -> RunState -> [Envelope] -> Either Refusal RunState

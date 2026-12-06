@@ -782,8 +782,8 @@ spec = describe "state over the doubles" $ do
                                    ,
                                        ( 2
                                        ,
-                                           [ "state void: the void of 1 - the log without it does not replay: the log - its first line is not started"
-                                           , "fix: state void \"<seq>\" \"<why>\" && state void 1 \"<why>\"  # the later line that needs it first"
+                                           [ "state void: the void of 1 - it is the run's started line: the log without it has no run"
+                                           , "fix: state next  # the run keeps its started line"
                                            ]
                                        )
                                    ]

@@ -36,8 +36,7 @@ module State.Cli.Command (
     untargetedReview,
     CommandRefusal (..),
     refusedNote,
-    noteFixes,
-    fixLines,
+    noteLines,
     explainRefusal,
     outsideRunTree,
     sqlRefused,
@@ -1440,7 +1439,12 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                 ("--kind " <> kind)
                 ("a URL's kind is " <> choices urlKindText)
                 ( pure
-                    ("state artifact " <> raw <> " --kind <kind>, or ./" <> raw <> " for a file")
+                    ( "state artifact "
+                        <> quotedWord raw
+                        <> " --kind <kind>, or "
+                        <> quotedWord ("./" <> raw)
+                        <> " for a file"
+                    )
                 )
             )
     (Nothing, Just fileKind, _) -> Right (AtPath fileKind (Text.unpack raw))
@@ -1929,6 +1933,10 @@ refusedNote g fuel at refusal =
   where
     failure = explainRefusal g fuel at refusal
 
+-- | A logged refusal as the reader sees it: what was refused, then its fixes.
+noteLines :: Note -> [Text]
+noteLines note = ("refused: " <> note.message) : fixLines (noteFixes note)
+
 -- | A logged refusal's fix lines, each without its @fix: @ ('fixLines' prints them).
 noteFixes :: Note -> NonEmpty Text
 noteFixes note =
@@ -2404,15 +2412,27 @@ explain g fuel at = \case
             ("seq " <> tshow n)
             "no line the run replays has it: none does, it is voided, or it is a void"
             (voidLine (slot SeqSlot) `commented` "the seq of a line state dump prints")
-    VoidBreaks n refusal ->
-        let broken = explain g fuel at refusal
-         in refused
+    VoidBreaks n broke -> case broke of
+        Fold.StartGone ->
+            refused
                 ("the void of " <> tshow n)
-                ("the log without it does not replay: " <> broken.what <> " - " <> broken.why)
-                ( voidLine (slot SeqSlot)
-                    <> " && "
-                    <> voidLine (tshow n) `commented` "the later line that needs it first"
-                )
+                "it is the run's started line: the log without it has no run"
+                (goOn `commented` "the run keeps its started line")
+        Fold.BreaksAt later refusal ->
+            let broken = explain g fuel at refusal
+             in refused
+                    ("the void of " <> tshow n)
+                    ( "the log without it does not replay: line "
+                        <> tshow later
+                        <> " refuses, "
+                        <> broken.what
+                        <> " - "
+                        <> broken.why
+                    )
+                    ( voidLine (tshow later)
+                        <> " && "
+                        <> voidLine (tshow n) `commented` "the later line that needs it first"
+                    )
     UnknownGap n move open ->
         choose
             ("gap " <> tshow n)
@@ -2798,7 +2818,9 @@ gapMoveLine ref = \case
             <> " "
             <> quotedWord (Ask.oneLineText why)
   where
-    byPr move pr = Text.unwords ["state gap", move, eventRefText ref, "--pr", uriText pr]
+    byPr move pr =
+        Text.unwords
+            ["state gap", move, eventRefText ref, "--pr", quotedWord (uriText pr)]
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is

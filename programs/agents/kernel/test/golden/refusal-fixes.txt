@@ -157,7 +157,7 @@ not_at_fan
 not_voidable
   fix: state void "<seq>" "<why>"  # the seq of a line state dump prints
 void_breaks
-  fix: state void "<seq>" "<why>" && state void 4 "<why>"  # the later line that needs it first
+  fix: state void 5 "<why>" && state void 4 "<why>"  # the later line that needs it first
 unknown_gap
   fix: state gap wontfix r7f2:4 'it'\''s out of scope'
 gap_closed

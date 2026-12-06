@@ -1292,12 +1292,20 @@ spec = describe "State.Run.Fold" $ do
                 forAll
                     (Gen.frequency [(1, pure lastSeq), (4, Gen.integral (Range.linear 0 lastSeq))])
             state <- evalEither (replay g logged)
-            let without =
-                    maybe
-                        (Left NotStarted)
-                        (replay g)
-                        (NonEmpty.nonEmpty (NonEmpty.filter ((/= target) . (.seq)) logged))
-                voided =
+            let kept = NonEmpty.filter ((/= target) . (.seq)) logged
+                -- The line that breaks is the last of the shortest prefix that does not replay.
+                brokenAt =
+                    [ BreaksAt (NonEmpty.last prefix).seq refusal
+                    | Just prefix <- map NonEmpty.nonEmpty (inits kept)
+                    , Left refusal <- [replay g prefix]
+                    ]
+            without <- case NonEmpty.nonEmpty kept of
+                Just whole | target /= 0 -> case (replay g whole, brokenAt) of
+                    (Right after, _) -> pure (Right after)
+                    (Left _, broke : _) -> pure (Left broke)
+                    (Left refusal, []) -> annotateShow refusal >> failure
+                _ -> pure (Left StartGone)
+            let voided =
                     appendTo g state logged (line (lastSeq + 1) (Voided target "logged in error"))
             cover 5 "the log without it replays" (isRight without)
             cover 5 "the log without it does not" (not (isRight without))
