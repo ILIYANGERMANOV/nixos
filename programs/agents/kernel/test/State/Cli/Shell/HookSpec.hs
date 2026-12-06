@@ -9,6 +9,7 @@ import Data.Aeson (object, (.=))
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
 import Data.IORef (IORef, modifyIORef')
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -21,13 +22,15 @@ import State.Category.Flow (scopePath)
 import State.Cli.Shell.World
 import State.Protocol.Advice (Readiness (..))
 import State.Run.Event (
+    AgentRole (..),
     Branch (..),
     Envelope (..),
-    Event (Instructed, SessionStarted, SpanEnded),
+    Event (Instructed, SessionStarted, SpanEnded, SpanStarted),
     Harness (..),
     Instruction (..),
     InstructionKind (GoalInstruction),
     Session (..),
+    SpanStart (..),
     Usage (..),
     tookIn,
     verbatimText,
@@ -357,6 +360,36 @@ spec = describe "state-hook over the doubles" $ do
                     done <- succeeded =<< state world ["next"]
                     take 1 done `shouldBe` ["HANDBACK READY " <> prUrl]
 
+                it "keeps the review-leads' span ends and usage after the run finished" $ \world -> do
+                    _ <- startedIn world ["--child"]
+                    _ <- driveOn world (Record ["fuel.set", "balanced"] : toImplement)
+                    for_ ["a1", "a2"] $ \lead -> do
+                        _ <- succeeded =<< hook world "spawn" (spawnedAs "review-lead" lead)
+                        succeeded =<< hook world "bind" (spawnResultOf "review-lead" lead)
+                    _ <-
+                        driveOn
+                            world
+                            [ ChildReview [] []
+                            , Record ["pick.final"]
+                            , Handback "fixer" ready
+                            , Handback "fixer" ready
+                            , Handback "fixer" simplified
+                            , Record ["await_ci.green"]
+                            , Record ["ready.done", prUrl]
+                            ]
+                    finished <- logged world
+
+                    stopped <-
+                        hook
+                            world
+                            "stop"
+                            (agentStopUsing "review-lead" "a2" (object ["input_tokens" .= (1200 :: Int)]) [])
+
+                    events <- drop (length finished) <$> logged world
+                    -- a2's own end keeps its tokens; a1, no longer running, ends with none.
+                    (stopped.code, [usage.inputTokens | SpanEnded _ _ usage <- map (.event) events])
+                        `shouldBe` (0, [Just 1200, Nothing])
+
                 it
                     "ends no other lead's span by the fallback for a child that handed back already"
                     $ \world -> do
@@ -636,6 +669,17 @@ spec = describe "state-hook over the doubles" $ do
                                )
 
         describe "spawn" $ do
+            it "records no spawn of a lead its run binds none of, as the route denies it" $ \world -> do
+                _ <- drive world atResearch
+                before' <- loggedEvents world
+                _ <- succeeded =<< hook world "begin" (typedSkill "engineer" Nothing)
+
+                routed <- hook world "route" (spawned "researcher")
+                said <- hook world "spawn" (spawned "researcher")
+
+                after <- loggedEvents world
+                (isJust (denialOf routed), said.code, after) `shouldBe` (True, 0, before')
+
             it
                 "names the record by hand on a log of another version, as it records nothing there"
                 $ \world -> do
@@ -664,7 +708,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "records a researcher's spawn at its research state, and its hand-back and return, which moves the waiting gather on to its notes"
                 $ \world -> do
-                    _ <- drive world researching
+                    _ <- drive world atResearch
 
                     spawn <- hook world "spawn" (spawned "researcher")
                     _ <- hook world "bind" (spawnResult "researcher")
@@ -681,9 +725,33 @@ spec = describe "state-hook over the doubles" $ do
                             _ -> False
 
             it
+                "records a researcher family member's spawn and hand-back as a researcher's, under its own role, and the gather moves on to its notes"
+                $ \world -> do
+                    joinFamily world "spike" "researcher"
+                    _ <- drive world atResearch
+
+                    spawn <- hook world "spawn" (spawned "spike")
+                    _ <- hook world "bind" (spawnResult "spike")
+                    enough <- state world ["record", "gather.enough"]
+                    back <- hook world "handback" (handedBack "spike")
+                    spans <-
+                        logged world <&> \envelopes ->
+                            [(start.role, start.family) | Envelope {event = SpanStarted start} <- envelopes]
+
+                    (contextOf spawn, enough.code, contextOf back)
+                        `shouldSatisfy` \case
+                            (Just opened, 0, Just closed) ->
+                                "recorded event 4 gather/research.spawned -> gather" `Text.isInfixOf` opened
+                                    && "recorded event 7 gather/research.handed_back -> gather/researchers"
+                                        `Text.isInfixOf` closed
+                                    && "recorded 8 span_ended -> gather/notes" `Text.isInfixOf` closed
+                            _ -> False
+                    spans `shouldBe` [(AgentRole "spike", AgentRole "researcher")]
+
+            it
                 "gives a researcher whose spawn led back to the gather's pick the research section of its brief alone"
                 $ \world -> do
-                    _ <- drive world researching
+                    _ <- drive world atResearch
                     _ <- hook world "spawn" (spawned "researcher")
                     section <-
                         succeeded =<< state world ["brief", "researcher", "--section", "research"]
@@ -695,7 +763,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "records the pick into research and the spawn of a researcher spawned at the gather, and tells the researchers left, not the advice"
                 $ \world -> do
-                    _ <- drive world researching
+                    _ <- drive world atResearch
                     first <- hook world "spawn" (spawned "researcher")
 
                     said <- hook world "spawn" (spawned "researcher")
@@ -723,7 +791,7 @@ spec = describe "state-hook over the doubles" $ do
                 k <- forAll (Gen.int (Range.linear 1 4))
                 spawns <- evalIO $ do
                     world <- newWorld
-                    _ <- drive world researching
+                    _ <- drive world atResearch
                     for_ [1 .. k] (const (hook world "spawn" (spawned "researcher")))
                     length . filter isSpawn . map (.event) <$> logged world
                 spawns === k
@@ -752,7 +820,7 @@ spec = describe "state-hook over the doubles" $ do
                 length . filter (== "span_started") <$> loggedEvents world `shouldReturn` 2
 
             it "tells a researcher's hand-back with another still running to wait for it" $ \world -> do
-                _ <- drive world researching
+                _ <- drive world atResearch
                 _ <- hook world "spawn" (spawnedAs "researcher" "a0")
                 _ <- hook world "bind" (spawnResultOf "researcher" "a0")
                 _ <- state world ["record", "gather.research"]
@@ -773,7 +841,7 @@ spec = describe "state-hook over the doubles" $ do
                         )
 
             it "tells the last researcher's hand-back to ask state next" $ \world -> do
-                _ <- drive world researching
+                _ <- drive world atResearch
                 _ <- hook world "spawn" (spawned "researcher")
                 _ <- hook world "bind" (spawnResult "researcher")
 
@@ -902,6 +970,20 @@ spec = describe "state-hook over the doubles" $ do
                 goals <- goalsLogged world
                 left <- fileBytes world goalStash
                 (goals, left) `shouldBe` ([], Nothing)
+
+            it "binds a take-over whose output a tail cut to its last line" $ \world -> do
+                run <- startedRun world
+                resumed <- succeeded =<< state world ["init", "--resume", run]
+
+                _ <-
+                    succeeded
+                        =<< hook
+                            world
+                            "bind"
+                            (leadInitRan (Text.unlines (drop (length resumed - 1) resumed)))
+
+                fileBytes world (bindings <> "/main")
+                    `shouldReturn` Just (encodeUtf8 ("run " <> run <> "\n"))
 
             it "records a worker's hand-back made after its spawner's hook bound it" $ \world -> do
                 _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
@@ -1410,10 +1492,6 @@ goalsLogged world =
         | envelope <- envelopes
         , Instructed (Instruction GoalInstruction text) _ <- [envelope.event]
         ]
-
--- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
-researching :: [Act]
-researching = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 
 -- | A researcher's spawn, as the hook records it at the gather's research state.
 isSpawn :: Event -> Bool

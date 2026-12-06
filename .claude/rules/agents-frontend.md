@@ -110,12 +110,17 @@ eval error. A profile's `hooks` lists module files; `fold` turns them into each
 event's hooks in order. `agent_hook.py` is the neutral contract and the
 dispatcher a backend's adapter calls once per event: deny wins, contexts join,
 rewritten input reaches the next hook. A hook fails open and tells. A backend
-fills `history`, `context` and a subagent's `usage` from what the agent did,
-so a hook keeps no state and reads no vendor file. `call` is the harness's
+fills `history`, `context`, a subagent's `usage`, a stop's `final_message`
+(its closing text, no hand-back) and its `waits` (the harness's retry waits
+in its last turn) from what the agent did, so a hook keeps no
+state and reads no vendor file. `call` is the harness's
 tool call id (OpenTelemetry's `gen_ai.tool.call.id`). Besides the tool events, `agentStart` (a subagent
 starts) and `promptExpansion` (a typed `/skill`) only add context, and name no
 tools; `agentStop` (any agent stops, the lead too) names none either, and its
-hooks run for their effect alone: what they print is dropped. The tool
+hooks run for their effect alone: what they print is dropped. So do
+`agentError` (an agent's request failed for good: no `agentStop` follows) and
+`sessionEnded` (the session ended); their kinds and reasons are
+`vocabulary.json`'s `errors` and `endReasons`. The tool
 `stopAgent` is one agent stopping another. The state hooks are `kernel/hooks.nix`, run by the Haskell
 `state-hook`: each finds its run through the agent's binding, at any depth,
 and `route`, their one denying hook, refuses a `state` call aimed at another
@@ -129,7 +134,8 @@ or read call, in that order, and `context-guard` adds the context budget
 notice after any tool. `guards/hooks.nix` is the hook module the base profile
 lists; a host with no secret files gets no `secret-guard`. Each guard's rules
 and hint are its docstring, its scenarios its test. They fail open: input a
-guard cannot read prints nothing.
+guard cannot read prints nothing. A guard denies with a reason and never
+rewrites the call (`updatedInput`): why in `claude-code-hooks.md`.
 
 ### Laws
 
@@ -142,13 +148,19 @@ dropped field can widen what an agent may do. Detail: `agents-lib.md`.
 
 **A role reads only its own folder and any `shared/` at or above it, never
 another role** (Deslop `roles-climb-the-ladder`). Prose moves to `shared/` at
-its second reader, never in anticipation, and back out when one is left.
+its second reader, never in anticipation, and back out when one is left. A
+role reaches `shared/` prose through a step row's `prose`, or, for
+`roles/shared/common.md` that every role reads, through the base profile's
+`forRole`.
 
 ### Size budget
 
 **`budget.json` holds ceilings, in tokens, on what every agent carries**, named
-by no vendor: each flavor's instructions, each role's instructions with what it
-preloads and reads, and this repo's root `CLAUDE.md`. A token is ceil(bytes / 4). `checks.claude-config`
-fails above them; `just skill-budget` prints the table. Raising a ceiling is
+by no vendor: each flavor's instructions, `shared` (the instructions every role
+starts with, counted once), each role's own instructions with what it preloads
+and reads, and this repo's root `CLAUDE.md`. A token is ceil(bytes / 4).
+`checks.claude-config` and `just skill-budget` fail above them with an `OVER`
+line per row in the log; `just skill-budget` prints the table. A ceiling sits
+10-15% above its measured size. Raising a ceiling is
 allowed, and is the visible diff that makes the cost a decision. Keep root
 `CLAUDE.md` small: detail belongs in a `.claude/rules/` file.

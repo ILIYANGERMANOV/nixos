@@ -312,7 +312,7 @@ data Runner = Agents AgentRole | ChildRuns FlowName
 
 -- | A subagent's role, as @state handback <role>@ names it: @implementer@.
 newtype AgentRole = AgentRole Text
-    deriving stock (Eq, Show)
+    deriving stock (Eq, Ord, Show)
 
 roleText :: AgentRole -> Text
 roleText (AgentRole name) = name

@@ -22,6 +22,7 @@ module State.Role (
     graphOf,
     roles,
     leads,
+    ledBy,
     runnerRole,
     roleText,
     drawnSteps,
@@ -33,6 +34,7 @@ module State.Role (
     isPick,
 ) where
 
+import Control.Monad (mfilter)
 import Data.Aeson (Object)
 import Data.Aeson.Types (Parser)
 import Data.Function (on)
@@ -75,6 +77,7 @@ import State.Step.Catalog (
     outcomeEvent,
     termSteps,
  )
+import State.Step.Fan qualified as Fan
 import State.Step.Fuel (Outcome (Running, Skipping), Sing (Skip))
 
 -- | A rung of the chain a question climbs; the user is the top.
@@ -127,7 +130,7 @@ role flowName = case flowName of
             Lead
     ReviewFlow ->
         RoleDef
-            (AgentRole "review-lead")
+            Fan.reviewLead
             (SomeFlow (Handle AskHandler (Handle AwaitHandler reviewRun)))
             Lead
 
@@ -136,20 +139,21 @@ roles = map role [minBound .. maxBound]
 
 {- | The flow a role leads once spawned; a worker leads none. A spawned
 review-lead is still the engineer's or the architect's worker: it leads a
-review run only by its own @state init --flow review@, or as a group's
-'ChildRuns' of the review flow, which its fork names, not its role.
+review run only by its own @state init --flow review@, or at a fork whose
+group it runs, which its fork names, not its role.
 -}
 leads :: AgentRole -> Maybe FlowName
-leads agent =
-    find
-        (\flowName -> spawnedLeading flowName && (role flowName).name == agent)
-        [minBound .. maxBound]
+leads agent = mfilter spawnedLeading (ledBy agent)
   where
     spawnedLeading = \case
         EngineerFlow -> True
         TenXFlow -> True
         ArchitectFlow -> True
         ReviewFlow -> False
+
+-- | The flow whose runs this role leads, spawned or not; a worker's role leads none.
+ledBy :: AgentRole -> Maybe FlowName
+ledBy agent = find ((== agent) . (.name) . role) [minBound .. maxBound]
 
 {- | The role of a group's children: the agents', or the role that leads
 each child run's flow.

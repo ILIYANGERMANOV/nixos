@@ -51,6 +51,7 @@ PYTHON_MODULES = {
 }
 # What those tests import or read, by the scratch directory it goes to.
 PYTHON_TEST_SUPPORT = {
+    "programs/agents/hooks/agent_hook.py": "tests",
     "programs/agents/hooks/guards/shared/bash_corpus.py": "tests",
     "programs/agents/hooks/guards/shared/guard_harness.py": "tests",
     "just/cache-check/expensive-builds.deny": "tests",

@@ -6,13 +6,18 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
+from random import Random
 from typing import cast
 
 import pytest
 from agent_hook import (
     AfterTool,
     Agent,
+    AgentError,
     AgentId,
     AgentStart,
     AgentStop,
@@ -21,6 +26,8 @@ from agent_hook import (
     CallId,
     ContextSize,
     Deny,
+    EndReason,
+    ErrorKind,
     Harness,
     Json,
     JsonObject,
@@ -28,6 +35,7 @@ from agent_hook import (
     Observed,
     PromptExpansion,
     Role,
+    SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
@@ -35,19 +43,25 @@ from agent_hook import (
     Tool,
     Usage,
     Verdict,
+    WatchdogWait,
+    caller,
     emit_event,
     parse_event,
     parse_transcript,
+    watchdog_wait,
 )
 from claude_adapter import (
+    CLAUDE_ERRORS,
     HARNESS,
     TAIL_BYTES,
     ReadLines,
     Reads,
+    lines_backwards,
     note_to_claude,
     parse_claude,
     parse_tools,
     session_export,
+    turn_waits,
     verdict_to_claude,
 )
 from hypothesis import given
@@ -55,10 +69,15 @@ from hypothesis import strategies as st
 from recorded_events import recorded, recorded_all
 from transcript_fixtures import (
     THINKING,
+    WATCHDOG_TURN,
+    api_error,
     assistant,
     bash,
+    meta,
     model_call,
+    prompt,
     read,
+    reply,
     tool_result,
     write_transcript,
 )
@@ -160,10 +179,37 @@ def transcripts(by_path: dict[Path, list[JsonObject]]) -> Reads:
 
 def on_disk(read: ReadLines) -> Reads:
     """Files small enough that their tail is the whole file."""
-    return Reads(read, read)
+    return Reads(read, read, lambda path: reversed(read(path)))
 
 
 NO_TRANSCRIPT = transcripts({})
+
+
+# A StopFailure and a SessionEnd as Claude Code 2.1.332 sent them in a live
+# probe: a subagent whose model does not exist, and the session's end.
+SUBAGENT_FAILED: JsonObject = {
+    "session_id": "d603f942-1831-4d8a-96c9-4c6bb0af1d7f",
+    "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+    "cwd": "/work/probe",
+    "prompt_id": "50bd6422-880c-49b1-9c0a-e236f9baa520",
+    "agent_id": "a7574cbf10c57090f",
+    "agent_type": "bad-child",
+    "effort": {"level": "high"},
+    "hook_event_name": "StopFailure",
+    "error": "model_not_found",
+    "last_assistant_message": "There's an issue with the selected model (claude-nonexistent-9-9). It may not exist or you may not have access to it. Run --model to pick a different model.",
+}
+LEAD_FAILED: JsonObject = {
+    k: v for k, v in SUBAGENT_FAILED.items() if k not in ("agent_id", "agent_type")
+}
+SESSION_END: JsonObject = {
+    "session_id": "d603f942-1831-4d8a-96c9-4c6bb0af1d7f",
+    "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+    "cwd": "/work/probe",
+    "prompt_id": "50bd6422-880c-49b1-9c0a-e236f9baa520",
+    "hook_event_name": "SessionEnd",
+    "reason": "other",
+}
 
 
 SHELL_CALL: JsonObject = {
@@ -357,6 +403,29 @@ def test_a_session_start_reads_its_source_transcript_and_model() -> None:
         Source.COMPACT,
         Harness("claude-code"),
         Path("/home/u/.claude/projects/p/abc123.jsonl"),
+        "claude-opus-5-5",
+    )
+
+
+def test_a_cleared_session_starts_in_its_new_session() -> None:
+    # /clear opens a new session id: Claude Code 2.1.332 in a live probe
+    # (95f8b7e4 -> eb2dca49), its SessionStart shaped as the hooks docs give it.
+    cleared = "eb2dca49-3cd2-4b80-83fb-e3c0be2da8e4"
+    transcript = f"/home/u/.claude/projects/p/{cleared}.jsonl"
+    payload = {
+        **SESSION_START,
+        "session_id": cleared,
+        "transcript_path": transcript,
+        "source": "clear",
+    }
+
+    assert parse_claude(payload, TOOLS, NO_TRANSCRIPT) == SessionStart(
+        SessionId(cleared),
+        Path("/work/repo"),
+        None,
+        Source.CLEAR,
+        Harness("claude-code"),
+        Path(transcript),
         "claude-opus-5-5",
     )
 
@@ -576,13 +645,13 @@ def test_a_tool_with_no_vendor_free_name_is_other() -> None:
 def test_a_subagent_with_no_type_has_no_role(payload: JsonObject) -> None:
     event = parse_claude(payload, TOOLS, NO_TRANSCRIPT)
 
-    assert event.agent == Agent(AgentId("a1b2"), None)
+    assert caller(event) == Agent(AgentId("a1b2"), None)
 
 
 def test_a_subagent_claude_names_no_id_is_a_subagent_with_no_id() -> None:
     event = parse_claude(HANDBACK | {"agent_id": None}, TOOLS, NO_TRANSCRIPT)
 
-    assert event.agent == Agent(None, None)
+    assert caller(event) == Agent(None, None)
 
 
 def every_path_holds(lines: list[JsonObject]) -> Reads:
@@ -620,7 +689,7 @@ def test_a_lead_started_as_an_agent_type_is_still_the_lead() -> None:
 @pytest.mark.parametrize(
     ("payload", "error"),
     [
-        pytest.param(SESSION_START | {"source": "clear"}, "clear", id="unknown source"),
+        pytest.param(SESSION_START | {"source": "fork"}, "fork", id="unknown source"),
         pytest.param(
             SESSION_START | {"transcript_path": "p/abc123.jsonl"},
             "not an absolute normalised transcript path",
@@ -723,6 +792,7 @@ def test_a_hand_back_carries_the_sum_of_its_agents_requests() -> None:
         output=3 * 99,
         cache_read=39_987 + 59_987 + 69_987,
         cache_write=3 * 10,
+        context_peak=70_000,
     )
 
 
@@ -735,7 +805,9 @@ def test_a_request_written_over_several_lines_counts_once_by_its_last() -> None:
 
     usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
 
-    assert usage == Usage(input=66, output=47, cache_read=22, cache_write=33)
+    assert usage == Usage(
+        input=66, output=47, cache_read=22, cache_write=33, context_peak=60
+    )
 
 
 def test_a_count_one_request_does_not_report_is_missing_not_zero() -> None:
@@ -754,7 +826,9 @@ def test_a_count_one_request_does_not_report_is_missing_not_zero() -> None:
 
     usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
 
-    assert usage == Usage(input=None, output=12, cache_read=None, cache_write=33)
+    assert usage == Usage(
+        input=None, output=12, cache_read=None, cache_write=33, context_peak=6
+    )
 
 
 claude_counts = st.none() | st.integers(min_value=0, max_value=10**9)
@@ -795,6 +869,48 @@ def test_a_summed_count_is_present_iff_every_request_reports_it(
     assert (usage.input is None) == (None in fresh + read + written)
 
 
+def test_a_repeated_request_counts_once_toward_the_peak_and_the_sum() -> None:
+    lines = [
+        *model_call("m1", 1_000),
+        *model_call("m2", 9_000, THINKING, bash("t1", "ls"), read("t2")),
+        *model_call("m1", 1_000),
+    ]
+
+    usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
+
+    assert usage is not None
+    assert (usage.context_peak, usage.input) == (9_000, 10_000)
+
+
+@given(
+    st.dictionaries(
+        st.text(min_size=1, max_size=4),
+        st.tuples(
+            st.integers(min_value=0, max_value=10**9),
+            st.integers(min_value=1, max_value=3),
+        ),
+        min_size=1,
+        max_size=6,
+    ),
+    st.randoms(use_true_random=False),
+)
+def test_the_peak_is_the_largest_request_whatever_its_repeats_and_order(
+    requests: dict[str, tuple[int, int]], order: Random
+) -> None:
+    lines = [
+        line
+        for message_id, (tokens, repeats) in requests.items()
+        for _ in range(repeats)
+        for line in model_call(message_id, tokens + 13)
+    ]
+    order.shuffle(lines)
+
+    usage = usage_of(HANDBACK, transcripts({WORKER_TRANSCRIPT: lines}))
+
+    assert usage is not None
+    assert usage.context_peak == max(tokens + 13 for tokens, _ in requests.values())
+
+
 def test_an_agent_whose_transcript_cannot_be_read_has_no_usage() -> None:
     assert usage_of(HANDBACK, NO_TRANSCRIPT) is None
 
@@ -809,8 +925,8 @@ def test_a_nested_spawns_tokens_are_its_own_not_its_parents() -> None:
     )
     nested_handback = HANDBACK | {"agent_id": "c3d4", "agent_type": "researcher"}
 
-    assert usage_of(HANDBACK, disk) == Usage(1_000, 99, 987, 10)
-    assert usage_of(nested_handback, disk) == Usage(50_000, 99, 49_987, 10)
+    assert usage_of(HANDBACK, disk) == Usage(1_000, 99, 987, 10, 1_000)
+    assert usage_of(nested_handback, disk) == Usage(50_000, 99, 49_987, 10, 50_000)
 
 
 SUBAGENT_STOP: JsonObject = {
@@ -830,8 +946,84 @@ def test_a_subagents_stop_carries_its_usage_and_the_leads_none() -> None:
         }
     )
 
-    assert usage_of(SUBAGENT_STOP, disk) == Usage(1_000, 99, 987, 10)
+    assert usage_of(SUBAGENT_STOP, disk) == Usage(1_000, 99, 987, 10, 1_000)
     assert usage_of(LEAD_STOP, disk) is None
+
+
+# A subagent that ended on text, as Claude Code 2.1.332 stops it: the field
+# holds that text. Claude then re-prompts it to hand back and stops it again,
+# with no field.
+CLOSING = "The `true` command ran twice and exited with no output, as expected."
+CLOSING_STOP: JsonObject = {
+    **SUBAGENT_STOP,
+    "effort": {"level": "medium"},
+    "background_tasks": [],
+    "session_crons": [],
+    "last_assistant_message": CLOSING,
+}
+
+
+def final_message_of(payload: JsonObject, disk: Reads) -> str | None:
+    match parse_claude(payload, TOOLS, disk):
+        case AgentStop(final_message=final_message):
+            return final_message
+        case other:
+            pytest.fail(f"no stop: {other!r}")
+
+
+def test_a_stop_carries_the_closing_message_claude_names() -> None:
+    disk = transcripts({WORKER_TRANSCRIPT: model_call("m1", 1_000)})
+
+    assert final_message_of(CLOSING_STOP, disk) == CLOSING
+    assert final_message_of(
+        LEAD_STOP | {"last_assistant_message": "finished"}, disk
+    ) == ("finished")
+
+
+def test_a_stop_claude_names_no_message_reads_the_last_text_of_its_own_transcript() -> (
+    None
+):
+    disk = transcripts(
+        {
+            WORKER_TRANSCRIPT: model_call(
+                "m1", 1_000, {"type": "text", "text": "Done."}
+            )
+            + model_call(
+                "m2", 1_100, bash("toolu_09", "true"), {"type": "text", "text": " "}
+            ),
+            MAIN_TRANSCRIPT: model_call("l1", 9_000, {"type": "text", "text": "lead"}),
+        }
+    )
+
+    assert final_message_of(SUBAGENT_STOP, disk) == "Done."
+    assert (
+        final_message_of(CLOSING_STOP | {"last_assistant_message": ""}, disk) == "Done."
+    )
+    assert final_message_of(LEAD_STOP, disk) == "lead"
+
+
+def test_a_stop_with_no_closing_text_anywhere_has_none() -> None:
+    disk = transcripts(
+        {WORKER_TRANSCRIPT: model_call("m1", 1_000, bash("toolu_09", "true"))}
+    )
+
+    assert final_message_of(SUBAGENT_STOP, disk) is None
+    assert final_message_of(SUBAGENT_STOP, NO_TRANSCRIPT) is None
+
+
+def test_a_closing_message_that_is_no_string_is_refused() -> None:
+    with pytest.raises(ValueError, match="last_assistant_message"):
+        _ = parse_claude(
+            CLOSING_STOP | {"last_assistant_message": 7}, TOOLS, NO_TRANSCRIPT
+        )
+
+
+@given(st.text().filter(str.strip))
+def test_the_closing_message_claude_names_reaches_the_wire_verbatim(said: str) -> None:
+    disk = transcripts({WORKER_TRANSCRIPT: model_call("m1", 1_000)})
+    event = parse_claude(CLOSING_STOP | {"last_assistant_message": said}, TOOLS, disk)
+
+    assert json.loads(emit_event(event))["final_message"] == said
 
 
 def test_only_a_hand_back_carries_usage() -> None:
@@ -920,6 +1112,18 @@ TYPED_SKILL_EVENT = parse_claude(TYPED_SKILL, TOOLS, NO_TRANSCRIPT)
             Note("go on"),
             {},
             id="no context at the lead's stop",
+        ),
+        pytest.param(
+            parse_claude(SUBAGENT_FAILED, TOOLS, NO_TRANSCRIPT),
+            Note("go on"),
+            {},
+            id="no context at a failed request",
+        ),
+        pytest.param(
+            parse_claude(SESSION_END, TOOLS, NO_TRANSCRIPT),
+            Note("bye"),
+            {},
+            id="no context at a session's end",
         ),
     ],
 )
@@ -1133,6 +1337,7 @@ def test_the_built_adapter_sums_a_hand_backs_whole_transcript(
         "output_tokens": 4 * 99,
         "cache_read_input_tokens": 987 + 169_961,
         "cache_write_input_tokens": 4 * 10,
+        "context_peak_tokens": 70_000,
     }
 
 
@@ -1186,19 +1391,24 @@ def test_the_built_adapter_hands_a_typed_skills_hook_its_name(
     assert echoed(done) == TYPED_SKILL["command_name"]
 
 
-def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
-    tmp_path: Path,
-) -> None:
-    seen = tmp_path / "seen.json"
+def recording(seen: Path) -> JsonObject:
+    """A hook that writes the event it reads to `seen` and asks to go on."""
     record = (
         "import sys; open(sys.argv[1], 'w').write(sys.stdin.read());"
         ' print(\'{"context": "go on"}\')'
     )
-    hook: JsonObject = {
+    return {
         "name": "ended",
         "tools": None,
         "command": [sys.executable, "-c", record, str(seen)],
     }
+
+
+def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
+    tmp_path: Path,
+) -> None:
+    seen = tmp_path / "seen.json"
+    hook = recording(seen)
 
     done = adapter(tmp_path, {"agentStop": [hook]}, LEAD_STOP)
 
@@ -1213,6 +1423,8 @@ def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
         "transcript_path": "/home/u/.claude/projects/p/abc123.jsonl",
         "running": ["b1"],
         "usage": None,
+        "final_message": None,
+        "waits": [],
     }
 
 
@@ -1237,3 +1449,398 @@ def test_the_built_adapter_tells_a_deny_at_an_event_with_no_tool_and_never_denie
         "hookEventName": payload["hook_event_name"],
         "additionalContext": "hook no: bad output: only beforeTool may set ['decision', 'reason']",
     }
+
+
+def test_a_subagents_failed_request_is_its_agent_error_with_claudes_text() -> None:
+    assert parse_claude(SUBAGENT_FAILED, TOOLS, NO_TRANSCRIPT) == AgentError(
+        SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
+        Path("/work/probe"),
+        Agent(AgentId("a7574cbf10c57090f"), Role("bad-child")),
+        ErrorKind.INVALID_REQUEST,
+        cast("str", SUBAGENT_FAILED["last_assistant_message"]),
+        harness=HARNESS,
+        transcript=Path(
+            "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl"
+        ),
+    )
+
+
+def test_the_leads_failed_request_is_an_agent_error_of_no_agent() -> None:
+    event = parse_claude(LEAD_FAILED, TOOLS, NO_TRANSCRIPT)
+
+    assert isinstance(event, AgentError)
+    assert event.agent is None
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        ("rate_limit", ErrorKind.RATE_LIMITED),
+        ("authentication_failed", ErrorKind.AUTH_FAILED),
+        ("oauth_org_not_allowed", ErrorKind.AUTH_FAILED),
+        ("cloud_credential_error", ErrorKind.AUTH_FAILED),
+        ("account_on_hold", ErrorKind.ACCOUNT_BLOCKED),
+        ("billing_error", ErrorKind.ACCOUNT_BLOCKED),
+        ("invalid_request", ErrorKind.INVALID_REQUEST),
+        ("model_not_found", ErrorKind.INVALID_REQUEST),
+        ("server_error", ErrorKind.SERVER_ERROR),
+        ("max_output_tokens", ErrorKind.OUTPUT_LIMIT),
+        ("unknown", ErrorKind.UNKNOWN),
+    ],
+)
+def test_each_claude_error_is_its_neutral_kind(error: str, kind: ErrorKind) -> None:
+    assert error_kind_of(SUBAGENT_FAILED | {"error": error}) == kind
+
+
+@given(st.text().filter(lambda e: e not in CLAUDE_ERRORS) | st.none() | st.integers())
+def test_any_error_claude_has_not_named_is_unknown_never_a_failed_hook(
+    error: str | int | None,
+) -> None:
+    assert error_kind_of(SUBAGENT_FAILED | {"error": error}) == ErrorKind.UNKNOWN
+
+
+def test_a_failed_request_with_no_error_text_falls_back_to_its_details() -> None:
+    payload = LEAD_FAILED | {
+        "last_assistant_message": "",
+        "error_details": "429 Too Many Requests",
+    }
+
+    assert detail_of(payload) == "429 Too Many Requests"
+
+
+def test_a_failed_request_with_no_text_at_all_has_an_empty_detail() -> None:
+    payload = {k: v for k, v in LEAD_FAILED.items() if k != "last_assistant_message"}
+
+    assert detail_of(payload) == ""
+
+
+def error_kind_of(payload: JsonObject) -> ErrorKind:
+    match parse_claude(payload, TOOLS, NO_TRANSCRIPT):
+        case AgentError(kind=kind):
+            return kind
+        case other:
+            raise AssertionError(f"not an agent error: {other!r}")
+
+
+def detail_of(payload: JsonObject) -> str:
+    match parse_claude(payload, TOOLS, NO_TRANSCRIPT):
+        case AgentError(detail=detail):
+            return detail
+        case other:
+            raise AssertionError(f"not an agent error: {other!r}")
+
+
+SESSION_END_TRANSCRIPT = Path(cast("str", SESSION_END["transcript_path"]))
+
+
+def test_a_session_end_is_the_sessions_end_with_no_agent() -> None:
+    assert parse_claude(SESSION_END, TOOLS, NO_TRANSCRIPT) == SessionEnded(
+        SessionId("d603f942-1831-4d8a-96c9-4c6bb0af1d7f"),
+        Path("/work/probe"),
+        EndReason.OTHER,
+        harness=HARNESS,
+        transcript=Path(
+            "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl"
+        ),
+    )
+
+
+def test_a_session_end_carries_the_leads_context_peak_not_a_subagents() -> None:
+    disk = transcripts(
+        {
+            SESSION_END_TRANSCRIPT: [
+                *model_call("l1", 9_000),
+                *model_call("l2", 180_000),
+                *model_call("l3", 20_000),
+            ],
+            SESSION_END_TRANSCRIPT.with_suffix("")
+            / "subagents"
+            / "agent-a1.jsonl": model_call("s1", 500_000),
+        }
+    )
+
+    match parse_claude(SESSION_END, TOOLS, disk):
+        case SessionEnded(context_peak=peak):
+            assert peak == 180_000
+        case other:
+            raise AssertionError(f"not a session end: {other!r}")
+
+
+@pytest.mark.parametrize(
+    ("reason", "neutral"),
+    [
+        ("clear", EndReason.CLEARED),
+        ("resume", EndReason.RESUMED),
+        ("logout", EndReason.LOGGED_OUT),
+        ("prompt_input_exit", EndReason.EXITED),
+        ("other", EndReason.OTHER),
+        ("bypass_permissions_disabled", EndReason.OTHER),
+    ],
+)
+def test_each_session_end_reason_is_its_neutral_reason(
+    reason: str, neutral: EndReason
+) -> None:
+    match parse_claude(SESSION_END | {"reason": reason}, TOOLS, NO_TRANSCRIPT):
+        case SessionEnded(reason=read):
+            assert read == neutral
+        case other:
+            raise AssertionError(f"not a session end: {other!r}")
+
+
+@pytest.mark.parametrize(
+    ("event", "payload", "wire"),
+    [
+        pytest.param(
+            "agentError",
+            SUBAGENT_FAILED,
+            {
+                "event": "agentError",
+                "agent": {"id": "a7574cbf10c57090f", "role": "bad-child"},
+                "error_type": "invalid_request",
+                "detail": SUBAGENT_FAILED["last_assistant_message"],
+            },
+            id="a failed request",
+        ),
+        pytest.param(
+            "sessionEnded",
+            SESSION_END,
+            {
+                "event": "sessionEnded",
+                "agent": None,
+                "reason": "other",
+                "context_peak_tokens": None,
+            },
+            id="a session's end",
+        ),
+    ],
+)
+def test_the_built_adapter_runs_an_end_events_hook_and_prints_nothing_for_claude(
+    tmp_path: Path, event: str, payload: JsonObject, wire: JsonObject
+) -> None:
+    seen = tmp_path / "seen.json"
+    hook = recording(seen)
+
+    done = adapter(tmp_path, {event: [hook]}, payload)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {}
+    assert (
+        json.loads(seen.read_text())
+        == {
+            "session": "d603f942-1831-4d8a-96c9-4c6bb0af1d7f",
+            "cwd": "/work/probe",
+            "harness": "claude-code",
+            "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+        }
+        | wire
+    )
+
+
+# ---- Watchdog waits: the lead's stop reads them from its last turn --------------
+
+
+def utc(text: str) -> datetime:
+    return datetime.fromisoformat(text).astimezone(UTC)
+
+
+def waits_of(payload: JsonObject, disk: Reads) -> tuple[WatchdogWait, ...]:
+    match parse_claude(payload, TOOLS, disk):
+        case AgentStop(waits=waits):
+            return waits
+        case other:
+            pytest.fail(f"no stop: {other!r}")
+
+
+def test_the_leads_stop_carries_the_waits_of_its_last_turn_oldest_first() -> None:
+    disk = transcripts({MAIN_TRANSCRIPT: WATCHDOG_TURN})
+
+    assert waits_of(LEAD_STOP, disk) == (
+        watchdog_wait(
+            utc("2026-12-04T00:18:11.717Z"), utc("2026-12-04T03:50:04.135Z"), 4, 401
+        ),
+        watchdog_wait(
+            utc("2026-12-04T03:52:00.000Z"), utc("2026-12-04T03:52:30.500Z"), 2, 529
+        ),
+    )
+
+
+def test_a_subagents_stop_carries_no_waits_even_when_the_lead_waited() -> None:
+    disk = transcripts(
+        {MAIN_TRANSCRIPT: WATCHDOG_TURN, WORKER_TRANSCRIPT: WATCHDOG_TURN}
+    )
+
+    assert waits_of(SUBAGENT_STOP, disk) == ()
+
+
+def test_a_stop_with_no_transcript_to_read_carries_no_waits() -> None:
+    assert waits_of(LEAD_STOP, NO_TRANSCRIPT) == ()
+    assert waits_of(without_key(LEAD_STOP, "transcript_path"), NO_TRANSCRIPT) == ()
+
+
+def without_key(payload: JsonObject, key: str) -> JsonObject:
+    return {k: v for k, v in payload.items() if k != key}
+
+
+def lines(*objects: JsonObject | bytes) -> list[bytes]:
+    """Transcript lines newest first, as the adapter reads them back."""
+    return [
+        line if isinstance(line, bytes) else json.dumps(line).encode()
+        for line in reversed(objects)
+    ]
+
+
+def test_lines_that_are_no_prompt_attempt_or_reply_are_skipped() -> None:
+    newest_first = lines(
+        prompt("2026-12-04T10:00:00.000Z", "go"),
+        api_error("2026-12-04T10:00:01.000Z", 429),
+        b'{"type": "system", "subtype": "api_err',
+        b"\xff\xfe",
+        api_error("yesterday", 429),
+        api_error("2026-12-04T10:00:30", 429),
+        {
+            "type": "system",
+            "subtype": "api_error",
+            "timestamp": "2026-12-04T10:00:40.000Z",
+        },
+        reply("2026-12-04T10:01:00.000Z", "back"),
+    )
+
+    assert turn_waits(newest_first) == (
+        watchdog_wait(
+            utc("2026-12-04T10:00:01.000Z"), utc("2026-12-04T10:01:00.000Z"), 1, 429
+        ),
+    )
+
+
+def test_a_skills_text_or_a_tools_result_does_not_begin_a_turn() -> None:
+    newest_first = lines(
+        prompt("2026-12-04T10:00:00.000Z", "go"),
+        api_error("2026-12-04T10:00:01.000Z", 529),
+        meta("2026-12-04T10:00:02.000Z"),
+        tool_result("toolu_01"),
+        api_error("2026-12-04T10:00:31.000Z", 529),
+    )
+
+    assert turn_waits(newest_first) == (
+        watchdog_wait(
+            utc("2026-12-04T10:00:01.000Z"), utc("2026-12-04T10:00:31.000Z"), 2, 529
+        ),
+    )
+
+
+def test_a_wait_takes_the_status_of_its_last_attempt_that_got_one() -> None:
+    newest_first = lines(
+        prompt("2026-12-04T10:00:00.000Z", "go"),
+        api_error("2026-12-04T10:00:01.000Z", 429),
+        api_error("2026-12-04T10:00:31.000Z", None),
+        reply("2026-12-04T10:01:00.000Z", "back"),
+        api_error("2026-12-04T10:02:00.000Z", None),
+        reply("2026-12-04T10:03:00.000Z", "back again"),
+    )
+
+    assert turn_waits(newest_first) == (
+        watchdog_wait(
+            utc("2026-12-04T10:00:01.000Z"), utc("2026-12-04T10:01:00.000Z"), 2, 429
+        ),
+    )
+
+
+def test_the_turn_is_read_back_only_to_its_prompt() -> None:
+    def newest_first() -> Iterator[bytes]:
+        yield from lines(
+            prompt("2026-12-04T10:00:00.000Z", "go"),
+            api_error("2026-12-04T10:00:01.000Z", 429),
+            reply("2026-12-04T10:01:00.000Z", "back"),
+        )
+        pytest.fail("read past the turn's prompt")
+
+    assert len(turn_waits(newest_first())) == 1
+
+
+# One line of a generated turn: a failed attempt with its status, a reply,
+# Claude's bookkeeping, or a tool's result; each a second after the last.
+turn_lines = st.lists(
+    st.one_of(
+        st.sampled_from((429, 529, 500)).map(lambda status: ("error", status)),
+        st.just(("reply", None)),
+        st.just(("noise", None)),
+        st.just(("result", None)),
+    )
+)
+
+
+def written(steps: list[tuple[str, int | None]], start: datetime) -> list[JsonObject]:
+    def line(kind: str, status: int | None, at: str) -> JsonObject:
+        match kind:
+            case "error":
+                return api_error(at, status)
+            case "reply":
+                return reply(at, "ok")
+            case "result":
+                return tool_result("toolu_01")
+            case _:
+                return {"type": "attachment", "timestamp": at}
+
+    return [
+        line(kind, status, f"{start + timedelta(seconds=n):%Y-%m-%dT%H:%M:%S}.000Z")
+        for n, (kind, status) in enumerate(steps, start=1)
+    ]
+
+
+@given(turn_lines, turn_lines)
+def test_a_turns_waits_are_disjoint_ordered_and_count_its_failed_attempts(
+    before: list[tuple[str, int | None]], turn: list[tuple[str, int | None]]
+) -> None:
+    start = datetime(2026, 12, 4, tzinfo=UTC)
+    transcript = [
+        *written(before, start),
+        prompt("2026-12-05T00:00:00.000Z", "go"),
+        *written(turn, start + timedelta(days=1)),
+    ]
+
+    waits = turn_waits(lines(*transcript))
+
+    assert all(wait.start <= wait.end for wait in waits)
+    assert all(earlier.end <= later.start for earlier, later in pairwise(waits))
+    assert sum(wait.attempts for wait in waits) == sum(
+        kind == "error" for kind, _ in turn
+    )
+
+
+@given(st.lists(st.binary().map(lambda b: b.replace(b"\n", b""))), st.integers(1, 64))
+def test_a_file_reads_back_newest_line_first_in_any_block_size(
+    tmp_path_factory: pytest.TempPathFactory, written_lines: list[bytes], block: int
+) -> None:
+    path = tmp_path_factory.mktemp("back") / "t.jsonl"
+    content = b"\n".join(written_lines)
+    _ = path.write_bytes(content)
+
+    assert list(lines_backwards(path, block)) == content.split(b"\n")[::-1]
+
+
+def test_an_unreadable_file_reads_back_no_line(tmp_path: Path) -> None:
+    assert list(lines_backwards(tmp_path / "none.jsonl")) == []
+
+
+def test_the_built_adapter_sends_the_leads_waits_with_its_stop(tmp_path: Path) -> None:
+    seen = tmp_path / "seen.json"
+    hook = recording(seen)
+    write_transcript(tmp_path / "abc123.jsonl", WATCHDOG_TURN)
+
+    done = adapter(tmp_path, {"agentStop": [hook]}, at(tmp_path, LEAD_STOP))
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(seen.read_text())["waits"] == [
+        {
+            "start_time": "2026-12-04T00:18:11.717Z",
+            "end_time": "2026-12-04T03:50:04.135Z",
+            "attempts": 4,
+            "http_response_status_code": 401,
+        },
+        {
+            "start_time": "2026-12-04T03:52:00.000Z",
+            "end_time": "2026-12-04T03:52:30.500Z",
+            "attempts": 2,
+            "http_response_status_code": 529,
+        },
+    ]

@@ -1,0 +1,7 @@
+[
+{"reason":"cleared","context_peak_tokens":180000},
+{"reason":"resumed"},
+{"reason":"logged_out"},
+{"reason":"exited"},
+{"reason":"other"}
+]

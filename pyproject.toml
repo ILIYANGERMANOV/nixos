@@ -86,6 +86,11 @@ extraPaths = ["programs/agents/hooks"]
 [[tool.basedpyright.executionEnvironments]]
 root = "programs/claude-code/hooks/contract"
 
+# Sets bash_commands' shfmt for every test that imports it.
+[[tool.basedpyright.executionEnvironments]]
+root = "programs/agents/conftest.py"
+extraPaths = ["programs/agents/hooks/guards/shared", "programs/agents/hooks"]
+
 # The guards import the hook contract and their shared modules from
 # site-packages at runtime (guards/default.nix), so they are absolute imports,
 # not relative ones. First: the hooks' environment below would claim them.

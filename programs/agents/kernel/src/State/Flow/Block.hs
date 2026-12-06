@@ -29,7 +29,6 @@ module State.Flow.Block (
 import Data.Typeable (Typeable)
 import GHC.TypeLits (Symbol)
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -152,7 +151,7 @@ researchLoop name cap actions = choiceLoop name merged (#research :-> researcher
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.
     -- Run by @flows/steps.nix@'s runner of @research@, which "State.Table" checks.
-    researchers = Group "researchers" (Agents (AgentRole "researcher"))
+    researchers = Group "researchers" (Agents Fan.researcher)
 
 type ResearchLoopS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type ResearchLoopS ss bs =

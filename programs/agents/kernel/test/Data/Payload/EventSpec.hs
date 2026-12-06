@@ -5,7 +5,6 @@ module Data.Payload.EventSpec (spec) where
 
 import Data.Aeson (Object, Value (..), encode, toJSON, withObject, (.:))
 import Data.Aeson qualified as Aeson
-import Data.Aeson.Key (Key)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (parseEither)
@@ -78,6 +77,7 @@ import State.Run.Ask (
     Proposal (..),
     QId (..),
     Question (..),
+    Weight (..),
  )
 import State.Run.Codec (
     eventType,
@@ -149,8 +149,10 @@ import State.Run.Event (
     labelsOf,
     stepTook,
     tookIn,
+    unreported,
  )
 import State.Run.EventGen (
+    aWait,
     absolutePath,
     corrected,
     epicNamed,
@@ -189,8 +191,28 @@ import State.Run.Gap (
  )
 import State.Run.Gap qualified as Gap
 import State.Run.IJson (repeatedKeys)
-import State.Run.Id (EventRef (..))
+import State.Run.Id (EventRef (..), Key (..))
+import State.Run.Observation (
+    ErrorKind (..),
+    Observation (..),
+    Quiet (..),
+    SessionEndReason (..),
+    WakeDecision (..),
+    WakeReason (..),
+    errorKindText,
+    sessionEndReasonText,
+ )
 import State.Run.RunGen (pickOf, plainTask, securityScope)
+import State.Run.SelfResume (
+    Launch (..),
+    RelayRefusal (..),
+    SelfResume (..),
+    SpawnRefusal (..),
+    Successor (..),
+    Tokens (..),
+    relayRefusalText,
+    spawnRefusalText,
+ )
 import State.Run.Stopgap (StopgapAt (..))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Run.Trigger qualified as Trigger
@@ -355,7 +377,7 @@ spec = describe "Data.Payload.Event" $ do
     describe "span_ended" $ do
         let ended =
                 eventRow
-                    (line 2 (SpanEnded (SpanId 1) NoHandback (Usage Nothing Nothing Nothing Nothing)))
+                    (line 2 (SpanEnded (SpanId 1) NoHandback unreported))
             reads' payload =
                 either
                     (const False)
@@ -375,8 +397,22 @@ spec = describe "Data.Payload.Event" $ do
                 , "{\"span\":1,\"status_code\":\"error\"}"
                 , "{\"span\":1,\"status_code\":\"unset\"}"
                 , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"READY\",\"handback\":\"READY\"}"
+                , "{\"span\":1,\"status_code\":\"error\",\"error_type\":\"no_handback\",\"final_message\":\"done\"}"
+                , "{\"span\":1,\"status_code\":\"ok\",\"handback_token\":\"ready\",\"handback\":\"READY\",\"final_message\":\"done\"}"
                 ]
-                `shouldBe` [True, True, False, False, False, False, False, False, False, False]
+                `shouldBe` [ True
+                           , True
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , False
+                           , True
+                           , False
+                           ]
 
         it "a_count_not_reported_is_left_out_never_0" . hedgehog $ do
             usage <- forAll genUsage
@@ -387,6 +423,7 @@ spec = describe "Data.Payload.Event" $ do
                         , ("output_tokens", usage.outputTokens)
                         , ("cache_read_input_tokens", usage.cacheReadTokens)
                         , ("cache_write_input_tokens", usage.cacheWriteTokens)
+                        , ("context_peak_tokens", usage.contextPeakTokens)
                         ]
                     ]
             case payloadValue (eventRow (line 2 (SpanEnded (SpanId 1) NoHandback usage))).payload of
@@ -481,9 +518,39 @@ spec = describe "Data.Payload.Event" $ do
            in map (decodeRow shipped . row) misfits
                 `shouldBe` map (Unknown . unknownOf . row) misfits
 
+    it "reads a ruling and a READY logged before weights came as routine" $
+        [ e.event
+        | (kind, payload) <-
+            [
+                ( "ruled"
+                , "{\"qid\":\"c1:3\",\"answer\":\"v2\",\"reason\":\"why\",\"cost\":\"none\",\"basis\":{\"kind\":\"none\"}}"
+                )
+            ,
+                ( "handed_back"
+                , "{\"child\":\"c1\",\"kind\":\"finished\",\"summary\":\"READY\"}"
+                )
+            ]
+        , Known e <-
+            [ decodeRow
+                shipped
+                (eventRow refused) {Row.eventType = kind, Row.payload = payload}
+            ]
+        ]
+            `shouldBe` [ RuledOn
+                            (QId (runId "c1") 3)
+                            (Proposal (oneLine "v2") (oneLine "why") (oneLine "none") Nothing Routine)
+                       , HandedBack (runId "c1") Nothing (Finished (oneLine "READY") Routine)
+                       ]
+
     it "reads an aliased type as the type it names" $
         decodeRow retiring (eventRow refused) {Row.eventType = "refusal"}
             `shouldBe` Known refused
+
+    it
+        "reads a context_warned row, the hard stop's name before, as hard_stop_crossed"
+        $ let crossed = refused {event = SelfResumed (HardStopCrossed (Tokens 600000))}
+           in decodeRow shipped (eventRow crossed) {Row.eventType = "context_warned"}
+                `shouldBe` Known crossed
 
     it "reads a row of a retired type as retired, its hook digest kept" $
         decodeRow
@@ -623,7 +690,7 @@ spec = describe "Data.Payload.Event" $ do
                     { event =
                         RuledOn
                             (QId (runId "c1") 3)
-                            (Proposal (oneLine "v2") (oneLine "why") (oneLine "cost") Nothing)
+                            (Proposal (oneLine "v2") (oneLine "why") (oneLine "cost") Nothing Routine)
                     }
                 `replacing` ("\"answer\":\"v2\"", "\"answer\":\"v2\\nREADY\"")
             )
@@ -764,7 +831,7 @@ nearby o =
   where
     keys = KeyMap.keys o
 
-keyOf :: Gen Key
+keyOf :: Gen Key.Key
 keyOf = Key.fromText <$> genText
 
 payloadValue :: Text -> Value
@@ -796,6 +863,10 @@ enumSpellings =
         , map gapKindText [minBound ..]
         , map severityText [minBound ..]
         , map tokenWordName [minBound ..]
+        , map errorKindText [minBound ..]
+        , map sessionEndReasonText [minBound ..]
+        , map spawnRefusalText [minBound ..]
+        , map relayRefusalText [minBound ..]
         ]
 
 -- | Lowercase snake_case: words of @a-z@ and @0-9@, joined by single underscores.
@@ -883,6 +954,7 @@ eventGoldens =
                 )
            ]
     , Extended "the plan grew a slice" :| []
+    , Reopened "the blocker is fixed" :| []
     , FedBack Negative (titled "the button reads Save, not Submit")
         :| [ FedBack Neutral (titled "the copy is fine")
            , FedBack Positive (titled "fast and clean")
@@ -934,10 +1006,11 @@ eventGoldens =
                 (runLabels ["code", "Design"])
            ]
     , RetaggedSecurity qid :| []
-    , ruled Nothing
-        :| [ ruled (Just (AnsweredBy (Numbered parent 4)))
-           , ruled (Just (AnsweredBy (Hashed (Digest "0123456789abcdef"))))
-           , ruled (Just (Obvious (oneLine "the docs say so")))
+    , ruled Nothing Routine
+        :| [ ruled (Just (AnsweredBy (Numbered parent 4))) Routine
+           , ruled (Just (AnsweredBy (Hashed (Digest "0123456789abcdef")))) Routine
+           , ruled (Just (Obvious (oneLine "the docs say so"))) Routine
+           , ruled Nothing Important
            ]
     , Forwarded qid TheUser
         :| [Forwarded qid (ParentRun parent), Forwarded qid TheCaller]
@@ -953,7 +1026,7 @@ eventGoldens =
     , HandedBack
         child
         (Just t1)
-        (Finished (oneLine "READY https://github.com/o/r/pull/7"))
+        (Finished (oneLine "READY https://github.com/o/r/pull/7") Routine)
         :| [ HandedBack child (Just t1) (AsksUp qid)
            , HandedBack child (Just t1) (Awaits Ci (oneLine "https://github.com/o/r/pull/7"))
            , HandedBack
@@ -964,7 +1037,11 @@ eventGoldens =
            , HandedBack
                 child
                 Nothing
-                (Finished (oneLine "READY https://github.com/o/r/pull/7"))
+                (Finished (oneLine "READY https://github.com/o/r/pull/7") Routine)
+           , HandedBack
+                child
+                (Just t1)
+                (Finished (oneLine "READY https://github.com/o/r/pull/7") Important)
            ]
     , TaskMoved t1 (InCi pr)
         :| [ TaskMoved t1 (InReview pr)
@@ -1029,6 +1106,7 @@ eventGoldens =
     , SpanStarted
         ( SpanStart
             implementer
+            implementer
             (Harness "claude-code")
             "Build slice A.\nFuel: Max."
             (Just (SpanId 3))
@@ -1036,6 +1114,7 @@ eventGoldens =
         )
         :| [ SpanStarted
                 ( SpanStart
+                    (AgentRole "Explore")
                     (AgentRole "Explore")
                     (Harness "opencode")
                     "find the codec"
@@ -1046,12 +1125,16 @@ eventGoldens =
     , SpanEnded
         (SpanId 5)
         (WithHandback ReadyWord "READY built\nTouches: none")
-        (Usage (Just 1200) (Just 300) (Just 800) (Just 100))
+        (Usage (Just 1200) (Just 300) (Just 800) (Just 100) (Just 900))
         :| [ SpanEnded
                 (SpanId 5)
                 (WithHandback BlockedWord "BLOCKED no access")
-                (Usage (Just 10) Nothing Nothing Nothing)
-           , SpanEnded (SpanId 6) NoHandback (Usage Nothing Nothing Nothing Nothing)
+                (Usage (Just 10) Nothing Nothing Nothing Nothing)
+           , SpanEnded (SpanId 6) NoHandback unreported
+           , SpanEnded
+                (SpanId 7)
+                (FinalMessage "Built it.\nAll green.")
+                (Usage (Just 50) Nothing Nothing Nothing Nothing)
            ]
     , EpicMoved payments (Opens (Repo "o" "r") (Branch "epic/payments")) :| []
     , EpicMoved payments (Readies pr) :| []
@@ -1104,6 +1187,33 @@ eventGoldens =
                 (StopgapAt (Just t1) (stopgapKey "review.focus_area"))
                 (titled "reviewed")
            ]
+    , Observed (AgentErrored Main RateLimited "You've hit your limit")
+        :| [ Observed (AgentErrored (AgentKey agent) kind "the error text")
+           | kind <- [AuthFailed ..]
+           ]
+    , Observed (SessionEnded EndedByClear (Just 180000))
+        :| [Observed (SessionEnded reason Nothing) | reason <- [EndedByResume ..]]
+    , Observed (WatchdogWaited waited) :| []
+    , Observed (WakeArmed (Quiet 1800)) :| []
+    , Observed (WakeChecked (Woke Silent) (Quiet 1925))
+        :| [Observed (WakeChecked (Woke UsageLimit) (Quiet 1860))]
+        <> [Observed (WakeChecked (Slept reason) (Quiet 300)) | reason <- [minBound ..]]
+    , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
+    , SelfResumed (DrainStarted (Tokens 400123)) :| []
+    , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
+        :| [SelfResumed (SpawnRefused Nothing AtCap)]
+    , SelfResumed DrainFinished :| []
+    , SelfResumed
+        ( SuccessorLaunched
+            ( Launch
+                (Successor (titled "run-0a1b-2") (titled "run-0a1b") (titled "linux-systemd"))
+                2
+            )
+        )
+        :| []
+    , SelfResumed (RelayRefused StoppedRun)
+        :| map (SelfResumed . RelayRefused) [FinishedRun ..]
+    , SelfResumed PredecessorEnded :| []
     ]
   where
     qid = QId child 3
@@ -1113,10 +1223,12 @@ eventGoldens =
     researcher = AgentRole "researcher"
     implementer = AgentRole "implementer"
     agent = AgentId "a1b2"
+    waited = aWait (on 36000) (on 36150.25) 5 429
+    on = UTCTime (fromGregorian 2026 12 4)
     payments = epicNamed "payments"
-    ruled =
+    ruled basis =
         RuledOn qid
-            . Proposal (oneLine "v2") (oneLine "the docs say so") (oneLine "an hour")
+            . Proposal (oneLine "v2") (oneLine "the docs say so") (oneLine "an hour") basis
 
 {- | A step outcome of each payload shape, named by the shape: its golden
 is @payload/outcome-<shape>.json@. Outcomes of one shape write the same keys.

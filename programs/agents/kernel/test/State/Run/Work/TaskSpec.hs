@@ -7,14 +7,16 @@ import Data.List (inits)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
-import State.Run.Ask (QId (..))
+import State.Category.Fuel (Fuel (..))
+import State.Protocol.Handback (Handback (..), parseHandback)
+import State.Run.Ask (QId (..), Weight (..), handback)
 import State.Run.Event
 import State.Run.EventGen (
     genDepsEdit,
@@ -29,6 +31,7 @@ import State.Run.EventGen (
     runId,
     tasksOf,
  )
+import State.Run.Lifecycle (Barred, Effect (..), Standing (..), transition)
 import State.Run.RunGen (plainTask)
 import State.Run.Work (
     ChildRefusal (..),
@@ -118,7 +121,7 @@ spec = describe "State.Run.Work.Task" $ do
     it "settles a task whose child finished" $
         settledAfter
             [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Finished (oneLine "PR #1"))
+            , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
             ]
             `shouldBe` Right True
 
@@ -128,7 +131,7 @@ spec = describe "State.Run.Work.Task" $ do
             let fan =
                     applied
                         [ spawned 2 [] (childFor "c1" t1)
-                        , handedBack (runId "c1") (Finished (oneLine "PR #1"))
+                        , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
                         , moved 3 t1 (InCi (Url "pr"))
                         ]
             (\f -> (settled f t1, map (.id) (spawnable [] f), ciAwaited f)) <$> fan
@@ -137,7 +140,7 @@ spec = describe "State.Run.Work.Task" $ do
     it "settles a task in CI once it is recorded in review" $
         settledAfter
             [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Finished (oneLine "PR #1"))
+            , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
             , moved 3 t1 (InCi (Url "pr"))
             , moved 4 t1 (InReview (Url "pr"))
             ]
@@ -197,6 +200,49 @@ spec = describe "State.Run.Work.Task" $ do
             ]
             `shouldBe` Left (WorkRefused (AtWork t1))
 
+    it
+        "agrees: the lead sees each child live exactly while the child's own log stands active"
+        . hedgehog
+        $ do
+            steps <- forAll (Gen.list (Range.linear 1 24) genPaired)
+            let trail =
+                    scanl
+                        (\(now, _) (n, step) -> taken now (paired n now step))
+                        (pairedStart, Nothing)
+                        (zip [2 ..] steps)
+                reopens = [verdicts | (_, Just verdicts@(LeadReopens _, _, _)) <- trail]
+            cover 10 "a child reopened" (any (\(_, lead, child) -> lead && child) reopens)
+            cover 5 "a reopen the lead refused" (any (\(_, lead, _) -> not lead) reopens)
+            concatMap (disagreeing . fst) trail === []
+
+    describe "a stopped child reopened" $ do
+        let stopped =
+                [ spawned 2 [] (childFor "c1" t1)
+                , handedBack (runId "c1") (Ended (Stop Replan "the lead died"))
+                ]
+            reopened = stopped <> [Right . triaged (runId "c1"), resumed 3 (runId "c1")]
+        it "runs again under its id, waiting on the lead, its stop no longer to triage" $
+            ( \fan ->
+                (map (.child.run) (waiting fan), map (.child.run) fan.children, untriaged fan)
+            )
+                <$> applied reopened
+                `shouldBe` Right ([runId "c1"], [runId "c1"], [])
+        it "counts as a try, spending the task's one retry" $
+            (\fan -> (tries fan t1, Work.retryLeft kind Max fan t1)) <$> applied reopened
+                `shouldBe` Right (2, False)
+        it "is refused while its stop is not triaged" $
+            applied (stopped <> [resumed 3 (runId "c1")])
+                `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
+        it "is refused a second time: its retry is spent" $
+            applied
+                ( reopened
+                    <> [ handedBack (runId "c1") (Ended (Stop Blocked "no access"))
+                       , Right . triaged (runId "c1")
+                       , resumed 4 (runId "c1")
+                       ]
+                )
+                `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
+
     it "closes only once every task is merged or parked" $
         map
             (\state -> applied [moved 2 t1 state] >>= closed)
@@ -216,7 +262,7 @@ spec = describe "State.Run.Work.Task" $ do
             asked = [spawned 2 [] (childFor "c1" t1), handedBack (runId "c1") (AsksUp asks)]
         map
             (fmap (fmap (.child.run) . (`askedBy` asks)) . applied)
-            [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1"))]]
+            [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)]]
             `shouldBe` [Right (Just (runId "c1")), Right Nothing]
 
     it
@@ -230,7 +276,7 @@ spec = describe "State.Run.Work.Task" $ do
                     ]
             map
                 (fmap (fmap (.child.run) . (`askerOf` first)) . applied)
-                [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1"))]]
+                [asked, asked <> [handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)]]
                 `shouldBe` [Right (Just (runId "c1")), Right Nothing]
 
     it "settles a parked task, so the fan-out may leave" $
@@ -294,13 +340,13 @@ spec = describe "State.Run.Work.Task" $ do
     it "refuses a hand-back from a child that finished" $
         applied
             [ spawned 2 [] (childFor "c1" t1)
-            , handedBack (runId "c1") (Finished (oneLine "PR"))
-            , handedBack (runId "c1") (Finished (oneLine "PR"))
+            , handedBack (runId "c1") (Finished (oneLine "PR") Routine)
+            , handedBack (runId "c1") (Finished (oneLine "PR") Routine)
             ]
             `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
 
     it "refuses a hand-back from a child never spawned" $
-        applied [handedBack (runId "c9") (Finished (oneLine "PR"))]
+        applied [handedBack (runId "c9") (Finished (oneLine "PR") Routine)]
             `shouldBe` Left (WorkRefused (UnknownChild (runId "c9")))
 
     it "refuses a task the breakdown lacks" $
@@ -310,7 +356,7 @@ spec = describe "State.Run.Work.Task" $ do
     it "spawns a task only once its dependency merged, not while it is in review" $ do
         let reviewed =
                 spawned 2 [] (childFor "c1" t1) twoTasks
-                    >>= handedBack (runId "c1") (Finished (oneLine "PR"))
+                    >>= handedBack (runId "c1") (Finished (oneLine "PR") Routine)
                     >>= moved 3 t1 (InReview (Url "pr"))
         map (.id) (spawnable [] twoTasks) `shouldBe` [t1]
         map (.id) . spawnable [] <$> reviewed `shouldBe` Right []
@@ -418,6 +464,38 @@ spec = describe "State.Run.Work.Task" $ do
         it "names its PR" $
             (`pullRequest` t1) <$> delivered `shouldBe` Right (Just (Url "pr"))
 
+    describe "a task whose child ruled IMPORTANT" $ do
+        let finishedAs weight =
+                applied
+                    [ spawned 2 [] (childFor "c1" t1)
+                    , handedBack (runId "c1") (Finished (oneLine "https://pr/1") weight)
+                    , moved 3 t1 (InReview (Url "https://pr/1"))
+                    ]
+        it "is ruled important only when its child's READY carried such a ruling" $
+            map (fmap (`ruledImportant` t1) . finishedAs) [Routine, Important]
+                `shouldBe` [Right False, Right True]
+        it "merges like any other, and its round closes" $
+            (finishedAs Important >>= moved 4 t1 (Merged (Url "https://pr/1")) >>= closed)
+                `shouldBe` Right ()
+        it
+            "makes its run's READY important to the run above, naming the task and its PR"
+            $ map
+                ( fmap
+                    ( \fan ->
+                        (.important)
+                            <$> parseHandback
+                                (handback "READY done" (runId "sub") (importantLines fan) [])
+                    )
+                    . finishedAs
+                )
+                [Routine, Important]
+                `shouldBe` [ Right (Right [])
+                           , Right
+                                ( Right
+                                    ["task t1 https://pr/1: a ruling on its work is IMPORTANT: bold in its PR body"]
+                                )
+                           ]
+
     describe "a base change" $ do
         it "replaces the task's base, and only its" $
             map (.base) . listedTasks <$> rebased t2 (OnTask t1) DepsKept twoTasks
@@ -496,7 +574,7 @@ spec = describe "State.Run.Work.Task" $ do
         let finishedInReview =
                 applied
                     [ spawned 2 [] (childFor "c1" t1)
-                    , handedBack (runId "c1") (Finished (oneLine "PR"))
+                    , handedBack (runId "c1") (Finished (oneLine "PR") Routine)
                     , moved 3 t1 (InReview (Url "pr"))
                     ]
             round1 = finishedInReview >>= moved 4 t1 (Round (Url "pr"))
@@ -511,7 +589,7 @@ spec = describe "State.Run.Work.Task" $ do
             ( (`settled` t1)
                     <$> ( round1
                             >>= spawned 5 [] (childFor "c2" t1)
-                            >>= handedBack (runId "c2") (Finished (oneLine "READY"))
+                            >>= handedBack (runId "c2") (Finished (oneLine "READY") Routine)
                             >>= moved 6 t1 (Kept (Url "pr"))
                         )
                 )
@@ -562,7 +640,7 @@ spec = describe "State.Run.Work.Task" $ do
         it "starts a fresh fan-out, the old breakdown kept as it ended" $ do
             let old =
                     spawned 2 [] (childFor "c1" t1) independent
-                        >>= handedBack (runId "c1") (Finished (oneLine "PR"))
+                        >>= handedBack (runId "c1") (Finished (oneLine "PR") Routine)
                         >>= moved 3 t1 (Merged (Url "pr"))
                         >>= held t2 (Url "pull/2")
                         >>= headed t1 (Sha "a")
@@ -652,9 +730,9 @@ merged fan task = case Work.statusOf fan task of
 -- | The task's PR is in CI after its latest child finished: CI is awaited, nothing built again.
 awaitsCi :: TaskWork -> TaskId -> Bool
 awaitsCi fan task = case ( Work.statusOf fan task
-                         , latest =<< listToMaybe (reverse (childrenOf fan task))
+                         , latest =<< latestChildOf fan task
                          ) of
-    (Just (InCi _), Just (Finished _)) -> True
+    (Just (InCi _), Just (Finished _ _)) -> True
     _ -> False
 
 tshow :: Natural -> Text.Text
@@ -790,6 +868,74 @@ genWork = do
         [] -> runId "none"
         children -> (children !! (i `mod` length children)).child.run
 
+-- | A step that writes both a lead's log and its child's, by the child's index among the lead's.
+data Paired = LeadSpawns | ChildStops Int | LeadTriages Int | LeadReopens Int
+    deriving stock (Show)
+
+genPaired :: Gen Paired
+genPaired =
+    Gen.frequency
+        [ (1, pure LeadSpawns)
+        , (3, ChildStops <$> child)
+        , (2, LeadTriages <$> child)
+        , (3, LeadReopens <$> child)
+        ]
+  where
+    child = Gen.int (Range.linear 0 3)
+
+-- | The lead's fan-out of one task, and each child's standing in its own log.
+type Pair = (TaskWork, [(RunId, Standing)])
+
+pairedStart :: Pair
+pairedStart = (fresh (tasksOf (plainTask "t1" [] :| [])), [])
+
+{- | The step's verdicts, the lead's then the child's, and the pair after it:
+a step either side refuses is taken by neither, as a command folds both
+before it writes either.
+-}
+paired ::
+    Natural ->
+    Pair ->
+    Paired ->
+    (Paired, Either Task.Refusal TaskWork, Either Barred Pair)
+paired n (fan, kids) step = case step of
+    LeadSpawns ->
+        let run = runId ("c" <> tshow n)
+         in ( step
+            , spawned n [] (childFor ("c" <> tshow n) t1) fan
+            , Right (fan, kids <> [(run, RunActive)])
+            )
+    ChildStops i -> on i (\run -> handedBack run (Ended stop) fan) (transition (Stops stop))
+    LeadTriages i -> on i (\run -> Right (triaged run fan)) Right
+    LeadReopens i -> on i (\run -> resumed n run fan) (transition Reopens)
+  where
+    stop = Stop Replan "the lead died"
+    on i lead child = case drop (i `mod` max 1 (length kids)) kids of
+        (run, standing) : _ ->
+            ( step
+            , lead run
+            , (\after -> (fan, [(r, if r == run then after else s) | (r, s) <- kids]))
+                <$> child standing
+            )
+        [] -> (step, Left (WorkRefused (UnknownChild (runId "none"))), Right (fan, kids))
+
+-- | The pair after a step both sides take, and whether each took it.
+taken ::
+    Pair ->
+    (Paired, Either Task.Refusal TaskWork, Either Barred Pair) ->
+    (Pair, Maybe (Paired, Bool, Bool))
+taken now (step, lead, child) = case (lead, child) of
+    (Right fan, Right (_, kids)) -> ((fan, kids), Just (step, True, True))
+    _ -> (now, Just (step, isRight lead, isRight child))
+
+-- | Each child the lead sees live while its log stands stopped, or the other way.
+disagreeing :: Pair -> [RunId]
+disagreeing (fan, kids) =
+    [ run
+    | (run, standing) <- kids
+    , (run `elem` map (.child.run) (running fan)) /= (standing == RunActive)
+    ]
+
 -- | A seq later than every one 'genWork' logs, for the events a test adds after it.
 afterGenWork :: Natural
 afterGenWork = 27
@@ -811,7 +957,7 @@ spawned ::
 spawned = Task.spawned . Stamp
 
 resumed :: Natural -> RunId -> TaskWork -> Either Task.Refusal TaskWork
-resumed = Task.resumed . Stamp
+resumed = Task.resumed Max . Stamp
 
 -- | The graph's views, of the 10x's kind.
 spawnable :: [RunId] -> TaskWork -> [Task]
@@ -836,5 +982,5 @@ untriaged = Work.untriaged kind
 waiting :: TaskWork -> [ChildRun]
 waiting = Work.waiting kind
 
-childrenOf :: TaskWork -> TaskId -> [ChildRun]
-childrenOf = Work.childrenOf kind
+latestChildOf :: TaskWork -> TaskId -> Maybe ChildRun
+latestChildOf = Work.latestChildOf kind

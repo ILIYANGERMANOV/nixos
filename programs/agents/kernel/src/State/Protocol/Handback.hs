@@ -70,12 +70,14 @@ import State.Run.Ask (
     OneLine,
     QId (..),
     Question (..),
+    Weight (..),
     flattened,
     oneLineText,
     parseKind,
     parseOneLine,
     parseQId,
     questionLine,
+    rulingPrefix,
  )
 import State.Run.Codec (
     areaText,
@@ -141,7 +143,7 @@ import State.Step.ReviewRun qualified as ReviewRun
 import State.Step.Ship (Outcome (..))
 import State.Step.Ship qualified as Ship
 import State.Step.Ticket qualified as Ticket
-import State.Table (Row (..), Runner (..), Steps, row, stepsRunBy)
+import State.Table (Row (..), Runner (..), Steps, familyOf, row, stepsRunBy)
 
 data Handback = Handback
     { token :: Maybe Token
@@ -162,6 +164,8 @@ data Handback = Handback
     -}
     , gaps :: [GapLine]
     -- ^ Every @Gap:@ line, in order: unlike the other trailers, each one counts.
+    , important :: [Text]
+    -- ^ Every @Ruling IMPORTANT@ line past its mark, in order: the run's rulings the user should see.
     }
     deriving stock (Eq, Show)
 
@@ -216,8 +220,19 @@ parseHandback message = do
     brief <- traverse parseBrief (trailer "Brief:")
     let remaining = Text.strip <$> trailer "Remaining:"
         gaps = mapMaybe parseGapLine rest
+        important = values (rulingPrefix Important)
     Right
-        Handback {token, run, reviewedHead, simplified, touches, brief, remaining, gaps}
+        Handback
+            { token
+            , run
+            , reviewedHead
+            , simplified
+            , touches
+            , brief
+            , remaining
+            , gaps
+            , important
+            }
   where
     (first, rest) = case Text.lines message of
         [] -> ("", [])
@@ -318,6 +333,7 @@ renderHandback handback =
                 , ("Remaining: " <>) <$> handback.remaining
                 ]
                 <> map (("Gap: " <>) . gapLineText) handback.gaps
+                <> map (rulingPrefix Important <>) handback.important
 
 -- | Line 1 of a hand-back.
 tokenLine :: Token -> Text
@@ -410,7 +426,7 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
                 closed [] <$> fromChild state (fanIn state.fans here) handback
         [] -> do
             typed <- fromWorker steps g state worktreeHead next agent handback
-            ended <- sliceEnded state agent slice handback
+            ended <- sliceEnded state (familyOf steps agent) agent slice handback
             Right
                 (closed (ended <> maybeToList (returnOf state agent agentId slice ending)) typed)
   where
@@ -435,12 +451,18 @@ typeHandback steps g state worktreeHead next agent agentId slice message handbac
 {- | The slice's worker ended by its hand-back, at the version its @Brief:@
 line names, else the one its latest running worker was briefed at: @READY@
 does the version, @FAILED@ or @BLOCKED@ fails it, and a @Remaining:@ line,
-a question or an @AWAIT@ hands it over unfinished. Only an implementer
-works a slice; any other role's hand-back ends none.
+a question or an @AWAIT@ hands it over unfinished. Only the implementer
+family, by the agent's family, works a slice; any other role's hand-back
+ends none.
 -}
 sliceEnded ::
-    RunState -> AgentRole -> Maybe SliceId -> Handback -> Either Refusal [Event]
-sliceEnded state agent slice handback = case (agent == Slice.kind.worker, slice) of
+    RunState ->
+    AgentRole ->
+    AgentRole ->
+    Maybe SliceId ->
+    Handback ->
+    Either Refusal [Event]
+sliceEnded state family agent slice handback = case (family == Slice.kind.worker, slice) of
     (False, _) -> Right []
     (True, Nothing) ->
         Left
@@ -503,7 +525,9 @@ fromChild state fan handback = case handback.run of
     Nothing -> Left (Why "a child's hand-back names its run: add Run: <run id> as line 2")
     Just child -> case handback.token of
         Nothing -> Left NoToken
-        Just (Ready summary) -> Right (Typed (said (Finished summary) : prMoved summary) Nothing)
+        Just (Ready summary) ->
+            Right
+                (Typed (said (Finished summary (weightOf handback)) : prMoved summary) Nothing)
         Just token@(NeedsDecision need) -> case need of
             Asks question ->
                 Right
@@ -529,6 +553,12 @@ fromChild state fan handback = case handback.run of
                 Typed [said (Ended stop)] . Just
                     <$> Bifunctor.first Why (oneLine (tokenLine token))
             Nothing -> Left (Why ("line 1 is no stop: " <> tokenLine token))
+
+-- | A hand-back's weightiest ruling: 'Important' when it carries any such line.
+weightOf :: Handback -> Weight
+weightOf handback = case handback.important of
+    [] -> Routine
+    _ : _ -> Important
 
 -- | A child of a fan-out that finished or stopped: its end is heard, it hands back nothing more.
 childOver :: RunState -> RunId -> Bool
@@ -641,7 +671,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         let StateName label = stepName s
             AgentRole roleName = agent
         case (row steps s).runner of
-            Agent runner _ | runner == agent -> Right ()
+            Agent runner _ | runner == familyOf steps agent -> Right ()
             Agent (AgentRole runner) _ -> Left (Why (label <> " is run by " <> runner <> ", not " <> roleName))
             Inline -> Left (Why (label <> " runs inline, not by " <> roleName))
         let (handsBack, events) = doneOf place.scope step

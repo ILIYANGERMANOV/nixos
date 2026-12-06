@@ -70,9 +70,7 @@ let
     else
       throw "modes: a Fuel rule outside the rendered Fuel rows: ${lib.concatStringsSep ", " found}";
 
-  sources = lib.filter (file: !lib.any (dir: lib.hasPrefix (toString dir) (toString file)) exempt) (
-    lib.concatMap lib.filesystem.listFilesRecursive roots
-  );
+  sources = import ./walk.nix { inherit lib; } { inherit roots exempt; };
 
   check =
     let

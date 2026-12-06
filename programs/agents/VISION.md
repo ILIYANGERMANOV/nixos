@@ -32,8 +32,14 @@ Providers and Scope close it.
 A harness-wrapper: it wraps an agent harness, Claude Code today, and runs each flow as a state machine.
 The pitch, owned there: [`docs/harness/README.md`](../../docs/harness/README.md#what-kategory-is).
 
-North star: agent loops that are reliable and do big work.
-Yardstick: one request becomes an epic of N merged PRs, with no lost work and no silent stalls.
+North star: agentic engineering.
+The user owns the idea, the principles and a high-level design, and gives a direction, often imprecise.
+The 10x engineer interviews the user and researches until the direction is precise.
+Once the plan is confirmed, the user lets go, and the harness moves the work from point A to point B through PRs, on its own.
+The ideal path is the diagonal from A to B.
+Real runs zigzag, because agents and users make mistakes.
+The harness keeps agents on the path: the more of the flow the kernel decides, the fewer wrong turns, even for weaker models.
+Yardstick: one very large task reaches B unattended, as an epic of N merged PRs, with no lost work and no silent stalls.
 
 ## Principles
 
@@ -78,6 +84,11 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Asked to hand over, an agent fills the last gaps, and the kernel refuses an incomplete handover.
   A successor starts small and focused and loads big files on demand; a handover never fills most of its context.
   Example: a handover that lacks the run's goal or plan is refused. (`State/Cli/Resume.hs`)
+- **A limit never kills a run** *(law)*: a vendor limit pauses a run, never ends it: every pause ends in a resume or a handover.
+  A vendor limit is the context window, which our context guard watches, or a 5-hour or weekly usage limit.
+  The goal: at the guard the lead starts nothing new, lets in-flight work finish and records a handover; a successor then resumes from it in fresh context.
+  The goal: a usage limit waits for its reset, then the run resumes the same way.
+  A Fuel cap is not a vendor limit: it still ends the run or asks the user (Every loop is bounded).
 - **Necessary and sufficient context** *(guide)*: an agent gets all the high-value context that applies to its task, and nothing of zero value.
   Context is chosen by ROI: a built-in for a tool or a platform the task never touches costs tokens and gives nothing.
   The goal: loading is lazy but deterministic, so the same task loads the same context.
@@ -96,12 +107,20 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Review-finding counts are not quality: agents should find and fix findings, and the count depends on the work.
   A flow change aims for the same quality or better at a lower cost.
   A change whose effect is uncertain is an experiment: a dry run, the harness run unmerged, or merge, test and revert; it stays only when the user's verdicts show it better.
-- **Ask, never guess** *(guide)*: an open decision goes to the user, never to a guess.
-  The goal: a run has a mode, and planning is always driven, an interview and a plan the user confirms.
-  At confirm, the user will pick driven or autonomous for execution.
-  Autonomous, mainly for `/10x-engineer`: the orchestrator decides on the user's behalf, records each decision and known gap, and delivers the epic without stopping for refactors or questions.
-  The user may check in, ask for the open questions and correct a decision; nobody has to watch.
-  Each decision will be visible in the PR body and in `state`.
+- **Speed over quota** *(guide)*: a confirmed run takes the fastest efficient path from A to B and ignores quota.
+  Running out of quota is the user's call.
+  The goal: it runs independent tasks in parallel from the dependency graph, at most 10 engineers at once.
+- **Ask, never guess** *(guide)*: before the plan is confirmed, an open decision goes to the user, never to a guess.
+  Planning is always driven: an interview and a plan the user confirms.
+- **Never block after confirm** *(guide)*: after the plan is confirmed, the run decides alone and logs each decision.
+  It is one simple rule, easy for a weak model to follow.
+  The goal: work outside the scope becomes a follow-up issue.
+  A dangerous decision is still made: an irreversible data or stored-format change, auth, secrets or a deploy.
+  The goal: it is flagged IMPORTANT, in bold in its PR body, and never blocks a merge.
+  The goal: the end report lists all decisions, IMPORTANT first.
+  The user may check in and correct a decision; nobody has to watch.
+  The goal: each decision is visible in the PR body and in `state`.
+  A Fuel cap still applies (Every loop is bounded).
 - **House rules first** *(guide)*: in a foreign repo, its explicit rules win over ours on a conflict; on a contradiction the agent may ask.
   Where the repo is silent, unclear or unset, our engineering rules apply, and the harness suggests the missing setup.
   A consistent, well-thought existing pattern is followed; else ours.
@@ -112,6 +131,9 @@ Unranked, save the first: easy work through tools is the core principle, and the
 - **A run is its log** *(law)*: what a run knows is a pure fold over its events, so the same log gives the same state.
   Replay rebuilds and inspects a run with maximum reproducibility and shows its bottlenecks.
   Example: a fresh agent of any role resumes a run from the store alone. (`State/Run/Fold.hs`, ADR 0014)
+- **A run is observable** *(law)*: every run logs enough events to tell roughly what happened and where the bottlenecks were.
+  An observation-only event is part of the log and folds to a no-op: it never changes what the run knows.
+  Example: an agent's error, a session's end, a watchdog wait and a wake decision are observations. (`State/Run/Observation.hs`)
 - **Every loop is bounded** *(law)*: every loop has a budget or a cap, and past it the run ends or asks the user.
   Example: "Researchers: 5 of 30 used". (`State/Category/Meter.hs`)
 - **Flows compose lawfully** *(law)*: flows are terms built from small flows, and every rule of the algebra has a test.
@@ -120,6 +142,10 @@ Unranked, save the first: easy work through tools is the core principle, and the
   Example: a worker's Design question climbs to its lead. (`State/Run/Ask.hs`)
 - **Nothing waits silently** *(law)*: every wait is named, and a loop that repeats itself becomes a question.
   Example: `state next` prints `AWAIT ci <PR>`. (`State/Protocol/Advice.hs`)
+- **No agent stays stuck** *(law)*: a lead that falls silent is woken within 30 minutes and runs `state next`.
+  The goal: it then continues or hands over to a successor, and the same timer keeps the 1-hour prompt cache warm.
+  A wake with nothing to do is a no-op, so a healthy run never notices it.
+  It covers a stalled worker and a CI event that never arrives.
 - **Judgment stays in prose** *(guide)*: taste and judgment live in prose, where the model weighs each case.
   Example: how to plan well is the engineer skill's prose; `state override` is the escape hatch. (`skills/custom/engineer/SKILL.md`)
 
@@ -140,6 +166,7 @@ They hold whatever model drives the flow: a cheaper model lowers only the qualit
 |---|---|---|---|
 | Replayable | `fold s (a ++ b) = fold (fold s a) b` | a run is its log | `State/Run/Fold.hs` |
 | Resumable | the next action is a function of the log alone | a run is its log | `State/Cli/Resume.hs`, `state handover` |
+| Observable | an observation folds to a no-op in any run state: `fold s [Observed o] = s` | a run is observable | `State/Run/Fold.hs`, `kernel/test/State/Run/FoldSpec.hs` |
 | Bounded | every cap refuses the spend past it; a higher Fuel never allows less | every loop is bounded | `State/Category/Meter.hs`, `kernel/test/State/Category/FuelSpec.hs` |
 | Lawful composition | `Id :> f = f = f :> Id`; `Loop n f = Catch (f :> Loop n f)` | flows compose lawfully | `kernel/test/State/Category/LawsSpec.hs` |
 | Authority as code | `authority :: Rung -> Kind -> Rule`, total | authority is code | `State/Run/Ask.hs` |
@@ -164,9 +191,9 @@ First we make the harness really good and robust: context, replay, handover and 
 - `/engineer` is the recommended entry for one task.
 - Models today: frontier only, while the harness is made robust.
   Long flows make a frontier model slow and expensive; that is the cost of robustness now.
+- Next: one very large task runs unattended from A to B: graceful self-resume, no agent stuck over 30 min, its progress and decisions visible in `state`.
 - Then: cheap, fast models on the steps that are safe for them.
   An experiment runs cheap models everywhere, judged by the user's verdicts.
-- Then: reliable long-running loops that hand themselves over and build very large tasks, as an epic PR or a PR stack, and later whole apps.
 - Then: a library of flows, one per use case that proved itself.
   Agents choose between flows and compose them to do arbitrary tasks.
 - End goal: a cheap, fast model drives the flows and reaches the quality of a top model, because each flow hands it very small jobs in the right order and the right tools.

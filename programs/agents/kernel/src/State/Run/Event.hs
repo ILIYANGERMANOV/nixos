@@ -105,6 +105,7 @@ module State.Run.Event (
     parseRunLabel,
     runLabelText,
     labelsOf,
+    isObservation,
     Need (..),
     artifactsOf,
     spansOf,
@@ -140,6 +141,7 @@ import State.Run.Ask (
     QId,
     Question,
     Reply (..),
+    Weight,
  )
 import State.Run.Epic (EpicMove (..))
 import State.Run.Feedback (Sentiment)
@@ -157,6 +159,8 @@ import State.Run.Id (
     parseRunId,
     runIdText,
  )
+import State.Run.Observation (Observation)
+import State.Run.SelfResume (SelfResume)
 import State.Run.Stopgap (StopgapAt)
 import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
@@ -237,8 +241,10 @@ data Event
       in: the one event that moves the run. 'tookEvent' is its name on the wire.
       -}
       Took ScopePath AnyOutcome
-    | -- | Terminal: it ends every question still pending too.
+    | -- | The run stops: frozen, it keeps every question and task as they stand.
       Stopped Stop
+    | -- | A stopped run goes on where it stopped, and why (@state init --resume --reopen@).
+      Reopened Text
     | {- | A question for this run to rule on or forward: its own, or one handed
       up to it, under the id it was first asked by, and the labels it was
       asked with. The fold reads the 'Asking' alone.
@@ -386,6 +392,10 @@ data Event
       spawned@, @state handback reviewer --reviewer@): a hook missed it.
       -}
       ReviewerMoved ReviewerId ReviewerMove
+    | -- | What the harness saw, logged only: the fold takes it as a no-op ("State.Run.Observation").
+      Observed Observation
+    | -- | A step of a self-resume, logged only: the fold takes it as a no-op ("State.Run.SelfResume").
+      SelfResumed SelfResume
     deriving stock (Eq, Show)
 
 -- | The event a step's outcome appends, at a step in no scope.
@@ -449,11 +459,15 @@ newtype Harness = Harness Text
 parseHarness :: Text -> Maybe Harness
 parseHarness raw = if Text.null raw then Nothing else Just (Harness raw)
 
-{- | A subagent as its spawn saw it: its role, its harness, its brief in
-full, the span of the agent that spawned it, and the model the spawn asked for.
+{- | A subagent as its spawn saw it: its role and that role's family, its
+harness, its brief in full, the span of the agent that spawned it, and the
+model the spawn asked for. The family is read at the spawn, so the fold
+matches the worker to its fan from the log alone.
 -}
 data SpanStart = SpanStart
     { role :: AgentRole
+    , family :: AgentRole
+    -- ^ The role whose fan it joins ("State.Table"'s 'State.Table.familyOf'): its own role, unless the list puts it in another's.
     , harness :: Harness
     , brief :: Text
     , parent :: Maybe SpanId
@@ -465,9 +479,12 @@ data SpanStart = SpanStart
 
 {- | How a span ended: its agent handed back, with the token line 1 opened
 with and the hand-back in full, or it ended with none. A blocked or failed
-hand-back is still one: the token says how it went, not whether it ran.
+hand-back is still one: the token says how it went, not whether it ran. An
+agent that stopped with no hand-back but with a closing message ends on
+that message: no hand-back still, so no step moves on it, but a real
+hand-back that follows replaces it ('State.Run.Fold.endSpan').
 -}
-data SpanEnding = WithHandback TokenWord Text | NoHandback
+data SpanEnding = WithHandback TokenWord Text | NoHandback | FinalMessage Text
     deriving stock (Eq, Show)
 
 -- | The word a hand-back's line 1 opens with, one per hand-back token.
@@ -476,19 +493,21 @@ data TokenWord = ReadyWord | NeedsDecisionWord | AwaitWord | BlockedWord | Faile
 
 {- | The tokens a span's own requests used, its children's aside. A count the
 harness did not report is 'Nothing', never 0. @inputTokens@ includes the
-two cache counts.
+two cache counts. @contextPeakTokens@ is the most context one request sent,
+its input with both cache counts: how full the agent's context got.
 -}
 data Usage = Usage
     { inputTokens :: Maybe Natural
     , outputTokens :: Maybe Natural
     , cacheReadTokens :: Maybe Natural
     , cacheWriteTokens :: Maybe Natural
+    , contextPeakTokens :: Maybe Natural
     }
     deriving stock (Eq, Show)
 
 -- | No count reported: what a hand-back piped in by hand knows.
 unreported :: Usage
-unreported = Usage Nothing Nothing Nothing Nothing
+unreported = Usage Nothing Nothing Nothing Nothing Nothing
 
 -- | A question as it reached this run, and the step the run was at.
 data Asking = Asking {question :: Question, step :: StateName, from :: Asker}
@@ -521,7 +540,10 @@ data Child = Child {run :: RunId, task :: ChildTask TaskRef, worktree :: FilePat
 
 -- | A child's hand-back, typed: only 'AsksUp' and 'Awaits' leave it running.
 data Said
-    = Finished OneLine
+    = {- | @READY@, its summary, and its weightiest ruling: 'Important' when
+      any ruling line it carried is.
+      -}
+      Finished OneLine Weight
     | -- | A question it forwarded up, now pending in this run.
       AsksUp QId
     | -- | What it cannot wait on itself, on these refs: this run waits, then resumes the child.
@@ -649,6 +671,7 @@ labelsOf = \case
     Gapped {} -> mempty
     Took {} -> mempty
     Stopped {} -> mempty
+    Reopened {} -> mempty
     RetaggedSecurity {} -> mempty
     RuledOn {} -> mempty
     Forwarded {} -> mempty
@@ -695,6 +718,69 @@ labelsOf = \case
     ReviewerPlanted {} -> mempty
     ReviewerDropped {} -> mempty
     ReviewerMoved {} -> mempty
+    Observed _ -> mempty
+    SelfResumed _ -> mempty
+
+-- | Whether the event is what the harness saw ('Observed'): it changes nothing the run knows.
+isObservation :: Event -> Bool
+isObservation = \case
+    Observed _ -> True
+    Asked {} -> False
+    ArtifactLogged {} -> False
+    Noted {} -> False
+    Started {} -> False
+    Extended {} -> False
+    Gapped {} -> False
+    Took {} -> False
+    Stopped {} -> False
+    Reopened {} -> False
+    RetaggedSecurity {} -> False
+    RuledOn {} -> False
+    Forwarded {} -> False
+    Answered {} -> False
+    QuestionParked {} -> False
+    Overridden {} -> False
+    Refused {} -> False
+    Spawning {} -> False
+    Spawned {} -> False
+    Resumed {} -> False
+    HandedBack {} -> False
+    TaskMoved {} -> False
+    Held {} -> False
+    ActedOn {} -> False
+    TaskAdded {} -> False
+    TaskChanged {} -> False
+    TaskDropped {} -> False
+    Restarted -> False
+    WorkerHandedBack {} -> False
+    AgentEnded {} -> False
+    Voided {} -> False
+    WorktreeMoved {} -> False
+    HandedOver {} -> False
+    SessionStarted {} -> False
+    GapMoved {} -> False
+    SpanStarted {} -> False
+    SpanEnded {} -> False
+    EpicMoved {} -> False
+    TaskHead {} -> False
+    TaskBaseChanged {} -> False
+    Instructed {} -> False
+    UserNeeded {} -> False
+    UserNeededDone {} -> False
+    StopgapSet {} -> False
+    StopgapUnset {} -> False
+    SliceAdded {} -> False
+    SliceChanged {} -> False
+    SliceDropped {} -> False
+    SliceMoved {} -> False
+    RequirementAdded {} -> False
+    RequirementChanged {} -> False
+    RequirementDropped {} -> False
+    FedBack {} -> False
+    ReviewerPlanted {} -> False
+    ReviewerDropped {} -> False
+    ReviewerMoved {} -> False
+    SelfResumed {} -> False
 
 -- | What an instruction sets: the run's goal, its scope, a rule to keep, or a permission.
 data InstructionKind

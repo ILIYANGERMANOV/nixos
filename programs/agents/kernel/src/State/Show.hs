@@ -1,12 +1,12 @@
 -- | Values as the 'Text' of the lines the kernel prints.
-module State.Show (tshow, firstLine, timeText, jsonText) where
+module State.Show (tshow, firstLine, timeText, parseTimeText, jsonText) where
 
 import Data.Aeson (Value, encode)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
-import Data.Time (UTCTime, defaultTimeLocale, formatTime)
+import Data.Time (UTCTime, defaultTimeLocale, formatTime, parseTimeM)
 
 tshow :: (Show a) => a -> Text
 tshow = Text.pack . show
@@ -21,6 +21,17 @@ order ("Data.Field"'s @time@ column).
 -}
 timeText :: UTCTime -> Text
 timeText = Text.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%S.%3qZ"
+
+{- | A 'timeText', and no other spelling: no offset, no lowercase, no leap
+second @:60@.
+-}
+parseTimeText :: Text -> Maybe UTCTime
+parseTimeText raw
+    | Text.length raw /= 24 || Text.take 2 (Text.drop 17 raw) == "60" = Nothing
+    | otherwise =
+        -- %Q reads any fraction; the text it was must be the one written.
+        parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M:%S%QZ" (Text.unpack raw)
+            >>= \parsed -> if timeText parsed == raw then Just parsed else Nothing
 
 {- | A JSON value as one line of JSON text (RFC 8259): a string comes out
 quoted, its quotes and line breaks escaped, so a user's words print whole.

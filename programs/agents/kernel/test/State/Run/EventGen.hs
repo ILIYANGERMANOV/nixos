@@ -1,6 +1,9 @@
 -- | Generators of log lines, and builders of a run's log for the fold's specs.
 module State.Run.EventGen (
     genEnvelope,
+    genEvent,
+    genStop,
+    genStanding,
     genTier,
     genFacts,
     genInstruction,
@@ -66,9 +69,15 @@ module State.Run.EventGen (
     started,
     fuelSet,
     genStart,
+    genPrincipal,
+    genShape,
     genArtifact,
     genSpanEnding,
     genUsage,
+    genObservation,
+    genWakeDecision,
+    aWait,
+    genSelfResume,
     genGap,
     genGapMove,
     genNonBlank,
@@ -151,7 +160,29 @@ import State.Run.Gap (
     parseGapText,
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
-import State.Run.Id (EventRef (..), breaksLine, newSliceId, parseEventId)
+import State.Run.Id (
+    EventRef (..),
+    Key (..),
+    breaksLine,
+    newSliceId,
+    parseEventId,
+ )
+import State.Run.Lifecycle (Standing (..))
+import State.Run.Observation (
+    Observation (..),
+    Quiet (..),
+    WakeDecision (..),
+    WatchdogWait,
+    parseAttempts,
+    parseHttpStatus,
+    watchdogWait,
+ )
+import State.Run.SelfResume (
+    Launch (..),
+    SelfResume (..),
+    Successor (..),
+    Tokens (..),
+ )
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
@@ -191,7 +222,8 @@ genEvent =
         , Extended <$> genText
         , Gapped <$> genGap
         , Took <$> genScopePath <*> (Gen.element templates >>= like)
-        , Stopped <$> (Stop <$> Gen.enumBounded <*> genText)
+        , Stopped <$> genStop
+        , Reopened <$> genText
         , Overridden . StateName <$> genText <*> genText
         , Refused <$> (Note . RefusalCode <$> genText <*> genText <*> genText)
         , Asked
@@ -241,14 +273,17 @@ genEvent =
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
-        , SpanStarted
-            <$> ( SpanStart . AgentRole
-                    <$> genText
-                    <*> Gen.mapMaybe parseHarness genText
-                    <*> genText
-                    <*> Gen.maybe (SpanId <$> genIJsonNatural)
-                    <*> Gen.maybe genText
-                )
+        , do
+            role <- AgentRole <$> genText
+            -- Its own family, which the line leaves out, or another's.
+            family <- Gen.choice [pure role, AgentRole <$> genText]
+            SpanStarted
+                <$> ( SpanStart role family
+                        <$> Gen.mapMaybe parseHarness genText
+                        <*> genText
+                        <*> Gen.maybe (SpanId <$> genIJsonNatural)
+                        <*> Gen.maybe genText
+                    )
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
@@ -287,7 +322,68 @@ genEvent =
         , ReviewerMoved . reviewerId
             <$> genReviewer
             <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
+        , Observed <$> genObservation
+        , SelfResumed <$> genSelfResume
         ]
+
+-- | Any observation, of every case.
+genObservation :: Gen Observation
+genObservation =
+    Gen.choice
+        [ AgentErrored
+            <$> Gen.choice [pure Main, AgentKey . AgentId <$> genText]
+            <*> Gen.enumBounded
+            <*> genText
+        , SessionEnded <$> Gen.enumBounded <*> Gen.maybe genIJsonNatural
+        , WatchdogWaited <$> genWatchdogWait
+        , WakeArmed <$> genQuiet
+        , WakeChecked <$> genWakeDecision <*> genQuiet
+        ]
+
+-- | Any wake decision, of every case.
+genWakeDecision :: Gen WakeDecision
+genWakeDecision = Gen.choice [Woke <$> Gen.enumBounded, Slept <$> Gen.enumBounded]
+
+genQuiet :: Gen Quiet
+genQuiet = Quiet <$> Gen.integral (Range.linear 0 (24 * 3600))
+
+-- | Any self-resume step, of every case.
+genSelfResume :: Gen SelfResume
+genSelfResume =
+    Gen.choice
+        [ HardStopCrossed <$> genTokens
+        , DrainStarted <$> genTokens
+        , SpawnRefused <$> Gen.maybe (AgentRole <$> genText) <*> Gen.enumBounded
+        , pure DrainFinished
+        , SuccessorLaunched
+            <$> ( Launch
+                    <$> (Successor <$> genNonBlank <*> genNonBlank <*> genNonBlank)
+                    <*> Gen.integral (Range.linear 1 50)
+                )
+        , RelayRefused <$> Gen.enumBounded
+        , pure PredecessorEnded
+        ]
+  where
+    genTokens = Tokens <$> Gen.integral (Range.linear 0 2000000)
+
+{- | A wait from and to these times, of this many failed attempts, the last
+with this HTTP status: a test's own, so a bad one is the test's bug.
+-}
+aWait :: UTCTime -> UTCTime -> Natural -> Natural -> WatchdogWait
+aWait from to tries got = fromMaybe (error "a test's wait is no wait") $ do
+    failed <- parseAttempts tries
+    status <- parseHttpStatus got
+    watchdogWait from to failed status
+
+-- | A wait of whole milliseconds, its end at or after its start.
+genWatchdogWait :: Gen WatchdogWait
+genWatchdogWait = do
+    from <- genTime
+    lasted <- Gen.integral (Range.linear 0 (6 * 3600 * 1000))
+    tries <- Gen.mapMaybe parseAttempts (Gen.integral (Range.linear 1 1000))
+    got <- Gen.mapMaybe parseHttpStatus (Gen.integral (Range.linear 100 599))
+    Gen.just
+        (pure (watchdogWait from (addUTCTime (fromInteger lasted / 1000) from) tries got))
 
 -- | An instruction of any kind, its words not blank.
 genInstruction :: Gen Instruction
@@ -399,15 +495,21 @@ genGapMove =
         , Close . WontFix <$> genOneLine
         ]
 
--- | Each way a span ends: a hand-back of any token, or none.
+-- | Each way a span ends: a hand-back of any token, none, or a closing message alone.
 genSpanEnding :: Gen SpanEnding
-genSpanEnding = Gen.choice [WithHandback <$> Gen.enumBounded <*> genText, pure NoHandback]
+genSpanEnding =
+    Gen.choice
+        [ WithHandback <$> Gen.enumBounded <*> genText
+        , pure NoHandback
+        , FinalMessage <$> genText
+        ]
 
 -- | Token counts, each reported or not, independently.
 genUsage :: Gen Usage
 genUsage =
     Usage
         <$> Gen.maybe genIJsonNatural
+        <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
         <*> Gen.maybe genIJsonNatural
@@ -480,7 +582,7 @@ genPath = Gen.string (Range.linear 1 30) Gen.unicode
 genSaid :: Gen Said
 genSaid =
     Gen.choice
-        [ Finished <$> genOneLine
+        [ Finished <$> genOneLine <*> Gen.enumBounded
         , AsksUp <$> genQId
         , Awaits <$> Gen.enumBounded <*> genOneLine
         , Ended <$> (Stop <$> Gen.enumBounded <*> genText)
@@ -701,21 +803,26 @@ genStart =
     Start
         <$> genRunFlow
         <*> Gen.string (Range.linear 1 30) Gen.unicode
-        <*> Gen.choice
-            [ ByUser <$> genShape
-            , ByRole
-                <$> ( Parent
-                        <$> genRunId
-                        <*> Gen.choice
-                            [InFan <$> Gen.choice [Tasked <$> genTaskId, pure Untasked], pure Direct]
-                    )
-                <*> genShape
-                <*> Gen.enumBounded
-            , ByCaller <$> genShape
-            ]
+        <*> genPrincipal
         <*> genSet Gen.enumBounded
         <*> genAbsPath
         <*> Gen.maybe genRepo
+
+-- | Who starts a run: the user, a parent run of any link, or a caller.
+genPrincipal :: Gen Principal
+genPrincipal =
+    Gen.choice
+        [ ByUser <$> genShape
+        , ByRole
+            <$> ( Parent
+                    <$> genRunId
+                    <*> Gen.choice
+                        [InFan <$> Gen.choice [Tasked <$> genTaskId, pure Untasked], pure Direct]
+                )
+            <*> genShape
+            <*> Gen.enumBounded
+        , ByCaller <$> genShape
+        ]
 
 genRunFlow :: Gen RunFlow
 genRunFlow =
@@ -936,6 +1043,12 @@ genDigest = Digest <$> genHex 16
 genHex :: Int -> Gen Text
 genHex n = Gen.text (Range.singleton n) (Gen.element ("0123456789abcdef" :: String))
 
+genStop :: Gen Stop
+genStop = Stop <$> Gen.enumBounded <*> genText
+
+genStanding :: Gen Standing
+genStanding = Gen.choice [pure RunActive, pure RunFinished, RunStopped <$> genStop]
+
 genText :: Gen Text
 genText = Gen.text (Range.linear 0 20) Gen.unicode
 
@@ -990,9 +1103,16 @@ genReading =
             <*> genOneLine
             <*> genOneLine
             <*> Gen.maybe (Obvious <$> genOneLine)
+            <*> Gen.enumBounded
 
 genProposal :: Gen Proposal
-genProposal = Proposal <$> genOneLine <*> genOneLine <*> genOneLine <*> Gen.maybe genBasis
+genProposal =
+    Proposal
+        <$> genOneLine
+        <*> genOneLine
+        <*> genOneLine
+        <*> Gen.maybe genBasis
+        <*> Gen.enumBounded
 
 genBasis :: Gen Basis
 genBasis = Gen.choice [AnsweredBy <$> genEventId, Obvious <$> genOneLine]

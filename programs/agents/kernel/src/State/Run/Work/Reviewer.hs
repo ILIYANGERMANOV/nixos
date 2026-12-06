@@ -24,6 +24,7 @@ module State.Run.Work.Reviewer (
     briefReviewer,
     sent,
     ended,
+    replaced,
     moved,
     holds,
     sendable,
@@ -163,7 +164,7 @@ regrouped groups work =
 briefPrefix :: Text
 briefPrefix = "Reviewer:"
 
--- | The reviewer a worker of this role works, by its first @Reviewer: <id>@ line.
+-- | The reviewer a worker of this family works, by its first @Reviewer: <id>@ line.
 briefReviewer :: AgentRole -> Text -> Maybe ReviewerId
 briefReviewer = Work.briefNode kind briefPrefix parseReviewerId
 
@@ -179,8 +180,8 @@ sent fuel reviewer work = case Work.lookupNode kind work reviewer of
     Nothing -> Right work
 
 {- | A reviewer's worker's span ended: @READY@ does the reviewer, @FAILED@
-or @BLOCKED@ or no hand-back fails it, so a retry may follow, and a
-question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
+or @BLOCKED@ or no hand-back, a closing message too, fails it, so a retry
+may follow, and a question or an @AWAIT@ hands it over. A reviewer the plan no longer holds
 moves none, nor one no worker of runs: the lead recorded its hand-back
 first.
 -}
@@ -202,6 +203,14 @@ ended reviewer ending work = case (Work.lookupNode kind work reviewer, Work.span
     spanEndingOf = \case
         WithHandback word _ -> endingOf word
         NoHandback -> Failed
+        FinalMessage _ -> Failed
+
+{- | A reviewer's worker handed back with this token after its span ended
+on a closing message: the failure that message counted ('ended') ends as
+the hand-back says, so a @READY@ does the reviewer.
+-}
+replaced :: ReviewerId -> TokenWord -> ReviewerWork -> ReviewerWork
+replaced reviewer word = Work.amended reviewer (endingOf word)
 
 {- | The lead's record of a reviewer's worker, when a hook missed it: sent,
 or handed back with this token. Refused for a reviewer the plan lacks. A

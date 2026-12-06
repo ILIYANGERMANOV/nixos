@@ -7,7 +7,11 @@
   pkgs,
   lib,
   claude-code,
+  # seconds -> codegen's mkTarget, its settings running the lead's sleeper
+  # sleeping that long before its check.
   mkTarget,
+  # How long the lead's sleeper sleeps: programs/harness-dry-run shortens it.
+  wakeSleep,
   foldTargets,
   # The folded factory profile and its settings, as claude-factory gets them.
   profile,
@@ -17,6 +21,11 @@
   # Permission deny rules that hold off the factory too: no push to main, no
   # force push, no reading credentials or keys.
   deny,
+  # The gh on the harness's PATH, ahead of the caller's: programs/harness-dry-run
+  # swaps in its fake.
+  gh ? pkgs.gh,
+  # flags -> claude-relay starting its sessions with them (../relay).
+  mkRelay,
 }:
 
 let
@@ -43,12 +52,36 @@ let
     lib.filter (lib.hasInfix "~/.claude/") deny
   );
 
-  target = mkTarget {
+  target = mkTarget wakeSleep {
     inherit name profile;
     settings = lib.recursiveUpdate (removeAttrs settings userKeys) {
       permissions.deny = settings.permissions.deny ++ deny ++ denyHere;
     };
   };
+
+  # A successor session starts as this wrapper starts one, its files already
+  # linked by the session before it.
+  relay = mkRelay [
+    "--settings"
+    "${target.settingsFile}"
+  ];
+
+  # What load.sh puts ahead of the caller's PATH. tmux and claude-relay start
+  # the session that takes a run on after a context handover.
+  runtimePath = lib.makeBinPath (
+    target.runtime
+    ++ [
+      claude-code
+      relay
+      pkgs.tmux
+      gh
+      pkgs.git
+      pkgs.jq
+      pkgs.ripgrep
+      pkgs.coreutils
+      pkgs.python3
+    ]
+  );
 
   # The files in the layout of codegen/home.nix, folded so one path with two
   # sources is an eval error, then relocated: every link resolved and every
@@ -69,8 +102,12 @@ let
 in
 shellCheck.writeShellApplication {
   inherit name;
-  # For the check that both credential deny rules reach `--settings`.
-  passthru.settingsFile = target.settingsFile;
+  passthru = {
+    # For the check that both credential deny rules reach `--settings`.
+    inherit (target) settingsFile;
+    # For the check that a swapped-in gh is the one hooks and the kernel find.
+    inherit runtimePath;
+  };
   runtimeInputs = [ pkgs.coreutils ];
   text = lib.concatLines [
     (lib.toShellVars {
@@ -81,20 +118,13 @@ shellCheck.writeShellApplication {
       agents_dir = "${files}/${home.agentsDir}";
       instructions_file = "${files}/${home.instructions}";
       settings_file = target.settingsFile;
-      runtime_path = lib.makeBinPath (
-        target.runtime
-        ++ [
-          claude-code
-          pkgs.gh
-          pkgs.git
-          pkgs.jq
-          pkgs.ripgrep
-          pkgs.coreutils
-          pkgs.python3
-        ]
-      );
+      runtime_path = runtimePath;
       secret_files = target.secretFiles;
     })
+    # The launcher `state next` names after a context handover. A session's
+    # own value wins, so a probe names its own.
+    ''export AGENT_RELAY="''${AGENT_RELAY:-claude-relay}"''
+    (shellCheck.fragment ./permission-mode.sh)
     (shellCheck.fragment ./link.sh)
     (shellCheck.fragment ../load/load.sh)
   ];

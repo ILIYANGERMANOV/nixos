@@ -73,7 +73,7 @@ data Target = Target {top :: FilePath, parent :: Maybe RunId}
     deriving stock (Eq, Show)
 
 {- | The calls of a command run in this directory that read a run, in order.
-@init@, @help@, @render@, @reviewers@, @show@, @dump@, @artifact show@, @resume@, @report@, @sql@ and argv @state@
+@init@, @help@, @roles@, @render@, @reviewers@, @show@, @dump@, @artifact show@, @resume@, @report@, @sql@ and argv @state@
 refuses never route.
 -}
 stateCalls :: Steps -> FilePath -> Text -> [StateCall]
@@ -86,8 +86,9 @@ stateCalls steps cwd command =
     readsOne = \case
         Init _ -> False
         -- It names its run, and takes it over wherever it runs.
-        InitResume _ -> False
+        InitResume {} -> False
         Help -> False
+        ListRoles -> False
         Render _ _ -> False
         RenderFuel _ -> False
         Reviewers {} -> False
@@ -101,6 +102,9 @@ stateCalls steps cwd command =
         -- It names the gap's run, whatever directory it runs in.
         MoveGap _ _ -> False
         HandOver _ -> True
+        RelaySuccessor _ -> True
+        RelayEnded -> True
+        Wake _ -> True
         Register {} -> True
         -- It writes nothing, whatever run it reads.
         Resume _ _ -> False
@@ -133,7 +137,7 @@ reachOf = \case
         AskFrom {} -> OwnRun
         RuleOn {} -> OwnRun
         Forward _ _ -> OwnRun
-        Retry _ _ -> OwnRun
+        Retry {} -> OwnRun
         Park _ _ -> OwnRun
         StopRun _ -> OwnOrChildRun
         Pending -> OwnRun
@@ -141,17 +145,21 @@ reachOf = \case
         NoteOn {} -> OwnRun
         MoveEpic _ _ -> OwnRun
     Init _ -> OwnRun
-    InitResume _ -> OwnRun
+    InitResume {} -> OwnRun
     HandbackOf {} -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun
     RenderFuel _ -> OwnRun
     Reviewers {} -> OwnRun
     Help -> OwnRun
+    ListRoles -> OwnRun
     Move _ -> OwnRun
     Dump _ -> OwnRun
     Tasks -> OwnRun
     HandOver _ -> OwnRun
+    RelaySuccessor _ -> OwnRun
+    RelayEnded -> OwnRun
+    Wake _ -> OwnRun
     ShowArtifact _ -> OwnRun
     MoveGap _ _ -> OwnRun
     Register {} -> OwnRun
@@ -316,7 +324,8 @@ gate lead resumable call = case lead of
             resumeInit run
                 <> " takes run "
                 <> runIdText run
-                <> " over and binds this session; a new run: "
+                -- The hook binds from the init's printed run line, which a pipe can cut.
+                <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: "
                 <> fresh
     denial fix act =
         failureText
@@ -340,7 +349,7 @@ writeOf :: Gate -> Maybe Text
 writeOf = \case
     Edits _ -> Just "its edit"
     Writes _ -> Just "its write"
-    Spawns -> Just "its spawn"
+    Spawns _ _ -> Just "its spawn"
     RunsShell command ->
         listToMaybe
             [ "`" <> segment.written <> "`"
