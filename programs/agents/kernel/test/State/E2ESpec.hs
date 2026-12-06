@@ -774,6 +774,21 @@ spec = describe "the state binary" $ do
                                , take 1 going
                                )
 
+        it "reopens a stopped run with no stale refusal of an event after its stop" $ \repo -> do
+            run <- goalRun bin repo
+            going <- succeeded =<< state bin repo ["next"]
+            _ <-
+                succeeded =<< state bin repo ["stop", "replan", "the", "plan", "is", "wrong"]
+            late <- state bin repo ["record", "fuel.set", "balanced"]
+            _ <-
+                succeeded
+                    =<< state
+                        bin
+                        repo
+                        ["init", "--resume", Text.unpack run, "--reopen", "the plan holds"]
+            after <- succeeded =<< state bin repo ["next"]
+            (late.code, after) `shouldBe` (2, going)
+
         it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
             $ \repo -> do
@@ -2342,6 +2357,21 @@ spec = describe "the state binary" $ do
                     (,) <$> logLines bin repo <*> (length <$> dumpOf bin child.at child.run)
                 (mentions ("state init --resume " <> child.run) again, after)
                     `shouldBe` (True, (lead, own))
+
+            it
+                "holds a reopen run again after the lead recorded the child resumed: it prints the child's rejoin"
+                $ \repo -> do
+                    (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
+                    _ <- succeeded =<< state bin repo (reopenOf child.task)
+                    _ <- succeeded =<< state bin repo ["record", "resumed", Text.unpack child.run]
+                    lead <- logLines bin repo
+                    again <- succeeded =<< state bin repo (reopenOf child.task)
+                    after <- logLines bin repo
+                    ( mentions ("state init --resume " <> child.run) again
+                        , mentions "state init --notes" again
+                        , after
+                        )
+                        `shouldBe` (True, False, lead)
 
             it "refuses a second reopen once the task's one retry is spent" $ \repo -> do
                 (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]

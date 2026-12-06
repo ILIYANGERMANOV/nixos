@@ -2832,14 +2832,16 @@ retryOf state task = case ( Task.lookupTask fan task
         1 -> "its one retry is spent"
         n -> "its " <> tshow n <> " retries are spent"
 
-{- | The task, when its latest child was reopened and has not handed back
-since: a reopen run again finds its goal holds.
+{- | The task and its latest child, when that child was reopened and has not
+handed back since: a reopen run again finds its goal holds, whether or not
+the lead recorded the child resumed since.
 -}
-reopenedAlready :: RunState -> TaskId -> Maybe Task
+reopenedAlready :: RunState -> TaskId -> Maybe (Task, RunId)
 reopenedAlready state task = case ( Task.lookupTask fan task
                                   , reverse (Work.childrenOf Task.kind fan task)
                                   ) of
-    (Just found, latest : _) | Just _ <- Work.reopenedFrom latest -> Just found
+    (Just found, latest : _)
+        | Just _ <- Work.reopenedFrom latest -> Just (found, latest.child.run)
     _ -> Nothing
   where
     fan = Fold.taskFan state task

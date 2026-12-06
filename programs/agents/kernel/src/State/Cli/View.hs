@@ -12,6 +12,7 @@ module State.Cli.View (
     brief,
     briefSection,
     taskBrief,
+    rejoinBrief,
     sliceBrief,
     briefOf,
     beginText,
@@ -108,6 +109,7 @@ import State.Run.Event (
     Event (Observed, SelfResumed),
     Note (..),
     Repo (..),
+    RunId,
     RunLabel,
     Shape (..),
     Slice (..),
@@ -576,47 +578,60 @@ lead ('Work.waiting') is rejoined, never started again: its worktree holds
 that run, so a new run's init there is refused.
 -}
 taskBrief :: RunState -> TaskWork -> Task -> Text
-taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
+taskBrief state fan found = case waitingChild of
+    Just child -> rejoinBrief found child
+    Nothing ->
+        briefWith
+            found
+            ( initLine
+                state
+                found.flow
+                ( maybe
+                    "<dir>"
+                    ( engineerNotes
+                        (Task.rounds fan found.id)
+                        (Work.tries Task.kind fan found.id)
+                        found.branch
+                    )
+                    found.repo
+                )
+                (Just (taskIdText found.id))
+            )
   where
-    taskInit =
-        maybe
-            ""
-            (\path -> "cd " <> Text.pack (shellPathText path) <> " && ")
-            found.worktree
-            <> case waitingChild of
-                Just child -> resumeInit child <> "\n"
-                Nothing ->
-                    initLine
-                        state
-                        found.flow
-                        ( maybe
-                            "<dir>"
-                            ( engineerNotes
-                                (Task.rounds fan found.id)
-                                (Work.tries Task.kind fan found.id)
-                                found.branch
-                            )
-                            found.repo
-                        )
-                        (Just (taskIdText found.id))
     waitingChild =
         listToMaybe
             [ c.child.run
             | c <- Work.waiting Task.kind fan
             , ((.id) <$> Task.childTask fan c.child.run) == Just found.id
             ]
-    taskLines task =
-        [ "Task: " <> taskIdText task.id
-        , "Title: " <> nonBlankText task.title
-        , "Fuel: " <> fuelLabel task.fuel
-        , "Base: " <> baseText task.base
-        , "Branch: " <> branchText task.branch
-        , "Depends on: " <> listed (map taskIdText task.deps)
-        , "QA: " <> yesNo task.qa
-        , "Heavy: " <> yesNo task.heavy
-        , "Security-sensitive: " <> listed (map topicText (Set.toList task.security))
+
+-- | The brief head that rejoins the task's child run where it stands, in the task's worktree.
+rejoinBrief :: Task -> RunId -> Text
+rejoinBrief found child = briefWith found (resumeInit child <> "\n")
+
+-- | The task's fields, then this init line, in the task's worktree when the breakdown names one.
+briefWith :: Task -> Text -> Text
+briefWith found taskInit =
+    Text.unlines taskLines
+        <> "\n"
+        <> maybe
+            ""
+            (\path -> "cd " <> Text.pack (shellPathText path) <> " && ")
+            found.worktree
+        <> taskInit
+  where
+    taskLines =
+        [ "Task: " <> taskIdText found.id
+        , "Title: " <> nonBlankText found.title
+        , "Fuel: " <> fuelLabel found.fuel
+        , "Base: " <> baseText found.base
+        , "Branch: " <> branchText found.branch
+        , "Depends on: " <> listed (map taskIdText found.deps)
+        , "QA: " <> yesNo found.qa
+        , "Heavy: " <> yesNo found.heavy
+        , "Security-sensitive: " <> listed (map topicText (Set.toList found.security))
         ]
-            <> case task.shape of
+            <> case found.shape of
                 OwnPr -> []
                 RoundOn url -> ["Round on PR: " <> urlText url]
     listed = \case

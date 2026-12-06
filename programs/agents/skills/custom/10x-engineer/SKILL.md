@@ -488,8 +488,8 @@ child does. Follow these steps in order:
    engineer`.
 3. Per child: `state retry <task> --reopen --why "<w>"`. It triages the
    stop, rules the reopen and prints the brief head, its `state init
-   --resume <child>`. Run it again after a crash: it finishes the reopen,
-   or writes nothing and prints the same head.
+   --resume <child>`. Run it again after a crash or step 4: it finishes
+   the reopen, or writes nothing and prints the same head.
 4. `state next` prints `RESUME <child> reopened`: `state record resumed
    <child>`, then a fresh engineer with that brief head (Resume). Its init
    line rejoins the child in its worktree.

@@ -1021,9 +1021,10 @@ applyArm g state n = \case
         | otherwise -> going (working <$> took g state n scope outcome)
     {- A stop changes nothing but the standing: the run is frozen as it stood.
     A reopen goes on by itself where it can ('joined'): spans that ended while
-    it was stopped may have emptied the await it stands at. -}
+    it was stopped may have emptied the await it stands at. A refusal logged
+    while it was stopped no longer holds once it is reopened. -}
     Stopped _ -> Right state
-    Reopened _ -> Right (joined g n state)
+    Reopened _ -> Right (joined g n state {refused = Nothing})
     Overridden name _ -> going (overridden g n state name)
     Asked asking _ -> going (handle AskHandler g state (Asks asking))
     RetaggedSecurity qid -> going (handle AskHandler g state (Retags qid))

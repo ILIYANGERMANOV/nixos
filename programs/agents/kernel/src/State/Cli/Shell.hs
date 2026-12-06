@@ -165,6 +165,7 @@ import State.Cli.View (
     briefSection,
     epicRow,
     pendingLines,
+    rejoinBrief,
     showRun,
     sliceBrief,
     taskBrief,
@@ -3172,7 +3173,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
 {- | A retry triages the task's stopped child as Stuck and rules it, then
 sends a new child (its brief's init line), or reopens that child under its
 id: the lead resumes it, and the brief's line rejoins it. A reopen that
-already holds prints the brief and logs nothing.
+already holds logs nothing and prints the brief that rejoins that child.
 -}
 retryPlan ::
     RunState -> QId -> TaskId -> Retrying -> OneLine -> Either Failure Plan
@@ -3187,7 +3188,7 @@ retryPlan state next task retrying why = case (retrying, retryOf state task) of
                 found
             )
     (Reopen, Left failure) -> case reopenedAlready state task of
-        Just found -> Right (Plan [] (\after _ -> printed (briefOf after found)))
+        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief found child)))
         Nothing -> Left failure
   where
     ruled answer cost after (found, child, stop) =
