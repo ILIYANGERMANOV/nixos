@@ -29,7 +29,7 @@ leaks data, and burying one real bug under twelve opinions.
 ## Two modes
 
 **Review run**, with a `state init` line in your prompt or invoked by a
-user without `--fixes`: run that line as written, or `state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>`
+user without `--fixes`: run that line alone, as written, or `state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>`
 (`--base <ref>` for a branch). `<slug>` is the PR number or the branch, `/` as
 `-`, then `-` and the head's short sha, so a new head starts fresh. When init
 prints `cd <path>`, the run has a worktree of its own: run every later
