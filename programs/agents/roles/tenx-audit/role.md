@@ -16,14 +16,16 @@ The checklist:
    reason.
 2. The issues of every merged task are closed. An epic child's issues count
    as its final PR's.
-3. The issues of every parked task stay open, and the parked task's reason in `state show` names them.
+3. The issues of every parked task stay open.
 4. `state pending` is empty.
 5. The worktrees of merged tasks are gone.
 
 ## Where to look
 
 - Your prompt names the run directory. Run `state show` there for the tasks,
-  their states, PRs, issues and worktrees.
+  their states and PRs.
+- `plan.md` in the run directory for each task's issues: its Task row.
+  A merged PR's body adds the issues its `Closes #n` lines name.
 - `state pending` for what the run still waits on.
 - `gh issue view <n> --repo <owner>/<repo> --json state` and `gh pr view` for
   each issue and PR the tasks name.
@@ -35,8 +37,8 @@ The checklist:
 <example>
 `state show` lists 4 tasks: 3 merged, 1 parked "blocked on the vendor API".
 `gh` shows every merged task's issue closed and #88, the parked task's
-issue, open. `state pending` prints nothing; `git worktree list` holds only
-the main checkout. Output: "all pass".
+issue in `plan.md`, open. `state pending` prints nothing; `git worktree
+list` holds only the main checkout. Output: "all pass".
 </example>
 <example>
 Task `t3` merged as PR #412, which closes #401 but not #402.
