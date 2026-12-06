@@ -168,11 +168,11 @@ auto
   run -1 grep -E '^(GH_TOKEN|GITHUB_TOKEN)=' "$BATS_TEST_TMPDIR/env"
 }
 
-@test "usage lists the engineer, 10x and architect flows" {
+@test "usage lists the engineer, 10x, architect and first flows" {
   run --separate-stderr harness_dry_run
 
   [ "$status" -eq 2 ]
-  [[ $stderr == *"flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect"* ]]
+  [[ $stderr == *"flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first"* ]]
 }
 
 @test "the toy repo's CLAUDE.md names its one check" {
@@ -538,4 +538,149 @@ $(root_is "finished	0	exit	")"
 
   [ "$status" -eq 0 ] || fail "exit $status: $stderr"
   [ "$(jq -c '[.main.warn, .main.stop]' "$(run_dir)/limits.json")" = '[50000,60000]' ]
+}
+
+# A first flow's checkout: the arms file holds lines $@, the roles dir the
+# roles implementer and reviewer and the shared dir, which is no role. The
+# harness plays turn n's stream-json from stream.<n> and records its argv and
+# cwd as argv.<n> and cwd.<n>; the kernel records each call in state.log.
+first_world() {
+  logged_in
+  local golden=programs/agents/kernel/test/golden/advice roles=programs/agents/roles
+  mkdir -p "$golden" "$roles/implementer" "$roles/reviewer" "$roles/shared"
+  touch "$roles/implementer/role.md" "$roles/reviewer/role.md"
+  printf '%s\n' "$@" >"$golden/arms.txt"
+  printf '#!%s
+t=%q
+n=$(($(cat "$t/count" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$t/count"
+printf "%%s\\n" "$@" >"$t/argv.$n"
+pwd -P >"$t/cwd.$n"
+cat "$t/stream.$n" 2>/dev/null || true
+' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
+  printf '#!%s\necho "$(pwd -P) $*" >>%q/state.log\n' "$BASH" "$BATS_TEST_TMPDIR" >"$runtime/state"
+  chmod +x "$runtime/state"
+}
+
+# harness-dry-run.sh's dummy task.
+task_text='Add hello.txt at the repo root holding exactly the line `hello`.'
+
+# Turn $1's stream: lines $2..., each a call or an end.
+turn_plays() {
+  local n=$1
+  shift
+  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/stream.$n"
+}
+
+# An assistant message with one call of tool $1 on input JSON $2.
+call() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"%s","input":%s}]}}' "$1" "$2"; }
+
+# A clean end of a turn on final text $1.
+ends() { jq -nc --arg text "$1" '{type: "result", subtype: "success", is_error: false, result: $text}'; }
+
+@test "first judges each case on its first call, PASS on an expected one, FAIL on another, and exits 1" {
+  first_world '== spawn, user lead, engineer' 'SPAWN implementer --slice S1 background: yes' 'expect: spawns implementer' \
+    '== triage, rules or forwards, child lead, engineer' 'RUN state rule r7f2:1 | state forward r7f2:1' 'expect: state rule' 'expect: state forward'
+  turn_plays 1 "$(call Agent '{"subagent_type": "implementer", "prompt": "S1"}')" "$(ends finished)"
+  turn_plays 2 "$(call Bash '{"command": "state next"}')" "$(ends finished)"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 1 ] || fail "exit $status: $stderr"
+  [ "$output" = "PASS spawn, user lead, engineer expected spawns implementer got spawns implementer
+FAIL triage, rules or forwards, child lead, engineer expected state rule | state forward got state next
+first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
+}
+
+@test "first passes every case and exits 0 when each first call is one the case expects" {
+  first_world '== run one, user lead, engineer' 'RUN state record plan.done' 'expect: state record' \
+    '== await on, user lead, engineer' 'AWAIT ci https://pr/1' 'expect: shell gh pr checks'
+  turn_plays 1 "$(call Bash '{"command": "state record plan.done"}')"
+  turn_plays 2 "$(call Bash '{"command": "gh pr checks https://pr/1 --watch"}')"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output $stderr"
+  [ "$(tail -n 1 <<<"$output")" = "first: 2 cases, 2 PASS, 0 FAIL, 0 ERROR" ]
+}
+
+@test "an arm's turn runs its skill in a fresh worktree on a run state init seeded, told the advice line; a child lead's run is a child's" {
+  first_world '== resume, user lead, 10x-engineer' 'RESUME c1 with the answer to c1:1: postgres' 'expect: resumes c1' \
+    '== done, child lead, engineer' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
+
+  run --separate-stderr harness_dry_run first Low
+
+  run=$(run_dir)
+  t=$BATS_TEST_TMPDIR
+  [ "$(cat "$t/cwd.1")" = "$(cd "$run/cases/1" && pwd -P)" ]
+  [ "$(git -C "$run/cases/2" rev-parse --show-toplevel)" = "$(cd "$run/cases/2" && pwd -P)" ]
+  [ "$(sed -n 1p "$t/state.log")" = "$(cd "$run/cases/1" && pwd -P) init --notes $run/notes/1 --flow 10x --goal $task_text" ]
+  [ "$(sed -n 2p "$t/state.log")" = "$(cd "$run/cases/2" && pwd -P) init --notes $run/notes/2 --flow engineer --goal $task_text --child" ]
+  [ "$(sed -n '1,4p' "$t/argv.1")" = "--model
+haiku
+-p
+/10x-engineer $task_text" ]
+  grep -qx 'Fuel: Low' "$t/argv.1"
+  grep -qxF 'RESUME c1 with the answer to c1:1: postgres' "$t/argv.1"
+  run -1 grep -q 'spawned you' "$t/argv.1"
+  grep -qx 'HANDBACK READY https://pr/1' "$t/argv.2"
+  grep -q '^A 10x-engineer spawned you' "$t/argv.2"
+  [ "$(grep -x -A 1 -- --max-turns "$t/argv.1" | tail -n 1)" = 2 ]
+  grep -qx -- '--verbose' "$t/argv.1"
+  [ "$(grep -x -A 1 -- --output-format "$t/argv.1" | tail -n 1)" = stream-json ]
+}
+
+@test "a skill's load and a notification before the judged call are not it" {
+  first_world '== begin called skill, engineer' 'state: this skill begins with `state`: `state init ...`, then `state next`.' 'expect: state init' \
+    '== await answer, child lead, engineer' 'HANDBACK NEEDS_DECISION Design r7f2:1: which store?' 'expect: hands-back NEEDS_DECISION'
+  turn_plays 1 "$(call Skill '{"skill": "engineer"}')" "$(call Bash '{"command": "state init --notes /tmp/n"}')"
+  turn_plays 2 "$(call PushNotification '{"message": "a decision"}')" "$(ends 'NEEDS_DECISION Design r7f2:1: which store?')"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output $stderr"
+  [[ $output == *"PASS begin called skill, engineer expected state init got state init --notes /tmp/n"* ]]
+  [[ $output == *"PASS await answer, child lead, engineer expected hands-back NEEDS_DECISION got no call: NEEDS_DECISION Design r7f2:1: which store?"* ]]
+  grep -qx 'Use the engineer skill for this task: .*' "$BATS_TEST_TMPDIR/argv.1"
+  run -1 grep -q '/cases/1 ' "$BATS_TEST_TMPDIR/state.log"
+}
+
+@test "a turn with no call that did not end cleanly, with no transcript, or of an unknown kind is an ERROR, and an ERROR exits 2" {
+  first_world '== on hold, user lead, engineer' 'PARKED r7f2:1 the plan waits on it' 'expect: ends-turn' \
+    '== done, user lead, engineer' 'DONE https://pr/1' 'expect: ends-turn' \
+    '== ask, user lead, engineer' 'ASK Design which store?' 'expect: state ask' \
+    '== begin someday, engineer' 'state: later' 'expect: state init'
+  turn_plays 1 '{"type": "result", "subtype": "success", "is_error": true, "result": "Invalid API key"}'
+  turn_plays 2 "$(call Bash '{"command": "ls"}')"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 2 ] || fail "exit $status: $output $stderr"
+  [[ $output == *"ERROR on hold, user lead, engineer expected ends-turn got no call, and the turn ended success"* ]]
+  [[ $output == *"FAIL done, user lead, engineer expected ends-turn got ls"* ]]
+  [[ $output == *"ERROR ask, user lead, engineer expected state ask got no call, and the turn ended with no result"* ]]
+  [[ $output == *"ERROR begin someday, engineer expected state init got "* ]]
+  [[ $stderr == *"a case kind the first flow does not know: begin someday"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 3 ]
+}
+
+@test "a lead case runs once per lead skill the file names, a worker case once per role, as that role's agent" {
+  first_world '== begin typed skill, architect' 'state: this skill begins' 'expect: state init' \
+    '== spawn, user lead, engineer' 'SPAWN implementer' 'expect: spawns implementer' \
+    '== begin spawned lead, lead' 'state: this lead' 'expect: state init' \
+    '== begin spawned worker, unresolved, worker' 'state: this worker' 'expect: state brief'
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$(cut -d ' ' -f 2- <<<"$output" | sed 's/ expected .*//')" = "begin typed skill, architect
+spawn, user lead, engineer
+begin spawned lead, architect
+begin spawned lead, engineer
+begin spawned worker, unresolved, implementer
+begin spawned worker, unresolved, reviewer
+6 cases, 0 PASS, 0 FAIL, 6 ERROR" ]
+  [ "$(sed -n '3,4p' "$BATS_TEST_TMPDIR/argv.5")" = "--agent
+implementer" ]
+  grep -qx 'Your job: s1' "$BATS_TEST_TMPDIR/argv.5"
+  grep -q '^Your brief.s first line: state init .* --flow engineer --child$' "$BATS_TEST_TMPDIR/argv.4"
 }

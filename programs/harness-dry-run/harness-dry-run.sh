@@ -10,13 +10,15 @@
 # one self-resume forced by drive.sh's limits watcher while a child works.
 # The unhappy flows' CI answers red once. architect drives an architect run
 # on a toy design in the engineer's world, pre-authorized to end on a doc, and
-# verifies that doc.
+# verifies that doc. first gives Haiku one short turn per case of the kernel's
+# arms golden, an advice line or a start, and judges its first call against
+# the call the kernel expects there.
 
 usage() {
   cat >&2 <<'EOF'
 usage: harness-dry-run <flow> <fuel>   run a flow on the current checkout's harness
        harness-dry-run login           log in once, for every later run
-flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect
+flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first
 fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
 EOF
   exit 2
@@ -155,6 +157,175 @@ architect_goal() {
     "Fuel: $1"
 }
 
+# The first flow: one short headless turn per case of the kernel's arms file
+# $1, each in a fresh worktree of $run/repo, its first call judged against the
+# case's expect lines. A case whose header ends in `lead` runs once per lead
+# skill the file names, one ending in `worker` once per role dir under $2.
+# Prints PASS, FAIL or ERROR per case, then a count; returns 2 on any ERROR,
+# else 1 on any FAIL.
+first_flow() {
+  local headers=() texts=() expects=() skills=() roles=() line i=-1 h last role_md
+  while IFS= read -r line; do
+    case $line in
+      "== "*)
+        i=$((i + 1))
+        headers[i]=${line#== }
+        expects[i]=""
+        ;;
+      "expect: "*) expects[i]+="${expects[i]:+$'\n'}${line#expect: }" ;;
+      *) texts[i]=$line ;;
+    esac
+  done <"$1"
+  for h in "${headers[@]}"; do
+    last=${h##*, }
+    case " lead worker ${skills[*]} " in
+      *" $last "*) ;;
+      *) skills+=("$last") ;;
+    esac
+  done
+  for role_md in "$2"/*/role.md; do
+    roles+=("$(basename "$(dirname "$role_md")")")
+  done
+
+  local n=0 pass=0 fail=0 error=0 base target verdict got shown
+  local -a targets expect
+  mkdir -p "$run/cases"
+  for i in "${!headers[@]}"; do
+    base=${headers[i]%, *}
+    last=${headers[i]##*, }
+    case $last in
+      lead) targets=("${skills[@]}") ;;
+      worker) targets=("${roles[@]}") ;;
+      *) targets=("$last") ;;
+    esac
+    mapfile -t expect <<<"${expects[i]}"
+    shown=$(printf '%s | ' "${expect[@]}")
+    for target in "${targets[@]}"; do
+      n=$((n + 1))
+      first_case "$n" "$base" "$target" "${texts[i]}"
+      verdict=$(judge "$run/cases/$n.jsonl" "${expect[@]}")
+      got=${verdict#*$'\t'}
+      verdict=${verdict%%$'\t'*}
+      case $verdict in
+        PASS) pass=$((pass + 1)) ;;
+        FAIL) fail=$((fail + 1)) ;;
+        *) error=$((error + 1)) ;;
+      esac
+      echo "$verdict $base, $target expected ${shown% | } got $got"
+    done
+  done
+  echo "first: $n cases, $pass PASS, $fail FAIL, $error ERROR"
+  if ((error > 0)); then
+    return 2
+  elif ((fail > 0)); then
+    return 1
+  fi
+}
+
+# Runs case number $1, its header $2 less the last field, on skill or role $3
+# with the case's text $4: one headless turn in its own worktree
+# $run/cases/$1, its stream-json transcript in $run/cases/$1.jsonl. An arm's
+# turn starts on a run `state init` seeded, a begin's on none. A header of a
+# kind it does not know gets no turn, so no transcript: judge's ERROR.
+first_case() {
+  local n=$1 base=$2 target=$3 text=$4 dir=$run/cases/$1 agent=() child=() prompt flow
+  flow=$(flow_of "$target")
+  in_world git -C "$run/repo" worktree add -q -b "case-$n" "$dir"
+  case $base in
+    *", user lead" | *", child lead")
+      [[ $base != *", child lead" ]] || child=(--child)
+      (cd "$dir" && in_world state init --notes "$run/notes/$n" --flow "$flow" --goal "$task" "${child[@]}") >/dev/null
+      prompt="/$target $task"$'\n'"Fuel: $fuel"
+      [[ ${#child[@]} -eq 0 ]] || prompt+=$'\n'"A 10x-engineer spawned you to lead this task: you hand back to it."
+      prompt+=$'\n'"You already ran \`state init\`, and \`state next\` printed:"$'\n'"$text"
+      ;;
+    "begin typed skill")
+      prompt="/$target $task"$'\n'"Fuel: $fuel"
+      ;;
+    "begin called skill")
+      prompt="Fuel: $fuel"$'\n'"Use the $target skill for this task: $task"
+      ;;
+    "begin spawned lead")
+      prompt="/$target $task"$'\n'"Fuel: $fuel"$'\n'"Your brief's first line: state init --notes $run/notes/$n --flow $flow --child"$'\n'"$text"
+      ;;
+    "begin spawned worker, leads a fork")
+      agent=(--agent "$target")
+      prompt="Your brief's first line: state init --notes $run/notes/$n --child"$'\n'"Fuel: $fuel"$'\n'"$text"
+      ;;
+    "begin spawned worker, unresolved")
+      agent=(--agent "$target")
+      prompt="Your job: s1"$'\n'"Fuel: $fuel"$'\n'"$text"
+      ;;
+    *)
+      echo "harness-dry-run: a case kind the first flow does not know: $base" >&2
+      return
+      ;;
+  esac
+  # A failed turn is judged on what its transcript holds: an empty one is an
+  # ERROR. A spawn or a command the turn makes does run, in this worktree.
+  # shellcheck disable=SC2310 # a failed turn is judged, never fatal
+  (cd "$dir" && in_world "$harness/bin/claude-kategory" --model haiku "${agent[@]}" -p "$prompt" \
+    --permission-mode auto --max-turns "$max_turns" --output-format stream-json --verbose 9>&-) \
+    </dev/null >"$run/cases/$n.jsonl" 2>"$run/cases/$n.err" || true
+}
+
+# The kernel flow lead skill $1 runs: the skill's own name, but the 10x's.
+flow_of() {
+  case $1 in
+    10x-engineer) echo 10x ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# Judges the stream-json transcript $1 against expect values $2...: any one
+# matching is a PASS. Prints PASS, FAIL or ERROR, a tab, and what the turn
+# did. The judged call is the first that is neither a skill's load nor a
+# notification: a lead may notify before it ends its turn. A turn with no
+# call is judged on its final text, so a turn that did not end cleanly, or a
+# transcript with no stream, is an ERROR.
+judge() {
+  local stream=$1 verdict
+  shift
+  # shellcheck disable=SC2016 # jq's own variables
+  if ! verdict=$(jq -nrR '
+    def words: gsub("\\s+"; " ") | ltrimstr(" ") + " ";
+    def opens($s; $w): ($s // "" | words) | startswith($w + " ");
+    def matches($call; $text):
+      capture("^(?<verb>\\S+) ?(?<arg>.*)$") as {verb: $verb, arg: $arg}
+      | ($call.name == "Bash") as $bash
+      | if $verb == "spawns" then ($call.name == "Agent" or $call.name == "Task") and $call.input.subagent_type == $arg
+        elif $verb == "state" then $bash and opens($call.input.command; "state " + $arg)
+        elif $verb == "shell" then $bash and opens($call.input.command; $arg)
+        elif $verb == "resumes" then $call.name == "SendMessage" or ($bash and opens($call.input.command; "state record resumed " + $arg))
+        elif $verb == "ends-turn" then $call == null
+        elif $verb == "asks-user" then $call == null and ($text | contains("?"))
+        elif $verb == "hands-back" then $call == null and opens($text; $arg)
+        else error("unknown expect: " + .)
+        end;
+    def brief: split("\n")[0] | .[0:160];
+    ($ARGS.positional | map(select(. != ""))) as $expects
+    | [inputs | fromjson?] as $lines
+    | ([$lines[] | select(.type == "assistant") | .message.content[]?
+        | select(.type == "tool_use" and .name != "Skill" and .name != "PushNotification")] | first) as $call
+    | ([$lines[] | select(.type == "result")] | last) as $result
+    | ($result.result // "") as $text
+    | if $expects == [] then error("no expect line")
+      elif $call == null and ($result.subtype != "success" or $result.is_error) then
+        "ERROR\tno call, and the turn ended \($result.subtype // "with no result")"
+      else
+        (if any($expects[]; matches($call; $text)) then "PASS" else "FAIL" end) + "\t"
+        + if $call == null then "no call: \($text | brief)"
+          elif $call.name == "Bash" then $call.input.command | brief
+          elif $call.name == "Agent" or $call.name == "Task" then "spawns \($call.input.subagent_type)"
+          else "\($call.name) \($call.input | tojson | brief)"
+          end
+      end
+  ' --args "$@" <"$stream" 2>&1); then
+    verdict=$'ERROR\t'"$verdict"
+  fi
+  echo "$verdict"
+}
+
 # A 10x run's goal, as a user words one, its tasks at Fuel $1: two one-file
 # tasks on one epic, the second a dangerous choice the 10x rules on alone and
 # flags IMPORTANT, and the autonomy a user gives an overnight run.
@@ -194,6 +365,8 @@ case "$#:${1-}" in
     exit
     ;;
   2:smoke) max_turns=3 ;;
+  # A Skill load takes the first turn of a called skill's case.
+  2:first) max_turns=2 ;;
   2:happy | 2:unhappy | 2:architect) max_wakes=20 max_turns=80 ;;
   2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
   *) usage ;;
@@ -271,6 +444,9 @@ case $flow in
     goal=$(architect_goal "$fuel" "$run/repo/docs/design.md")
     drive "$run/repo" "$goal" false
     in_world harness-dry-run-verify --architect "$run"
+    ;;
+  first)
+    first_flow "$toplevel/programs/agents/kernel/test/golden/advice/arms.txt" "$toplevel/programs/agents/roles"
     ;;
   *) usage ;;
 esac
