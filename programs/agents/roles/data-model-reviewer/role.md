@@ -45,5 +45,5 @@ You change nothing: Bash is for reading and for cheap probes under `/tmp`.
 
 ## Output
 
-The bar's finding blocks, or `NONE`. Each `trigger` names what a record can
-now hold or lose; each `evidence` quotes the rule verbatim with its file.
+The bar's finding blocks, or `NONE`, each with the `trigger` and `evidence`
+of `data-model.md`.

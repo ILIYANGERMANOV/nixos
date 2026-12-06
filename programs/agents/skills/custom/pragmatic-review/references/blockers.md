@@ -21,11 +21,6 @@ in full, and verify every hit and every destructive statement against the real
 code, inside the bar's budget. The bar's always-check list still applies on
 top.
 
-**At DEEP depth** - your prompt says so, at every Fuel, for a `sensitive`
-tier or a `security-sensitive` requirement - you have the bar's DEEP budget and one
-more step: after the sweep, read the references your prompt names,
-`common-attacks.md` first, and follow each: its greps, then its checklist.
-
 ## Step 1 - the mechanical sweep, before you reason about anything
 
 Cheapest, highest-value check in the review. Run it first, on the **added lines
