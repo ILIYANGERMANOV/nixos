@@ -303,10 +303,6 @@ spec = describe "State.Protocol.Relay" $ do
     launched event = not (null [() | SelfResumed (SuccessorLaunched _) <- [event]])
     isLaunch step = not (null [() | SuccessorLaunched _ <- [step]])
 
-{- | A log of what a relay reads, among the restarts a session start logs;
-a quarter open with 40 to 60 handovers, about the cap.
--}
-
 -- | A log of sessions, some naming where they were launched, among other events.
 genSessions :: Gen [Event]
 genSessions =
@@ -324,6 +320,9 @@ repo = absolutePath "/home/u/repo"
 tenX :: AbsPath
 tenX = absolutePath "/home/u/.10x/r1"
 
+{- | A log of what a relay reads, among the restarts a session start logs;
+a quarter open with 40 to 60 handovers, about the cap.
+-}
 genLog :: Gen [Event]
 genLog = do
     bulk <- Gen.frequency [(3, pure 0), (1, Gen.int (Range.linear 40 60))]

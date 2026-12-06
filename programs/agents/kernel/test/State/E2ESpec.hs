@@ -617,11 +617,7 @@ spec = describe "the state binary" $ do
                 writeFile (repo.work </> "notes.md") "v2\n"
                 removeFile (repo.work </> "b.md")
                 handedOver <-
-                    succeeded
-                        =<< state
-                            bin
-                            repo
-                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    succeeded =<< state bin repo contextHandover
                 removeFile (repo.work </> "notes.md")
                 newer <- succeeded =<< state bin repo ["artifact", "show", run <> ":5"]
                 original <- succeeded =<< state bin repo ["artifact", "show", run <> ":4"]
@@ -643,11 +639,7 @@ spec = describe "the state binary" $ do
                 _ <- succeeded =<< state bin repo ["artifact", "notes.md", "--kind", "notes"]
                 removeFile notes
                 _ <-
-                    succeeded
-                        =<< state
-                            bin
-                            repo
-                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    succeeded =<< state bin repo contextHandover
                 resumed <- succeeded =<< state bin repo ["resume"]
                 shown <-
                     succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":3"]
@@ -686,11 +678,7 @@ spec = describe "the state binary" $ do
                 writeFile plan "the plan\n"
                 _ <- succeeded =<< state bin old ["artifact", plan, "--kind", "notes"]
                 _ <-
-                    succeeded
-                        =<< state
-                            bin
-                            old
-                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    succeeded =<< state bin old contextHandover
                 git repo ["worktree", "remove", "--force", old.work]
                 removeFile plan
                 new <- worktree repo "new"
@@ -3806,11 +3794,7 @@ spec = describe "the state binary" $ do
                                     "bind"
                                     (ranShell repo Null ("state init --notes " <> repo.notes) resumed)
                         _ <-
-                            succeeded
-                                =<< state
-                                    bin
-                                    repo
-                                    ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                            succeeded =<< state bin repo contextHandover
 
                         logged <- eventsOf ["session_started", "artifact"] repo run
                         ( [field "source" payload | ("session_started", payload) <- logged]
@@ -3854,11 +3838,7 @@ spec = describe "the state binary" $ do
                                 "handback"
                                 (reportedBy session (worker "e1" "Explore") (ready ""))
                     _ <-
-                        succeeded
-                            =<< state
-                                bin
-                                session
-                                ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                        succeeded =<< state bin session contextHandover
 
                     rows <- storedRows repo run
                     ( length rows > 5
@@ -3871,32 +3851,14 @@ spec = describe "the state binary" $ do
 
             describe "name the directory a relayed successor starts in" $ do
                 it "name where the run's lead was launched, a worktree apart from the run's" $ \repo -> do
-                    launched <- worktreeAt repo (repo.root </> "launched") "launched"
-                    _ <-
-                        initBound
-                            bin
-                            hookBin
-                            launched
-                            Null
-                            repo
-                            ["--notes", repo.notes, "--goal", "ship it"]
-                    _ <- succeeded =<< state bin repo contextHandover
+                    launched <- handedOverLaunchedApart bin hookBin repo
 
                     relayed <- succeeded =<< state bin repo relaySuccessor
 
                     relayed `shouldSatisfy` elem ("successor dir: " <> Text.pack launched.work)
 
                 it "name the run's worktree once the launch worktree is gone" $ \repo -> do
-                    launched <- worktreeAt repo (repo.root </> "launched") "launched"
-                    _ <-
-                        initBound
-                            bin
-                            hookBin
-                            launched
-                            Null
-                            repo
-                            ["--notes", repo.notes, "--goal", "ship it"]
-                    _ <- succeeded =<< state bin repo contextHandover
+                    launched <- handedOverLaunchedApart bin hookBin repo
                     git repo ["worktree", "remove", launched.work]
 
                     relayed <- succeeded =<< state bin repo relaySuccessor
@@ -4180,14 +4142,13 @@ spec = describe "the state binary" $ do
 
                 it "refuse a handover with no goal, then take it once the goal is logged" $ \repo -> do
                     _ <- startedRun bin repo
-                    let handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                     before' <- logLines bin repo
 
-                    refused <- state bin repo handover
+                    refused <- state bin repo contextHandover
                     after <- logLines bin repo
                     _ <-
                         succeeded =<< state bin repo ["record", "instructed", "goal", "fix the build"]
-                    taken <- succeeded =<< state bin repo handover
+                    taken <- succeeded =<< state bin repo contextHandover
 
                     ( refused.code
                         , filter (Text.isPrefixOf "fix: ") refused.err
@@ -4783,6 +4744,23 @@ relaySuccessor =
     , "--platform"
     , "linux"
     ]
+
+{- | A run in the repo's worktree, handed over, whose lead was launched in a
+worktree apart: that worktree.
+-}
+handedOverLaunchedApart :: FilePath -> FilePath -> Repo -> IO Repo
+handedOverLaunchedApart bin hookBin repo = do
+    launched <- worktreeAt repo (repo.root </> "launched") "launched"
+    _ <-
+        initBound
+            bin
+            hookBin
+            launched
+            Null
+            repo
+            ["--notes", repo.notes, "--goal", "ship it"]
+    _ <- succeeded =<< state bin repo contextHandover
+    pure launched
 
 -- | 'startedRun' with the user's goal, as a handover needs one.
 goalRun :: FilePath -> Repo -> IO Text

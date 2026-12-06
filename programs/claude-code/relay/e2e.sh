@@ -55,11 +55,11 @@ out=$(CLAUDE_PID=$predecessor "$relay" "$run" 1 "/engineer resume $run")
 echo "$out"
 
 # Then: the successor started in the repository, where the lead was
-# launched, with the prompt, the
-# predecessor's permission mode, a clean session environment and the
-# watchdog; the repository is trusted; the predecessor ended and the run's
-# log, in the worktree, tells both. The session's name holds a middle dot, written as bytes, as
-# the linter cannot print it.
+# launched, with the prompt, the predecessor's permission mode, a clean
+# session environment and the watchdog; the repository is trusted; the
+# predecessor ended and the run's log, in the worktree, tells both. The
+# session's name holds a middle dot, written as bytes, as the linter cannot
+# print it.
 dot=$'\xc2\xb7'
 for _ in $(seq 1 30); do
   state show | grep -q 'predecessor ended' && break

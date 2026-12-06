@@ -123,9 +123,9 @@ platform_of() {
 # successor, detached, in <dir>: only ever the dir the kernel names, as tmux
 # -c on a missing dir starts the session in $HOME instead, silently. Under
 # systemd its tmux server leaves this session's cgroup, which a Remote Control
-# server's stop would otherwise kill. It starts
-# in CLAUDE_RELAY_PERMISSION_MODE, the mode its flavor's wrapper saw the first
-# session start in, and inherits the variable for the relay after it.
+# server's stop would otherwise kill. It starts in CLAUDE_RELAY_PERMISSION_MODE,
+# the mode its flavor's wrapper saw the first session start in, and inherits
+# the variable for the relay after it.
 start_successor() {
   local dir=$1 tmux_name=$2 platform=$3 name=$4 prompt=$5
   local -a scope=() cleared=() mode=()

@@ -28,8 +28,8 @@ backend's own constant: `claude-code`, `opencode`) and, as `null` when its
 harness gives none, the session's transcript file (`transcript_path`, an
 absolute path) and the directory the session was launched in (`launch_dir`,
 an absolute path that stays put when the agent's shell changes directory,
-OpenTelemetry's `process.working_directory` of the harness). A sessionStart also names the model it asked for
-(`request_model`, `null` when none).
+OpenTelemetry's `process.working_directory` of the harness). A sessionStart
+also names the model it asked for (`request_model`, `null` when none).
 
 A beforeTool or afterTool names its tool call (`call`, the harness's own id of
 it, OpenTelemetry's `gen_ai.tool.call.id`), `null` when the harness gives none:
