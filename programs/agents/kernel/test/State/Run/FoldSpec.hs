@@ -2750,9 +2750,9 @@ userFacts = describe "the user's instructions and needs" $ do
             , [Instructed goal Nothing, Instructed rule (Just 1), Instructed goal (Just 1)]
             , [Noted "topic" "text" mempty, Instructed goal (Just 1)]
             ]
-            `shouldBe` [ Left (NoActiveInstruction 1)
-                       , Left (NoActiveInstruction 1)
-                       , Left (NoActiveInstruction 1)
+            `shouldBe` [ Left (NoActiveInstruction 1 GoalInstruction [])
+                       , Left (NoActiveInstruction 1 GoalInstruction [2])
+                       , Left (NoActiveInstruction 1 GoalInstruction [])
                        ]
 
     it "keeps a need open until its done, which closes it" $
@@ -2770,7 +2770,7 @@ userFacts = describe "the user's instructions and needs" $ do
             , [UserNeeded need, UserNeededDone 1 Nothing, UserNeededDone 1 Nothing]
             , [Noted "topic" "text" mempty, UserNeededDone 1 Nothing]
             ]
-            `shouldBe` [Left (NoOpenNeed 1), Left (NoOpenNeed 1), Left (NoOpenNeed 1)]
+            `shouldBe` [Left (NoOpenNeed 1 []), Left (NoOpenNeed 1 []), Left (NoOpenNeed 1 [])]
 
     it "takes a need's done after the run stopped" $
         (.needs) <$> replayed [UserNeeded need, Stopped halt, UserNeededDone 1 Nothing]

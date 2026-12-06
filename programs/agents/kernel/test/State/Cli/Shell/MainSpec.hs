@@ -402,7 +402,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state next: no run in this worktree - no state init ran here"
-                                   , "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+                                   , "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\""
                                    ]
                                )
 
@@ -456,7 +456,9 @@ spec = describe "state over the doubles" $ do
                                    , []
                                    ,
                                        [ "state record: ready.done - no such arrow out of gather"
-                                       , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                                       , "fix: state record gather.enough"
+                                   , "fix: state record gather.interview"
+                                   , "fix: state record gather.research"
                                        ]
                                    )
                     events <- loggedEvents world
@@ -465,7 +467,9 @@ spec = describe "state over the doubles" $ do
                     take 3 warned
                         `shouldBe` [ "RUN one option below"
                                    , "refused: ready.done - no such arrow out of gather"
-                                   , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                                   , "fix: state record gather.enough"
+                                   , "fix: state record gather.interview"
+                                   , "fix: state record gather.research"
                                    ]
 
             it
@@ -720,14 +724,14 @@ spec = describe "state over the doubles" $ do
                                        ( 2
                                        ,
                                            [ "state void: seq 9 - no line the run replays has it: none does, it is voided, or it is a void"
-                                           , "fix: state void <the seq of an event state dump prints> <why>"
+                                           , "fix: state void \"<seq>\" \"<why>\"  # the seq of a line state dump prints"
                                            ]
                                        )
                                    ,
                                        ( 2
                                        ,
                                            [ "state void: the void of 1 - the log without it does not replay: the log - its first line is not started"
-                                           , "fix: state void <the later line that needs it> <why>, then this one"
+                                           , "fix: state void \"<seq>\" \"<why>\" && state void 1 \"<why>\"  # the later line that needs it first"
                                            ]
                                        )
                                    ]
@@ -1010,7 +1014,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final  # with --row, --verdict as it needs"
                                    ]
                                )
                 recorded exited `shouldBe` ["pick.final -> describe"]
@@ -2286,7 +2290,7 @@ spec = describe "state over the doubles" $ do
                         ["engineer", "10x"]
 
                 [(r.code, r.out) | r <- ran]
-                    `shouldBe` [ (0, ["state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"])
+                    `shouldBe` [ (0, ["state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\""])
                                , (0, ["state init --notes \"$PWD\" --flow 10x"])
                                ]
 

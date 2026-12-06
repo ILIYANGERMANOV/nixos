@@ -76,7 +76,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state requirement: R1 - the run has no requirement of this id"
-                                   , "fix: state requirements lists the live ones by id"
+                                   , "fix: state requirement add --source plan \"<text>\"  # only if R1 was meant as a new requirement"
                                    ]
                                )
 
@@ -88,7 +88,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state requirement: R1 - it was dropped: a dropped requirement takes no change and no verdict"
-                                   , "fix: state requirements, then state requirement add --source plan|decision|security \"<text>\" for a new one"
+                                   , "fix: state requirement add --source plan \"<text>\"  # a new requirement in its place"
                                    ]
                                )
 
@@ -126,7 +126,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state record: the verdicts recorded - live requirements lack a verdict at their version now: R1 R3"
-                                   , "fix: state requirements, then one --verdict R<n>=<met|not-met|unverified> each"
+                                   , "fix: state record pick.final --verdict R1=\"<verdict>\" --verdict R3=\"<verdict>\"  # with the --row and --verdict flags it had"
                                    ]
                                )
 
@@ -136,7 +136,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state record: R2 - the run has no requirement of this id"
-                                   , "fix: state requirements lists the live ones by id"
+                                   , "fix: state requirement add --source plan \"<text>\"  # only if R2 was meant as a new requirement"
                                    ]
                                )
 
@@ -147,7 +147,7 @@ spec = describe "a run's requirements over the doubles" $ before newWorld $ do
                 `shouldReturn` ( 2
                                ,
                                    [ "state record: R2 - it was dropped: a dropped requirement takes no change and no verdict"
-                                   , "fix: state requirements, then state requirement add --source plan|decision|security \"<text>\" for a new one"
+                                   , "fix: state requirement add --source plan \"<text>\"  # a new requirement in its place"
                                    ]
                                )
 

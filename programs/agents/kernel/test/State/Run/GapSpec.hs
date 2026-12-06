@@ -141,7 +141,7 @@ spec = describe "State.Run.Gap" $ do
             move <- forAll genMove
             cover 5 "the started line" (n == 0)
             cover 50 "no line at all" (n > 1)
-            replayed [GapMoved n move] === Left (UnknownGap n)
+            replayed [GapMoved n move] === Left (UnknownGap n move [EventRef run 1])
 
         it "takes a move on a run that stopped" $
             fmap

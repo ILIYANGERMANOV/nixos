@@ -9,13 +9,14 @@ import Data.Foldable (toList)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hedgehog (Gen, annotateShow, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
-import State.Category.Graph (Node (..), OpenGraph (..))
+import State.Category.Graph (Node (..), OpenGraph (..), places)
 import State.Category.Step (EventName (..), OutcomeName (..))
 import State.Cli.Command (
     CommandRefusal (..),
@@ -34,6 +35,7 @@ import State.Run.Ask (Above (..), Kind (..), QId (..), Reply (..), qidText)
 import State.Run.Ask qualified as Ask
 import State.Run.Epic qualified as Epic
 import State.Run.Event (
+    InstructionKind (GoalInstruction),
     RefusalCode (..),
     RunId,
     SliceId,
@@ -44,6 +46,7 @@ import State.Run.Event (
     TaskId (..),
  )
 import State.Run.EventGen (
+    uri,
     absolutePath,
     epicNamed,
     fuelSet,
@@ -57,7 +60,7 @@ import State.Run.EventGen (
 import State.Run.Fold (Barred (..), Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..), sliceIdText)
-import State.Run.RunGen (g, loadSteps, runAt)
+import State.Run.RunGen (flowGraph, g, loadSteps, runAt)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Task qualified as Task
@@ -132,6 +135,18 @@ spec = do
             annotateShow missing
             assert (null missing)
 
+        it "fills each argument of a step's events with a slot, at every state of every flow" $
+            concat
+                [ problemsAt steps graph (At place) refusal
+                | flow <- [minBound .. maxBound]
+                , let graph = flowGraph flow
+                , place <- Set.toList (places graph)
+                , refusal <-
+                    NoEdge Out (EventName (StateName "nowhere") (OutcomeName "done"))
+                        : [OutOfBudget cap 1 | cap <- Map.elems graph.caps]
+                ]
+                `shouldBe` []
+
         it "names each slot in lowercase words joined by dashes, in angle brackets" $
             map slotName [minBound .. maxBound]
                 `shouldSatisfy` all (Text.all (\c -> isAsciiLower c || c `elem` ['-', '<', '>']))
@@ -141,9 +156,20 @@ filled: nothing for a line that runs as written. Read by the gate hook's own
 shell reader, every segment is a @cd@ or a @state@ command that parses.
 -}
 problems :: Steps -> CommandRefusal -> [(Text, Text, Text)]
-problems steps refusal =
+problems steps refusal = linesProblems steps refusal (fixesOf refusal)
+
+-- | 'problems' of a fold's refusal told at this node of this graph.
+problemsAt :: Steps -> OpenGraph -> Node -> Refusal -> [(Text, Text, Text)]
+problemsAt steps graph at refusal =
+    linesProblems
+        steps
+        (FoldRefused refusal)
+        (explainRefusal graph Balanced at (FoldRefused refusal)).fixes
+
+linesProblems :: Steps -> CommandRefusal -> NonEmpty Text -> [(Text, Text, Text)]
+linesProblems steps refusal fixes =
     [ (code, fix, problem)
-    | fix <- toList (fixesOf refusal)
+    | fix <- toList fixes
     , problem <- lineProblems (fill fix)
     ]
   where
@@ -155,10 +181,10 @@ problems steps refusal =
             | length found
                 /= length (filter isCd found) + length (stateCommands steps Nothing line)
             ]
-                <> ["it runs no command" | null found, code `notElem` noCommand]
+                <> ["it runs no command" | null found, code `notElem` exceptions]
                 <> ["a placeholder is left" | "<" `Text.isInfixOf` line]
                 <> ["a $ outside \"$PWD\"" | "$" `Text.isInfixOf` Text.replace "\"$PWD\"" "" line]
-                <> ["a bare view" | [only] <- [found], isView only, code `notElem` viewOnly]
+                <> ["a bare view" | [only] <- [found], isView only, code `notElem` exceptions]
                 <> [ "state next off the list"
                    | map (.tokens) found == [["state", "next"]]
                    , code `notElem` continues
@@ -169,7 +195,10 @@ problems steps refusal =
         _ -> False
 
 {- | Where the remedy is to go on with the run or wait for a worker: its fix
-is @state next@ (D3), and only these codes' may be.
+is @state next@ (D3), and only these codes' may be. A wrong child's or
+reviewer's id gets it too: the refusal holds only the id given, and @next@
+names the run's own. A gap or need to close gets it only when the run has
+none open; an event refused, only at a state that records none.
 -}
 continues :: [Text]
 continues =
@@ -203,33 +232,25 @@ continues =
     , "not_at_fan"
     , "span_not_open"
     , "epic_exists"
+    , "unknown_gap"
+    , "no_open_need"
+    , "outside_run_tree"
+    , "no_edge"
+    , "out_of_budget"
     ]
 
-{- | Where the value the fix needs is listed only by a view the refusal
-cannot hold (the run's gaps, needs, instructions or requirements), or the
-refused command is a query itself: its fix is that view, with what to do
-next in its comment.
+{- | The codes whose fix may be a bare view, or no command. A refused
+query's fix is a query that runs; an event no run stores is found in the
+run's lines, which no refusal holds; a missing file is written by the agent.
 -}
-viewOnly :: [Text]
-viewOnly =
-    [ "unknown_event"
-    , "outside_run_tree"
-    , "no_open_need"
-    , "no_active_instruction"
-    , "unknown_gap"
-    , "requirement_unjudged"
-    , "grouped_not_live"
-    , "groups_overlap"
-    , "requirement_ungrouped"
-    , "too_many_groups"
-    , "sql_not_read_only"
+exceptions :: [Text]
+exceptions =
+    [ "sql_not_read_only"
     , "sql_not_one_statement"
     , "sql_error"
+    , "unknown_event"
+    , "file_unreadable"
     ]
-
--- | Where no command makes the remedy: a missing file is written by the agent.
-noCommand :: [Text]
-noCommand = ["file_unreadable"]
 
 -- | The codes whose every fix but @state next@ names the refusal's question, task or slice.
 namesQid, namesTask, namesSlice :: [Text]
@@ -299,6 +320,14 @@ fill line =
         OwnerSlot -> "o"
         RepoSlot -> "r"
         SlugSlot -> "s"
+        PathSlot -> "/tmp/notes-x/plan one.md"
+        BaseSlot -> "main"
+        FuelSlot -> "balanced"
+        TierSlot -> "code"
+        CheckSlot -> "ci / build"
+        UrlSlot -> "https://github.com/o/r/issues/1"
+        VerdictSlot -> "met"
+        StateSlot -> "plan"
 
 -- | The ids a refusal names: the run's, its question, task, slice and reviewer.
 data Ids = Ids
@@ -331,9 +360,11 @@ genIds = do
         <*> genSliceId
         <*> pure (LaneId BlockersLane)
 
--- | Every refusal: one per constructor, then the reviewer's of the codes a slice shares.
+{- | Every refusal: one per constructor, then the reviewer's of the codes a
+slice shares, then those with nothing open to name.
+-}
 samplesWith :: Ids -> [CommandRefusal]
-samplesWith given = constructorSamples given <> reviewerVariants given
+samplesWith given = constructorSamples given <> reviewerVariants given <> noneOpen given
 
 {- | One refusal per constructor, in declaration order, but a fan-out's in
 the order the golden first listed them, each new one after them. A constructor added
@@ -345,7 +376,7 @@ constructorSamples given =
     map FoldRefused folds
         <> [ FileUnreadable (absolutePath "/work/gone.md")
            , UnknownEvent (EventRef given.run 9)
-           , OutsideRunTree (EventRef given.run 10) (runId "a1b2")
+           , OutsideRunTree (EventRef given.run 10) (runId "a1b2") [EventRef (runId "a1b2") 3]
            , SqlRefused SqlNotReadOnly
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
@@ -426,25 +457,26 @@ constructorSamples given =
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists given.reviewer)))
         , ReviewerRefused
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped given.reviewer)))
-        , Unjudged (requirement :| [])
-        , Ungroupable (Requirement.NotLive (requirement :| []))
-        , Ungroupable (Requirement.Overlapping (requirement :| []))
-        , Ungroupable (Requirement.Ungrouped (requirement :| []))
-        , Ungroupable (Requirement.TooManyGroups 2 1)
+        , Unjudged (EventName (StateName "pick") (OutcomeName "final")) (requirement :| [])
+        , Ungroupable live (Requirement.NotLive (requirementId 9 :| []))
+        , Ungroupable live (Requirement.Overlapping (requirement :| []))
+        , Ungroupable live (Requirement.Ungrouped (requirement :| []))
+        , Ungroupable live (Requirement.TooManyGroups 2 1)
         , SweptAlone
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
-        , UnknownGap 5
+        , UnknownGap 5 (Gap.Close (Gap.WontFix (oneLine "it's out of scope"))) [EventRef run 4]
         , GapClosed (EventRef run 5) (Gap.WontFix (oneLine "out of scope"))
         , SpanNotOpen (SpanId 6)
         , EpicRefused (Epic.EpicExists epic)
         , EpicRefused (Epic.EpicNotOpen epic)
         , EpicRefused (Epic.EpicNotReady epic)
         , EpicRefused (Epic.UnknownEpic epic)
-        , NoActiveInstruction 7
-        , NoOpenNeed 8
+        , NoActiveInstruction 7 GoalInstruction [3, 6]
+        , NoOpenNeed 8 [EventRef run 2]
         ]
+    live = [requirement, requirementId 2]
     cap = case Map.elems g.caps of
         first : _ -> first
         [] -> error "the engineer's graph has no cap"
@@ -463,6 +495,16 @@ reviewerVariants given =
         , Work.OutOfSuccessors given.reviewer (Work.Revision 1)
         , Work.NeverSent given.reviewer (Work.Revision 1)
         ]
+
+-- | The refusals that name what is open, with none open.
+noneOpen :: Ids -> [CommandRefusal]
+noneOpen given =
+    [ FoldRefused (UnknownGap 5 (Gap.Propose (uri "https://github.com/o/r/pull/7")) [])
+    , FoldRefused (NoActiveInstruction 7 GoalInstruction [])
+    , FoldRefused (NoOpenNeed 8 [])
+    , OutsideRunTree (EventRef given.run 10) (runId "a1b2") []
+    , FoldRefused (Ungroupable [] (Requirement.NotLive (requirement :| [])))
+    ]
 
 requirement :: Requirement.RequirementId
 requirement = requirementId 1

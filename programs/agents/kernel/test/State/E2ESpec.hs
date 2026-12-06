@@ -1485,7 +1485,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final  # with --row, --verdict as it needs"
                                    ]
                                )
                 exited <- succeeded =<< state bin repo ["record", "pick.final"]
@@ -3916,7 +3916,7 @@ spec = describe "the state binary" $ do
                     replyField "reason" said
                         `shouldSatisfy` maybe
                             False
-                            ( "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                            ( "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
                                 `Text.isSuffixOf`
                             )
 
@@ -3935,7 +3935,7 @@ spec = describe "the state binary" $ do
                                         <> run
                                         <> " takes run "
                                         <> run
-                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
                                   )
                                     `Text.isSuffixOf`
                                 )
