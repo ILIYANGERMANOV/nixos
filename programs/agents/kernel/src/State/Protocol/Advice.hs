@@ -25,6 +25,7 @@ module State.Protocol.Advice (
     drained,
     handedOn,
     deliver,
+    reopenRetry,
     deliverMore,
     handsBack,
     resumeFresh,
@@ -1769,12 +1770,7 @@ deliver start = \case
     TriageStop child task stop ->
         "RUN "
             <> foldMap
-                ( \t ->
-                    "state retry "
-                        <> taskIdText t
-                        <> " --why <w> | state retry "
-                        <> taskIdText t
-                        <> " --reopen --why <w> | "
+                ( \t -> "state retry " <> taskIdText t <> " --why <w> | " <> reopenRetry t <> " | "
                 )
                 task
             <> askFrom (runIdText child) (stopLine stop)
@@ -1821,6 +1817,10 @@ deliver start = \case
                     then " --basis <event-id>|obvious:<why>"
                     else ""
                )
+
+-- | The command that reopens the task's stopped child under its id.
+reopenRetry :: TaskId -> Text
+reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why <w>"
 
 {- | The unindented lines after the advice's first: each other action it
 takes at once, none when the first hands the run back, which ends its turn.

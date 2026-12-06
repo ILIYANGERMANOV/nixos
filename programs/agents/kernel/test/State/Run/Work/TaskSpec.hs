@@ -905,12 +905,11 @@ paired n (fan, kids) step = case step of
             , spawned n [] (childFor ("c" <> tshow n) t1) fan
             , Right (fan, kids <> [(run, RunActive)])
             )
-    ChildStops i -> on i (handedBack' (Ended stop)) (transition (Stops stop))
+    ChildStops i -> on i (\run -> handedBack run (Ended stop) fan) (transition (Stops stop))
     LeadTriages i -> on i (\run -> Right (triaged run fan)) Right
     LeadReopens i -> on i (\run -> resumed n run fan) (transition Reopens)
   where
     stop = Stop Replan "the lead died"
-    handedBack' said run = handedBack run said fan
     on i lead child = case drop (i `mod` max 1 (length kids)) kids of
         (run, standing) : _ ->
             ( step

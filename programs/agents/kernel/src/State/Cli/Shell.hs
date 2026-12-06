@@ -3221,10 +3221,9 @@ retryPlan state next task retrying why = case (retrying, retryOf state task) of
                                 <> " "
                                 <> answer
                                 <> "\n\n"
-                                <> briefOf later found
+                                <> taskBrief later (Fold.taskFan later found.id) found
                             )
                 )
-    briefOf after found = taskBrief after (Fold.taskFan after found.id) found
 
 {- | What a recording takes from the file it names, read before the lock:
 the artifact it registers and the line naming a file it may not read. The
@@ -3373,7 +3372,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
                         BadInput
                         ("resuming child " <> runIdText child)
                         "it stopped: only a reopen resumes it, and writes its own log too"
-                        ("state retry " <> taskIdText ref.task <> " --reopen --why <w>")
+                        (Advice.reopenRetry ref.task)
                     )
         ref -> Right (event ref)
     AddsTask task -> Right (TaskAdded (Fold.addedTo state n) task)
