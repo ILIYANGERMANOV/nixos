@@ -254,7 +254,7 @@ SPAWN fixer background: no
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: low
-Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
+Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -538,7 +538,7 @@ SPAWN fixer background: no
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: balanced
-Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
+Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -820,7 +820,7 @@ SPAWN fixer background: no
   outcomes:
     simplify_pr.done - on to await_ci
   fuel: max
-Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.
+Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.
 
 == await_ci
 HANDBACK AWAIT ci the PR
