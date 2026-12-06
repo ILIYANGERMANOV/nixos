@@ -558,9 +558,9 @@ spec = describe "State.Run.Fold" $ do
             after reviewAgents (planted <> reviewed g1 <> reviewed g2)
                 `shouldBe` Right (Just (StateName "refactor"))
         it
-            "leaves the review agents' await at a real hand-back that replaces a closing message" $
-            let reviewer = AgentRole "reviewer"
-                briefed =
+            "leaves the review agents' await at a real hand-back that replaces a closing message"
+            $ let reviewer = AgentRole "reviewer"
+                  briefed =
                     SpanStarted
                         ( SpanStart
                             reviewer
@@ -569,19 +569,32 @@ spec = describe "State.Run.Fold" $ do
                             Nothing
                             Nothing
                         )
-                closed =
+                  closed =
                     planted
                         <> reviewed g1
                         <> [briefed, SpanEnded (SpanId 5) (FinalMessage "Looks fine.") unreported]
-                reviewing events =
+                  reviewing events =
                     atName <$> replay (awaitingBy reviewer reviewAgents) (logOf (started :| events))
-             in ( reviewing closed
-                , reviewing
-                    ( closed
-                        <> [SpanEnded (SpanId 5) (WithHandback ReadyWord "READY reviewed") unreported]
-                    )
-                )
+               in ( reviewing closed
+                  , reviewing
+                        ( closed
+                            <> [SpanEnded (SpanId 5) (WithHandback ReadyWord "READY reviewed") unreported]
+                        )
+                  )
                     `shouldBe` (Right (Just (StateName "review_agents")), Right (Just (StateName "refactor")))
+        it "leaves an agents' await at a reopen when its spans all ended while stopped" $
+            let briefed =
+                    SpanStarted
+                        (SpanStart implementer (Harness "claude-code") "fix it" Nothing Nothing)
+                endedStopped =
+                    [ briefed
+                    , Stopped (Stop Blocked "why")
+                    , SpanEnded (SpanId 1) (WithHandback ReadyWord "READY fixed") unreported
+                    ]
+             in ( after "others" endedStopped
+                , after "others" (endedStopped <> [Reopened "fixed"])
+                )
+                    `shouldBe` (Right (Just (StateName "others")), Right (Just (StateName "refactor")))
         it "leaves another group's await whatever slices and reviewers are open" $
             after "others" (sliced <> planted)
                 `shouldBe` Right (Just (StateName "refactor"))

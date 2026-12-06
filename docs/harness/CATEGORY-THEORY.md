@@ -355,7 +355,8 @@ Before its edge, each line meets one total table, the run's lifecycle
 | `Reopens` | refused `not_stopped` | `RunActive` | refused `after_finish` |
 
 A stop freezes the run: it writes the standing and nothing else, so its
-questions, tasks and place survive. A `reopened` thaws it. No row leaves
+questions, tasks and place survive. A `reopened` thaws it, and an
+await the spans emptied while it was stopped is left then. No row leaves
 `RunFinished`. A new standing is a column, a new event one row.
 
 ## The principles we build with

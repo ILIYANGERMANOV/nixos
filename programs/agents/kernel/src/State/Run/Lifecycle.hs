@@ -3,7 +3,9 @@ the run stands ('effectOf'), and which standing it leaves ('transition').
 A new standing is a few rows here, and a new event one row.
 
 A stop freezes the run and a @reopened@ thaws it: neither changes anything
-else the run knows. Nothing leaves 'RunFinished'.
+else the run knows, but a reopen leaves an await whose spans all ended
+while the run was stopped.
+Nothing leaves 'RunFinished'.
 -}
 module State.Run.Lifecycle (
     Standing (..),
