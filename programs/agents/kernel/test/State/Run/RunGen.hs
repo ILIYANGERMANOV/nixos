@@ -19,6 +19,7 @@ module State.Run.RunGen (
     breakdownJson,
     taskJson,
     taskAddArgs,
+    resumeTail,
     breakdownArgs,
     childOf,
     refTo,
@@ -266,6 +267,11 @@ breakdownArgs tasks =
     ["override", "breakdown", "the", "plan", "is", "agreed"]
         : map taskAddArgs tasks
             <> [["record", "breakdown.done"]]
+
+-- | What a @RESUME@ line ends with: the child's record, then its resume.
+resumeTail :: Text -> Text
+resumeTail child =
+    " - run state record resumed " <> child <> ", then resume it as your skill says"
 
 {- | @state task add@'s arguments for this task, every option given, so the
 task it records is this one whole.

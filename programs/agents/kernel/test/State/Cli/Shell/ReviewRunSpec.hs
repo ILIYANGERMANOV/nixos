@@ -206,7 +206,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 take 3 waiting
                     `shouldBe` [ "RUN wait for each reviewer"
                                , "  at review_agents: 1 of 2 reviewers done"
-                               , "  the await ends by itself once every reviewer is done"
+                               , "  next: the await ends by itself once every reviewer is done"
                                ]
                 take 1 judging
                     `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
@@ -336,7 +336,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             grouped world
             advice <- succeeded =<< state world ["next"]
             advice
-                `shouldContain` [ "  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state reviewer spawned <id> once"
+                `shouldContain` [ "  if a hook missed: after the spawn, if state next does not count it running, run state reviewer spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback reviewer --reviewer <id>"
                                 ]
 
         it

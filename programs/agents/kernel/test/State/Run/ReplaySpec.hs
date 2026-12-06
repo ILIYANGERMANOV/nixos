@@ -99,7 +99,8 @@ spec = describe "an in-flight log, as stored" $ do
             , (g, textVerdicts)
             ]
         , let state = snd (replayed graph rows)
-        , violation <- lint state (printed state (advise steps graph nothingRead state))
+        , let advice = advise steps graph nothingRead state
+        , violation <- lint state advice (printed state advice)
         ]
             `shouldBe` []
     it

@@ -15,14 +15,12 @@ A hook logs the user's request as the run's goal; if `state resume` shows
 `goal: none`, run the command it prints with the user's original request,
 or ask the user; never `resume <run>`.
 
-**Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`
-once; a child run's init records its own spawn. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, pipe it into `state handback <role>` if you recorded its
-spawn by hand, or if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it);
-otherwise never.
+**Hooks are best effort.** A worker's hand-back line lands in its own
+transcript, so the hooks may miss it. If a hook missed: after the spawn, if
+`state next` does not count it running, run `state record <step>.spawned`
+once; at its hand-back, if you recorded its spawn by hand or `state next`
+still counts it running, pipe it into `state handback <role>`; a child run's
+init records its own spawn.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who
 decides; you make their intent real. Every task ends merged, kept (a round on
@@ -104,10 +102,10 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   |---|---|
   | `SPAWN engineer --task <id> background: yes\|no` | Engineers: Spawn |
   | `SPAWN 10x --task <id> background: yes\|no` | Engineers: Spawn, a 10x child |
-  | `RESUME <child> with the answer to <qid>: <a>`, or a fresh agent | Engineers: Resume |
+  | `RESUME <child> with the answer to <qid>: <answer>`, or a fresh agent | Engineers: Resume |
   | `AWAIT ci <PR>...` | Engineers: CI |
-  | `AWAIT children <task>...` | end the turn: a hand-back wakes you |
-  | `AWAIT merge <task\|PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
+  | `AWAIT children: tasks <task>...` | end the turn: a hand-back wakes you |
+  | `AWAIT merge tasks <task>...`, `AWAIT merge <PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
   | `triage: <status>`, `RUN state ask ... - triage:` | Failures |
 
   A child's `state` records its hand-back in your run; `state next` names

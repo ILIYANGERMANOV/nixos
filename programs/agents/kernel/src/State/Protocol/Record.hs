@@ -304,7 +304,7 @@ spawnChildOption lead child =
     Option
         { command = "state brief " <> roleText (Role.role child).name
         , means =
-            "record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn "
+            "record nothing: the child's state init moves this run on; fill in the brief and spawn "
                 <> spawned
                 <> " with it"
         , starts = BriefsChild

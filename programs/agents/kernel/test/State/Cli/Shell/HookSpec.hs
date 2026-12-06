@@ -35,7 +35,7 @@ import State.Run.Event (
     tookIn,
     verbatimText,
  )
-import State.Run.RunGen (plainTask)
+import State.Run.RunGen (plainTask, resumeTail)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
@@ -1313,6 +1313,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldContain` [ "  RESUME "
                                         <> child
                                         <> " stopped, no hand-back: a fresh engineer from its notes /child"
+                                        <> resumeTail child
                                     ]
 
             it "records nothing in a child run at the stop of a worker its lead spawned" $ \world -> do

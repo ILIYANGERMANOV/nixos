@@ -8,7 +8,8 @@ reviewers:
 
 == state next
 RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]...
-  at judge: a step you run - do the task below, run the option that fits its result, then state next
+  at judge: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to handback
   fuel: balanced

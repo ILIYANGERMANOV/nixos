@@ -1,6 +1,7 @@
 == fuel
 RUN state record fuel.set low
-  at fuel: a step you run - do the task below, run the option that fits its result, then state next
+  at fuel: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record fuel.set low - on to architect
   fuel: low
@@ -9,7 +10,8 @@ The Fuel given: low. Record it, unless the request names another.
 
 == architect
 RUN one option below
-  at architect: a branch you pick - take one option below, then state next
+  at architect: a branch you pick
+  next: take one option below, then state next
   options:
     state record architect.discuss - on to discuss
     state record architect.doc - on to doc
@@ -34,7 +36,8 @@ Review: spawn a review-lead on the code the talk names, in the background or not
 
 == architect/researchers
 RUN end your turn
-  at architect/researchers: children at work - each runs on its own; do what each unindented line says, then state next
+  at architect/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: low
@@ -45,7 +48,8 @@ RUN end your turn
 
 == architect/notes
 RUN state record architect/notes.done
-  at architect/notes: a step you run - do the task below, run the option that fits its result, then state next
+  at architect/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record architect/notes.done - on to review/reviewers
   fuel: low
@@ -57,7 +61,9 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record architect/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+  at architect/research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record architect/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
   outcomes:
     spawned - back to architect, the architect loop's next round
   fuel: low
@@ -69,7 +75,8 @@ Gather: spawn a researcher per open fact group, in the background or not as its 
 
 == discuss
 RUN one option below
-  at discuss: a step you run - do the task below, run the option that fits its result, then state next
+  at discuss: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state ask --kind <Design|Scope> <question> - one question to the user, explained first and answered before the next
     state record discuss.asked - back to architect, the architect loop's next round
@@ -82,7 +89,8 @@ Discuss: this round's design questions one at a time, each through `state ask` a
 
 == explain
 RUN state record explain.done
-  at explain: a step you run - do the task below, run the option that fits its result, then state next
+  at explain: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record explain.done - back to architect, the architect loop's next round
   fuel: low
@@ -94,7 +102,9 @@ Explain: answer at the level the question needs, as the skill says, and note eac
 
 == review/review_code
 SPAWN review-lead background: no
-  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record review/review_code.spawned once; after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+  at review/review_code: a step a review-lead subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record review/review_code.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead
   outcomes:
     spawned - back to architect, the architect loop's next round
   fuel: low
@@ -106,7 +116,8 @@ Review: spawn a review-lead on the code the talk names, in the background or not
 
 == ticket
 RUN state record ticket.written <url>
-  at ticket: a step you run - do the task below, run the option that fits its result, then state next
+  at ticket: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record ticket.written <url> - back to architect, the architect loop's next round
   fuel: low
@@ -118,7 +129,8 @@ Issue: write the design so far into the issue the request named, or a new one, a
 
 == doc
 RUN state record doc.written <path>
-  at doc: a step you run - do the task below, run the option that fits its result, then state next
+  at doc: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record doc.written <path> - back to architect, the architect loop's next round
   fuel: low
@@ -130,7 +142,8 @@ Doc: write or edit a markdown file where the user asks, in the repo or the notes
 
 == brief
 ASK Confirm the engineer's brief: confirmed, or adjusted?
-  at brief: a step you run - do the task below, run the option that fits its result, then state next
+  at brief: a step you run
+  next: do the task below, run the option that fits its result, then state next
   outcomes:
     state record brief.adjusted - back to architect, the architect loop's next round
     state record brief.confirmed - on to spawn_delegates
@@ -143,9 +156,10 @@ Brief: write the child engineer's brief, as the skill says, and present it. Run 
 
 == spawn_delegates
 RUN state brief engineer
-  at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  at spawn_delegates: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer with it in the foreground
+    state brief engineer - record nothing: the child's state init moves this run on; fill in the brief and spawn an engineer with it in the foreground
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
@@ -154,14 +168,16 @@ RUN state brief engineer
 
 == review/reviewers
 RUN end your turn
-  at review/reviewers: children at work - each runs on its own; do what each unindented line says, then state next
+  at review/reviewers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: low
 
 == delegates
 RUN end your turn
-  at delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  at delegates: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: low
@@ -169,7 +185,8 @@ RUN end your turn
 
 == fuel
 RUN state record fuel.set balanced
-  at fuel: a step you run - do the task below, run the option that fits its result, then state next
+  at fuel: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record fuel.set balanced - on to architect
   fuel: balanced
@@ -178,7 +195,8 @@ The Fuel given: balanced. Record it, unless the request names another.
 
 == architect
 RUN one option below
-  at architect: a branch you pick - take one option below, then state next
+  at architect: a branch you pick
+  next: take one option below, then state next
   options:
     state record architect.discuss - on to discuss
     state record architect.doc - on to doc
@@ -203,7 +221,8 @@ Review: spawn a review-lead on the code the talk names, in the background or not
 
 == architect/researchers
 RUN end your turn
-  at architect/researchers: children at work - each runs on its own; do what each unindented line says, then state next
+  at architect/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
@@ -214,7 +233,8 @@ RUN end your turn
 
 == architect/notes
 RUN state record architect/notes.done
-  at architect/notes: a step you run - do the task below, run the option that fits its result, then state next
+  at architect/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record architect/notes.done - on to review/reviewers
   fuel: balanced
@@ -226,7 +246,9 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record architect/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+  at architect/research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record architect/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
   outcomes:
     spawned - back to architect, the architect loop's next round
   fuel: balanced
@@ -238,7 +260,8 @@ Gather: spawn a researcher per open fact group, in the background or not as its 
 
 == discuss
 RUN one option below
-  at discuss: a step you run - do the task below, run the option that fits its result, then state next
+  at discuss: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state ask --kind <Design|Scope> <question> - one question to the user, explained first and answered before the next
     state record discuss.asked - back to architect, the architect loop's next round
@@ -251,7 +274,8 @@ Discuss: this round's design questions one at a time, each through `state ask` a
 
 == explain
 RUN state record explain.done
-  at explain: a step you run - do the task below, run the option that fits its result, then state next
+  at explain: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record explain.done - back to architect, the architect loop's next round
   fuel: balanced
@@ -263,7 +287,9 @@ Explain: answer at the level the question needs, as the skill says, and note eac
 
 == review/review_code
 SPAWN review-lead background: no
-  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record review/review_code.spawned once; after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+  at review/review_code: a step a review-lead subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record review/review_code.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead
   outcomes:
     spawned - back to architect, the architect loop's next round
   fuel: balanced
@@ -275,7 +301,8 @@ Review: spawn a review-lead on the code the talk names, in the background or not
 
 == ticket
 RUN state record ticket.written <url>
-  at ticket: a step you run - do the task below, run the option that fits its result, then state next
+  at ticket: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record ticket.written <url> - back to architect, the architect loop's next round
   fuel: balanced
@@ -287,7 +314,8 @@ Issue: write the design so far into the issue the request named, or a new one, a
 
 == doc
 RUN state record doc.written <path>
-  at doc: a step you run - do the task below, run the option that fits its result, then state next
+  at doc: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record doc.written <path> - back to architect, the architect loop's next round
   fuel: balanced
@@ -299,7 +327,8 @@ Doc: write or edit a markdown file where the user asks, in the repo or the notes
 
 == brief
 ASK Confirm the engineer's brief: confirmed, or adjusted?
-  at brief: a step you run - do the task below, run the option that fits its result, then state next
+  at brief: a step you run
+  next: do the task below, run the option that fits its result, then state next
   outcomes:
     state record brief.adjusted - back to architect, the architect loop's next round
     state record brief.confirmed - on to spawn_delegates
@@ -312,9 +341,10 @@ Brief: write the child engineer's brief, as the skill says, and present it. Run 
 
 == spawn_delegates
 RUN state brief engineer
-  at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  at spawn_delegates: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer with it in the foreground
+    state brief engineer - record nothing: the child's state init moves this run on; fill in the brief and spawn an engineer with it in the foreground
   fuel: balanced
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
@@ -323,14 +353,16 @@ RUN state brief engineer
 
 == review/reviewers
 RUN end your turn
-  at review/reviewers: children at work - each runs on its own; do what each unindented line says, then state next
+  at review/reviewers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
 
 == delegates
 RUN end your turn
-  at delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  at delegates: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: balanced
@@ -338,7 +370,8 @@ RUN end your turn
 
 == fuel
 RUN state record fuel.set max
-  at fuel: a step you run - do the task below, run the option that fits its result, then state next
+  at fuel: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record fuel.set max - on to architect
   fuel: max
@@ -347,7 +380,8 @@ The Fuel given: max. Record it, unless the request names another.
 
 == architect
 RUN one option below
-  at architect: a branch you pick - take one option below, then state next
+  at architect: a branch you pick
+  next: take one option below, then state next
   options:
     state record architect.discuss - on to discuss
     state record architect.doc - on to doc
@@ -372,7 +406,8 @@ Review: spawn a review-lead on the code the talk names, in the background or not
 
 == architect/researchers
 RUN end your turn
-  at architect/researchers: children at work - each runs on its own; do what each unindented line says, then state next
+  at architect/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: max
@@ -383,7 +418,8 @@ RUN end your turn
 
 == architect/notes
 RUN state record architect/notes.done
-  at architect/notes: a step you run - do the task below, run the option that fits its result, then state next
+  at architect/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record architect/notes.done - on to review/reviewers
   fuel: max
@@ -395,7 +431,9 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 
 == architect/research
 SPAWN researcher background: no
-  at architect/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record architect/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+  at architect/research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record architect/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
   outcomes:
     spawned - back to architect, the architect loop's next round
   fuel: max
@@ -407,7 +445,8 @@ Gather: spawn a researcher per open fact group, in the background or not as its 
 
 == discuss
 RUN one option below
-  at discuss: a step you run - do the task below, run the option that fits its result, then state next
+  at discuss: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state ask --kind <Design|Scope> <question> - one question to the user, explained first and answered before the next
     state record discuss.asked - back to architect, the architect loop's next round
@@ -420,7 +459,8 @@ Discuss: this round's design questions one at a time, each through `state ask` a
 
 == explain
 RUN state record explain.done
-  at explain: a step you run - do the task below, run the option that fits its result, then state next
+  at explain: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record explain.done - back to architect, the architect loop's next round
   fuel: max
@@ -432,7 +472,9 @@ Explain: answer at the level the question needs, as the skill says, and note eac
 
 == review/review_code
 SPAWN review-lead background: no
-  at review/review_code: a step a review-lead subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record review/review_code.spawned once; after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+  at review/review_code: a step a review-lead subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record review/review_code.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead
   outcomes:
     spawned - back to architect, the architect loop's next round
   fuel: max
@@ -444,7 +486,8 @@ Review: spawn a review-lead on the code the talk names, in the background or not
 
 == ticket
 RUN state record ticket.written <url>
-  at ticket: a step you run - do the task below, run the option that fits its result, then state next
+  at ticket: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record ticket.written <url> - back to architect, the architect loop's next round
   fuel: max
@@ -456,7 +499,8 @@ Issue: write the design so far into the issue the request named, or a new one, a
 
 == doc
 RUN state record doc.written <path>
-  at doc: a step you run - do the task below, run the option that fits its result, then state next
+  at doc: a step you run
+  next: do the task below, run the option that fits its result, then state next
   options:
     state record doc.written <path> - back to architect, the architect loop's next round
   fuel: max
@@ -468,7 +512,8 @@ Doc: write or edit a markdown file where the user asks, in the repo or the notes
 
 == brief
 ASK Confirm the engineer's brief: confirmed, or adjusted?
-  at brief: a step you run - do the task below, run the option that fits its result, then state next
+  at brief: a step you run
+  next: do the task below, run the option that fits its result, then state next
   outcomes:
     state record brief.adjusted - back to architect, the architect loop's next round
     state record brief.confirmed - on to spawn_delegates
@@ -481,9 +526,10 @@ Brief: write the child engineer's brief, as the skill says, and present it. Run 
 
 == spawn_delegates
 RUN state brief engineer
-  at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  at spawn_delegates: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer with it in the foreground
+    state brief engineer - record nothing: the child's state init moves this run on; fill in the brief and spawn an engineer with it in the foreground
   fuel: max
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
@@ -492,14 +538,16 @@ RUN state brief engineer
 
 == review/reviewers
 RUN end your turn
-  at review/reviewers: children at work - each runs on its own; do what each unindented line says, then state next
+  at review/reviewers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: max
 
 == delegates
 RUN end your turn
-  at delegates: children at work - each runs on its own; do what each unindented line says, then state next
+  at delegates: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   options:
     end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
   fuel: max

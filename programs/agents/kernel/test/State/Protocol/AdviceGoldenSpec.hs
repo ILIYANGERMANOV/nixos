@@ -25,6 +25,7 @@ import State.FlowName (flowText, ledFlow)
 import State.Golden (golden)
 import State.Protocol.Advice (
     Action (..),
+    Advice,
     Assignment (..),
     End (..),
     Expected,
@@ -36,7 +37,7 @@ import State.Protocol.Advice (
     nothingRead,
  )
 import State.Protocol.Advice qualified as Advice (Action (Stopped))
-import State.Protocol.AdviceLint (lint)
+import State.Protocol.AdviceLint (firstLineProblems, lint)
 import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
@@ -142,10 +143,18 @@ spec = describe "the advice at every state" $ do
         golden "advice/architect.txt" (Text.unlines (map blocks architect))
     it "of every flow the goldens pin breaks no advice lint rule" $
         [ (title, violation)
-        | Printout title run text <-
+        | Printout title run advice <-
             concat engineer <> tenX <> slices <> review <> concat architect
-        , violation <- lint run text
+        , violation <- lint run advice (printed run advice)
         ]
+            `shouldBe` []
+    it
+        "of each action's first line, as a user's lead and a child's deliver it, breaks no advice lint rule"
+        $ [ (action, problem)
+          | action <- arms
+          , from <- [userLead, childLead]
+          , problem <- firstLineProblems from action (deliver from action)
+          ]
             `shouldBe` []
     it
         "of each action, as a user's lead and a child's deliver it, and of each start, with the call each expects, is as pinned"
@@ -211,7 +220,7 @@ data Scene = Scene Text Fuel [Event]
 -- | What @state next@ prints for a scene, under its title.
 slicesAt :: Steps -> Scene -> Printout
 slicesAt steps (Scene title fuel events) =
-    Printout title run (printed run (advise steps g noFacts run))
+    Printout title run (advise steps g noFacts run)
   where
     run = runAt (fuelSet fuel : toSlice <> events)
 
@@ -340,12 +349,15 @@ armLines steps action =
   where
     (name, flow) = armOf action
     who = Skill flow
-    userLead = start {interface = Set.fromList [minBound .. maxBound]}
-    childLead =
-        start
-            { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
-            , interface = Set.empty
-            }
+
+-- | A user's lead, whose interface can do anything, and a fan-out child's, which can do nothing of its own.
+userLead, childLead :: Start
+userLead = start {interface = Set.fromList [minBound .. maxBound]}
+childLead =
+    start
+        { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
+        , interface = Set.empty
+        }
 
 -- | One action per arm of 'deliver', 'Run' with one option and with several.
 arms :: [Action]
@@ -472,7 +484,7 @@ everyState steps flowGraph run =
     [ Printout
         (stateNameText (placeName place))
         moved
-        (printed moved (advise steps flowGraph noFacts moved))
+        (advise steps flowGraph noFacts moved)
     | place <- Set.toList (places flowGraph)
     , -- A parallel's fork state and a pure join pass at once: no run rests there.
     isNothing (forkPasses flowGraph place <|> joinPasses flowGraph place)
@@ -480,11 +492,11 @@ everyState steps flowGraph run =
     ]
 
 -- | What @state next@ prints for a run, under its title.
-data Printout = Printout Text RunState Text
+data Printout = Printout Text RunState Advice
 
 -- | The printouts as a golden pins them, each under its title.
 blocks :: [Printout] -> Text
 blocks = Text.unlines . map block
 
 block :: Printout -> Text
-block (Printout title _ text) = "== " <> title <> "\n" <> text
+block (Printout title run advice) = "== " <> title <> "\n" <> printed run advice

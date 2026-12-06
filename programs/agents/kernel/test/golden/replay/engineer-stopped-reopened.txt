@@ -4,7 +4,6 @@ step: gather
 fuel: max
 Researchers: 0 used, one per group
 Interview questions: 0 of 200 used, 200 left
-Plan rounds: 0 of 30 used, 30 left
 pending:
   00010203:3 Fact to triage from this run: Which branch is the base?
   00010203:4 Scope forwarded from this run: Does the slice cover the docs too?
@@ -15,15 +14,15 @@ gaps:
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn
 
 == state next
 RUN state rule 00010203:3 --answer <answer> --why <why> --cost <cost> | state forward 00010203:3 - Fact 00010203:3: Which branch is the base?
-  at gather: a branch you pick - take one option below, then state next
+  at gather: a branch you pick
+  next: take one option below, then state next
   fuel: max
   Researchers: 0 used, one per group
   Interview questions: 0 of 200 used, 200 left
-  Plan rounds: 0 of 30 used, 30 left
 
 == state resume
 resume run 00010203 (engineer), active at gather, fuel max

@@ -68,6 +68,7 @@ import State.Run.RunGen (
     pickOf,
     plainTask,
     refTo,
+    resumeTail,
     runAt,
     runOf,
     runUnder,
@@ -209,7 +210,9 @@ spec = describe "State.Protocol.Advice" $ do
                 explained
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
-                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next"
+                    `shouldBe` [ "at gather/research: a step a researcher subagent runs"
+                               , "next: spawn it with the task below, then state next"
+                               , "if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher"
                                , "outcomes:"
                                , "  spawned - back to gather, the gather loop's next round"
                                ]
@@ -292,7 +295,9 @@ spec = describe "State.Protocol.Advice" $ do
                        ]
                 )
             )
-            `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next"
+            `shouldBe` [ "at re_review: a step a review-lead subagent runs"
+                       , "next: spawn it with the task below, then state next"
+                       , "if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead"
                        , "outcomes:"
                        , "  clean - on to describe"
                        , "  rows - back to pick, the fix loop's next round"
@@ -1090,9 +1095,9 @@ spec = describe "State.Protocol.Advice" $ do
                 , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
                 , AwaitMerge ((TaskId "t1", Just prUrl) :| [])
                 ]
-                `shouldBe` [ "RESUME c1 with the answer to c1:1: postgres"
-                           , "AWAIT children t1 t2"
-                           , "AWAIT merge t1"
+                `shouldBe` [ "RESUME c1 with the answer to c1:1: postgres" <> resumeTail "c1"
+                           , "AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you"
+                           , "AWAIT merge tasks t1 - run your skill's merge loop"
                            ]
 
         it
@@ -1116,7 +1121,11 @@ spec = describe "State.Protocol.Advice" $ do
             | on <- [Ci, Merge]
             , from <- [start {interface = Set.singleton Await}, start]
             ]
-                `shouldBe` ["AWAIT ci u", "HANDBACK AWAIT ci u", "AWAIT merge u", "HANDBACK AWAIT merge u"]
+                `shouldBe` [ "AWAIT ci u - wait for CI as your skill says, then record its result"
+                           , "HANDBACK AWAIT ci u"
+                           , "AWAIT merge u - run your skill's merge loop"
+                           , "HANDBACK AWAIT merge u"
+                           ]
 
         it "delivers the other tasks' actions under the first, never under a hand-back" $ do
             let beside first =
@@ -1152,7 +1161,9 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "stops for the user, or hands the stop back to a parent run" $
             map (`deliver` Stopped (Stop OutOfRounds "review")) [start, child]
-                `shouldBe` ["STOP rounds review", "HANDBACK BLOCKED out of rounds: review"]
+                `shouldBe` [ "STOP rounds review - the run is over: say why in one line"
+                           , "HANDBACK BLOCKED out of rounds: review"
+                           ]
 
     describe "heldBy" $ do
         let fixer = [Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode]
@@ -1188,7 +1199,7 @@ spec = describe "State.Protocol.Advice" $ do
             deliver
                 child
                 (AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode))
-                `shouldBe` "AWAIT worker fixer (spawned at event 7)"
+                `shouldBe` "AWAIT worker fixer (spawned at event 7) - end your turn; its hand-back wakes you"
 
     describe "ownAsk" $ do
         it "forwards a Design question to the user before the plan is confirmed" $
@@ -1349,7 +1360,8 @@ spec = describe "State.Protocol.Advice" $ do
     goOn = Question (QId run 100) Stuck (oneLine "go on?")
     -- What @state next@ explains at the gather's pick.
     gatherPick =
-        [ "at gather: a branch you pick - take one option below, then state next"
+        [ "at gather: a branch you pick"
+        , "next: take one option below, then state next"
         , "options:"
         , "  state record gather.enough - on to gather/researchers"
         , "  state record gather.interview - on to interview"

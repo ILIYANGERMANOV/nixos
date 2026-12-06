@@ -48,6 +48,7 @@ import State.Run.RunGen (
     loadSteps,
     plainTask,
     refinedTranscript,
+    resumeTail,
     roundTask,
     taskAddArgs,
  )
@@ -1730,9 +1731,21 @@ spec = describe "state over the doubles" $ do
 
                     answered `shouldBe` ["answered " <> qid]
                     take 1 topNext
-                        `shouldBe` ["RESUME " <> mid <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> mid
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail mid
+                                   ]
                     take 1 midNext
-                        `shouldBe` ["RESUME " <> grand <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> grand
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail grand
+                                   ]
                     grandShown
                         `shouldContain` ["answered:", "  " <> qid <> " Design: which store? - postgres"]
                     answersIn world `shouldReturn` [1, 1, 1]
@@ -1885,7 +1898,8 @@ spec = describe "state over the doubles" $ do
 
                         parked `shouldBe` ["parked " <> qid]
                         take 1 topNext `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
-                        take 1 grandNext `shouldBe` ["PARKED " <> qid <> " after the release"]
+                        take 1 grandNext
+                            `shouldBe` ["PARKED " <> qid <> " after the release - end your turn"]
                         take 1 grandAnswered `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
                         answersIn world `shouldReturn` [1, 1, 1]
 
