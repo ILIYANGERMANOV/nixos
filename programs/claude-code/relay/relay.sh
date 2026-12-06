@@ -129,6 +129,10 @@ start_successor() {
 # variable a later version adds goes too, but CLAUDE_CODE_RETRY_WATCHDOG: the
 # factory's sessions wait out rate and usage limits. PATH, GH_TOKEN,
 # CLAUDE_CONFIG_DIR, AGENT_RELAY and CLAUDE_RELAY_PERMISSION_MODE carry over.
+# Auth and provider variables go too, and nothing is lost by it: the successor
+# runs --remote-control, which needs the claude.ai login (Claude Code 2.1.332
+# refuses an inference-only CLAUDE_CODE_OAUTH_TOKEN for it), so a Bedrock or
+# Vertex install starts no Remote Control successor either way.
 session_env() {
   local var
   for var in "${!CLAUDE_CODE_@}"; do
