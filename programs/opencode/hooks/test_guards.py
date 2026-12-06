@@ -139,6 +139,22 @@ def test_a_subagents_status_read_it_made_before_is_denied(tmp_path: Path) -> Non
     assert "never waits on CI" in cast("str", told["deny"])
 
 
+def test_a_subagents_background_task_is_denied(tmp_path: Path) -> None:
+    told = answer(in_child(spawn(tmp_path, background=True)))
+
+    assert "re-call with run_in_background: false" in cast("str", told["deny"])
+
+
+def test_a_subagents_foreground_task_is_allowed(tmp_path: Path) -> None:
+    told = answer(in_child(spawn(tmp_path, background=False)))
+
+    assert "deny" not in told
+
+
+def test_the_leads_background_task_is_allowed(tmp_path: Path) -> None:
+    assert "deny" not in answer(spawn(tmp_path, background=True))
+
+
 def test_a_secret_path_is_denied(tmp_path: Path) -> None:
     manifest = cast("dict[str, list[Json]]", json.loads(MANIFEST.read_text()))
     with_secrets = tmp_path / "manifest.json"
@@ -179,6 +195,17 @@ def shell(
     directory: Path, command: str, history: list[str] | None = None
 ) -> JsonObject:
     return before("bash", {"command": command}, history or [], directory)
+
+
+def spawn(directory: Path, *, background: bool) -> JsonObject:
+    """A task call, OpenCode naming its background flag `background`."""
+    args: JsonObject = {
+        "description": "d",
+        "prompt": "p",
+        "subagent_type": "implementer",
+        "background": background,
+    }
+    return before("task", args, directory=directory)
 
 
 def ran_shell(directory: Path, command: str, output: str) -> JsonObject:

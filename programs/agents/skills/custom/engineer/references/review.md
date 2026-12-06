@@ -24,13 +24,13 @@ filled in. Its `state init --parent` line starts a child review run and
 records your spawn: record none. The child reviews your requirements and
 records its rows and verdicts.
 
-- **Its own worktree.** A worktree holds one live run, yours. Before the
-  spawn, add a detached one at the PR head:
-  `git -C <wt> worktree add --detach <path> <head>`. The prompt names
-  `<path>`: the review-lead runs each `state` as `cd <path> && state ...`.
-  Remove it after the hand-back: `git -C <wt> worktree remove <path>`.
+- **Its own worktree.** The review-lead runs the init line as written,
+  from any directory: it starts with `cd <your worktree> &&`. `state`
+  gives the child a worktree of its own, prints `cd <path>`, and removes
+  it once the child hands back or stops. Add none yourself.
 - **`--requirements <file>`**, your `requirements.md`, goes in the prompt
-  too: its assumptions reach the child. Its ids stay your run's.
+  as the skill's argument, never on the init line, which takes none: its
+  assumptions reach the child. Its ids stay your run's.
 - **`<dir>`** is a fresh notes dir per child run, never yours or an earlier
   child's: a finished run's dir starts no other run.
   `/tmp/review-<owner>-<repo>-<PR>-<head short sha>/` fits, plus `-2` for a
@@ -70,8 +70,8 @@ verdict, `--verdict R<n>=met|not-met|unverified`, or the pick is refused.
 **At every pick**, every surviving house-rule row is fixed, or the reason for
 leaving it goes in the PR body. When your Fuel row fixes only blockers
 (security, irreversible damage, broken code), the first pick's `--row`
-keeps only those. Every other row goes in `## Follow-ups`, or in `Known
-gaps`, with why, when ruled won't-fix. A Not met verdict never does:
+keeps only those. Every other row becomes a follow-up issue, linked in
+`## Follow-ups`, or goes in `Known gaps`, with why, when ruled won't-fix. A Not met verdict never does:
 `Not met always` below. `pick.loop` sends the chosen rows to a fixer,
 then a `re_review`. `pick.final`, with no row chosen and no Not met, or
 no Re-review left, goes on to describe, the final fixer.
@@ -92,8 +92,9 @@ The loop's one exit, at every Fuel. One fixer gets R0 and the last review's
 chosen rows, and nothing reviews it. Of those rows it fixes what is safe and
 small. Security rows are always fixed, and blockers only when your Fuel row
 says so, as Picking rows says. Every other surviving house-rule row or Major
-row you do not fix goes in `## Follow-ups` when planned for later, or in
-`Known gaps` when ruled won't-fix, with the reason. The fix's size
+row you do not fix becomes a follow-up issue, linked in `## Follow-ups`,
+when planned for later, or goes in `Known gaps` when ruled won't-fix, with
+the reason. The fix's size
 decides fix or record, never drop. A row that blocks the feature is a question.
 
 R0 writes the full facts. V0 adds the visuals. S0 owns the shape.

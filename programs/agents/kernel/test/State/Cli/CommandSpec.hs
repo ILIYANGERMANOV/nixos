@@ -821,6 +821,21 @@ spec = describe "State.Cli.Command" $ do
                         `shouldBe` FromParent (Parent (runId "r1") (InFan (Tasked (TaskId "t1"))))
                 _ -> expectationFailure "not an init"
 
+        it "takes a run over, reopened only when --reopen says why" $
+            [ case parse args of
+                Right (InitResume run reopen) -> Just (run, reopen)
+                _ -> Nothing
+            | args <-
+                [ ["init", "--resume", "r1"]
+                , ["init", "--resume", "r1", "--reopen", "the plan holds"]
+                ]
+            ]
+                `shouldBe` [Just (runId "r1", Nothing), Just (runId "r1", Just "the plan holds")]
+
+        it "refuses --reopen without --resume" $
+            failureWhat (parse ["init", "--reopen", "why"])
+                `shouldBe` Just "Missing: --resume <run>"
+
         it "takes a direct child's parent run, with no task" $
             case parse ["init", "--notes", "/n", "--parent", "r1"] of
                 Right (Init args) -> args.origin `shouldBe` FromParent (Parent (runId "r1") Direct)

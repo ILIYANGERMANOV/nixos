@@ -1,11 +1,12 @@
 {- | The CLI's and the hand-back protocol's spellings of the run's events:
 an event's type, a stop on the wire, a task's state as @state record task@
-names it, the task and breakdown files, and a span's token counts, which the
-hooks and the log spell alike. The log's payload is "Data.Payload.Event"'s.
+names it, the task and breakdown files, and a span's token counts and a
+watchdog wait, which the hooks and the log spell alike. The log's payload is "Data.Payload.Event"'s.
 -}
 module State.Run.Codec (
     eventType,
     areaText,
+    stopText,
     reasonText,
     handoverReasonText,
     sliceEndingText,
@@ -31,9 +32,11 @@ module State.Run.Codec (
     instructionKindText,
     usageData,
     usageOf,
+    watchdogWaitData,
+    watchdogWaitOf,
 ) where
 
-import Data.Aeson (Object, (.:?), (.=))
+import Data.Aeson (Object, (.:), (.:?), (.=))
 import Data.Aeson.Types (Parser, Series)
 
 import Data.List (sortOn)
@@ -62,6 +65,17 @@ import State.Run.Event (
  )
 import State.Run.Gap (Closure (..), GapMove (..))
 import State.Run.IJson (maxIJsonInteger)
+import State.Run.Observation (
+    Attempts (..),
+    HttpStatus (..),
+    WatchdogWait (..),
+    observationType,
+    parseAttempts,
+    parseHttpStatus,
+    watchdogWait,
+ )
+import State.Run.SelfResume (selfResumeType)
+import State.Show (parseTimeText, timeText)
 import State.Step.Artifact (
     areaText,
     branchText,
@@ -80,6 +94,7 @@ eventType = \case
     Gapped _ -> "gap"
     Took scope outcome -> eventText (tookEvent scope outcome)
     Stopped _ -> "stop"
+    Reopened _ -> "reopened"
     Overridden _ _ -> "overridden"
     Refused _ -> "refused"
     Asked _ _ -> "asked"
@@ -141,6 +156,8 @@ eventType = \case
     ReviewerMoved _ move -> case move of
         ReviewerSent -> "reviewer_spawned"
         ReviewerHandedBack _ -> "reviewer_handed_back"
+    Observed observation -> observationType observation
+    SelfResumed step -> selfResumeType step
 
 -- | An instruction's kind, as @state record instructed@ and the log spell it.
 instructionKindText :: InstructionKind -> Text
@@ -267,6 +284,10 @@ waitingText = \case
     Ci -> "ci"
     Merge -> "merge"
 
+-- | A stop as a person reads it: its reason, then why.
+stopText :: Stop -> Text
+stopText stop = reasonText stop.reason <> " " <> stop.why
+
 reasonText :: StopReason -> Text
 reasonText = \case
     Blocked -> "blocked"
@@ -285,13 +306,17 @@ ijsonNatural n
     | toInteger n <= maxIJsonInteger = pure n
     | otherwise = fail (show n <> " is no I-JSON integer: it is 2^53 or more")
 
--- | A span's token counts, GenAI's @gen_ai.usage.*@: a count not reported is left out, never 0.
+{- | A span's token counts, GenAI's @gen_ai.usage.*@: a count not reported is
+left out, never 0. GenAI names no context peak, so @context_peak_tokens@ is
+our own name, after its usage keys.
+-}
 usageData :: Usage -> Series
 usageData usage =
     foldMap ("input_tokens" .=) usage.inputTokens
         <> foldMap ("output_tokens" .=) usage.outputTokens
         <> foldMap ("cache_read_input_tokens" .=) usage.cacheReadTokens
         <> foldMap ("cache_write_input_tokens" .=) usage.cacheWriteTokens
+        <> foldMap ("context_peak_tokens" .=) usage.contextPeakTokens
 
 {- | A span's token counts from the hook's @usage@ or the log's payload: a
 count left out is not reported; one that is no I-JSON integer is refused.
@@ -303,5 +328,31 @@ usageOf obj =
         <*> count "output_tokens"
         <*> count "cache_read_input_tokens"
         <*> count "cache_write_input_tokens"
+        <*> count "context_peak_tokens"
   where
     count key = obj .:? key >>= traverse ijsonNatural
+
+{- | A watchdog wait: its times RFC 3339 UTC to the millisecond ('timeText'),
+its status OpenTelemetry's @http.response.status_code@.
+-}
+watchdogWaitData :: WatchdogWait -> Series
+watchdogWaitData wait =
+    "start_time" .= timeText wait.start
+        <> "end_time" .= timeText wait.end
+        <> "attempts" .= wait.attempts.attemptCount
+        <> "http_response_status_code" .= wait.status.statusCode
+
+-- | A watchdog wait from the hook's @waits@ or the log's payload.
+watchdogWaitOf :: Object -> Parser WatchdogWait
+watchdogWaitOf obj = do
+    from <- timeAt "start_time"
+    to <- timeAt "end_time"
+    tries <- countAt "attempts" >>= orFail "no attempt" . parseAttempts
+    got <-
+        countAt "http_response_status_code"
+            >>= orFail "no HTTP status code" . parseHttpStatus
+    orFail "a watchdog wait ends before it starts" (watchdogWait from to tries got)
+  where
+    timeAt key = obj .: key >>= \raw -> orFail ("no time " <> show raw) (parseTimeText raw)
+    countAt key = obj .: key >>= ijsonNatural
+    orFail why = maybe (fail why) pure

@@ -59,9 +59,11 @@ costs rework, tech debt and bugs.
   explores and implements. Splitting them makes the implementer re-read
   everything the explorer already read.
 - Spawn in the background or the foreground as the `SPAWN` line's
-  `background:` says. With no `SPAWN` line, spawn in the background unless your
-  very next step needs the result, so you stay free to work and the person can
-  steer.
+  `background:` says. With no `SPAWN` line, the top-level session spawns in
+  the background unless its very next step needs the result, so it stays free
+  to work and the person can steer.
+- As a subagent, spawn every child in the foreground: a background child dies
+  at your hand-back, and nothing wakes you to await it.
 - Trust a subagent's verified report and the CI results, and never re-fetch
   package indexes.
 - Relay a hand-back to the user only when it changes what they need to know.

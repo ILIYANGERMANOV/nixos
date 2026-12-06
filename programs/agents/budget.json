@@ -1,13 +1,14 @@
 {
-  "checker": 2000,
-  "engineer": 11475,
-  "fixer": 7100,
-  "implementer": 7225,
-  "instructions": 8200,
-  "qa-runner": 5300,
-  "refactorer": 9500,
-  "repo-instructions": 1830,
-  "researcher": 7950,
+  "checker": 345,
+  "engineer": 11085,
+  "fixer": 6070,
+  "implementer": 6220,
+  "instructions": 9250,
+  "qa-runner": 4060,
+  "refactorer": 8785,
+  "repo-instructions": 2060,
+  "researcher": 7050,
   "review-lead": 14850,
-  "reviewer": 10600
+  "reviewer": 10025,
+  "shared": 1895
 }

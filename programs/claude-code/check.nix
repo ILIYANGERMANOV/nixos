@@ -1,5 +1,5 @@
 # Build-time tests for the ~/.claude.json MCP shape, the secret file guard, the
-# hooks' settings and load/applies.nix, wired into `nix flake check` (and therefore `just check` in
+# hooks' settings, the sleeper's and load/applies.nix, wired into `nix flake check` (and therefore `just check` in
 # CI) as `checks.claude-code`. Which servers a host gets is programs/agents' logic and
 # is tested in `checks.agents`; here the servers are the records it hands over,
 # secrets already resolved to paths.
@@ -88,9 +88,20 @@ let
     agentStart = [ ];
     promptExpansion = [ ];
     agentStop = [ ];
+    agentError = [ ];
+    sessionEnded = [ ];
   };
   # When: the flavor runs them.
   hooked = hookSettings.withHooks adapter profileHooks flavorSettings;
+  # Given: the lead's sleeper, as default.nix hands it over.
+  wake = {
+    command = "claude-wake";
+    timeout = 1980;
+  };
+  wakeHook = wake // {
+    type = "command";
+    asyncRewake = true;
+  };
   # A copy of programs/agents/lib/throws.nix: a program reaches another only
   # through its entry point (deslop programs-are-isolated), and one line is not
   # worth exposing from agents' default.nix.
@@ -200,6 +211,26 @@ let
       };
     }
     {
+      name = "an agent's error adds one entry with no matcher to Claude's StopFailure";
+      actual =
+        (hookSettings.withHooks adapter {
+          agentError = [ (declared "ended" null) ];
+        } { }).hooks;
+      expected = {
+        StopFailure = [ { hooks = [ adapter ]; } ];
+      };
+    }
+    {
+      name = "a session's end adds one entry with no matcher and a 5 s timeout to Claude's SessionEnd";
+      actual =
+        (hookSettings.withHooks adapter {
+          sessionEnded = [ (declared "ended" null) ];
+        } { }).hooks;
+      expected = {
+        SessionEnd = [ { hooks = [ (adapter // { timeout = 5; }) ]; } ];
+      };
+    }
+    {
       name = "a hook on stopping an agent matches Claude's TaskStop";
       actual =
         (hookSettings.withHooks adapter {
@@ -239,6 +270,8 @@ let
         agentStart = [ ];
         promptExpansion = [ ];
         agentStop = [ ];
+        agentError = [ ];
+        sessionEnded = [ ];
       } flavorSettings;
       expected = flavorSettings;
     }
@@ -253,6 +286,30 @@ let
       name = "a hook event with no Claude event throws";
       actual = throws (hookSettings.withHooks adapter { beforeLunch = [ (declared "x" null) ]; } { });
       expected = true;
+    }
+    {
+      name = "the sleeper adds its own asyncRewake entry with no matcher to both of the lead's turn ends, after the adapter's";
+      actual = (hookSettings.withWake wake hooked).hooks;
+      expected = hooked.hooks // {
+        Stop = [ { hooks = [ wakeHook ]; } ];
+        StopFailure = [ { hooks = [ wakeHook ]; } ];
+      };
+    }
+    {
+      name = "the sleeper follows the adapter's entry on a turn end, never merged into it";
+      actual =
+        (hookSettings.withWake wake (
+          hookSettings.withHooks adapter { agentStop = [ (declared "ended" null) ]; } { }
+        )).hooks.Stop;
+      expected = [
+        { hooks = [ adapter ]; }
+        { hooks = [ wakeHook ]; }
+      ];
+    }
+    {
+      name = "the sleeper leaves the flavor's other settings as they are";
+      actual = removeAttrs (hookSettings.withWake wake hooked) [ "hooks" ];
+      expected = removeAttrs hooked [ "hooks" ];
     }
     {
       name = "a flavor with no secret file available keeps its settings unchanged";

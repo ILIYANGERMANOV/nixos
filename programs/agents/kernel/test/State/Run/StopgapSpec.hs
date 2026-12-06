@@ -24,7 +24,7 @@ import State.Run.EventGen (
     stopgapKey,
     titled,
  )
-import State.Run.Fold (Refusal (..), RunState (..), replay)
+import State.Run.Fold (Barred (..), Refusal (..), RunState (..), replay)
 import State.Run.IJson (IJson)
 import State.Run.RunGen (g)
 import State.Run.Stopgap
@@ -105,7 +105,7 @@ spec = describe "State.Run.Stopgap" $ do
 
         it "refuses a stopgap after the run stopped" $
             replayed [Stopped halt, StopgapSet place (ijson "1") reason]
-                `shouldBe` Left (AfterStop halt)
+                `shouldBe` Left (Barred (AfterStop halt))
   where
     reason = titled "no typed event holds it"
     place = StopgapAt Nothing (stopgapKey "deploy.window")

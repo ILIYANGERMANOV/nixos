@@ -12,7 +12,7 @@ import Hedgehog.Range qualified as Range
 import State.Category.Flow (scopePath)
 import State.Category.Fuel (Area (..), Fuel (Balanced))
 import State.Protocol.Handback
-import State.Run.Ask (Kind (..), QId (..), Question (..))
+import State.Run.Ask (Kind (..), QId (..), Question (..), Weight (..))
 import State.Run.Event (
     AgentId (..),
     AgentRole (..),
@@ -438,7 +438,7 @@ typing = describe "typeHandback" $ do
             fromChild "READY https://pr/1\nRun: c1"
                 `shouldBe` Right
                     ( Typed
-                        [ HandedBack c1 (Just (refTo "t1")) (Finished (oneLine "https://pr/1"))
+                        [ HandedBack c1 (Just (refTo "t1")) (Finished (oneLine "https://pr/1") Routine)
                         , TaskMoved (refTo "t1") (InReview (Url "https://pr/1"))
                         ]
                         Nothing
@@ -446,7 +446,18 @@ typing = describe "typeHandback" $ do
         it "records only the finish of a READY that names no PR" $
             fromChild "READY done\nRun: c1"
                 `shouldBe` Right
-                    (Typed [HandedBack c1 (Just (refTo "t1")) (Finished (oneLine "done"))] Nothing)
+                    ( Typed
+                        [HandedBack c1 (Just (refTo "t1")) (Finished (oneLine "done") Routine)]
+                        Nothing
+                    )
+        it "records a READY carrying an IMPORTANT ruling line as finished, important" $
+            fromChild
+                "READY done\nRun: c1\nRuling c1:1 Pick: zod - used - none\nRuling IMPORTANT c1:2 Design: sqlite - one file - a migration"
+                `shouldBe` Right
+                    ( Typed
+                        [HandedBack c1 (Just (refTo "t1")) (Finished (oneLine "done") Important)]
+                        Nothing
+                    )
         it "records a question as asked up by the child, which joins this run's pending" $
             fromChild "NEEDS_DECISION Design c1:2: which store?\nRun: c1"
                 `shouldBe` Right
@@ -608,7 +619,7 @@ parsed :: Text -> Handback
 parsed = either (error . Text.unpack . refusalText) id . parseHandback
 
 blank :: Maybe Token -> Handback
-blank token = Handback token Nothing Nothing Nothing Nothing Nothing Nothing []
+blank token = Handback token Nothing Nothing Nothing Nothing Nothing Nothing [] []
 
 genHandback :: Gen Handback
 genHandback =
@@ -624,6 +635,11 @@ genHandback =
                 <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
             )
         <*> Gen.list (Range.linear 0 3) genGapLine
+        <*> Gen.list
+            (Range.linear 0 2)
+            ( Text.unwords
+                <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
+            )
 
 -- | A @Gap:@ line of either form: a malformed one's first word is no gap kind.
 genGapLine :: Gen GapLine

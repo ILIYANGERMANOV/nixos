@@ -46,6 +46,8 @@ module State.Run.Work.Task (
     actedOn,
     closed,
     unmerged,
+    ruledImportant,
+    importantLines,
     merged,
     allParked,
     rounds,
@@ -69,12 +71,13 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
-import State.Category.Fuel (always)
+import State.Category.Fuel (Fuel, always)
 import State.FlowName (FlowName (EngineerFlow), flowText)
-import State.Run.Ask (OneLine, oneLineText)
+import State.Run.Ask (OneLine, Weight (..), oneLineText, rulingPrefix)
 import State.Run.Event (
     Base,
     Child (..),
@@ -97,6 +100,7 @@ import State.Run.Work (
     AsChildRun (..),
     ChildRun (..),
     Edit (..),
+    Heard (..),
     Kind (..),
     Revision (..),
     Settling (..),
@@ -104,6 +108,7 @@ import State.Run.Work (
     Work (breakdown, children, notes),
  )
 import State.Run.Work qualified as Work
+import State.Step.Artifact (taskIdText, urlText)
 
 type TaskWork = Work TaskId Task TaskState Notes
 
@@ -306,9 +311,9 @@ spawning stamp asking task = first WorkRefused . Work.spawning kind stamp asking
 spawned :: Stamp -> [RunId] -> Child -> TaskWork -> Either Refusal TaskWork
 spawned stamp asking child = first WorkRefused . Work.spawned kind stamp asking child
 
--- | The 10x resumes a child that waits on it ('Work.resumed').
-resumed :: Stamp -> RunId -> TaskWork -> Either Refusal TaskWork
-resumed stamp run = first WorkRefused . Work.resumed kind stamp run
+-- | The 10x resumes a child that waits on it, or reopens a stopped one ('Work.resumed').
+resumed :: Fuel -> Stamp -> RunId -> TaskWork -> Either Refusal TaskWork
+resumed fuel stamp run = first WorkRefused . Work.resumed kind fuel stamp run
 
 -- | A child's hand-back ('Work.handedBack').
 handedBack :: RunId -> Said -> TaskWork -> Either Refusal TaskWork
@@ -375,6 +380,33 @@ actedOn task url work =
 -- | The round may end: every task is merged, kept, delivered or parked.
 closed :: TaskWork -> Either Refusal ()
 closed work = maybe (Right ()) (Left . Unmerged) (NonEmpty.nonEmpty (unmerged work))
+
+{- | A child of the task handed back a @READY@ carrying an 'Important'
+ruling, or the lead ruled one on a child's question: its PR body shows
+that ruling bold.
+-}
+ruledImportant :: TaskWork -> TaskId -> Bool
+ruledImportant work task =
+    Important
+        `elem` [ weight
+               | childRun <- Work.childrenOf kind work task
+               , weight <- childRun.ruled : [w | Heard (Finished _ w) <- childRun.said]
+               ]
+
+{- | A @Ruling IMPORTANT@ line for each task 'ruledImportant', in the
+breakdown's order: a run's hand-back carries them, so the run above reads
+its READY as important and lists the ruling bold in its own PR body.
+-}
+importantLines :: TaskWork -> [Text]
+importantLines work =
+    [ rulingPrefix Important
+        <> "task "
+        <> taskIdText task.id
+        <> foldMap ((" " <>) . urlText) (pullRequest work task.id)
+        <> ": a ruling on its work is IMPORTANT: bold in its PR body"
+    | task <- Work.nodesOf kind work
+    , ruledImportant work task.id
+    ]
 
 -- | The tasks neither merged, kept, delivered nor parked, in the breakdown's order.
 unmerged :: TaskWork -> [TaskId]
@@ -469,7 +501,7 @@ finishedPrs :: TaskWork -> [Url]
 finishedPrs work =
     [ pr
     | childRun <- work.children
-    , Just (Finished summary) <- [Work.latest childRun]
+    , Just (Finished summary _) <- [Work.latest childRun]
     , Just pr <- [saidPr summary]
     ]
 

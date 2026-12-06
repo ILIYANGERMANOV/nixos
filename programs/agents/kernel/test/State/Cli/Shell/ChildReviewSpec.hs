@@ -1,16 +1,18 @@
 {- | A review run started under an engineer run, over the test doubles and
-with no hook: it reviews the parent's requirements, read from the parent's
+with no hook but its lead's stop: it reviews the parent's requirements, read from the parent's
 log, and keeps none of its own; the parent reads the child's judgement
 from the store. The engineer's review forks one, and its hand-back, by the
 child or by the parent's fallback, settles the await on to pick.
 -}
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
-import Data.IORef (IORef)
+import Control.Monad ((<=<))
+import Data.IORef (IORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Doubles.FileSystem (Disk (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
 import State.Requirement (Version (..))
@@ -29,6 +31,7 @@ import State.Run.Event (
 import State.Run.EventGen (requirementId)
 import State.Step.Review (Outcome (PickFinal, PickLoop))
 import Test.Hspec (
+    Expectation,
     Spec,
     before,
     describe,
@@ -357,11 +360,218 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             lastEvent world
                 `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
 
+    describe "started in the engineer's worktree, which the engineer holds" $ do
+        it "works in a worktree of its own, named by its cd line" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            w <- readIORef world
+            w.disk.cwd `shouldBe` ownWorktreeOf child
+            w.others `shouldBe` [ownWorktreeOf child]
+            shown <- succeeded =<< state world ["show"]
+            take 1 shown `shouldBe` ["run: " <> child <> " (review)"]
+
+        it "is resumed, not started again, by a retried init, its worktree kept" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            cdInto world "/work"
+            again <- succeeded =<< state world ("init" : reviewInit engineer)
+            w <- readIORef world
+            again
+                `shouldBe` [ "resumed " <> child
+                           , "run " <> child
+                           , "cd " <> Text.pack (ownWorktreeOf child)
+                           , "next: state next"
+                           ]
+            w.others `shouldBe` [ownWorktreeOf child]
+
+        it "is resumed in its own worktree by init --resume from the engineer's" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            cdInto world "/work"
+            resumed <- succeeded =<< state world ["init", "--resume", child]
+            take 3 resumed
+                `shouldBe` ["resumed " <> child, "run " <> child, "cd " <> Text.pack (ownWorktreeOf child)]
+
+        it "is told how to add its worktree back when it was removed by hand" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            cdInto world "/work"
+            deleteWorktreeDir world (ownWorktreeOf child)
+            refused <- state world ["init", "--resume", child]
+            (refused.code, refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state init: run "
+                                    <> child
+                                    <> " - its own worktree "
+                                    <> Text.pack (ownWorktreeOf child)
+                                    <> " is gone"
+                               , "fix: git worktree prune && git worktree add --detach "
+                                    <> Text.pack (ownWorktreeOf child)
+                                    <> ", then state init --resume "
+                                    <> child
+                               ]
+                           )
+
+        it "is told how to add its worktree back once stopped, the reopen kept" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            cdInto world "/work"
+            refused <- state world ["init", "--resume", child, "--reopen", "access granted"]
+            (refused.code, drop 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "fix: git worktree prune && git worktree add --detach "
+                                    <> Text.pack (ownWorktreeOf child)
+                                    <> ", then state init --resume "
+                                    <> child
+                                    <> " --reopen 'access granted'"
+                               ]
+                           )
+
+        it "removes its worktree once it hands back, which moves the engineer to pick" $ \world -> do
+            engineer <- engineerAtReview world
+            _ <- succeeded =<< state world ["next"]
+            child <-
+                childJudged
+                    world
+                    engineer
+                    ["R1,R2"]
+                    ["--verdict", "R1=met", "--verdict", "R2=met"]
+            mapM_ (succeeded <=< state world) [["record", "handback.done"], ["next"]]
+            w <- readIORef world
+            cdInto world "/work"
+            shown <- succeeded =<< state world ["show"]
+            ownWorktreeGone w child
+            shown `shouldContain` ["step: pick"]
+
+        it "removes its worktree once it stops" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            w <- readIORef world
+            ownWorktreeGone w child
+
+        it "is not started again by a retried init once it stopped" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            cdInto world "/work"
+            again <- state world ("init" : reviewInit engineer)
+            w <- readIORef world
+            (again.code, take 1 again.err, w.others)
+                `shouldBe` ( 2
+                           ,
+                               [ "state init: --notes /review, run "
+                                    <> child
+                                    <> " - it stopped: failed no access, so it works in no worktree"
+                               ]
+                           , []
+                           )
+
+        it
+            "removes its worktree once its lead ends with it over, its hand-back never made"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                child <-
+                    childJudged
+                        world
+                        engineer
+                        ["R1,R2"]
+                        ["--verdict", "R1=met", "--verdict", "R2=met"]
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                leadBound world child
+                cdInto world "/work"
+                stopped <- hook world "stop" (agentStop "review-lead" "r1" [])
+                w <- readIORef world
+                (stopped.code, stopped.out) `shouldBe` (0, [])
+                ownWorktreeGone w child
+
+        it
+            "keeps its worktree once its lead ends with it over while another live run works there"
+            $ \world -> do
+                engineer <- engineerAtReview world
+                child <-
+                    childJudged
+                        world
+                        engineer
+                        ["R1,R2"]
+                        ["--verdict", "R1=met", "--verdict", "R2=met"]
+                _ <- succeeded =<< state world ["record", "handback.done"]
+                other <- startedIn world ["--notes", "/other"]
+                leadBound world child
+                cdInto world "/work"
+                stopped <- hook world "stop" (agentStop "review-lead" "r1" [])
+                w <- readIORef world
+                (stopped.code, w.others) `shouldBe` (0, [ownWorktreeOf child])
+                cdInto world (ownWorktreeOf child)
+                shown <- succeeded =<< state world ["show"]
+                take 1 shown `shouldBe` ["run: " <> other <> " (engineer)"]
+
+        it "keeps its worktree once its lead ends with it live, to resume there" $ \world -> do
+            engineer <- engineerAtReview world
+            child <- reviewHere world engineer
+            leadBound world child
+            cdInto world "/work"
+            _ <- hook world "stop" (agentStop "review-lead" "r1" [])
+            w <- readIORef world
+            w.others `shouldBe` [ownWorktreeOf child]
+
+        it
+            "is refused under a parent that does not hold the worktree, told where to start"
+            $ \world -> do
+                addWorktree world "/architect-work"
+                cdInto world "/architect-work"
+                architect <- delegating world
+                cdInto world "/work"
+                user <- startedIn world ["--notes", "/user"]
+                refused <- state world ["init", "--notes", "/child", "--parent", architect]
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state init: --notes /child - the worktree holds unfinished run "
+                                        <> user
+                                        <> " in /user"
+                                   , "fix: run this init from run "
+                                        <> architect
+                                        <> "'s worktree, where its child gets a worktree of its own, or from a worktree no run holds"
+                                   ]
+                               )
+
     it "a standalone review run still lists its own requirements" $ \world -> do
         _ <- startedIn world ["--flow", "review", "--pr", prUrl]
         _ <- succeeded =<< state world ["requirement", "add", "--source", "plan", "Own"]
         listed <- succeeded =<< state world ["requirements"]
         listed `shouldBe` ["- R1 (v1): Own"]
+
+-- | A review run started under this run from its worktree, which it holds: later calls run in the child's own; its id.
+reviewHere :: IORef World -> Text -> IO Text
+reviewHere world parent = startedIn world (reviewInit parent)
+
+-- | The init of a review run of the PR under this run.
+reviewInit :: Text -> [Text]
+reviewInit parent = ["--notes", "/review", "--parent", parent, "--flow", "review", "--pr", prUrl]
+
+-- | The child's lead, review-lead @r1@, bound to it by its init, as the bind hook records it.
+leadBound :: IORef World -> Text -> IO ()
+leadBound world child = do
+    _ <-
+        succeeded
+            =<< hook
+                world
+                "bind"
+                (initRan "review-lead" "r1" ("started " <> child <> "\nrun " <> child <> "\n"))
+    pure ()
+
+-- | A child run's own worktree, under the kernel's directory in @HOME@.
+ownWorktreeOf :: Text -> FilePath
+ownWorktreeOf child = "/home/.local/state/state/worktrees/" <> Text.unpack child
+
+-- | Git records no other worktree, and the child's own is off the disk.
+ownWorktreeGone :: World -> Text -> Expectation
+ownWorktreeGone w child =
+    (w.others, Set.member (ownWorktreeOf child) w.disk.dirs) `shouldBe` ([], False)
 
 -- | The event the run here logged last.
 lastEvent :: IORef World -> IO Event
@@ -412,12 +622,11 @@ engineerWithRequirements world = do
     addRequirements world
     maybe (fail ("no run id: " <> show engineer)) pure (parseRunId engineer)
 
-{- | A review run of the PR started under this run, in 'childWorktree',
-where later calls run, past its Fuel and tier.
+{- | A review run of the PR started under this run, in the worktree
+@state@ gives it, where later calls run, past its Fuel and tier.
 -}
 reviewUnder :: IORef World -> RunId -> Text -> [Text] -> IO ()
 reviewUnder world parent fuel tier = do
-    atWorktree world childWorktree
     _ <-
         startedIn
             world

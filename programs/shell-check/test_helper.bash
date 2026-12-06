@@ -20,6 +20,14 @@ script_on_path() {
   stub "$1" "exec '$BASH' -euo pipefail '$2' \"\$@\""
 }
 
+# Fails the test with $*: bats runs a test under `set -e`, which ignores a
+# failed `! cmd`, so an assertion that something is false reads
+# `! cmd || fail "..."`.
+fail() {
+  echo "FAIL: $*" >&2
+  return 1
+}
+
 # Whether $1 appears within ten seconds. Exported: a stub can wait on the test.
 wait_for() {
   local tries

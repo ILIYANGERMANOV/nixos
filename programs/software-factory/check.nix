@@ -159,6 +159,8 @@ let
     root = ./.;
     fileset = lib.fileset.unions [
       ./test_helper.bash
+      # A fragment its suite sources: it builds into no program of its own.
+      ./trust.sh
       (lib.fileset.fileFilter (file: file.hasExt "bats") ./.)
     ];
   };

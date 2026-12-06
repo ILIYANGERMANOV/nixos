@@ -318,7 +318,7 @@ let
     };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
-    inherit (instructionsLib) renderRole;
+    inherit (instructionsLib) renderRole empty;
     skills = skills.all;
   };
 
@@ -383,6 +383,7 @@ let
     inherit (flows) steps;
     roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
+    contextLimits = ./hooks/context.json;
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
   vale-house = import ./vale { inherit pkgs; };

@@ -80,8 +80,12 @@ in
     script = scripts.wait;
   };
   secret = guard "secret-guard" { script = builtins.readFile ./secret-guard/secret-guard.py; };
+  # Its default limits, hooks/context.json, which the kernel's wrapper names too.
   context = guard "context-guard" {
-    script = substitute ./context-guard/context-guard.py { inherit (limits) longCheckMinutes; };
+    script = substitute ./context-guard/context-guard.py {
+      inherit (limits) longCheckMinutes;
+      context = "${../context.json}";
+    };
   };
 
   # The command-parsing guards' scripts with their values in, for a test that

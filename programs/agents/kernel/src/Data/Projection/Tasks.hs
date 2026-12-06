@@ -296,7 +296,8 @@ tokenOf :: [Heard] -> Maybe TokenWord
 tokenOf said = case reverse said of
     [] -> Nothing
     TriagedStop _ : _ -> Nothing
-    Heard (Finished _) : _ -> Just ReadyWord
+    ReopenedFrom : _ -> Nothing
+    Heard (Finished _ _) : _ -> Just ReadyWord
     Heard (AsksUp _) : _ -> Just NeedsDecisionWord
     Heard (Awaits _ _) : _ -> Just AwaitWord
     Heard (Ended stop) : _ -> case stop.reason of

@@ -101,6 +101,27 @@ def test_the_leads_second_ci_read_is_allowed(flavor: str, tmp_path: Path) -> Non
 
 
 @flavors
+def test_a_subagents_background_spawn_is_denied(flavor: str, tmp_path: Path) -> None:
+    told = denied(flavor, spawn_call(tmp_path, background=True, agent=WORKER))
+
+    assert "re-call with run_in_background: false" in told
+
+
+@flavors
+def test_a_subagents_foreground_spawn_is_allowed(flavor: str, tmp_path: Path) -> None:
+    payload = spawn_call(tmp_path, background=False, agent=WORKER)
+
+    assert "hookSpecificOutput" not in answer(flavor, "PreToolUse", payload)
+
+
+@flavors
+def test_the_leads_background_spawn_is_allowed(flavor: str, tmp_path: Path) -> None:
+    payload = spawn_call(tmp_path, background=True)
+
+    assert "hookSpecificOutput" not in answer(flavor, "PreToolUse", payload)
+
+
+@flavors
 def test_crossing_300k_after_an_mcp_tool_gives_the_notice(
     flavor: str, tmp_path: Path
 ) -> None:
@@ -312,6 +333,20 @@ def shell_call(
     if agent is not None:
         payload |= {"agent_id": agent, "agent_type": role}
     return snapshot_shaped(payload)
+
+
+def spawn_call(root: Path, *, background: bool, agent: str | None = None) -> JsonObject:
+    """A PreToolUse payload of an Agent call, by the lead unless `agent`."""
+    spawn: JsonObject = {
+        "tool_name": "Agent",
+        "tool_input": {
+            "description": "d",
+            "prompt": "p",
+            "subagent_type": "implementer",
+            "run_in_background": background,
+        },
+    }
+    return snapshot_shaped(shell_call(root, "", agent) | spawn)
 
 
 def shell_ran(

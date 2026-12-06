@@ -270,14 +270,14 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
 
     describe "handover" $ do
         it
-            "logs no artifact when no registered file changed, and names the init that takes the run over"
+            "logs no artifact when no registered file changed, and names state next as the next step"
             $ \world -> do
                 run <- goalRun world
                 putFile world "/work/notes.md" "n"
                 _ <- state world ["artifact", "notes.md", "--kind", "notes"]
                 ran <- handover world
                 ran.out
-                    `shouldBe` ["handover " <> run <> ":4", "resume with: state init --resume " <> run]
+                    `shouldBe` ["handover " <> run <> ":4", "next: state next"]
                 loggedEvents world
                     `shouldReturn` ["started", "instructed", "artifact", "handover"]
 
@@ -306,7 +306,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                                         <> digest "v2"
                                         <> " 2 bytes, content stored"
                                    , "handover " <> run <> ":6"
-                                   , "resume with: state init --resume " <> run
+                                   , "next: state next"
                                    ]
                                , ["v2"]
                                , ["b"]
@@ -330,7 +330,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                                         <> digest "{}\n"
                                         <> " 3 bytes, path only"
                                    , "handover " <> run <> ":5"
-                                   , "resume with: state init --resume " <> run
+                                   , "next: state next"
                                    ]
                                , [(Text.pack transcriptFile, digest "{}\n")]
                                , 3
@@ -365,7 +365,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                            )
 
         it "takes the handover once the goal it refused for is logged" $ \world -> do
-            run <- startedRun world
+            _ <- startedRun world
             refused <- handover world
             _ <-
                 succeeded =<< state world ["record", "instructed", "goal", "ship", "the", "fix"]
@@ -373,7 +373,14 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             ran <- handover world
 
             (refused.code, ran.code, drop 1 ran.out)
-                `shouldBe` (2, 0, ["resume with: state init --resume " <> run])
+                `shouldBe` (2, 0, ["next: state next"])
+
+        it "names the init that takes the run over on a user's handover" $ \world -> do
+            run <- goalRun world
+
+            ran <- handoverFor "user" world
+
+            drop 1 ran.out `shouldBe` ["resume with: state init --resume " <> run]
 
         it
             "takes a spawned run's handover with no goal: its spawner's brief is its goal"
@@ -500,12 +507,15 @@ goalRun :: IORef World -> IO Text
 goalRun world = startedIn world ["--goal", "ship the fix"]
 
 handover :: IORef World -> IO Ran
-handover world =
+handover = handoverFor "context"
+
+handoverFor :: Text -> IORef World -> IO Ran
+handoverFor reason world =
     state
         world
         [ "handover"
         , "--reason"
-        , "context"
+        , reason
         , "--summary"
         , "half done"
         , "--next"
