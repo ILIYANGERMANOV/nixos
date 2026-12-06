@@ -34,8 +34,9 @@ let
     "topics/glossary.md"
   ];
 
-  # A review agent under a review-lead, a review brief, a skill dry run, QA
-  # evidence or the 10x audit.
+  # A role that reads and reports, changing nothing: the large-fixes
+  # re-review's `reviewer`, a review-lead's lanes and requirement groups, the
+  # skill dry run, the QA evidence check and the 10x audit.
   inspect = {
     role = "reviewer";
     tools = [
@@ -568,16 +569,27 @@ in
   // architectSteps
   // reviewSteps;
 
-  # Role work outside the flows: only lib/derive.nix reads it. A reviewer's
-  # role, a lane's or a requirement group's, reads a diff as `inspect` does.
+  # Role work outside the flows: only lib/derive.nix reads it. Each role here
+  # reads and reports as `inspect` does: a review-lead's reviewers, and the
+  # skill dry run, the 10x audit and the QA evidence check, each its own
+  # family so the hooks leave its spawn and hand-back alone.
   offFlow =
     builtins.listToAttrs (
-      map (role: {
-        name = role;
-        value = inspect // {
-          inherit role;
-        };
-      }) reviewerRoles
+      map
+        (role: {
+          name = role;
+          value = inspect // {
+            inherit role;
+          };
+        })
+        (
+          reviewerRoles
+          ++ [
+            "skill-dry-run"
+            "tenx-audit"
+            "qa-evidence"
+          ]
+        )
     )
     // {
       # The full check, inside `ready` and wherever lead.md's Checks send it.

@@ -8,6 +8,7 @@
   "house-rules-reviewer": 7815,
   "implementer": 6290,
   "instructions": 9050,
+  "qa-evidence": 6310,
   "qa-planner": 7070,
   "qa-runner": 4060,
   "refactorer": 8480,
@@ -16,11 +17,13 @@
   "requirement-reviewer": 8640,
   "researcher": 6770,
   "review-lead": 14730,
-  "reviewer": 9640,
+  "reviewer": 6075,
   "scream-reviewer": 7620,
   "shared": 2015,
   "simplify-plan": 6210,
+  "skill-dry-run": 6350,
   "spike": 6450,
   "standards-plan": 7460,
+  "tenx-audit": 6215,
   "tests-reviewer": 8540
 }

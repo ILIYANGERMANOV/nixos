@@ -985,8 +985,9 @@ opening scope l s = case l of
     PickLayer -> Nothing
     FuelLayer -> Nothing
 
-{- | Spawned beside the advised role, never instead of it: a dry-run reviewer
-next to the review-lead, a fact-gap researcher, a checker for the full check.
+{- | Spawned beside the advised role, never instead of it: a reviewer a
+re-review's review-lead spawns for large fixes, a fact-gap researcher, a
+checker for the full check.
 -}
 beside :: [AgentRole]
 beside = [Fan.reviewer, Fan.researcher, checker]

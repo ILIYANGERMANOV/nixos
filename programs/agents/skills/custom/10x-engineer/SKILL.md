@@ -427,13 +427,9 @@ Work that needs a new plan: `state record merge.next_round` takes the run back
 to gather with fresh budgets.
 
 **Finish.** When every task is `merged`, `kept`, `delivered` or `parked`, spawn a
-fresh-context audit, a `subagent_type: reviewer` agent, given the run
-directory, where it runs `state show`. From that, `gh` and `git worktree list`
-it checks that every task is merged, kept, delivered or parked with a reason, issues of
-merged tasks are closed, issues of parked tasks stay open and are listed, an epic child's
-issues counting as its final PR's, `state pending` is empty, and worktrees of
-merged tasks are gone. It reports and never closes anything. Fix what fails,
-then run it again. Then `state record merge.done <url>`, the epic's final PR
+fresh-context audit, a `subagent_type: tenx-audit` agent, given the run
+directory. It reports each failed check with its fix and never closes
+anything. Fix what fails, then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,
 yours and the children's, IMPORTANT ones first, each in bold.

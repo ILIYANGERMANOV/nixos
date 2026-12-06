@@ -165,6 +165,45 @@
       "topics/glossary.md"
     ];
   };
+  skill-dry-run = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  tenx-audit = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  qa-evidence = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   blockers-reviewer = {
     capabilities = [
       "read"

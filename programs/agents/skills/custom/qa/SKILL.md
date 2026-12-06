@@ -258,11 +258,11 @@ and tell it to start from the scripts directory.
 
 ### 7. Check the evidence
 
-Spawn a fresh evidence checker, a `subagent_type: reviewer` agent, never the executor. Brief: read
-`${CLAUDE_SKILL_DIR}/references/evidence-checker.md` and follow it; the plan;
-every repo's commit from `<run>/repos.md`; the executor's verdicts, the
-commits it reported and `<run>/results.md`. It returns the verdicts with every
-Pass its artifacts do not show turned Unverified, and why.
+Spawn a fresh evidence checker, a `subagent_type: qa-evidence` agent, never
+the executor. Brief: the plan; every repo's commit from `<run>/repos.md`; the
+executor's verdicts, the commits it reported and `<run>/results.md`. It
+returns the verdicts with every Pass its artifacts do not show turned
+Unverified, and why.
 
 ### 8. Publish
 

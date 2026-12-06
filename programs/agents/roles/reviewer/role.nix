@@ -1,5 +1,5 @@
 { role }:
 {
-  description = "Checks work against its prompt and returns findings: a review brief, a skill dry run, QA evidence or a 10x audit. Changes nothing.";
+  description = "Reviews large fixes for a re-review's review-lead: the fix diff against the bar and the requirements it names. Returns findings and changes nothing.";
   instructions = [ (role ./role.md) ];
 }

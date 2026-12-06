@@ -44,9 +44,11 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `review-lead`; a locked
   review lane its `<lane>-reviewer` and a requirement group
   `requirement-reviewer` (each a `roles/*-reviewer` folder, whose `offFlow`
-  row `reviewerRoles` in `flows/steps.nix` derives from it); review briefs,
-  skill dry runs, QA evidence and the 10x audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
-  `checker`; the QA planner `qa-planner`; the QA executor `qa-runner`.
+  row `reviewerRoles` in `flows/steps.nix` derives from it); a large-fixes
+  re-review's reviewers `reviewer`; a skill dry run `skill-dry-run`; the 10x
+  final audit `tenx-audit`; fixes and PR-body rewrites `fixer`; a long check
+  `checker`; the QA planner `qa-planner`; the QA executor `qa-runner`; the
+  QA evidence check `qa-evidence`.
 
 ### The shape of a role.md
 

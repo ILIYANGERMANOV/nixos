@@ -132,8 +132,9 @@ instance Meter PickRows where
         Asks -> 0
 
 {- | Which skill change gets a dry run in the first fix round, at each
-level: a fresh reviewer walks the changed skill on a toy task, and the pick
-refuses rows the child did not find, so its rows go in the fixer's brief.
+level: a fresh @skill-dry-run@ agent walks the changed skill on a toy task,
+and the pick refuses rows the child did not find, so its rows go in the
+fixer's brief.
 -}
 skillDryRun :: PerFuel Text
 skillDryRun =

@@ -224,14 +224,6 @@ let
           task = "p15";
         }
         {
-          file = ./skills/custom/qa/references/evidence-checker.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-          ];
-          task = "p15";
-        }
-        {
           file = ./skills/custom/qa/references/executor.md;
           phrases = [
             phrase.handbackWords
