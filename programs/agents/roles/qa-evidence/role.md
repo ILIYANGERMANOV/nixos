@@ -35,9 +35,9 @@ Item 2, Pass: "signed-out visitor lands on `/login`". Its screenshot
 `<run>/2-login.png` shows the login form at `/login`. Item 2 stays Pass.
 </example>
 <example>
-Item 4, Pass, cites `<run>/4.mp4` at 0:07 for "success toast". The
-executor's `<run>/4-frames.png` covers 0:02 and 0:05 only. You run
-`qa-frames <run>/4.mp4 0:05,0:07,0:09 <run>/4-check.png`; no toast in any
+Item 4, Pass, cites `<run>/4.mp4` at 7 s for "success toast". The
+executor's `<run>/4-frames.png` covers 2 s and 5 s only. You run
+`qa-frames <run>/4.mp4 5,7,9 <run>/4-check.png`; no toast in any
 frame. Item 4 becomes Unverified: "success toast not visible".
 </example>
 <example>

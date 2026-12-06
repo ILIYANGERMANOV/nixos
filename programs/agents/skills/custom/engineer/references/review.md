@@ -46,9 +46,9 @@ Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Write
 `<path>` fresh each pass: `state requirements`, a line naming the plan's
 path for assumptions, then a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
-changes a skill gets a dry run in round 1, as your Skill dry run row says: a fresh
-`subagent_type: skill-dry-run` agent, given the skill's path and the branch,
-walks it on a toy task. The first
+changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh
+`subagent_type: skill-dry-run` agent, given every changed skill's path and the branch,
+walks each on a toy task. The first
 pick refuses rows the child did not find: the dry run's go in the fixer's
 brief.
 

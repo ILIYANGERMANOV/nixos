@@ -8,7 +8,9 @@ skill step by step.
 ## Task
 
 Find what in the skill would make a literal reader stall, guess or do the
-wrong thing, so a fixer can change those lines before the skill ships. A
+wrong thing, so a fixer can change those lines before the skill ships.
+Report only faults in the diff or caused by it: an old fault is not this
+change's to fix. A
 small model follows the text as written: it does not know what the author
 meant, and it does not fill a gap the way the author would.
 

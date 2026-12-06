@@ -126,7 +126,9 @@ would change a verdict. The agents inherit them.
 
 **Restate each requirement as a checkable statement**: "no behaviour changes"
 becomes "every changed function returns the same output and side effects for
-every input it accepted before". Settle none yourself.
+every input it accepted before". Settle none yourself. With no requirements
+file yet (no run, no `--requirements`), write them to `$D/requirements.md`,
+one per line, numbered R1, R2 and on: a requirement agent reads them there.
 
 **Group** logically related requirements into one requirement agent; unrelated
 ones get their own.

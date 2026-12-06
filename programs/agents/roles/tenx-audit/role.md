@@ -16,7 +16,7 @@ The checklist:
    reason.
 2. The issues of every merged task are closed. An epic child's issues count
    as its final PR's.
-3. The issues of every parked task stay open, and the run lists them.
+3. The issues of every parked task stay open, and the parked task's reason in `state show` names them.
 4. `state pending` is empty.
 5. The worktrees of merged tasks are gone.
 

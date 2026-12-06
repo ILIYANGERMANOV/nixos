@@ -51,4 +51,12 @@ them against their callers and find nothing the bar counts. You return
 
 ## Output
 
-Line 1 is the bar's `READY`, then the bar's finding blocks, or `NONE`.
+Line 1 is the bar's `READY`. Then one verdict line per requirement your
+prompt names, in a `requirement-reviewer`'s shape, so the lead records each
+as `R<n>`:
+
+```
+verdict  met | not met | unverified  R<n>: examined <files and cases, 15 words max>
+```
+
+Then the bar's finding blocks, or `NONE`.
