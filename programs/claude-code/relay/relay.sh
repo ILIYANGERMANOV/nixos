@@ -4,11 +4,15 @@
 # lead runs it as `state next` says, in the run's worktree, from its Bash tool,
 # so CLAUDE_PID names the predecessor: the Claude Code process it runs under.
 #
-#   trust   the worktree, or fail with the line to resume by hand
-#   ask     `state relay successor`: the kernel's go, logged as successor_launched
-#   start   `claude --remote-control <name> <prompt>` in a tmux server of its
-#           own, under a systemd user scope where there is one
+#   ask     `state relay successor`: the kernel's go, logged as successor_launched,
+#           and the successor's dir, where the run's lead was launched
+#   trust   the successor's dir, or fail with the line to resume by hand
+#   start   `claude --remote-control <name> <prompt>` there, in a tmux server
+#           of its own, under a systemd user scope where there is one
 #   end     the predecessor, then `state relay ended` once it is gone
+#
+# Two dirs: the run's worktree (pwd), where every `state` call finds the run,
+# and the successor's dir, which the kernel names.
 #
 # The successor's tmux socket and session are both claude-relay-<run>-<restart>:
 # a second start of the same restart fails on the duplicate session, the
@@ -30,24 +34,28 @@ relay() {
     echo "usage: claude-relay <run> <restart> <prompt>" >&2
     exit 2
   fi
-  local run=$1 restart=$2 prompt=$3 dir main name tmux_name platform log
+  local run=$1 restart=$2 prompt=$3 run_dir successor_dir asked main name tmux_name platform log
   : "${CLAUDE_PID:?claude-relay: run it from the Claude Code session that hands over, which sets CLAUDE_PID}"
-  dir=$(pwd -P)
-  main=$(main_checkout "$dir")
-  name="${dir##*/} · restart $restart"
+  run_dir=$(pwd -P)
+  name="${run_dir##*/} · restart $restart"
   tmux_name="claude-relay-$run-$restart"
   platform=$(platform_of)
 
+  # Exit 2 with what and why when the kernel refuses, as it prints them.
+  asked=$(state relay successor --session-name "$name" --tmux-session "$tmux_name" --platform "$platform") || exit
+  printf '%s\n' "$asked"
+  successor_dir=$(sed -n 's/^successor dir: //p' <<<"$asked")
+  : "${successor_dir:?claude-relay: state relay successor named no successor dir}"
+  main=$(main_checkout "$successor_dir")
+
   # shellcheck disable=SC2310 # a predicate
-  if ! trust_worktree "$dir" "$main"; then
-    echo "claude-relay: $dir is not trusted, so a successor would wait on Claude Code's trust dialog" >&2
-    echo "fix: start Claude Code once in ${main:-$dir} and trust it, then rerun; or end this session and resume in a fresh one with: $prompt" >&2
+  if ! trust_worktree "$successor_dir" "$main"; then
+    echo "claude-relay: $successor_dir is not trusted, so a successor would wait on Claude Code's trust dialog" >&2
+    echo "fix: start Claude Code once in ${main:-$successor_dir} and trust it, then end this session and resume in a fresh one with: $prompt" >&2
     exit 2
   fi
-  # Exit 2 with what and why when the kernel refuses, as it prints them.
-  state relay successor --session-name "$name" --tmux-session "$tmux_name" --platform "$platform" || exit
 
-  start_successor "$dir" "$tmux_name" "$platform" "$name" "$prompt"
+  start_successor "$successor_dir" "$tmux_name" "$platform" "$name" "$prompt"
   sleep "$settle_seconds"
   if ! tmux -L "$tmux_name" has-session -t "$tmux_name" 2>/dev/null; then
     echo "claude-relay: the successor session $tmux_name exited at once" >&2
@@ -56,7 +64,7 @@ relay() {
   fi
   # Run by the successor's tmux server, as this session's end ends this script.
   log=$(log_file "$tmux_name")
-  tmux -L "$tmux_name" run-shell -b -c "$dir" \
+  tmux -L "$tmux_name" run-shell -b -c "$run_dir" \
     "$(printf '%q ' "$0" end "$CLAUDE_PID") >>$(printf '%q' "$log") 2>&1"
   echo "claude-relay: started \"$name\" (tmux -L $tmux_name attach); this session ends now"
 }
@@ -112,8 +120,10 @@ platform_of() {
 }
 
 # start_successor <dir> <tmux name> <platform> <session name> <prompt>: the
-# successor, detached. Under systemd its tmux server leaves this session's
-# cgroup, which a Remote Control server's stop would otherwise kill. It starts
+# successor, detached, in <dir>: only ever the dir the kernel names, as tmux
+# -c on a missing dir starts the session in $HOME instead, silently. Under
+# systemd its tmux server leaves this session's cgroup, which a Remote Control
+# server's stop would otherwise kill. It starts
 # in CLAUDE_RELAY_PERMISSION_MODE, the mode its flavor's wrapper saw the first
 # session start in, and inherits the variable for the relay after it.
 start_successor() {
@@ -130,8 +140,16 @@ start_successor() {
   # for the 60 s after any input.
   env "${cleared[@]}" CLAUDE_CODE_DISABLE_NOTIFICATION_PRESENCE_CHECK=1 \
     "${scope[@]}" tmux -L "$tmux_name" new-session -d -s "$tmux_name" -c "$dir" -x 200 -y 50 \
-    "${claude[@]}" "${mode[@]}" --remote-control "$name" "$prompt"
+    "${claude[@]}" "${mode[@]}" --append-system-prompt "$relayed_note" --remote-control "$name" "$prompt"
 }
+
+# What a relayed successor must know of itself. Remote Control's bridge alone
+# gives a session the claude-code-remote tools, and it starts no session on a
+# first prompt, so the relay starts a local one. A system prompt, not the
+# prompt: that holds the kernel's command, which takes it as arguments.
+relayed_note="This session was started by the relay, not by Remote Control's bridge. \
+It has no add_repo, subscribe_pr_activity or other claude-code-remote tools. \
+Wait on CI with gh pr checks <n> --watch in the background."
 
 # Sets the caller's `cleared` to the `env -u` arguments for what names the
 # predecessor's session: Claude Code

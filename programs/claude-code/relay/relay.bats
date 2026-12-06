@@ -1,21 +1,25 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016,SC2312 # a stub's body expands when the stub runs, and a masked failure fails the assertion around it
 # claude-relay, assembled as default.nix splices it, with `state`, tmux and
-# systemctl as stubs that record their calls. e2e.sh runs it with the real
-# kernel and tmux.
+# systemctl as stubs that record their calls. The `state` stub names
+# $SUCCESSOR_DIR as the successor's dir, else the dir it runs in, and records
+# that dir in $STATE_DIRS. e2e.sh runs it with the real kernel and tmux.
 
 load ../../shell-check/test_helper
 
 setup() {
   export WORK="$BATS_TEST_TMPDIR"
-  export HOME="$WORK/home" CALLS="$WORK/calls"
+  export HOME="$WORK/home" CALLS="$WORK/calls" STATE_DIRS="$WORK/state-dirs"
+  unset SUCCESSOR_DIR
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   unset CLAUDE_CONFIG_DIR CLAUDE_RELAY_PERMISSION_MODE
   mkdir -p "$HOME"
   : >"$CALLS"
   config="$HOME/.claude.json"
 
-  stub state 'echo "state $*" >>"$CALLS"'
+  stub state 'echo "state $*" >>"$CALLS"
+pwd -P >>"$STATE_DIRS"
+[ "$1 $2" != "relay successor" ] || echo "successor dir: ${SUCCESSOR_DIR:-$(pwd -P)}"'
   stub tmux 'echo "tmux $*" >>"$CALLS"'
   stub systemctl 'exit 1'
 }
@@ -62,11 +66,63 @@ trust_dir() {
     "$config" >/dev/null || fail "the worktree was not trusted, or the user's keys were lost"
   grep -qxF "state relay successor --session-name $name --tmux-session claude-relay-run1-3 --platform linux" "$CALLS" ||
     fail "the kernel was not asked: $(cat "$CALLS")"
-  grep -qxF "tmux -L claude-relay-run1-3 new-session -d -s claude-relay-run1-3 -c $work -x 200 -y 50 claude --remote-control $name /engineer resume run1" "$CALLS" ||
+  grep -qx "tmux -L claude-relay-run1-3 new-session -d -s claude-relay-run1-3 -c $work -x 200 -y 50 claude --append-system-prompt .* --remote-control $name /engineer resume run1" "$CALLS" ||
     fail "the successor did not start: $(cat "$CALLS")"
 }
 
-@test "refuses a worktree of a repository nobody trusted, and starts nothing" {
+@test "starts the successor in the dir the kernel names, and asks and ends in the run's worktree" {
+  repo_with_worktree
+  trust_dir "$WORK/repo"
+  cd "$WORK/worktree"
+
+  SUCCESSOR_DIR="$WORK/repo" CLAUDE_PID=$$ relay run1 1 "/engineer resume run1"
+
+  local work
+  work=$(pwd -P)
+  grep -q "^tmux -L claude-relay-run1-1 new-session .* -c $WORK/repo " "$CALLS" ||
+    fail "the successor did not start in the origin: $(cat "$CALLS")"
+  grep -q "^tmux -L claude-relay-run1-1 run-shell -b -c $work " "$CALLS" ||
+    fail "the predecessor's end does not run in the run's worktree: $(cat "$CALLS")"
+  [ "$(sort -u "$STATE_DIRS")" = "$work" ] || fail "a state call ran outside the run's worktree: $(cat "$STATE_DIRS")"
+}
+
+@test "starts the successor in the run's worktree when the kernel names it, as for a gone origin" {
+  repo_with_worktree
+  trust_dir "$WORK/repo"
+  cd "$WORK/worktree"
+
+  SUCCESSOR_DIR="$WORK/worktree" CLAUDE_PID=$$ relay run1 1 "/engineer resume run1"
+
+  grep -q "^tmux -L claude-relay-run1-1 new-session .* -c $WORK/worktree " "$CALLS" ||
+    fail "the successor did not start in the run's worktree: $(cat "$CALLS")"
+}
+
+@test "tells the successor it has no Remote Control bridge tools, and how to wait on CI" {
+  repo_with_worktree
+  trust_dir "$WORK/repo"
+  cd "$WORK/worktree"
+
+  CLAUDE_PID=$$ relay run1 1 "/engineer resume run1"
+
+  local started
+  started=$(grep '^tmux .* new-session ' "$CALLS")
+  [[ $started == *"--append-system-prompt "*"started by the relay"*"add_repo"*"subscribe_pr_activity"*"claude-code-remote"*"gh pr checks <n> --watch"*" --remote-control "* ]] ||
+    fail "the successor is not told: $started"
+}
+
+@test "starts nothing when the kernel names no successor dir" {
+  repo_with_worktree
+  trust_dir "$WORK/repo"
+  stub state 'echo "state $*" >>"$CALLS"'
+  cd "$WORK/worktree"
+
+  CLAUDE_PID=$$ run relay run1 1 "/engineer resume run1"
+
+  [ "$status" -ne 0 ] || fail "exit $status: $output"
+  ! grep -q '^tmux' "$CALLS" || fail "a successor started: $(cat "$CALLS")"
+}
+
+@test "refuses a successor dir in a repository nobody trusted, and starts nothing" {
   repo_with_worktree
   echo '{}' >"$config"
   cd "$WORK/worktree"
@@ -76,11 +132,11 @@ trust_dir() {
   [ "$status" -eq 2 ] || fail "exit $status: $output"
   [[ "$output" == *"is not trusted"*"/engineer resume run1"* ]] || fail "no way on: $output"
   [[ "$output" == *"fix: start Claude Code once in $WORK/repo and trust it"* ]] || fail "the fix does not name the main checkout: $output"
-  [ ! -s "$CALLS" ] || fail "it went on: $(cat "$CALLS")"
+  ! grep -q '^tmux' "$CALLS" || fail "a successor started: $(cat "$CALLS")"
   [ "$(cat "$config")" = '{}' ] || fail ".claude.json changed"
 }
 
-@test "refuses a directory outside any repository at once" {
+@test "refuses a successor dir outside any repository" {
   echo '{}' >"$config"
   mkdir "$WORK/plain"
   cd "$WORK/plain"
@@ -89,7 +145,7 @@ trust_dir() {
 
   [ "$status" -eq 2 ] || fail "exit $status: $output"
   [[ "$output" == *"fix: start Claude Code once in $WORK/plain and trust it"* ]] || fail "the fix does not name the dir: $output"
-  [ ! -s "$CALLS" ] || fail "it went on: $(cat "$CALLS")"
+  ! grep -q '^tmux' "$CALLS" || fail "a successor started: $(cat "$CALLS")"
 }
 
 @test "trusts a 10x run's own repository at ~/.10x/<run>, then starts the successor" {
@@ -120,7 +176,7 @@ trust_dir() {
     CLAUDE_PID=$$ run relay run1 1 "/10x-engineer resume"
     [ "$status" -eq 2 ] || fail "$dir: exit $status: $output"
   done
-  [ ! -s "$CALLS" ] || fail "it went on: $(cat "$CALLS")"
+  ! grep -q '^tmux' "$CALLS" || fail "a successor started: $(cat "$CALLS")"
   [ "$(cat "$config")" = '{}' ] || fail ".claude.json changed"
 }
 
