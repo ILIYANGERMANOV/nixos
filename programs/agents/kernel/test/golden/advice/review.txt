@@ -4,7 +4,7 @@ RUN state record fuel.set <low|balanced|max>
   options:
     state record fuel.set <low|balanced|max> - on to tier
   fuel: balanced
-Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.
+Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.
 The Fuel given: balanced. Record it, unless the request names another.
 
 == tier

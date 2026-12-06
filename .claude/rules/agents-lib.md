@@ -23,10 +23,10 @@ paths:
   the lead and every role that writes, reviews or researches code (all but
   `checker`). Its `@tests@` becomes the store path of
   `topics/engineering/tests.md` through `replaceVars`.
-- `topics/fuel.md`'s Fuel table is the only place a Fuel changes a step;
-  skills and roles read their row. Its trivial rule keeps skill and
-  instruction edits beyond a typo out of Low's skips, so a change here never
-  skips a step.
+- `topics/fuel.md` holds no rows: each role's Fuel rows are pasted into the
+  skill it preloads from `state render fuel --role`, the only place a Fuel
+  changes a step. Its trivial rule keeps skill and instruction edits beyond a
+  typo out of Low's skips, so a change here never skips a step.
 
 ### Laws (`lib/`)
 
@@ -46,8 +46,9 @@ paths:
 - `passes/dedup.nix` - a guard, not a transformer: it throws if a folded profile
   still holds a skill twice or one file at two layers, across all three sets.
 - `passes/modes.nix` - a guard: it throws if a skill, role or instructions
-  file, the table and self-improve aside, holds a Fuel table row, a `<level>:` branch
-  it does not allow or a self-activation phrase.
+  file, self-improve aside, holds a Fuel table row, a `<level>:` branch or a
+  self-activation phrase. The six skills that paste Fuel rows may hold the
+  rendered header line only.
 - `passes/sections.nix` - a guard: a prompt file is read whole, so it throws if
   a role, skill, instruction, profile or `flows/steps.nix` says to read only a
   section of one, or an allowlist entry (`{ file; phrase; task; }`) is stale.

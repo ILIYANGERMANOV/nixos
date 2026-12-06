@@ -117,6 +117,20 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   comes last, only when no typed command fits. `state record --help` says
   which row holds what and how to close it.
 
+## Fuel rows
+
+Your Fuel rows: how many researchers, questions and rounds your run gets, and
+which steps a trivial task skips, by your run's Fuel.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Researchers | 1 for all | up to 10 | one per group |
+| Interview questions | up to 15 | up to 60 | up to 200 |
+| Questions | up to 10 | up to 20 | up to 50 |
+| Plan rounds | up to 5 | up to 10 | up to 30 |
+| Rounds | up to 9 | up to 15 | up to 50 |
+| Skippable when trivial | `refine` | none | none |
+
 ## States
 
 | State | Run by | Arrows out |
@@ -174,7 +188,7 @@ leave that repo out and tell the user.
 List what you need to know, the standards that apply included, and group it
 into topics; you plan them yourself. One `subagent_type: researcher` agent
 per group, background as the SPAWN line says, given each repo's clone path, with notes under
-`/tmp/<unique-dir>/`, as many as your Fuel row's Researchers. Its prompt:
+`/tmp/<unique-dir>/`, as many as your Researchers Fuel row allows. Its prompt:
 `## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.
 As the engineer's, the gather is a choice of research and questions, in any
 order, one pick each: `gather.research`, `gather.interview` (then

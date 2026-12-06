@@ -14,9 +14,14 @@ behaviour is a bug hiding in a cleanup commit.
 invoked this skill, or a `refactorer` agent runs it preloaded, so there is
 nobody to ask. Your input is `$ARGUMENTS`, or your prompt when preloaded.
 
-**Fuel.** Delegated, your row in the Fuel table says whether this runs
-and how deep: a skipped diff gets one line saying so, then stop. A quick pass is
-step 3's items 1-3, item 3 as one read of the diff, without
+**Fuel.** Delegated, your caller's Refactor row decides whether this runs.
+Your Fuel rows: how deep the pass goes, by the Fuel in your input.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Refactor depth | quick: items 1-3, no `tests.md` | full | full |
+
+A quick pass is step 3's items 1-3, item 3 as one read of the diff, without
 `references/tests.md`. Invoked by the user, it runs in full at any Fuel.
 
 ## 1. Load the rules
