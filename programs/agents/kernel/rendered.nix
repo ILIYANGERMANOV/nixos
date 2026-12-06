@@ -15,7 +15,7 @@
   tenX,
   architect,
   review,
-  # Each Fuel role's skill dir, by role: its SKILL.md pastes the role's rows.
+  # Each Fuel role's SKILL.md, by role: it pastes the role's rows.
   fuelSkills,
   # The instructions every agent loads.
   agent,
@@ -49,7 +49,7 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   block ${tenX}/SKILL.md "states --flow 10x"
   block ${tenX}/SKILL.md kinds
   ${pkgs.lib.concatLines (
-    pkgs.lib.mapAttrsToList (role: skill: ''block ${skill}/SKILL.md "fuel --role ${role}"'') fuelSkills
+    pkgs.lib.mapAttrsToList (role: skill: ''block ${skill} "fuel --role ${role}"'') fuelSkills
   )}
   block ${agent} gaps
   inline ${engineer}/SKILL.md "init --flow engineer"

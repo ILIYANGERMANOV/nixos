@@ -47,17 +47,18 @@ let
       ./instructions
     ];
     exempt = [ ./skills/custom/self-improve ];
-    rendered = map (skill: skill + "/SKILL.md") (lib.attrValues fuelSkills);
+    rendered = lib.attrValues fuelSkills;
   };
-  # Each Fuel role's skill, by its `state render fuel --role` name: the skill
-  # pastes that role's rows, and kernel/rendered.nix holds them equal.
+  # Each Fuel role's SKILL.md, by its `state render fuel --role` name: the
+  # skill pastes that role's rows, and kernel/rendered.nix holds them equal.
+  # Literal file paths, so deslop can resolve each one.
   fuelSkills = {
-    engineer = ./skills/custom/engineer;
-    "10x" = ./skills/custom/10x-engineer;
-    architect = ./skills/custom/architect;
-    review-lead = ./skills/custom/pragmatic-review;
-    researcher = ./skills/custom/researcher;
-    refactorer = ./skills/custom/refactor;
+    engineer = ./skills/custom/engineer/SKILL.md;
+    "10x" = ./skills/custom/10x-engineer/SKILL.md;
+    architect = ./skills/custom/architect/SKILL.md;
+    review-lead = ./skills/custom/pragmatic-review/SKILL.md;
+    researcher = ./skills/custom/researcher/SKILL.md;
+    refactorer = ./skills/custom/refactor/SKILL.md;
   };
   sectionsLib = import ./lib/passes/sections.nix {
     inherit pkgs lib;
