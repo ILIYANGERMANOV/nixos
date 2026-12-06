@@ -1081,7 +1081,7 @@ atOnce at ended state =
         [ ( task.id
           , resumeFresh
                 c.child.run
-                (maybe "lost at a restart" (const "reopened") (Work.reopenedFrom c))
+                (if Work.reopened c then "reopened" else "lost at a restart")
                 (taskRole task)
                 "with its spawn prompt"
           )

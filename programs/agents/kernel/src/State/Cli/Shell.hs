@@ -3177,7 +3177,7 @@ already holds logs nothing and prints the brief that rejoins that child.
 -}
 retryPlan ::
     RunState -> QId -> TaskId -> Retrying -> OneLine -> Either Failure Plan
-retryPlan state next task retrying why = case (retrying, retryOf state task) of
+retryPlan state next task retrying why = case (retrying, retryOf retrying state task) of
     (Afresh, found) -> ruled "retry" "another child run on the task" [] <$> found
     (Reopen, Right found@(_, child, _)) ->
         Right

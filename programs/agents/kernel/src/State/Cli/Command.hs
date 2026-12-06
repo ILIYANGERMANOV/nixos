@@ -2792,16 +2792,18 @@ closest name events = case (sameStep, events) of
         (step, _) -> [e | e@(event, _) <- events, (step <> ".") `Text.isPrefixOf` event]
 
 {- | The task's latest child, whose stop awaits triage, while a retry is
-left ('Work.retryLeft'): what @state retry@ triages and retries.
+left ('Work.retryLeft'): what @state retry@ triages and retries. A reopen
+also takes it once the lead triaged its stop (@state ask --from@), as the
+fold's 'Work.resumed' does: @state record resumed@ on it names the reopen.
 -}
-retryOf :: RunState -> TaskId -> Either Failure (Task, Child, Stop)
-retryOf state task = case ( Task.lookupTask fan task
-                          , lookup
-                                (Tasked task)
-                                [ (Task.childTaskId child, stopped)
-                                | stopped@(child, _) <- Work.untriaged Task.kind fan
-                                ]
-                          ) of
+retryOf :: Retrying -> RunState -> TaskId -> Either Failure (Task, Child, Stop)
+retryOf retrying state task = case ( Task.lookupTask fan task
+                                   , lookup
+                                        (Tasked task)
+                                        [ (Task.childTaskId child, stopped)
+                                        | stopped@(child, _) <- retryable Task.kind fan
+                                        ]
+                                   ) of
     (Nothing, _) -> Left (refused "the breakdown has no such task" "state show")
     (Just _, Nothing) -> Left (refused "no stopped child of it awaits triage" "state next")
     (Just _, Just (child, _))
@@ -2825,6 +2827,9 @@ retryOf state task = case ( Task.lookupTask fan task
     (Just found, Just (child, stop)) -> Right (found, child, stop)
   where
     fan = Fold.taskFan state task
+    retryable = case retrying of
+        Afresh -> Work.untriaged
+        Reopen -> Work.stoppedChildren
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
     retriesSpent :: Natural -> Text
     retriesSpent = \case
@@ -2840,8 +2845,9 @@ reopenedAlready :: RunState -> TaskId -> Maybe (Task, RunId)
 reopenedAlready state task = do
     found <- Task.lookupTask fan task
     latest <- Work.latestChildOf Task.kind fan task
-    _ <- Work.reopenedFrom latest
-    Just (found, latest.child.run)
+    case Work.reopened latest of
+        True -> Just (found, latest.child.run)
+        False -> Nothing
   where
     fan = Fold.taskFan state task
 

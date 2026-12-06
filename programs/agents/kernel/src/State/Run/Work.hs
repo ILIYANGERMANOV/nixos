@@ -108,8 +108,9 @@ module State.Run.Work (
     running,
     waiting,
     untriaged,
+    stoppedChildren,
     latest,
-    reopenedFrom,
+    reopened,
     askedBy,
     askerOf,
     settledAt,
@@ -302,7 +303,7 @@ question of its own (@state ask --from@), is triaged. A triaged stop the lead
 reopened runs again under the child's id: it is no hand-back, so the child
 has said nothing since.
 -}
-data Heard = Heard Said | TriagedStop Stop | ReopenedFrom Stop
+data Heard = Heard Said | TriagedStop Stop | ReopenedFrom
     deriving stock (Eq, Show)
 
 -- | The seq of the event that wrote a status: the later write wins.
@@ -919,21 +920,21 @@ resumed kind fuel stamp run work = case lookupChild work run of
             | Set.member node work.atWork -> Left (AtWork node)
             | otherwise -> Right (rejoined (takenUp kind stamp node work))
         (True, Untasked) -> Right (rejoined work)
-        (False, Tasked node) -> reopened node (reverse found.said)
+        (False, Tasked node) -> reopen node (reverse found.said)
         (False, Untasked) -> Left (ChildOver run)
   where
-    reopened node = \case
-        TriagedStop stop : _
+    reopen node = \case
+        TriagedStop _ : _
             | ((.child.run) <$> latestChildOf kind work node) == Just run
                 && retryLeft kind fuel work node ->
                 Right
                     ( onChild
-                        (\childRun -> childRun {said = childRun.said <> [ReopenedFrom stop]})
+                        (\childRun -> childRun {said = childRun.said <> [ReopenedFrom]})
                         work
                     )
         TriagedStop _ : _ -> Left (ChildOver run)
         Heard _ : _ -> Left (ChildOver run)
-        ReopenedFrom _ : _ -> Left (ChildOver run)
+        ReopenedFrom : _ -> Left (ChildOver run)
         [] -> Left (ChildOver run)
     rejoined = onChild (\childRun -> childRun {agent = InSession})
     onChild change after =
@@ -1069,6 +1070,16 @@ untriaged kind work =
     , Heard (Ended stop) : _ <- [reverse childRun.said]
     ]
 
+-- | The stopped children, their stop triaged or not, oldest first: each its node's latest child.
+stoppedChildren :: (Ord i) => Kind w i a s -> Work i a s n -> [(Child, Stop)]
+stoppedChildren kind work =
+    [ (childRun.child, stop)
+    | node <- nodesOf kind work
+    , not (settledAt kind work (kind.key node))
+    , Just childRun <- [latestChildOf kind work (kind.key node)]
+    , Just (Ended stop) <- [latest childRun]
+    ]
+
 -- | A child is over once it finished or stopped; asking up or awaiting, it runs on.
 live :: ChildRun -> Bool
 live childRun = case latest childRun of
@@ -1086,16 +1097,16 @@ latest :: ChildRun -> Maybe Said
 latest childRun = case reverse childRun.said of
     Heard said : _ -> Just said
     TriagedStop stop : _ -> Just (Ended stop)
-    ReopenedFrom _ : _ -> Nothing
+    ReopenedFrom : _ -> Nothing
     [] -> Nothing
 
--- | The stop the child was reopened from, while it has not handed back since.
-reopenedFrom :: ChildRun -> Maybe Stop
-reopenedFrom childRun = case reverse childRun.said of
-    ReopenedFrom stop : _ -> Just stop
-    Heard _ : _ -> Nothing
-    TriagedStop _ : _ -> Nothing
-    [] -> Nothing
+-- | The child was reopened, and has not handed back since.
+reopened :: ChildRun -> Bool
+reopened childRun = case reverse childRun.said of
+    ReopenedFrom : _ -> True
+    Heard _ : _ -> False
+    TriagedStop _ : _ -> False
+    [] -> False
 
 {- | The child whose latest hand-back asks this question up: the one its
 answer goes down to, and the one resumed with it.
@@ -1221,7 +1232,7 @@ busy kind work =
 tries :: (Eq i) => Kind w i a s -> Work i a s n -> i -> Int
 tries kind work node =
     sum
-        [ 1 + length [() | ReopenedFrom _ <- childRun.said]
+        [ 1 + length [() | ReopenedFrom <- childRun.said]
         | childRun <- childrenOf kind work node
         ]
 

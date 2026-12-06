@@ -291,16 +291,21 @@ from the same state.
 - **A stopped child.** Its lead reopens it under the same id, in the lead's
   worktree: `state retry <task> --reopen --why "<w>"`. It is a retry, so
   it triages the stop as a Stuck question and rules it `reopen`.
-  - It takes only the task's latest child, once the lead heard its stop. A
-    stop the lead never heard is piped in first with `state handback
-    <role>`.
+  - It takes only the task's latest child, once the lead heard its stop,
+    even after the lead asked that stop as a question (`state ask
+    --from`). A stop the lead never heard is piped in first with `state
+    handback <role>`.
   - It spends a retry, as a new child would: `tries` counts children and
     reopens. With no retry left it is refused, and its `fix:` forwards a
     Stuck question to the user.
   - It writes the child's log first, `reopened`, then the lead's: the
-    question, its ruling and `Resumed`. Each write is keyed, so a crash
-    between them is finished by the same command run again. Once both are
-    written, a rerun writes nothing and prints the brief again.
+    question, its ruling and `Resumed`. The child's `reopened` is keyed by
+    a hook digest of the lead, the child and the seq of the child's stop,
+    so a second copy is a no-op. The lead's three are one transaction
+    under its lock. A crash between the two logs is finished by the same
+    command run again: the child's copy is a no-op, and the lead's three
+    are written. Once both are written, the lead's log shows the child
+    reopened, so a rerun writes nothing and prints the brief again.
   - It prints the task's brief. Its init line, `state init --resume
     <child>`, rejoins the child in its worktree, where it stopped. The
     lead's `state next` prints `RESUME <child> reopened`.

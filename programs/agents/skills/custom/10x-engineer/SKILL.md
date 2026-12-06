@@ -486,8 +486,9 @@ child does. Follow these steps in order:
    of it awaits triage): pipe its hand-back line, as its `state stop`
    printed it after `HANDBACK`, then `Run: <child>`, into `state handback
    engineer`.
-3. Per child: `state retry <task> --reopen --why "<w>"`. It triages the
-   stop, rules the reopen and prints the brief head, its `state init
+3. Per child: `state retry <task> --reopen --why "<w>"`, even if you
+   asked its stop already. It triages the stop, rules the reopen and
+   prints the brief head, its `state init
    --resume <child>`. Run it again after a crash or step 4: it finishes
    the reopen, or writes nothing and prints the same head.
 4. `state next` prints `RESUME <child> reopened`: `state record resumed

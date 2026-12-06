@@ -2373,6 +2373,20 @@ spec = describe "the state binary" $ do
                         )
                         `shouldBe` (True, False, lead)
 
+            it
+                "reopens a stopped child whose stop the lead asked as Stuck first, as record resumed's fix says"
+                $ \repo -> do
+                    (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
+                    _ <- askedQid bin repo "Stuck" ["--from", Text.unpack child.run, "reopen?"]
+                    fix <- fixOf bin repo ["record", "resumed", Text.unpack child.run]
+                    reopened <- succeeded =<< state bin repo (reopenOf child.task)
+                    own <- dumpOf bin child.at child.run
+                    ( fix
+                        , mentions ("state init --resume " <> child.run) reopened
+                        , length (filter ("\"reopened\"" `Text.isInfixOf`) own)
+                        )
+                        `shouldBe` ("state retry k3 --reopen --why <w>", True, 1)
+
             it "refuses a second reopen once the task's one retry is spent" $ \repo -> do
                 (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
                 _ <- succeeded =<< state bin repo (reopenOf child.task)
@@ -4684,9 +4698,10 @@ tenXAtFanOut bin repo = do
 -- | A child of a lead: its task, its worktree, its run's id, and its next action before it stopped.
 data Stopped = Stopped {task :: Text, at :: Repo, run :: Text, going :: [Text]}
 
-{- | A 10x lead shaped like 168e3d54 once its session died: a child per
-task, the lead's session restarted, each child stopped to re-plan, then the
-lead stopped and reopened. The lead's id and its stopped children.
+{- | A 10x lead shaped like 168e3d54 once its session died: an engineer
+worker spawned on the lead and a child run per task, the lead's session
+restarted, each child stopped to re-plan, then the lead stopped and
+reopened. The lead's id and its stopped children.
 -}
 stoppedChildren ::
     FilePath -> FilePath -> Repo -> [Text] -> IO (Text, [Stopped])
@@ -4696,6 +4711,13 @@ stoppedChildren bin hookBin repo tasks = do
         (brokenDownTo [plainTask task [] | task <- tasks])
         (succeeded <=< state bin repo)
     children <- for tasks $ \task -> do
+        let engineer = "e-" <> task
+        _ <-
+            succeeded
+                =<< hook hookBin repo "spawn" (spawnedAs repo Null "engineer" engineer)
+        _ <-
+            succeeded
+                =<< hook hookBin repo "bind" (spawnResult repo Null "engineer" engineer)
         at <- worktree repo ("w-" <> Text.unpack task)
         run <- childRun bin at parent ("n-" <> Text.unpack task) task
         Stopped task at run <$> (succeeded =<< state bin at ["next"])
