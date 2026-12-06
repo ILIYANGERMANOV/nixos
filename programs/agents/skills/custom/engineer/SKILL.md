@@ -170,11 +170,11 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | pick | you | final: describe; loop: fix |
 | fix | fixer | done: re_review |
 | re_review | review-lead | clean: describe; rows: pick |
-| describe | fixer | done: visual |
-| visual | fixer | done: simplify_pr |
-| simplify_pr | fixer | done: await_ci |
+| describe | pr-describer | done: visual |
+| visual | pr-visualizer | done: simplify_pr |
+| simplify_pr | pr-simplifier | done: await_ci |
 | await_ci | you | green: ready; red: fix_pr |
-| fix_pr | fixer | done: await_ci |
+| fix_pr | ci-fixer | done: await_ci |
 | ready | you | done: end; skipped: end |
 
 Every Fuel keeps Confirm, the quick security review, fact-gap research and

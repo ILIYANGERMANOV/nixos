@@ -445,43 +445,45 @@ in
       flows = [ "engineer" ];
     };
     describe = {
-      runner = "fixer";
-      lead = "Describe: the final fixer.";
-      task = "Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.";
+      runner = "pr-describer";
+      lead = "Describe: one pr-describer for R0 and the final round's picked rows.";
+      task = "Write row R0 and fix the picked rows your prompt names.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
     visual = {
-      runner = "fixer";
-      lead = "Describe: a fixer on row V0.";
-      task = "Row V0: `pr-description`'s Visual.";
+      runner = "pr-visualizer";
+      lead = "Describe: one pr-visualizer on row V0.";
+      task = "Add row V0's visuals to the PR your prompt names.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
     simplify_pr = {
-      runner = "fixer";
-      lead = "Describe: a fixer on row S0.";
-      task = "Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.";
+      runner = "pr-simplifier";
+      lead = "Describe: one pr-simplifier on row S0.";
+      # The trailer's shape, which pr-simplifier's role.md points at; the kernel's
+      # refusal of a hand-back without it shows the same shape (State.Cli.Shell).
+      task = "Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
@@ -496,8 +498,8 @@ in
       flows = [ "engineer" ];
     };
     fix_pr = {
-      runner = "fixer";
-      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says.";
+      runner = "ci-fixer";
+      lead = "Ship: one ci-fixer on the failing checks, as `references/review.md`'s CI fix says.";
       task = "Fix the failing checks your prompt names.";
       tools = [
         "read"

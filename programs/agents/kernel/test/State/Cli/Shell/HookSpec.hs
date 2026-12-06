@@ -350,9 +350,9 @@ spec = describe "state-hook over the doubles" $ do
                             world
                             [ ChildReview [] []
                             , Record ["pick.final"]
-                            , Handback "fixer" ready
-                            , Handback "fixer" ready
-                            , Handback "fixer" simplified
+                            , Handback "pr-describer" ready
+                            , Handback "pr-visualizer" ready
+                            , Handback "pr-simplifier" simplified
                             , Record ["await_ci.green"]
                             , Record ["ready.done", prUrl]
                             ]
@@ -371,9 +371,9 @@ spec = describe "state-hook over the doubles" $ do
                             world
                             [ ChildReview [] []
                             , Record ["pick.final"]
-                            , Handback "fixer" ready
-                            , Handback "fixer" ready
-                            , Handback "fixer" simplified
+                            , Handback "pr-describer" ready
+                            , Handback "pr-visualizer" ready
+                            , Handback "pr-simplifier" simplified
                             , Record ["await_ci.green"]
                             , Record ["ready.done", prUrl]
                             ]
