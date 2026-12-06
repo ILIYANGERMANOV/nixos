@@ -52,8 +52,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                        ,
                            [ "state init: --flow review - a review run reviews a PR or a diff: "
                                 <> "name --pr <url> or --base <ref>"
-                           , "fix: state init --notes /tmp/review-<owner>-<repo>-<slug>/ "
-                                <> "--flow review --pr <url>"
+                           , "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" "
+                                <> "--flow review --pr \"<pr-url>\""
                            ]
                        )
         loggedEvents world `shouldReturn` []
@@ -151,8 +151,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     , ["record", "group.done", "R1,R2,R3"]
                     ]
             map (.code) refused `shouldBe` [2, 2, 2]
-            map (any ("fix: state requirements" `Text.isPrefixOf`) . (.err)) refused
-                `shouldBe` [True, True, True]
+            map (filter ("fix: " `Text.isPrefixOf`) . (.err)) refused
+                `shouldBe` replicate
+                    3
+                    ["fix: state record group.done R1,R2  # one group of every live requirement"]
 
         it "refuses more groups than the Fuel's cap" $ \world -> do
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]
@@ -466,7 +468,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 stateIn world "READY\nOk.\n" ["handback", "reviewer", "--reviewer", "G1"]
 
             (refused.code, filter ("fix: " `Text.isPrefixOf`) refused.err)
-                `shouldBe` (2, ["fix: state reviewer spawned G1, if its spawn went unrecorded"])
+                `shouldBe` (2, ["fix: state reviewer spawned G1  # if its spawn went unrecorded"])
 
         it "refuses --reviewer on another role's hand-back" $ \world -> do
             grouped world

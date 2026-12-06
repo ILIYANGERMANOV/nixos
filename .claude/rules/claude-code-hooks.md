@@ -125,15 +125,17 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   agent's job. A command the simple reader cannot follow passes. Once
   another session's `state init` bound the run (its latest `session_started`
   with trigger `init`), the old session's `state` calls are denied with
-  `was taken over by session <s> at seq <n>` and `fix: stop`, no `cd`.
+  `was taken over by session <s> at seq <n>` and a `fix:` line that says to
+  stop, no `cd`.
 - **Guard.** Part of `route`, which also runs `PreToolUse` on `Edit`,
   `Write` and `Agent`. A lead bound to no run (a role that leads a flow, or
   an agent that began a lead skill, marked by **Begin** in its slot's
   `lead-<agent_id>`) is denied `Edit`, `Write`, `Agent` and a `Bash`
   `git commit`, `git push`, `gh pr create` or `gh pr merge` (any command of a
-  compound, `git -C <dir>` too), with `fix: state init ...`; in a worktree
-  whose live run binds no session, `fix: state init --resume <run>` first. A
-  spawned lead's fix is its prompt's `state init` line. Reads, research, `state` and a
+  compound, `git -C <dir>` too), with its lead skill's `state init` line as
+  the fix (`initFixes`); in a worktree whose live run binds no session, a
+  `fix: state init --resume <run>` line comes first and the new-run line
+  second. A spawned lead's fix is its prompt's `state init` line. Reads, research, `state` and a
   command the reader cannot follow pass; other agents are never guarded.
   `NotebookEdit` is not guarded: naming it would grant it to every editing
   role.

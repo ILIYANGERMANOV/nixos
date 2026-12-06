@@ -255,7 +255,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: breakdown.done - no task was added at this breakdown step: the plan would have none"
-                                   , "fix: state task add <id> <title> --base <base> --branch <branch> --fuel <fuel>, once per task, then state record breakdown.done"
+                                   , "fix: state task add \"<id>\" \"<title>\" --base on_default --branch \"<branch>\" --fuel max && state record breakdown.done  # add each task before the breakdown is done"
                                    ]
                                )
                 loggedEvents world `shouldReturn` (before' <> ["refused"])

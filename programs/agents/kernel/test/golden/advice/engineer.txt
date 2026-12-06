@@ -18,7 +18,7 @@ RUN one option below
   Researchers: 0 of 1 used, 1 left
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -62,7 +62,7 @@ RUN state record interview.asked
   Researchers: 0 of 1 used, 1 left
   Interview questions: 0 of 15 used, 15 left
   Plan rounds: 0 of 5 used, 5 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -258,7 +258,7 @@ Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back
 
 == await_ci
 HANDBACK AWAIT ci the PR
-  at await_ci: a step you run - do the task below, run the option that fits its result, then state next
+  at await_ci: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   outcomes:
     state record await_ci.green - on to ready
     state record await_ci.red <check>... - on to fix_pr
@@ -304,7 +304,7 @@ RUN one option below
   Researchers: 0 of 10 used, 10 left
   Interview questions: 0 of 60 used, 60 left
   Plan rounds: 0 of 10 used, 10 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -348,7 +348,7 @@ RUN state record interview.asked
   Researchers: 0 of 10 used, 10 left
   Interview questions: 0 of 60 used, 60 left
   Plan rounds: 0 of 10 used, 10 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -542,7 +542,7 @@ Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back
 
 == await_ci
 HANDBACK AWAIT ci the PR
-  at await_ci: a step you run - do the task below, run the option that fits its result, then state next
+  at await_ci: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   outcomes:
     state record await_ci.green - on to ready
     state record await_ci.red <check>... - on to fix_pr
@@ -588,7 +588,7 @@ RUN one option below
   Researchers: 0 used, one per group
   Interview questions: 0 of 200 used, 200 left
   Plan rounds: 0 of 30 used, 30 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
 
 == gather/researchers
@@ -632,7 +632,7 @@ RUN state record interview.asked
   Researchers: 0 used, one per group
   Interview questions: 0 of 200 used, 200 left
   Plan rounds: 0 of 30 used, 30 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
 
 == plan
 RUN state record plan.done <path>
@@ -824,7 +824,7 @@ Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back
 
 == await_ci
 HANDBACK AWAIT ci the PR
-  at await_ci: a step you run - do the task below, run the option that fits its result, then state next
+  at await_ci: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   outcomes:
     state record await_ci.green - on to ready
     state record await_ci.red <check>... - on to fix_pr

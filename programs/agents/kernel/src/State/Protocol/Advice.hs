@@ -27,6 +27,9 @@ module State.Protocol.Advice (
     drained,
     handedOn,
     deliver,
+    Expected (..),
+    expected,
+    expectedText,
     reopenRetry,
     deliverMore,
     handsBack,
@@ -120,7 +123,7 @@ import State.FlowName (LedFlow (..))
 import State.Protocol.Handback (
     Need (Asks),
     Token (NeedsDecision),
-    TokenWord (AwaitWord, ReadyWord),
+    TokenWord (AwaitWord, NeedsDecisionWord, ReadyWord),
     stopLine,
     tokenLine,
     tokenWordText,
@@ -180,6 +183,7 @@ import State.Run.Ask qualified as Ask
 import State.Run.Codec (
     reasonText,
     stopText,
+    stopToken,
     taskIdText,
     taskStateArgs,
     taskStateName,
@@ -287,7 +291,13 @@ import State.Step.Plan (
  )
 import State.Step.ReviewRun (Sing (GroupS, ReviewGroup, TierS))
 import State.Step.Ship (Outcome (..), Sing (Ready))
-import State.Table (Row (notifies, runner, task), Runner (..), Steps, row)
+import State.Table (
+    Row (notifies, runner, task),
+    Runner (..),
+    Steps,
+    families,
+    row,
+ )
 import System.FilePath ((</>))
 
 {- | What GitHub, git and the children's logs say, read by the shell before
@@ -563,7 +573,7 @@ advise steps g facts state =
     Advice
         action
         more
-        (atLine steps g state)
+        (atLine steps g state action)
         leads
         (factLines g facts state)
         prompt
@@ -686,7 +696,7 @@ advise steps g facts state =
         (At place, _) -> case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s))
             Nothing -> plain . Run $ case childFlowAt g place of
-                Just flow -> spawnChildOption flow :| []
+                Just flow -> spawnChildOption (runFlowName state.start.flow) flow :| []
                 Nothing ->
                     one
                         ("state record the " <> stateNameText (placeName place) <> " state's outcome")
@@ -1810,6 +1820,88 @@ deliver start = \case
                     else ""
                )
 
+{- | The first call an agent makes on an advice, as the kernel means it: what
+a dry run holds a model's first tool call to. Each is one call, or no call;
+an advice offering several ways on expects any one of them.
+-}
+data Expected
+    = -- | A spawn of this role.
+      Spawns AgentRole
+    | -- | A @state@ call of this subcommand.
+      RunsState Text
+    | -- | A shell command opening with these words.
+      RunsShell Text
+    | -- | No call: the turn ends, and a hand-back or the user's answer wakes the run.
+      EndsTurn
+    | -- | No call: the question is the turn's final text, for the user.
+      AsksUser
+    | -- | No call: the turn ends on a hand-back opening with this token.
+      HandsBack TokenWord
+    | -- | A resume of this child run.
+      Resumes RunId
+    deriving stock (Eq, Show)
+
+{- | What 'deliver' tells this lead to do first, for each way it offers. It
+makes each choice 'deliver' makes, so the two cannot part: a spawn of the
+advised role or one of its family ('State.Protocol.Hook.offAdvice' takes
+either), a hand-back where 'deliver' hands back. What a lead does on CI or
+a merge it waits on is its skill's, said here as the skills say it: the
+engineer reads CI once with @gh pr checks@, the 10x's merge loop reads the
+PR with @gh pr view@, or ends the turn until an approval wakes it.
+-}
+expected :: Steps -> Start -> Action -> NonEmpty Expected
+expected steps start = \case
+    Spawn role _ ->
+        Spawns role
+            :| [Spawns r | (r, family) <- families steps, family == role, r /= role]
+    Ask _ _ -> only (RunsState "ask")
+    Triage _ RulesOrForwards -> RunsState "rule" :| [RunsState "forward"]
+    Triage _ RulesOnly -> only (RunsState "rule")
+    Triage _ ForwardsOnly -> only (RunsState "forward")
+    AwaitAnswer _ -> only (above AsksUser NeedsDecisionWord)
+    OnHold _ _ -> only EndsTurn
+    AwaitOn Ci _ -> only (awaiting (RunsShell "gh pr checks"))
+    AwaitOn Merge _ -> only (awaiting (RunsShell "gh pr view"))
+    Resume child _ -> only (Resumes child)
+    TriageStop _ task _ -> case task of
+        Just _ -> RunsState "retry" :| [RunsState "ask"]
+        Nothing -> only (RunsState "ask")
+    TriageHandback _ _ -> only (RunsState "ask")
+    AwaitWorker _ -> only EndsTurn
+    AwaitChildren _ -> only EndsTurn
+    AwaitMerge _
+        | has Event.Await -> EndsTurn :| [RunsShell "gh pr view"]
+        | otherwise -> only (HandsBack AwaitWord)
+    Run options -> NonEmpty.nub (NonEmpty.map optionExpected options)
+    Stopped stop -> only (above EndsTurn (fst (stopToken stop.reason)))
+    Done _ -> only (above EndsTurn ReadyWord)
+  where
+    only = (:| [])
+    above user word = byAbove (Ask.deliver start.principal) user (HandsBack word)
+    has op = Set.member op start.interface
+    awaiting call = if has Event.Await then call else HandsBack AwaitWord
+
+{- | An option's command as a call. The kernel's commands are @state@ calls,
+or the words of a wait: a lead that waits ends its turn.
+-}
+optionExpected :: Option -> Expected
+optionExpected option = case Text.words option.command of
+    "state" : sub : _ -> RunsState sub
+    "end" : "your" : "turn" : _ -> EndsTurn
+    "wait" : "for" : _ -> EndsTurn
+    command -> RunsShell (Text.unwords (takeWhile (not . ("<" `Text.isPrefixOf`)) command))
+
+-- | An expectation as an @expect:@ line of the advice golden says it, which the dry run reads.
+expectedText :: Expected -> Text
+expectedText = \case
+    Spawns role -> "spawns " <> roleText role
+    RunsState sub -> "state " <> sub
+    RunsShell command -> "shell " <> command
+    EndsTurn -> "ends-turn"
+    AsksUser -> "asks-user"
+    HandsBack word -> "hands-back " <> tokenWordText word
+    Resumes child -> "resumes " <> runIdText child
+
 -- | The command that reopens the task's stopped child under its id.
 reopenRetry :: TaskId -> Text
 reopenRetry task = "state retry " <> taskIdText task <> " --reopen --why <w>"
@@ -1824,10 +1916,14 @@ deliverMore start advice
 
 -- | The user's own line, or the hand-back carrying it to a parent run or the caller.
 upTo :: Above -> Text -> Text -> Text
-upTo above user handback = case above of
+upTo above user handback = byAbove above user ("HANDBACK " <> handback)
+
+-- | What is the user's, or the hand-back's to a parent run or the caller.
+byAbove :: Above -> a -> a -> a
+byAbove above user handback = case above of
     TheUser -> user
-    ParentRun _ -> "HANDBACK " <> handback
-    TheCaller -> "HANDBACK " <> handback
+    ParentRun _ -> handback
+    TheCaller -> handback
 
 -- | A delivered line that hands the run back to its parent.
 handsBack :: Text -> Bool
@@ -1900,10 +1996,11 @@ askUserAsText qid =
 
 {- | Where the run is, in plain lines: the state and what it means to an
 agent that knows nothing of the kernel, then at the slices' or the
-reviewers' await one line per fact of how its work moves on.
+reviewers' await one line per fact of how its work moves on. A step that
+waits says so: the advice's first line, an await or its hand-back, comes first.
 -}
-atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
-atLine steps g state = case state.at of
+atLine :: Steps -> OpenGraph -> RunState -> Action -> NonEmpty Text
+atLine steps g state action = case state.at of
     At place
         | place.name == slicesAwait -> case slices of
             [] -> atPlace place ("no slice in the plan" <> stillRunning) :| []
@@ -1956,8 +2053,11 @@ atLine steps g state = case state.at of
             "an optional block - take one option below, then state next"
         | otherwise = case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> case (row steps s).runner of
-                Inline ->
-                    "a step you run - do the task below, run the option that fits its result, then state next"
+                Inline
+                    | awaits action ->
+                        "a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next"
+                    | otherwise ->
+                        "a step you run - do the task below, run the option that fits its result, then state next"
                 Agent role _ ->
                     "a step "
                         <> withArticle (roleText role)
@@ -1990,6 +2090,25 @@ atLine steps g state = case state.at of
     reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+-- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.
+awaits :: Action -> Bool
+awaits = \case
+    AwaitOn _ _ -> True
+    AwaitMerge _ -> True
+    Spawn _ _ -> False
+    Ask _ _ -> False
+    Triage _ _ -> False
+    AwaitAnswer _ -> False
+    OnHold _ _ -> False
+    Resume _ _ -> False
+    TriageStop {} -> False
+    TriageHandback _ _ -> False
+    AwaitWorker _ -> False
+    AwaitChildren _ -> False
+    Run _ -> False
+    Stopped _ -> False
+    Done _ -> False
 
 -- | The implementers the run waits on: on a live slice, a dropped one or none.
 implementersRunning :: RunState -> Int

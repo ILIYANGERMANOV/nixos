@@ -1,6 +1,7 @@
 ---
 name: android
 description: How to build, test and lint Android, Kotlin and Kotlin Multiplatform projects with Gradle on this machine - the global toolchain, running Gradle in the background one build at a time, stopping the daemon, and what to do when the SDK lacks a component. Use before running any Gradle task (`./gradlew`) or touching an Android or KMP project's build.
+disable-model-invocation: true
 ---
 
 # Android and Kotlin on this machine

@@ -32,7 +32,8 @@ hand-back, its checks. No step row names it: the base profile lists it in
   list missing a family it names (`heads` in `State/Table.hs`).
 - What a role may do is its steps' rows, never its `role.nix`. `delegate`
   comes from a `spawn:` op: `review-lead` spawns `reviewer`s, `engineer` its
-  flow's runners. `skill` is a step's tool: the engineer invokes `grilling`.
+  flow's runners. `skill` is a step's tool, but no step needs it: a step
+  reads a skill by path.
   `roles/golden.nix` pins every derived record; changing it is a reviewed
   change to what a role may do.
 - Every spawn site in a skill or shared instruction names a role, never

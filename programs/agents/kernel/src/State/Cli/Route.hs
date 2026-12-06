@@ -18,6 +18,9 @@ module State.Cli.Route (
     Reach (..),
     Target (..),
     stateCalls,
+    Segment (..),
+    segments,
+    stateCommands,
     parentlessInit,
     route,
     takenOver,
@@ -25,11 +28,14 @@ module State.Cli.Route (
     Lead (..),
     leadOf,
     gate,
+    Unbound (..),
+    initFixes,
 ) where
 
 import Control.Monad (guard)
 import Data.Char (isDigit, isSpace)
 import Data.List (isInfixOf)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -49,7 +55,7 @@ import State.Cli.Command (
     tenXInitFix,
  )
 import State.Protocol.Hook (Claim (..), Gate (..), LeadSkill (..))
-import State.Protocol.Record (Recording (NeedDone))
+import State.Protocol.Record (Recording (NeedDone), commented)
 import State.Role (leads)
 import State.Run.Event (AgentRole, RunId, SessionId (..), runIdText)
 import State.Table (Steps)
@@ -188,8 +194,9 @@ parentlessInit steps command =
                 , what = written <> " starts a user's run"
                 , why =
                     "a subagent's run is a child: it neither asks the user nor spawns in the background"
-                , fix =
-                    "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
+                , fixes =
+                    pure
+                        "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
                 }
 
 {- | Every @state@ call of a command that parses, in order: the directory it
@@ -248,7 +255,7 @@ route bound at calls =
                         <> runIdText bound
                         <> " at "
                         <> Text.pack at
-                , fix = cdThen at call.written
+                , fixes = pure (cdThen at call.written)
                 }
 
 {- | Why a session's first call is denied once another session's
@@ -278,7 +285,7 @@ takenOver bound session latest calls = do
                         <> Text.pack (show claim.seq)
                 , why =
                     "the session that took a run over leads it, and this one stopped leading it"
-                , fix = "stop: make no more calls for this run, and end your turn"
+                , fixes = pure "stop: make no more calls for this run, and end your turn"
                 }
         )
 
@@ -314,35 +321,65 @@ its init, which resumes its run too.
 gate :: Lead -> Maybe RunId -> Gate -> Maybe Text
 gate lead resumable call = case lead of
     NotLead -> Nothing
-    SkillLead skill -> denial (resumeOr (skillInit skill)) <$> writeOf call
+    SkillLead skill ->
+        denial (initFixes (maybe (NewRun skill) (`LiveHere` skill) resumable))
+            <$> writeOf call
     RoleLead ->
-        denial "run the `state init` line in your prompt, as written" <$> writeOf call
+        denial (pure "run the `state init` line in your prompt, as written")
+            <$> writeOf call
   where
-    resumeOr fresh = case resumable of
-        Nothing -> fresh
-        Just run ->
-            resumeInit run
-                <> " takes run "
-                <> runIdText run
-                -- The hook binds from the init's printed run line, which a pipe can cut.
-                <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: "
-                <> fresh
-    denial fix act =
+    denial fixes act =
         failureText
             "init"
             Failure
                 { exit = BadInput
                 , what = "this lead has no run, so " <> act <> " waits"
                 , why = "a lead's writes go in its run's record, which `state init` starts"
-                , fix
+                , fixes
                 }
 
--- | The init a lead skill's run starts with, as its skill names it.
-skillInit :: LeadSkill -> Text
-skillInit = \case
-    EngineerSkill -> initFix
-    TenXSkill -> tenXInitFix <> ", in the run directory Intake or Resume names"
-    ArchitectSkill -> architectInitFix
+-- | What the kernel knows of a session with no run in its worktree, which names the init it takes.
+data Unbound
+    = -- | Its session is bound to a run whose worktree stands there: this command, run there.
+      BoundAt FilePath Text
+    | -- | Its session is bound to a run whose worktree is gone.
+      BoundGone RunId
+    | -- | A live run here binds no session; the lead skill it began, else the engineer.
+      LiveHere RunId LeadSkill
+    | -- | Nothing to take over; the lead skill it began, else the engineer.
+      NewRun LeadSkill
+    deriving stock (Eq, Show)
+
+{- | The fix lines of a session with no run here, the likeliest first: the
+command in its bound run's worktree, else the init that takes a run over, else
+its lead skill's init of a new run.
+-}
+initFixes :: Unbound -> NonEmpty Text
+initFixes = \case
+    BoundAt dir command -> pure (cdThen dir command)
+    -- init --resume takes the run over here, from any worktree, even one removed.
+    BoundGone run -> pure (resumeInit run)
+    LiveHere run skill ->
+        ( resumeInit run
+            -- The hook binds from the init's printed run line, which a pipe can cut.
+            `commented` ( "takes run "
+                            <> runIdText run
+                            <> " over and binds this session; run it alone, as a piped or filtered init binds none"
+                        )
+        )
+            :| [skillInit ["a new run"] skill]
+    NewRun skill -> pure (skillInit [] skill)
+
+-- | The init a lead skill's run starts with, as its skill names it, these conditions and where it runs as its comment.
+skillInit :: [Text] -> LeadSkill -> Text
+skillInit conditions skill = case conditions <> place of
+    [] -> line
+    said -> line `commented` Text.intercalate ", " said
+  where
+    (line, place) = case skill of
+        EngineerSkill -> (initFix, [])
+        TenXSkill -> (tenXInitFix, ["in the run directory Intake or Resume names"])
+        ArchitectSkill -> (architectInitFix, [])
 
 -- | A write a run must see, as a denial names it; 'Nothing' for any other call.
 writeOf :: Gate -> Maybe Text

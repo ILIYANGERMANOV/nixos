@@ -2400,6 +2400,37 @@ class TestStateCtx:
         ]
         assert row(report, "state-ctx", "state next")[1:3] == ["1", "0"]
 
+    def test_a_refusal_with_several_fix_lines_fails_only_its_step(
+        self, home: Home
+    ) -> None:
+        # Given: one refusal offers two alternative fix lines
+        main = Transcript().human(0, "go")
+        _ = main.bash(
+            1,
+            "state record started 2>&1 | tail -3; state next",
+            2,
+            outcome=Outcome(
+                "\n".join(
+                    [
+                        "state record: 'started' is not an event",
+                        "fix: state record planned <path>  # if the plan is ready",
+                        "fix: state next  # otherwise",
+                        "SPAWN fixer",
+                    ]
+                )
+            ),
+        )
+        home.session("s1", main)
+        # When
+        report = home.report()
+        # Then
+        assert row(report, "state-ctx", "state record")[1:] == [
+            "1",
+            "1",
+            "state record: 'started' is not an event",
+        ]
+        assert row(report, "state-ctx", "state next")[1:3] == ["1", "0"]
+
     def test_a_usage_error_in_a_piped_call_fails_the_step_it_names(
         self, home: Home
     ) -> None:

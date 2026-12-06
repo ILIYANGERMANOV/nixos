@@ -36,6 +36,7 @@ module State.Cli.Command (
     untargetedReview,
     CommandRefusal (..),
     refusedNote,
+    noteLines,
     explainRefusal,
     outsideRunTree,
     sqlRefused,
@@ -57,7 +58,8 @@ import Control.Applicative (many, optional, some, (<**>), (<|>))
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe, isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -86,6 +88,7 @@ import State.Category.Flow (
     ScopePath,
     namedState,
     qualify,
+    qualifyEvent,
     qualifyText,
     unqualify,
  )
@@ -132,14 +135,18 @@ import State.Protocol.Record (
     Option (..),
     Recordable (..),
     Recording (..),
-    capRecords,
+    Slot (..),
+    capFixes,
+    commented,
     depsOf,
     extend,
     extendOption,
+    groupDone,
     recordCommand,
+    recordFix,
     recordables,
-    requirementAddUsage,
-    sliceAddUsage,
+    slot,
+    slotName,
     spawnChildOption,
     usageOf,
  )
@@ -214,6 +221,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     SpanId (..),
+    Start (flow),
     StateName (..),
     Stop (..),
     Task (..),
@@ -224,6 +232,7 @@ import State.Run.Event (
     parseRunLabel,
     parseVerbatim,
     roleText,
+    runFlowName,
     runIdText,
  )
 import State.Run.Feedback qualified as Feedback
@@ -237,7 +246,7 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (
-    EventRef,
+    EventRef (..),
     eventIdText,
     eventRefText,
     newSliceId,
@@ -279,6 +288,7 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
+import State.Step.Fan (implementer)
 import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
 import Text.Read (readMaybe)
@@ -449,7 +459,12 @@ data Block
 {- | Why a command did nothing, as @state <sub>: what - why@ and a @fix:@
 line naming the command to run instead.
 -}
-data Failure = Failure {exit :: Exit, what :: Text, why :: Text, fix :: Text}
+
+{- | A failure, and the commands that fix it: each one shell line that runs
+as written, the likeliest first, a choice between them in its @# when@
+comment.
+-}
+data Failure = Failure {exit :: Exit, what :: Text, why :: Text, fixes :: NonEmpty Text}
     deriving stock (Eq, Show)
 
 {- | Exit 2 for bad usage, a bad log line or a refused event; exit 1 for git
@@ -467,13 +482,21 @@ failureText sub failure =
         <> failure.what
         <> " - "
         <> failure.why
-        <> "\nfix: "
-        <> failure.fix
         <> "\n"
+        <> foldMap (<> "\n") (fixLines failure.fixes)
 
 -- | The fix where a run is missing: start one, its notes dir as the skills name it.
 initFix :: Text
-initFix = "state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+initFix = notesInit "engineer"
+
+{- | A lead's @state init@ of a new run, in the notes dir its skill names
+after its role: quoted, so a shell reads no @<owner@ as a redirection.
+-}
+notesInit :: Text -> Text
+notesInit role =
+    "state init --notes \"/tmp/"
+        <> Text.intercalate "-" (role : map slotName [OwnerSlot, RepoSlot, SlugSlot])
+        <> "/\""
 
 {- | The init that takes the run over in the worktree it runs in, from any
 worktree, and binds the session that runs it: only init's output binds (the
@@ -490,7 +513,11 @@ reopenInit run why = resumeInit run <> " --reopen " <> why
 pathWord :: FilePath -> Text
 pathWord path = case shellPath path of
     Just _ -> Text.pack path
-    Nothing -> "'" <> Text.replace "'" "'\\''" (Text.pack path) <> "'"
+    Nothing -> quotedWord (Text.pack path)
+
+-- | Text as one word of a POSIX shell line: single-quoted, each quote in it escaped.
+quotedWord :: Text -> Text
+quotedWord text = "'" <> Text.replace "'" "'\\''" text <> "'"
 
 -- | The 10x lead's @state init@ line, run in the run directory its skill names.
 tenXInitFix :: Text
@@ -498,14 +525,13 @@ tenXInitFix = "state init --notes \"$PWD\" --flow 10x"
 
 -- | The architect's @state init@ line: its notes hold the research, its ticket the design.
 architectInitFix :: Text
-architectInitFix = "state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect"
+architectInitFix = notesInit "architect" <> " --flow architect"
 
 {- | The review-lead's @state init@ line: a review of a PR, or of the diff
 from a base with @--base <ref>@.
 -}
 reviewInitFix :: Text
-reviewInitFix =
-    "state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>"
+reviewInitFix = notesInit "review" <> " --flow review --pr " <> slot PrSlot
 
 -- | A review run's @state init@ that names nothing to review.
 untargetedReview :: Failure
@@ -514,7 +540,7 @@ untargetedReview =
         BadInput
         "--flow review"
         "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
-        reviewInitFix
+        (pure reviewInitFix)
 
 {- | Help asked for, or argv the grammar rejects: optparse's verdict. Its
 exit code tells the two apart, so the shell, which owns exit codes, renders it.
@@ -535,7 +561,7 @@ argvText = traverse decoded . zip [1 :: Natural ..]
                     BadInput
                     ("argument " <> Text.pack (show n))
                     "not UTF-8"
-                    "pass each argument as UTF-8"
+                    (pure "pass each argument as UTF-8")
                 )
             )
             (decodeUtf8' raw)
@@ -995,7 +1021,7 @@ commandInfo steps scope =
                     BadInput
                     ("--since " <> raw)
                     "a time is an RFC 3339 date-time, such as 2026-11-27T09:00:00Z"
-                    "state report runs --since 2026-11-27T09:00:00Z"
+                    (pure "state report runs --since 2026-11-27T09:00:00Z")
                 )
             )
             Right
@@ -1398,7 +1424,7 @@ commandInfo steps scope =
                     BadInput
                     "--answer, --why and --cost"
                     "each takes one word: quote a longer one"
-                    ("state rule " <> qid <> " --answer \"<a>\" --why \"<w>\" --cost \"<c>\"")
+                    (pure ("state rule " <> qid <> " --answer \"<a>\" --why \"<w>\" --cost \"<c>\""))
                 )
 
 {- | An artifact's location and kind, as typed: text that is an absolute URI
@@ -1414,7 +1440,14 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                 BadInput
                 ("--kind " <> kind)
                 ("a URL's kind is " <> choices urlKindText)
-                ("state artifact " <> raw <> " --kind <kind>, or ./" <> raw <> " for a file")
+                ( pure
+                    ( "state artifact "
+                        <> quotedWord raw
+                        <> " --kind <kind>, or "
+                        <> quotedWord ("./" <> raw)
+                        <> " for a file"
+                    )
+                )
             )
     (Nothing, Just fileKind, _) -> Right (AtPath fileKind (Text.unpack raw))
     (Nothing, Nothing, Just _) ->
@@ -1423,7 +1456,7 @@ locationOf raw kind = case (parseUri raw, parseByName fileKindText kind, parseBy
                 BadInput
                 raw
                 ("a " <> kind <> " is a URL: " <> uriRule)
-                ("state artifact <url> --kind " <> kind)
+                (pure ("state artifact <url> --kind " <> kind))
             )
     (_, Nothing, Nothing) ->
         Left
@@ -1660,7 +1693,7 @@ initArgs =
                     BadInput
                     ("--pr " <> raw)
                     ("the PR is " <> prUrlRule)
-                    "state init --notes <dir> --pr https://github.com/<owner>/<repo>/pull/<n>"
+                    (pure "state init --notes <dir> --pr https://github.com/<owner>/<repo>/pull/<n>")
                 )
             )
             Right
@@ -1684,7 +1717,7 @@ recordEvent scope = Optparse.hsubparser (Optparse.metavar "EVENT" <> foldMap eve
             BadInput
             ("record " <> qualified r)
             why
-            (Text.strip ("state record " <> qualified r <> " " <> usageOf r))
+            (pure (Text.strip ("state record " <> qualified r <> " " <> usageOf r)))
     qualified r = qualifyText scope r.name
     positionals r
         | Text.null r.positional = pure []
@@ -1779,7 +1812,7 @@ sentence value = Text.unwords <$> some (textArgument value)
 
 -- | The usage failure, with @state help@ as the fix.
 usage :: Text -> Text -> Failure
-usage what why = Failure BadInput what why "state help"
+usage what why = Failure BadInput what why (pure "state help")
 
 -- | A parse's value, else the usage failure: what is wrong, and why.
 parsedOr :: Text -> Text -> Maybe a -> Either Failure a
@@ -1896,7 +1929,7 @@ notStarted =
         BadInput
         "the log"
         "its first line is not started"
-        "state init --notes <dir>"
+        (pure ("state init --notes " <> slot NotesSlot))
 
 {- | A refusal a command logs as @refused@, or only tells when no run may
 take it: the fold's, or one the command meets before it folds. A parse or
@@ -1909,10 +1942,10 @@ data CommandRefusal
     | -- | Evidence naming a line no run stores: the run, and the seq.
       UnknownEvent EventRef
     | {- | A need's close naming a line of a run outside the caller's run
-      tree, the store lacking it too: the line, and the caller's run. Only
-      told, as neither run may take it.
+      tree, the store lacking it too: the line, the caller's run, and its
+      open needs. Only told, as neither run may take it.
       -}
-      OutsideRunTree EventRef RunId
+      OutsideRunTree EventRef RunId [EventRef]
     | -- | A @state sql@ statement not run. Only told, as no run takes it.
       SqlRefused SqlRefusal
     | {- | A final pick judging these requirements not met while a Re-review
@@ -1924,27 +1957,55 @@ data CommandRefusal
 -- | A refusal as the log keeps it, for @next@ and @show@ to warn of.
 refusedNote :: OpenGraph -> Fuel -> Node -> CommandRefusal -> Note
 refusedNote g fuel at refusal =
-    Note (refusalCode refusal) (failure.what <> " - " <> failure.why) failure.fix
+    Note
+        (refusalCode refusal)
+        (failure.what <> " - " <> failure.why)
+        (Text.intercalate noteFixSeparator (toList failure.fixes))
   where
     failure = explainRefusal g fuel at refusal
 
--- | A command's refusal, as the reader acts on it: what, why, and the command to run instead.
+-- | A logged refusal as the reader sees it: what was refused, then its fixes.
+noteLines :: Note -> [Text]
+noteLines note = ("refused: " <> note.message) : fixLines (noteFixes note)
+
+-- | A logged refusal's fix lines, each without its @fix: @ ('fixLines' prints them).
+noteFixes :: Note -> NonEmpty Text
+noteFixes note =
+    fromMaybe (pure note.fix) (nonEmpty (Text.splitOn noteFixSeparator note.fix))
+
+{- | The log keeps a note's fix lines in one text, each after the first
+behind this: the shape every log holds since a refusal took several fixes.
+-}
+noteFixSeparator :: Text
+noteFixSeparator = "\nfix: "
+
+-- | Fix lines as the reader runs them: each on its own line, behind one @fix: @.
+fixLines :: (Foldable t) => t Text -> [Text]
+fixLines = map ("fix: " <>) . toList
+
+{- | A command's refusal, as the reader acts on it: what, why, and the
+commands to run instead, each one shell line with every value the kernel
+knows filled in, and only a 'Slot' for the agent's own.
+-}
 explainRefusal :: OpenGraph -> Fuel -> Node -> CommandRefusal -> Failure
 explainRefusal g fuel at = \case
     FoldRefused refusal -> explain g fuel at refusal
+    -- No command makes a file: the reader writes it, or names another.
     FileUnreadable path ->
         Failure
             BadInput
             ("file_unreadable " <> Text.pack (absPathText path))
             "it does not exist, or may not be read"
-            "write it first, or name the file at its path"
+            ( pure
+                "# write it first, or name the file at its path, then run the command again"
+            )
     UnknownEvent ref ->
         Failure
             BadInput
             ("event " <> eventRefText ref)
             "no run in the store has such a line"
-            "name a line state dump <run> prints"
-    OutsideRunTree ref caller -> outsideRunTree ref caller
+            (pure ("state dump " <> runIdText ref.run `commented` "name a line it prints"))
+    OutsideRunTree ref caller open -> outsideRunTree ref caller open
     SqlRefused refusal -> sqlRefused refusal
     ReReviewLeft rids ->
         let unmet = Text.unwords (map Requirement.requirementIdText (toList rids))
@@ -1955,26 +2016,38 @@ explainRefusal g fuel at = \case
                     <> unmet
                     <> " not met: a Not met requirement is fixed and reviewed again"
                 )
-                ( "state record pick.loop with the same --row and --verdict: a fixer fixes "
-                    <> unmet
-                    <> ", then a re_review checks the fix"
+                ( pure
+                    ( Text.unwords
+                        ( "state record pick.loop"
+                            : [ "--verdict "
+                                    <> Requirement.requirementIdText rid
+                                    <> "="
+                                    <> judgementText Artifact.NotMet
+                              | rid <- toList rids
+                              ]
+                        )
+                        `commented` "with the same --row flags: a fixer fixes them, then a re_review checks the fix"
+                    )
                 )
 
 {- | A need's close naming a line outside the caller's run tree, told with
 its code, as no run logs it.
 -}
-outsideRunTree :: EventRef -> RunId -> Failure
-outsideRunTree ref caller =
+outsideRunTree :: EventRef -> RunId -> [EventRef] -> Failure
+outsideRunTree ref caller open =
     Failure
         BadInput
-        ((refusalCode (OutsideRunTree ref caller)).codeText <> " " <> eventRefText ref)
+        ( (refusalCode (OutsideRunTree ref caller open)).codeText
+            <> " "
+            <> eventRefText ref
+        )
         ("no run of run " <> runIdText caller <> "'s tree has such a line")
-        "state resume lists what is owed to the user as <run:seq>"
+        (needCloses open)
 
 -- | A @state sql@ statement not run, told with its code.
 sqlRefused :: SqlRefusal -> Failure
 sqlRefused refusal =
-    Failure BadInput (refusalCode (SqlRefused refusal)).codeText why fix
+    Failure BadInput (refusalCode (SqlRefused refusal)).codeText why (pure fix)
   where
     (why, fix) = case refusal of
         SqlNotReadOnly ->
@@ -1982,41 +2055,49 @@ sqlRefused refusal =
             , "state sql \"SELECT * FROM v_steps\""
             )
         SqlNotOneStatement ->
-            ("state sql runs exactly one statement", "state sql \"<one SELECT>\"")
+            ( "state sql runs exactly one statement"
+            , "state sql \"SELECT * FROM v_steps\""
+                `commented` "one statement, no semicolon between two"
+            )
         SqlError detail ->
             ( detail
-            , "state sql \"SELECT sql FROM sqlite_schema\" prints every table and view"
+            , "state sql \"SELECT sql FROM sqlite_schema\""
+                `commented` "it prints every table and view"
             )
 
 {- | A refusal of the fold, as the reader acts on it: what, why, and the
-command to run instead, from the edges out of where the run is that the
+commands to run instead, from the edges out of where the run is that the
 run's Fuel would take: a hand-back is never named, as its hand-back records it.
+Where the remedy is to go on with the run or wait for a worker, the fix is
+@state next@.
 -}
 explain :: OpenGraph -> Fuel -> Node -> Refusal -> Failure
 explain g fuel at = \case
     NotStarted -> notStarted
-    StartedTwice -> refused "started" "the run has started already" "state next"
+    StartedTwice -> refused "started" "the run has started already" goOn
     OtherRun run ->
         refused
             "the line"
             ("it is run " <> runIdText run <> "'s, not this log's")
-            "state show"
-    Barred barred -> case barred of
+            (resumeInit run `commented` ("only to work on run " <> runIdText run))
+    Barred run barred -> case barred of
         AfterStop stop ->
             refused
                 "the event"
                 ("the run stopped: " <> stopText stop)
-                "state init --resume <run> --reopen \"<why>\" takes it over where it stopped"
+                (reopenInit run (slot WhySlot) `commented` "takes it over where it stopped")
         NotStopped ->
             refused
                 "the reopen"
                 "the run did not stop: it goes on as it is"
-                "state init --resume <run>"
+                (resumeInit run)
         AfterFinish ->
             refused
                 "the event"
                 "the run finished: it takes no more work"
-                "state init --notes <a new dir>"
+                ( "state init --notes "
+                    <> slot NotesSlot `commented` "a new run, in a new notes dir"
+                )
     -- A child's event where the run stands at its fan-out's breakdown or merge: its own state takes it.
     NoEdge _ event
         | event.outcome `elem` [spawnedOutcome, handedBackOutcome]
@@ -2029,93 +2110,100 @@ explain g fuel at = \case
                     <> fanState scoped
                     <> " or off the fan-out"
                 )
-                ("state override " <> fanState scoped <> " <why>, then the child's command again")
-    NoEdge _ event -> refused (eventText event) ("no such arrow out of " <> atText at) records
-    NotSkippable _ -> refused "the skip" "this Fuel never skips the block" "state next"
+                (override (fanState scoped) `commented` "then run the child's command again")
+    NoEdge _ event -> choose (eventText event) ("no such arrow out of " <> atText at) records
+    NotSkippable _ -> refused "the skip" "this Fuel never skips the block" goOn
     OutOfBudget cap allowed ->
-        refused
+        choose
             ("the spend at " <> atText at)
             ( someMeterName cap.meter
                 <> " allows "
                 <> tshow allowed
                 <> " at this Fuel, all spent"
             )
-            ( atPlace
-                (\place -> Text.intercalate " | " (map (.command) (capRecords g place cap.atCap)))
-            )
+            (atPlace (\place -> capFixes g place cap.atCap))
     StillOpen open ->
         refused
             ("leaving " <> atText at)
             (tshow open <> " spawned here have yet to hand back")
-            "state next"
+            goOn
     NothingToExtend ->
         refused
             "extend"
             ("the run is at " <> atText at <> ", where no budget asks the user to go on")
-            "state next"
+            goOn
     NoSingleState (StateName name) ->
         refused
             ("override to " <> name)
             "the flow has no single state of that name"
-            ("state override <" <> Text.intercalate "|" stateNames <> "> <why>")
-    AskedTwice qid -> refused (qidText qid) "it was asked already" "state pending"
-    NotPending qid -> refused (qidText qid) "no such question is pending" "state pending"
+            ( override (slot StateSlot)
+                `commented` ( "one of: "
+                                <> Text.unwords
+                                    ( case filter (namesState name) stateNames of
+                                        [] -> stateNames
+                                        matching -> matching
+                                    )
+                            )
+            )
+    AskedTwice qid ->
+        refused
+            (qidText qid)
+            "it was asked already"
+            (goOn `commented` "its answer is awaited")
+    NotPending qid -> refused (qidText qid) "no such question is pending" goOn
     AlreadyForwarded qid ->
         refused
             (qidText qid)
             "it was forwarded: only its answer is left"
-            ("state answer " <> qidText qid <> " <answer>")
+            (answer qid)
     NotForwarded qid ->
-        refused
+        choose
             (qidText qid)
             "it was never forwarded: this run rules on it or forwards it"
-            (triage (qidText qid))
+            (triage qid)
     IsParked qid ->
         refused
             (qidText qid)
             "it is parked: only its answer is left"
-            ("state answer " <> qidText qid <> " <answer>")
+            (answer qid)
     AnsweredOtherwise qid earlier ->
         refused
             ("another answer to " <> qidText qid)
             ("it was answered already: " <> replyWords earlier)
-            "state show"
+            (goOn `commented` "the first answer stands")
     NotAllowed refusal -> case refusal of
-        Ask.MayNotRule _ kind ->
+        Ask.MayNotRule qid _ kind ->
             refused
                 ("a ruling on " <> kindName kind)
                 ("this run forwards a " <> kindName kind <> " question")
-                "state forward <qid>"
-        Ask.MustAnswer _ kind ->
+                ("state forward " <> qidText qid)
+        Ask.MustAnswer qid _ kind ->
             refused
                 ("a forward of " <> kindName kind)
                 ("this run answers a " <> kindName kind <> " question itself")
-                (triage "<qid>")
+                (rule qid)
         Ask.NeverAskedOf _ kind ->
-            refused (kindName kind) "such a question never reaches this run" "state pending"
+            refused (kindName kind) "such a question never reaches this run" goOn
         Ask.NoBasis qid ->
             refused
                 ("a ruling on " <> qidText qid)
                 "a Security ruling names its basis"
-                (rule (qidText qid) <> " --basis <event-id>|obvious:<why>")
+                (basedRule qid)
         Ask.ConfirmedRules qid kind ->
             refused
                 ("a forward of " <> kindName kind <> " to the user")
                 "the plan is confirmed: this run rules on it, the user reviews the PR"
-                (rule (qidText qid))
-    NotAbove _ ->
+                (rule qid)
+    NotAbove qid _ ->
         refused
             "the answer"
             "only whoever started the run answers it"
-            "state answer <qid> <answer>"
+            (answer qid `commented` "with no --by: whoever started the run answers")
     UnknownBasis qid event ->
         refused
             "unknown_basis"
             ("the basis " <> eventIdText event <> " names no line this run logged")
-            ( "state dump, then "
-                <> rule (qidText qid)
-                <> " --basis <an event id it prints>|obvious:<why>"
-            )
+            (basedRule qid)
     FanRefused refusal -> case refusal of
         Task.WorkRefused inner -> case inner of
             Work.ChildGraph graph -> case graph of
@@ -2126,17 +2214,22 @@ explain g fuel at = \case
                             <> Codec.taskIdText task
                             <> " is not in the breakdown"
                         )
-                        "state show"
+                        (taskAdd (Codec.taskIdText task) `commented` "only if it is a new task")
                 Work.Exists task ->
                     refused
                         ("task " <> Codec.taskIdText task)
                         "the fan-out has a task of that id already"
-                        "state show"
+                        ( "state task change "
+                            <> Codec.taskIdText task
+                            <> " --title "
+                            <> slot TitleSlot
+                                `commented` "to change it instead"
+                        )
                 Work.Dropped task ->
                     refused
                         ("task " <> Codec.taskIdText task)
                         "it was dropped, and a dropped task's id is never used again"
-                        "state show, then name the task by a new id"
+                        (taskAdd (slot IdSlot) `commented` "under a new id")
                 Work.Cycle ring ->
                     refused
                         "task_cycle"
@@ -2144,7 +2237,9 @@ explain g fuel at = \case
                             <> Text.unwords (map Codec.taskIdText (toList ring))
                             <> " would build on each other in a cycle, by their bases and dependencies"
                         )
-                        ("state show, then " <> taskChangeUsage <> " that builds on no task of the cycle")
+                        ( taskOnNone (NonEmpty.head ring)
+                            `commented` "so it builds on no task of the cycle"
+                        )
                 Work.Needed task needing ->
                     refused
                         ("dropping task " <> Codec.taskIdText task)
@@ -2152,44 +2247,54 @@ explain g fuel at = \case
                             <> Text.unwords (map Codec.taskIdText (toList needing))
                             <> " build on it"
                         )
-                        ( "state show, then "
-                            <> taskChangeUsage
-                            <> " for each of them, so none builds on it"
+                        ( Text.intercalate
+                            " && "
+                            (map taskOnNone (toList needing) <> ["state task drop " <> Codec.taskIdText task])
+                            `commented` "so none builds on it"
                         )
             Work.StillRunning task child ->
                 refused
                     ("a child for task " <> Codec.taskIdText task)
                     ("child " <> runIdText child <> " still runs it")
-                    "state next"
-            Work.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" "state next"
-            Work.UnknownChild child ->
+                    goOn
+            Work.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" goOn
+            Work.UnknownChild child runningChildren ->
                 refused
                     ("the hand-back of " <> runIdText child)
                     "no such child was spawned"
-                    "state show"
+                    ( goOn `commented` case runningChildren of
+                        [] -> "no child runs"
+                        _ ->
+                            "the children running: "
+                                <> Text.intercalate ", " (map runIdText runningChildren)
+                    )
             Work.ChildOver child ->
                 refused
                     ("the hand-back of " <> runIdText child)
                     "the child finished or stopped already"
-                    "state next"
+                    goOn
             Work.AtWork task ->
-                refused
+                choose
                     ("an agent for task " <> Codec.taskIdText task)
                     "one works on it already, until its child hands back"
-                    ( "state next, until it hands back | its child died: state stop failed <why> in the child's worktree, then state retry "
-                        <> Codec.taskIdText task
-                        <> " --why <w>"
+                    ( (goOn `commented` "until its child hands back")
+                        :| [ "state retry "
+                                <> Codec.taskIdText task
+                                <> " --why "
+                                <> slot WhySlot
+                                    `commented` "if its child died: once its stop is recorded in the child's worktree"
+                           ]
                     )
             Work.StopUntriaged child ->
                 refused
                     ("a retry of child " <> runIdText child)
                     "its stop is not triaged yet"
-                    ("state ask --kind <kind> --from " <> runIdText child <> " <question>")
+                    ("state ask --kind Stuck --from " <> runIdText child <> " " <> slot QuestionSlot)
             Work.AwaitsUser child ->
                 refused
                     ("a retry of child " <> runIdText child)
                     "its question is open: the retry waits for the answer"
-                    "state next"
+                    goOn
             Work.Busy tasks ->
                 refused
                     "a new breakdown"
@@ -2198,15 +2303,10 @@ explain g fuel at = \case
                     )
                     ( case Fold.fanAt at of
                         Just scoped ->
-                            "state override "
-                                <> fanState scoped
-                                <> " <why>, then edit the breakdown in place: "
-                                <> taskAddUsage
-                                <> " | "
-                                <> taskChangeUsage
-                                <> " | state task drop <id> | state record task <id> parked <why>"
+                            override (fanState scoped)
+                                `commented` "then edit the breakdown in place: add, change, drop or park a task"
                         -- Never met: a breakdown is recorded at its fan-out's breakdown state.
-                        Nothing -> "state next"
+                        Nothing -> goOn
                     )
         Task.Unmerged tasks ->
             refused
@@ -2214,12 +2314,18 @@ explain g fuel at = \case
                 ( "tasks neither merged, kept, delivered nor parked: "
                     <> Text.unwords (map Codec.taskIdText (toList tasks))
                 )
-                "state next"
+                goOn
         Task.NotARound task ->
-            refused
+            choose
                 ("task " <> Codec.taskIdText task <> " kept")
                 "only a round on an existing PR is kept: merge or park it"
-                "state show"
+                ( ( "state record task "
+                        <> Codec.taskIdText task
+                        <> " merged "
+                        <> slot PrSlot `commented` "once its PR merged"
+                  )
+                    :| ["state record task " <> Codec.taskIdText task <> " parked " <> slot WhySlot]
+                )
         Task.NotItsRound task url ->
             refused
                 ("task " <> Codec.taskIdText task <> " kept")
@@ -2233,7 +2339,10 @@ explain g fuel at = \case
             refused
                 "breakdown.done"
                 "no task was added at this breakdown step: the plan would have none"
-                (taskAddUsage <> ", once per task, then state record breakdown.done")
+                ( taskAdd (slot IdSlot)
+                    <> " && state record breakdown.done"
+                        `commented` "add each task before the breakdown is done"
+                )
         Task.Taken task listed ->
             refused
                 ("task " <> Codec.taskIdText task)
@@ -2243,7 +2352,7 @@ explain g fuel at = \case
                     <> Codec.taskIdText task
                     <> " already: an id is used once per run, a replaced or dropped task's too"
                 )
-                ("state show, then " <> taskAddUsage <> " under an id no breakdown names")
+                (taskAdd (slot IdSlot) `commented` "under an id no breakdown names")
         Task.TaskMerged task url ->
             refused
                 "task_merged"
@@ -2253,107 +2362,138 @@ explain g fuel at = \case
                     <> Codec.urlText url
                     <> ": a merged task moves no more"
                 )
-                "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
+                (goOn `commented` "the run goes on without moving it")
     SliceRefused refusal -> sliceRefused refusal
     NoSlice ->
         refused
             "slice.done"
             "the plan holds no live slice: implement awaits the slices drawn here"
-            sliceAddUsage
+            (sliceAdd (slot IdSlot))
     RequirementRefused refusal -> case refusal of
         Requirement.Unknown rid ->
             refused
                 (Requirement.requirementIdText rid)
                 "the run has no requirement of this id"
-                "state requirements lists the live ones by id"
+                ( requirementAdd
+                    `commented` ( "only if "
+                                    <> Requirement.requirementIdText rid
+                                    <> " was meant as a new requirement"
+                                )
+                )
         Requirement.Dropped rid ->
             refused
                 (Requirement.requirementIdText rid)
                 "it was dropped: a dropped requirement takes no change and no verdict"
-                ("state requirements, then " <> requirementAddUsage <> " for a new one")
+                (requirementAdd `commented` "a new requirement in its place")
         Requirement.Taken rid ->
             refused
                 (Requirement.requirementIdText rid)
                 "a requirement of the run has this id already, live or dropped: an id is taken once"
-                "state dump, then state void <the seq of the later requirement_added line> <why>"
+                (requirementAdd `commented` "it takes the next free id")
     ReviewerRefused refusal -> reviewerRefused refusal
-    Unjudged missing ->
+    -- The command that judges them varies by step: the requirements file names each to judge.
+    Unjudged event missing ->
         refused
             "the verdicts recorded"
             ( "live requirements lack a verdict at their version now: "
                 <> Text.unwords (map Requirement.requirementIdText (toList missing))
             )
-            ( "state requirements, then one --verdict R<n>=<"
-                <> choices judgementText
-                <> "> each"
+            ( Text.unwords
+                ( "state record"
+                    : eventText event
+                    : [ "--verdict " <> Requirement.requirementIdText rid <> "=" <> slot VerdictSlot
+                      | rid <- toList missing
+                      ]
+                )
+                `commented` "with the --row and --verdict flags it had"
             )
-    Ungroupable refusal -> case refusal of
+    Ungroupable live refusal -> case refusal of
         Requirement.NotLive ids ->
             refused
                 "the requirement groups"
                 ("no live requirement has " <> requirementIds ids <> ": unknown or dropped")
-                regroupFix
+                (regroupFix live)
         Requirement.Overlapping ids ->
             refused
                 "the requirement groups"
                 (requirementIds ids <> " sit in more than one group: each sits in exactly one")
-                regroupFix
+                (regroupFix live)
         Requirement.Ungrouped ids ->
             refused
                 "the requirement groups"
                 (requirementIds ids <> " sit in no group: each live requirement sits in one")
-                regroupFix
+                (regroupFix live)
         Requirement.TooManyGroups count cap ->
             refused
                 "the requirement groups"
                 (tshow count <> " groups, past the cap of " <> tshow cap <> " at the run's Fuel")
-                regroupFix
+                (regroupFix live)
     SweptAlone ->
         refused
             "the requirement groups"
             "a trivial diff at Low is swept alone: no group, no reviewer, you judge every requirement"
-            "state record group.done with no group"
+            "state record group.done"
     NotAtFan ->
         refused
             "the child's or task's event"
             ("the run is at " <> atText at <> ", no fan-out's state")
-            "state show"
+            goOn
     NotVoidable n ->
         refused
             ("seq " <> tshow n)
             "no line the run replays has it: none does, it is voided, or it is a void"
-            "state void <the seq of an event state dump prints> <why>"
-    UnknownGap n ->
-        refused
+            (voidLine (slot SeqSlot) `commented` "the seq of a line state dump prints")
+    VoidBreaks n broke -> case broke of
+        Fold.StartGone ->
+            refused
+                ("the void of " <> tshow n)
+                "it is the run's started line: the log without it has no run"
+                (goOn `commented` "the run keeps its started line")
+        Fold.BreaksAt later refusal ->
+            let broken = explain g fuel at refusal
+             in refused
+                    ("the void of " <> tshow n)
+                    ( "the log without it does not replay: line "
+                        <> tshow later
+                        <> " refuses, "
+                        <> broken.what
+                        <> " - "
+                        <> broken.why
+                    )
+                    ( voidLine (tshow later)
+                        <> " && "
+                        <> voidLine (tshow n) `commented` "the later line that needs it first"
+                    )
+    UnknownGap n move open ->
+        choose
             ("gap " <> tshow n)
             "the run logged no gap at this seq"
-            "state show lists the run's gaps"
-    GapClosed n closure ->
+            (orNext "the run has no open gap" (map (`gapMoveLine` move) open))
+    GapClosed ref closure ->
         refused
-            ("gap " <> tshow n)
+            ("gap " <> eventRefText ref)
             ( "it closed already, "
                 <> case closure of
                     Gap.Fixed pr -> "fixed by " <> uriText pr
                     Gap.WontFix why -> "won't fix: " <> Ask.oneLineText why
             )
-            "state record gap \"<text>\" --evidence <run:seq of this gap>, if it came back"
-    VoidBreaks n refusal ->
-        let broken = explain g fuel at refusal
-         in refused
-                ("the void of " <> tshow n)
-                ("the log without it does not replay: " <> broken.what <> " - " <> broken.why)
-                "state void <the later line that needs it> <why>, then this one"
+            ( "state record gap "
+                <> slot TextSlot
+                <> " --evidence "
+                <> eventRefText ref
+                    `commented` "only if it came back"
+            )
     SpanNotOpen (SpanId n) ->
         refused
             ("the end of span " <> tshow n)
             "the span is not open: it never started, ended already, or a restart lost it"
-            "state show"
+            goOn
     EpicRefused refusal -> case refusal of
         Epic.EpicExists epic ->
             refused
                 "epic_exists"
                 ("the run opened epic " <> epicNameText epic <> " already")
-                "state resume"
+                (goOn `commented` "the epic stays open")
         Epic.EpicNotOpen epic ->
             refused
                 "epic_not_open"
@@ -2361,7 +2501,7 @@ explain g fuel at = \case
                     <> epicNameText epic
                     <> " merged already: a merged epic takes no new final PR"
                 )
-                "state epic open <new name> --repo <owner/name> --branch <branch>, for a next epic"
+                (epicOpen (slot IdSlot) `commented` "a next epic")
         Epic.EpicNotReady epic ->
             refused
                 "epic_not_ready"
@@ -2371,126 +2511,209 @@ explain g fuel at = \case
                 )
                 ( "state epic ready "
                     <> epicNameText epic
-                    <> " --pr <url>, once its final PR is open"
+                    <> " --pr "
+                    <> slot PrSlot
+                        `commented` "once its final PR is open"
                 )
         Epic.UnknownEpic epic ->
             refused
                 "unknown_epic"
                 ("the run never opened epic " <> epicNameText epic)
-                ( "state epic open "
-                    <> epicNameText epic
-                    <> " --repo <owner/name> --branch <branch>"
-                )
-    NoActiveInstruction n ->
-        refused
+                (epicOpen (epicNameText epic))
+    NoActiveInstruction n kind inForce ->
+        choose
             ("the replaced instruction " <> tshow n)
             "the run logged no instruction in force at this seq: none, or one replaced already"
-            "state resume lists the instructions in force; record it without --replaces if it replaces none"
-    NoOpenNeed n ->
-        refused
+            ( NonEmpty.reverse
+                ( (instructed `commented` "if it replaces none")
+                    :| [instructed <> " --replaces " <> tshow seq' | seq' <- inForce]
+                )
+            )
+      where
+        instructed =
+            "state record instructed "
+                <> Codec.instructionKindText kind
+                <> " "
+                <> slot TextSlot
+    NoOpenNeed n open ->
+        choose
             ("need " <> tshow n)
             "the run logged no open need at this seq: none, or one done already"
-            "state resume lists what is owed to the user as <run:seq>"
+            (needCloses open)
   where
-    refused = Failure BadInput
-    records = atPlace $ \place -> case [ recordCommand event
-                                       | (event, edge) <- shownEdges g place
-                                       , fuelTakes fuel place.name event
-                                       , event.outcome /= handedBackOutcome
-                                       , recordable g place edge
-                                       ] of
-        [] -> "state show"
-        commands -> Text.intercalate " | " commands
-    atPlace fix = case at of
-        At place -> fix place
-        Out -> "state show"
-        Exit -> "state show"
+    refused what why fix = Failure BadInput what why (pure fix)
+    choose = Failure BadInput
+    records = atPlace $ \place ->
+        [ recordFix event
+        | (event, edge) <- shownEdges g place
+        , fuelTakes fuel place.name event
+        , event.outcome /= handedBackOutcome
+        , recordable g place edge
+        ]
+    -- Past the flow, or where it records nothing, the run's next says what is left.
+    atPlace fixesAt = fromMaybe (pure goOn) $ case at of
+        At place -> nonEmpty (fixesAt place)
+        Out -> Nothing
+        Exit -> Nothing
     stateNames = map (stateNameText . placeName) (Set.toList (places g))
+    -- A state's own name, or its name in a scope.
+    namesState name state = state == name || ("/" <> name) `Text.isSuffixOf` state
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
-    rule qid = "state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
-    triage qid = rule qid <> " | state forward " <> qid
+    override state = "state override " <> state <> " " <> slot WhySlot
+    answer qid = "state answer " <> qidText qid <> " " <> slot AnswerSlot
+    rule qid =
+        Text.unwords
+            [ "state rule"
+            , qidText qid
+            , "--answer"
+            , slot AnswerSlot
+            , "--why"
+            , slot WhySlot
+            , "--cost"
+            , slot CostSlot
+            ]
+    triage qid =
+        (rule qid `commented` "to rule on it here")
+            :| ["state forward " <> qidText qid `commented` "to send it up"]
+    basedRule qid =
+        rule qid
+            <> " --basis \"obvious:"
+            <> slotName WhySlot
+            <> "\""
+                `commented` "or --basis with the id of the line that answered it"
+    taskAdd task =
+        Text.unwords
+            [ "state task add"
+            , task
+            , slot TitleSlot
+            , "--base on_default --branch"
+            , slot BranchSlot
+            , "--fuel"
+            , fuelName fuel
+            ]
+    taskOnNone task =
+        "state task change "
+            <> Codec.taskIdText task
+            <> " --base on_default --after none"
+    sliceAdd one = "state slice add " <> one <> " " <> slot BriefSlot
+    sliceChange one = "state slice change " <> sliceIdText one <> " " <> slot BriefSlot
+    sliceOnNone one = "state slice change " <> sliceIdText one <> " --after none"
+    requirementAdd = "state requirement add --source plan " <> slot TextSlot
+    voidLine n = "state void " <> n <> " " <> slot WhySlot
+    epicOpen name =
+        Text.unwords
+            [ "state epic open"
+            , name
+            , "--repo"
+            , "\"" <> slotName OwnerSlot <> "/" <> slotName RepoSlot <> "\""
+            , "--branch"
+            , slot BranchSlot
+            ]
     versionText (Work.Revision n) = "v" <> tshow n
     reviewer = ("reviewer " <>) . reviewerIdText
     requirementIds = Text.unwords . map Requirement.requirementIdText . toList
-    -- At @group@ the groups are drawn anew; past it, the run goes back to draw them.
-    regroupFix =
-        "state requirements, then state record group.done <R<n>,... per group>"
-            <> "; past group, state override group <why> first"
+    {- One group of every live requirement is a partition within any cap: the
+    group step records it, so a run elsewhere is moved there first. -}
+    regroupFix live =
+        Text.intercalate
+            " && "
+            ( [override (stateNameText groupEvent.step) | not atGroup]
+                <> [ Text.unwords
+                        ( "state record"
+                            : eventText groupEvent
+                            : [ Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)
+                              ]
+                        )
+                   ]
+            )
+            `commented` ( if null live
+                            then "no requirement is live: no group"
+                            else "one group of every live requirement"
+                        )
+    (groupEvent, atGroup) = case at of
+        At place ->
+            let event = qualifyEvent place.scope groupDone
+             in (event, placeName place == event.step)
+        Out -> (groupDone, False)
+        Exit -> (groupDone, False)
     reviewers = ("reviewers " <>) . Text.unwords . map reviewerIdText . toList
-    reviewersListed = "state show lists the reviewers"
+    -- A reviewer's plan is the kernel's: its fix waits on the review, but a group's reviewer is dropped.
     reviewerRefused = \case
         Reviewer.KeptLocked one ->
             refused
                 (reviewer one)
                 "locked reviewers cannot be dropped: the kernel's rule seeded it"
-                (reviewersListed <> "; only a group's reviewer, G<n>, is dropped")
+                (goOn `commented` "only a group's reviewer is dropped")
         Reviewer.SpanRefused inner -> case inner of
             Work.SpanGraph graph -> case graph of
                 Work.Unknown one ->
                     refused
                         "unknown_reviewer"
                         (reviewer one <> " is not in the review's plan")
-                        reviewersListed
+                        goOn
                 Work.Exists one ->
                     refused
                         (reviewer one)
                         "the plan has a reviewer of that id already"
-                        reviewersListed
+                        goOn
                 Work.Dropped one ->
                     refused
                         (reviewer one)
                         "it was dropped, and a dropped reviewer's id is never used again"
-                        reviewersListed
+                        goOn
                 -- A reviewer waits on none, so neither of these is met yet.
                 Work.Cycle ring ->
                     refused
                         "reviewer_cycle"
                         (reviewers ring <> " would wait on each other in a cycle")
-                        reviewersListed
+                        goOn
                 Work.Needed one needing ->
                     refused
                         ("dropping " <> reviewer one)
                         (reviewers needing <> " wait on it")
-                        reviewersListed
+                        goOn
             Work.Unsettled open ->
-                refused "the reviewers' end" (reviewers open <> " are not done") "state next"
+                refused "the reviewers' end" (reviewers open <> " are not done") goOn
             Work.Full cap ->
                 refused
                     "a new reviewer"
                     ("the plan holds its cap of " <> tshow cap <> " live reviewers at the run's Fuel")
-                    reviewersListed
+                    ( "state reviewer drop "
+                        <> slot IdSlot
+                            `commented` "a group's reviewer the review no longer needs"
+                    )
             Work.Unstopped one ->
                 refused
                     ("dropping " <> reviewer one)
                     "its worker runs: its stop is recorded first"
-                    ("stop the " <> reviewer one <> ", then drop it")
+                    (goOn `commented` "until its worker stops, then drop it")
             Work.NotLive one v ->
                 refused
                     ("version " <> versionText v <> " of " <> reviewer one)
                     "it is not the reviewer's live version"
-                    reviewersListed
+                    goOn
             Work.VersionDone one v ->
                 refused
                     ("a worker for " <> reviewer one)
                     ("version " <> versionText v <> " is done")
-                    "state next"
+                    goOn
             Work.OutOfRetries one v ->
                 refused
                     ("a retry of " <> reviewer one)
                     ("version " <> versionText v <> " spent its retries at the run's Fuel")
-                    "state next"
+                    goOn
             Work.OutOfSuccessors one v ->
                 refused
                     ("a successor for " <> reviewer one)
                     ("version " <> versionText v <> " spent its successors at the run's Fuel")
-                    "state next"
+                    goOn
             Work.NeverSent one v ->
                 refused
                     ("the hand-back of " <> reviewer one)
                     ("no worker of version " <> versionText v <> " was sent")
                     ( "state reviewer spawned "
                         <> reviewerIdText one
-                        <> ", if its spawn went unrecorded"
+                            `commented` "if its spawn went unrecorded"
                     )
     slice = Slice.sliceText
     slices = Text.unwords . map sliceIdText . toList
@@ -2500,74 +2723,90 @@ explain g fuel at = \case
                 refused
                     "unknown_slice"
                     (slice one <> " is not in the plan")
-                    ("state show, then " <> sliceAddUsage)
+                    (sliceAdd (sliceIdText one))
             Work.Exists one ->
                 refused
                     (slice one)
                     "the plan has a slice of that id already"
-                    ("state show, then " <> sliceChangeUsage <> " to change it")
+                    (sliceChange one `commented` "to change it instead")
             Work.Dropped one ->
                 refused
                     (slice one)
                     "it was dropped, and a dropped slice's id is never used again"
-                    "state show, then name the slice by a new id"
+                    (sliceAdd (slot IdSlot) `commented` "under a new id")
             Work.Cycle ring ->
                 refused
                     "slice_cycle"
                     ("slices " <> slices ring <> " would wait on each other in a cycle")
-                    ( "state show, then "
-                        <> sliceChangeUsage
-                        <> " that waits on no slice of the cycle"
+                    ( sliceOnNone (NonEmpty.head ring)
+                        `commented` "so it waits on no slice of the cycle"
                     )
             Work.Needed one needing ->
                 refused
                     ("dropping " <> slice one)
                     ("slices " <> slices needing <> " wait on it")
-                    ( "state show, then "
-                        <> sliceChangeUsage
-                        <> " for each of them, so none waits on it"
+                    ( Text.intercalate
+                        " && "
+                        (map sliceOnNone (toList needing) <> ["state slice drop " <> sliceIdText one])
+                        `commented` "so none waits on it"
                     )
         Work.Unsettled open ->
             refused
                 "the slices' end"
                 ("slices not merged: " <> slices open)
-                "state next"
+                goOn
         Work.Full cap ->
-            refused
+            choose
                 "a new slice"
                 ("the plan holds its cap of " <> tshow cap <> " live slices at the run's Fuel")
-                "state slice drop <id> for a slice the plan no longer needs, or fold the work into one: state slice change <id> \"<brief>\""
+                ( ( "state slice drop "
+                        <> slot IdSlot `commented` "a slice the plan no longer needs"
+                  )
+                    :| [ "state slice change "
+                            <> slot IdSlot
+                            <> " "
+                            <> slot BriefSlot
+                                `commented` "to fold the new work into a slice"
+                       ]
+                )
         Work.Unstopped one ->
             refused
                 ("dropping " <> slice one)
                 "its implementer runs: its stop is recorded first"
-                ( "stop the implementer, then state slice stopped "
+                ( "state slice stopped "
                     <> sliceIdText one
-                    <> ", then state slice drop "
+                    <> " && state slice drop "
                     <> sliceIdText one
+                        `commented` "once its implementer is stopped"
                 )
         Work.NotLive one v ->
             refused
                 ("version " <> versionText v <> " of " <> slice one)
                 "it is not the slice's live version: its brief changed since"
-                "state show, then brief the implementer at the live version"
+                ( "state brief "
+                    <> roleText implementer
+                    <> " --slice "
+                    <> sliceIdText one
+                        `commented` "brief the implementer at the live version"
+                )
         Work.VersionDone one v ->
-            refused
+            choose
                 ("a worker for " <> slice one)
                 ("version " <> versionText v <> " is done: a change makes a new one")
-                ( "state slice merged "
-                    <> sliceIdText one
-                    <> " <sha> once merged | state slice change "
-                    <> sliceIdText one
-                    <> " \"<brief>\" for more work"
+                ( ( "state slice merged "
+                        <> sliceIdText one
+                        <> " "
+                        <> slot ShaSlot `commented` "once it merged"
+                  )
+                    :| [sliceChange one `commented` "for more work"]
                 )
         Work.OutOfRetries one v ->
-            refused
+            choose
                 ("a retry of " <> slice one)
                 ("version " <> versionText v <> " spent its retries at the run's Fuel")
                 (replan one)
         Work.OutOfSuccessors one v ->
-            refused
+            choose
                 ("a successor for " <> slice one)
                 ("version " <> versionText v <> " spent its successors at the run's Fuel")
                 (replan one)
@@ -2575,12 +2814,44 @@ explain g fuel at = \case
             refused
                 ("the hand-back of " <> slice one)
                 ("no worker of version " <> versionText v <> " was sent")
-                ("state slice spawned " <> sliceIdText one <> ", if its spawn went unrecorded")
+                ( "state slice spawned "
+                    <> sliceIdText one `commented` "if its spawn went unrecorded"
+                )
     replan one =
-        "state slice change "
-            <> sliceIdText one
-            <> " \"<brief>\" to re-plan it, or state slice drop "
-            <> sliceIdText one
+        (sliceChange one `commented` "to re-plan it")
+            :| [ "state slice drop "
+                    <> sliceIdText one `commented` "if the plan no longer needs it"
+               ]
+
+-- | The fix lines, or with none @state next@, saying why.
+orNext :: Text -> [Text] -> NonEmpty Text
+orNext none = fromMaybe (pure (goOn `commented` none)) . nonEmpty
+
+-- | The run's own way on: the fix where the remedy is to continue or wait for a worker.
+goOn :: Text
+goOn = "state next"
+
+-- | The close of each open need, @run:seq@ named.
+needCloses :: [EventRef] -> NonEmpty Text
+needCloses open =
+    orNext
+        "the run has no open need"
+        ["state record user_needed " <> eventRefText ref <> " --done" | ref <- open]
+
+-- | The gap command that moves the gap of this @run:seq@ so.
+gapMoveLine :: EventRef -> GapMove -> Text
+gapMoveLine ref = \case
+    Gap.Propose pr -> byPr "proposed" pr
+    Gap.Close (Gap.Fixed pr) -> byPr "fixed" pr
+    Gap.Close (Gap.WontFix why) ->
+        "state gap wontfix "
+            <> eventRefText ref
+            <> " "
+            <> quotedWord (Ask.oneLineText why)
+  where
+    byPr move pr =
+        Text.unwords
+            ["state gap", move, eventRefText ref, "--pr", quotedWord (uriText pr)]
 
 {- | The code of a refusal, by its constructor (#552's Appendix B, Signals).
 A wrapper gives its inner refusal's code; a void that breaks the log is
@@ -2594,7 +2865,7 @@ refusalCode =
             NotStarted -> "not_started"
             StartedTwice -> "started_twice"
             OtherRun {} -> "other_run"
-            Barred inner -> case inner of
+            Barred _ inner -> case inner of
                 AfterStop {} -> "after_stop"
                 NotStopped -> "not_stopped"
                 AfterFinish -> "after_finish"
@@ -2636,7 +2907,7 @@ refusalCode =
                 Reviewer.KeptLocked {} -> "reviewer_locked"
                 Reviewer.SpanRefused spanned -> spanCode Reviewer.kind.noun spanned
             Unjudged {} -> "requirement_unjudged"
-            Ungroupable inner -> case inner of
+            Ungroupable _ inner -> case inner of
                 Requirement.NotLive {} -> "grouped_not_live"
                 Requirement.Overlapping {} -> "groups_overlap"
                 Requirement.Ungrouped {} -> "requirement_ungrouped"
@@ -2701,18 +2972,6 @@ spanCode noun = \case
     Work.OutOfSuccessors {} -> "out_of_successors"
     Work.NeverSent {} -> "never_sent"
 
--- | @state task add@ as a fix names it: its required arguments.
-taskAddUsage :: Text
-taskAddUsage = "state task add <id> <title> --base <base> --branch <branch> --fuel <fuel>"
-
--- | @state task change@ as a fix names it, to build on other tasks.
-taskChangeUsage :: Text
-taskChangeUsage = "state task change <id> --base <base> --after <id>,...|none"
-
--- | @state slice change@ as a fix names it, to wait on other slices.
-sliceChangeUsage :: Text
-sliceChangeUsage = "state slice change <id> --after <id>,...|none"
-
 -- | Where the run is, by its state's name.
 atText :: Node -> Text
 atText = \case
@@ -2728,7 +2987,7 @@ At a fork of child runs nothing is recorded: the fix is the child's brief.
 unknownEvent :: OpenGraph -> RunState -> Text -> Failure
 unknownEvent g state name = case Fold.forkingFlow g state.at of
     Just flow ->
-        let spawn = spawnChildOption flow
+        let spawn = spawnChildOption (runFlowName state.start.flow) flow
          in Failure
                 BadInput
                 ("no event " <> name)
@@ -2739,13 +2998,13 @@ unknownEvent g state name = case Fold.forkingFlow g state.at of
                     <> " - "
                     <> spawn.means
                 )
-                spawn.command
+                (pure spawn.command)
     Nothing ->
         Failure
             BadInput
             ("no event " <> name)
             ("at " <> atText state.at <> " the run takes " <> listed (map fst events))
-            (closest name events)
+            (pure (closest name events))
   where
     events =
         edgeEvents
@@ -2780,7 +3039,7 @@ anyEvent name =
         BadInput
         ("no event " <> name)
         ("the events are " <> Text.intercalate ", " (map (.name) recordables))
-        "state help"
+        (pure "state help")
 
 {- | The command of the one event of the step the name starts with, as
 @gather.bogus@ names @gather.enough@; else of the only event; else @state next@.
@@ -2834,7 +3093,7 @@ retryOf retrying state task = case ( Task.lookupTask fan task
     retryable = case retrying of
         Afresh -> Work.untriaged
         Reopen -> Work.stoppedChildren
-    refused = Failure BadInput ("task " <> Codec.taskIdText task)
+    refused why fix = Failure BadInput ("task " <> Codec.taskIdText task) why (pure fix)
     retriesSpent :: Natural -> Text
     retriesSpent = \case
         0 -> "it gets no retry"
@@ -2880,7 +3139,7 @@ notOpenYet state from text = case ( [ p.asking.question.qid
             )
     ([], []) -> Right ()
   where
-    refused why = Failure BadInput "the question" why "state next"
+    refused why = Failure BadInput "the question" why (pure "state next")
 
 {- | A question to answer: one open, or one answered already, whose answer
 again the fold judges (the same one is no news).
@@ -2896,7 +3155,7 @@ not open is refused with the open ones listed.
 openQid :: RunState -> Text -> Either Failure QId
 openQid state raw = case parseQId raw of
     Just qid | qid `elem` open -> Right qid
-    _ -> Left (Failure BadInput ("question " <> raw) why "state pending")
+    _ -> Left (Failure BadInput ("question " <> raw) why (pure "state pending"))
   where
     open = [p.asking.question.qid | p <- state.pending]
     why = case open of

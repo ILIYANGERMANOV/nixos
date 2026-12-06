@@ -235,7 +235,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: pick.final - a Re-review is left and the pick judges R2 not met: a Not met requirement is fixed and reviewed again"
-                                   , "fix: state record pick.loop with the same --row and --verdict: a fixer fixes R2, then a re_review checks the fix"
+                                   , "fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                                    ]
                                )
 

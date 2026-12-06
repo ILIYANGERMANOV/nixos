@@ -198,7 +198,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         writes =
             [Edits (Just "/w/a.hs"), Writes (Just "/w/b.md"), Spawns Nothing Nothing]
                 <> map RunsShell recordedCommands
-        initFix = "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+        initFix = "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
     it "denies a typed /engineer's edit, naming the init that starts its run" $
         gate engineer Nothing (Edits (Just "/w/a.hs"))
             `shouldBe` Just
@@ -210,7 +210,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         gate engineer (Just (runId "0a1b2c3d")) (Edits (Just "/w/a.hs"))
             `shouldSatisfy` maybe
                 False
-                ( "fix: state init --resume 0a1b2c3d takes run 0a1b2c3d over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                ( "fix: state init --resume 0a1b2c3d  # takes run 0a1b2c3d over and binds this session; run it alone, as a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
                     `Text.isSuffixOf`
                 )
 
@@ -230,7 +230,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
             `shouldSatisfy` all
                 ( maybe
                     False
-                    ( "fix: state init --notes \"$PWD\" --flow 10x, in the run directory Intake or Resume names\n"
+                    ( "fix: state init --notes \"$PWD\" --flow 10x  # in the run directory Intake or Resume names\n"
                         `Text.isSuffixOf`
                     )
                 )
@@ -240,7 +240,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
             `shouldSatisfy` all
                 ( maybe
                     False
-                    ( "fix: state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect\n"
+                    ( "fix: state init --notes \"/tmp/architect-<owner>-<repo>-<slug>/\" --flow architect\n"
                         `Text.isSuffixOf`
                     )
                 )

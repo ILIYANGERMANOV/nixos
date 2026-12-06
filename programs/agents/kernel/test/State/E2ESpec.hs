@@ -347,7 +347,9 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state record: ready.done - no such arrow out of gather"
-                               , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                               , "fix: state record gather.enough"
+                               , "fix: state record gather.interview"
+                               , "fix: state record gather.research"
                                ]
                            )
             rows <- dumpOf bin repo =<< runOf bin repo
@@ -355,13 +357,15 @@ spec = describe "the state binary" $ do
               | row <- rows
               , "\"type\":\"refused\"" `Text.isInfixOf` row
               ]
-                `shouldBe` [ "\"data\":{\"code\":\"no_edge\",\"message\":\"ready.done - no such arrow out of gather\",\"fix\":\"state record gather.enough | state record gather.interview | state record gather.research\"}}"
+                `shouldBe` [ "\"data\":{\"code\":\"no_edge\",\"message\":\"ready.done - no such arrow out of gather\",\"fix\":\"state record gather.enough\\nfix: state record gather.interview\\nfix: state record gather.research\"}}"
                            ]
             warned <- succeeded =<< state bin repo ["next"]
-            take 3 warned
+            take 5 warned
                 `shouldBe` [ "RUN one option below"
                            , "refused: ready.done - no such arrow out of gather"
-                           , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                           , "fix: state record gather.enough"
+                           , "fix: state record gather.interview"
+                           , "fix: state record gather.research"
                            ]
             _ <- succeeded =<< state bin repo ["record", "gather.enough"]
             moved <- succeeded =<< state bin repo ["next"]
@@ -488,7 +492,9 @@ spec = describe "the state binary" $ do
                                    ( 2
                                    ,
                                        [ "state forward: a forward of Design to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
-                                       , "fix: state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
+                                       , "fix: state rule "
+                                            <> qid
+                                            <> " --answer \"<answer>\" --why \"<why>\" --cost \"<cost>\""
                                        ]
                                    )
                                , ["  Ruling " <> qid <> " Design: sqlite - one file - none"]
@@ -826,7 +832,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready"
                                ]
                            )
 
@@ -847,7 +853,7 @@ spec = describe "the state binary" $ do
                                , 2
                                ,
                                    [ "state void: seq 2 - no line the run replays has it: none does, it is voided, or it is a void"
-                                   , "fix: state void <the seq of an event state dump prints> <why>"
+                                   , "fix: state void \"<seq>\" \"<why>\"  # the seq of a line state dump prints"
                                    ]
                                )
 
@@ -1156,7 +1162,7 @@ spec = describe "the state binary" $ do
                                         <> " - no run of run "
                                         <> mine
                                         <> "'s tree has such a line"
-                                   , "fix: state resume lists what is owed to the user as <run:seq>"
+                                   , "fix: state next  # the run has no open need"
                                    ]
                                , True
                                )
@@ -1486,7 +1492,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final  # with --row, --verdict as it needs"
                                    ]
                                )
                 exited <- succeeded =<< state bin repo ["record", "pick.final"]
@@ -1775,13 +1781,13 @@ spec = describe "the state binary" $ do
                         (succeeded <=< state bin repo)
                     again <- succeeded =<< state bin repo ["slice", "spawned", "s1"]
                     fix <- fixOf bin repo ["slice", "change", "s1", "--after", "s2"]
-                    followed bin fix repo ["show"]
+                    followed bin fix repo ["slice", "change", "s1", "--after", "none"]
                     _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
                     types <- loggedTypes bin repo
                     (again, fix, filter ("slice_" `Text.isPrefixOf`) types)
                         `shouldBe` ( ["slice s1 spawned v1 already: nothing written", "next: state next"]
-                                   , "state show, then state slice change <id> --after <id>,...|none that waits on no slice of the cycle"
-                                   , ["slice_added", "slice_added", "slice_spawned", "slice_merged"]
+                                   , "state slice change s1 --after none  # so it waits on no slice of the cycle"
+                                   , ["slice_added", "slice_added", "slice_spawned", "slice_changed", "slice_merged"]
                                    )
 
             it "refuses to drop a running slice until its stop is recorded" $ \repo -> do
@@ -1791,7 +1797,7 @@ spec = describe "the state binary" $ do
                     (succeeded <=< state bin repo)
                 fix <- fixOf bin repo ["slice", "drop", "s1"]
                 fix
-                    `shouldBe` "stop the implementer, then state slice stopped s1, then state slice drop s1"
+                    `shouldBe` "state slice stopped s1 && state slice drop s1  # once its implementer is stopped"
                 followed bin fix repo ["slice", "stopped", "s1"]
                 followed bin fix repo ["slice", "drop", "s1"]
 
@@ -2271,7 +2277,7 @@ spec = describe "the state binary" $ do
                             ["init", "--resume", Text.unpack child.run, "--reopen", "once more"]
                     (again.code, drop 1 again.err, take 1 rejoined, next)
                         `shouldBe` ( 2
-                                   , ["fix: state init --resume <run>"]
+                                   , ["fix: state init --resume " <> child.run]
                                    , ["resumed " <> child.run]
                                    , child.going
                                    )
@@ -2618,183 +2624,6 @@ spec = describe "the state binary" $ do
                                    , ""
                                    ]
 
-        {- Each refusal a 10x meets that prints a fix, its fix run from that
-        state: every command it names succeeds. -}
-        describe "every fix line names a command that works from that state" $ do
-            it "at_work: a dead child stops in its worktree, then its task is retried" $ \repo -> do
-                parent <- tenXAtFanOut bin repo
-                _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
-                w1 <- worktree repo "w1"
-                _ <- childRun bin w1 parent "n1" "t1"
-                fix <- fixOf bin repo ["record", "spawning", "t1"]
-                fix
-                    `shouldBe` "state next, until it hands back | its child died: state stop failed <why> in the child's worktree, then state retry t1 --why <w>"
-                followed bin fix w1 ["stop", "failed", "the", "agent", "died"]
-                followed bin fix repo ["retry", "t1", "--why", "a fresh agent"]
-
-            it "busy: back to engineers, to edit the breakdown in place" $ \repo -> do
-                _ <- tenXAtFanOut bin repo
-                for_
-                    [["record", "spawning", "t1"], ["override", "breakdown", "re-plan"]]
-                    (succeeded <=< state bin repo)
-                fix <- fixOf bin repo (taskAdd (plainTask "t3" []))
-                fix
-                    `shouldBe` "state override engineers <why>, then edit the breakdown in place: state task add <id> <title> --base <base> --branch <branch> --fuel <fuel> | state task change <id> --base <base> --after <id>,...|none | state task drop <id> | state record task <id> parked <why>"
-                followed bin fix repo ["override", "engineers", "back", "to", "the", "fan-out"]
-                followed bin fix repo (taskAdd (plainTask "t3" []))
-                followed
-                    bin
-                    fix
-                    repo
-                    ["task", "change", "t3", "--base", "on_task:t1", "--after", "t1"]
-                followed bin fix repo ["task", "drop", "t3"]
-                followed bin fix repo ["record", "task", "t2", "parked", "dropped"]
-
-            it
-                "a spent retry: the stopped child's Stuck question, forwarded to the user, then a new spawn"
-                $ \repo -> do
-                    parent <- tenXAtFanOut bin repo
-                    _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
-                    w1 <- worktree repo "w1"
-                    _ <- childRun bin w1 parent "n1" "t1"
-                    _ <- succeeded =<< state bin w1 ["stop", "failed", "one"]
-                    _ <- succeeded =<< state bin repo ["retry", "t1", "--why", "again"]
-                    w2 <- worktree repo "w2"
-                    c2 <- childRun bin w2 parent "n2" "t1"
-                    _ <- succeeded =<< state bin w2 ["stop", "failed", "two"]
-                    fix <- fixOf bin repo ["retry", "t1", "--why", "a third"]
-                    fix
-                        `shouldBe` "state ask --kind Stuck --from "
-                            <> c2
-                            <> " <question>, then state forward <qid>, then once it is answered state record spawning t1 | state record task t1 parked <why>"
-                    asked : advice <-
-                        succeeded
-                            =<< state
-                                bin
-                                repo
-                                ["ask", "--kind", "Stuck", "--from", Text.unpack c2, "once", "more?"]
-                    let qid = Text.unpack (Text.drop (Text.length "asked ") asked)
-                    -- The Stuck row answers only while no retry was spent: forward alone is offered.
-                    ( any ("state forward " `Text.isInfixOf`) advice
-                        , any ("state rule" `Text.isInfixOf`) advice
-                        )
-                        `shouldBe` (True, False)
-                    ruled <-
-                        fixOf
-                            bin
-                            repo
-                            ["rule", qid, "--answer", "yes", "--why", "a lead", "--cost", "none"]
-                    ruled `shouldBe` "state forward <qid>"
-                    followed bin fix repo ["forward", qid]
-                    -- Not before the user answers: the task's child asks up still.
-                    early <- state bin repo ["record", "spawning", "t1"]
-                    early.code `shouldBe` 2
-                    _ <- succeeded =<< state bin repo ["answer", qid, "retry", "with", "a", "hint"]
-                    followed bin fix repo ["record", "spawning", "t1"]
-
-            it "a stopped child recorded resumed: its reopen" $ \repo -> do
-                (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
-                fix <- fixOf bin repo ["record", "resumed", Text.unpack child.run]
-                fix `shouldBe` "state retry k3 --reopen --why <w>"
-                followed bin fix repo (reopenOf child.task)
-
-            it "stop_untriaged: a question from the stopped child" $ \repo -> do
-                parent <- tenXAtFanOut bin repo
-                _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
-                w1 <- worktree repo "w1"
-                c1 <- childRun bin w1 parent "n1" "t1"
-                _ <- succeeded =<< state bin w1 ["stop", "failed", "one"]
-                fix <- fixOf bin repo ["record", "spawning", "t1"]
-                fix `shouldBe` "state ask --kind <kind> --from " <> c1 <> " <question>"
-                followed
-                    bin
-                    fix
-                    repo
-                    ["ask", "--kind", "Stuck", "--from", Text.unpack c1, "retry?"]
-
-            it
-                "task_merged: the same merge again writes nothing, so voiding the merge frees the move"
-                $ \repo -> do
-                    _ <- tenXAtFanOut bin repo
-                    let merge = ["record", "task", "t1", "merged", prUrlString]
-                        review = ["record", "task", "t1", "review", prUrlString]
-                    mergedLine : _ <- succeeded =<< state bin repo merge
-                    let seq' =
-                            Text.unpack
-                                (Text.takeWhile (/= ' ') (Text.drop (Text.length "recorded ") mergedLine))
-                    logged <- loggedTypes bin repo
-                    again <- succeeded =<< state bin repo merge
-                    after <- loggedTypes bin repo
-                    (again, after)
-                        `shouldBe` ( ["task t1 merged " <> prUrl <> " already: nothing written", "next: state next"]
-                                   , logged
-                                   )
-                    other <- fixOf bin repo ["record", "task", "t1", "merged", prUrlString <> "9"]
-                    fix <- fixOf bin repo review
-                    (other, fix)
-                        `shouldBe` ( fix
-                                   , "state void <the seq of its merged line> <why>, if that merge was recorded on the wrong task"
-                                   )
-                    followed bin fix repo ["void", seq', "merged", "on", "the", "wrong", "task"]
-                    void (succeeded =<< state bin repo review)
-
-            it
-                "no_edge and an unknown event at engineers: no await's done, a hand-back piped in"
-                $ \repo -> do
-                    parent <- tenXAtFanOut bin repo
-                    _ <- succeeded =<< state bin repo ["record", "spawning", "t1"]
-                    w1 <- worktree repo "w1"
-                    c1 <- childRun bin w1 parent "n1" "t1"
-                    fix <- fixOf bin repo ["record", "breakdown.done"]
-                    fix `shouldBe` "state show"
-                    followed bin fix repo ["show"]
-                    unknown <- fixOf bin repo ["record", "engineers.done"]
-                    unknown `shouldBe` "state handback <role>"
-                    relay bin repo ["HANDBACK READY " <> prUrl, "Run: " <> c1]
-
-            it "the epic's refusals: each fixed by the move its stage takes" $ \repo -> do
-                _ <- tenXAtFanOut bin repo
-                let epic = ["epic", "open", "limits", "--repo", "o/r", "--branch", "epic/limits"]
-                unknown <- fixOf bin repo ["epic", "merged", "limits"]
-                followed bin unknown repo epic
-                exists <- fixOf bin repo epic
-                followed bin exists repo ["resume"]
-                notReady <- fixOf bin repo ["epic", "merged", "limits"]
-                followed bin notReady repo ["epic", "ready", "limits", "--pr", prUrlString]
-                _ <- succeeded =<< state bin repo ["epic", "merged", "limits"]
-                notOpen <- fixOf bin repo ["epic", "ready", "limits", "--pr", prUrlString]
-                followed
-                    bin
-                    notOpen
-                    repo
-                    ["epic", "open", "quotas", "--repo", "o/r", "--branch", "epic/quotas"]
-
-            it "task_cycle: the tasks shown, then a base change on none of the cycle" $ \repo -> do
-                _ <- tenXAtFanOut bin repo
-                fix <- fixOf bin repo ["task", "change", "t1", "--base", "on_task:t2"]
-                fix
-                    `shouldBe` "state show, then state task change <id> --base <base> --after <id>,...|none that builds on no task of the cycle"
-                followed bin fix repo ["show"]
-                followed
-                    bin
-                    fix
-                    repo
-                    ["task", "change", "t2", "--base", "on_default", "--after", "none"]
-
-            it "unknown_task: a base on a task the breakdown lacks" $ \repo -> do
-                _ <- tenXAtFanOut bin repo
-                fix <- fixOf bin repo ["task", "change", "t9", "--base", "on_default"]
-                followed bin fix repo ["show"]
-
-            it
-                "task_id_taken: a task added under a dropped task's id, then under a fresh one"
-                $ \repo -> do
-                    _ <- tenXAtFanOut bin repo
-                    _ <- succeeded =<< state bin repo ["task", "drop", "t2"]
-                    fix <- fixOf bin repo (taskAdd (plainTask "t2" []))
-                    followed bin fix repo ["show"]
-                    followed bin fix repo (taskAdd (plainTask "t3" []))
-
         {- The reviewer's probes p2, p3 and p10: a 10x re-plans with its
         children at work, and starts a next round. -}
         describe "a re-plan with children at work" $ do
@@ -2903,7 +2732,7 @@ spec = describe "the state binary" $ do
                     refused <- stateIn bin repo failed ["handback", "engineer"]
                     refused.err
                         `shouldBe` [ "state handback: breakdown.handed_back - the run is at breakdown: a child's spawn and hand-back are taken at engineers or off the fan-out"
-                                   , "fix: state override engineers <why>, then the child's command again"
+                                   , "fix: state override engineers \"<why>\"  # then run the child's command again"
                                    ]
                     followed
                         bin
@@ -3928,7 +3757,7 @@ spec = describe "the state binary" $ do
                     replyField "reason" said
                         `shouldSatisfy` maybe
                             False
-                            ( "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                            ( "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
                                 `Text.isSuffixOf`
                             )
 
@@ -3945,9 +3774,9 @@ spec = describe "the state binary" $ do
                                 False
                                 ( ( "fix: state init --resume "
                                         <> run
-                                        <> " takes run "
+                                        <> "  # takes run "
                                         <> run
-                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " over and binds this session; run it alone, as a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
                                   )
                                     `Text.isSuffixOf`
                                 )

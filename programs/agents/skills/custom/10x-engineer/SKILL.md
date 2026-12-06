@@ -204,9 +204,10 @@ worktree (`git -C <clone> worktree add --detach /tmp/<unique-dir>/<spike>
 origin/main`, `<clone>` as `${CLAUDE_SKILL_DIR}/references/brief.md` defines
 it), nothing pushed. Remove the worktree when it hands back.
 
-Invoke `grilling` for every design and UX question, up front, and skip its
-last confirmation: `confirm` is the only one. An issue in the design-issue
-format (`## Decisions`, `## Open questions`), from the user or `/architect`,
+Interview as `~/.claude/skills/grilling/SKILL.md` says, for every design and
+UX question, up front, and skip its last confirmation: `confirm` is the only
+one. An issue in the design-issue format (`## Decisions`, `## Open
+questions`), from the user or `/architect`,
 has settled its Decisions: interview only its Open questions and new gaps,
 and carry its Decisions, Trade-offs & gaps and Acceptance criteria into the
 task's brief as they stand.
@@ -538,8 +539,8 @@ starts, and before every question.
 
 `/10x-engineer resume [run]` is no new task. No run named: the newest
 unfinished one under `~/.10x/` (`state resume` in its directory names it);
-several candidates: ask. `state` refusing an older `state`'s log names the fix: move
-its notes directory aside and start fresh. Subagents and subscriptions die
+several candidates: ask. `state` refusing an older `state`'s log fixes it
+with a new run in a new run directory. Subagents and subscriptions die
 with the session, so:
 
 1. In the run directory, `state init --resume <run>`: it takes the run
