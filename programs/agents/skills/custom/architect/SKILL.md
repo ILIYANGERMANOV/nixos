@@ -13,8 +13,8 @@ the slug a short name for the topic, each character but `[A-Za-z0-9._-]` a
 current, as the Current code rule says; with no repo, skip it. Then loop `state next`,
 do what its first line says, record the outcome, and `state next` again,
 until `DONE`. `resume <run>` is no topic: your first command is
-`state init --resume <run>`, which takes the run over here and prints its
-packet; then loop `state next`. With no run, ask the user which first. A hook logs the user's request as the run's
+`state init --resume <run>`, which takes the run over and prints `cd
+<its worktree>` and its packet; run that `cd`, then loop `state next`. With no run, ask the user which first. A hook logs the user's request as the run's
 goal; if `state resume` shows `goal: none`, run the command it prints with
 the user's original request, or ask the user; never `resume <run>`.
 

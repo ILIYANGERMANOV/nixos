@@ -720,21 +720,25 @@ spec = describe "the state binary" $ do
                                , "the plan\n"
                                )
 
-        it "takes one of two live runs over when both resume into one worktree at once" $ \repo -> do
-            a <- worktree repo "a"
-            b <- worktree repo "b"
-            runA <- startedIn bin a ["--notes", repo.root </> "notes-a"]
-            runB <- startedIn bin b ["--notes", repo.root </> "notes-b"]
-            target <- worktree repo "target"
-            codes <- newIORef []
-            let resume run = do
-                    ran <- state bin target ["init", "--resume", Text.unpack run]
-                    atomicModifyIORef' codes (\seen -> (ran.code : seen, ()))
-            bothAtOnce (resume runA) (resume runB)
-            sort <$> readIORef codes `shouldReturn` [0, 2]
+        it
+            "takes one of two live runs over when both, their worktrees gone, resume into one worktree at once"
+            $ \repo -> do
+                a <- worktree repo "a"
+                b <- worktree repo "b"
+                runA <- startedIn bin a ["--notes", repo.root </> "notes-a"]
+                runB <- startedIn bin b ["--notes", repo.root </> "notes-b"]
+                git repo ["worktree", "remove", "--force", a.work]
+                git repo ["worktree", "remove", "--force", b.work]
+                target <- worktree repo "target"
+                codes <- newIORef []
+                let resume run = do
+                        ran <- state bin target ["init", "--resume", Text.unpack run]
+                        atomicModifyIORef' codes (\seen -> (ran.code : seen, ()))
+                bothAtOnce (resume runA) (resume runB)
+                sort <$> readIORef codes `shouldReturn` [0, 2]
 
         it
-            "reopens a stopped run in a new worktree: refused without --reopen, then moved there where it stopped"
+            "reopens a stopped run from another worktree: refused without --reopen, then kept at its own worktree, which it names, where it stopped"
             $ \repo -> do
                 old <- worktree repo "old"
                 run <- goalRun bin old
@@ -750,8 +754,8 @@ spec = describe "the state binary" $ do
                             bin
                             new
                             ["init", "--resume", Text.unpack run, "--reopen", "the plan holds"]
-                after <- succeeded =<< state bin new ["next"]
-                rows <- dumpOf bin new run
+                after <- succeeded =<< state bin old ["next"]
+                rows <- dumpOf bin old run
 
                 ( refused.code
                     , drop 1 refused.err
@@ -770,9 +774,84 @@ spec = describe "the state binary" $ do
                                         <> " --reopen \"<why>\" takes it over where it stopped"
                                    ]
                                , ["resumed " <> run]
-                               , ["\"reopened\"", "\"worktree_moved\""]
+                               , ["\"reopened\""]
                                , take 1 going
                                )
+                printed `shouldContain` ["cd " <> Text.pack old.work]
+
+        it
+            "keeps a 10x run in its run directory when its relayed lead resumes it from the worktree it was launched in, and routes its state calls there"
+            $ \repo -> do
+                let tenX = repo.root </> "tenx"
+                createDirectory tenX
+                git repo {work = tenX} ["init", "-q"]
+                run <-
+                    initBound
+                        bin
+                        hookBin
+                        repo
+                        Null
+                        repo {work = tenX}
+                        ["--notes", tenX, "--flow", "10x", "--goal", "ship it"]
+                _ <- succeeded =<< state bin repo {work = tenX} contextHandover
+
+                printed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
+                let command = "state init --resume " <> Text.unpack run
+                _ <- succeeded =<< hook hookBin repo "bind" (ranShell repo Null command printed)
+                said <- succeeded =<< hook hookBin repo "route" (ranIn repo Null "state next")
+                moved <- filter ("\"worktree_moved\"" `Text.isInfixOf`) <$> dumpOf bin repo run
+
+                printed `shouldContain` ["cd " <> Text.pack tenX]
+                replyField "decision" said `shouldBe` Just "deny"
+                replyField "reason" said
+                    `shouldSatisfy` maybe
+                        False
+                        (("fix: cd " <> Text.pack tenX <> " && state next\n") `Text.isSuffixOf`)
+                moved `shouldBe` []
+
+        it
+            "resumes a 10x's task engineer and its review child in their own worktrees, as the 10x's lead resumes it, all from another worktree"
+            $ \repo -> do
+                _ <-
+                    startedIn bin repo ["--notes", repo.notes, "--flow", "10x", "--goal", "ship it"]
+                w1 <- worktree repo "w1"
+                _ <- brokenDown bin repo [(plainTask "t1" []) {worktree = shellPath w1.work}]
+                let engineer = w1 {notes = repo.root </> "n1"}
+                engineerRun <-
+                    briefedInit bin repo ["brief", "engineer", "--task", "t1"] repo engineer.notes
+                        >>= \case
+                            [line, _, "next: state next"]
+                                | Just run <- Text.stripPrefix "started " line -> pure run
+                            other -> fail ("not started in its task's worktree: " <> show other)
+                _ <- driveOn bin engineer [Override "spawn_review", Commit]
+                (reviewRun, lead) <-
+                    briefedChild
+                        bin
+                        engineer
+                        ["brief", "review-lead"]
+                        repo
+                        (repo.root </> "review-notes")
+                tenXRun <- runOf bin repo
+                other <- worktree repo "other"
+
+                resumed <-
+                    traverse
+                        (\run -> succeeded =<< state bin other ["init", "--resume", Text.unpack run])
+                        [tenXRun, engineerRun, reviewRun]
+                moved <-
+                    traverse
+                        ( \(at, run) -> filter ("\"worktree_moved\"" `Text.isInfixOf`) <$> dumpOf bin at run
+                        )
+                        [(repo, tenXRun), (w1, engineerRun), (lead, reviewRun)]
+
+                [ [line | line <- printed, "cd " `Text.isPrefixOf` line]
+                  | printed <- resumed
+                  ]
+                    `shouldBe` [ ["cd " <> Text.pack repo.work]
+                               , ["cd " <> Text.pack w1.work]
+                               , ["cd " <> Text.pack lead.work]
+                               ]
+                moved `shouldBe` [[], [], []]
 
         it "reopens a stopped run with no stale refusal of an event after its stop" $ \repo -> do
             run <- goalRun bin repo
