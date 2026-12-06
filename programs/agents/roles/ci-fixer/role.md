@@ -18,8 +18,8 @@ reviewer more than a missing line.
   the base.
 - The failing check's log: `gh run view <run id> --log-failed`, then the code
   its lines name.
-- For a rebase: `git fetch origin <base>`, then each conflict's two sides with
-  `git diff <ref> -- <file>`.
+- For a rebase: `git fetch origin <base>`, then each conflict as your
+  instructions' "Reading code" says.
 
 ## Example
 

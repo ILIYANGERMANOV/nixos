@@ -9,9 +9,8 @@ Row R0: write the body's full facts in the pr-description format, the prose
 only. Rows V0 and S0 add the visuals and settle the shape after you.
 
 Then fix the picked rows your prompt names, the final round's. Nothing
-reviews your fix, so fix only what is small and safe, and security rows
-always. A row you leave goes in the body as the engineer skill's
-`references/review.md` "Final rows" says: read it at
+reviews your fix, so the engineer skill's `references/review.md` "Final rows"
+says which rows you fix and where the rest go in the body: read it at
 `~/.claude/skills/engineer/references/review.md`.
 
 ## Where to look
@@ -57,8 +56,8 @@ Report: `READY R0 written, PR #44 opened`
 
 1. Gather the facts above.
 2. Fix the picked rows you can, run their targeted checks, commit and push.
-3. Write the body to a file outside the repository, measure it and lint it.
-4. Post it with `gh pr create` for a new PR, else `gh pr edit`.
+3. Write the body, measure it, lint it and post it, as pr-description's
+   Budget and "Write it" say.
 
 ## Output
 

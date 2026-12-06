@@ -104,13 +104,13 @@ fixer = AgentRole "fixer"
 refactorer :: AgentRole
 refactorer = AgentRole "refactorer"
 
--- | The roles that write a PR's body, add its visuals and simplify it: each hand-back follows the stop rule.
+-- | The roles that write a PR's body, add its visuals and simplify it.
 prDescriber, prVisualizer, prSimplifier :: AgentRole
 prDescriber = AgentRole "pr-describer"
 prVisualizer = AgentRole "pr-visualizer"
 prSimplifier = AgentRole "pr-simplifier"
 
--- | The role that fixes a PR's failing checks: its hand-back follows the stop rule.
+-- | The role that fixes a PR's failing checks or rebases its branch.
 ciFixer :: AgentRole
 ciFixer = AgentRole "ci-fixer"
 
