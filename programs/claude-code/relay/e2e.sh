@@ -55,7 +55,7 @@ out=$(CLAUDE_PID=$predecessor "$relay" "$run" 1 "/engineer resume $run")
 echo "$out"
 
 # Then: the successor started in the repository, where the lead was
-# launched, with the prompt, the note that it lacks the bridge's tools, the
+# launched, with the prompt, the
 # predecessor's permission mode, a clean session environment and the
 # watchdog; the repository is trusted; the predecessor ended and the run's
 # log, in the worktree, tells both. The session's name holds a middle dot, written as bytes, as
@@ -73,7 +73,7 @@ started=$PWD/../successor
 cwd=$(<"$started/cwd")
 args=$(<"$started/args")
 [ "$cwd" = "$main" ] || fail "the successor started in $cwd"
-[[ $args == "--permission-mode plan --append-system-prompt This session was started by the relay"*"claude-code-remote"*" --remote-control worktree $dot restart 1 /engineer resume $run" ]] ||
+[[ $args == "--permission-mode plan --remote-control worktree $dot restart 1 /engineer resume $run" ]] ||
   fail "the successor got: $args"
 ! grep -qE '^(CLAUDE_CODE_CHILD_SESSION|CLAUDECODE|STATE_SESSION|CLAUDE_PID)=' "$started/env" ||
   fail "a session variable reached the successor"

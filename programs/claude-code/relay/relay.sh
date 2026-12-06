@@ -140,16 +140,8 @@ start_successor() {
   # for the 60 s after any input.
   env "${cleared[@]}" CLAUDE_CODE_DISABLE_NOTIFICATION_PRESENCE_CHECK=1 \
     "${scope[@]}" tmux -L "$tmux_name" new-session -d -s "$tmux_name" -c "$dir" -x 200 -y 50 \
-    "${claude[@]}" "${mode[@]}" --append-system-prompt "$relayed_note" --remote-control "$name" "$prompt"
+    "${claude[@]}" "${mode[@]}" --remote-control "$name" "$prompt"
 }
-
-# What a relayed successor must know of itself. Remote Control's bridge alone
-# gives a session the claude-code-remote tools, and it starts no session on a
-# first prompt, so the relay starts a local one. A system prompt, not the
-# prompt: that holds the kernel's command, which takes it as arguments.
-relayed_note="This session was started by the relay, not by Remote Control's bridge. \
-It has no add_repo, subscribe_pr_activity or other claude-code-remote tools. \
-Wait on CI with gh pr checks <n> --watch in the background."
 
 # Sets the caller's `cleared` to the `env -u` arguments for what names the
 # predecessor's session: Claude Code

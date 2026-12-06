@@ -66,7 +66,7 @@ trust_dir() {
     "$config" >/dev/null || fail "the worktree was not trusted, or the user's keys were lost"
   grep -qxF "state relay successor --session-name $name --tmux-session claude-relay-run1-3 --platform linux" "$CALLS" ||
     fail "the kernel was not asked: $(cat "$CALLS")"
-  grep -qx "tmux -L claude-relay-run1-3 new-session -d -s claude-relay-run1-3 -c $work -x 200 -y 50 claude --append-system-prompt .* --remote-control $name /engineer resume run1" "$CALLS" ||
+  grep -qx "tmux -L claude-relay-run1-3 new-session -d -s claude-relay-run1-3 -c $work -x 200 -y 50 claude --remote-control $name /engineer resume run1" "$CALLS" ||
     fail "the successor did not start: $(cat "$CALLS")"
 }
 
@@ -95,19 +95,6 @@ trust_dir() {
 
   grep -q "^tmux -L claude-relay-run1-1 new-session .* -c $WORK/worktree " "$CALLS" ||
     fail "the successor did not start in the run's worktree: $(cat "$CALLS")"
-}
-
-@test "tells the successor it has no Remote Control bridge tools, and how to wait on CI" {
-  repo_with_worktree
-  trust_dir "$WORK/repo"
-  cd "$WORK/worktree"
-
-  CLAUDE_PID=$$ relay run1 1 "/engineer resume run1"
-
-  local started
-  started=$(grep '^tmux .* new-session ' "$CALLS")
-  [[ $started == *"--append-system-prompt "*"started by the relay"*"add_repo"*"subscribe_pr_activity"*"claude-code-remote"*"gh pr checks <n> --watch"*" --remote-control "* ]] ||
-    fail "the successor is not told: $started"
 }
 
 @test "starts nothing when the kernel names no successor dir" {
