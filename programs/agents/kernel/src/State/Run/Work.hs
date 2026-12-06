@@ -379,7 +379,8 @@ data ChildRefusal i
     | -- | The node's child is still running: a second one is not spawned.
       StillRunning i RunId
     | SpawnedTwice RunId
-    | UnknownChild RunId
+    | -- | No child of that run was spawned: the runs of the children running.
+      UnknownChild RunId [RunId]
     | -- | The child finished or stopped: it hands back nothing more.
       ChildOver RunId
     | -- | A worker works on the node already: one worker per node.
@@ -926,7 +927,7 @@ resumed ::
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
 resumed kind fuel stamp run work = case lookupChild work run of
-    Nothing -> Left (UnknownChild run)
+    Nothing -> Left (UnknownChild run (map (.child.run) (running work)))
     Just found -> case (live found, kind.childNode found.child) of
         (True, Tasked node)
             | Set.member node work.atWork -> Left (AtWork node)
@@ -984,7 +985,7 @@ handedBack ::
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
 handedBack kind run said work = case lookupChild work run of
-    Nothing -> Left (UnknownChild run)
+    Nothing -> Left (UnknownChild run (map (.child.run) (running work)))
     Just found
         | live found ->
             Right

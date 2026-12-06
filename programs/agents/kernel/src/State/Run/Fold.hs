@@ -913,7 +913,9 @@ applyEvent ::
     OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
 applyEvent g state n event = do
     standing <-
-        Bifunctor.first (Barred state.run) (transition (effectOf event) (standingOf state))
+        Bifunctor.first
+            (Barred state.run)
+            (transition (effectOf event) (standingOf state))
     after <- applyArm g state n event
     Right after {stopped = stopOf standing}
   where
@@ -1167,7 +1169,8 @@ applyArm g state n = \case
 
 -- | The run's open gaps, each as @run:seq@ names it.
 openGaps :: RunState -> [EventRef]
-openGaps state = [EventRef state.run n | (n, tracked) <- state.gaps, Gap.isOpen tracked.status]
+openGaps state =
+    [EventRef state.run n | (n, tracked) <- state.gaps, Gap.isOpen tracked.status]
 
 -- | The run's open needs, each as @run:seq@ names it.
 openNeeds :: RunState -> [EventRef]
@@ -1740,11 +1743,16 @@ checks a review run's under a parent with this before it writes.
 reviewHolds :: Requirements -> RunState -> Natural -> Event -> Either Refusal ()
 reviewHolds requirements state n event = case outcomeOf event of
     Just (scope, outcome) ->
-        heldAgainst requirements state (tookEvent scope outcome) (effects n scope outcome)
+        heldAgainst
+            requirements
+            state
+            (tookEvent scope outcome)
+            (effects n scope outcome)
     Nothing -> Right ()
 
 -- | What the outcome needs of the requirements it is checked against: a pick's or a judge's totality, a review's groups.
-heldAgainst :: Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
+heldAgainst ::
+    Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
 heldAgainst requirements state event effect = do
     traverse_ (total requirements event) effect.judged
     traverse_ (reviewed requirements state) effect.reviewing

@@ -2532,7 +2532,9 @@ relayOutcome run = \case
                 BadInput
                 ("no handover to relay in run " <> runIdText run)
                 "a successor starts once per handover"
-                (pure "state handover --reason context --summary \"<s>\" --next \"<step>\", then rerun")
+                ( pure
+                    "state handover --reason context --summary \"<s>\" --next \"<step>\", then rerun"
+                )
             )
     Relay.Refuse why ->
         Left

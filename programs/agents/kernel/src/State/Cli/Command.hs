@@ -1975,7 +1975,10 @@ outsideRunTree :: EventRef -> RunId -> [EventRef] -> Failure
 outsideRunTree ref caller open =
     Failure
         BadInput
-        ((refusalCode (OutsideRunTree ref caller open)).codeText <> " " <> eventRefText ref)
+        ( (refusalCode (OutsideRunTree ref caller open)).codeText
+            <> " "
+            <> eventRefText ref
+        )
         ("no run of run " <> runIdText caller <> "'s tree has such a line")
         (needCloses open)
 
@@ -2030,7 +2033,9 @@ explain g fuel at = \case
             refused
                 "the event"
                 "the run finished: it takes no more work"
-                ("state init --notes " <> slot NotesSlot `commented` "a new run, in a new notes dir")
+                ( "state init --notes "
+                    <> slot NotesSlot `commented` "a new run, in a new notes dir"
+                )
     -- A child's event where the run stands at its fan-out's breakdown or merge: its own state takes it.
     NoEdge _ event
         | event.outcome `elem` [spawnedOutcome, handedBackOutcome]
@@ -2191,11 +2196,16 @@ explain g fuel at = \case
                     ("child " <> runIdText child <> " still runs it")
                     goOn
             Work.SpawnedTwice child -> refused ("child " <> runIdText child) "it was spawned already" goOn
-            Work.UnknownChild child ->
+            Work.UnknownChild child runningChildren ->
                 refused
                     ("the hand-back of " <> runIdText child)
                     "no such child was spawned"
-                    goOn
+                    ( goOn `commented` case runningChildren of
+                        [] -> "no child runs"
+                        _ ->
+                            "the children running: "
+                                <> Text.intercalate ", " (map runIdText runningChildren)
+                    )
             Work.ChildOver child ->
                 refused
                     ("the hand-back of " <> runIdText child)
@@ -2447,7 +2457,10 @@ explain g fuel at = \case
             )
       where
         instructed =
-            "state record instructed " <> Codec.instructionKindText kind <> " " <> slot TextSlot
+            "state record instructed "
+                <> Codec.instructionKindText kind
+                <> " "
+                <> slot TextSlot
     NoOpenNeed n open ->
         choose
             ("need " <> tshow n)
@@ -2536,7 +2549,8 @@ explain g fuel at = \case
                 <> [ Text.unwords
                         ( "state record"
                             : eventText groupEvent
-                            : [Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)]
+                            : [ Text.intercalate "," (map Requirement.requirementIdText live) | not (null live)
+                              ]
                         )
                    ]
             )
@@ -2754,7 +2768,10 @@ gapMoveLine ref = \case
     Gap.Propose pr -> byPr "proposed" pr
     Gap.Close (Gap.Fixed pr) -> byPr "fixed" pr
     Gap.Close (Gap.WontFix why) ->
-        "state gap wontfix " <> eventRefText ref <> " " <> quotedWord (Ask.oneLineText why)
+        "state gap wontfix "
+            <> eventRefText ref
+            <> " "
+            <> quotedWord (Ask.oneLineText why)
   where
     byPr move pr = Text.unwords ["state gap", move, eventRefText ref, "--pr", uriText pr]
 

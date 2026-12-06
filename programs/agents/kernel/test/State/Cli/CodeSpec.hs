@@ -46,7 +46,6 @@ import State.Run.Event (
     TaskId (..),
  )
 import State.Run.EventGen (
-    uri,
     absolutePath,
     epicNamed,
     fuelSet,
@@ -56,6 +55,7 @@ import State.Run.EventGen (
     requirementId,
     runId,
     sliceId,
+    uri,
  )
 import State.Run.Fold (Barred (..), Refusal (..), RunState (..))
 import State.Run.Gap qualified as Gap
@@ -135,8 +135,9 @@ spec = do
             annotateShow missing
             assert (null missing)
 
-        it "fills each argument of a step's events with a slot, at every state of every flow" $
-            concat
+        it
+            "fills each argument of a step's events with a slot, at every state of every flow"
+            $ concat
                 [ problemsAt steps graph (At place) refusal
                 | flow <- [minBound .. maxBound]
                 , let graph = flowGraph flow
@@ -166,7 +167,8 @@ problemsAt steps graph at refusal =
         (FoldRefused refusal)
         (explainRefusal graph Balanced at (FoldRefused refusal)).fixes
 
-linesProblems :: Steps -> CommandRefusal -> NonEmpty Text -> [(Text, Text, Text)]
+linesProblems ::
+    Steps -> CommandRefusal -> NonEmpty Text -> [(Text, Text, Text)]
 linesProblems steps refusal fixes =
     [ (code, fix, problem)
     | fix <- toList fixes
@@ -376,7 +378,10 @@ constructorSamples given =
     map FoldRefused folds
         <> [ FileUnreadable (absolutePath "/work/gone.md")
            , UnknownEvent (EventRef given.run 9)
-           , OutsideRunTree (EventRef given.run 10) (runId "a1b2") [EventRef (runId "a1b2") 3]
+           , OutsideRunTree
+                (EventRef given.run 10)
+                (runId "a1b2")
+                [EventRef (runId "a1b2") 3]
            , SqlRefused SqlNotReadOnly
            , SqlRefused SqlNotOneStatement
            , SqlRefused (SqlError "no such table: nope")
@@ -416,7 +421,7 @@ constructorSamples given =
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown task)))
         , FanRefused (Task.WorkRefused (Work.StillRunning task run))
         , FanRefused (Task.WorkRefused (Work.SpawnedTwice run))
-        , FanRefused (Task.WorkRefused (Work.UnknownChild run))
+        , FanRefused (Task.WorkRefused (Work.UnknownChild run [runId "c4d5"]))
         , FanRefused (Task.WorkRefused (Work.ChildOver run))
         , FanRefused (Task.WorkRefused (Work.AtWork task))
         , FanRefused (Task.WorkRefused (Work.StopUntriaged run))
@@ -457,7 +462,9 @@ constructorSamples given =
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Exists given.reviewer)))
         , ReviewerRefused
             (Reviewer.SpanRefused (Work.SpanGraph (Work.Dropped given.reviewer)))
-        , Unjudged (EventName (StateName "pick") (OutcomeName "final")) (requirement :| [])
+        , Unjudged
+            (EventName (StateName "pick") (OutcomeName "final"))
+            (requirement :| [])
         , Ungroupable live (Requirement.NotLive (requirementId 9 :| []))
         , Ungroupable live (Requirement.Overlapping (requirement :| []))
         , Ungroupable live (Requirement.Ungrouped (requirement :| []))
@@ -466,7 +473,10 @@ constructorSamples given =
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
-        , UnknownGap 5 (Gap.Close (Gap.WontFix (oneLine "it's out of scope"))) [EventRef run 4]
+        , UnknownGap
+            5
+            (Gap.Close (Gap.WontFix (oneLine "it's out of scope")))
+            [EventRef run 4]
         , GapClosed (EventRef run 5) (Gap.WontFix (oneLine "out of scope"))
         , SpanNotOpen (SpanId 6)
         , EpicRefused (Epic.EpicExists epic)
@@ -499,7 +509,8 @@ reviewerVariants given =
 -- | The refusals that name what is open, with none open.
 noneOpen :: Ids -> [CommandRefusal]
 noneOpen given =
-    [ FoldRefused (UnknownGap 5 (Gap.Propose (uri "https://github.com/o/r/pull/7")) [])
+    [ FoldRefused
+        (UnknownGap 5 (Gap.Propose (uri "https://github.com/o/r/pull/7")) [])
     , FoldRefused (NoActiveInstruction 7 GoalInstruction [])
     , FoldRefused (NoOpenNeed 8 [])
     , OutsideRunTree (EventRef given.run 10) (runId "a1b2") []

@@ -5,6 +5,10 @@ started_twice
 other_run
   fix: state init --resume r7f2  # only to work on run r7f2
 after_stop
+  fix: state init --resume r7f2 --reopen "<why>"  # takes it over where it stopped
+not_stopped
+  fix: state init --resume r7f2
+after_finish
   fix: state init --notes "<notes-dir>"  # a new run, in a new notes dir
 no_edge
   fix: state record gather.enough
@@ -44,6 +48,8 @@ never_asked_of
   fix: state next
 no_basis
   fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>" --basis "obvious:<why>"  # or --basis with the id of the line that answered it
+confirmed_rules
+  fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>"
 not_above
   fix: state answer r7f2:2 "<answer>"  # with no --by: whoever started the run answers
 unknown_basis
@@ -55,7 +61,7 @@ still_running
 spawned_twice
   fix: state next
 unknown_child
-  fix: state next
+  fix: state next  # the children running: c4d5
 child_over
   fix: state next
 at_work

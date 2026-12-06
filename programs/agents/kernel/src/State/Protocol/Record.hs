@@ -539,9 +539,14 @@ recordables =
     , nothing DiscussAsked
     , nothing NotesDone
     ]
-        <> [ outcome (builtEvent Fuel LevelSet) ("<" <> choices fuelName <> ">") [FuelSlot] [] $ \a -> case a.positional of
-                [raw] -> Plain . tookIn a.scope . LevelSet <$> known "fuel" parseFuel raw
-                _ -> Left "one level"
+        <> [ outcome
+                (builtEvent Fuel LevelSet)
+                ("<" <> choices fuelName <> ">")
+                [FuelSlot]
+                []
+                $ \a -> case a.positional of
+                    [raw] -> Plain . tookIn a.scope . LevelSet <$> known "fuel" parseFuel raw
+                    _ -> Left "one level"
            , extend
            , outcome (builtEvent PlanS PlanDone) "<path>" [PathSlot] [] $ \a -> case a.positional of
                 [path] ->
@@ -564,13 +569,18 @@ recordables =
                     (Left "the user's correction, one line")
                     (Right . Plain . tookIn a.scope . AdjustDone)
                     (parseCorrection (Text.unwords a.positional))
-           , outcome (builtEvent Draft DraftDone) "<url> <base> <branch>" [PrSlot, BaseSlot, BranchSlot] [] $ \a -> case a.positional of
-                [link, base, branch] ->
-                    Right
-                        ( Plain
-                            (tookIn a.scope (DraftDone (DraftPr (Url link) (Branch base) (Branch branch))))
-                        )
-                _ -> Left "the PR's url, base and branch"
+           , outcome
+                (builtEvent Draft DraftDone)
+                "<url> <base> <branch>"
+                [PrSlot, BaseSlot, BranchSlot]
+                []
+                $ \a -> case a.positional of
+                    [link, base, branch] ->
+                        Right
+                            ( Plain
+                                (tookIn a.scope (DraftDone (DraftPr (Url link) (Branch base) (Branch branch))))
+                            )
+                    _ -> Left "the PR's url, base and branch"
            , nothing SliceDone
            , atHead Refactor RefactorDone
            , picks PickRows PickFinal Picking
@@ -659,7 +669,9 @@ recordables =
                 _ -> Left "the child run you resume"
            ]
         <> concat
-            [ [url "the PR's url" PrSlot (Merge fan) (MergeDone fan), nothing (MergeNextRound fan)]
+            [ [ url "the PR's url" PrSlot (Merge fan) (MergeDone fan)
+              , nothing (MergeNextRound fan)
+              ]
             | fan <- fanOuts
             ]
         -- Each pick's label and each skip's choice, as the flows draw them.

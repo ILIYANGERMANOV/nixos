@@ -148,7 +148,9 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     ]
             map (.code) refused `shouldBe` [2, 2, 2]
             map (filter ("fix: " `Text.isPrefixOf`) . (.err)) refused
-                `shouldBe` replicate 3 ["fix: state record group.done R1,R2  # one group of every live requirement"]
+                `shouldBe` replicate
+                    3
+                    ["fix: state record group.done R1,R2  # one group of every live requirement"]
 
         it "refuses more groups than the Fuel's cap" $ \world -> do
             _ <- startedIn world ["--flow", "review", "--pr", prUrl]

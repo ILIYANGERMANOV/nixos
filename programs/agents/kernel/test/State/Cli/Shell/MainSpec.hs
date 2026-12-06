@@ -457,14 +457,14 @@ spec = describe "state over the doubles" $ do
                                    ,
                                        [ "state record: ready.done - no such arrow out of gather"
                                        , "fix: state record gather.enough"
-                                   , "fix: state record gather.interview"
-                                   , "fix: state record gather.research"
+                                       , "fix: state record gather.interview"
+                                       , "fix: state record gather.research"
                                        ]
                                    )
                     events <- loggedEvents world
                     last events `shouldBe` "refused"
                     warned <- succeeded =<< state world ["next"]
-                    take 3 warned
+                    take 5 warned
                         `shouldBe` [ "RUN one option below"
                                    , "refused: ready.done - no such arrow out of gather"
                                    , "fix: state record gather.enough"
@@ -664,7 +664,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready"
                                    ]
                                )
 
@@ -954,7 +954,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the reopen - the run did not stop: it goes on as it is"
-                                   , "fix: state init --resume <run>"
+                                   , "fix: state init --resume " <> run
                                    ]
                                )
                 drop 1 <$> loggedEvents world `shouldReturn` ["refused"]
@@ -970,7 +970,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the event - the run finished: it takes no more work"
-                                   , "fix: state init --notes <a new dir>"
+                                   , "fix: state init --notes \"<notes-dir>\"  # a new run, in a new notes dir"
                                    ]
                                )
 
@@ -1271,9 +1271,9 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state rule: unknown_basis - the basis h:00000000deadbeef names no line this run logged"
-                                   , "fix: state dump, then state rule "
+                                   , "fix: state rule "
                                         <> qid
-                                        <> " --answer <a> --why <w> --cost <c> --basis <an event id it prints>|obvious:<why>"
+                                        <> " --answer \"<answer>\" --why \"<why>\" --cost \"<cost>\" --basis \"obvious:<why>\"  # or --basis with the id of the line that answered it"
                                    ]
                                )
                 filter (== "ruled") <$> loggedEvents world `shouldReturn` []
@@ -1749,7 +1749,7 @@ spec = describe "state over the doubles" $ do
                                    [ "state answer: another answer to "
                                         <> qid
                                         <> " - it was answered already: postgres"
-                                   , "fix: state show"
+                                   , "fix: state next  # the first answer stands"
                                    ]
                                )
 
@@ -1968,7 +1968,7 @@ spec = describe "state over the doubles" $ do
                         `shouldBe` [ refusedWith
                                         "unknown_epic"
                                         "the run never opened epic limits"
-                                        "state epic open limits --repo <owner/name> --branch <branch>"
+                                        "state epic open limits --repo \"<owner>/<repo>\" --branch \"<branch>\""
                                    ,
                                        ( 0
                                        ,
@@ -1977,11 +1977,14 @@ spec = describe "state over the doubles" $ do
                                            ]
                                        , []
                                        )
-                                   , refusedWith "epic_exists" "the run opened epic limits already" "state resume"
+                                   , refusedWith
+                                        "epic_exists"
+                                        "the run opened epic limits already"
+                                        "state next  # the epic stays open"
                                    , refusedWith
                                         "epic_not_ready"
                                         "epic limits is not ready for review: it is open still"
-                                        "state epic ready limits --pr <url>, once its final PR is open"
+                                        "state epic ready limits --pr \"<pr-url>\"  # once its final PR is open"
                                    ,
                                        ( 0
                                        , [row <> "ready_for_review " <> prUrl, "tasks on it: none", "next: state next"]
@@ -2003,7 +2006,7 @@ spec = describe "state over the doubles" $ do
                                    , refusedWith
                                         "epic_not_open"
                                         "epic limits merged already: a merged epic takes no new final PR"
-                                        "state epic open <new name> --repo <owner/name> --branch <branch>, for a next epic"
+                                        "state epic open \"<id>\" --repo \"<owner>/<repo>\" --branch \"<branch>\"  # a next epic"
                                    ]
 
             it

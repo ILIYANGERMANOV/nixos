@@ -345,9 +345,12 @@ spec = describe "State.Run.Work.Task" $ do
             ]
             `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
 
-    it "refuses a hand-back from a child never spawned" $
-        applied [handedBack (runId "c9") (Finished (oneLine "PR") Routine)]
-            `shouldBe` Left (WorkRefused (UnknownChild (runId "c9")))
+    it "refuses a hand-back from a child never spawned, naming the children running" $
+        applied
+            [ spawned 2 [] (childFor "c1" t1)
+            , handedBack (runId "c9") (Finished (oneLine "PR") Routine)
+            ]
+            `shouldBe` Left (WorkRefused (UnknownChild (runId "c9") [runId "c1"]))
 
     it "refuses a task the breakdown lacks" $
         applied [held (TaskId "t9") (Url "u")]
@@ -917,7 +920,8 @@ paired n (fan, kids) step = case step of
             , (\after -> (fan, [(r, if r == run then after else s) | (r, s) <- kids]))
                 <$> child standing
             )
-        [] -> (step, Left (WorkRefused (UnknownChild (runId "none"))), Right (fan, kids))
+        [] ->
+            (step, Left (WorkRefused (UnknownChild (runId "none") [])), Right (fan, kids))
 
 -- | The pair after a step both sides take, and whether each took it.
 taken ::
