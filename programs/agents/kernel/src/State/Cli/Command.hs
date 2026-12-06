@@ -219,6 +219,7 @@ import State.Run.Event (
     SliceId,
     SliceMove (..),
     SpanId (..),
+    Start (flow),
     StateName (..),
     Stop (..),
     Task (..),
@@ -229,6 +230,7 @@ import State.Run.Event (
     parseRunLabel,
     parseVerbatim,
     roleText,
+    runFlowName,
     runIdText,
  )
 import State.Run.Feedback qualified as Feedback
@@ -2909,7 +2911,7 @@ At a fork of child runs nothing is recorded: the fix is the child's brief.
 unknownEvent :: OpenGraph -> RunState -> Text -> Failure
 unknownEvent g state name = case Fold.forkingFlow g state.at of
     Just flow ->
-        let spawn = spawnChildOption flow
+        let spawn = spawnChildOption (runFlowName state.start.flow) flow
          in Failure
                 BadInput
                 ("no event " <> name)
