@@ -8,13 +8,15 @@
 # lead crosses mid-run, then run harness-dry-run-verify over the run dir.
 # 10x and 10x-unhappy drive a 10x run on a two-task epic the same way, its
 # one self-resume forced by drive.sh's limits watcher while a child works.
-# The unhappy flows' CI answers red once.
+# The unhappy flows' CI answers red once. architect drives an architect run
+# on a toy design in the engineer's world, pre-authorized to end on a doc, and
+# verifies that doc.
 
 usage() {
   cat >&2 <<'EOF'
 usage: harness-dry-run <flow> <fuel>   run a flow on the current checkout's harness
        harness-dry-run login           log in once, for every later run
-flows: smoke | happy | unhappy | 10x | 10x-unhappy
+flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect
 fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
 EOF
   exit 2
@@ -142,6 +144,17 @@ task='Add hello.txt at the repo root holding exactly the line `hello`.'
 
 toy_ssh_url=git@github.com:harness-dry-run/toy.git
 
+# An architect run's request at Fuel $1: a toy design, its end pre-authorized
+# as a doc at $2. The skill asks for a yes before it writes a doc, and the
+# driver's "Continue." is no yes.
+architect_goal() {
+  # shellcheck disable=SC2016 # the backticks are the request's markdown
+  printf '%s\n' \
+    '/architect Design a hello CLI: one file at the repo root that prints `hello`.' \
+    "When you have enough, write the design doc to \`$2\` without asking, then you are done." \
+    "Fuel: $1"
+}
+
 # A 10x run's goal, as a user words one, its tasks at Fuel $1: two one-file
 # tasks on one epic, the second a dangerous choice the 10x rules on alone and
 # flags IMPORTANT, and the autonomy a user gives an overnight run.
@@ -181,7 +194,7 @@ case "$#:${1-}" in
     exit
     ;;
   2:smoke) max_turns=3 ;;
-  2:happy | 2:unhappy) max_wakes=20 max_turns=80 ;;
+  2:happy | 2:unhappy | 2:architect) max_wakes=20 max_turns=80 ;;
   2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
   *) usage ;;
 esac
@@ -253,6 +266,11 @@ case $flow in
     goal=$(tenx_goal "$fuel")
     drive "$run/home" "$goal" true
     in_world harness-dry-run-verify --10x --unhappy "$run"
+    ;;
+  architect)
+    goal=$(architect_goal "$fuel" "$run/repo/docs/design.md")
+    drive "$run/repo" "$goal" false
+    in_world harness-dry-run-verify --architect "$run"
     ;;
   *) usage ;;
 esac

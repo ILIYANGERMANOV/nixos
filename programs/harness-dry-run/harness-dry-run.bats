@@ -168,11 +168,11 @@ auto
   run -1 grep -E '^(GH_TOKEN|GITHUB_TOKEN)=' "$BATS_TEST_TMPDIR/env"
 }
 
-@test "usage lists the engineer and 10x flows" {
+@test "usage lists the engineer, 10x and architect flows" {
   run --separate-stderr harness_dry_run
 
   [ "$status" -eq 2 ]
-  [[ $stderr == *"flows: smoke | happy | unhappy | 10x | 10x-unhappy"* ]]
+  [[ $stderr == *"flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect"* ]]
 }
 
 @test "the toy repo's CLAUDE.md names its one check" {
@@ -364,6 +364,26 @@ printf '%s\n' r 1 '/engineer resume r' '$wt' >\"\$HARNESS_DRY_RUN_RELAY_DIR/r-1\
   run --separate-stderr harness_dry_run happy Low
 
   [ "$status" -eq 1 ]
+}
+
+@test "architect drives an architect run in the repo, pre-authorized to end on a doc in it, and verifies it as an architect" {
+  logged_in
+  scripted_sessions
+  plays 1 "$(root_is "active	0	architect	")"
+  plays 2 "$(root_is "finished	0	out	")"
+
+  run --separate-stderr harness_dry_run architect Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $stderr"
+  run=$(run_dir)
+  [ "$(cat "$BATS_TEST_TMPDIR/cwd.1")" = "$(cd "$run/repo" && pwd -P)" ]
+  [ "$(sed -n '3,6p' "$BATS_TEST_TMPDIR/argv.1")" = "-p
+/architect Design a hello CLI: one file at the repo root that prints \`hello\`.
+When you have enough, write the design doc to \`$run/repo/docs/design.md\` without asking, then you are done.
+Fuel: Low" ]
+  grep -qx 'Continue.' "$BATS_TEST_TMPDIR/argv.2"
+  [ "$(cat "$BATS_TEST_TMPDIR/count")" -eq 2 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/verified")" = "--architect $run" ]
 }
 
 @test "10x drives a 10x run from the run's home on a two-task epic goal at the tasks' Fuel, and verifies it as a 10x" {
