@@ -228,7 +228,7 @@ Seven state hooks, each `state-hook <name>`
 - a subagent's `state init` with no `--parent`;
 - a `state` call aimed at another run than the agent's own or its child's;
 - a `state` call of a session whose run another session's `state init` took
-  over since, with `fix: stop`;
+  over since, with a `fix:` line that says to stop;
 - a lead's edit, write, spawn, `git commit`, `git push`, `gh pr create` or
   `gh pr merge` before its `state init`.
 - a lead's spawn but a researcher's in handover mode, from its context

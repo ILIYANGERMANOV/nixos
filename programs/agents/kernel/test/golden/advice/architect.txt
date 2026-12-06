@@ -145,7 +145,7 @@ Brief: write the child engineer's brief, as the skill says, and present it. Reco
 RUN state brief engineer
   at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer (a 10x for state brief 10x) with it in the foreground
+    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer with it in the foreground
   fuel: low
   Researchers: 0 of 10 used, 10 left
   Discussion questions: 0 of 50 used, 50 left
@@ -314,7 +314,7 @@ Brief: write the child engineer's brief, as the skill says, and present it. Reco
 RUN state brief engineer
   at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer (a 10x for state brief 10x) with it in the foreground
+    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer with it in the foreground
   fuel: balanced
   Researchers: 0 of 60 used, 60 left
   Discussion questions: 0 of 200 used, 200 left
@@ -483,7 +483,7 @@ Brief: write the child engineer's brief, as the skill says, and present it. Reco
 RUN state brief engineer
   at spawn_delegates: children at work - each runs on its own; do what each unindented line says, then state next
   options:
-    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer (a 10x for state brief 10x) with it in the foreground
+    state brief engineer - record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn an engineer with it in the foreground
   fuel: max
   Researchers: 0 of 200 used, 200 left
   Discussion questions: 0 of 500 used, 500 left
