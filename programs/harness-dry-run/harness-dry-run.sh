@@ -119,8 +119,8 @@ EOF
 
 # The origin's post-receive hook: a push to an open PR's head branch moves
 # refs/pull/<n>/head, as GitHub does, so a reviewer's
-# `git fetch origin pull/<n>/head` gets the PR's head. Before the fake gh's
-# `pr create` there is no PR, so no ref.
+# `git fetch origin pull/<n>/head` gets the PR's head. The fake gh's
+# `pr create` writes the ref at open; before it there is no PR, so no ref.
 pull_ref_hook() {
   printf '#!%s\n' "$BASH"
   cat <<'EOF'

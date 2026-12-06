@@ -7,7 +7,8 @@
 # gh does; `--repo` is accepted and ignored, there being one repo. That repo
 # is the bare origin.git beside the state dir, read by path, so a call from a
 # dir with no remote sees it too: a PR's head commit is its head branch there,
-# read on every call. `pr list --json` lists the open PRs, newest first,
+# read on every call. `pr create` writes refs/pull/<n>/head there, as GitHub
+# does at open. `pr list --json` lists the open PRs, newest first,
 # filtered by `--head`; with no `--json` it prints them as gh does to a pipe.
 # `repo view --json` names the one repo, its default branch main.
 #
@@ -125,7 +126,10 @@ main() {
       echo "Requested rerun of run $id"
       ;;
     "issue create")
-      echo https://github.com/harness-dry-run/toy/issues/1
+      parse_flags "$@"
+      [[ -z $target ]] || no_fake "$@"
+      # No flow reads an issue back, so none is stored: every one is #1.
+      echo "https://github.com/$repo/issues/1"
       ;;
     api\ *)
       parse_flags "$@"
@@ -157,6 +161,8 @@ parse_flags() {
       --json) fields=$2 ;;
       --jq | -q) jq_filter=$2 ;;
       --repo | -R) ;;
+      # A label changes nothing a flow reads back.
+      --label | -l) ;;
       --title | -t) title=$2 ;;
       --body | -b) body=$2 ;;
       --body-file | -F) body=$(cat "$2") ;;
@@ -323,8 +329,18 @@ create() {
         state: "OPEN", title: $title, body: $body, comments: [], reviews: [], commits: []}' \
       >"$prs/.$n.new"
     mv "$prs/.$n.new" "$prs/$n.json"
+    pull_ref "$n" "$head"
   } 9>"$dir/lock"
   echo "$url"
+}
+
+# GitHub makes refs/pull/<n>/head when the PR opens, at its head's commit;
+# origin's post-receive hook moves it on each later push. A head not pushed
+# yet has no commit, so no ref.
+pull_ref() {
+  local oid
+  oid=$(head_oid "$2")
+  [[ -z $oid ]] || git --git-dir="$origin" update-ref "refs/pull/$1/head" "$oid"
 }
 
 pr_url() {

@@ -55,6 +55,18 @@ push_commit() {
   [ "$output" = '{"url":"https://github.com/harness-dry-run/toy/pull/1","baseRefName":"main","headRefName":"feat","isDraft":true,"state":"OPEN","headRefOid":"'"$(git rev-parse HEAD)"'"}' ]
 }
 
+@test "a created PR's refs/pull/<n>/head is its pushed head, as GitHub makes it at open" {
+  gh pr create --draft --title t --body b
+
+  [ "$(git --git-dir="$BATS_TEST_TMPDIR/origin.git" rev-parse refs/pull/1/head)" = "$(git rev-parse HEAD)" ]
+}
+
+@test "a PR created before its head is pushed has no refs/pull/<n>/head" {
+  gh pr create --draft --head unpushed --title t --body b
+
+  run -1 git --git-dir="$BATS_TEST_TMPDIR/origin.git" rev-parse -q --verify refs/pull/1/head
+}
+
 @test "a PR created with --head is that branch's, from any branch" {
   git switch -q -c other
   gh pr create --draft --head feat --title t --body b
@@ -249,9 +261,17 @@ pass $(git rev-parse HEAD)" ]
 }
 
 @test "issue create prints a URL" {
-  run gh issue create --title t --body b
+  run gh issue create --repo harness-dry-run/toy --title t --body b --label harness
 
+  [ "$status" -eq 0 ]
   [ "$output" = https://github.com/harness-dry-run/toy/issues/1 ]
+}
+
+@test "issue create with a flag it has no fake for fails naming the call" {
+  run --separate-stderr gh issue create --title t --web
+
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'gh issue create --title t --web'* ]]
 }
 
 @test "every call is logged, a failing one too" {
