@@ -38,7 +38,7 @@ Brief: `Fuel: Max`, branch `orders`. The diff stores `isExpired` on the
 `orders` table, and `createdAt` already holds the fact.
 Your plan has one item, derivable state: drop the column and derive expiry.
 It changes the schema, so it is big. You apply nothing and hand back
-`READY no small items; 1 proposal`. The proposal: drop `orders.is_expired`
+`READY nothing to refactor`. Under Proposals: drop `orders.is_expired`
 in a migration and update its 3 readers, for one source of truth.
 </example>
 </examples>
