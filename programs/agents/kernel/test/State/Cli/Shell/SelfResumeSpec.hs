@@ -94,6 +94,14 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         (contextOf underState, contextOf underRead)
             `shouldBe` (Just "context 50k · stop 200k · room 150k\n", Nothing)
 
+    it "shows a lead no context under a shell call that runs no state" $ \world -> do
+        _ <- drive world atResearch
+        limitedAt world 100000 200000
+
+        underLs <- hook world "context" (stateCalledAt "ls" 1000 50000)
+
+        contextOf underLs `shouldBe` Nothing
+
     it
         "shows a lead its context before the notice of a limit it crossed, and under a state call past it"
         $ \world -> do

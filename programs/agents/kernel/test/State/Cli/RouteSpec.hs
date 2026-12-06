@@ -125,6 +125,14 @@ spec = describe "routing a shell command's state calls" $ do
                 (stateCalls steps "/" ("cd '/" <> Text.pack dir <> "' && state next"))
                 === ["/" <> dir]
 
+    describe "whether a command calls state"
+        $ it
+            "finds a state call in any simple command, never as another command's argument"
+        $ map
+            callsState
+            ["state next", "cd /x && state next", "state nonsense", "ls", "echo state"]
+            `shouldBe` [True, True, True, False, False]
+
     describe "the verdict" $ do
         let routed = route (runId "0a1b2c3d") "/repo/.claude/worktrees/child"
             next = at "/repo" "next" "state next"
