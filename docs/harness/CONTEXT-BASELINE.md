@@ -38,7 +38,7 @@ Caveats:
 ## Regenerate
 
 ```sh
-python3 programs/agents/skills/custom/self-improve/scripts/analyze.py \
+python3 programs/agents/analyze/analyze.py \
   --since 2026-11-03 --compare <change date>
 ```
 

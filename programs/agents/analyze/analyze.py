@@ -9,10 +9,9 @@ PR's changed lines. Standard library only.
 
 Usage: analyze.py [--since ISO] [--project SUBSTR] [--compare ISO] [--gh] [--root DIR]
 
-Without --since the window starts at the previous /self-improve invocation,
-or covers everything when there is none. The latest invocation is the run
-calling this script: its session is reported only up to that invocation.
+Without --since the window covers all sessions; --since narrows it.
 --compare splits the window at a date and adds before and after medians.
+What each table means: metrics.md, beside this script.
 """
 
 from __future__ import annotations
@@ -63,6 +62,7 @@ SessionId = NewType("SessionId", str)
 AgentId = NewType("AgentId", str)  # the transcript's name, unique within a session
 ToolUseId = NewType("ToolUseId", str)
 ResponseKey = NewType("ResponseKey", str)  # the message id, else the request id
+SkillName = NewType("SkillName", str)  # a skill's directory name
 
 type ReadBound = int | str | None  # a Read's offset or limit, a string as sent
 
@@ -76,7 +76,8 @@ def main(argv: Sequence[str] | None = None, fetch: Fetch | None = None) -> None:
     runs = select_logs(logs, window.since, args.project)
     sizes = (fetch or gh_pr_size) if args.gh else None
     scope = describe_window(window.since, args.project)
-    print(render(window, runs, scope, args.compare, sizes))
+    installed = installed_skills(args.root.parent / "skills")
+    print(render(window, runs, scope, args.compare, sizes, installed))
 
 
 class Args(argparse.Namespace):
@@ -95,7 +96,7 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     _ = parser.add_argument(
         "--since",
         type=utc_time,
-        help="ISO date or time; default: the previous /self-improve run",
+        help="ISO date or time; default: all sessions",
     )
     _ = parser.add_argument(
         "--project",
@@ -120,6 +121,12 @@ def parse_args(argv: Sequence[str] | None) -> Args:
 
 def utc_time(value: str) -> datetime:
     return datetime.fromisoformat(value).astimezone(UTC)
+
+
+def installed_skills(skills_dir: Path) -> InstalledSkills:
+    """The skills in `skills_dir`. Claude Code's own `synced/` keeps its skills a level deeper, so none is matched."""
+    names = frozenset(SkillName(p.parent.name) for p in skills_dir.glob("*/SKILL.md"))
+    return InstalledSkills(skills_dir, names)
 
 
 # --- Domain ------------------------------------------------------------------
@@ -251,6 +258,12 @@ class HandbackTool:
 
 
 @dataclass(frozen=True, slots=True)
+class SkillTool:
+    name: ClassVar[str] = "Skill"
+    skill: SkillName
+
+
+@dataclass(frozen=True, slots=True)
 class OtherTool:
     """Any other tool, or one of the above whose input lacks its required field."""
 
@@ -266,6 +279,7 @@ type Tool = (
     | MultiEditTool
     | NotebookEditTool
     | HandbackTool
+    | SkillTool
     | OtherTool
 )
 
@@ -299,6 +313,7 @@ class ToolCall:
                 | MultiEditTool()
                 | NotebookEditTool()
                 | HandbackTool()
+                | SkillTool()
                 | OtherTool()
             ):
                 return None
@@ -330,6 +345,7 @@ class Agent:
     instruction_chars: int = 0  # the instructions files sent before its first call
     listing_chars: int = 0  # the skill listing sent before its first call
     texts: list[str] = field(default_factory=list)  # assistant text blocks, in order
+    preloads: list[SkillName] = field(default_factory=list)  # skills its role preloaded
     start: float = 0.0
     end: float = 0.0
 
@@ -370,6 +386,7 @@ def handback_message(tool: Tool) -> str | None:
             | WriteTool()
             | MultiEditTool()
             | NotebookEditTool()
+            | SkillTool()
             | OtherTool()
         ):
             return None
@@ -404,13 +421,11 @@ class PrLink:
 @dataclass
 class Session:
     id: SessionId
-    path: Path
     project: str
     cwd: str
     start: float
     end: float
     commands: list[str]
-    invocations: list[float]  # when the main agent was handed /self-improve
     prompts: list[Prompt]
     human_wait: float  # seconds the session sat waiting on the person
     main: Agent
@@ -519,6 +534,12 @@ class Window:
     sessions: list[Session]
 
 
+@dataclass(frozen=True)
+class InstalledSkills:
+    dir: Path  # each skill's SKILL.md sits at <dir>/<name>/SKILL.md
+    names: frozenset[SkillName]
+
+
 # --- Loading -----------------------------------------------------------------
 
 
@@ -527,7 +548,6 @@ class Transcript:
     agent: Agent
     times: list[float] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
-    invocations: list[float] = field(default_factory=list)
     prompts: list[Prompt] = field(default_factory=list)
     human_gaps: list[Interval] = field(default_factory=list)  # before each human prompt
     prs: list[PrLink] = field(default_factory=list)  # in link order, repeats kept
@@ -641,7 +661,6 @@ class SubagentMeta:
     parent: AgentId | None  # the spawning subagent's id
 
 
-SELF = "self-improve"
 COMMAND_NAME = re.compile(r"<command-name>/?([\w:-]+)</command-name>")
 NOTIFICATION = re.compile(
     r"<task-notification>(.*?)(?:</task-notification>|$)", re.DOTALL
@@ -664,11 +683,10 @@ def load_sessions(root: Path) -> list[Session]:
     return [s for s in sessions if s is not None]
 
 
-def load_session(path: Path, until: float | None = None) -> Session | None:
-    """The session at `path`, keeping only events before `until` when given."""
-    main = parse_transcript(path, "main", "", until)
+def load_session(path: Path) -> Session | None:
+    main = parse_transcript(path, "main", "")
     subs = [
-        parse_subagent(p, until)
+        parse_subagent(p)
         for p in sorted(path.with_suffix("").glob("subagents/agent-*.jsonl"))
     ]
     times = main.times + [t for s in subs for t in s.times]
@@ -676,13 +694,11 @@ def load_session(path: Path, until: float | None = None) -> Session | None:
         return None
     return Session(
         id=SessionId(path.stem),
-        path=path,
         project=project_name(main.cwd),
         cwd=main.cwd,
         start=min(times),
         end=max(times),
         commands=main.commands,
-        invocations=main.invocations,
         prompts=main.prompts,
         human_wait=waiting_seconds(
             main.human_gaps, [main.agent, *(s.agent for s in subs)]
@@ -694,10 +710,12 @@ def load_session(path: Path, until: float | None = None) -> Session | None:
     )
 
 
-def parse_subagent(path: Path, until: float | None) -> Transcript:
+def parse_subagent(path: Path) -> Transcript:
     meta = parse_meta(path.with_name(path.stem + ".meta.json"))
-    transcript = parse_transcript(path, meta.kind, meta.description, until)
+    transcript = parse_transcript(path, meta.kind, meta.description)
     transcript.agent.parent = meta.parent
+    # A subagent's command lines are the skills its role preloads.
+    transcript.agent.preloads = [SkillName(c) for c in transcript.commands]
     return transcript
 
 
@@ -755,15 +773,13 @@ def subtract(interval: Interval, merged: list[Interval]) -> Iterator[Interval]:
         yield start, end
 
 
-def parse_transcript(
-    path: Path, kind: str, description: str, until: float | None
-) -> Transcript:
+def parse_transcript(path: Path, kind: str, description: str) -> Transcript:
     agent_id = AgentId(path.stem.removeprefix("agent-"))
     out = Transcript(Agent(agent_id, kind, description, [], []))
     responses: dict[ResponseKey, Response] = {}
     calls: dict[ToolUseId, ToolCall] = {}
     previous: float | None = None
-    for line in read_lines(path, until):
+    for line in read_lines(path):
         out.cwd = out.cwd or line.cwd
         match line.body:
             case AssistantLine() as body:
@@ -843,7 +859,6 @@ def record_user(
 ) -> None:
     names = captures(COMMAND_NAME, line.text)
     out.commands += names
-    out.invocations += [ts] if SELF in names else []
     out.agent.brief = out.agent.brief or line.text
     if line.human:
         out.prompts.append(Prompt(ts, names))
@@ -851,10 +866,10 @@ def record_user(
     record_notifications(calls, line.text, ts)
 
 
-def read_lines(path: Path, until: float | None) -> Iterator[Line]:
-    """The transcript's timestamped lines, those before `until` when given."""
+def read_lines(path: Path) -> Iterator[Line]:
+    """The transcript's timestamped lines."""
     for line in map(parse_line, read_jsonl(path)):
-        if line is not None and (until is None or line.at < until):
+        if line is not None:
             yield line
 
 
@@ -983,6 +998,8 @@ def parse_tool(name: str, raw: dict[str, Json]) -> Tool:  # noqa: PLR0911 - one 
             return NotebookEditTool(path)
         case (HandbackTool.name, {"message": str(message)}):
             return HandbackTool(message)
+        case (SkillTool.name, {"skill": str(skill)}):
+            return SkillTool(SkillName(skill))
         case _:
             return OtherTool(name, tool_label(raw))
 
@@ -1196,30 +1213,14 @@ def signature(text: str) -> str:
 def select_window(
     sessions: list[Session], since: datetime | None, project: str | None
 ) -> Window:
-    """Sessions starting at or after the window start, the current run cut off at its invocation."""
-    runs = sorted(
-        ((ts, s) for s in sessions for ts in s.invocations), key=lambda run: run[0]
-    )
-    start = since.timestamp() if since else (runs[-2][0] if len(runs) > 1 else None)
+    """Sessions starting at or after `since`, all of them without it."""
+    start = since.timestamp() if since else None
     chosen = [
         s
-        for s in without_current_run(sessions, runs[-1] if runs else None)
+        for s in sessions
         if (start is None or s.start >= start) and (project is None or project in s.cwd)
     ]
     return Window(start, sorted(chosen, key=lambda s: s.start))
-
-
-def without_current_run(
-    sessions: list[Session], current: tuple[float, Session] | None
-) -> list[Session]:
-    """Every session, the one running this script reloaded without its events from the invocation on."""
-    match current:
-        case None:
-            return sessions
-        case (invoked, run):
-            others = [s for s in sessions if s.id != run.id]
-            truncated = load_session(run.path, until=invoked)
-            return others if truncated is None else [*others, truncated]
 
 
 def describe_window(since: float | None, project: str | None) -> str:
@@ -1499,7 +1500,7 @@ def is_edit(call: ToolCall) -> bool:
             return True
         case BashTool(command=command):
             return bool(CODE_CHANGING_BASH.search(command))
-        case ReadTool() | HandbackTool() | OtherTool():
+        case ReadTool() | HandbackTool() | SkillTool() | OtherTool():
             return False
         case _:
             assert_never(call.tool)
@@ -1514,7 +1515,7 @@ def is_doc_edit(call: ToolCall) -> bool:
             | NotebookEditTool(path=path)
         ):
             return path.endswith(".md")
-        case BashTool() | ReadTool() | HandbackTool() | OtherTool():
+        case BashTool() | ReadTool() | HandbackTool() | SkillTool() | OtherTool():
             return False
         case _:
             assert_never(call.tool)
@@ -1991,6 +1992,7 @@ def read_files(call: ToolCall) -> set[str]:
             | MultiEditTool()
             | NotebookEditTool()
             | HandbackTool()
+            | SkillTool()
             | OtherTool()
         ):
             return set()
@@ -2016,6 +2018,7 @@ def is_read_only(call: ToolCall) -> bool:
             | MultiEditTool()
             | NotebookEditTool()
             | HandbackTool()
+            | SkillTool()
             | OtherTool()
         ):
             return False
@@ -2065,6 +2068,7 @@ def read_window(tool: Tool) -> tuple[ReadBound, ReadBound]:
             | MultiEditTool()
             | NotebookEditTool()
             | HandbackTool()
+            | SkillTool()
             | OtherTool()
         ):
             return None, None
@@ -2110,12 +2114,13 @@ class Section:
     body: list[str]
 
 
-def render(
+def render(  # noqa: PLR0913 - one parameter per independent input of the report
     window: Window,
     runs: list[RunLog],
     scope: str,
     split: datetime | None,
     fetch: Fetch | None,
+    installed: InstalledSkills,
 ) -> str:
     sessions = window.sessions
     agents = [(s, a) for s in sessions for a in s.agents]
@@ -2126,6 +2131,7 @@ def render(
         startup_sizes(agents),
         costliest_agents(agents),
         skills(agents),
+        skill_uses(installed, sessions),
         quality_costs(sessions),
         per_pr(sessions, fetch),
         loop_steps(sessions),
@@ -2350,6 +2356,54 @@ def skills(agents: list[tuple[Session, Agent]]) -> Section:
     # attributionSkill of each call
     header = ["skill", "API calls", "tokens"]
     return Section("skills", lead(rows, 0, 2), ranked_table(header, rows, len(ranked)))
+
+
+def skill_uses(installed: InstalledSkills, sessions: list[Session]) -> Section:
+    """Every installed skill, unused ones too, so a skill nobody calls shows.
+    A use is a Skill call, a slash command, a subagent's preload or a Read of its SKILL.md."""
+    uses = Counter(
+        name
+        for s in sessions
+        for name in [*s.commands, *skills_used(installed.dir, s.agents)]
+    )
+    rows = [
+        [name, str(uses[name])]
+        for name in sorted(installed.names, key=lambda n: (-uses[n], n))
+    ]
+    return Section("skill-uses", lead(rows, 0, 1), table(["skill", "uses"], rows))
+
+
+def skills_used(skills_dir: Path, agents: list[Agent]) -> Iterator[SkillName]:
+    """The skills `agents` preloaded, called or read; a main agent's slash commands are its session's."""
+    for agent in agents:
+        yield from agent.preloads
+        for call in agent.calls:
+            if (skill := skill_of(call.tool, skills_dir)) is not None:
+                yield skill
+
+
+def skill_of(tool: Tool, skills_dir: Path) -> SkillName | None:
+    """The skill a call used: one it called, or one whose installed SKILL.md it read.
+    A Read of a repo copy of a SKILL.md is not a use."""
+    match tool:
+        case SkillTool(skill=skill):
+            return skill
+        case ReadTool(path=path):
+            file = Path(path)
+            installed = file.name == "SKILL.md" and file.parent.parent == skills_dir
+            return SkillName(file.parent.name) if installed else None
+        case (
+            BashTool()
+            | EditTool()
+            | WriteTool()
+            | MultiEditTool()
+            | NotebookEditTool()
+            | HandbackTool()
+            | OtherTool()
+        ):
+            return None
+        case _:
+            assert_never(tool)
 
 
 def quality_costs(sessions: list[Session]) -> Section:
@@ -2856,6 +2910,8 @@ def subject(tool: Tool) -> str:
             return path
         case HandbackTool():
             return ""
+        case SkillTool(skill=skill):
+            return skill
         case OtherTool(label=label):
             return label or ""
         case _:

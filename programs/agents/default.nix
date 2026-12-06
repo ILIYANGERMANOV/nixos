@@ -46,7 +46,6 @@ let
       ./roles
       ./instructions
     ];
-    exempt = [ ./skills/custom/self-improve ];
     rendered = lib.attrValues fuelSkills;
   };
   # Each Fuel role's SKILL.md or role.md, by its `state render fuel --role`

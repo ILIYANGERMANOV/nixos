@@ -89,8 +89,7 @@ program needs a flake input.
 
 1. A skill, subagent role or instruction `.md` edit: `nix build --no-link .#checks.x86_64-linux.agents`,
    `.#checks.x86_64-linux.claude-config` (size ceilings: `just skill-budget`)
-   and `.#checks.x86_64-linux.typos`, plus `python-tests` when its skill's
-   analyzer changed.
+   and `.#checks.x86_64-linux.typos`.
 2. A `programs/<x>` edit: build that program's check - `claude-code`, `claude-config`,
    `python-tests` and `shell-embedded` for `programs/claude-code`, `shell-tests` for `programs/skills-link`, every
    `nvim-*` and `just tech lua` for `programs/nvim`, `nvim-kotlin` plus
