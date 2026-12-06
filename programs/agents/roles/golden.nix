@@ -162,7 +162,7 @@
       "edit"
       "shell"
     ];
-    skills = [ "refactor" ];
+    skills = [ ];
     operations = [ ];
     prose = [
       "shared/building.md"

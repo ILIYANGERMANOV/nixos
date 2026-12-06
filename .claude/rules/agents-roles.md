@@ -66,8 +66,8 @@ place. `checks.agents` fails a role that breaks it.
   and taken from the role's real work. Two or more sit inside one
   `<examples>`, and each shows a different case (Anthropic prompting
   guidance: relevant, diverse, tagged).
-- A role that wraps a preloaded skill (`engineer`, `refactorer`,
-  `review-lead`) gives one-line Steps and Output that point at that skill.
+- A role that wraps a preloaded skill (`engineer`, `review-lead`) gives
+  one-line Steps and Output that point at that skill.
 - Preloads are never restated in a `role.md`: they are the derived record.
 - Optional, last: `## Read when needed`, for files loaded lazily, one level
   deep. One bullet each: "Read `<file>` when <trigger>." A lazy file over 100

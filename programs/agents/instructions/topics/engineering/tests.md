@@ -1,8 +1,8 @@
 # What a good test is
 
 The canonical statement of how to write, refactor and judge tests. The
-engineering instructions carry the principles; this file carries the detail. The `refactor` and
-`pragmatic-review` skills load it too, so a rule written here is the rule all
+engineering instructions carry the principles; this file carries the detail. The refactorer
+and the `pragmatic-review` skill load it too, so a rule written here is the rule all
 three apply.
 
 A test is a proof that a behavior holds. It is worth exactly as much as the
