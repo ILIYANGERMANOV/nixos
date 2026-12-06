@@ -51,8 +51,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                        ,
                            [ "state init: --flow review - a review run reviews a PR or a diff: "
                                 <> "name --pr <url> or --base <ref>"
-                           , "fix: state init --notes /tmp/review-<owner>-<repo>-<slug>/ "
-                                <> "--flow review --pr <url>"
+                           , "fix: state init --notes \"/tmp/review-<owner>-<repo>-<slug>/\" "
+                                <> "--flow review --pr \"<pr-url>\""
                            ]
                        )
         loggedEvents world `shouldReturn` []

@@ -7,7 +7,7 @@ argument-hint: "[question, idea, PR, branch or topic] | resume <run>"
 # Architect
 
 Begin with `state`: your first command is
-`state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect`,
+`state init --notes "/tmp/architect-<owner>-<repo>-<slug>/" --flow architect`,
 the slug a short name for the topic, each character but `[A-Za-z0-9._-]` a
 `-`. With no repo, the notes dir is `/tmp/architect-<slug>/`. Then get
 current, as the Current code rule says; with no repo, skip it. Then loop `state next`,

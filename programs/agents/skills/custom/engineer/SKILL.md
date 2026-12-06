@@ -47,7 +47,7 @@ who owns each decision.
   the stop rule for an implementer, refactorer and fixer, and the plan-wrong
   line for a review-lead.
 - **`state` holds the record and the mechanics** (`state help`, `state <command> --help`). With no
-  `state init` line in your brief, run `state init --notes /tmp/engineer-<owner>-<repo>-<slug>/`, plus `--goal '<the request, word for word>'`, `--pr <url>` on an existing PR, `--child` as a subagent,
+  `state init` line in your brief, run `state init --notes "/tmp/engineer-<owner>-<repo>-<slug>/"`, plus `--goal '<the request, word for word>'`, `--pr <url>` on an existing PR, `--child` as a subagent,
   the slug the branch name (on `--pr`, the PR's head branch), each character but `[A-Za-z0-9._-]` a `-`. Then loop:
   `state next`, do what its first line says, record the outcome, and
   `state next` again, until `DONE`.

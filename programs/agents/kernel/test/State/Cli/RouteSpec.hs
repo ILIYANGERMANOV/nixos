@@ -240,7 +240,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
             `shouldSatisfy` all
                 ( maybe
                     False
-                    ( "fix: state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect\n"
+                    ( "fix: state init --notes \"/tmp/architect-<owner>-<repo>-<slug>/\" --flow architect\n"
                         `Text.isSuffixOf`
                     )
                 )

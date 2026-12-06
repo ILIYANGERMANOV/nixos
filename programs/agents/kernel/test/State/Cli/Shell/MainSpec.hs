@@ -440,7 +440,7 @@ spec = describe "state over the doubles" $ do
                     )
                 ,
                     ( "architect"
-                    , "state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect"
+                    , "state init --notes \"/tmp/architect-<owner>-<repo>-<slug>/\" --flow architect"
                     )
                 ]
                 $ \(skill, fix) ->

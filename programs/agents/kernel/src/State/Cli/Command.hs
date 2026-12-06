@@ -484,9 +484,15 @@ failureText sub failure =
 
 -- | The fix where a run is missing: start one, its notes dir as the skills name it.
 initFix :: Text
-initFix =
-    "state init --notes \"/tmp/engineer-"
-        <> Text.intercalate "-" (map slotName [OwnerSlot, RepoSlot, SlugSlot])
+initFix = notesInit "engineer"
+
+{- | A lead's @state init@ of a new run, in the notes dir its skill names
+after its role: quoted, so a shell reads no @<owner@ as a redirection.
+-}
+notesInit :: Text -> Text
+notesInit role =
+    "state init --notes \"/tmp/"
+        <> Text.intercalate "-" (role : map slotName [OwnerSlot, RepoSlot, SlugSlot])
         <> "/\""
 
 {- | The init that takes the run over in the worktree it runs in, from any
@@ -516,14 +522,13 @@ tenXInitFix = "state init --notes \"$PWD\" --flow 10x"
 
 -- | The architect's @state init@ line: its notes hold the research, its ticket the design.
 architectInitFix :: Text
-architectInitFix = "state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect"
+architectInitFix = notesInit "architect" <> " --flow architect"
 
 {- | The review-lead's @state init@ line: a review of a PR, or of the diff
 from a base with @--base <ref>@.
 -}
 reviewInitFix :: Text
-reviewInitFix =
-    "state init --notes /tmp/review-<owner>-<repo>-<slug>/ --flow review --pr <url>"
+reviewInitFix = notesInit "review" <> " --flow review --pr " <> slot PrSlot
 
 -- | A review run's @state init@ that names nothing to review.
 untargetedReview :: Failure
