@@ -15,6 +15,7 @@ module State.Cli.Shell.World (
     hook,
     succeeded,
     askedQId,
+    askedWithAdvice,
     startedRun,
     startedIn,
     addRequirements,
@@ -353,10 +354,14 @@ succeeded ran
 
 -- | @state ask@ with these words, which must succeed: the qid it prints.
 askedQId :: IORef World -> [Text] -> IO Text
-askedQId world argv =
+askedQId world = fmap fst . askedWithAdvice world
+
+-- | 'askedQId', with the advice the ask prints after its qid.
+askedWithAdvice :: IORef World -> [Text] -> IO (Text, [Text])
+askedWithAdvice world argv =
     (succeeded =<< state world ("ask" : argv)) >>= \case
-        asked : _ | Just qid <- Text.stripPrefix "asked " asked -> pure qid
-        out -> "" <$ expectationFailure ("no asked line: " <> show out)
+        asked : advice | Just qid <- Text.stripPrefix "asked " asked -> pure (qid, advice)
+        out -> ("", []) <$ expectationFailure ("no asked line: " <> show out)
 
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: IORef World -> IO Text

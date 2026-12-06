@@ -2,7 +2,7 @@
 each refusal's fix: shell lines that run as written once the agent's own
 slots are filled.
 -}
-module State.Cli.CodeSpec (spec) where
+module State.Cli.CodeSpec (spec, continues) where
 
 import Data.Char (isAsciiLower)
 import Data.Foldable (toList)
