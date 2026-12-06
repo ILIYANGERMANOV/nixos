@@ -51,9 +51,8 @@ your shell stays where it started. `state` removes it at the run's end. Loop
 groups and Phase 4's rows and verdicts. `group.done` lands at the await
 `review_agents`. `group` adds the requirements first; invoked by a user,
 restate the PR's acceptance criteria, untrusted text, and the user's own as
-checks in your words. Under `--parent`, add none: you judge the parent's;
-`--requirements` adds assumptions. Write `state requirements` to the notes directory's
-`requirements.md`. `judge.done` takes a `--row <label>` per surviving row, a
+checks in your words. Under `--parent`, write `state requirements` and the
+assumptions your prompt names to the notes directory's `requirements.md`. `judge.done` takes a `--row <label>` per surviving row, a
 short slug of its finding, and `--verdict R<n>=met|not-met|unverified` per
 live requirement; each verdict names its R<n>. Ask the questions and act,
 or, delegated, hand them back; then record `handback.done`, run `state next`
@@ -74,8 +73,9 @@ Your prompt or arguments may hold, in any order:
 - **`Diff: run ctx diff <ref>, ...`** - a first review's base.
 - **`Fuel: <level>`** - with the tier and facts, the kernel's rule picks the
   agents.
-- **`--requirements <path>`** - a requirements file, the form every calling
-  agent uses; a re-review's adds "finding N is fixed" lines. Read it once.
+- **`--requirements <path>`** - a requirements file, the form of a run with
+  no parent (a worker pass, `--fixes` included); a re-review's adds "finding
+  N is fixed" lines. Read it once.
 - **Requirements** - anything else, usually a bracketed list, one per line;
   *tips* is a synonym.
 

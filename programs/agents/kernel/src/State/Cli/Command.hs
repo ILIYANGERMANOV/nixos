@@ -864,7 +864,7 @@ commandInfo steps scope =
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
             , sub
                 "requirements"
-                "Print the requirements file pragmatic-review reads"
+                "Print the run's requirements (a review child: its parent's)"
                 (pure (Right (OnRun ListRequirements)))
             , freeText
                 "feedback"
