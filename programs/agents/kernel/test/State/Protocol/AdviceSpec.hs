@@ -31,7 +31,9 @@ import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     corrected,
     fuelSet,
+    genRunFlow,
     genSaid,
+    genShape,
     genStart,
     genStopgapEvent,
     genTaskState,
@@ -158,6 +160,23 @@ spec = describe "State.Protocol.Advice" $ do
                            , Left "gh pr view: error connecting to api.github.com"
                            , Left "gh pr view printed no PR: Error in $: unknown PR state LOCKED"
                            ]
+
+    describe "prRef" $ do
+        it "reads the PR a review reviews by its URL, whatever its shape" . hedgehog $ do
+            shape <- forAll genShape
+            url <- forAll (Url <$> genText)
+            cover 10 "a round" (shape /= OwnPr)
+            cover 10 "its own PR" (shape == OwnPr)
+            prRef (Reviews (ReviewsPr url)) shape === PrAt url
+
+        it "reads the branch's PR for any other run of its own PR" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            prRef flow OwnPr === BranchPr
+
+        it "reads a round's PR by its URL for any other run" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            url <- forAll (Url <$> genText)
+            prRef flow (RoundOn url) === PrAt url
 
     describe "fuel" $ do
         it "advises a root's Fuel step first, the user asked only when no Fuel is given" $
@@ -1434,3 +1453,12 @@ confirming = \case
     ByRole parent shape _ -> ByRole parent shape ChildConfirms
     ByUser shape -> ByUser shape
     ByCaller shape -> ByCaller shape
+
+-- | A run's flow that names no PR: a lead, or a review of a base branch.
+genFlowNamingNoPr :: Gen RunFlow
+genFlowNamingNoPr = Gen.filter namesNoPr genRunFlow
+  where
+    namesNoPr = \case
+        Leads _ -> True
+        Reviews (ReviewsPr _) -> False
+        Reviews (ReviewsFrom _) -> True
