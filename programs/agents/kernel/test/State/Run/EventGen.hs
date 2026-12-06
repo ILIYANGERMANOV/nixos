@@ -629,7 +629,13 @@ genReviewer =
     Gen.choice
         [ Locked
             <$> Gen.choice
-                [Blockers <$> Gen.enumBounded, pure Regressions, pure HouseRules, pure Tests]
+                [ Blockers <$> Gen.enumBounded
+                , pure Regressions
+                , pure HouseRules
+                , pure DataModel
+                , pure Scream
+                , pure Tests
+                ]
         , Grouped
             <$> Gen.integral (Range.linear 1 20)
             <*> Gen.nonEmpty (Range.linear 1 3) genRequirementId

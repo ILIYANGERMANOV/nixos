@@ -24,9 +24,11 @@ import State.Category.Step (
     SomeStep (..),
     StateName (..),
  )
+import State.Review.Reviewer (laneRole)
 import State.Role (FlowName)
 import State.Run.RunGen (flowGraph, loadSteps, loadStepsWith)
 import State.Step.Catalog (AnyStep (..), stepNamed)
+import State.Step.Fan qualified as Fan
 import State.Table (
     Row (..),
     Runner (..),
@@ -68,6 +70,12 @@ spec = describe "State.Table" $ do
         it "lists every family the kernel names, each its own" $ do
             steps <- loadSteps
             for_ heads $ \head' -> lookup head' (families steps) `shouldBe` Just head'
+
+        it "lists each lane's role in the reviewer family" $ do
+            steps <- loadSteps
+            for_ [minBound .. maxBound] $ \lane ->
+                (laneRole lane, lookup (laneRole lane) (families steps))
+                    `shouldBe` (laneRole lane, Just Fan.reviewer)
 
         it "puts a role the list lacks, a harness's own agent, in its own family" $ do
             steps <- loadSteps

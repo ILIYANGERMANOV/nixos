@@ -1004,14 +1004,14 @@ boundBranch envelopes = case [ draft.branch
     [] -> Nothing
 
 {- | The warning on a spawn off the advice: a flow role whose family is
-neither the advised one nor one spawned beside it. Implementer slices run one after
+neither the advised role's nor one spawned beside it. Implementer slices run one after
 another, so at the slices' await or the refactor a slice's implementer
 spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | not (inFlows steps spawned) = Nothing
-    | family == advised || spawnedBeside steps spawned = Nothing
+    | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
     | family == Fan.implementer
         && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing

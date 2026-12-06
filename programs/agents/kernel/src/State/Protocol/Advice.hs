@@ -1240,8 +1240,9 @@ atReviewers fuel work = case reviewersAtOnce fuel work of
 -- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
 reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
 reviewersAtOnce fuel work =
-    [ Spawn Reviewer.kind.worker (Just (ForReviewer (reviewerId reviewer)))
+    [ Spawn (Reviewer.roleOf id') (Just (ForReviewer id'))
     | reviewer <- Reviewer.sendable fuel work
+    , let id' = reviewerId reviewer
     ]
 
 {- | What the lead does at once at the slices' await, in the plan's order: pipe
@@ -1934,14 +1935,14 @@ atLine steps g state = case state.at of
                     <> " reviewers done"
                 )
                 :| [ "the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
+                   , "spawn every reviewer SPAWN names, each as the <role> it names, in the foreground, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " <id>, the id SPAWN names: its spawn and hand-back move that reviewer"
                    , "spawns are recorded by the hook, best effort: "
                         <> missedSpawn id "state reviewer spawned <id>"
                    , "hand-backs are recorded by the hook, best effort: "
-                        <> missedHandback id (roleText Reviewer.kind.worker <> " --reviewer <id>")
+                        <> missedHandback id "<role> --reviewer <id>"
                    ]
     At place -> atPlace place (meaning place) :| []
     Out -> "at the end: the flow is done" :| []

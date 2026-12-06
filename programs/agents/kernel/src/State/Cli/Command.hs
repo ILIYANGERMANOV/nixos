@@ -1251,21 +1251,23 @@ commandInfo steps scope =
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
                 . reviewerIdOf
                 <$> textArgument "<id>"
-    -- Only a reviewer's family works a reviewer; an implementer works a slice.
+    -- Only the role a reviewer runs as works it; an implementer works a slice.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
-        Right raw
-            | familyOf steps role == Reviewer.kind.worker ->
-                WorkedReviewer <$> reviewerIdOf raw
-            | otherwise ->
-                Left
-                    ( usage
-                        ("--reviewer " <> raw)
-                        ( "only a reviewer's hand-back ends a reviewer: state handback "
-                            <> roleText Reviewer.kind.worker
-                            <> " --reviewer <id>"
-                        )
-                    )
+        Right raw ->
+            reviewerIdOf raw >>= \reviewer -> case Reviewer.roleOf reviewer of
+                worker
+                    | worker == role -> Right (WorkedReviewer reviewer)
+                    | otherwise ->
+                        Left
+                            ( usage
+                                ("--reviewer " <> raw)
+                                ( "only the role a reviewer runs as ends it: state handback "
+                                    <> roleText worker
+                                    <> " --reviewer "
+                                    <> raw
+                                )
+                            )
     reviewerIdOf raw =
         parsedOr
             ("reviewer " <> raw)
