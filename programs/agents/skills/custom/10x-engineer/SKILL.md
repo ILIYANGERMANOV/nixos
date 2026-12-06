@@ -143,8 +143,8 @@ which steps a trivial task skips, by your run's Fuel.
 | interview | you | asked: gather |
 | plan | you | done: skip_refine |
 | skip_refine | you | run: simplify_plan; skip: present |
-| simplify_plan | researcher | done: standards_plan |
-| standards_plan | researcher | done: align_plan |
+| simplify_plan | simplify-plan | done: standards_plan |
+| standards_plan | standards-plan | done: align_plan |
 | align_plan | reviewer | done: present |
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: breakdown; questions: present |
@@ -188,8 +188,7 @@ leave that repo out and tell the user.
 List what you need to know, the standards that apply included, and group it
 into topics; you plan them yourself. One `subagent_type: researcher` agent
 per group, background as the SPAWN line says, given each repo's clone path, with notes under
-`/tmp/<unique-dir>/`, as many as your Researchers Fuel row allows. Its prompt:
-`## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.
+`/tmp/<unique-dir>/`, as many as your Researchers Fuel row allows.
 As the engineer's, the gather is a choice of research and questions, in any
 order, one pick each: `gather.research`, `gather.interview` (then
 `interview.asked`), `gather.enough`. The hooks record each spawn and

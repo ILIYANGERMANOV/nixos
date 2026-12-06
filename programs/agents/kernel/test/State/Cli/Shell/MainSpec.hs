@@ -515,13 +515,13 @@ spec = describe "state over the doubles" $ do
             it "records a role's hand-back from stdin" $ \world -> do
                 _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
 
-                ran <- stateIn world "READY\nDone.\n" ["handback", "researcher"]
+                ran <- stateIn world "READY\nDone.\n" ["handback", "simplify-plan"]
 
                 (ran.code, ran.err) `shouldBe` (0, [])
                 recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
 
             it
-                "records a researcher's simplify report from stdin, which opens with no token"
+                "records a simplify-plan's report from stdin, which opens with no token"
                 $ \world -> do
                     _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
 
@@ -529,7 +529,7 @@ spec = describe "state over the doubles" $ do
                         stateIn
                             world
                             "# Plan (simplify proposal)\n## Goals\n"
-                            ["handback", "researcher"]
+                            ["handback", "simplify-plan"]
 
                     (ran.code, ran.err) `shouldBe` (0, [])
                     recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
@@ -2248,28 +2248,27 @@ spec = describe "state over the doubles" $ do
             it "refuses a step runner at no step it runs, with a fix line per step it runs" $ \world -> do
                 _ <- drive world []
 
-                refused <- state world ["brief", "researcher"]
+                refused <- state world ["brief", "reviewer"]
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state brief: brief researcher - the run is at no step the role runs: name the step its prompt works"
-                                   , "fix: state brief researcher --section research"
-                                   , "fix: state brief researcher --section simplify_plan"
-                                   , "fix: state brief researcher --section standards_plan"
+                                   [ "state brief: brief reviewer - the run is at no step the role runs: name the step its prompt works"
+                                   , "fix: state brief reviewer --section align_plan"
+                                   , "fix: state brief reviewer --section review_group"
                                    ]
                                )
 
             it "refuses a section the role does not run, naming its sections" $ \world -> do
                 _ <- drive world []
 
-                refused <- state world ["brief", "researcher", "--section", "implement"]
+                refused <- state world ["brief", "reviewer", "--section", "implement"]
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state brief: section implement - the role's sections are research, simplify_plan, standards_plan"
-                                   , "fix: state brief researcher --section <step>"
+                                   [ "state brief: section implement - the role's sections are align_plan, review_group"
+                                   , "fix: state brief reviewer --section <step>"
                                    ]
                                )
 

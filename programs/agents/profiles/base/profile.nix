@@ -26,7 +26,6 @@
     "pragmatic-review"
     "qa"
     "refactor"
-    "researcher"
     "setup-matt-pocock-skills"
     "ui-coding"
   ];

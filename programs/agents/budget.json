@@ -7,8 +7,10 @@
   "qa-runner": 4060,
   "refactorer": 8785,
   "repo-instructions": 2060,
-  "researcher": 7050,
+  "researcher": 6570,
   "review-lead": 14850,
   "reviewer": 10025,
-  "shared": 1895
+  "shared": 1895,
+  "simplify-plan": 6140,
+  "standards-plan": 7390
 }

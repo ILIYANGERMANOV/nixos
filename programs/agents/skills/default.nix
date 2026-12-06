@@ -54,7 +54,6 @@ let
     "pragmatic-review" # /pragmatic-review - diff and PR review; also invoked by engineer
     "qa" # /qa - plan, run and record QA proof on a PR, report-only on bugs, only when the user asks
     "refactor" # /refactor - behaviour-preserving cleanup of a diff; preloaded by the refactorer agent
-    "researcher" # /researcher - bounded research with a notes file; preloaded by the researcher agent
     "self-improve" # /self-improve - measure past sessions and fix the agent setup's bottlenecks, factory and claude-all only
     "ui-coding" # UI-specific rules on top of the engineering instructions, model-invoked on UI work
   ];

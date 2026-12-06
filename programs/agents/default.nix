@@ -49,15 +49,16 @@ let
     exempt = [ ./skills/custom/self-improve ];
     rendered = lib.attrValues fuelSkills;
   };
-  # Each Fuel role's SKILL.md, by its `state render fuel --role` name: the
-  # skill pastes that role's rows, and kernel/rendered.nix holds them equal.
+  # Each Fuel role's SKILL.md or role.md, by its `state render fuel --role`
+  # name: the file pastes that role's rows, and kernel/rendered.nix holds them
+  # equal.
   # Literal file paths, so deslop can resolve each one.
   fuelSkills = {
     engineer = ./skills/custom/engineer/SKILL.md;
     "10x" = ./skills/custom/10x-engineer/SKILL.md;
     architect = ./skills/custom/architect/SKILL.md;
     review-lead = ./skills/custom/pragmatic-review/SKILL.md;
-    researcher = ./skills/custom/researcher/SKILL.md;
+    researcher = ./roles/researcher/role.md;
     refactorer = ./skills/custom/refactor/SKILL.md;
   };
   sectionsLib = import ./lib/passes/sections.nix {
@@ -70,46 +71,6 @@ let
       ./flows/steps.nix
     ];
     allowed = [
-      {
-        file = ./skills/custom/researcher/SKILL.md;
-        phrase = "Read this section only.";
-        task = "p3";
-      }
-      {
-        file = ./skills/custom/researcher/references/proposal.md;
-        phrase = "Your prompt names this file and one section of it";
-        task = "p3";
-      }
-      {
-        file = ./flows/steps.nix;
-        phrase = "the researcher skill's `references/proposal.md` `## Simplify`";
-        task = "p3";
-      }
-      {
-        file = ./flows/steps.nix;
-        phrase = "the researcher skill's `references/proposal.md` `## Standards`";
-        task = "p3";
-      }
-      {
-        file = ./flows/steps.nix;
-        phrase = "prompted per the researcher skill's `## Callers`";
-        task = "p3";
-      }
-      {
-        file = ./skills/custom/engineer/SKILL.md;
-        phrase = "filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md` says";
-        task = "p13";
-      }
-      {
-        file = ./skills/custom/engineer/references/blockers.md;
-        phrase = "prompted per `## Callers` in the researcher skill";
-        task = "p13";
-      }
-      {
-        file = ./skills/custom/10x-engineer/SKILL.md;
-        phrase = "`## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.";
-        task = "p14";
-      }
       {
         file = ./skills/custom/10x-engineer/references/brief.md;
         phrase = "the stop rule paragraph from `## The stop rule` in ~/.claude/skills/engineer/references/blockers.md";
@@ -305,14 +266,6 @@ let
           task = "p9";
         }
         {
-          file = ./skills/custom/researcher/SKILL.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.gitShow
-          ];
-          task = "p3";
-        }
-        {
           file = ./roles/refactorer/role.md;
           phrases = [ phrase.delegated ];
           task = "p9";
@@ -363,6 +316,10 @@ let
     "shared/building.md" = mkFragment {
       layer = "role";
       file = ./roles/shared/building.md;
+    };
+    "shared/researching.md" = mkFragment {
+      layer = "role";
+      file = ./roles/shared/researching.md;
     };
     "topics/engineering.md" = topics.engineering;
     "topics/fuel.md" = topics.fuel;

@@ -1116,8 +1116,8 @@ toSliceStep =
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]
 refinePasses =
-    [ Handback "researcher" ready
-    , Handback "researcher" ready
+    [ Handback "simplify-plan" ready
+    , Handback "standards-plan" ready
     , Handback "reviewer" ready
     , Record ["present.done"]
     ]
