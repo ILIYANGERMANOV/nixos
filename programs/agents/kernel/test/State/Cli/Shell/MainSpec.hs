@@ -2214,6 +2214,26 @@ spec = describe "state over the doubles" $ do
                     concat workers
                         `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
 
+            it
+                "briefs an architect's engineer child to record its Fuel line after its init line, and a 10x child that it runs at Max"
+                $ \world -> do
+                    _ <- startedIn world ["--flow", "architect"]
+                    -- Whether a line before the init line names fuel.set, and the lines after it.
+                    let afterInit brief =
+                            let (heading, rest) = break ("state init" `Text.isPrefixOf`) brief
+                             in (any ("fuel.set" `Text.isInfixOf`) heading, drop 1 rest)
+
+                    engineer <- succeeded =<< state world ["brief", "engineer"]
+                    tenX <- succeeded =<< state world ["brief", "10x"]
+
+                    (afterInit engineer, afterInit tenX)
+                        `shouldBe` (
+                                       ( False
+                                       , ["Then record the Fuel line: state record fuel.set <level>."]
+                                       )
+                                   , (False, ["Your run starts past fuel, at Max: record no fuel.set."])
+                                   )
+
             it "gives a review-lead the plan-wrong line, not the stop rule" $ \world -> do
                 _ <- drive world []
 
