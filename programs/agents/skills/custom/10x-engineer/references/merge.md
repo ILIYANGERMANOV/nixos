@@ -51,7 +51,7 @@ from the top. Refused twice: `state ask --kind Stuck`.
 
 ## Rebase
 
-Through a fresh fixer in the task's worktree, in `references/brief.md`'s form,
+Through a fresh ci-fixer in the task's worktree, in `references/brief.md`'s form,
 given the live `headRefOid`. On its hand-back,
 with `<new head>` read live, compare yourself:
 

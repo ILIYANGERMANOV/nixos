@@ -1342,8 +1342,9 @@ atReviewers fuel work = case reviewersAtOnce fuel work of
 -- | A spawn of each reviewer that takes a worker now, in the plan's order: parallel spans.
 reviewersAtOnce :: Category.Fuel -> ReviewerWork -> [Action]
 reviewersAtOnce fuel work =
-    [ Spawn Reviewer.kind.worker (Just (ForReviewer (reviewerId reviewer)))
+    [ Spawn (Reviewer.roleOf id') (Just (ForReviewer id'))
     | reviewer <- Reviewer.sendable fuel work
+    , let id' = reviewerId reviewer
     ]
 
 {- | What the lead does at once at the slices' await, in the plan's order: pipe
@@ -2219,7 +2220,7 @@ atLine steps g state action more = case state.at of
                     <> " reviewers done"
                 )
                 :| [ "next: the await ends by itself once every reviewer is done"
-                   , "spawn every reviewer SPAWN names, each in the foreground, and wait for each: a background child dies when you hand back"
+                   , "spawn every reviewer SPAWN names, each as the role it names, in the foreground, and wait for each: a background child dies when you hand back"
                    , "each reviewer's brief holds, after the shared block, the line "
                         <> Reviewer.briefPrefix
                         <> " "
@@ -2228,17 +2229,18 @@ atLine steps g state action more = case state.at of
                    , missedHook
                         id
                         (Just (spawnedId "state reviewer spawned "))
-                        (spawnedId (roleText Reviewer.kind.worker <> " --reviewer "))
+                        (spawnedRole <> " --reviewer " <> spawnedId "")
                    ]
     At place -> stepLines place []
     Out -> "at the end: the flow is done" :| []
     Exit -> "at the end: the flow is done" :| []
   where
-    -- The id the one advised SPAWN names; with several, or none, the agent's to fill.
-    spawnedId command =
-        command <> case [assignmentId a | Spawn _ (Just a) <- action : more] of
-            [spawned] -> spawned
-            _ -> slotName IdSlot
+    -- The role and id the one advised SPAWN names; with several, or none, the agent's to fill.
+    spawned = case [(role, assignmentId a) | Spawn role (Just a) <- action : more] of
+        [roleAndId] -> Just roleAndId
+        _ -> Nothing
+    spawnedId command = command <> maybe (slotName IdSlot) snd spawned
+    spawnedRole = maybe "<role>" (roleText . fst) spawned
     atPlace place what = "at " <> stateNameText (placeName place) <> ": " <> what
     -- What kind of step the run is at, what to do there, its facts, then what to do if a hook missed.
     stepLines place facts =

@@ -2724,7 +2724,7 @@ judgedBy = \case
 {- | The requirements a @pick.final@ judges not met while a Re-review is
 left: the engineer's "Not met always" sends each to @pick.loop@, which a
 fixer fixes and a @re_review@ checks. None for another event, once the
-Re-reviews are used up (the final fixer fixes it), or once the stuck guard
+Re-reviews are used up (the pr-describer fixes it), or once the stuck guard
 asked here, which ends the loop early. The shell refuses such a pick; the
 fold takes it, so a log that recorded one still replays.
 -}

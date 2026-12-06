@@ -13,7 +13,7 @@ spec = describe "State.Flow.Role.Engineer" $ do
         graph engineer `shouldSatisfy` isRight
 
     {- The steps #351's Keep law names that this flow runs: @review@ holds the
-    security review and the blockers, @describe@ is the final fixer. Fact
+    security review and the blockers, @describe@ fixes the final rows. Fact
     research is an answer to an ask, not a state (PR 3).
     -}
     it "no_mode_skips_kept_steps" $

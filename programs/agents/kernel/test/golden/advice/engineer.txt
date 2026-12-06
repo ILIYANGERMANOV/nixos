@@ -230,7 +230,7 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to fix
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -256,34 +256,34 @@ SPAWN review-lead background: no
 Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
 
 == describe
-SPAWN fixer background: no
-  at describe: a step a fixer subagent runs
+SPAWN pr-describer background: no
+  at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
   outcomes:
     done - on to visual
   fuel: low
-Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: one pr-describer for R0 and the final round's picked rows. Write row R0 and fix the picked rows your prompt names.
 
 == visual
-SPAWN fixer background: no
-  at visual: a step a fixer subagent runs
+SPAWN pr-visualizer background: no
+  at visual: a step a pr-visualizer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer
   outcomes:
     done - on to simplify_pr
   fuel: low
-Describe: a fixer on row V0. Row V0: `pr-description`'s Visual.
+Describe: one pr-visualizer on row V0. Add row V0's visuals to the PR your prompt names.
 
 == simplify_pr
-SPAWN fixer background: no
-  at simplify_pr: a step a fixer subagent runs
+SPAWN pr-simplifier background: no
+  at simplify_pr: a step a pr-simplifier subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier
   outcomes:
     done - on to await_ci
   fuel: low
-Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.
+Describe: one pr-simplifier on row S0. Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -297,15 +297,15 @@ HANDBACK AWAIT ci the PR
 Ship: CI on the PR. `green` when every check passes; `red` names the failing checks.
 
 == fix_pr
-SPAWN fixer background: no
-  at fix_pr: a step a fixer subagent runs
+SPAWN ci-fixer background: no
+  at fix_pr: a step a ci-fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer
   outcomes:
     done - back to await_ci, the ci loop's next round
   fuel: low
   CI fixes: 0 of 5 used, 5 left
-Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
+Ship: one ci-fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
 
 == ready
 RUN state record ready.done <pr-url>
@@ -547,7 +547,7 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to fix
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -573,34 +573,34 @@ SPAWN review-lead background: no
 Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
 
 == describe
-SPAWN fixer background: no
-  at describe: a step a fixer subagent runs
+SPAWN pr-describer background: no
+  at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
   outcomes:
     done - on to visual
   fuel: balanced
-Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: one pr-describer for R0 and the final round's picked rows. Write row R0 and fix the picked rows your prompt names.
 
 == visual
-SPAWN fixer background: no
-  at visual: a step a fixer subagent runs
+SPAWN pr-visualizer background: no
+  at visual: a step a pr-visualizer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer
   outcomes:
     done - on to simplify_pr
   fuel: balanced
-Describe: a fixer on row V0. Row V0: `pr-description`'s Visual.
+Describe: one pr-visualizer on row V0. Add row V0's visuals to the PR your prompt names.
 
 == simplify_pr
-SPAWN fixer background: no
-  at simplify_pr: a step a fixer subagent runs
+SPAWN pr-simplifier background: no
+  at simplify_pr: a step a pr-simplifier subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier
   outcomes:
     done - on to await_ci
   fuel: balanced
-Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.
+Describe: one pr-simplifier on row S0. Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -614,15 +614,15 @@ HANDBACK AWAIT ci the PR
 Ship: CI on the PR. `green` when every check passes; `red` names the failing checks.
 
 == fix_pr
-SPAWN fixer background: no
-  at fix_pr: a step a fixer subagent runs
+SPAWN ci-fixer background: no
+  at fix_pr: a step a ci-fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer
   outcomes:
     done - back to await_ci, the ci loop's next round
   fuel: balanced
   CI fixes: 0 of 5 used, 5 left
-Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
+Ship: one ci-fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
 
 == ready
 RUN state record ready.done <pr-url>
@@ -862,7 +862,7 @@ RUN one option below
     state record pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to fix
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
+Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.
 
 == fix
 SPAWN fixer background: no
@@ -888,34 +888,34 @@ SPAWN review-lead background: no
 Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
 
 == describe
-SPAWN fixer background: no
-  at describe: a step a fixer subagent runs
+SPAWN pr-describer background: no
+  at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
   outcomes:
     done - on to visual
   fuel: max
-Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: one pr-describer for R0 and the final round's picked rows. Write row R0 and fix the picked rows your prompt names.
 
 == visual
-SPAWN fixer background: no
-  at visual: a step a fixer subagent runs
+SPAWN pr-visualizer background: no
+  at visual: a step a pr-visualizer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer
   outcomes:
     done - on to simplify_pr
   fuel: max
-Describe: a fixer on row V0. Row V0: `pr-description`'s Visual.
+Describe: one pr-visualizer on row V0. Add row V0's visuals to the PR your prompt names.
 
 == simplify_pr
-SPAWN fixer background: no
-  at simplify_pr: a step a fixer subagent runs
+SPAWN pr-simplifier background: no
+  at simplify_pr: a step a pr-simplifier subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier
   outcomes:
     done - on to await_ci
   fuel: max
-Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.
+Describe: one pr-simplifier on row S0. Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.
 
 == await_ci
 HANDBACK AWAIT ci the PR
@@ -929,15 +929,15 @@ HANDBACK AWAIT ci the PR
 Ship: CI on the PR. `green` when every check passes; `red` names the failing checks.
 
 == fix_pr
-SPAWN fixer background: no
-  at fix_pr: a step a fixer subagent runs
+SPAWN ci-fixer background: no
+  at fix_pr: a step a ci-fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer
   outcomes:
     done - back to await_ci, the ci loop's next round
   fuel: max
   CI fixes: 0 of 5 used, 5 left
-Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
+Ship: one ci-fixer on the failing checks, as `references/review.md`'s CI fix says. Fix the failing checks your prompt names.
 
 == ready
 RUN state record ready.done <pr-url>

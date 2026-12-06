@@ -34,6 +34,27 @@ let
     "topics/glossary.md"
   ];
 
+  # A review agent under a review-lead, a review brief, a skill dry run, QA
+  # evidence or the 10x audit.
+  inspect = {
+    role = "reviewer";
+    tools = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    prose = engProse;
+    ops = [ ];
+  };
+
+  # The roles of the kernel's locked review lanes, `<lane>-reviewer`
+  # (`laneRole` in State/Review/Reviewer.hs). The review-lead spawns the one
+  # each SPAWN line names; a requirement group stays a `reviewer`. Read from
+  # the `roles/<lane>-reviewer` folders, so each lane's role is named once.
+  laneRoles = builtins.filter (name: builtins.match ".+-reviewer" name != null) (
+    builtins.attrNames (builtins.readDir ../roles)
+  );
+
   # A research role's prose: researching.md, the rules every role that finds
   # facts follows, on top of the engineering instructions.
   researchProse = [ "shared/researching.md" ] ++ engProse;
@@ -188,8 +209,8 @@ let
         runner = "reviewer";
         # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
-        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
-        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
+        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       judge = reviewStep {
         task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then run `state record judge.done`.";
@@ -415,7 +436,7 @@ in
     };
     pick = {
       runner = "inline";
-      task = "Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -451,43 +472,46 @@ in
       flows = [ "engineer" ];
     };
     describe = {
-      runner = "fixer";
-      lead = "Describe: the final fixer.";
-      task = "Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.";
+      runner = "pr-describer";
+      lead = "Describe: one pr-describer for R0 and the final round's picked rows.";
+      task = "Write row R0 and fix the picked rows your prompt names.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
     visual = {
-      runner = "fixer";
-      lead = "Describe: a fixer on row V0.";
-      task = "Row V0: `pr-description`'s Visual.";
+      runner = "pr-visualizer";
+      lead = "Describe: one pr-visualizer on row V0.";
+      task = "Add row V0's visuals to the PR your prompt names.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
     simplify_pr = {
-      runner = "fixer";
-      lead = "Describe: a fixer on row S0.";
-      task = "Row S0: `pr-description`'s Simplify; your hand-back ends with `Simplified: <head sha>` on its own line.";
+      runner = "pr-simplifier";
+      lead = "Describe: one pr-simplifier on row S0.";
+      # The trailer's shape, which pr-simplifier's role.md points at; the kernel's
+      # refusal of a hand-back without it shows the same shape (State.Cli.Shell),
+      # and a kernel test fails when the two differ.
+      task = "Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
@@ -502,8 +526,8 @@ in
       flows = [ "engineer" ];
     };
     fix_pr = {
-      runner = "fixer";
-      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says.";
+      runner = "ci-fixer";
+      lead = "Ship: one ci-fixer on the failing checks, as `references/review.md`'s CI fix says.";
       task = "Fix the failing checks your prompt names.";
       tools = [
         "read"
@@ -546,69 +570,68 @@ in
   // architectSteps
   // reviewSteps;
 
-  # Role work outside the flows: only lib/derive.nix reads it.
-  offFlow = {
-    # The full check, inside `ready` and wherever lead.md's Checks send it.
-    full_check = {
-      role = "checker";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = [ ];
-      ops = [ ];
+  # Role work outside the flows: only lib/derive.nix reads it. A locked review
+  # lane's role (the kernel's `laneRole`) reads a diff as `inspect` does.
+  offFlow =
+    builtins.listToAttrs (
+      map (role: {
+        name = role;
+        value = inspect // {
+          inherit role;
+        };
+      }) laneRoles
+    )
+    // {
+      # The full check, inside `ready` and wherever lead.md's Checks send it.
+      full_check = {
+        role = "checker";
+        tools = [
+          "read"
+          "shell"
+        ];
+        skills = [ ];
+        prose = [ ];
+        ops = [ ];
+      };
+      inherit inspect;
+      # The /qa skill's executor.
+      qa_run = {
+        role = "qa-runner";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = [ "topics/engineering.md" ];
+        ops = [ ];
+      };
+      # The /qa skill's planner.
+      qa_plan = {
+        role = "qa-planner";
+        tools = [
+          "read"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
+      # The 10x skill's spike: one technical question, settled in a throwaway
+      # clone or worktree.
+      spike = {
+        role = "spike";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
     };
-    # A review agent under a review-lead, a review brief, a skill dry run, QA
-    # evidence or the 10x audit.
-    inspect = {
-      role = "reviewer";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = engProse;
-      ops = [ ];
-    };
-    # The /qa skill's executor.
-    qa_run = {
-      role = "qa-runner";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = [ "topics/engineering.md" ];
-      ops = [ ];
-    };
-    # The /qa skill's planner.
-    qa_plan = {
-      role = "qa-planner";
-      tools = [
-        "read"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = researchProse;
-      ops = [ ];
-    };
-    # The 10x skill's spike: one technical question, settled in a throwaway
-    # clone or worktree.
-    spike = {
-      role = "spike";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = researchProse;
-      ops = [ ];
-    };
-  };
 }

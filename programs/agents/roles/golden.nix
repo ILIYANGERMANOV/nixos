@@ -1,6 +1,7 @@
-# The nine role records as they were written by hand before stage A (#360 call
-# 17), plus their `operations`: lib/derive.nix's derivation must equal them.
-# A change here is a reviewed change to what a role may do.
+# The role records as they were written by hand before stage A (#360 call
+# 17), plus their `operations` and the roles added since: lib/derive.nix's
+# derivation must equal them. A change here is a reviewed change to what a
+# role may do.
 {
   checker = {
     capabilities = [
@@ -10,6 +11,20 @@
     skills = [ ];
     operations = [ ];
     prose = [ ];
+  };
+  ci-fixer = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
   };
   engineer = {
     capabilities = [
@@ -24,8 +39,12 @@
       "await"
       "notify"
       "spawn:checker"
+      "spawn:ci-fixer"
       "spawn:fixer"
       "spawn:implementer"
+      "spawn:pr-describer"
+      "spawn:pr-simplifier"
+      "spawn:pr-visualizer"
       "spawn:refactorer"
       "spawn:researcher"
       "spawn:review-lead"
@@ -62,6 +81,48 @@
       "shell"
     ];
     skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
+  pr-describer = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ "pr-description" ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
+  pr-simplifier = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ "pr-description" ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
+  pr-visualizer = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ "pr-description" ];
     operations = [ ];
     prose = [
       "shared/building.md"
@@ -126,6 +187,84 @@
     ];
   };
   reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  blockers-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  regressions-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  house-rules-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  data-model-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  scream-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  tests-reviewer = {
     capabilities = [
       "read"
       "shell"

@@ -1,6 +1,6 @@
 ---
 name: pragmatic-review
-description: Reviews a diff or PR like a pragmatic engineer, a fresh subagent per pass. A first review picks a risk tier and, by Fuel, runs blockers, regressions, house-rules and tests agents plus one per requirement, answered Met, Not met or Unverified; a sensitive diff (CI, auth, database, secrets, deploy) or a `security-sensitive` requirement naming topics gets a DEEP security review; a re-review (--fixes <sha>) checks only the fix diff. Always blocks on security (injection, RCE, leaked data, broken auth, committed secrets) and irreversible damage (destructive migrations with an unproven WHERE, unbounded deletes), plus broken code and TEMP, WIP or debug commits. Flags engineering-instructions and ui-coding rule violations, DRY included, and fake or weak tests. Data-model violations, DB schemas above all, are Major, other rules Minor. Mergeable iff no Major survives. Drops taste and edge cases. Nothing is fixed or posted until the user, or a delegating agent, says so. Use before merging a PR or branch.
+description: Reviews a diff or PR like a pragmatic engineer, a fresh subagent per pass. A first review picks a risk tier and, by Fuel, runs blockers, regressions, house-rules, data-model, scream and tests agents plus one per requirement, answered Met, Not met or Unverified; a sensitive diff (CI, auth, database, secrets, deploy) or a `security-sensitive` requirement naming topics gets a DEEP security review; a re-review (--fixes <sha>) checks only the fix diff. Always blocks on security (injection, RCE, leaked data, broken auth, committed secrets) and irreversible damage (destructive SQL with an unproven WHERE, unbounded deletes), plus broken code and TEMP, WIP or debug commits. Flags engineering-instructions and ui-coding rule violations, DRY included, and fake or weak tests. Data-model violations, DB schemas above all, are Major, other rules Minor. Mergeable iff no Major survives. Drops taste and edge cases. Nothing is fixed or posted until the user, or a delegating agent, says so. Use before merging a PR or branch.
 argument-hint: "[requirements | --requirements <path>] [PR number or URL] [--fixes <reviewed head sha>] [Fuel: <level>]"
 ---
 
@@ -20,7 +20,8 @@ leaks data, and burying one real bug under twelve opinions.
   this skill loaded. Invoked by the user, it runs in their session.
 - **Load it once.** If this text is already in your context, never invoke the
   skill again, and never read a reference twice: what you read, you hold. The
-  review agents you spawn never load it - their prompts carry what they need.
+  review agents you spawn never load it - their roles and prompts carry what
+  they need.
 - **Read a reference only in the step that names it.** References live in
   `references/` under this skill's base directory, printed above this text.
 - **Delegated** means another agent invoked you. You cannot ask anyone: your
@@ -95,7 +96,7 @@ of one review: how many, and how often each one is respawned.
 
 | Step | Low | Balanced | Max |
 |---|---|---|---|
-| Reviewers per plan | up to 5 | up to 8 | up to 100 |
+| Reviewers per plan | up to 7 | up to 10 | up to 100 |
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
 | Requirement groups | up to 1 | up to 4 | all |
@@ -139,8 +140,8 @@ diff; a pre-existing one gets one line under the table and does not block.
 `first-pass.md`, which a `security-sensitive: <topics>` requirement forces to
 sensitive, sets how deep it digs.
 
-**House rules are not taste.** A diff that plainly contradicts a rule written in
-the engineering instructions or `ui-coding`, DRY included, is a finding, judged on the rule
+**House rules are not taste.** A diff that plainly contradicts a written house
+rule, as the bar names them, DRY included, is a finding, judged on the rule
 quoted verbatim. It is Minor, unless the bar makes it a Major **data-model
 violation**.
 

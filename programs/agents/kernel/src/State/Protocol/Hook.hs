@@ -56,6 +56,7 @@ module State.Protocol.Hook (
     parseHookEvent,
     Job (..),
     Want (..),
+    Called (..),
     Bind (..),
     Begin (..),
     End (..),
@@ -230,7 +231,8 @@ hookPurpose = \case
     RouteHook -> "Denies a state call off its run, a write before init"
     BeginHook -> "At a spawn or a lead skill: how its work begins"
     StopHook -> "At a stop, error or session end: records what ended"
-    ContextHook -> "After a tool: records a lead's context past its limits"
+    ContextHook ->
+        "After a tool: shows a lead its context under a state call, records it past its limits"
 
 {- | One event of the neutral contract. @history@ and @context@ are required,
 never read. A tool's call carries the harness's id of it, when it gives one; a
@@ -520,8 +522,14 @@ data Want
       HandedBack Text Agent AgentRole Usage
     | -- | Any other subagent's hand-back, its message and tokens: only its span ends.
       SpanHandback Text Usage
-    | -- | A lead's context after a tool's call ran: the run records the limits it crossed.
-      ContextGrew (Maybe ToolCallId) Tokens
+    | {- | A lead's context after a tool's call ran, and what it ran: the run
+      records the limits it crossed, and the lead sees its context.
+      -}
+      ContextGrew (Maybe ToolCallId) Called Tokens
+    deriving stock (Eq, Show)
+
+-- | What a tool's call ran: a shell call's command, else only its tool.
+data Called = CalledShell Text | CalledTool Tool
     deriving stock (Eq, Show)
 
 {- | A subagent spawned, as its spawn call names it: the call, its role, its
@@ -690,7 +698,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
     ContextHook -> case event of
-        AfterTool call _ toolCall _ _ size -> Right (lead call . ContextGrew toolCall =<< size)
+        AfterTool call tool toolCall input _ size ->
+            Right (lead call . ContextGrew toolCall (calledOf tool input) =<< size)
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
@@ -822,7 +831,7 @@ delivery want key slot bound linked = case want of
     ResumeRun _ -> ToRun
     SpawnRole _ _ -> ToRun
     StartsSpan _ -> ToRun
-    ContextGrew _ _ -> ToRun
+    ContextGrew {} -> ToRun
   where
     waits :: Maybe a -> Delivery
     waits found = case (key, found) of
@@ -843,6 +852,20 @@ aboutKnown = maybe id aboutRun
 -- | The file an edit or write names, joined to the caller's directory: an absolute one stays as it is.
 fileOf :: Call -> Object -> Maybe FilePath
 fileOf call input = (call.cwd </>) . Text.unpack <$> textAt "file_path" input
+
+-- | What a call of this tool with this input ran.
+calledOf :: Tool -> Object -> Called
+calledOf tool input = case tool of
+    Shell -> maybe (CalledTool Shell) CalledShell (textAt "command" input)
+    Read -> CalledTool tool
+    Edit -> CalledTool tool
+    Write -> CalledTool tool
+    Delegate -> CalledTool tool
+    HandbackTool -> CalledTool tool
+    Web -> CalledTool tool
+    Skill -> CalledTool tool
+    StopAgent -> CalledTool tool
+    Other -> CalledTool tool
 
 textAt :: Text -> Object -> Maybe Text
 textAt key input = case KeyMap.lookup (Key.fromText key) input of
@@ -1007,14 +1030,14 @@ boundBranch envelopes = case [ draft.branch
     [] -> Nothing
 
 {- | The warning on a spawn off the advice: a flow role whose family is
-neither the advised one nor one spawned beside it. Implementer slices run one after
+neither the advised role's nor one spawned beside it. Implementer slices run one after
 another, so at the slices' await or the refactor a slice's implementer
 spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | not (inFlows steps spawned) = Nothing
-    | family == advised || spawnedBeside steps spawned = Nothing
+    | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
     | family == Fan.implementer
         && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
@@ -1165,7 +1188,7 @@ toldOf job said = case job of
     Asks (StartsSpan _) -> Allow said
     Asks (HandedBack {}) -> Allow said
     Asks (SpanHandback {}) -> Allow said
-    Asks (ContextGrew _ _) -> Note said
+    Asks (ContextGrew {}) -> Note said
     Binds _ -> Note said
     Routes _ -> Allow said
     Begins SpawnedLead -> Note said

@@ -8,14 +8,14 @@ hooks:
   if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn
 
 == state next
-SPAWN fixer background: yes
-  at describe: a step a fixer subagent runs
+SPAWN pr-describer background: yes
+  at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
   outcomes:
     done - on to visual
   fuel: balanced
-Describe: the final fixer. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: one pr-describer for R0 and the final round's picked rows. Write row R0 and fix the picked rows your prompt names.
 
 == state resume
 resume run 00010203 (engineer), active at describe, fuel balanced

@@ -21,6 +21,10 @@ module State.Table (
     fixer,
     refactorer,
     checker,
+    prDescriber,
+    prVisualizer,
+    prSimplifier,
+    ciFixer,
 ) where
 
 import Data.Aeson (FromJSON (..), eitherDecode, withObject, (.:), (.:?))
@@ -86,6 +90,10 @@ heads =
     , refactorer
     , Fan.reviewLead
     , checker
+    , prDescriber
+    , prVisualizer
+    , prSimplifier
+    , ciFixer
     ]
 
 -- | The role that fixes what a review found: its hand-back names what it touched.
@@ -95,6 +103,16 @@ fixer = AgentRole "fixer"
 -- | The role that refactors a branch: its hand-back follows the stop rule.
 refactorer :: AgentRole
 refactorer = AgentRole "refactorer"
+
+-- | The roles that write a PR's body, add its visuals and simplify it.
+prDescriber, prVisualizer, prSimplifier :: AgentRole
+prDescriber = AgentRole "pr-describer"
+prVisualizer = AgentRole "pr-visualizer"
+prSimplifier = AgentRole "pr-simplifier"
+
+-- | The role that fixes a PR's failing checks or rebases its branch.
+ciFixer :: AgentRole
+ciFixer = AgentRole "ci-fixer"
 
 -- | The role that runs a long check, spawned beside the advice.
 checker :: AgentRole

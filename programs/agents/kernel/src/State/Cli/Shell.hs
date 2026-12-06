@@ -237,6 +237,7 @@ import State.Protocol.Handback qualified as Handback
 import State.Protocol.Hook (
     Bind (..),
     Call (..),
+    Called (..),
     Delivery (..),
     End (..),
     Gate (..),
@@ -893,7 +894,7 @@ wantAt steps name call want bound linked = case want of
                         Just _ -> pure ""
                         Nothing -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
-    ContextGrew _ _ -> atRun steps name call want bound
+    ContextGrew {} -> atRun steps name call want bound
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
@@ -1656,30 +1657,43 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
-    -- The log is read only once the context reached a limit: the hook runs after every tool.
-    ContextGrew toolCall tokens ->
+    {- The log is read only once the context reached a limit: the hook runs
+    after every tool. The lead sees its context under a @state@ call, and at
+    each crossing before its notice.
+    -}
+    ContextGrew toolCall called tokens ->
         contextLimits >>= \case
             Left why -> pure why
             Right Nothing -> pure ""
             Right (Just limits) ->
                 let own = Relay.limitsFor limits ((.role) =<< call.agent)
+                    line = Relay.contextLine own.stop tokens
+                    shown = if calledState called then line else ""
                  in case Relay.reached own tokens of
-                        [] -> pure ""
-                        _ -> onHook Nothing $ \stamp run ->
-                            case Relay.crossings own tokens call.session (keptLines run) of
-                                [] -> ([], "")
-                                crossed ->
-                                    let logged =
-                                            [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
-                                            | step <- Relay.crossedStep tokens <$> crossed
-                                            ]
-                                     in case commit stamp run logged of
-                                            Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                                            Right (written, _) ->
-                                                ( map (.envelope) written
-                                                , recordedLines written <> foldMap Relay.crossingText crossed
-                                                )
+                        [] -> pure shown
+                        -- The run says something only at a crossing: its notice or refusal follows the line.
+                        _ ->
+                            (\said -> (if Text.null said then shown else line) <> said)
+                                <$> onHook Nothing (crossedAt toolCall own tokens)
   where
+    -- The limits a lead's context crossed, logged once each, and what they tell it.
+    crossedAt toolCall own tokens stamp run =
+        case Relay.crossings own tokens call.session (keptLines run) of
+            [] -> ([], "")
+            crossed ->
+                let logged =
+                        [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                        | step <- Relay.crossedStep tokens <$> crossed
+                        ]
+                 in case commit stamp run logged of
+                        Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                        Right (written, _) ->
+                            ( map (.envelope) written
+                            , recordedLines written <> foldMap Relay.crossingText crossed
+                            )
+    calledState = \case
+        CalledShell command -> Route.callsState command
+        CalledTool _ -> False
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead
     recorded too holds already ('Slice.holds'), so it logs once.
@@ -3606,6 +3620,14 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
     fixOf = \case
         NoToken -> again "a token added as line 1"
         NoArea _ -> again ("its Touches: line bare names only, comma-separated: " <> areaNames)
+        -- The shape the simplify_pr row's task asks for (flows/steps.nix), the sha
+        -- filled in. A Shell MainSpec test fails when the two differ.
+        NoSimplified head' ->
+            again
+                ( "READY on line 1, then a blank line, then Simplified: "
+                    <> maybe "<head sha>" Codec.shaText head'
+                    <> " as the last line"
+                )
         Why _ -> "state help"
     again what =
         "state handback "
