@@ -3130,15 +3130,7 @@ spec = describe "the state binary" $ do
             it "show a lead its context under a state call" $ \repo -> do
                 _ <- drive bin repo [Record ["fuel.set", "balanced"]]
                 let limitsFile = repo.root </> "context.json"
-                    limited =
-                        Repo
-                            repo.root
-                            repo.work
-                            repo.notes
-                            repo.prJson
-                            ( ("AGENT_CONTEXT_LIMITS", limitsFile)
-                                : filter ((/= "AGENT_CONTEXT_LIMITS") . fst) repo.env
-                            )
+                    limited = exporting "AGENT_CONTEXT_LIMITS" limitsFile repo
                 writeFile
                     limitsFile
                     "{\"main\":{\"warn\":300000,\"stop\":400000},\"roles\":{},\"other\":{\"warn\":300000,\"stop\":400000}}"
@@ -3545,13 +3537,7 @@ spec = describe "the state binary" $ do
 
                 it "leave no event of a scripted session without its session id" $ \repo -> do
                     -- The env STATE_SESSION as the Claude adapter's SessionStart exports it.
-                    let session =
-                            Repo
-                                repo.root
-                                repo.work
-                                repo.notes
-                                repo.prJson
-                                (("STATE_SESSION", "s1") : filter ((/= "STATE_SESSION") . fst) repo.env)
+                    let session = exporting "STATE_SESSION" "s1" repo
                     run <-
                         initBound
                             bin
@@ -4817,14 +4803,7 @@ worktree repo name = worktreeAt repo (repo.root </> name) name
 
 -- | The repo's calls under the C locale, whose charset is ASCII.
 cLocale :: Repo -> Repo
-cLocale Repo {root, work, notes, prJson, env} =
-    Repo
-        { root
-        , work
-        , notes
-        , prJson
-        , env = ("LC_ALL", "C") : [kv | kv@(name, _) <- env, name /= "LC_ALL"]
-        }
+cLocale = exporting "LC_ALL" "C"
 
 -- | A worktree at this path, on a new branch of this name.
 worktreeAt :: Repo -> FilePath -> String -> IO Repo
@@ -5264,6 +5243,17 @@ data Repo = Repo
     , prJson :: FilePath
     , env :: [(String, String)]
     }
+
+-- | This repo with this environment variable set to this value, for every call.
+exporting :: String -> String -> Repo -> Repo
+exporting name value Repo {root, work, notes, prJson, env} =
+    Repo
+        { root
+        , work
+        , notes
+        , prJson
+        , env = (name, value) : [kv | kv@(other, _) <- env, other /= name]
+        }
 
 withRepo :: (Repo -> IO ()) -> IO ()
 withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do

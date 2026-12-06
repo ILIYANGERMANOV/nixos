@@ -284,7 +284,8 @@ spec = describe "State.Protocol.Relay" $ do
         it "floors each number to whole k, so the three add up" $
             contextLine (Tokens 350999) (Tokens 189999)
                 `shouldBe` "context 189k · stop 350k · room 161k\n"
-        it "shows each size within 1k below it, and room only below the stop"
+        it
+            "shows each size within 1k below it, and room that fills the context up to the stop"
             . hedgehog
             $ do
                 stop <- forAll (Gen.integral (Range.linear 0 700000))
@@ -294,7 +295,7 @@ spec = describe "State.Protocol.Relay" $ do
                         cover 10 "past the stop" (stopK <= contextK)
                         assert (contextK * 1000 <= context && context < contextK * 1000 + 1000)
                         assert (stopK * 1000 <= stop && stop < stopK * 1000 + 1000)
-                        (room == 0) === (stopK <= contextK)
+                        contextK + room === max stopK contextK
                     shown -> annotateShow shown >> failure
   where
     -- The numbers a context line shows, in order, each in k.
