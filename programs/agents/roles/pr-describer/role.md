@@ -11,7 +11,7 @@ only. Rows V0 and S0 add the visuals and settle the shape after you.
 Then fix the picked rows your prompt names, the final round's. Nothing
 reviews your fix, so fix only what is small and safe, and security rows
 always. A row you leave goes in the body as the engineer skill's
-`references/review.md` "Final fixer" says: read it at
+`references/review.md` "Final rows" says: read it at
 `~/.claude/skills/engineer/references/review.md`.
 
 ## Where to look

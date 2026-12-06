@@ -7,7 +7,8 @@ paths:
 
 `roles/<name>/` is one role: `role.nix`, its record, and `role.md`, its prose.
 `shared/` is not a role. The ladder: `agents-frontend.md`;
-`shared/building.md` serves `implementer`, `fixer` and `refactorer`.
+`shared/building.md` serves `implementer`, `refactorer` and the five
+fixer roles: `fixer`, `ci-fixer`, `pr-describer`, `pr-visualizer`, `pr-simplifier`.
 
 `shared/common.md` is what every worker needs: asking its caller, the
 hand-back, its checks. No step row names it: the base profile lists it in
@@ -39,7 +40,9 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `general-purpose`: research, spikes and probes `researcher`; slices
   `implementer`; `refactor` `refactorer`; a delegated `engineer` `engineer`;
   review passes `review-lead`; review briefs, skill dry runs, QA evidence and
-  the 10x audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
+  the 10x audit `reviewer`; review rows and requested changes `fixer`; red
+  CI and rebases `ci-fixer`; the PR body `pr-describer`, its visuals
+  `pr-visualizer` and its shortening `pr-simplifier`; a long check
   `checker`; the QA executor `qa-runner`.
 
 ### The shape of a role.md

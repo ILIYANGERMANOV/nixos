@@ -559,7 +559,7 @@ stateNames = Set.map placeName . places
 
 {- | The steps law Keep never lets Fuel skip: the review that holds the
 security pass, the re-review that holds the blockers, fact research and the
-final fixer, @describe@, @visual@ and @simplify_pr@.
+describe rows, @describe@, @visual@ and @simplify_pr@.
 -}
 kept :: [Name]
 kept =

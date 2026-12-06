@@ -138,7 +138,7 @@ Security-sensitive: <topics>
 
 At most 25 non-empty visible lines, each collapsed `<details>` counting as its
 summary. Measure it, never guess:
-`python3 -I ${CLAUDE_SKILL_DIR}/scripts/visible_lines.py <body.md>`.
+`python3 -I ~/.claude/skills/pr-description/scripts/visible_lines.py <body.md>`.
 
 ## Style
 

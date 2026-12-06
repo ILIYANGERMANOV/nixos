@@ -94,7 +94,7 @@ who owns each decision.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
-  blocker resume. A fixer that hands back `READY` while the check stays red
+  blocker resume. A ci-fixer that hands back `READY` while the check stays red
   counts as a round. A re-plan's new run starts it afresh.
 - **You answer the skills you invoke.** `pragmatic-review`'s two questions
   (which findings survive, what to do) and its open questions are `Pick` questions;
@@ -177,7 +177,7 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | ready | you | done: end; skipped: end |
 
 Every Fuel keeps Confirm, the quick security review, fact-gap research and
-the final fixer.
+describe's fix of the final rows.
 
 ## State hooks
 
@@ -288,16 +288,16 @@ then the fix loop until `pick.final`.
 
 ### Describe: describe, visual, simplify_pr
 
-The final fixer, row R0, writes the PR body. A fresh fixer on row V0 adds
-its visuals. Then a fresh fixer on row S0 shortens it as `pr-description`'s
-`## Simplify (row S0)` says; its `Simplified: <sha>` line is recorded and
-`ready` waits for it. A later R0 edits in place. Then, in a run with no parent, notify: the draft is complete
+A pr-describer writes the PR body, row R0, and fixes the final rows. A
+pr-visualizer adds its visuals, row V0. Then a pr-simplifier shortens it, row
+S0; its `Simplified: <sha>` line is recorded and `ready` waits for it. A later
+edit, such as a ci-fixer's, is made in place. Then, in a run with no parent, notify: the draft is complete
 and CI runs.
 
 ### Ship: await_ci, fix_pr, ready
 
 - The final state gets one full check when your instructions' Checks rules
-  call for it: brief the final fixer to run it before its push, or run it in a
+  call for it: brief the pr-describer to run it before its push, or run it in a
   fresh `subagent_type: checker` agent. Otherwise CI is the full check.
 - A CI failure or check issue: `review.md`'s CI fix, then wait again.
 - Before `gh pr ready`: every review comment on the PR has a reply or a

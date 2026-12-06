@@ -1,13 +1,13 @@
 # Questions and blockers
 
-A worker is an implementer, refactorer, fixer or review-lead you spawn. A
-worker never asks and never researches past the repo: it stops and hands the
-question back. Only you spawn researchers.
+A worker is an implementer, refactorer, fixer, ci-fixer, pr-* role or
+review-lead you spawn. A worker never asks and never researches past the
+repo: it stops and hands the question back. Only you spawn researchers.
 
 ## The stop rule
 
-The brief `state` gives every implementer, refactorer and fixer holds this
-paragraph:
+The brief `state` gives every implementer, refactorer, fixer, ci-fixer and
+pr-* role holds this paragraph:
 
 > A question that blocks your work and that the repo, this brief and the plan
 > do not settle, or choosing differently from a decision the plan states:
