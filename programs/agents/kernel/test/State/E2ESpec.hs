@@ -3250,7 +3250,7 @@ spec = describe "the state binary" $ do
                                    , ["## The user's words", "## Plan", "## Acceptance criteria"]
                                    ,
                                        [ "state init --notes <dir> --parent " <> parent
-                                       , "Then record the Fuel line: state record fuel.set <level>."
+                                       , "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
                                        ]
                                    )
 

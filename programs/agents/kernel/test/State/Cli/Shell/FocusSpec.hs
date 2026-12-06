@@ -276,7 +276,9 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                 (afterInit engineer, afterInit tenX)
                     `shouldBe` (
                                    ( False
-                                   , ["Then record the Fuel line: state record fuel.set <level>."]
+                                   ,
+                                       [ "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
+                                       ]
                                    )
                                , (False, ["Your run starts past fuel, at Max: record no fuel.set."])
                                )

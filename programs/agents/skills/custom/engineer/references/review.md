@@ -24,7 +24,7 @@ filled in. Its `state init --parent` line starts a child review run and
 records your spawn: record none. The child reviews your requirements and
 records its rows and verdicts.
 
-- **Its own worktree.** The review-lead runs the init line as written,
+- **Its own worktree.** The review-lead runs the init line alone, as written,
   from any directory: it starts with `cd <your worktree> &&`. `state`
   gives the child a worktree of its own, prints `cd <path>`, and removes
   it once the child hands back or stops. Add none yourself.
