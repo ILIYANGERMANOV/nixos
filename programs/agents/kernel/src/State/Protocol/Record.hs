@@ -873,7 +873,10 @@ stopgap =
             , Flag "reason" (slotName WhySlot) Required
             ]
         $ \a -> do
-            reason <- oneLine "why, as --reason <why>" (fromMaybe "" (option "reason" a))
+            reason <-
+                oneLine
+                    ("why, as --reason " <> slotName WhySlot)
+                    (fromMaybe "" (option "reason" a))
             event <- case (switched "unset" a, a.positional) of
                 (False, [raw, json]) -> do
                     key <- keyOf raw
@@ -902,7 +905,8 @@ ijsonRefusalText = \case
             <> Text.justifyRight 4 '0' (Text.toUpper (Text.pack (showHex (ord c) "")))
             <> ", which I-JSON forbids: drop it"
     TopLevelNull ->
-        "the value is null: to clear the key, state record stopgap <key> --unset --reason <why>"
+        "the value is null: to clear the key, state record stopgap <key> --unset --reason "
+            <> slotName WhySlot
     OverCap octets ->
         "the value takes "
             <> Text.pack (show octets)

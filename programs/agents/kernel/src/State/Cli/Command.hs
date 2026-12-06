@@ -1358,8 +1358,12 @@ commandInfo steps scope =
         [ "A commit event records HEAD. Record a fact by the first row that fits:"
         , "- user_needed '<text>' the moment the user must act by hand. It tells no one: still ask or hand back. Then user_needed <run:seq> --done once done."
         , "- instructed <kind> '<words>' for the user's words verbatim. goal: what to build, only when the user changes it; scope: what is in or out; rule: a standing do or don't; permission: what the user allows. --replaces <seq> retires an earlier one."
-        , "- state note --topic <t> '<text>' for prose context."
-        , "- stopgap <key> <json> --reason <why> for a keyed value read back later, only when no typed row fits; stopgap <key> --unset --reason <why> when it ends."
+        , "- state note --topic <topic> '<text>' for prose context."
+        , "- stopgap <key> <json> --reason "
+            <> slotName WhySlot
+            <> " for a keyed value read back later, only when no typed row fits; stopgap <key> --unset --reason "
+            <> slotName WhySlot
+            <> " when it ends."
         , "Never a secret in any row. Single quotes keep the words verbatim in the shell."
         ]
     -- A bullet's lines after its first hang under its text.
