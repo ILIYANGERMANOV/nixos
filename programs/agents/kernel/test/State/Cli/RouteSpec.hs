@@ -237,9 +237,8 @@ spec = describe "routing a shell command's state calls" $ do
 
 initSpec :: Spec
 initSpec = describe "a state init with a command after it" $ do
-    let denied = initNotLast
     it "denies the review-lead's chained init, naming the fix" $
-        denied
+        initNotLast
             "cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 && state record fuel.set max && state next"
             `shouldBe` Just
                 ( "state init: state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 is followed by another command - a later command can fail the call or cut the run line init prints\n"
@@ -248,7 +247,7 @@ initSpec = describe "a state init with a command after it" $ do
 
     it "denies a piped init, a listed one and a chained resume" $
         map
-            denied
+            initNotLast
             [ "state init --notes /n | tail -3"
             , "state init --notes /n; state next"
             , "state init --resume 0a1b2c3d && state next"
@@ -257,7 +256,7 @@ initSpec = describe "a state init with a command after it" $ do
 
     it "allows an init alone, after a cd, or with its output redirected" $
         map
-            denied
+            initNotLast
             [ "state init --notes /n"
             , "cd /wt && state init --notes /n"
             , "state init --resume 0a1b2c3d 2>&1"
@@ -270,13 +269,13 @@ initSpec = describe "a state init with a command after it" $ do
         later <-
             forAll
                 (Gen.element ["state next", "state record fuel.set max", "tail -5", "echo done"])
-        assert (isJust (denied (initLine <> " " <> operator <> " " <> later)))
+        assert (isJust (initNotLast (initLine <> " " <> operator <> " " <> later)))
 
     it "an_init_last_is_never_denied" . hedgehog $ do
         before <-
             forAll (Gen.element ["", "cd /wt && ", "git status; ", "state pending || "])
         initLine <- forAll genInit
-        assert (isNothing (denied (before <> initLine)))
+        assert (isNothing (initNotLast (before <> initLine)))
 
 gateSpec :: Spec
 gateSpec = describe "the gate of an agent bound to no run" $ do
