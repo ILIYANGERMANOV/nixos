@@ -5,10 +5,10 @@ binary.
 module State.Cli.Shell.HookSpec (spec) where
 
 import Control.Monad (void)
-import Data.Aeson (object, (.=))
+import Data.Aeson (Value, object, (.=))
 import Data.Foldable (for_)
 import Data.Functor ((<&>))
-import Data.IORef (IORef, modifyIORef')
+import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -1088,7 +1088,7 @@ spec = describe "state-hook over the doubles" $ do
                     (said.code, said.out) `shouldBe` (0, [])
                     recordedThere `shouldSatisfy` any ("await_ci.green -> ready" `Text.isSuffixOf`)
 
-            it "lets a parent answer or stop in its child's run, no other call there" $ \world -> do
+            it "lets a parent run any call in its child's run (#660)" $ \world -> do
                 parent <- startedRun world
                 _ <- directChildAt world parent
                 putFile
@@ -1108,7 +1108,69 @@ spec = describe "state-hook over the doubles" $ do
                         ]
 
                 map (any (Text.isInfixOf "is not this agent's") . (.out)) said
-                    `shouldBe` [False, False, True, True]
+                    `shouldBe` [False, False, False, False]
+
+            it
+                "denies a review-lead's init with commands after it, as the one that left the lead bound to its parent"
+                $ \world -> do
+                    parent <- reviewSpawned world
+
+                    said <-
+                        hook
+                            world
+                            "route"
+                            ( stateCallFrom
+                                reviewLead
+                                ( "cd /work && state init --flow review --parent "
+                                    <> parent
+                                    <> " --pr https://github.com/o/r/pull/7 && state record fuel.set max && state next"
+                                )
+                            )
+
+                    said.out `shouldSatisfy` any (Text.isInfixOf "run state init alone")
+
+            it
+                "lets a review-lead its init left bound to the parent drive the child review run from its worktree"
+                $ \world -> do
+                    parent <- reviewSpawned world
+                    _ <-
+                        startedIn
+                            world
+                            [ "--notes"
+                            , "/review"
+                            , "--parent"
+                            , parent
+                            , "--flow"
+                            , "review"
+                            , "--pr"
+                            , "https://github.com/o/r/pull/7"
+                            ]
+                    child <- readIORef world <&> (.disk.cwd)
+                    inDir world "/work"
+
+                    said <-
+                        hook
+                            world
+                            "route"
+                            (stateCallFrom reviewLead ("cd " <> Text.pack child <> " && state next"))
+
+                    (said.code, said.out) `shouldBe` (0, [])
+
+            it
+                "tells a subagent's parentless init its parent first, even with commands after it"
+                $ \world -> do
+                    said <-
+                        hook
+                            world
+                            "route"
+                            (stateCallFrom reviewLead "state init --notes /n && state next")
+
+                    said.out `shouldSatisfy` any (Text.isInfixOf "starts a user's run")
+
+            it "denies a lead's init with a command after it" $ \world -> do
+                said <- hook world "route" (stateCall "state init --notes /n | tail -3")
+
+                said.out `shouldSatisfy` any (Text.isInfixOf "run state init alone")
 
             it "denies a non-parent run a record or a stop in the child's run" $ \world -> do
                 parent <- startedRun world
@@ -1336,6 +1398,10 @@ reviewSpawned world = do
     _ <- succeeded =<< hook world "spawn" (spawned "review-lead")
     _ <- succeeded =<< hook world "bind" (spawnResult "review-lead")
     runOf world
+
+-- | The review-lead @a1@ 'reviewSpawned' spawns, as a hook names its agent.
+reviewLead :: Value
+reviewLead = subagentOf "review-lead" "a1"
 
 -- | A 10x run at its fan-out of tasks t1 and t2, its engineer leads e1 and e2 spawned and bound by the hooks; its id.
 twoLeadsSpawned :: IORef World -> IO Text

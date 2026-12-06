@@ -3250,7 +3250,7 @@ spec = describe "the state binary" $ do
                                    , ["## The user's words", "## Plan", "## Acceptance criteria"]
                                    ,
                                        [ "state init --notes <dir> --parent " <> parent
-                                       , "Then record the Fuel line: state record fuel.set <level>."
+                                       , "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
                                        ]
                                    )
 
@@ -4004,7 +4004,7 @@ spec = describe "the state binary" $ do
                                         <> run
                                         <> " takes run "
                                         <> run
-                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " over and binds this session; run state init alone: it binds you only when its call succeeds, and a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                                   )
                                     `Text.isSuffixOf`
                                 )

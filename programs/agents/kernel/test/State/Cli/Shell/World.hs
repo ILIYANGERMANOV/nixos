@@ -72,6 +72,8 @@ module State.Cli.Shell.World (
     spawnedSliceBy,
     agentStarted,
     stateCall,
+    stateCallFrom,
+    subagentOf,
     editCall,
     spawnResult,
     spawnResultOf,
@@ -744,7 +746,7 @@ handedBack role = handedBackBy role "a1" "READY\nDone.\n"
 handedBackBy :: Text -> Text -> Text -> LBS.ByteString
 handedBackBy role agent report =
     hookEvent
-        (object ["id" .= agent, "role" .= role])
+        (subagentOf role agent)
         [ "event" .= String "beforeTool"
         , "tool" .= String "handback"
         , "call" .= Null
@@ -800,8 +802,12 @@ spawnCall agent = "toolu_" <> agent
 agentStarted :: Text -> LBS.ByteString
 agentStarted role =
     hookEvent
-        (object ["id" .= String "a1", "role" .= role])
+        (subagentOf role "a1")
         ["event" .= String "agentStart"]
+
+-- | A subagent of this role and id, as a hook event names its agent.
+subagentOf :: Text -> Text -> Value
+subagentOf role agent = object ["id" .= agent, "role" .= role]
 
 -- | The lead about to edit a file in the worktree.
 editCall :: LBS.ByteString
@@ -818,9 +824,13 @@ editCall =
 
 -- | The lead about to run this shell command in the worktree.
 stateCall :: Text -> LBS.ByteString
-stateCall command =
+stateCall = stateCallFrom Null
+
+-- | This agent (the lead: 'Null') about to run this shell command in the worktree.
+stateCallFrom :: Value -> Text -> LBS.ByteString
+stateCallFrom agent command =
     hookEvent
-        Null
+        agent
         [ "event" .= String "beforeTool"
         , "tool" .= String "shell"
         , "call" .= Null
@@ -839,7 +849,7 @@ spawnResultOf = spawnResultFrom Null
 
 -- | A subagent of this role and id spawning one of that role and id, done.
 spawnResultBy :: Text -> Text -> Text -> Text -> LBS.ByteString
-spawnResultBy spawnerRole spawner = spawnResultFrom (object ["id" .= spawner, "role" .= spawnerRole])
+spawnResultBy spawnerRole spawner = spawnResultFrom (subagentOf spawnerRole spawner)
 
 spawnResultFrom :: Value -> Text -> Text -> LBS.ByteString
 spawnResultFrom spawner role agent =
@@ -857,7 +867,7 @@ spawnResultFrom spawner role agent =
 
 -- | A subagent of this role and id ran @state init@, which printed this.
 initRan :: Text -> Text -> Text -> LBS.ByteString
-initRan role agent = initRanBy (object ["id" .= agent, "role" .= role])
+initRan role agent = initRanBy (subagentOf role agent)
 
 -- | The lead ran @state init@, which printed this.
 leadInitRan :: Text -> LBS.ByteString
@@ -888,11 +898,11 @@ agentStop role agent = agentStopUsing role agent Null
 
 -- | 'agentStop', having used these tokens (@Null@: unknown).
 agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent usage = stopOf (object ["id" .= agent, "role" .= role]) usage Null
+agentStopUsing role agent usage = stopOf (subagentOf role agent) usage Null
 
 -- | 'agentStop', none running, its agent leaving this closing message.
 agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
-agentStopSaying role agent message = stopOf (object ["id" .= agent, "role" .= role]) Null (String message) []
+agentStopSaying role agent message = stopOf (subagentOf role agent) Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
