@@ -523,7 +523,7 @@ recordables =
             "instructed"
             ("<" <> choices Codec.instructionKindText <> "> <verbatim>")
             []
-            [Flag "replaces" "<seq>" Optional]
+            [Flag "replaces" (slotName SeqSlot) Optional]
         $ \a -> case a.positional of
             raw : words'@(_ : _) -> do
                 kind <-
@@ -551,7 +551,7 @@ recordables =
             "<text> | <run:seq>"
             []
             [ Flag "blocks" "<task>,..." Optional
-            , Flag "url" "<url>" Optional
+            , Flag "url" (slotName UrlSlot) Optional
             , Flag "done" "" Switch
             , Flag "note" (slotName TextSlot) Optional
             ]
@@ -650,7 +650,7 @@ recordables =
                         <> "> <pr> | head <id> <sha> | <id> parked <why>"
                     )
                     []
-                    [Flag "pr" "<url>" Optional]
+                    [Flag "pr" (slotName PrSlot) Optional]
                 $ \a -> case a.positional of
                     -- Before a move: no task state is named head.
                     ["head", task, raw] ->
@@ -869,7 +869,7 @@ stopgap =
             "<key> <json> | <key>"
             []
             [ Flag "unset" "" Switch
-            , Flag "task" "<id>" Optional
+            , Flag "task" (slotName IdSlot) Optional
             , Flag "reason" (slotName WhySlot) Required
             ]
         $ \a -> do
