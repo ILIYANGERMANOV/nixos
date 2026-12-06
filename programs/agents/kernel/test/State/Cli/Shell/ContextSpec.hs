@@ -206,7 +206,7 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                 succeeded
                     =<< state world ["artifact", "report.md", "--kind", "report", "--span", "2"]
             spans <-
-                (\lines' -> [by | ArtifactLogged _ _ by _ <- map (.event) lines'])
+                (\lines' -> [by | ArtifactLogged _ _ by _ _ <- map (.event) lines'])
                     <$> logged world
             spans `shouldBe` [Just (SpanId 2)]
 
@@ -551,7 +551,7 @@ artifactsLogged :: IORef World -> IO [FilePath]
 artifactsLogged world =
     ( \lines' ->
         [ absPathText file.ref.path
-        | ArtifactLogged (File file) _ _ _ <- map (.event) lines'
+        | ArtifactLogged (File file) _ _ _ _ <- map (.event) lines'
         ]
     )
         <$> logged world
@@ -567,7 +567,7 @@ transcriptsLogged :: IORef World -> IO [(Text, Text)]
 transcriptsLogged world =
     ( \lines' ->
         [ (Text.pack (absPathText file.ref.path), sha256Text file.ref.sha256)
-        | ArtifactLogged (File file) _ _ _ <- map (.event) lines'
+        | ArtifactLogged (File file) _ _ _ _ <- map (.event) lines'
         , file.kind == Transcript
         ]
     )
@@ -576,5 +576,5 @@ transcriptsLogged world =
 -- | What each artifact logged derives from.
 artifactParents :: IORef World -> IO [Maybe Natural]
 artifactParents world =
-    (\lines' -> [from | ArtifactLogged _ from _ _ <- map (.event) lines'])
+    (\lines' -> [from | ArtifactLogged _ from _ _ _ <- map (.event) lines'])
         <$> logged world

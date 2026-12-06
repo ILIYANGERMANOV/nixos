@@ -61,6 +61,7 @@ import State.Run.Observation (
     SessionEndReason (..),
  )
 import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt, toSlice)
+import State.Run.Tier (Tier (..))
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
 import State.Table (Steps, agentRoles)
@@ -177,9 +178,9 @@ spec = describe "the texts that need no run" $ do
         it "lists the lines each label is on, oldest first, by label" $ do
             let events =
                     [ fuelSet Balanced
-                    , Noted "traps" "cold cache" (runLabels ["design"])
-                    , Noted "live" "on main" mempty
-                    , Noted "traps" "warm cache" (runLabels ["code", "design"])
+                    , Noted "traps" "cold cache" (runLabels ["design"]) Useful
+                    , Noted "live" "on main" mempty Core
+                    , Noted "traps" "warm cache" (runLabels ["code", "design"]) Archive
                     ]
             showRun steps g (runAt events) (toList (logOf (started :| events)))
                 `shouldSatisfy` Text.isInfixOf "labels:\n  code: r7f2:4\n  design: r7f2:2, r7f2:4\n"
@@ -196,7 +197,11 @@ spec = describe "the texts that need no run" $ do
                     "observed:\n  2 agent error rate_limited (subagent a1b2): You've hit your limit\n  3 session ended: exited\n"
 
         it "lists no labels when no line carries one" $
-            showRun steps g (runAt [fuelSet Balanced, Noted "traps" "cold cache" mempty]) []
+            showRun
+                steps
+                g
+                (runAt [fuelSet Balanced, Noted "traps" "cold cache" mempty Useful])
+                []
                 `shouldSatisfy` (not . Text.isInfixOf "labels:")
 
     describe "how work begins" $ do

@@ -2,9 +2,9 @@ module State.Run.FoldSpec (spec) where
 
 import Control.Monad (void)
 import Data.Either (isRight)
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList)
 import Data.List (inits, intercalate)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust, isNothing)
@@ -32,6 +32,7 @@ import Hedgehog (
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Artifact qualified as Registry
 import State.Category.Flow (
     Flow (..),
     Group (..),
@@ -130,6 +131,8 @@ import State.Run.EventGen (
     started,
     titled,
     unlabelled,
+    untiered,
+    uri,
     verbatim,
  )
 import State.Run.Fold hiding (Answer (..))
@@ -166,6 +169,7 @@ import State.Run.RunGen (
     ticketWritten,
     toSlice,
  )
+import State.Run.Tier (Tier (..))
 import State.Run.Trigger (Trigger (ByInit))
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
@@ -1461,7 +1465,7 @@ spec = describe "State.Run.Fold" $ do
             `shouldBe` replicate 3 (Left (Barred run AfterFinish))
 
     it "logs a note after the run finished, still at out" $
-        (.at) <$> afterFinish (Noted "outcome" "shipped" mempty)
+        (.at) <$> afterFinish (Noted "outcome" "shipped" mempty Useful)
             `shouldBe` Right Out
 
     it "logs a session's start and its restart after the run finished, still at out" $
@@ -2756,7 +2760,7 @@ userFacts = describe "the user's instructions and needs" $ do
             replayed
             [ [Instructed goal (Just 1)]
             , [Instructed goal Nothing, Instructed rule (Just 1), Instructed goal (Just 1)]
-            , [Noted "topic" "text" mempty, Instructed goal (Just 1)]
+            , [Noted "topic" "text" mempty Useful, Instructed goal (Just 1)]
             ]
             `shouldBe` [ Left (NoActiveInstruction 1 GoalInstruction [])
                        , Left (NoActiveInstruction 1 GoalInstruction [2])
@@ -2776,19 +2780,103 @@ userFacts = describe "the user's instructions and needs" $ do
             replayed
             [ [UserNeededDone 1 Nothing]
             , [UserNeeded need, UserNeededDone 1 Nothing, UserNeededDone 1 Nothing]
-            , [Noted "topic" "text" mempty, UserNeededDone 1 Nothing]
+            , [Noted "topic" "text" mempty Useful, UserNeededDone 1 Nothing]
             ]
             `shouldBe` [Left (NoOpenNeed 1 []), Left (NoOpenNeed 1 []), Left (NoOpenNeed 1 [])]
 
     it "takes a need's done after the run stopped" $
         (.needs) <$> replayed [UserNeeded need, Stopped halt, UserNeededDone 1 Nothing]
             `shouldBe` Right Map.empty
+
+    it
+        "keeps each note's and artifact's tier, the latest retier winning, after a stop too" $
+        (.tiers)
+            <$> replayed
+                [ Noted "traps" "cold cache" mempty Core
+                , ArtifactLogged doc Nothing Nothing mempty Archive
+                , Retiered 1 Archive
+                , Stopped halt
+                , Retiered 1 Useful
+                , Retiered 2 Archive
+                ]
+            `shouldBe` Right (Map.fromList [(1, Useful), (2, Archive)])
+
+    it "refuses a retier of a seq that logged no live note or artifact unknown_item" $
+        map
+            ( either (\case UnknownItem _ n -> Just n; _ -> Nothing) (const Nothing)
+                . replayed
+            )
+            [ [Retiered 1 Core]
+            , [UserNeeded need, Retiered 1 Core]
+            , [Noted "traps" "cold cache" mempty Core, Voided 1 "wrong run", Retiered 1 Core]
+            ]
+            `shouldBe` [Just 1, Just 1, Just 1]
+
+    it
+        "retier_moves_only_its_item: the latest retier of a live item wins, and nothing else changes"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            cover
+                5
+                "a retier logged"
+                (any (\e -> case e.event of Retiered {} -> True; _ -> False) logged)
+            state <- evalEither (replay g logged)
+            case nonEmpty (Map.keys state.tiers) of
+                Nothing -> cover 5 "no item" True
+                Just items -> do
+                    n <- forAll (Gen.element items)
+                    tier <- forAll Gen.enumBounded
+                    let next = (NonEmpty.last logged).seq + 1
+                    case append g state (line next (Retiered n tier)) of
+                        Right (Appended after) -> do
+                            after.tiers === Map.insert n tier state.tiers
+                            after {tiers = state.tiers, seen = state.seen, refused = state.refused}
+                                === state
+                        other -> do
+                            annotateShow other
+                            failure
+
+    it
+        "retier_of_no_item_is_refused: a seq no live note or artifact has is refused unknown_item"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            state <- evalEither (replay g logged)
+            n <-
+                forAll
+                    (Gen.filter (`Map.notMember` state.tiers) (Gen.integral (Range.linear 0 200)))
+            tier <- forAll Gen.enumBounded
+            append g state (line ((NonEmpty.last logged).seq + 1) (Retiered n tier))
+                === Left (UnknownItem state.run n)
+
+    it
+        "reads_untiered_items_as_useful: a log written before tiers folds each item it never retiered to useful"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            let retiered = Set.fromList [n | Retiered n _ <- map (.event) (toList logged)]
+            cover
+                5
+                "an item"
+                ( any
+                    (\e -> case e.event of Noted {} -> True; ArtifactLogged {} -> True; _ -> False)
+                    logged
+                )
+            tiered <- evalEither ((.tiers) <$> replay g logged)
+            untiered' <-
+                evalEither
+                    ((.tiers) <$> replay g (fmap (\e -> e {event = untiered e.event}) logged))
+            Map.keysSet untiered' === Map.keysSet tiered
+            Map.withoutKeys untiered' retiered
+                === (Useful <$ Map.withoutKeys tiered retiered)
   where
     -- A run of these events after its start, at seq 0.
     replayed events = replay g (logOf (started :| events))
     goal = Instruction GoalInstruction (verbatim "ship it")
     rule = Instruction RuleInstruction (verbatim "no new verb")
     need = Need (titled "add the deploy key") Set.empty Nothing
+    doc = Registry.Url Registry.Doc (uri "https://example.com/d")
 
 {- | One fan-out twice, inside scopes @a@ and @b@: each copy is its own
 fan-out, with its own tasks and children.

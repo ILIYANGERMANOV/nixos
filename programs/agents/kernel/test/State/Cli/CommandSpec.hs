@@ -124,6 +124,8 @@ import State.Run.RunGen (
     sha,
  )
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
+import State.Run.Tier (Tier (Archive, Core, Useful), tierText)
+import State.Run.Tier qualified as Item
 import State.Run.Work qualified as Work
 import State.Run.Work.Task qualified as Task
 import State.Step.Artifact (
@@ -167,7 +169,8 @@ spec = describe "State.Cli.Command" $ do
                 Left text -> Left (Text.takeWhile (/= '\n') text)
         -- The labels a note given this one --label parses to.
         noteLabelled raw =
-            labelled (parse ["note", "--topic", "t", "--label", raw, "text"])
+            labelled
+                (parse ["note", "--topic", "t", "--tier", "useful", "--label", raw, "text"])
         -- The event @record@ appends, at HEAD 'sha' when it records one.
         recorded argv = case parse ("record" : argv) of
             Right (OnRun (Record (Plain event))) -> Right event
@@ -561,20 +564,29 @@ spec = describe "State.Cli.Command" $ do
                 `shouldBe` Left "--goal"
 
         it "reads a text that is no absolute URI as a file's path, of a file's kind" $
-            registered (parse ["artifact", "notes/r.md", "--kind", "research"])
+            registered
+                (parse ["artifact", "notes/r.md", "--kind", "research", "--tier", "useful"])
                 `shouldBe` Right (AtPath Artifact.Research "notes/r.md", Nothing)
 
         it "reads an absolute URI as a URL, of a URL's kind" $
             registered
-                (parse ["artifact", "https://github.com/o/r/issues/7", "--kind", "ticket"])
+                ( parse
+                    [ "artifact"
+                    , "https://github.com/o/r/issues/7"
+                    , "--kind"
+                    , "ticket"
+                    , "--tier"
+                    , "core"
+                    ]
+                )
                 `shouldBe` Right
                     (AtUrl Artifact.Ticket (uri "https://github.com/o/r/issues/7"), Nothing)
 
         it "takes other as the kind of a file and of a URL" $
             map
                 (fmap fst . registered . parse)
-                [ ["artifact", "a.bin", "--kind", "other"]
-                , ["artifact", "https://example.com/a", "--kind", "other"]
+                [ ["artifact", "a.bin", "--kind", "other", "--tier", "archive"]
+                , ["artifact", "https://example.com/a", "--kind", "other", "--tier", "archive"]
                 ]
                 `shouldBe` [ Right (AtPath Artifact.OtherFile "a.bin")
                            , Right (AtUrl Artifact.OtherUrl (uri "https://example.com/a"))
@@ -595,7 +607,9 @@ spec = describe "State.Cli.Command" $ do
                            ]
 
         it "takes the seq an artifact derives from, and refuses one that is no number" $
-            ( snd <$> registered (parse ["artifact", "a.md", "--kind", "plan", "--from", "3"])
+            ( snd
+                <$> registered
+                    (parse ["artifact", "a.md", "--kind", "plan", "--tier", "core", "--from", "3"])
             , registered (parse ["artifact", "a.md", "--kind", "plan", "--from", "three"])
             )
                 `shouldBe` (Right (Just 3), Left "seq three")
@@ -603,8 +617,8 @@ spec = describe "State.Cli.Command" $ do
         it
             "takes the seq of the span that made an artifact, and refuses one that is no number"
             $ map
-                ( \argv -> case parse (["artifact", "a.md", "--kind", "report"] <> argv) of
-                    Right (Register _ _ by _) -> Right by
+                ( \argv -> case parse (["artifact", "a.md", "--kind", "report", "--tier", "useful"] <> argv) of
+                    Right (Register _ _ by _ _) -> Right by
                     Right _ -> Left "not a register"
                     Left why -> Left why
                 )
@@ -620,11 +634,49 @@ spec = describe "State.Cli.Command" $ do
             )
                 `shouldBe` (Right (runId "r1", 4), Just "artifact r1")
 
-        it "takes a note's topic and the rest as its text" $
-            case parse ["note", "--topic", "traps", "the", "cache", "-lies"] of
-                Right (OnRun (NoteOn topic text labels)) ->
-                    (topic, text, labels) `shouldBe` ("traps", "the cache -lies", mempty)
+        it "takes a note's topic and tier, and the rest as its text" $
+            case parse ["note", "--topic", "traps", "--tier", "core", "the", "cache", "-lies"] of
+                Right (OnRun (NoteOn topic text labels tier)) ->
+                    (topic, text, labels, tier)
+                        `shouldBe` ("traps", "the cache -lies", mempty, Core)
                 _ -> expectationFailure "not a note"
+
+        it
+            "refuses a note or artifact with no --tier, a fix per tier repeating its words" $
+            case parseCommand steps ["note", "--topic", "traps", "it's cold"] of
+                Right (_, Left failure) ->
+                    (failure.what, failure.fixes)
+                        `shouldBe` ( "--tier"
+                                   , "state note --topic traps 'it'\\''s cold' --tier core  # a fresh agent must read it"
+                                        :| [ "state note --topic traps 'it'\\''s cold' --tier useful  # a fresh agent reads it when it helps"
+                                           , "state note --topic traps 'it'\\''s cold' --tier archive  # kept for the record only"
+                                           ]
+                                   )
+                _ -> expectationFailure "not a refusal"
+
+        it
+            "takes the tier its fixes add, after the words, to a note, an artifact and a retier" $
+            map
+                ( \tier ->
+                    tiered
+                        <$> traverse
+                            (parse . (<> ["--tier", tierText tier]))
+                            [ ["note", "--topic", "traps", "cold", "cache"]
+                            , ["artifact", "a.md", "--kind", "plan", "--label", "design"]
+                            , ["retier", "7"]
+                            ]
+                )
+                [Core, Useful, Archive]
+                `shouldBe` [Right (replicate 3 (Just tier)) | tier <- [Core, Useful, Archive]]
+
+        it "refuses a retier with no --tier, or a tier of no name" $
+            map
+                (failureWhat . parse)
+                [ ["retier", "7"]
+                , ["retier", "7", "--tier", "vital"]
+                , ["retier", "seven", "--tier", "core"]
+                ]
+                `shouldBe` [Just "--tier", Just "no tier vital", Just "seq seven"]
 
         it "takes each --label of a note, a question and an artifact, a repeat once" $
             map
@@ -632,10 +684,10 @@ spec = describe "State.Cli.Command" $ do
                     . parse
                     . (<> ["--label", "design", "--label", "code", "--label", "design"])
                 )
-                [ ["note", "--topic", "traps", "cold"]
+                [ ["note", "--topic", "traps", "--tier", "useful", "cold"]
                 , ["ask", "--kind", "Pick", "which?"]
                 , ["ask", "--kind", "Fact", "--from", "researcher", "which?"]
-                , ["artifact", "a.md", "--kind", "plan"]
+                , ["artifact", "a.md", "--kind", "plan", "--tier", "core"]
                 ]
                 `shouldBe` replicate 4 (Right (runLabels ["code", "design"]))
 
@@ -1283,6 +1335,12 @@ spec = describe "State.Cli.Command" $ do
     usageError program = \case
         Left said -> fromLeft "no usage error" (usage program said)
         Right _ -> "no usage error"
+    tiered :: [Command] -> [Maybe Item.Tier]
+    tiered = map $ \case
+        OnRun (NoteOn _ _ _ tier) -> Just tier
+        Register _ _ _ _ tier -> Just tier
+        OnRun (Record (Plain (Retiered 7 tier))) -> Just tier
+        _ -> Nothing
     failureWhat :: Either Text a -> Maybe Text
     failureWhat = either Just (const Nothing)
     originOf :: Command -> Maybe Origin
@@ -1307,16 +1365,16 @@ spec = describe "State.Cli.Command" $ do
         _ -> Nothing
     labelled :: Either Text Command -> Either Text (Set RunLabel)
     labelled = \case
-        Right (OnRun (NoteOn _ _ labels)) -> Right labels
+        Right (OnRun (NoteOn _ _ labels _)) -> Right labels
         Right (OnRun (AskOwn _ _ _ labels)) -> Right labels
         Right (OnRun (AskFrom _ _ _ labels)) -> Right labels
-        Right (Register _ _ _ labels) -> Right labels
+        Right (Register _ _ _ labels _) -> Right labels
         Right _ -> Left "not a labelled command"
         Left why -> Left why
     registered ::
         Either Text Command -> Either Text (Location FilePath, Maybe Natural)
     registered = \case
-        Right (Register location from _ _) -> Right (location, from)
+        Right (Register location from _ _ _) -> Right (location, from)
         Right _ -> Left "not a register"
         Left why -> Left why
     handedOver :: Either Text Command -> Either Text Handover

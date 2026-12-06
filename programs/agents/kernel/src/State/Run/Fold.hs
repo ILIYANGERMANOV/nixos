@@ -264,6 +264,7 @@ import State.Run.Lifecycle (
     transition,
  )
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
+import State.Run.Tier (Tier)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer (ReviewerWork)
@@ -392,6 +393,10 @@ data RunState = RunState
     -}
     , corrections :: Map Natural Correction
     -- ^ Every correction @adjust@ recorded, by its line's seq: 'correction' reads the current one.
+    , tiers :: Map Natural Tier
+    {- ^ Each live note's and artifact's tier, by its line's seq: the one it
+    was logged at, else the latest @retiered@ naming it. A voided one is absent.
+    -}
     , agreed :: Agreed
     -- ^ What the user confirmed of the plan round: the 10x's next round plans anew.
     }
@@ -587,6 +592,10 @@ data Refusal
       done already. The seq, and the run's open needs.
       -}
       NoOpenNeed Natural [EventRef]
+    | {- | A @retiered@ naming a seq of this run that logged no live note or
+      artifact: none, or one voided.
+      -}
+      UnknownItem RunId Natural
     deriving stock (Eq, Show)
 
 -- | Why a log less a voided line does not replay.
@@ -746,6 +755,7 @@ begin g envelope = case runStart envelope.event of
                 , needs = Map.empty
                 , stopgaps = Map.empty
                 , corrections = Map.empty
+                , tiers = Map.empty
                 , agreed = NothingAgreed
                 }
 
@@ -783,6 +793,7 @@ runStart = \case
     WorktreeMoved _ _ -> Nothing
     ArtifactLogged {} -> Nothing
     Noted {} -> Nothing
+    Retiered _ _ -> Nothing
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
@@ -844,6 +855,7 @@ outcomeOf = \case
     WorktreeMoved _ _ -> Nothing
     ArtifactLogged {} -> Nothing
     Noted {} -> Nothing
+    Retiered _ _ -> Nothing
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
@@ -1054,8 +1066,8 @@ applyArm g state n = \case
     AgentEnded agent -> going (Right state {agentEnded = Just agent})
     -- Context facts for a fresh agent: they move nothing.
     WorktreeMoved _ _ -> going (Right state)
-    ArtifactLogged {} -> going (Right state)
-    Noted {} -> going (Right state)
+    ArtifactLogged _ _ _ _ tier -> going (Right state {tiers = Map.insert n tier state.tiers})
+    Noted _ _ _ tier -> going (Right state {tiers = Map.insert n tier state.tiers})
     HandedOver _ -> going (Right state)
     SessionStarted _ -> going (Right state)
     -- A gap's fix may land after its run stopped or finished: taken in any state.
@@ -1132,6 +1144,10 @@ applyArm g state n = \case
     UserNeededDone target _ -> case Map.lookup target state.needs of
         Just _ -> Right state {needs = Map.delete target state.needs, refused = Nothing}
         Nothing -> Left (NoOpenNeed target (openNeeds state))
+    -- A tier may move after the run stopped or finished: taken in any state, as a gap's fix is.
+    Retiered target tier -> case Map.lookup target state.tiers of
+        Just _ -> Right state {tiers = Map.insert target tier state.tiers, refused = Nothing}
+        Nothing -> Left (UnknownItem state.run target)
     {- No refusal is cleared and nothing joins: what the run decides never
     reads a stopgap, so @state next@ is the same with or without one. -}
     StopgapSet at value reason ->

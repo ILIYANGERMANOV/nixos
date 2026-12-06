@@ -221,6 +221,7 @@ import State.Run.SelfResume (
     spawnRefusalText,
  )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
+import State.Run.Tier (Tier (..), tierText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
     named,
@@ -436,12 +437,16 @@ eventData = \case
     AgentEnded agent -> "agent" .= agent.agentIdText
     Voided n why -> "seq" .= n <> "reason" .= why
     WorktreeMoved worktree repo -> "worktree" .= absPathText worktree <> repoData repo
-    ArtifactLogged artifact from by labels ->
+    ArtifactLogged artifact from by labels tier ->
         artifactData artifact
             <> foldMap ("derived_from" .=) from
             <> foldMap (("span" .=) . (.spanSeq)) by
             <> labelsData labels
-    Noted topic text labels -> "topic" .= topic <> "text" .= text <> labelsData labels
+            <> tierData tier
+    Noted topic text labels tier ->
+        "topic" .= topic <> "text" .= text <> labelsData labels <> tierData tier
+    -- The target is its line's seq in this run, as a void names its line.
+    Retiered n tier -> "target" .= n <> tierData tier
     HandedOver handover ->
         "reason" .= handoverReasonText handover.reason
             <> "summary" .= verbatimText handover.summary
@@ -578,7 +583,12 @@ eventOf kind obj = case kind of
             <*> (obj .:? "derived_from" >>= traverse ijsonNatural)
             <*> (obj .:? "span" >>= traverse spanIdOf)
             <*> labelsOf obj
-    "note" -> Noted <$> obj .: "topic" <*> obj .: "text" <*> labelsOf obj
+            <*> tierOf obj
+    "note" -> Noted <$> obj .: "topic" <*> obj .: "text" <*> labelsOf obj <*> tierOf obj
+    "retiered" ->
+        Retiered
+            <$> (obj .: "target" >>= ijsonNatural)
+            <*> (obj .: "tier" >>= tierNamed)
     "handover" ->
         HandedOver
             <$> ( Handover
@@ -1239,6 +1249,18 @@ labelsOf :: Object -> Parser (Set RunLabel)
 labelsOf obj =
     Set.fromList . fromMaybe []
         <$> (obj .:? "labels" >>= traverse (traverse (named "label" parseRunLabel)))
+
+tierData :: Tier -> Series
+tierData tier = "tier" .= tierText tier
+
+{- | A note's or an artifact's tier, written always: a log written before
+tiers has no key, and its items read as 'Useful' (#651).
+-}
+tierOf :: Object -> Parser Tier
+tierOf obj = fromMaybe Useful <$> (obj .:? "tier" >>= traverse tierNamed)
+
+tierNamed :: Text -> Parser Tier
+tierNamed = named "tier" (parseByName tierText)
 
 qidOf :: Object -> Parser QId
 qidOf obj = obj .: "qid" >>= named "question id" parseQId

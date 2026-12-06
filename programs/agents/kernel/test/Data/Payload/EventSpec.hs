@@ -158,6 +158,7 @@ import State.Run.EventGen (
     epicNamed,
     gapText,
     genEnvelope,
+    genItem,
     genJson,
     genObject,
     genTaskState,
@@ -174,6 +175,7 @@ import State.Run.EventGen (
     stopgapKey,
     titled,
     unlabelled,
+    untiered,
     uri,
     verbatim,
  )
@@ -214,6 +216,7 @@ import State.Run.SelfResume (
     spawnRefusalText,
  )
 import State.Run.Stopgap (StopgapAt (..))
+import State.Run.Tier (Tier (Archive, Core, Useful))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Run.Trigger qualified as Trigger
 import State.Step.Artifact (areaName, judgementName, planName, shellPath)
@@ -307,6 +310,19 @@ spec = describe "Data.Payload.Event" $ do
                         other -> other
                 decodeRow shipped row {Row.payload = jsonText keyless}
                     === Known e {event = unlabelled e.event}
+
+        it
+            "reads_no_tier_key_as_useful: a note or artifact written before tiers reads as useful"
+            . hedgehog
+            $ do
+                item <- forAll genItem
+                e <- (\e -> e {event = item}) <$> forAll genEnvelope
+                let row = eventRow e
+                    keyless = case payloadValue row.payload of
+                        Object o -> Object (KeyMap.delete "tier" o)
+                        other -> other
+                decodeRow shipped row {Row.payload = jsonText keyless}
+                    === Known e {event = untiered item}
 
     it "decode_is_total: any row decodes, its type and data kept when not known"
         . hedgehog
@@ -1073,19 +1089,23 @@ eventGoldens =
         (Just 4)
         (Just (SpanId 9))
         mempty
+        Core
         :| [ ArtifactLogged
                 (Registry.Url Pr (uri "https://github.com/o/r/pull/7"))
                 Nothing
                 Nothing
                 mempty
+                Useful
            , ArtifactLogged
                 (Registry.Url Pr (uri "https://github.com/o/r/pull/7"))
                 Nothing
                 Nothing
                 (runLabels ["design", "v2.1_draft-B"])
+                Archive
            ]
-    , Noted "decisions" "the cap stays at 1 MiB" mempty
-        :| [Noted "decisions" "the cap stays at 1 MiB" (runLabels ["design"])]
+    , Noted "decisions" "the cap stays at 1 MiB" mempty Core
+        :| [Noted "decisions" "the cap stays at 1 MiB" (runLabels ["design"]) Useful]
+    , Retiered 12 Core :| [Retiered 12 Useful, Retiered 12 Archive]
     , HandedOver
         ( Handover
             Context
