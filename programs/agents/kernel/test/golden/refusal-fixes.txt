@@ -1,0 +1,220 @@
+not_started
+  fix: state init --notes "<notes-dir>"
+started_twice
+  fix: state next
+other_run
+  fix: state init --resume r7f2  # only to work on run r7f2
+after_stop
+  fix: state init --resume r7f2 --reopen "<why>"  # takes it over where it stopped
+not_stopped
+  fix: state init --resume r7f2
+after_finish
+  fix: state init --notes "<notes-dir>"  # a new run, in a new notes dir
+no_edge
+  fix: state record gather.enough
+  fix: state record gather.interview
+  fix: state record gather.research
+not_skippable
+  fix: state next
+out_of_budget
+  fix: state record extend "<why>"
+  fix: state record gather.enough
+  fix: state record gather.interview
+  fix: state record gather.research
+still_open
+  fix: state next
+nothing_to_extend
+  fix: state next
+no_single_state
+  fix: state override "<state>" "<why>"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready
+asked_twice
+  fix: state next  # its answer is awaited
+not_pending
+  fix: state next
+already_forwarded
+  fix: state answer r7f2:2 "<answer>"
+not_forwarded
+  fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>"  # to rule on it here
+  fix: state forward r7f2:2  # to send it up
+is_parked
+  fix: state answer r7f2:2 "<answer>"
+answered_otherwise
+  fix: state next  # the first answer stands
+may_not_rule
+  fix: state forward r7f2:2
+must_answer
+  fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>"
+never_asked_of
+  fix: state next
+no_basis
+  fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>" --basis "obvious:<why>"  # or --basis with the id of the line that answered it
+confirmed_rules
+  fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>"
+not_above
+  fix: state answer r7f2:2 "<answer>"  # with no --by: whoever started the run answers
+unknown_basis
+  fix: state rule r7f2:2 --answer "<answer>" --why "<why>" --cost "<cost>" --basis "obvious:<why>"  # or --basis with the id of the line that answered it
+unknown_task
+  fix: state task add t1 "<title>" --base on_default --branch "<branch>" --fuel balanced  # only if it is a new task
+still_running
+  fix: state next
+spawned_twice
+  fix: state next
+unknown_child
+  fix: state next  # the children running: c4d5
+child_over
+  fix: state next
+at_work
+  fix: state next  # until its child hands back
+  fix: state retry t1 --why "<why>"  # if its child died: once its stop is recorded in the child's worktree
+stop_untriaged
+  fix: state ask --kind Stuck --from r7f2 "<question>"
+awaits_user
+  fix: state next
+busy
+  fix: state next
+unmerged
+  fix: state next
+not_a_round
+  fix: state record task t1 merged "<pr-url>"  # once its PR merged
+  fix: state record task t1 parked "<why>"
+not_its_round
+  fix: state record task t1 kept https://github.com/o/r/pull/7
+task_exists
+  fix: state task change t1 --title "<title>"  # to change it instead
+task_merged
+  fix: state next  # the run goes on without moving it
+no_task_added
+  fix: state task add "<id>" "<title>" --base on_default --branch "<branch>" --fuel balanced && state record breakdown.done  # add each task before the breakdown is done
+task_id_taken
+  fix: state task add "<id>" "<title>" --base on_default --branch "<branch>" --fuel balanced  # under an id no breakdown names
+task_cycle
+  fix: state task change t1 --base on_default --after none  # so it builds on no task of the cycle
+task_dropped
+  fix: state task add "<id>" "<title>" --base on_default --branch "<branch>" --fuel balanced  # under a new id
+task_needed
+  fix: state task change t9 --base on_default --after none && state task drop t1  # so none builds on it
+unknown_slice
+  fix: state slice add s1 "<brief>"
+slice_exists
+  fix: state slice change s1 "<brief>"  # to change it instead
+slice_cycle
+  fix: state slice change s1 --after none  # so it waits on no slice of the cycle
+slice_dropped
+  fix: state slice add "<id>" "<brief>"  # under a new id
+slice_needed
+  fix: state slice change s9 --after none && state slice drop s1  # so none waits on it
+unsettled
+  fix: state next
+plan_full
+  fix: state slice drop "<id>"  # a slice the plan no longer needs
+  fix: state slice change "<id>" "<brief>"  # to fold the new work into a slice
+unstopped
+  fix: state slice stopped s1 && state slice drop s1  # once its implementer is stopped
+not_live
+  fix: state brief implementer --slice s1  # brief the implementer at the live version
+version_done
+  fix: state slice merged s1 "<sha>"  # once it merged
+  fix: state slice change s1 "<brief>"  # for more work
+out_of_retries
+  fix: state slice change s1 "<brief>"  # to re-plan it
+  fix: state slice drop s1  # if the plan no longer needs it
+out_of_successors
+  fix: state slice change s1 "<brief>"  # to re-plan it
+  fix: state slice drop s1  # if the plan no longer needs it
+never_sent
+  fix: state slice spawned s1  # if its spawn went unrecorded
+no_slice
+  fix: state slice add "<id>" "<brief>"
+unknown_requirement
+  fix: state requirement add --source plan "<text>"  # only if R1 was meant as a new requirement
+requirement_dropped
+  fix: state requirement add --source plan "<text>"  # a new requirement in its place
+requirement_id_taken
+  fix: state requirement add --source plan "<text>"  # it takes the next free id
+reviewer_locked
+  fix: state next  # only a group's reviewer is dropped
+unknown_reviewer
+  fix: state next
+reviewer_exists
+  fix: state next
+reviewer_dropped
+  fix: state next
+requirement_unjudged
+  fix: state record pick.final --verdict R1="<verdict>"  # with the --row and --verdict flags it had
+grouped_not_live
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+groups_overlap
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+requirement_ungrouped
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+too_many_groups
+  fix: state override group "<why>" && state record group.done R1,R2  # one group of every live requirement
+swept_alone
+  fix: state record group.done
+not_at_fan
+  fix: state next
+not_voidable
+  fix: state void "<seq>" "<why>"  # the seq of a line state dump prints
+void_breaks
+  fix: state void "<seq>" "<why>" && state void 4 "<why>"  # the later line that needs it first
+unknown_gap
+  fix: state gap wontfix r7f2:4 'it'\''s out of scope'
+gap_closed
+  fix: state record gap "<text>" --evidence r7f2:5  # only if it came back
+span_not_open
+  fix: state next
+epic_exists
+  fix: state next  # the epic stays open
+epic_not_open
+  fix: state epic open "<id>" --repo "<owner>/<repo>" --branch "<branch>"  # a next epic
+epic_not_ready
+  fix: state epic ready auth --pr "<pr-url>"  # once its final PR is open
+unknown_epic
+  fix: state epic open auth --repo "<owner>/<repo>" --branch "<branch>"
+no_active_instruction
+  fix: state record instructed goal "<text>" --replaces 6
+  fix: state record instructed goal "<text>" --replaces 3
+  fix: state record instructed goal "<text>"  # if it replaces none
+no_open_need
+  fix: state record user_needed r7f2:2 --done
+file_unreadable
+  fix: # write it first, or name the file at its path, then run the command again
+unknown_event
+  fix: state dump r7f2  # name a line it prints
+outside_run_tree
+  fix: state record user_needed a1b2:3 --done
+sql_not_read_only
+  fix: state sql "SELECT * FROM v_steps"
+sql_not_one_statement
+  fix: state sql "SELECT * FROM v_steps"  # one statement, no semicolon between two
+sql_error
+  fix: state sql "SELECT sql FROM sqlite_schema"  # it prints every table and view
+re_review_left
+  fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
+unsettled
+  fix: state next
+plan_full
+  fix: state reviewer drop "<id>"  # a group's reviewer the review no longer needs
+unstopped
+  fix: state next  # until its worker stops, then drop it
+not_live
+  fix: state next
+version_done
+  fix: state next
+out_of_retries
+  fix: state next
+out_of_successors
+  fix: state next
+never_sent
+  fix: state reviewer spawned blockers  # if its spawn went unrecorded
+unknown_gap
+  fix: state next  # the run has no open gap
+no_active_instruction
+  fix: state record instructed goal "<text>"  # if it replaces none
+no_open_need
+  fix: state next  # the run has no open need
+outside_run_tree
+  fix: state next  # the run has no open need
+grouped_not_live
+  fix: state override group "<why>" && state record group.done  # no requirement is live: no group

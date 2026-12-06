@@ -346,7 +346,9 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state record: ready.done - no such arrow out of gather"
-                               , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                               , "fix: state record gather.enough"
+                               , "fix: state record gather.interview"
+                               , "fix: state record gather.research"
                                ]
                            )
             rows <- dumpOf bin repo =<< runOf bin repo
@@ -354,13 +356,15 @@ spec = describe "the state binary" $ do
               | row <- rows
               , "\"type\":\"refused\"" `Text.isInfixOf` row
               ]
-                `shouldBe` [ "\"data\":{\"code\":\"no_edge\",\"message\":\"ready.done - no such arrow out of gather\",\"fix\":\"state record gather.enough | state record gather.interview | state record gather.research\"}}"
+                `shouldBe` [ "\"data\":{\"code\":\"no_edge\",\"message\":\"ready.done - no such arrow out of gather\",\"fix\":\"state record gather.enough\\nfix: state record gather.interview\\nfix: state record gather.research\"}}"
                            ]
             warned <- succeeded =<< state bin repo ["next"]
-            take 3 warned
+            take 5 warned
                 `shouldBe` [ "RUN one option below"
                            , "refused: ready.done - no such arrow out of gather"
-                           , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                           , "fix: state record gather.enough"
+                           , "fix: state record gather.interview"
+                           , "fix: state record gather.research"
                            ]
             _ <- succeeded =<< state bin repo ["record", "gather.enough"]
             moved <- succeeded =<< state bin repo ["next"]
@@ -487,7 +491,9 @@ spec = describe "the state binary" $ do
                                    ( 2
                                    ,
                                        [ "state forward: a forward of Design to the user - the plan is confirmed: this run rules on it, the user reviews the PR"
-                                       , "fix: state rule " <> qid <> " --answer <a> --why <w> --cost <c>"
+                                       , "fix: state rule "
+                                            <> qid
+                                            <> " --answer \"<answer>\" --why \"<why>\" --cost \"<cost>\""
                                        ]
                                    )
                                , ["  Ruling " <> qid <> " Design: sqlite - one file - none"]
@@ -825,7 +831,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready"
                                ]
                            )
 
@@ -846,7 +852,7 @@ spec = describe "the state binary" $ do
                                , 2
                                ,
                                    [ "state void: seq 2 - no line the run replays has it: none does, it is voided, or it is a void"
-                                   , "fix: state void <the seq of an event state dump prints> <why>"
+                                   , "fix: state void \"<seq>\" \"<why>\"  # the seq of a line state dump prints"
                                    ]
                                )
 
@@ -1155,7 +1161,7 @@ spec = describe "the state binary" $ do
                                         <> " - no run of run "
                                         <> mine
                                         <> "'s tree has such a line"
-                                   , "fix: state resume lists what is owed to the user as <run:seq>"
+                                   , "fix: state next  # the run has no open need"
                                    ]
                                , True
                                )
@@ -1485,7 +1491,7 @@ spec = describe "the state binary" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final  # with --row, --verdict as it needs"
                                    ]
                                )
                 exited <- succeeded =<< state bin repo ["record", "pick.final"]
@@ -1774,13 +1780,13 @@ spec = describe "the state binary" $ do
                         (succeeded <=< state bin repo)
                     again <- succeeded =<< state bin repo ["slice", "spawned", "s1"]
                     fix <- fixOf bin repo ["slice", "change", "s1", "--after", "s2"]
-                    followed bin fix repo ["show"]
+                    followed bin fix repo ["slice", "change", "s1", "--after", "none"]
                     _ <- succeeded =<< state bin repo ["slice", "merged", "s1", replicate 40 'a']
                     types <- loggedTypes bin repo
                     (again, fix, filter ("slice_" `Text.isPrefixOf`) types)
                         `shouldBe` ( ["slice s1 spawned v1 already: nothing written", "next: state next"]
-                                   , "state show, then state slice change <id> --after <id>,...|none that waits on no slice of the cycle"
-                                   , ["slice_added", "slice_added", "slice_spawned", "slice_merged"]
+                                   , "state slice change s1 --after none  # so it waits on no slice of the cycle"
+                                   , ["slice_added", "slice_added", "slice_spawned", "slice_changed", "slice_merged"]
                                    )
 
             it "refuses to drop a running slice until its stop is recorded" $ \repo -> do
@@ -1790,7 +1796,7 @@ spec = describe "the state binary" $ do
                     (succeeded <=< state bin repo)
                 fix <- fixOf bin repo ["slice", "drop", "s1"]
                 fix
-                    `shouldBe` "stop the implementer, then state slice stopped s1, then state slice drop s1"
+                    `shouldBe` "state slice stopped s1 && state slice drop s1  # once its implementer is stopped"
                 followed bin fix repo ["slice", "stopped", "s1"]
                 followed bin fix repo ["slice", "drop", "s1"]
 
@@ -2270,7 +2276,7 @@ spec = describe "the state binary" $ do
                             ["init", "--resume", Text.unpack child.run, "--reopen", "once more"]
                     (again.code, drop 1 again.err, take 1 rejoined, next)
                         `shouldBe` ( 2
-                                   , ["fix: state init --resume <run>"]
+                                   , ["fix: state init --resume " <> child.run]
                                    , ["resumed " <> child.run]
                                    , child.going
                                    )
@@ -2902,7 +2908,7 @@ spec = describe "the state binary" $ do
                     refused <- stateIn bin repo failed ["handback", "engineer"]
                     refused.err
                         `shouldBe` [ "state handback: breakdown.handed_back - the run is at breakdown: a child's spawn and hand-back are taken at engineers or off the fan-out"
-                                   , "fix: state override engineers <why>, then the child's command again"
+                                   , "fix: state override engineers \"<why>\"  # then run the child's command again"
                                    ]
                     followed
                         bin
@@ -3916,7 +3922,7 @@ spec = describe "the state binary" $ do
                     replyField "reason" said
                         `shouldSatisfy` maybe
                             False
-                            ( "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                            ( "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
                                 `Text.isSuffixOf`
                             )
 
@@ -3933,9 +3939,9 @@ spec = describe "the state binary" $ do
                                 False
                                 ( ( "fix: state init --resume "
                                         <> run
-                                        <> " takes run "
+                                        <> "  # takes run "
                                         <> run
-                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                                        <> " over and binds this session; run it alone, as a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
                                   )
                                     `Text.isSuffixOf`
                                 )

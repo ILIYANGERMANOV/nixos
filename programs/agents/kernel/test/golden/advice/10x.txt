@@ -208,7 +208,7 @@ SPAWN engineer --task t1 background: no
 
 == merge
 HANDBACK AWAIT merge t1 t2
-  at merge: a step you run - do the task below, run the option that fits its result, then state next
+  at merge: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   fuel: balanced
   Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0

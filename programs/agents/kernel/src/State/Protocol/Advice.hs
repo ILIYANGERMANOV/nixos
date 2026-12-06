@@ -539,7 +539,7 @@ advise steps g facts state =
     Advice
         action
         more
-        (atLine steps g state)
+        (atLine steps g state action)
         leads
         (factLines g facts state)
         prompt
@@ -662,7 +662,7 @@ advise steps g facts state =
         (At place, _) -> case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> (atStep place s, promptOf (row steps s))
             Nothing -> plain . Run $ case childFlowAt g place of
-                Just flow -> spawnChildOption flow :| []
+                Just flow -> spawnChildOption (runFlowName state.start.flow) flow :| []
                 Nothing ->
                     one
                         ("state record the " <> stateNameText (placeName place) <> " state's outcome")
@@ -1875,10 +1875,11 @@ askUserAsText qid =
 
 {- | Where the run is, in plain lines: the state and what it means to an
 agent that knows nothing of the kernel, then at the slices' or the
-reviewers' await one line per fact of how its work moves on.
+reviewers' await one line per fact of how its work moves on. A step that
+waits says so: the advice's first line, an await or its hand-back, comes first.
 -}
-atLine :: Steps -> OpenGraph -> RunState -> NonEmpty Text
-atLine steps g state = case state.at of
+atLine :: Steps -> OpenGraph -> RunState -> Action -> NonEmpty Text
+atLine steps g state action = case state.at of
     At place
         | place.name == slicesAwait -> case slices of
             [] -> atPlace place ("no slice in the plan" <> stillRunning) :| []
@@ -1931,8 +1932,11 @@ atLine steps g state = case state.at of
             "an optional block - take one option below, then state next"
         | otherwise = case stepNamed place.name of
             Just (AnyStep _ (SomeStep s)) -> case (row steps s).runner of
-                Inline ->
-                    "a step you run - do the task below, run the option that fits its result, then state next"
+                Inline
+                    | awaits action ->
+                        "a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next"
+                    | otherwise ->
+                        "a step you run - do the task below, run the option that fits its result, then state next"
                 Agent role _ ->
                     "a step "
                         <> withArticle (roleText role)
@@ -1965,6 +1969,25 @@ atLine steps g state = case state.at of
     reviewers = Work.nodesOf Reviewer.kind state.reviewers
     -- A slice's merge is the status that frees the slices waiting on it.
     merged slice = Work.enabled Slice.kind state.slices slice.id
+
+-- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.
+awaits :: Action -> Bool
+awaits = \case
+    AwaitOn _ _ -> True
+    AwaitMerge _ -> True
+    Spawn _ _ -> False
+    Ask _ _ -> False
+    Triage _ _ -> False
+    AwaitAnswer _ -> False
+    OnHold _ _ -> False
+    Resume _ _ -> False
+    TriageStop {} -> False
+    TriageHandback _ _ -> False
+    AwaitWorker _ -> False
+    AwaitChildren _ -> False
+    Run _ -> False
+    Stopped _ -> False
+    Done _ -> False
 
 -- | The implementers the run waits on: on a live slice, a dropped one or none.
 implementersRunning :: RunState -> Int

@@ -51,6 +51,7 @@ module State.Run.Fold (
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
+    openNeeds,
     unmetWithReReviewLeft,
     Append (..),
     Answering (..),
@@ -220,7 +221,7 @@ import State.Run.Event (
     Event (..),
     EventId (..),
     Instruction (..),
-    InstructionKind (GoalInstruction),
+    InstructionKind (..),
     Judgement (..),
     Label,
     Need,
@@ -254,6 +255,7 @@ import State.Run.Event (
 import State.Run.Event qualified as Event
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
+import State.Run.Id (EventRef (..))
 import State.Run.Lifecycle (
     Barred (..),
     Standing (..),
@@ -516,7 +518,7 @@ data Refusal
     | StartedTwice
     | OtherRun RunId
     | -- | The run's standing takes the event no more ("State.Run.Lifecycle").
-      Barred Barred
+      Barred RunId Barred
     | -- | The flow has no edge on this event where the run is.
       NoEdge Node EventName
     | -- | The run's Fuel never skips this step.
@@ -543,7 +545,7 @@ data Refusal
     | -- | The run's row of 'State.Run.Ask.authority' does not allow it.
       NotAllowed Ask.Refusal
     | -- | A forward or answer naming another than whoever started the run.
-      NotAbove Above
+      NotAbove QId Above
     | -- | A ruling whose basis names a line this run never logged.
       UnknownBasis QId EventId
     | FanRefused Task.Refusal
@@ -552,10 +554,12 @@ data Refusal
       NoSlice
     | RequirementRefused Requirement.Refusal
     | ReviewerRefused Reviewer.Refusal
-    | -- | A pick no verdict of which judges these live requirements at their version now.
-      Unjudged (NonEmpty RequirementId)
-    | -- | Requirement groups that are no partition of the live requirements, or past the cap.
-      Ungroupable Requirement.GroupingRefusal
+    | -- | A pick or judge, the event named, no verdict of which judges these live requirements at their version now.
+      Unjudged EventName (NonEmpty RequirementId)
+    | {- | Requirement groups that are no partition of the live requirements,
+      or past the cap: the live requirements, then why.
+      -}
+      Ungroupable [RequirementId] Requirement.GroupingRefusal
     | -- | Requirement groups where a trivial diff at Low is swept alone ('sweptAlone'): the lead judges each requirement itself.
       SweptAlone
     | -- | A child's event no fan-out holds, or a task added, where the run is at no fan-out's state and has none.
@@ -564,17 +568,24 @@ data Refusal
       NotVoidable Natural
     | -- | A void of this seq leaves a log that does not replay, for this refusal.
       VoidBreaks Natural Refusal
-    | -- | A gap's status event naming a seq whose line is no gap of the run.
-      UnknownGap Natural
+    | {- | A gap's status event naming a seq whose line is no gap of the run:
+      the seq, the move, and the run's open gaps.
+      -}
+      UnknownGap Natural GapMove [EventRef]
     | -- | A status event for the gap of this seq, which closed already so.
-      GapClosed Natural Closure
+      GapClosed EventRef Closure
     | -- | The end of a span that is not open: never started, ended already, or lost to a restart.
       SpanNotOpen SpanId
     | EpicRefused Epic.Refusal
-    | -- | A @replaces@ naming a seq that logged no instruction in force: none, or one replaced already.
-      NoActiveInstruction Natural
-    | -- | A need's @done@ naming a seq that logged no open need: none, or one done already.
-      NoOpenNeed Natural
+    | {- | A @replaces@ naming a seq that logged no instruction in force: none,
+      or one replaced already. The seq, the new instruction's kind, and the
+      seqs of those in force.
+      -}
+      NoActiveInstruction Natural InstructionKind [Natural]
+    | {- | A need's @done@ naming a seq that logged no open need: none, or one
+      done already. The seq, and the run's open needs.
+      -}
+      NoOpenNeed Natural [EventRef]
     deriving stock (Eq, Show)
 
 {- | An id already in the log, or an answer the run holds already, is not
@@ -653,7 +664,7 @@ append g state envelope
     -- Written down from above, then given again by the run's own agent, or retried: still from above.
     | Answered qid answer by <- envelope.event
     , Just answer == heldAnswer state qid =
-        AlreadyLogged <$ fromAbove state.start.principal by
+        AlreadyLogged <$ fromAbove state.start.principal qid by
     -- The PR proposed already, proposed again: a retry, logged once.
     | GapMoved n move <- envelope.event
     , Just Gap.Again <- (`Gap.transition` move) . (.status) <$> lookup n state.gaps =
@@ -902,7 +913,9 @@ applyEvent ::
     OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
 applyEvent g state n event = do
     standing <-
-        Bifunctor.first Barred (transition (effectOf event) (standingOf state))
+        Bifunctor.first
+            (Barred state.run)
+            (transition (effectOf event) (standingOf state))
     after <- applyArm g state n event
     Right after {stopped = stopOf standing}
   where
@@ -1087,12 +1100,13 @@ applyArm g state n = \case
                     state
                         { instructions = Map.insert n instruction (Map.delete old state.instructions)
                         }
-            Nothing -> Left (NoActiveInstruction old)
+            Nothing ->
+                Left (NoActiveInstruction old instruction.kind (Map.keys state.instructions))
     UserNeeded need -> going (Right state {needs = Map.insert n need state.needs})
     -- The user may do it after the run stopped or finished: taken in any state, as a gap's fix is.
     UserNeededDone target _ -> case Map.lookup target state.needs of
         Just _ -> Right state {needs = Map.delete target state.needs, refused = Nothing}
-        Nothing -> Left (NoOpenNeed target)
+        Nothing -> Left (NoOpenNeed target (openNeeds state))
     {- No refusal is cleared and nothing joins: what the run decides never
     reads a stopgap, so @state next@ is the same with or without one. -}
     StopgapSet at value reason ->
@@ -1153,12 +1167,21 @@ applyArm g state n = \case
         RunStopped _ -> moved
         RunFinished -> moved
 
+-- | The run's open gaps, each as @run:seq@ names it.
+openGaps :: RunState -> [EventRef]
+openGaps state =
+    [EventRef state.run n | (n, tracked) <- state.gaps, Gap.isOpen tracked.status]
+
+-- | The run's open needs, each as @run:seq@ names it.
+openNeeds :: RunState -> [EventRef]
+openNeeds state = map (EventRef state.run) (Map.keys state.needs)
+
 {- | The gap of this seq moved on, as 'Gap.transition' allows. A repeat
 is no line at all ('append'), so it never reaches here; met, it changes nothing.
 -}
 gapMoved :: RunState -> Natural -> GapMove -> Either Refusal RunState
 gapMoved state target move = case lookup target state.gaps of
-    Nothing -> Left (UnknownGap target)
+    Nothing -> Left (UnknownGap target move (openGaps state))
     Just tracked -> case Gap.transition tracked.status move of
         Gap.To status ->
             Right
@@ -1169,7 +1192,7 @@ gapMoved state target move = case lookup target state.gaps of
                         ]
                     }
         Gap.Again -> Right state
-        Gap.Shut closure -> Left (GapClosed target closure)
+        Gap.Shut closure -> Left (GapClosed (EventRef state.run target) closure)
 
 {- | What the parent records when the agent leading its child run ended with
 no hand-back: an untasked child's stop, which closes it in the 'ledger'.
@@ -1524,7 +1547,7 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     epicsOf effect.bases state
     traverse_ (sliced state.slices) effect.slicing
     case requirementsAt state.start of
-        OwnLog -> heldAgainst state.requirements state effect
+        OwnLog -> heldAgainst state.requirements state name effect
         -- The fold reads one log: the shell checks against the parent's ('reviewHolds').
         ParentLog _ -> Right ()
     case (edge.to == At from, awaitedOpen g state from) of
@@ -1719,13 +1742,19 @@ checks a review run's under a parent with this before it writes.
 -}
 reviewHolds :: Requirements -> RunState -> Natural -> Event -> Either Refusal ()
 reviewHolds requirements state n event = case outcomeOf event of
-    Just (scope, outcome) -> heldAgainst requirements state (effects n scope outcome)
+    Just (scope, outcome) ->
+        heldAgainst
+            requirements
+            state
+            (tookEvent scope outcome)
+            (effects n scope outcome)
     Nothing -> Right ()
 
 -- | What the outcome needs of the requirements it is checked against: a pick's or a judge's totality, a review's groups.
-heldAgainst :: Requirements -> RunState -> Effect -> Either Refusal ()
-heldAgainst requirements state effect = do
-    traverse_ (total requirements) effect.judged
+heldAgainst ::
+    Requirements -> RunState -> EventName -> Effect -> Either Refusal ()
+heldAgainst requirements state event effect = do
+    traverse_ (total requirements event) effect.judged
     traverse_ (reviewed requirements state) effect.reviewing
 
 -- | The tier and facts a @tier@ records.
@@ -1773,7 +1802,7 @@ reviewed requirements state = \case
         (True, _ : _) -> Left SweptAlone
         (False, _) ->
             Bifunctor.first
-                Ungroupable
+                (Ungroupable (map fst (Requirement.live requirements)))
                 ( Requirement.partition
                     (atFuel (fuelOf state) Requirement.requirementGroups)
                     requirements
@@ -2339,7 +2368,7 @@ ruledOn state qid proposal = do
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
         RulesOrForwards -> ruled asking.question.kind asking.question proposal
         RulesOnly -> ruled asking.question.kind asking.question proposal
-        ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
+        ForwardsOnly -> Left (Ask.MayNotRule qid rung asking.question.kind)
     Right
         (weighed asking.from proposal.weight state)
             { pending = close qid state.pending
@@ -2442,7 +2471,7 @@ forwarded state qid to = do
                 asking.question
             )
         )
-    fromAbove state.start.principal to
+    fromAbove state.start.principal qid to
     Right
         state
             { pending = adjust qid (\pending -> pending {waits = ForAnswer}) state.pending
@@ -2458,7 +2487,7 @@ answered state qid reply by = case heldAnswer state qid of
 firstAnswer :: RunState -> QId -> Reply -> Above -> Either Refusal RunState
 firstAnswer state qid reply by = do
     asking <- forwardedAsking qid state.pending
-    fromAbove state.start.principal by
+    fromAbove state.start.principal qid by
     Right
         state
             { pending = close qid state.pending
@@ -2576,10 +2605,10 @@ over state = case standingOf state of
     RunFinished -> True
 
 -- | Questions go up to, and answers come down from, whoever started the run.
-fromAbove :: Principal -> Above -> Either Refusal ()
-fromAbove principal named
+fromAbove :: Principal -> QId -> Above -> Either Refusal ()
+fromAbove principal qid named
     | named == deliver principal = Right ()
-    | otherwise = Left (NotAbove named)
+    | otherwise = Left (NotAbove qid named)
 
 overridden ::
     OpenGraph -> Natural -> RunState -> StateName -> Either Refusal RunState
@@ -2687,11 +2716,11 @@ unmetWithReReviewLeft g state event =
     reReviewLeft = not (all usedUp (budgetsHere g state))
 
 -- | Every live requirement has a verdict at its version now, or which lack one.
-total :: Requirements -> Set VerdictKey -> Either Refusal ()
-total requirements judged =
+total :: Requirements -> EventName -> Set VerdictKey -> Either Refusal ()
+total requirements event judged =
     maybe
         (Right ())
-        (Left . Unjudged)
+        (Left . Unjudged event)
         (NonEmpty.nonEmpty (Requirement.totality requirements judged))
 
 -- | The rows a pick leaves to fix and the requirements it judged not met.
