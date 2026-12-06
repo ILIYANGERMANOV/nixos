@@ -573,60 +573,62 @@ in
     builtins.listToAttrs (
       map (role: {
         name = role;
-        value = inspect // { inherit role; };
+        value = inspect // {
+          inherit role;
+        };
       }) laneRoles
     )
     // {
-    # The full check, inside `ready` and wherever lead.md's Checks send it.
-    full_check = {
-      role = "checker";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = [ ];
-      ops = [ ];
+      # The full check, inside `ready` and wherever lead.md's Checks send it.
+      full_check = {
+        role = "checker";
+        tools = [
+          "read"
+          "shell"
+        ];
+        skills = [ ];
+        prose = [ ];
+        ops = [ ];
+      };
+      inherit inspect;
+      # The /qa skill's executor.
+      qa_run = {
+        role = "qa-runner";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = [ "topics/engineering.md" ];
+        ops = [ ];
+      };
+      # The /qa skill's planner.
+      qa_plan = {
+        role = "qa-planner";
+        tools = [
+          "read"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
+      # The 10x skill's spike: one technical question, settled in a throwaway
+      # clone or worktree.
+      spike = {
+        role = "spike";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
     };
-    inherit inspect;
-    # The /qa skill's executor.
-    qa_run = {
-      role = "qa-runner";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = [ "topics/engineering.md" ];
-      ops = [ ];
-    };
-    # The /qa skill's planner.
-    qa_plan = {
-      role = "qa-planner";
-      tools = [
-        "read"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = researchProse;
-      ops = [ ];
-    };
-    # The 10x skill's spike: one technical question, settled in a throwaway
-    # clone or worktree.
-    spike = {
-      role = "spike";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = researchProse;
-      ops = [ ];
-    };
-  };
 }
