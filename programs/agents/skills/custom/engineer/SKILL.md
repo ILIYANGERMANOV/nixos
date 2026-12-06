@@ -219,8 +219,9 @@ spawn you recorded by hand: pipe that hand-back first.
 At either Fuel cap the user's yes is `state record extend <why>`, no is
 `gather.enough`.
 
-Interview with the `grilling` skill, and `domain-modeling` too when the task
-changes the domain language or the architecture - your call. It covers the
+Interview as `~/.claude/skills/grilling/SKILL.md` says. When the task changes
+the domain language or the architecture - your call - read
+`~/.claude/skills/domain-modeling/SKILL.md` too. It covers the
 technical design questions a PRD would settle: interfaces, data model,
 failure modes, what is out of scope. Each question goes through Ask. Fold in
 research results as they land. Skip grilling's last confirmation: `confirm`

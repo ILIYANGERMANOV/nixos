@@ -588,7 +588,7 @@ Starting work, running the box, adding repositories, status and logs.
 <summary><b>Daily use</b></summary>
 
 - **Start work [phone]:** Claude app > Code > pick the repository's server >
-  new session, e.g. `/grill-me`. Each session works in its own git worktree, so
+  new session, e.g. `/engineer`. Each session works in its own git worktree, so
   two sessions in one repository do not collide. Up to 10 sessions per
   repository.
 - **Run the box [phone]:** open the factory's `admin` server and start a

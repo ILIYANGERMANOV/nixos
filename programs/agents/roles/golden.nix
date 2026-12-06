@@ -16,9 +16,7 @@
       "read"
       "edit"
       "shell"
-      "web"
       "delegate"
-      "skill"
     ];
     skills = [ "engineer" ];
     operations = [
