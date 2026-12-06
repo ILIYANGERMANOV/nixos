@@ -105,8 +105,8 @@ rules: it judges on your quote alone and drops a paraphrase.
 
 ## Output
 
-With no mutant data, one line saying so. Then intent-unclear blocks,
-uncapped because each becomes a question:
+Line 1 is the bar's `READY`; with no mutant data, its payload says so. Then
+intent-unclear blocks, uncapped because each becomes a question:
 
 ```
 file:line

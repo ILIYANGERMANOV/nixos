@@ -49,15 +49,11 @@ let
 
   # The roles of the kernel's locked review lanes, `<lane>-reviewer`
   # (`laneRole` in State/Review/Reviewer.hs). The review-lead spawns the one
-  # each SPAWN line names; a requirement group stays a `reviewer`.
-  laneRoles = [
-    "blockers-reviewer"
-    "regressions-reviewer"
-    "house-rules-reviewer"
-    "data-model-reviewer"
-    "scream-reviewer"
-    "tests-reviewer"
-  ];
+  # each SPAWN line names; a requirement group stays a `reviewer`. Read from
+  # the `roles/<lane>-reviewer` folders, so each lane's role is named once.
+  laneRoles = builtins.filter (name: builtins.match ".+-reviewer" name != null) (
+    builtins.attrNames (builtins.readDir ../roles)
+  );
 
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
   # subagent's run spawns in the foreground. A lead's text defers to it.
@@ -204,7 +200,7 @@ let
         # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
         lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
-        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
+        task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       judge = reviewStep {
         task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";

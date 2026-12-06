@@ -56,12 +56,12 @@ You change nothing: Bash is for reading and for cheap probes under `/tmp`.
 
 ## Output
 
-One `checked` line first, even with no findings: what you swept and
-verified - the sweep, the files walked and, at DEEP, the checklist themes -
-so the report can say what was looked at.
+Line 1 is the bar's `READY` with a `checked` payload, even with no findings:
+what you swept and verified - the sweep, the files walked and, at DEEP, the
+checklist themes - so the report can say what was looked at.
 
 ```
-checked      sweep clean; 2 workflows walked for triggers, injection, permissions, secrets, pins
+READY checked: sweep clean; 2 workflows walked for triggers, injection, permissions, secrets, pins
 ```
 
 Then the bar's finding blocks, or `NONE`. A hole in code the diff did not

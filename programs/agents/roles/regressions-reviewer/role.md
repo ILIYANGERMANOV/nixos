@@ -39,4 +39,4 @@ You change nothing: Bash is for reading and for cheap probes under `/tmp`.
 
 ## Output
 
-The bar's finding blocks, or `NONE`.
+The bar's `READY` line, then its finding blocks, or `NONE`.

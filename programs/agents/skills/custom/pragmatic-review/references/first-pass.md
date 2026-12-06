@@ -166,8 +166,8 @@ Your Requirement groups Fuel row caps Phase 2's groups. At `code` and
 group's prompt names `references/regressions.md`, at the normal bar, and that
 agent returns those findings under `regressions`. They are not requirement
 findings: no 🔍, and Phase 4's step 2 applies. With no tests agent, the
-regressions brief also asks: does a bug fix come with a test that was red
-before it?
+`regressions-reviewer`'s prompt, or that first group's, also asks: does a bug
+fix come with a test that was red before it?
 
 **Spawn each agent as its role, in the foreground**,
 `run_in_background: false`, all of them in one message. Wait for each: a
@@ -201,8 +201,7 @@ path; it never pastes their text.
 > job, unless this prompt adds another, and inside their scope the bar is
 > lower: a real answer the user might dispute is still worth returning. Follow
 > a requirement outside the diff if it leads there; what you find there is `pre-existing`. A requirement about
-> the house rules: the engineering instructions in your context, and
-> `ui-coding` for UI.
+> the house rules judges them as the bar names them.
 
 ## Phase 4 - judge, do not re-review
 

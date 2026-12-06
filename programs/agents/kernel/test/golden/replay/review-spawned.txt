@@ -17,7 +17,7 @@ RUN wait for each reviewer
   options:
     wait for each reviewer - you spawned them in the foreground: each hand-back is recorded as it returns, then state next
   fuel: balanced
-Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.
+Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.
 
 == state resume
 resume run 00010203 (review), active at review_agents, fuel balanced

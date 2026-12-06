@@ -140,8 +140,8 @@ diff; a pre-existing one gets one line under the table and does not block.
 `first-pass.md`, which a `security-sensitive: <topics>` requirement forces to
 sensitive, sets how deep it digs.
 
-**House rules are not taste.** A diff that plainly contradicts a rule written in
-the engineering instructions or `ui-coding`, DRY included, is a finding, judged on the rule
+**House rules are not taste.** A diff that plainly contradicts a written house
+rule, as the bar names them, DRY included, is a finding, judged on the rule
 quoted verbatim. It is Minor, unless the bar makes it a Major **data-model
 violation**.
 

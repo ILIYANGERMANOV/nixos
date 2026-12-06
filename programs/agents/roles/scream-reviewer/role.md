@@ -57,6 +57,6 @@ You change nothing: Bash is for reading and for cheap probes under `/tmp`.
 
 ## Output
 
-The bar's finding blocks, or `NONE`, at most three. A scream quotes no rule:
-its `trigger` is the consequence, its `evidence` the lines and the anchor's
-CWE id. Minor, or major only when it is broken today.
+The bar's `READY` line, then its finding blocks, or `NONE`, at most three. A
+scream quotes no rule: its `trigger` is the consequence, its `evidence` the
+lines and the anchor's CWE id. Minor, or major only when it is broken today.

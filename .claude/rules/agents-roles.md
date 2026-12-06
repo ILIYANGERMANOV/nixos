@@ -40,9 +40,8 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `general-purpose`: research, spikes and probes `researcher`; slices
   `implementer`; `refactor` `refactorer`; a delegated `engineer` `engineer`;
   review passes `review-lead`; a locked review lane its `<lane>-reviewer`
-  (`blockers-reviewer`, `regressions-reviewer`, `house-rules-reviewer`,
-  `data-model-reviewer`, `scream-reviewer`, `tests-reviewer`), whose
-  `offFlow` rows `laneRoles` in `flows/steps.nix` generates; requirement
+  (a `roles/<lane>-reviewer` folder, whose `offFlow` row `laneRoles` in
+  `flows/steps.nix` derives from it); requirement
   groups, review briefs, skill dry runs, QA evidence and the 10x audit
   `reviewer`; fixes and PR-body rewrites `fixer`; a long check
   `checker`; the QA executor `qa-runner`.

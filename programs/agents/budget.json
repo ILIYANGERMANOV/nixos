@@ -1,20 +1,20 @@
 {
-  "blockers-reviewer": 9845,
+  "blockers-reviewer": 9910,
   "checker": 345,
-  "data-model-reviewer": 7970,
+  "data-model-reviewer": 8035,
   "engineer": 11030,
   "fixer": 6140,
-  "house-rules-reviewer": 7725,
+  "house-rules-reviewer": 7815,
   "implementer": 6290,
   "instructions": 9050,
   "qa-runner": 4060,
   "refactorer": 8480,
-  "regressions-reviewer": 8100,
+  "regressions-reviewer": 8165,
   "repo-instructions": 2060,
   "researcher": 6770,
-  "review-lead": 14595,
-  "reviewer": 8125,
-  "scream-reviewer": 7555,
+  "review-lead": 14645,
+  "reviewer": 8180,
+  "scream-reviewer": 7620,
   "shared": 2015,
-  "tests-reviewer": 8475
+  "tests-reviewer": 8540
 }

@@ -8,8 +8,10 @@ nothing; an invented finding costs the author more than silence.
 wrong, at once. Test each finding: if the author said "that's fine", would I be
 obviously right, or would we argue? An argument means drop it. Two overrides:
 a **blocker** (security, irreversible damage) is reported even when unsure, and
-a plain contradiction of a rule written in the engineering instructions or the
-`ui-coding` skill is a finding, quoted verbatim - the house settled that argument.
+a plain contradiction of a written **house rule** is a finding, quoted verbatim -
+the house settled that argument. The house rules are the engineering
+instructions, the `ui-coding` skill and the repo's root `CLAUDE.md` or
+`AGENTS.md`.
 
 **Severity**, exactly one per finding:
 
@@ -71,8 +73,9 @@ outcome. A refuted finding is dropped silently.
   gates and CI run those. Write only under `/tmp`, install nothing, run nothing
   with side effects.
 
-**Return** with no preamble: `NONE`, or one block per finding, at most 60
-words each.
+**Return** line 1 opening with `READY`, the token the kernel counts you done
+by; what your role puts first rides on that line. Then no other preamble:
+`NONE`, or one block per finding, at most 60 words each.
 
 ```
 file:line
@@ -84,8 +87,8 @@ refuted?    what you tried in order to kill it, and why it survived
 evidence    the one or two lines of real code the claim rests on
 ```
 
-A requirement agent returns one verdict line per requirement first, even when
-its findings are `NONE`, inside the same cap: the verdicts, any
+A requirement agent returns one verdict line per requirement after line 1,
+even when its findings are `NONE`, inside the same cap: the verdicts, any
 `regressions` findings and its own findings together stay under 300 words.
 
 ```
