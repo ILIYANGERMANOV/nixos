@@ -28,7 +28,7 @@ let
     in
     {
       # A requirement group, which the first group's regressions fold reaches.
-      reviewer = [
+      requirement-reviewer = [
         "${review}/bar.md"
         "${review}/regressions.md"
       ];

@@ -83,13 +83,18 @@ spec = describe "State.Run.Work.Reviewer" $ do
             reviewer <- reviewerId <$> forAll genReviewer
             parseReviewerId (reviewerIdText reviewer) === Just reviewer
 
-        it "runs a lane's reviewer as the lane's role and a group's as the reviewer" $
-            map
+        it
+            "runs a lane's reviewer as the lane's role and a group's as the requirement reviewer"
+            $ map
                 Reviewer.roleOf
                 [LaneId BlockersLane, LaneId DataModelLane, LaneId ScreamLane, GroupId 2]
                 `shouldBe` map
                     AgentRole
-                    ["blockers-reviewer", "data-model-reviewer", "scream-reviewer", "reviewer"]
+                    [ "blockers-reviewer"
+                    , "data-model-reviewer"
+                    , "scream-reviewer"
+                    , "requirement-reviewer"
+                    ]
 
     describe "a drop" $ do
         it "refuses a locked reviewer, planted or not" $

@@ -152,6 +152,19 @@
       "topics/glossary.md"
     ];
   };
+  requirement-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   blockers-reviewer = {
     capabilities = [
       "read"

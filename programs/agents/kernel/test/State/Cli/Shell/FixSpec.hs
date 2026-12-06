@@ -597,7 +597,8 @@ reviewerEnded :: IORef World -> Int -> ByteString -> IO ()
 reviewerEnded world times report =
     replicateM_ times $ do
         _ <- succeeded =<< state world ["reviewer", "spawned", "G1"]
-        succeeded =<< stateIn world report ["handback", "reviewer", "--reviewer", "G1"]
+        succeeded
+            =<< stateIn world report ["handback", "requirement-reviewer", "--reviewer", "G1"]
 
 -- | A child's READY hand-back with its PR, as its parent's lead pipes it in.
 readyFrom :: Text -> ByteString

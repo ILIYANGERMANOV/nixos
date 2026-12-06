@@ -292,7 +292,7 @@ stateDiagram-v2
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
 | `align-plan` | `align_plan` | reports where a plan breaks the engineering instructions |
-| `reviewer` | `review_group` | reviews one locked lane or one requirement group |
+| `reviewer` family | `review_group` | reviews one locked lane, as `<lane>-reviewer`, or one requirement group, as `requirement-reviewer` |
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
