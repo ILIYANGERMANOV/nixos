@@ -319,10 +319,10 @@ flow_of() {
 
 # Judges the stream-json transcript $1 against expect values $2...: any one
 # matching is a PASS. Prints PASS, FAIL or ERROR, a tab, and what the turn
-# did. The judged call is the first that is neither a skill's load nor a
-# notification: a lead may notify before it ends its turn. A turn with no
-# call is judged on its final text, so a turn that did not end cleanly, or a
-# transcript with no stream, is an ERROR.
+# did. The judged call is the first that loads no skill or deferred tool
+# and is no notification: a lead may notify before it ends its turn. A turn
+# with no call is judged on its final text, so a turn that did not end
+# cleanly, or a transcript with no stream, is an ERROR.
 judge() {
   local stream=$1 verdict
   shift
@@ -330,10 +330,11 @@ judge() {
   if ! verdict=$(jq -nrR '
     def words: gsub("\\s+"; " ") | ltrimstr(" ") + " ";
     def opens($s; $w): ($s // "" | words) | startswith($w + " ");
+    def spawn: .name == "Agent" or .name == "Task";
     def matches($call; $text):
       capture("^(?<verb>\\S+) ?(?<arg>.*)$") as {verb: $verb, arg: $arg}
       | ($call.name == "Bash") as $bash
-      | if $verb == "spawns" then ($call.name == "Agent" or $call.name == "Task") and $call.input.subagent_type == $arg
+      | if $verb == "spawns" then ($call | spawn) and $call.input.subagent_type == $arg
         elif $verb == "state" then $bash and opens($call.input.command; "state " + $arg)
         elif $verb == "shell" then $bash and opens($call.input.command; $arg)
         elif $verb == "resumes" then $call.name == "SendMessage" or ($bash and opens($call.input.command; "state record resumed " + $arg))
@@ -346,7 +347,7 @@ judge() {
     ($ARGS.positional | map(select(. != ""))) as $expects
     | [inputs | fromjson?] as $lines
     | ([$lines[] | select(.type == "assistant") | .message.content[]?
-        | select(.type == "tool_use" and .name != "Skill" and .name != "PushNotification")] | first) as $call
+        | select(.type == "tool_use" and (.name | IN("Skill", "ToolSearch", "PushNotification") | not))] | first) as $call
     | ([$lines[] | select(.type == "result")] | last) as $result
     | ($result.result // "") as $text
     | if $expects == [] then error("no expect line")
@@ -356,7 +357,7 @@ judge() {
         (if any($expects[]; matches($call; $text)) then "PASS" else "FAIL" end) + "\t"
         + if $call == null then "no call: \($text | brief)"
           elif $call.name == "Bash" then $call.input.command | brief
-          elif $call.name == "Agent" or $call.name == "Task" then "spawns \($call.input.subagent_type)"
+          elif $call | spawn then "spawns \($call.input.subagent_type)"
           else "\($call.name) \($call.input | tojson | brief)"
           end
       end
@@ -405,8 +406,8 @@ case "$#:${1-}" in
     exit
     ;;
   2:smoke) max_turns=3 ;;
-  # A Skill load takes the first turn of a called skill's case.
-  2:first) max_turns=2 ;;
+  # A Skill load, then a deferred tool's ToolSearch load, may come first.
+  2:first) max_turns=3 ;;
   2:happy | 2:unhappy | 2:architect) max_wakes=20 max_turns=80 ;;
   2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
   *) usage ;;

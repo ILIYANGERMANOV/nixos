@@ -55,6 +55,12 @@ run_dir() {
 
 recorded_env() { sed -n "s/^$1=//p" "$BATS_TEST_TMPDIR/env"; }
 
+# How many claude calls recorded their argv.
+claude_calls() {
+  local argvs=("$BATS_TEST_TMPDIR"/argv.*)
+  echo "${#argvs[@]}"
+}
+
 @test "with no login it names the config dir and the login command, and builds nothing" {
   run --separate-stderr harness_dry_run smoke Max
 
@@ -459,7 +465,7 @@ $(root_is "active	0	merge	")"
   grep -qx "I approved $url on GitHub." "$BATS_TEST_TMPDIR/argv.2"
   grep -qx sid-1 "$BATS_TEST_TMPDIR/argv.2"
   grep -qx 'Continue.' "$BATS_TEST_TMPDIR/argv.3"
-  [ "$(cd "$BATS_TEST_TMPDIR" && ls argv.* | wc -l)" -eq 3 ]
+  [ "$(claude_calls)" -eq 3 ]
   head=$(git -C "$run/origin.git" rev-parse epic/toy)
   [ "$(jq -c '[.reviews[] | [.author.login, .state, .commit.oid]]' "$run/gh/prs/1.json")" = "[[\"harness-dry-run\",\"APPROVED\",\"$head\"]]" ]
 }
@@ -645,7 +651,7 @@ haiku
   run -1 grep -q 'spawned you' "$t/argv.1"
   grep -qx 'HANDBACK READY https://pr/1' "$t/argv.2"
   grep -q '^A 10x-engineer spawned you' "$t/argv.2"
-  [ "$(grep -x -A 1 -- --max-turns "$t/argv.1" | tail -n 1)" = 2 ]
+  [ "$(grep -x -A 1 -- --max-turns "$t/argv.1" | tail -n 1)" = 3 ]
   grep -qx -- '--verbose' "$t/argv.1"
   [ "$(grep -x -A 1 -- --output-format "$t/argv.1" | tail -n 1)" = stream-json ]
 }
@@ -665,6 +671,18 @@ haiku
   run -1 grep -q '/cases/1 ' "$BATS_TEST_TMPDIR/state.log"
 }
 
+@test "a deferred tool's load before the judged call is not it" {
+  first_world '== await answer, user lead, engineer' 'ASK Design r7f2:1: which store?' 'expect: asks-user'
+  turn_plays 1 "$(call ToolSearch '{"query": "select:PushNotification"}')" \
+    "$(call PushNotification '{"message": "a decision"}')" "$(ends 'Which store?')"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output $stderr"
+  [ "$output" = "PASS await answer, user lead, engineer expected asks-user got no call: Which store?
+first: 1 cases, 1 PASS, 0 FAIL, 0 ERROR" ]
+}
+
 @test "a turn with no call that did not end cleanly, with no transcript, or of an unknown kind is an ERROR, and an ERROR exits 2" {
   first_world '== on hold, user lead, engineer' 'PARKED r7f2:1 the plan waits on it' 'expect: ends-turn' \
     '== done, user lead, engineer' 'DONE https://pr/1' 'expect: ends-turn' \
@@ -681,7 +699,7 @@ haiku
   [[ $output == *"ERROR ask, user lead, engineer expected state ask got no call, and the turn ended with no result"* ]]
   [[ $output == *"ERROR begin someday, engineer expected state init got "* ]]
   [[ $stderr == *"a case kind the first flow does not know: begin someday"* ]]
-  [ "$(cd "$BATS_TEST_TMPDIR" && ls argv.* | wc -l)" -eq 3 ]
+  [ "$(claude_calls)" -eq 3 ]
 }
 
 @test "a lead case runs once per lead skill the file names, a worker case once per role, as that role's agent" {
