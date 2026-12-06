@@ -59,7 +59,7 @@ let
   };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
-    inherit (instructionsLib) renderRole;
+    inherit (instructionsLib) renderRole empty;
     skills = skills.all;
   };
 
@@ -117,6 +117,7 @@ let
     inherit pkgs haskell;
     inherit (flows) steps;
     vocabulary = ./hooks/vocabulary.json;
+    contextLimits = ./hooks/context.json;
   };
   profiles = import ./profiles {
     inherit (profileLib) mkProfile;

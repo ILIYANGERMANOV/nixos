@@ -76,5 +76,26 @@ in
       tools = [ "stopAgent" ];
       command = command "stop";
     };
+    # An agent whose request failed for good stops with no hand-back and no
+    # agentStop: its span ends as a stop's, and the error is recorded in the
+    # runs its session is bound to (State.Cli.Shell.agentsEnded).
+    state-stop-error = {
+      on = "agentError";
+      command = command "stop";
+    };
+    # A session's end is recorded in the runs it is bound to.
+    state-session-end = {
+      on = "sessionEnded";
+      command = command "stop";
+    };
+    # Records a lead's context crossing the limits AGENT_CONTEXT_LIMITS names
+    # (hooks/context.json): the warn limit, where its run drains for a
+    # self-resume (State.Protocol.Relay), then the hard stop, where it is told
+    # again to hand over and relay. Every tool, as the
+    # context guard: it reads the run's log only at a crossing.
+    state-context = {
+      on = "afterTool";
+      command = command "context";
+    };
   };
 }

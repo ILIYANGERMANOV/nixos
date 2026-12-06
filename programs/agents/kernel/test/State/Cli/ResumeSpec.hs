@@ -181,11 +181,18 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                             <> " over in this worktree, binds this session)"
                        ]
 
-    it "names no take-over for a stopped run" $ \world -> do
+    it "names the reopen, not the take-over, for a stopped run" $ \world -> do
         _ <- startedRun world
+        run <- runOf world
         _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
         out <- succeeded =<< state world ["resume"]
-        filter (Text.isPrefixOf "take over: ") out `shouldBe` []
+        filter (\line -> any (`Text.isPrefixOf` line) ["take over: ", "reopen: "]) out
+            `shouldBe` [ "reopen: state init --resume "
+                            <> run
+                            <> " --reopen \"<why>\"   (takes stopped run "
+                            <> run
+                            <> " over where it stopped, binds this session)"
+                       ]
 
     it "lists an older goal in force by its seq, but not the goal line's" $ \world -> do
         _ <- startedIn world ["--goal", "first"]

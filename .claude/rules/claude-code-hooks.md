@@ -1,6 +1,7 @@
 ---
 paths:
   - "programs/claude-code/hooks/**"
+  - "programs/claude-code/wake/**"
 ---
 
 ## Claude Code backend: hooks
@@ -53,6 +54,8 @@ go on.
 | `SubagentStart` (no matcher) | `agentStart`, `agent_type` as the role | `additionalContext` |
 | `UserPromptExpansion` (no matcher) | `promptExpansion`, `command_name` as the skill | `additionalContext` |
 | `SubagentStop` and `Stop` (no matcher) | `agentStop`, the lead's with no agent; `running`: the `background_tasks` of type `subagent` with status `running` | nothing: any context or decision there keeps the agent going |
+| `StopFailure` (no matcher) | `agentError`: `error` mapped to a neutral `error_type` (`CLAUDE_ERRORS`, an unseen one `unknown`), `detail` the `last_assistant_message`, else `error_details`, else "" | nothing: Claude ignores it |
+| `SessionEnd` (no matcher, `timeout` 5 s) | `sessionEnded`, no agent; `reason` mapped to a neutral one, an unseen one `other` | nothing: Claude ignores it |
 
 Every event names the session's `transcript_path`. A `PreToolUse` or
 `PostToolUse` names its `tool_use_id` as `call`. A `SubagentHandback` call
@@ -63,12 +66,37 @@ transcript (`subagents/agent-<id>.jsonl`), each request once by message id,
 `SessionStart` appends `export STATE_SESSION=<session_id>`, shell-quoted, to
 `$CLAUDE_ENV_FILE`, so the agents' own `state` calls name their session.
 
+A stop's `final_message` is Claude's `last_assistant_message` when it sends
+one (only when the agent's last block is text), else the last text of the
+agent's own transcript tail, which Claude may not have flushed yet. The
+kernel ends a subagent's span on it with no hand-back; a real hand-back
+that follows (Claude re-prompts an agent that stopped without one)
+replaces that end.
+
+The lead's `Stop` carries the `waits` of Claude's retry watchdog in its last
+turn: no hook fires during one. The adapter reads the main transcript back
+from its end to the turn's last prompt (a `user` line, not `isMeta`, not a
+tool result). Each run of `system`/`api_error` lines is one wait: from the
+first, to the next `assistant` line or else the last, its attempts the lines,
+its status the last one's. That format is undocumented: a line that does not
+match is skipped. The kernel records each as `watchdog_wait` in every run the
+session is bound to. A subagent's waits are on no disk: its stop sends none.
+
+A `StopFailure` fires for a subagent too, and no `SubagentStop` follows
+it; on the lead it replaces `Stop`. The kernel ends a failed subagent's
+span as a stop with no hand-back, and records the error, and a session's
+end, in every run the session is bound to.
+
 `TaskStop` is the tool `stopAgent`; its input names the stopped agent as
 `task_id`. A background agent its lead stops with it gets no `SubagentStop`,
 and at a background agent's own `SubagentStop` it is still listed running.
 
-Only documented hook features: no `updatedInput` from any state hook (auto
-mode refuses a rewritten call), and no field outside Claude's hooks docs.
+Only documented hook features, and no field outside Claude's hooks docs.
+
+**No hook rewrites tool input (`updatedInput`): it denies with a reason.**
+Auto mode reviews the input the agent wrote and refuses a rewrite, so every
+rewritten spawn cost a resend and a cache miss (d3af793b, #343). Use it only
+once a probe (`just probe-agents-hooks`) proves the rewrite costs neither.
 
 ### State hooks on Claude
 
@@ -116,6 +144,23 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   naming one, tell it to begin with `state` and mark it a lead. The typed
   expansion's `command_args` are stashed as the run's goal, logged when its
   `state init` binds; `resume <run>` never is.
+
+### The lead's sleeper
+
+`wake/` (`claude-wake`) is Claude-only, an `asyncRewake` entry of its own on
+`Stop` and `StopFailure`: the vendor-free adapter cannot carry a Claude field,
+and OpenCode's plugin would block on it. It runs `state wake arm`, sleeps past
+the stall threshold (`kernel/stall.json`), then `state wake check`, whose exit
+2 alone wakes the lead.
+
+It sleeps in 10 s polls of `state wake ended`, which exits 0 once a span the
+lead spawned ended since the newest arm; the sleeper then exits 0. Claude
+Code runs an asyncRewake hook inline in a text `-p "<prompt>"` session, the
+turn open until it exits, so the child's notification would wait out the
+sleep. Exiting lets it start the lead's next turn, whose `Stop` arms again.
+Only a child's end exits early: no other event is sure to start a turn. A
+child that ends just before the arm, its notification still in flight, is
+not seen: that turn waits the full sleep, as before.
 
 ### Secret files
 

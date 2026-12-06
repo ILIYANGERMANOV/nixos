@@ -77,7 +77,7 @@ def heredoc_then_next(opener: str, body: list[str]) -> str:
 
 def bash_accepts(command: str) -> bool:
     bash = subprocess.run(
-        [os.environ["BASH_ORACLE"], "-n", "-c", command],
+        [os.environ["ORACLE_BASH"], "-n", "-c", command],
         capture_output=True,
         check=False,
     )

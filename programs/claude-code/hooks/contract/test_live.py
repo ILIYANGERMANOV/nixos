@@ -4,7 +4,8 @@ model: `just probe-agents-hooks --live`.
 
 fixtures/live-run.json is one real run on Claude Code 2.1.314 as live.run
 returned it, its transcripts cut to the lines holding a probe marker or the
-deny reason."""
+deny reason. Its last event, the SessionEnd, was added by hand in the shape
+Claude Code 2.1.332 sends it, as the run predates recording that event."""
 
 import json
 from collections.abc import Callable
@@ -27,6 +28,7 @@ CD = "payload cwd follows a cd in the main session"
 TASK_STOP = "TaskStop of a background child: its PostToolUse names it by task_id"
 NO_STOP = "a child stopped by TaskStop gets no SubagentStop"
 LEAD_STOP = "Stop fires for the lead, with no agent_id and its background_tasks"
+SESSION_END = "SessionEnd fires after the lead's last Stop, with a reason"
 
 
 def test_the_recorded_run_passes_every_check() -> None:
@@ -151,6 +153,17 @@ def no_lead_stop(events: list[Payload], transcripts: dict[str, str]) -> Run:
     return [event for event in events if not is_event("Stop")(event)], transcripts
 
 
+def no_session_end(events: list[Payload], transcripts: dict[str, str]) -> Run:
+    return without(events, is_event("SessionEnd")), transcripts
+
+
+def session_end_before_lead_stop(
+    events: list[Payload], transcripts: dict[str, str]
+) -> Run:
+    end = next(event for event in events if is_event("SessionEnd")(event))
+    return [*events[:-2], end, events[-2]], transcripts
+
+
 @pytest.mark.parametrize(
     ("breakage", "check"),
     [
@@ -170,6 +183,8 @@ def no_lead_stop(events: list[Payload], transcripts: dict[str, str]) -> Run:
         (task_stop_names_no_task_id, (TASK_STOP, 1)),
         (stopped_child_gets_subagent_stop, (NO_STOP, 1)),
         (no_lead_stop, (LEAD_STOP, 0)),
+        (no_session_end, (SESSION_END, 0)),
+        (session_end_before_lead_stop, (SESSION_END, 0)),
     ],
 )
 def test_a_broken_run_fails_exactly_its_check(

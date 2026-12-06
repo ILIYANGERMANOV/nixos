@@ -5,8 +5,10 @@ and every failure in the shape the @/self-improve@ analyzer parses:
 -}
 module State.Cli.Command (
     Command (..),
+    WakeStep (..),
     Until (seq),
     RunCommand (..),
+    Retrying (..),
     Location (..),
     locationOf,
     BriefPart (..),
@@ -27,6 +29,7 @@ module State.Cli.Command (
     initFix,
     pathWord,
     resumeInit,
+    reopenInit,
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
@@ -44,6 +47,7 @@ module State.Cli.Command (
     openQid,
     notOpenYet,
     retryOf,
+    reopenedAlready,
     answeredQid,
     notStarted,
     help,
@@ -163,6 +167,7 @@ import State.Run.Ask (
     Question (..),
     Reply (..),
     Route (..),
+    Weight (..),
     kindName,
     parseOneLine,
     parseQId,
@@ -170,7 +175,13 @@ import State.Run.Ask (
     replyWords,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Codec (areaText, handoverReasonText, judgementText, reasonText)
+import State.Run.Codec (
+    areaText,
+    handoverReasonText,
+    judgementText,
+    reasonText,
+    stopText,
+ )
 import State.Run.Codec qualified as Codec
 import State.Run.Epic (EpicMove (..))
 import State.Run.Epic qualified as Epic
@@ -218,7 +229,12 @@ import State.Run.Event (
     taskNoText,
  )
 import State.Run.Feedback qualified as Feedback
-import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
+import State.Run.Fold (
+    Answer (about, given),
+    Barred (..),
+    Refusal (..),
+    RunState (..),
+ )
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
 import State.Run.Gap qualified as Gap
@@ -231,6 +247,7 @@ import State.Run.Id (
     parseEventRef,
     sliceIdText,
  )
+import State.Run.SelfResume (Successor (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -270,9 +287,10 @@ import Text.Read (readMaybe)
 data Command
     = Init InitArgs
     | {- | The run takes over at this worktree, moving here if it is elsewhere,
-      its lost notes restored, and binds the caller.
+      its lost notes restored, and binds the caller; a stopped run reopened
+      first, saying why (@--reopen@).
       -}
-      InitResume RunId
+      InitResume RunId (Maybe Text)
     | {- | The hand-back on stdin, from this role, of this child run when it
       names none, and of the node its worker worked.
       -}
@@ -292,6 +310,12 @@ data Command
       Tasks
     | -- | The worktree's run hands over to a fresh agent, its changed files registered again first.
       HandOver Handover
+    | -- | Whether a successor session, as the launcher names it, may take the worktree's run on after its handover.
+      RelaySuccessor Successor
+    | -- | The predecessor session of the worktree's run ended, after its successor started.
+      RelayEnded
+    | -- | A sleeper the lead's turn end armed: its arming, or its check ("State.Run.Wake").
+      Wake WakeStep
     | -- | The artifact a run logged at this seq: its bytes, its URL, or why neither.
       ShowArtifact EventRef
     | {- | A file or URL the worktree's run registers, derived from its
@@ -324,6 +348,16 @@ counts from 1, as the log's first line is its @started@.
 newtype Until = Until {seq :: Natural}
     deriving stock (Eq, Show)
 
+{- | A sleeper's moves: armed as the lead's turn ends, its polls for a child
+the lead spawned that ended since, then its check.
+-}
+data WakeStep = Arm | Poll | Check
+    deriving stock (Eq, Show)
+
+-- | How a retry takes the task again: a new child, or the stopped one reopened under its id.
+data Retrying = Afresh | Reopen
+    deriving stock (Eq, Show)
+
 -- | A command on the worktree's run, read and written under the log's lock.
 data RunCommand
     = Record Recording
@@ -342,7 +376,7 @@ data RunCommand
       RuleOn Text Raise Proposal
     | Forward Text Raise
     | -- | A stopped child's task taken again: its stop triaged as Stuck and ruled a retry, and why.
-      Retry TaskId OneLine
+      Retry TaskId Retrying OneLine
     | -- | The answer that came down; by the run's principal unless named.
       Answer Text Reply (Maybe Above)
     | -- | A pending question left open for a later answer, and why.
@@ -450,6 +484,10 @@ worktree, and binds the session that runs it: only init's output binds (the
 -}
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run
+
+-- | 'resumeInit' of a stopped run, which it reopens saying why: the why a shell word.
+reopenInit :: RunId -> Text -> Text
+reopenInit run why = resumeInit run <> " --reopen " <> why
 
 -- | A path as a shell line reads it back: bare when it can be, else single-quoted.
 pathWord :: FilePath -> Text
@@ -605,7 +643,7 @@ commandInfo steps scope =
         mconcat
             [ sub
                 "init"
-                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume"
+                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume, a stopped one with --reopen"
                 (resumeArgs <|> initArgs)
             , Optparse.command
                 "record"
@@ -693,7 +731,7 @@ commandInfo steps scope =
                     <*> labelsOption
                     <*> sentence "<question>"
             , sub "rule" "Rule on a question: the answer, why and its cost" $
-                ( \qid strays answer why cost basis raise ->
+                ( \qid strays answer why cost basis weight raise ->
                     OnRun
                         <$> ( RuleOn
                                 <$> oneWordEach qid strays
@@ -703,6 +741,7 @@ commandInfo steps scope =
                                         <*> oneLine why
                                         <*> oneLine cost
                                         <*> traverse basisOf basis
+                                        <*> pure weight
                                     )
                             )
                 )
@@ -718,10 +757,22 @@ commandInfo steps scope =
                             "<event-id>|obvious:<why>"
                             "the event that answered it, or why it is obvious"
                         )
+                    <*> Optparse.flag
+                        Routine
+                        Important
+                        ( Optparse.long "important"
+                            <> Optparse.help "listed first, bold in the PR body"
+                        )
                     <*> optional raiseOption
             , sub "retry" "Retry a stopped child's task, printing its brief" $
-                (\task why -> OnRun . Retry (TaskId task) <$> oneLine why)
+                (\task retrying why -> OnRun . Retry (TaskId task) retrying <$> oneLine why)
                     <$> textArgument "<task>"
+                    <*> Optparse.flag
+                        Afresh
+                        Reopen
+                        ( Optparse.long "reopen"
+                            <> Optparse.help "reopen the stopped child under its id, to go on where it stopped"
+                        )
                     <*> textOption "why" "<w>" "why another try may succeed"
             , sub "forward" "Forward a question up, to the parent run or the user" $
                 (\qid raise -> OnRun . Forward qid <$> raising raise)
@@ -871,6 +922,14 @@ commandInfo steps scope =
                     <*> textOption "summary" "<s>" "where the work stands"
                     <*> nextStep mempty
                     <*> many (nextStep Optparse.hidden)
+            , sub
+                "relay"
+                "Let a fresh session take the run on after its handover, or record its predecessor ended"
+                (Optparse.hsubparser (relaySuccessor <> relayEnded))
+            , sub
+                "wake"
+                "Arm a sleeper as the lead's turn ends, poll for a child's end, or check whether it wakes the lead"
+                (Optparse.hsubparser (wakeArm <> wakeEnded <> wakeCheck))
             , sub "resume" "Print the packet a fresh agent resumes the run from" $
                 (\run k -> Resume <$> traverse runId run <*> traverse untilOf k)
                     <$> optional (textArgument "<run>")
@@ -1141,6 +1200,47 @@ commandInfo steps scope =
         sub "drop" "Drop a live requirement: its id is never used again" $
             fmap (OnRun . Record . Plain . RequirementDropped) . requirementIdOf
                 <$> textArgument "<id>"
+    relaySuccessor =
+        sub
+            "successor"
+            "Whether a successor session may start, recorded: exit 0 lets the launcher start it"
+            ( ( \name tmux platform -> RelaySuccessor <$> (Successor <$> name <*> tmux <*> platform)
+              )
+                <$> launcherField
+                    "session-name"
+                    "<name>"
+                    "the successor's Remote Control session name"
+                <*> launcherField "tmux-session" "<session>" "the tmux session it runs in"
+                <*> launcherField "platform" "<platform>" "the platform it starts on"
+            )
+    wakeArm =
+        sub
+            "arm"
+            "Arm the sleeper: exit 0 for a live run, logged; exit 1 for none, which needs no sleeper"
+            (pure (Right (Wake Arm)))
+    wakeEnded =
+        sub
+            "ended"
+            "Whether a child the lead spawned ended since the arm, read only: exit 0 names it; exit 1 for none"
+            (pure (Right (Wake Poll)))
+    wakeCheck =
+        sub
+            "check"
+            "Check the run, logged: exit 2 wakes the lead, with what to tell it on stderr; exit 0 lets it sleep"
+            (pure (Right (Wake Check)))
+    relayEnded =
+        sub
+            "ended"
+            "The predecessor session ended, after its successor started"
+            (pure (Right RelayEnded))
+    launcherField flag meta about =
+        ( \raw ->
+            parsedOr
+                ("--" <> Text.pack flag <> " " <> raw)
+                "one line, not blank"
+                (parseNonBlank raw)
+        )
+            <$> textOption flag meta about
     reviewerDrop =
         sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
             fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
@@ -1466,11 +1566,17 @@ repoOf raw =
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =
-    fmap InitResume . runId
+    (\run reopen -> (`InitResume` reopen) <$> runId run)
         <$> textOption
             "resume"
             "<run>"
             "the run to take over in this worktree, from any other, with its notes restored"
+        <*> optional
+            ( textOption
+                "reopen"
+                "<why>"
+                "a stopped run goes on where it stopped, saying why"
+            )
 
 initArgs :: Optparse.Parser (Either Failure Command)
 initArgs =
@@ -1858,11 +1964,22 @@ explain g fuel at = \case
             "the line"
             ("it is run " <> runIdText run <> "'s, not this log's")
             "state show"
-    AfterStop stop ->
-        refused
-            "the event"
-            ("the run stopped: " <> reasonText stop.reason <> " " <> stop.why)
-            "state init --notes <a new dir>"
+    Barred barred -> case barred of
+        AfterStop stop ->
+            refused
+                "the event"
+                ("the run stopped: " <> stopText stop)
+                "state init --resume <run> --reopen \"<why>\" takes it over where it stopped"
+        NotStopped ->
+            refused
+                "the reopen"
+                "the run did not stop: it goes on as it is"
+                "state init --resume <run>"
+        AfterFinish ->
+            refused
+                "the event"
+                "the run finished: it takes no more work"
+                "state init --notes <a new dir>"
     -- A child's event where the run stands at its fan-out's breakdown or merge: its own state takes it.
     NoEdge _ event
         | event.outcome `elem` [spawnedOutcome, handedBackOutcome]
@@ -1952,6 +2069,11 @@ explain g fuel at = \case
                 ("a ruling on " <> qidText qid)
                 "a Security ruling names its basis"
                 (rule (qidText qid) <> " --basis <event-id>|obvious:<why>")
+        Ask.ConfirmedRules qid kind ->
+            refused
+                ("a forward of " <> kindName kind <> " to the user")
+                "the plan is confirmed: this run rules on it, the user reviews the PR"
+                (rule (qidText qid))
     NotAbove _ ->
         refused
             "the answer"
@@ -2463,7 +2585,10 @@ refusalCode =
             NotStarted -> "not_started"
             StartedTwice -> "started_twice"
             OtherRun {} -> "other_run"
-            AfterStop {} -> "after_stop"
+            Barred inner -> case inner of
+                AfterStop {} -> "after_stop"
+                NotStopped -> "not_stopped"
+                AfterFinish -> "after_finish"
             NoEdge {} -> "no_edge"
             NotSkippable {} -> "not_skippable"
             OutOfBudget {} -> "out_of_budget"
@@ -2482,6 +2607,7 @@ refusalCode =
                 Ask.MustAnswer {} -> "must_answer"
                 Ask.NeverAskedOf {} -> "never_asked_of"
                 Ask.NoBasis {} -> "no_basis"
+                Ask.ConfirmedRules {} -> "confirmed_rules"
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of
@@ -2666,16 +2792,18 @@ closest name events = case (sameStep, events) of
         (step, _) -> [e | e@(event, _) <- events, (step <> ".") `Text.isPrefixOf` event]
 
 {- | The task's latest child, whose stop awaits triage, while a retry is
-left ('Work.retryLeft'): what @state retry@ triages and retries.
+left ('Work.retryLeft'): what @state retry@ triages and retries. A reopen
+also takes it once the lead triaged its stop (@state ask --from@), as the
+fold's 'Work.resumed' does: @state record resumed@ on it names the reopen.
 -}
-retryOf :: RunState -> TaskId -> Either Failure (Task, Child, Stop)
-retryOf state task = case ( Task.lookupTask fan task
-                          , lookup
-                                (Tasked task)
-                                [ (Task.childTaskId child, stopped)
-                                | stopped@(child, _) <- Work.untriaged Task.kind fan
-                                ]
-                          ) of
+retryOf :: Retrying -> RunState -> TaskId -> Either Failure (Task, Child, Stop)
+retryOf retrying state task = case ( Task.lookupTask fan task
+                                   , lookup
+                                        (Tasked task)
+                                        [ (Task.childTaskId child, stopped)
+                                        | stopped@(child, _) <- retryable Task.kind fan
+                                        ]
+                                   ) of
     (Nothing, _) -> Left (refused "the breakdown has no such task" "state show")
     (Just _, Nothing) -> Left (refused "no stopped child of it awaits triage" "state next")
     (Just _, Just (child, _))
@@ -2683,7 +2811,7 @@ retryOf state task = case ( Task.lookupTask fan task
             Left
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
-                        <> " children tried it, "
+                        <> " tries (children and reopens), "
                         <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
@@ -2699,12 +2827,29 @@ retryOf state task = case ( Task.lookupTask fan task
     (Just found, Just (child, stop)) -> Right (found, child, stop)
   where
     fan = Fold.taskFan state task
+    retryable = case retrying of
+        Afresh -> Work.untriaged
+        Reopen -> Work.stoppedChildren
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
     retriesSpent :: Natural -> Text
     retriesSpent = \case
         0 -> "it gets no retry"
         1 -> "its one retry is spent"
         n -> "its " <> tshow n <> " retries are spent"
+
+{- | The task and its latest child, when that child was reopened and has not
+handed back since: a reopen run again finds its goal holds, whether or not
+the lead recorded the child resumed since.
+-}
+reopenedAlready :: RunState -> TaskId -> Maybe (Task, RunId)
+reopenedAlready state task = do
+    found <- Task.lookupTask fan task
+    latest <- Work.latestChildOf Task.kind fan task
+    case Work.reopened latest of
+        True -> Just (found, latest.child.run)
+        False -> Nothing
+  where
+    fan = Fold.taskFan state task
 
 {- | A question its asker has not open already, and the run has no answer
 to: the same one again would wait twice on one answer, or again on one

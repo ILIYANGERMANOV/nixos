@@ -2,6 +2,8 @@ not_started
 started_twice
 other_run
 after_stop
+not_stopped
+after_finish
 no_edge
 not_skippable
 out_of_budget
@@ -19,6 +21,7 @@ may_not_rule
 must_answer
 never_asked_of
 no_basis
+confirmed_rules
 not_above
 unknown_basis
 unknown_task

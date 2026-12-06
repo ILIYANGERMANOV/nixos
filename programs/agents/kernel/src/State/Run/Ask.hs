@@ -10,6 +10,10 @@ refuses a ruling where the row forwards, a forward where the row answers, a
 'Security' ruling with no 'Basis', and never re-tags a question away from
 'Security' (law Ceiling).
 
+Once the run's plan is confirmed ('PlanStage'), a question its row would send
+up to the user stays with the run: it rules ('sendUp'). A parent run or the
+caller above it is asked as before: it applies the same rule to its own plan.
+
 'Principal' and 'Op', the run's environment, live here and not beside the
 flows: a flow does not branch on who runs it (law Principal-blind), so the
 flow modules never import this module.
@@ -33,13 +37,17 @@ module State.Run.Ask (
     Reading (..),
     Decision (..),
     Proposal (..),
+    Weight (..),
     Basis (..),
     Ruling,
     Verdict (..),
     Refusal (..),
+    PlanStage (..),
+    sendUp,
     triage,
     rule,
     pass,
+    passOn,
     Handler,
     forwardAll,
     andThen,
@@ -63,9 +71,13 @@ module State.Run.Ask (
     deliver,
     questionLine,
     handback,
+    byWeight,
     rulingLine,
+    rulingPrefix,
 ) where
 
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Records (HasField (..))
@@ -210,8 +222,20 @@ data Decision = RuleOn Proposal | PassOn
 
 -- | A role's answer, before 'triage' checks the role may give it.
 data Proposal = Proposal
-    {answer :: OneLine, why :: OneLine, cost :: OneLine, basis :: Maybe Basis}
+    { answer :: OneLine
+    , why :: OneLine
+    , cost :: OneLine
+    , basis :: Maybe Basis
+    , weight :: Weight
+    }
     deriving stock (Eq, Show)
+
+{- | How much a ruling matters to the user: an 'Important' one is a call the
+user would want to see, so it is listed first and bold in the PR body. It
+never holds a merge.
+-}
+data Weight = Routine | Important
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 -- | Why a ruling on a 'Security' question may stand without the user.
 data Basis
@@ -253,27 +277,60 @@ data Refusal
       NeverAskedOf Rung Kind
     | -- | A ruling on a 'Security' question names no basis.
       NoBasis QId
+    | -- | A forward to the user once the run's plan is confirmed: the run rules on it.
+      ConfirmedRules QId Kind
     deriving stock (Eq, Show)
 
--- | A role's handling of a question, on the kind it is raised to.
-triage :: Rung -> Reading -> Question -> Either Refusal Verdict
-triage role reading question = case reading.choice of
-    RuleOn proposal -> Ruled <$> rule role reading.kind question proposal
-    PassOn -> Forward <$> pass role reading.kind question
+-- | Whether the run's current plan round is confirmed.
+data PlanStage = Planning | Confirmed
+    deriving stock (Eq, Show, Enum, Bounded)
 
--- | A role's ruling on a question, read as this kind.
-rule :: Rung -> Kind -> Question -> Proposal -> Either Refusal Ruling
-rule role reading question proposal = case authority role raised.kind of
+{- | Where a question the run's row sends up goes: to whoever is above, but
+once the run's plan is confirmed, one bound for the user stays with the run.
+-}
+sendUp :: PlanStage -> Above -> Delivery
+sendUp stage above = case stage of
+    Planning -> Up above
+    Confirmed -> case above of
+        TheUser -> AnswerSelf
+        ParentRun _ -> Up above
+        TheCaller -> Up above
+
+{- | A role's handling of a question, on the kind it is raised to, where a
+question its row sends up goes ('sendUp').
+-}
+triage :: Delivery -> Rung -> Reading -> Question -> Either Refusal Verdict
+triage up role reading question = case reading.choice of
+    RuleOn proposal -> Ruled <$> rule up role reading.kind question proposal
+    PassOn -> Forward <$> pass up role reading.kind question
+
+{- | A role's ruling on a question, read as this kind: one its row forwards
+too, where the forward would stay with the run ('sendUp').
+-}
+rule ::
+    Delivery -> Rung -> Kind -> Question -> Proposal -> Either Refusal Ruling
+rule up role reading question proposal = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
-    Forwards -> Left (MayNotRule role raised.kind)
+    Forwards -> case up of
+        AnswerSelf -> accept raised proposal
+        Up _ -> Left (MayNotRule role raised.kind)
     Answers -> accept raised proposal
     AnswersIf _ -> accept raised proposal
   where
     raised = raiseTo reading question
 
--- | A role passing a question, read as this kind, on to its parent.
-pass :: Rung -> Kind -> Question -> Either Refusal Question
-pass role reading question = case authority role raised.kind of
+-- | A role passing a question, read as this kind, on to whoever is above: never to the user once confirmed.
+pass :: Delivery -> Rung -> Kind -> Question -> Either Refusal Question
+pass up role reading question =
+    passOn role reading question >>= \raised -> case up of
+        AnswerSelf -> Left (ConfirmedRules raised.qid raised.kind)
+        Up _ -> Right raised
+
+{- | What the role's row alone allows of a pass, wherever it goes: a run's
+log replays a forward its stage refuses now ('pass').
+-}
+passOn :: Rung -> Kind -> Question -> Either Refusal Question
+passOn role reading question = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
     Forwards -> Right raised
     Answers -> forwardAnswered role raised
@@ -393,13 +450,14 @@ data Above
       TheCaller
     deriving stock (Eq, Show)
 
-{- | Where a role's own question goes: its own row first, then its principal.
+{- | Where a role's own question goes: its own row first, then where one it
+sends up goes ('sendUp').
 'FitsBreakdown' never holds for a run's own question: the 10x's own Confirm is of the breakdown
 itself, before any is confirmed. The LLM judges every other condition, and may
 still forward.
 -}
-ask :: Principal -> Rung -> Kind -> Delivery
-ask principal role kind = case authority role kind of
+ask :: Delivery -> Rung -> Kind -> Delivery
+ask up role kind = case authority role kind of
     Answers -> AnswerSelf
     AnswersIf RuleTest -> AnswerSelf
     AnswersIf FitsBreakdown -> up
@@ -408,21 +466,19 @@ ask principal role kind = case authority role kind of
     Forwards -> up
     -- Only the user's Fact cell, and the user runs no flow that asks.
     NeverAsked -> AnswerSelf
-  where
-    up = Up (deliver principal)
 
 -- | How a run's own question is sent: as its row says, or put to the user at once.
 data Route = ByRow | ToUser
     deriving stock (Eq, Show)
 
 {- | Where a run's own question goes on this route. Put to the user, it goes
-up from a row that may pass it on ('pass'), and is refused where the row
-answers it itself: a 'Fact' below the user.
+up from a row that may pass it on, and is refused where the row answers it
+itself: a 'Fact' below the user. Either way it goes up as 'sendUp' says.
 -}
-route :: Route -> Principal -> Rung -> Question -> Either Refusal Delivery
-route how principal role question = case how of
-    ByRow -> Right (ask principal role question.kind)
-    ToUser -> Up (deliver principal) <$ pass role question.kind question
+route :: Route -> Delivery -> Rung -> Question -> Either Refusal Delivery
+route how up role question = case how of
+    ByRow -> Right (ask up role question.kind)
+    ToUser -> up <$ passOn role question.kind question
 
 -- | Where a forwarded question goes: up to whoever started the run.
 deliver :: Principal -> Above
@@ -480,15 +536,25 @@ questionLine question =
         <> oneLineText question.text
 
 {- | A flow role's hand-back: its first line (#360's wire format), its run,
-then a line per ruling it made, so the reader sees each one (law Audit).
+the @Ruling IMPORTANT@ lines its tasks owe, then a line per ruling it made,
+so the reader sees each one (law Audit).
 -}
-handback :: Text -> RunId -> [Ruling] -> Text
-handback first run rulings = Text.unlines (first : ("Run: " <> runIdText run) : map rulingLine rulings)
+handback :: Text -> RunId -> [Text] -> [Ruling] -> Text
+handback first run important rulings =
+    Text.unlines
+        ( first
+            : ("Run: " <> runIdText run)
+            : important <> map rulingLine (byWeight rulings)
+        )
+
+-- | The rulings, 'Important' ones first, each weight in the order given.
+byWeight :: [Ruling] -> [Ruling]
+byWeight = sortOn (Down . (.proposal.weight))
 
 -- | As @state show@ lists one: what, why, and what it costs if wrong.
 rulingLine :: Ruling -> Text
 rulingLine ruling =
-    "Ruling "
+    rulingPrefix ruling.proposal.weight
         <> qidText ruling.qid
         <> " "
         <> kindName ruling.kind
@@ -499,6 +565,12 @@ rulingLine ruling =
         <> foldMap ((" - basis: " <>) . basisText) proposal.basis
   where
     proposal = ruling.proposal
+
+-- | How a ruling line of this weight opens: a hand-back's reader finds an 'Important' one by it.
+rulingPrefix :: Weight -> Text
+rulingPrefix = \case
+    Routine -> "Ruling "
+    Important -> "Ruling IMPORTANT "
 
 basisText :: Basis -> Text
 basisText = \case

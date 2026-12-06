@@ -57,7 +57,7 @@ let
     };
     merge = {
       runner = "inline";
-      task = "Merge: the review queue, the merge loop and the final audit, or a next round, as the 10x skill's Merge says.";
+      task = "Merge: the review queue, the merge loop and the final audit, or a next round, as the 10x skill's Merge says. An epic child merges once reviewed and green, with no approval wait; a PR to main waits for the user's approval.";
       tools = [ "shell" ];
       skills = [ "10x-engineer" ];
       prose = [ ];

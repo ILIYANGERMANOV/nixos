@@ -29,8 +29,11 @@ module State.Cli.Shell.World (
     delegating,
     untaskedChild,
     atWorktree,
+    later,
+    cdInto,
     addWorktree,
     removeWorktree,
+    deleteWorktreeDir,
     childWorktree,
     logged,
     loggedIn,
@@ -46,6 +49,7 @@ module State.Cli.Shell.World (
     appendUnread,
     appendSpan,
     appendEvent,
+    appendEventAfter,
     lessUnread,
     unknownType,
     newerStart,
@@ -56,6 +60,8 @@ module State.Cli.Shell.World (
     sessionStart,
     sessionStartIn,
     asSession,
+    contextOf,
+    denialOf,
     transcriptFile,
     handedBack,
     handedBackBy,
@@ -75,6 +81,7 @@ module State.Cli.Shell.World (
     typedSkill,
     agentStop,
     agentStopUsing,
+    agentStopSaying,
     leadStop,
     stopCall,
     Act (..),
@@ -95,10 +102,13 @@ module State.Cli.Shell.World (
     oneSliceTranscript,
     refinePasses,
     gathered,
+    atResearch,
+    hookEvent,
 ) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), decode, encode, object, (.=))
+import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
+import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -107,7 +117,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
-import Data.List (find)
+import Data.List (find, isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -117,14 +127,19 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
-import Data.Time (UTCTime (..), fromGregorian)
+import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Word (Word8)
 import Doubles.Clock (runClockFixed)
 import Doubles.Console (Streams (..), runConsoleCaptured)
 import Doubles.Environment (runEnvironmentGiven)
 import Doubles.FileSystem (Disk (..), runFileSystemInMemory)
 import Doubles.Gh (printedPr, runGhScripted)
-import Doubles.Git (Worktree (..), runGitMissing, runGitScripted)
+import Doubles.Git (
+    OtherTops (..),
+    Worktree (..),
+    runGitMissing,
+    runGitScripted,
+ )
 import Doubles.Log (
     Access (..),
     Runs,
@@ -161,7 +176,7 @@ import State.Run.Event (
 import State.Run.RunGen (breakdownArgs, plainTask)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
-import System.FilePath ((</>))
+import System.FilePath (splitDirectories, (</>))
 import Test.Hspec (expectationFailure)
 
 {- | Everything outside the process. The worktree's commits on @feat@ are
@@ -256,12 +271,13 @@ withDoubles ::
     World ->
     ((a, Streams), World)
 withDoubles input program w =
-    let ((opened, disk), streams) =
+    let (((opened, OtherTops others), disk), streams) =
             runPureEff
                 . runClockFixed w.clock
                 . runConsoleCaptured input
                 . runEnvironmentGiven w.env
                 . runState w.disk
+                . runState (OtherTops w.others)
                 . runFileSystemInMemory
                 . runGhScripted w.pr
                 . (if w.gitOnPath then runGitScripted (worktreeOf w) else runGitMissing)
@@ -272,7 +288,7 @@ withDoubles input program w =
                 $ program
         -- The double opens no file, so it refuses none.
         ((a, entropy), runs) = either (error . show) id opened
-     in ((a, streams), w {entropy, runs, disk})
+     in ((a, streams), w {entropy, runs, disk, others})
 
 worktreeOf :: World -> Worktree
 worktreeOf w =
@@ -286,7 +302,6 @@ worktreeOf w =
                 , if w.commits == 0 then "" else Text.pack (show w.commits) <> "\t0\tchange.txt\n"
                 )
             ]
-        , others = w.others
         , origin = w.origin
         }
 
@@ -314,7 +329,10 @@ askedQId world argv =
 startedRun :: IORef World -> IO Text
 startedRun world = startedIn world []
 
--- | @init@ with these arguments, in the worktree's notes unless they name others; the run's id.
+{- | @init@ with these arguments, in the worktree's notes unless they name
+others; the run's id. A run started in a worktree of its own is followed
+there, as its @cd@ line says: later calls run in it.
+-}
 startedIn :: IORef World -> [Text] -> IO Text
 startedIn world argv =
     ( succeeded
@@ -326,7 +344,16 @@ startedIn world argv =
     )
         >>= \case
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
+            [line, _, cd, "next: state next"]
+                | Just runId <- Text.stripPrefix "started " line
+                , Just top <- Text.stripPrefix "cd " cd -> do
+                    cdInto world (Text.unpack top)
+                    pure runId
             other -> fail ("not started: " <> show other)
+
+-- | Later calls run in this directory, as a @cd@ moves them: git finds the worktree it is in.
+cdInto :: IORef World -> FilePath -> IO ()
+cdInto world dir = modifyIORef' world $ \w -> w {disk = w.disk {cwd = dir}}
 
 -- | Requirements R1 and R2, @One@ and @Two@, added to the run here.
 addRequirements :: IORef World -> IO ()
@@ -395,14 +422,13 @@ childReview world parent groups judgement = do
     pure child
 
 {- | A child review run of this run, of the PR, with no hook: started in
-'childWorktree', where later calls run, at Low on a code tier, these
-requirement groups recorded, each reviewer it plants sent and handed back
-by the lead's records, then judged with these @judge.done@ arguments. The
-child's id.
+the parent's worktree, it works in one of its own, where later calls run,
+at Low on a code tier, these requirement groups recorded, each reviewer it
+plants sent and handed back by the lead's records, then judged with these
+@judge.done@ arguments. The child's id.
 -}
 childJudged :: IORef World -> Text -> [Text] -> [Text] -> IO Text
 childJudged world parent groups judgement = do
-    atWorktree world childWorktree
     -- A finished run's notes dir starts no other: a later child takes the next one free.
     taken <- (.disk.dirs) <$> readIORef world
     let fresh =
@@ -479,6 +505,10 @@ atWorktree world top = modifyIORef' world $ \w ->
             , disk = disk {dirs = disk.dirs <> Set.fromList [top, top </> ".git"], cwd = top}
             }
 
+-- | The clock moved on these seconds: later calls stamp and read the time so.
+later :: IORef World -> NominalDiffTime -> IO ()
+later world seconds = modifyIORef' world (\w -> w {clock = addUTCTime seconds w.clock})
+
 -- | Another worktree at this top, its git dir its top's @.git@; calls run where they did.
 addWorktree :: IORef World -> FilePath -> IO ()
 addWorktree world top = modifyIORef' world $ \w ->
@@ -497,6 +527,13 @@ removeWorktree world top = modifyIORef' world $ \w ->
             , disk =
                 disk {dirs = disk.dirs `Set.difference` Set.fromList [top, top </> ".git"]}
             }
+
+-- | The worktree at this top deleted by hand, as @rm -rf@ does: its directory gone, git still recording it until a prune.
+deleteWorktreeDir :: IORef World -> FilePath -> IO ()
+deleteWorktreeDir world top = modifyIORef' world $ \w ->
+    let disk = w.disk
+        within dir = splitDirectories top `isPrefixOf` splitDirectories dir
+     in w {disk = disk {dirs = Set.filter (not . within) disk.dirs}}
 
 -- | The log of the worktree's notes' run as written, decoded row by row; it must read.
 logged :: IORef World -> IO [Envelope]
@@ -588,9 +625,14 @@ appendSpan role =
 
 -- | The rows and this event after them, as a hook or an older kernel logs it.
 appendEvent :: Event -> [EventRow] -> [EventRow]
-appendEvent event rows =
+appendEvent = appendEventAfter 0
+
+-- | 'appendEvent', this long after the last row.
+appendEventAfter :: NominalDiffTime -> Event -> [EventRow] -> [EventRow]
+appendEventAfter after event rows =
     rows
-        <> [ eventRow e {source = Cli, seq = e.seq + 1, event = event}
+        <> [ eventRow
+                e {source = Cli, seq = e.seq + 1, ts = addUTCTime after e.ts, event = event}
            | lastRow <- take 1 (reverse rows)
            , Known e <- [decodeRow shipped lastRow]
            ]
@@ -654,6 +696,21 @@ hookEventIn cwd agent fields =
                 <> fields
             )
         )
+
+-- | The @context@ of the reply printed, if any.
+contextOf :: Ran -> Maybe Text
+contextOf = replyField "context"
+
+-- | The reason of the deny printed, if the hook denied the call.
+denialOf :: Ran -> Maybe Text
+denialOf said = case replyField "decision" said of
+    Just "deny" -> replyField "reason" said
+    _ -> Nothing
+
+replyField :: Text -> Ran -> Maybe Text
+replyField key said = case decodeStrictText (Text.concat said.out) of
+    Just (Object reply) | Just (String value) <- KeyMap.lookup (fromText key) reply -> Just value
+    _ -> Nothing
 
 -- | A hook event as another session of the harness, by its id, sends it.
 asSession :: Text -> LBS.ByteString -> LBS.ByteString
@@ -831,17 +888,26 @@ agentStop role agent = agentStopUsing role agent Null
 
 -- | 'agentStop', having used these tokens (@Null@: unknown).
 agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent = stopOf (object ["id" .= agent, "role" .= role])
+agentStopUsing role agent usage = stopOf (object ["id" .= agent, "role" .= role]) usage Null
+
+-- | 'agentStop', none running, its agent leaving this closing message.
+agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
+agentStopSaying role agent message = stopOf (object ["id" .= agent, "role" .= role]) Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString
-leadStop = stopOf Null Null
+leadStop = stopOf Null Null Null
 
-stopOf :: Value -> Value -> [Text] -> LBS.ByteString
-stopOf agent usage running =
+stopOf :: Value -> Value -> Value -> [Text] -> LBS.ByteString
+stopOf agent usage message running =
     hookEvent
         agent
-        ["event" .= String "agentStop", "running" .= running, "usage" .= usage]
+        [ "event" .= String "agentStop"
+        , "running" .= running
+        , "usage" .= usage
+        , "final_message" .= message
+        , "waits" .= ([] :: [Value])
+        ]
 
 -- | The lead's call stopping the agent of this id, done.
 stopCall :: Text -> LBS.ByteString
@@ -1013,6 +1079,10 @@ refinePasses =
     , Handback "reviewer" ready
     , Record ["present.done"]
     ]
+
+-- | At Balanced, the gather's research picked: a researcher's spawn is recorded here.
+atResearch :: [Act]
+atResearch = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 
 -- | The gather ended with no researcher open: its await goes on by itself to the notes.
 gathered :: [Act]

@@ -26,6 +26,7 @@ import State.Run.Ask (
     Question (..),
     Refusal (MustAnswer),
     Route (..),
+    Weight (..),
  )
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
@@ -466,11 +467,7 @@ spec = describe "State.Protocol.Advice" $ do
             map
                 finalLeads
                 [ []
-                ,
-                    [ Asked (Asking goOn (StateName "fix") Itself) mempty
-                    , Forwarded goOn.qid TheUser
-                    , Answered goOn.qid (Chose "stop") TheUser
-                    ]
+                , ruledStuck "stop"
                 ]
                 `shouldBe` [ []
                            ,
@@ -485,7 +482,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ( explainedAt
                     ( atPick
                         Balanced
-                        (stuckRounds ["A"] ["A"] <> answeredStuck "go on" <> [fixDone])
+                        (stuckRounds ["A"] ["A"] <> ruledStuck "go on" <> [fixDone])
                     )
                 )
                 `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
@@ -497,7 +494,7 @@ spec = describe "State.Protocol.Advice" $ do
             second <- forAll (Gen.subsequence ["A", "B", "C"])
             third <- forAll (Gen.subsequence ["A", "B", "C"])
             answer <- forAll (Gen.element ["go on", "stop", "change course"])
-            let answered = stuckRounds (same : first) (same : second) <> answeredStuck answer
+            let answered = stuckRounds (same : first) (same : second) <> ruledStuck answer
                 isStuck = \case
                     Ask Stuck _ -> True
                     _ -> False
@@ -791,7 +788,8 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ next
                     noFacts {ended = [runId "c1"]}
                     (tenXAt (t1 :| [t2]) (Spawned (childOf "c1" "t1") : said))
-              | said <- [[], [HandedBack (runId "c1") Nothing (Finished (oneLine "done"))]]
+              | said <-
+                    [[], [HandedBack (runId "c1") Nothing (Finished (oneLine "done") Routine)]]
               ]
                 `shouldBe` [ offering ["state handback engineer"]
                            , offering ["state record task t1 review <url>"]
@@ -802,7 +800,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "awaits a dependency's merge, not a park of its dependent" $ do
             let reviewed =
                     [ Spawned (childOf "c1" "t1")
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     , TaskMoved (refTo "t1") (InReview prUrl)
                     ]
             map
@@ -940,7 +938,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ do
                 let inReview =
                         [ Spawned (childOf "c1" "t1")
-                        , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                        , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                         , TaskMoved (refTo "t1") (InReview prUrl)
                         ]
                 map
@@ -948,6 +946,25 @@ spec = describe "State.Protocol.Advice" $ do
                     [inReview, inReview <> [TaskMoved (refTo "t1") (Merged prUrl)]]
                     `shouldBe` [ AwaitMerge ((TaskId "t1", Just prUrl) :| [])
                                , offering ["state record merge.done <url>", "state record merge.next_round"]
+                               ]
+        it
+            "records and awaits the merge of a task ruled IMPORTANT, by its child or the run, like any other"
+            $ do
+                let byChild =
+                        [ Spawned (childOf "c1" "t1")
+                        , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Important)
+                        ]
+                    byRun =
+                        fromChild
+                            <> [ RuledOn asks.qid ruling {weight = Important}
+                               , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                               ]
+                map
+                    (next noFacts . tenXAt (t1 :| []))
+                    [byChild, byRun, byChild <> [TaskMoved (refTo "t1") (InReview prUrl)]]
+                    `shouldBe` [ offering ["state record task t1 review <url>"]
+                               , offering ["state record task t1 review <url>"]
+                               , AwaitMerge ((TaskId "t1", Just prUrl) :| [])
                                ]
         {- parallel's identity law as a run sees it: @parallel g f@ is @traverse f@,
         so its results come back in the items' order, whatever order the
@@ -961,7 +978,7 @@ spec = describe "State.Protocol.Advice" $ do
                 let indices = map (Text.pack . show) [1 .. n]
                     task i = "t" <> i
                     back i =
-                        [ HandedBack (runId ("c" <> i)) Nothing (Finished (oneLine "PR"))
+                        [ HandedBack (runId ("c" <> i)) Nothing (Finished (oneLine "PR") Routine)
                         , TaskMoved (refTo (task i)) (InReview (Url ("pr" <> i)))
                         ]
                 handBacks <- forAll (Gen.shuffle indices)
@@ -978,7 +995,7 @@ spec = describe "State.Protocol.Advice" $ do
         it "spawns a task added at the merge" $ do
             let merged =
                     [ Spawned (childOf "c1" "t1")
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     , TaskMoved (refTo "t1") (Merged prUrl)
                     ]
             next noFacts (tenXAt (t1 :| []) (merged <> [TaskAdded 1 (plainTask "fix" [])]))
@@ -1002,7 +1019,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ( next noFacts
                     . tenXAt (t1 :| [t2])
                     . ( [ Spawned (childOf "c1" "t1")
-                        , HandedBack (runId "c1") Nothing (Finished (oneLine "done"))
+                        , HandedBack (runId "c1") Nothing (Finished (oneLine "done") Routine)
                         ]
                             <>
                       )
@@ -1026,6 +1043,36 @@ spec = describe "State.Protocol.Advice" $ do
         it "resumes a child with the ruling on its question" $
             next noFacts (tenXAt (t1 :| []) (fromChild <> [RuledOn asks.qid ruling]))
                 `shouldBe` Resume (runId "c1") "with the answer to c1:1: confirmed"
+        it
+            "resumes a child whose agent a restart lost as a fresh agent, with the answer"
+            $ map
+                (next noFacts . tenXAt (t1 :| []))
+                [ fromChild <> [Restarted, RuledOn asks.qid ruling]
+                , fromChild <> [RuledOn asks.qid ruling, Restarted]
+                ]
+                `shouldBe` replicate
+                    2
+                    ( Resume
+                        (runId "c1")
+                        "lost at a restart: a fresh engineer with its spawn prompt and the answer to c1:1: confirmed"
+                    )
+        it "resumes by message a child that asked again after its fresh agent started" $ do
+            let asks2 = Question (QId (runId "c1") 2) Design (oneLine "which queue?")
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    ( fromChild
+                        <> [ Restarted
+                           , RuledOn asks.qid ruling
+                           , Resumed (runId "c1") Nothing
+                           , HandedBack (runId "c1") Nothing (AsksUp asks2.qid)
+                           , Asked (Asking asks2 (StateName "engineers") (ChildRun (runId "c1"))) mempty
+                           , RuledOn asks2.qid ruling
+                           ]
+                    )
+                )
+                `shouldBe` Resume (runId "c1") "with the answer to c1:2: confirmed"
         it "resumes a child with the answer that came down for its question" $
             next
                 noFacts
@@ -1052,7 +1099,7 @@ spec = describe "State.Protocol.Advice" $ do
             let inCi =
                     [ Spawned (childOf "c1" "t1")
                     , TaskMoved (refTo "t1") (InCi prUrl)
-                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     ]
             (next noFacts (tenXAt (t1 :| []) inCi), due noFacts (tenXAt (t1 :| []) inCi))
                 `shouldBe` (AwaitOn Ci "https://pr/1", Nothing)
@@ -1154,7 +1201,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ deliver start (TriageStop (runId "c1") task (Stop Blocked "no access"))
               | task <- [Just (TaskId "t1"), Nothing]
               ]
-                `shouldBe` [ "RUN state retry t1 --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
+                `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
                            , "RUN state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
                            ]
 
@@ -1236,16 +1283,27 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` "AWAIT worker fixer span 7"
 
     describe "ownAsk" $ do
-        it "forwards a Design question to the user" $
-            byRow atImplement Design (oneLine "which store?")
-                `shouldBe` askedUp askUser TheUser
+        it "forwards a Design question to the user before the plan is confirmed" $
+            byRow atConfirm Design (oneLine "which store?")
+                `shouldBe` askedUp confirmStep askUser TheUser
+
+        it
+            "leaves a Design question bound for the user to the run once its plan is confirmed"
+            $ byRow atImplement Design (oneLine "which store?")
+                `shouldBe` ( which
+                           , [Asked (Asking which slicesAwait Itself) mempty]
+                           , "ANSWER yourself"
+                           )
 
         it "hands a Design question back to a parent run" $
             byRow
                 (runUnder child (knobs Balanced <> take 15 happyPath))
                 Design
                 (oneLine "which store?")
-                `shouldBe` askedUp "HANDBACK NEEDS_DECISION Design r7f2:1: which store?" (ParentRun parent)
+                `shouldBe` askedUp
+                    slicesAwait
+                    "HANDBACK NEEDS_DECISION Design r7f2:1: which store?"
+                    (ParentRun parent)
 
         it "forwards the Confirm to whoever started the run, at every Fuel" $
             [ line
@@ -1263,7 +1321,7 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "answers a Design question itself inside a 10x scope, where the unscoped run forwards it"
             $ [ line
-              | state <- [atImplement, inTenXScope]
+              | state <- [atConfirm, inTenXScope]
               , let (_, _, line) = byRow state Design (oneLine "which store?")
               ]
                 `shouldBe` [askUser, "ANSWER yourself"]
@@ -1282,12 +1340,29 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "sends a question its row answers to the user at once, asked and forwarded: up to a parent from a child"
             $ [ ownAsk state (QId state.run 1) ToUser Pick (oneLine "which rows?") mempty
-              | state <- [atImplement, runUnder child (knobs Balanced <> take 15 happyPath)]
+              | state <- [atConfirm, runUnder child (knobs Balanced <> take 15 happyPath)]
               ]
-                `shouldBe` [ Right (askedPick askUser TheUser)
+                `shouldBe` [ Right (askedPick confirmStep askUser TheUser)
                            , Right
-                                (askedPick "HANDBACK NEEDS_DECISION Pick r7f2:1: which rows?" (ParentRun parent))
+                                ( askedPick
+                                    slicesAwait
+                                    "HANDBACK NEEDS_DECISION Pick r7f2:1: which rows?"
+                                    (ParentRun parent)
+                                )
                            ]
+
+        it "leaves a question put to the user to the run once its plan is confirmed" $
+            fmap
+                (\(_, events, line) -> (events, line))
+                (ownAsk atImplement (QId run 1) ToUser Pick (oneLine "which rows?") mempty)
+                `shouldBe` Right
+                    (
+                        [ Asked
+                            (Asking (Question (QId run 1) Pick (oneLine "which rows?")) slicesAwait Itself)
+                            mempty
+                        ]
+                    , "ANSWER yourself"
+                    )
 
         it "refuses to send the user a question the run's row must answer itself" $
             ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?") mempty
@@ -1298,7 +1373,7 @@ spec = describe "State.Protocol.Advice" $ do
     asText =
         "notify the user, then write the question as your final text, with no tool call after it; then state answer r7f2:1 <answer>"
     askUser = "ASK user: " <> asText
-    noFacts = Facts Nothing Nothing []
+    noFacts = nothingRead
     withPr = noFacts {pr = Just (PullRequest draftPr IsDraft)}
     prUrl = Url "https://pr/1"
     draftPr = DraftPr prUrl (Branch "main") (Branch "b")
@@ -1317,7 +1392,9 @@ spec = describe "State.Protocol.Advice" $ do
             (oneLine "the plan holds")
             (oneLine "none")
             Nothing
+            Routine
     slicesAwait = StateName "implementers"
+    confirmStep = StateName "confirm"
     atImplement = runAt (knobs Balanced <> take 15 happyPath)
     -- An engineer run inlining 10x, at the scope's first state.
     inTenXScope =
@@ -1400,22 +1477,24 @@ spec = describe "State.Protocol.Advice" $ do
     fixed = [fixDone, stepTook (ReReviewRows sha)]
     -- Two review rounds picking these rows, at fix in the second.
     stuckRounds one two = [picked one] <> fixed <> [picked two]
-    answeredStuck answer =
+    -- Past its plan's confirm, the run rules on its own Stuck question.
+    ruledStuck answer =
         [ Asked (Asking goOn (StateName "fix") Itself) mempty
-        , Forwarded goOn.qid TheUser
-        , Answered goOn.qid (Chose answer) TheUser
+        , RuledOn
+            goOn.qid
+            (Proposal (oneLine answer) (oneLine "why") (oneLine "cost") Nothing Routine)
         ]
     -- A Design question the run's own row forwards: asked, then forwarded at once.
-    askedUp line above =
+    askedUp step line above =
         ( which
-        , [Asked (Asking which slicesAwait Itself) mempty, Forwarded which.qid above]
+        , [Asked (Asking which step Itself) mempty, Forwarded which.qid above]
         , line
         )
     -- A Pick question the run's own row answers, sent to the user at once.
-    askedPick line above =
+    askedPick step line above =
         let rows = Question (QId run 1) Pick (oneLine "which rows?")
          in ( rows
-            , [Asked (Asking rows slicesAwait Itself) mempty, Forwarded rows.qid above]
+            , [Asked (Asking rows step Itself) mempty, Forwarded rows.qid above]
             , line
             )
 
@@ -1464,6 +1543,8 @@ genFacts =
         <$> Gen.maybe (Gen.integral (Range.linear 0 300))
         <*> Gen.maybe genPullRequest
         <*> pure []
+        <*> pure []
+        <*> pure Nothing
 
 genPullRequest :: Gen PullRequest
 genPullRequest =

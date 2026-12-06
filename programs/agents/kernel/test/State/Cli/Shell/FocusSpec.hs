@@ -5,11 +5,10 @@ module State.Cli.Shell.FocusSpec (spec) where
 
 import Control.Monad ((<=<))
 import Data.Entity.Event (EventRow (..))
-import Data.IORef (IORef, modifyIORef')
+import Data.IORef (IORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Data.Time (NominalDiffTime, addUTCTime)
 import State.Cli.Shell.World
 import State.Run.Event (
     AgentRole (..),
@@ -267,18 +266,19 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                     `shouldBe` (["RUN state brief engineer"], True, 2, ["fix: state brief engineer"])
 
         it
-            "briefs an engineer child to record its Fuel line at fuel, and a 10x child that it runs at Max"
+            "briefs an engineer child to record its Fuel line after its init line, and a 10x child that it runs at Max"
             $ \world -> do
                 _ <- delegating world
 
                 engineer <- succeeded =<< state world ["brief", "engineer"]
                 tenX <- succeeded =<< state world ["brief", "10x"]
 
-                (take 1 (drop 3 engineer), take 1 (drop 3 tenX))
+                (afterInit engineer, afterInit tenX)
                     `shouldBe` (
-                                   [ "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
-                                   ]
-                               , ["Your run starts past fuel, at Max: record no fuel.set."]
+                                   ( False
+                                   , ["Then record the Fuel line: state record fuel.set <level>."]
+                                   )
+                               , (False, ["Your run starts past fuel, at Max: record no fuel.set."])
                                )
 
         it
@@ -410,6 +410,10 @@ spec = describe "a chief's request switch over the doubles" $ before newWorld $ 
                                )
   where
     untasked = filter ("untasked" `Text.isPrefixOf`)
+    -- Whether a line before the init line names fuel.set, and the lines after it.
+    afterInit brief =
+        let (heading, rest) = break ("state init" `Text.isPrefixOf`) brief
+         in (any ("fuel.set" `Text.isInfixOf`) heading, drop 1 rest)
 
 -- | A chief run in its architect request, a researcher at work: its span open.
 researching :: IORef World -> IO ()
@@ -480,6 +484,3 @@ finishRequest world =
           ] ::
             [[Text]]
         )
-
-later :: IORef World -> NominalDiffTime -> IO ()
-later world seconds = modifyIORef' world (\w -> w {clock = addUTCTime seconds w.clock})

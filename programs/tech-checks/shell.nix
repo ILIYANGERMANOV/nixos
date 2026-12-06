@@ -1,4 +1,9 @@
-{ pkgs, claude }:
+{
+  pkgs,
+  claude,
+  # The installed `state`: the harness-dry-run suites write a real run store.
+  state,
+}:
 let
   inherit (pkgs) lib;
 
@@ -20,6 +25,11 @@ let
     touchSsh = lib.getExe yubikey.ssh;
   };
   handy = import ../handy { inherit pkgs; };
+  harnessDryRun = import ../harness-dry-run {
+    inherit pkgs;
+    inherit (claude) kategory;
+    claude-code = claude.factory.unwrapped;
+  };
   keyedJsonUpdate = import ../keyed-json { inherit pkgs; };
 
   # Same text and same shellcheck phase, without building what the text names:
@@ -55,11 +65,14 @@ let
     file: file.hasExt "nix"
   ) root) ./shell-limits-check.nix;
 
-  # Plus the fragment list load.bats assembles the Claude wrapper from.
+  # Plus the fragment list load.bats assembles the Claude wrapper from, and
+  # the factory's trust.sh, which relay.bats assembles claude-relay with.
   scriptSuites = source (
-    lib.fileset.union (lib.fileset.fileFilter (file: file.name == "fragments") (
-      root + "/programs/claude-code"
-    )) (lib.fileset.difference shellFiles (root + "/programs/software-factory"))
+    lib.fileset.unions [
+      (lib.fileset.fileFilter (file: file.name == "fragments") (root + "/programs/claude-code"))
+      (lib.fileset.difference shellFiles (root + "/programs/software-factory"))
+      (import ../software-factory { inherit pkgs lib; }).trustScript
+    ]
   );
   githubSource = source (root + "/.github");
   shellSource = source shellFiles;
@@ -255,6 +268,9 @@ in
           pkgs.git
           # ghcid.sh finds its daemon with pgrep.
           pkgs.procps
+          # harness-dry-run.sh serialises runs with it.
+          pkgs.flock
+          state
         ];
       }
       ''
@@ -267,10 +283,21 @@ in
   # `claude`, and yubikey's private scripts are reached through references, which
   # is why those build for real.
   shell-embedded = pkgs.linkFarmFromDrvs "shell-embedded" (
-    map dry (claude.packages ++ [ claude.factory.wrapper ])
+    map dry (
+      claude.packages
+      ++ [
+        claude.factory.wrapper
+        claude.factory.relay
+        claude.wake
+      ]
+    )
     ++ [
       typos.cli
       tempFactory.cli
+      (dry harnessDryRun.cli)
+      harnessDryRun.gh
+      harnessDryRun.relay
+      harnessDryRun.verify
       handy.apply
       keyedJsonUpdate
       yubikey.ssh

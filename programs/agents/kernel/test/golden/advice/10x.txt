@@ -213,5 +213,5 @@ HANDBACK AWAIT merge t1 t2
   Rounds: 0 of 15 used, 15 left
   task t1: not started, tries 0
   task t2: not started, tries 0
-Merge: the review queue, the merge loop and the final audit, or a next round, as the 10x skill's Merge says.
+Merge: the review queue, the merge loop and the final audit, or a next round, as the 10x skill's Merge says. An epic child merges once reviewed and green, with no approval wait; a PR to main waits for the user's approval.
 

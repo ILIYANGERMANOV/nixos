@@ -186,10 +186,21 @@ area's rule files.
 ## Review
 
 `review` spawns a review-lead on the code, branch or PR the talk names,
-under the Fuel's Reviewers cap. Its prompt is `state brief review-lead` plus
-the step's task and the target. Relay its findings into the talk as it hands
-back, each at its level: a broken law is `[Design]`, a layer breach
-`[Architecture]`, a bug `[Code]`.
+under the Fuel's Reviewers cap. Its prompt is `state brief review-lead`,
+filled in, plus the step's task. Fill in its init line:
+
+- **What it reviews.** A branch with a PR: `--pr <url>`. With no PR:
+  `--base <its base>`, which reviews this worktree's HEAD against it.
+- **`<dir>`** is a fresh notes dir per review-lead, as two on one dir
+  resume one run: `/tmp/review-<owner>-<repo>-<slug>-<n>/`.
+- **Requirements.** The child judges your run's requirements. Before you
+  spawn it, record the talk's concerns it checks, each as
+  `state requirement add --source decision "<concern>"`.
+
+The review-lead runs the line as written, from any directory: a child
+review run in a worktree of its own. Relay its
+findings into the talk as it hands back, each at its level: a broken law is
+`[Design]`, a layer breach `[Architecture]`, a bug `[Code]`.
 
 ## Deliver
 
@@ -239,8 +250,11 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
 
    Its `state init --parent <run>` moves this run back to the talk.
 3. **Manage.** The talk goes on while it builds.
-   - Its questions come to your `state pending`: answer, park or rule each.
-     A Design or Scope call is the user's: ask it as for any `ASK`.
+   - Its questions come to your `state pending`: rule each. Its brief is
+     confirmed, so `state pending` offers only `state rule`, with its why and
+     cost, `--important` on a dangerous one, as
+     `~/.claude/skills/engineer/references/blockers.md` lists. Your own
+     `discuss` questions still go to the user.
    - CI and an answer that could not reach its run: as the **Delegate**
      rule's CI and Answers bullets in `~/.claude/skills/chief/SKILL.md`
      say.
@@ -296,7 +310,9 @@ whether to go on: yes is `state record extend <why>`, no is
   `<notes>/notes.md`: the run ends naming it.
 - **Context budget.** At it, run `state note --topic <t> "<text>"` for what
   matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line and rerun it. Then tell the user
+  "<step>"`; refused, run each `fix:` line and rerun it. Then run the whole
+  `RUN` line the handover ends with in Bash, as written: it launches the
+  successor. Only when it ends with no launch line, tell the user
   `/architect resume <run>`.
 - **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
   permission wall, slow CI) when you hit it: `state record gap --kind <k>

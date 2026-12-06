@@ -5,10 +5,11 @@ as JSON on stdout, or nothing, which allows:
 
     stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
              tool, call, input, output, source, request_model, history, context,
-             skill, running, usage}
+             skill, running, usage, final_message, error_type, detail, reason,
+             context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
             sessionStart, afterTool, agentStart, promptExpansion: {context}
-            agentStop: dropped
+            agentStop, agentError, sessionEnded: dropped
 
 `agent` is null for the lead; a subagent's `id` is null when its agent gives
 none, and its `role` null when its agent names none. `tool` is `other` for a tool the vocabulary has no name for, which
@@ -35,25 +36,44 @@ agentStop carry the tokens the agent's own requests used, its subagents' aside
 (`usage`), `null` when unknown and on every other beforeTool:
 
     usage: {input_tokens?, output_tokens?, cache_read_input_tokens?,
-            cache_write_input_tokens?} | null
+            cache_write_input_tokens?, context_peak_tokens?} | null
 
-`input_tokens` counts the cached ones too. A count the harness does not report
-is left out, never 0.
+`input_tokens` counts the cached ones too. `context_peak_tokens` is the most
+context one of those requests sent, its cached tokens too: how full the
+agent's context got. A count the harness does not report is left out, never 0.
 
 `agentStart` is a subagent starting, its `agent` never null; `promptExpansion`
 is a typed `/skill` expanding into the prompt, `skill` its name. `agentStop`
 is an agent stopping, handed back or not, the lead too (`agent` null);
 `running` is the ids of the session's background agents still running, which
-at a subagent's own stop may still list it. None of the three has a tool, so
-none has `tool`, `input` or `output`.
+at a subagent's own stop may still list it, and `waits` the harness's
+watchdog waits in the agent's last turn, oldest first, [] when there were
+none or the backend cannot tell:
+
+    waits: [{start_time, end_time, attempts, http_response_status_code}]
+
+A wait runs from its first failed attempt (`start_time`) to the reply that
+ended it, or its last attempt when none did (`end_time`), both UTC as
+`YYYY-MM-DDTHH:MM:SS.mmmZ`. `attempts` counts its failed attempts, at least
+1, and `http_response_status_code` is the HTTP status the last one with a
+status got. `agentError` is an agent whose
+request failed for good, the lead too: no agentStop follows it. Its
+`error_type` is one of the vocabulary's `errors`, which a backend maps its
+harness's errors to (`unknown` for one it does not know), and `detail` the
+harness's error text, "" when it gives none. `sessionEnded` is the session
+ending, its `agent` null and its `reason` one of the vocabulary's
+`endReasons`, its `context_peak_tokens` that of the session's main agent,
+`null` when unknown. None of these has a tool, so none has `tool`, `input` or
+`output`.
 
 A sessionStart, afterTool, agentStart or promptExpansion hook only adds
 context: the session or subagent has started and the tool has run, so there
 is nothing left to deny or rewrite, and a typed skill is the person's own
 request, which no hook refuses. Each kind of event has its own result type,
-so a deny there cannot even be built. An agentStop hook runs for its effect
-alone: the agent has stopped, so the backend hands no context on and what the
-hook prints is dropped.
+so a deny there cannot even be built. An agentStop, agentError or
+sessionEnded hook runs for its effect alone: the agent has stopped, or the
+session ended, so the backend hands no context on and what the hook prints is
+dropped.
 
 An agent's backend translates its own hook format to an `Event`, hands it to
 `dispatch_verdict` or `dispatch_note` with the hooks declared for that event,
@@ -69,6 +89,7 @@ import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import reduce
 from pathlib import Path
@@ -94,6 +115,8 @@ class EventName(StrEnum):
     AGENT_START = "agentStart"
     PROMPT_EXPANSION = "promptExpansion"
     AGENT_STOP = "agentStop"
+    AGENT_ERROR = "agentError"
+    SESSION_ENDED = "sessionEnded"
 
 
 class Tool(StrEnum):
@@ -110,11 +133,37 @@ class Tool(StrEnum):
 
 
 class Source(StrEnum):
-    """Why a session started: a new one, a resumed one, or one just compacted."""
+    """Why a session started: a new one, a resumed one, one just compacted, or
+    one a /clear opened in place of the old."""
 
     STARTUP = "startup"
     RESUME = "resume"
     COMPACT = "compact"
+    CLEAR = "clear"
+
+
+class ErrorKind(StrEnum):
+    """Why an agent's request failed, in no harness's words; OpenTelemetry's
+    `error.type`."""
+
+    RATE_LIMITED = "rate_limited"
+    AUTH_FAILED = "auth_failed"
+    ACCOUNT_BLOCKED = "account_blocked"
+    INVALID_REQUEST = "invalid_request"
+    SERVER_ERROR = "server_error"
+    OUTPUT_LIMIT = "output_limit"
+    UNKNOWN = "unknown"
+
+
+class EndReason(StrEnum):
+    """Why a session ended: the person cleared it, resumed another, logged out
+    or exited, or else."""
+
+    CLEARED = "cleared"
+    RESUMED = "resumed"
+    LOGGED_OUT = "logged_out"
+    EXITED = "exited"
+    OTHER = "other"
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,12 +188,35 @@ class ContextSize:
 @dataclass(frozen=True, slots=True)
 class Usage:
     """The tokens an agent's own requests used; a count not reported is None,
-    never 0. `input` includes the cached tokens."""
+    never 0. `input` includes the cached tokens; `context_peak` is the most
+    context one request sent, its cached tokens too."""
 
     input: int | None = None
     output: int | None = None
     cache_read: int | None = None
     cache_write: int | None = None
+    context_peak: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WatchdogWait:
+    """The harness retried a failing request from `start` until a reply came
+    at `end`: `attempts` failed, at least 1, the last with HTTP `status`, 100
+    to 599. `end` is never before `start`. Build it with `watchdog_wait`."""
+
+    start: datetime
+    end: datetime
+    attempts: int
+    status: int
+
+
+def watchdog_wait(
+    start: datetime, end: datetime, attempts: int, status: int
+) -> WatchdogWait | None:
+    """A wait, unless it ends before it starts, has no attempt or no HTTP
+    status (RFC 9110 s15): the kernel refuses any such one."""
+    valid = end >= start and attempts >= 1 and 100 <= status <= 599  # noqa: PLR2004 - the RFC's bounds
+    return WatchdogWait(start, end, attempts, status) if valid else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,7 +298,10 @@ class PromptExpansion:
 class AgentStop:
     """An agent stops, the lead when `agent` is None. `running` is the
     session's background agents still running, maybe the stopping one;
-    `usage` the tokens its own requests used, None when unknown."""
+    `usage` the tokens its own requests used, None when unknown;
+    `final_message` its closing text, None when it left none or the harness
+    gives none; `waits` the watchdog's waits in its last turn, oldest first.
+    It is no hand-back: a hand-back is a call of its own."""
 
     session: SessionId
     cwd: Path
@@ -235,14 +310,60 @@ class AgentStop:
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
+    final_message: str | None = field(default=None, kw_only=True)
+    waits: tuple[WatchdogWait, ...] = field(default=(), kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class AgentError:
+    """An agent's request failed for good, the lead's when `agent` is None: it
+    stops with no hand-back, and no AgentStop follows. `detail` is the
+    harness's error text, "" when it gives none."""
+
+    session: SessionId
+    cwd: Path
+    agent: Agent | None
+    kind: ErrorKind
+    detail: str
+    harness: Harness = field(kw_only=True)
+    transcript: Path | None = field(default=None, kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEnded:
+    """The session ended. It is no agent's: the wire's `agent` is null.
+    `context_peak` is the most context one of its main agent's requests sent,
+    None when unknown."""
+
+    session: SessionId
+    cwd: Path
+    reason: EndReason
+    harness: Harness = field(kw_only=True)
+    transcript: Path | None = field(default=None, kw_only=True)
+    context_peak: int | None = field(default=None, kw_only=True)
 
 
 type Event = (
-    SessionStart | BeforeTool | AfterTool | AgentStart | PromptExpansion | AgentStop
+    SessionStart
+    | BeforeTool
+    | AfterTool
+    | AgentStart
+    | PromptExpansion
+    | AgentStop
+    | AgentError
+    | SessionEnded
 )
 
-# The events a hook cannot deny: it adds context, or at agentStop nothing.
-type Observed = SessionStart | AfterTool | AgentStart | PromptExpansion | AgentStop
+# The events a hook cannot deny: it adds context, or at an end nothing.
+type Observed = (
+    SessionStart
+    | AfterTool
+    | AgentStart
+    | PromptExpansion
+    | AgentStop
+    | AgentError
+    | SessionEnded
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,7 +481,14 @@ def joined(first: str | None, second: str | None) -> str | None:
 
 def matches(hook: Hook, event: Event) -> bool:
     match event:
-        case SessionStart() | AgentStart() | PromptExpansion() | AgentStop():
+        case (
+            SessionStart()
+            | AgentStart()
+            | PromptExpansion()
+            | AgentStop()
+            | AgentError()
+            | SessionEnded()
+        ):
             return True
         case BeforeTool(tool=tool) | AfterTool(tool=tool):
             match hook.tools:
@@ -420,7 +548,7 @@ def hooks_for(manifest: Manifest, event: Event) -> tuple[Hook, ...]:
     return manifest.get(event_name(event), ())
 
 
-def event_name(event: Event) -> EventName:
+def event_name(event: Event) -> EventName:  # noqa: PLR0911 - one return per event
     match event:
         case SessionStart():
             return EventName.SESSION_START
@@ -434,6 +562,10 @@ def event_name(event: Event) -> EventName:
             return EventName.PROMPT_EXPANSION
         case AgentStop():
             return EventName.AGENT_STOP
+        case AgentError():
+            return EventName.AGENT_ERROR
+        case SessionEnded():
+            return EventName.SESSION_ENDED
 
 
 def parse_manifest(text: str) -> Manifest:
@@ -466,7 +598,7 @@ def parse_command(command: list[Json]) -> tuple[str, ...]:
     return tuple(as_str(arg) for arg in command)
 
 
-def parse_event(text: str) -> Event:
+def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
     """What a hook reads on stdin. An unknown event, tool or source is an error."""
     match parse_json(text):
         case {
@@ -581,6 +713,8 @@ def parse_event(text: str) -> Event:
             "transcript_path": transcript,
             "running": list() as running,
             "usage": usage,
+            "final_message": None | str() as final_message,
+            "waits": list() as waits,
         }:
             return AgentStop(
                 SessionId(session),
@@ -590,10 +724,49 @@ def parse_event(text: str) -> Event:
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
                 usage=parse_usage(usage),
+                final_message=final_message,
+                waits=tuple(parse_wait(wait) for wait in waits),
+            )
+        case {
+            "event": "agentError",
+            "session": str(session),
+            "cwd": str(cwd),
+            "agent": agent,
+            "harness": str(harness),
+            "transcript_path": transcript,
+            "error_type": str(kind),
+            "detail": str(detail),
+        }:
+            return AgentError(
+                SessionId(session),
+                Path(cwd),
+                parse_agent(agent),
+                ErrorKind(kind),
+                detail,
+                harness=Harness(harness),
+                transcript=parse_transcript(transcript),
+            )
+        case {
+            "event": "sessionEnded",
+            "session": str(session),
+            "cwd": str(cwd),
+            "agent": None,
+            "harness": str(harness),
+            "transcript_path": transcript,
+            "reason": str(reason),
+            "context_peak_tokens": peak,
+        }:
+            return SessionEnded(
+                SessionId(session),
+                Path(cwd),
+                EndReason(reason),
+                harness=Harness(harness),
+                transcript=parse_transcript(transcript),
+                context_peak=parse_count(peak),
             )
         case _:
             raise ValueError(
-                "not a sessionStart, beforeTool, afterTool, agentStart, promptExpansion or agentStop event"
+                "not a sessionStart, beforeTool, afterTool, agentStart, promptExpansion, agentStop, agentError or sessionEnded event"
             )
 
 
@@ -646,6 +819,7 @@ USAGE_KEYS = (
     "output_tokens",
     "cache_read_input_tokens",
     "cache_write_input_tokens",
+    "context_peak_tokens",
 )
 
 
@@ -658,6 +832,45 @@ def parse_usage(usage: Json) -> Usage | None:
             return Usage(*(parse_count(usage.get(key)) for key in USAGE_KEYS))
         case _:
             raise ValueError(f"not a usage: {usage!r}")
+
+
+def parse_wait(wait: Json) -> WatchdogWait:
+    match wait:
+        case {
+            "start_time": str(start),
+            "end_time": str(end),
+            "attempts": int(attempts),
+            "http_response_status_code": int(status),
+        } if (
+            not isinstance(attempts, bool)
+            and not isinstance(status, bool)
+            and (
+                parsed := watchdog_wait(
+                    parse_time(start), parse_time(end), attempts, status
+                )
+            )
+            is not None
+        ):
+            return parsed
+        case _:
+            raise ValueError(f"not a watchdog wait: {wait!r}")
+
+
+# The one form the kernel reads a time in: UTC to the millisecond.
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
+def parse_time(time: str) -> datetime:
+    parsed = datetime.strptime(time, TIME_FORMAT).replace(tzinfo=UTC)
+    if emit_time(parsed) != time:
+        raise ValueError(f"not a UTC time to the millisecond: {time!r}")
+    return parsed
+
+
+def emit_time(time: datetime) -> str:
+    """`time` in UTC, cut to the millisecond."""
+    utc = time.astimezone(UTC)
+    return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
 
 
 def parse_count(count: Json) -> int | None:
@@ -680,23 +893,37 @@ def parse_context_size(context: Json) -> ContextSize | None:
             raise ValueError(f"not a context size: {context!r}")
 
 
-def emit_event(event: Event) -> str:
+def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
     common: JsonObject = {
         "event": event_name(event).value,
         "session": event.session,
         "cwd": str(event.cwd),
-        "agent": emit_agent(event.agent),
+        "agent": emit_agent(caller(event)),
         "harness": event.harness,
         "transcript_path": None if event.transcript is None else str(event.transcript),
     }
     match event:
         case AgentStart():
             return json.dumps(common)
+        case AgentError(kind=kind, detail=detail):
+            return json.dumps(common | {"error_type": kind.value, "detail": detail})
+        case SessionEnded(reason=reason, context_peak=peak):
+            return json.dumps(
+                common | {"reason": reason.value, "context_peak_tokens": peak}
+            )
         case PromptExpansion(skill=skill, args=args):
             return json.dumps(common | {"skill": skill, "args": args})
-        case AgentStop(running=running, usage=usage):
+        case AgentStop(
+            running=running, usage=usage, final_message=final_message, waits=waits
+        ):
             return json.dumps(
-                common | {"running": list(running), "usage": emit_usage(usage)}
+                common
+                | {
+                    "running": list(running),
+                    "usage": emit_usage(usage),
+                    "final_message": final_message,
+                    "waits": [emit_wait(wait) for wait in waits],
+                }
             )
         case SessionStart(source=source, model=model):
             return json.dumps(common | {"source": source.value, "request_model": model})
@@ -728,6 +955,23 @@ def emit_event(event: Event) -> str:
             )
 
 
+def caller(event: Event) -> Agent | None:
+    """The agent an event is of: a session's end is no agent's."""
+    match event:
+        case SessionEnded():
+            return None
+        case (
+            SessionStart()
+            | BeforeTool()
+            | AfterTool()
+            | AgentStart()
+            | PromptExpansion()
+            | AgentStop()
+            | AgentError()
+        ):
+            return event.agent
+
+
 def emit_agent(agent: Agent | None) -> Json:
     match agent:
         case None:
@@ -741,12 +985,27 @@ def emit_usage(usage: Usage | None) -> Json:
         case None:
             return None
         case Usage():
-            counts = (usage.input, usage.output, usage.cache_read, usage.cache_write)
+            counts = (
+                usage.input,
+                usage.output,
+                usage.cache_read,
+                usage.cache_write,
+                usage.context_peak,
+            )
             return {
                 key: count
                 for key, count in zip(USAGE_KEYS, counts, strict=True)
                 if count is not None
             }
+
+
+def emit_wait(wait: WatchdogWait) -> Json:
+    return {
+        "start_time": emit_time(wait.start),
+        "end_time": emit_time(wait.end),
+        "attempts": wait.attempts,
+        "http_response_status_code": wait.status,
+    }
 
 
 def emit_context_size(context: ContextSize | None) -> Json:

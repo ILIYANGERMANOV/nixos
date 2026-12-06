@@ -12,6 +12,7 @@ module State.Protocol.Record (
     depsOf,
     recordCommand,
     Option (..),
+    Starts (..),
     commandOption,
     recordOption,
     goes,
@@ -205,17 +206,27 @@ recordCommand event =
     name = eventText event
     step = snd (unqualify name)
 
-{- | One way on from where the run is: the exact command, and what taking
-it means, where the run goes next among it. An option that spawns names
-the agent, not how it runs: whether in the background is the run's
-interface's to say, told when the option is printed.
+{- | One way on from where the run is: the exact command, what taking it
+means, where the run goes next among it, and the work it starts.
 -}
-data Option = Option {command :: Text, means :: Text, spawns :: Bool}
+data Option = Option {command :: Text, means :: Text, starts :: Starts}
+    deriving stock (Eq, Show)
+
+{- | The work taking an option starts: handover mode holds back all but
+'StartsNothing'. A spawn names the agent, not how it runs: whether in the
+background is the run's interface's to say, told when the option is printed.
+-}
+data Starts
+    = StartsNothing
+    | -- | An agent, spawned as the run records the option.
+      SpawnsAgent
+    | -- | A child run's lead, spawned from the brief the command prints.
+      BriefsChild
     deriving stock (Eq, Show)
 
 -- | An option taken by running its command.
 commandOption :: Text -> Text -> Option
-commandOption command means = Option command means False
+commandOption command means = Option command means StartsNothing
 
 -- | The record of an event along its edge, saying where the run goes.
 recordOption :: OpenGraph -> EventName -> Edge Node -> Option
@@ -252,12 +263,13 @@ the run on.
 -}
 spawnChildOption :: FlowName -> Option
 spawnChildOption flow =
-    commandOption
+    Option
         ("state brief " <> roleText (Role.role flow).name)
         ( "fill it in and spawn "
             <> spawned
             <> "; record nothing - the child's state init --parent moves this run on"
         )
+        BriefsChild
   where
     spawned = case flow of
         -- The chief's delegate may be a 10x.

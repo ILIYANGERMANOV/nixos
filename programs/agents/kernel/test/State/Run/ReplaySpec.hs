@@ -24,7 +24,7 @@ import State.Category.Graph (OpenGraph)
 import State.Cli.Resume qualified as Resume
 import State.Cli.View (showRun)
 import State.Golden (golden)
-import State.Protocol.Advice (Facts (..), advise)
+import State.Protocol.Advice (advise, nothingRead)
 import State.Protocol.Printed (printed)
 import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Run.Event (
@@ -35,7 +35,7 @@ import State.Run.Event (
     stepTook,
  )
 import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
-import State.Run.RunGen (g, loadSteps, reviewGraph, tenXGraph)
+import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
 import State.Step.Review (Outcome (PickFinal))
 import State.Table (Steps)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe)
@@ -66,6 +66,52 @@ spec = describe "an in-flight log, as stored" $ do
     whose await goes on by itself.
     -}
     awaited <- runIO (stored "review-awaited")
+    {- An architect run that parked a forwarded question, reached out, then
+    logged its answer, a note and a report: the rows the live store holds
+    after out.
+    -}
+    afterOut <- runIO (stored "architect-logged-after-out")
+    {- An engineer run that stopped at gather with a question to triage, one
+    forwarded and one parked, then logged its gaps' moves and was reopened.
+    -}
+    reopened <- runIO (stored "engineer-stopped-reopened")
+    {- A 10x lead and its child, as the binary logged them: the lead's session
+    restarted, the child stopped to re-plan, the lead stopped and reopened,
+    then reopened the child under its id; the child's reopened keyed by the
+    lead's hook.
+    -}
+    childReopenedLead <- runIO (stored "10x-child-reopened")
+    childReopened <- runIO (stored "engineer-child-reopened")
+    it
+        "replays a lead that reopened its stopped child: the child runs again, waiting on the lead to rejoin it"
+        ( golden
+            "replay/10x-child-reopened.txt"
+            (views steps tenXGraph (replayed tenXGraph childReopenedLead))
+        )
+    it
+        "replays a child its lead reopened to the live run where it stopped"
+        ( golden
+            "replay/engineer-child-reopened.txt"
+            (views steps g (replayed g childReopened))
+        )
+    it
+        "replays a finished run's answer, note and artifact logged after out, still at out"
+        ( golden
+            "replay/architect-logged-after-out.txt"
+            (views steps architectGraph (replayed architectGraph afterOut))
+        )
+    it
+        "replays gap moves logged after a stop, the run still stopped where it stopped"
+        ( golden
+            "replay/engineer-stopped-gaps-moved.txt"
+            (views steps g (replayed g (rowsUpTo 14 reopened)))
+        )
+    it
+        "replays a stop then a reopen to the live run at the stopping step, its pending, forwarded and parked questions back"
+        ( golden
+            "replay/engineer-stopped-reopened.txt"
+            (views steps g (replayed g reopened))
+        )
     it
         "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
         ( golden
@@ -150,7 +196,7 @@ views steps graph (logged, state) =
         [ "== state show"
         , showRun steps graph state (fst (unvoided (toList logged)))
         , "== state next"
-        , printed state (advise steps graph (Facts Nothing Nothing []) state)
+        , printed state (advise steps graph nothingRead state)
         , "== state resume"
         , Resume.packet (Resume.Input state logged Map.empty)
         ]

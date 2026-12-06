@@ -42,14 +42,15 @@ data Upcaster
       PickVerdictsByText
     deriving stock (Eq, Show)
 
-{- | What this kernel ships: no alias; @await_reviewers.done@ retired, as
-the reviewers' await now goes on by itself and its row carried nothing; the
-picks' upcaster.
+{- | What this kernel ships: @context_warned@ read as @hard_stop_crossed@,
+its name while #649 was built, whose probe runs logged it; @await_reviewers.done@
+retired, as the reviewers' await now goes on by itself and its row carried
+nothing; the picks' upcaster.
 -}
 shipped :: Upcasts
 shipped =
     Upcasts
-        { aliases = Map.empty
+        { aliases = Map.singleton "context_warned" "hard_stop_crossed"
         , retired = Set.fromList ["await_reviewers.done"]
         , upcasters =
             Map.fromList

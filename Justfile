@@ -105,8 +105,8 @@ _build-checks pattern:
     echo "All good (${#checks[@]})"
 
 # The ceilings, in tokens (ceil(bytes / 4)), live in programs/agents/budget.json
-# and programs/claude-code/budget/budget.json; checks.claude-config fails above
-# them.
+# and programs/claude-code/budget/budget.json. Above one, checks.claude-config
+# and this recipe fail, naming each OVER row; `shared` is what every role loads.
 #
 # Print instruction, skill listing and per-agent sizes against their ceilings
 skill-budget:
@@ -147,10 +147,11 @@ bats-repeat file n="20":
     nix develop ".#checks.$system.shell-tests" -c bash -c \
       'for i in $(seq "$1"); do bats "$2" || { echo "failed on run $i of $1" >&2; exit 1; }; done' _ {{ n }} {{ file }}
 
-# Run all checks (lint + architecture + format + spell + flake check)
+# Run all checks (lint + architecture + format + spell + skill budget + flake check)
 check:
     just lint
     just architecture
     just format --ci
     just typos
+    just skill-budget
     nix flake check
