@@ -1878,7 +1878,7 @@ tierOf argv = \case
                 BadInput
                 "--tier"
                 ("a note or artifact names its tier: " <> choices tierText)
-                (fmap fix (minBound :| drop 1 [minBound .. maxBound]))
+                (fmap fix (minBound :| [succ minBound ..]))
             )
   where
     fix tier =

@@ -115,7 +115,7 @@ rows trace =
         [ labelInsert (LabelRow e.run e.seq label)
         | label <- Set.toList (labelsOf e.event)
         ]
-    -- The line's latest tier, as the final state folds it; the tier it was logged at, should the state lack it.
+    -- The line's latest tier in the final state, else the one it was logged at.
     tierAt n logged = fromMaybe logged (Map.lookup n final.tiers)
     -- A void drops the line an artifact names as its source or span: the row names none.
     registered = Set.fromList [e.seq | e <- lines', ArtifactLogged {} <- [e.event]]

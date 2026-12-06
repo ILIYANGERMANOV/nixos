@@ -394,8 +394,8 @@ data RunState = RunState
     , corrections :: Map Natural Correction
     -- ^ Every correction @adjust@ recorded, by its line's seq: 'correction' reads the current one.
     , tiers :: Map Natural Tier
-    {- ^ Each live note's and artifact's tier, by its line's seq: the one it
-    was logged at, else the latest @retiered@ naming it. A voided one is absent.
+    {- ^ Each live note's and artifact's tier, by its line's seq: the latest
+    @retiered@ naming it, else the one it was logged at. A voided one is absent.
     -}
     , agreed :: Agreed
     -- ^ What the user confirmed of the plan round: the 10x's next round plans anew.
