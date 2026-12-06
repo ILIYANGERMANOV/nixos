@@ -3,6 +3,19 @@
 # derivation must equal them. A change here is a reviewed change to what a
 # role may do.
 {
+  align-plan = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   checker = {
     capabilities = [
       "read"
@@ -38,6 +51,7 @@
       "ask"
       "await"
       "notify"
+      "spawn:align-plan"
       "spawn:checker"
       "spawn:ci-fixer"
       "spawn:fixer"
@@ -48,7 +62,6 @@
       "spawn:refactorer"
       "spawn:researcher"
       "spawn:review-lead"
-      "spawn:reviewer"
       "spawn:simplify-plan"
       "spawn:standards-plan"
     ];
@@ -187,6 +200,58 @@
     ];
   };
   reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  requirement-reviewer = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  skill-dry-run = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  tenx-audit = {
+    capabilities = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  qa-evidence = {
     capabilities = [
       "read"
       "shell"

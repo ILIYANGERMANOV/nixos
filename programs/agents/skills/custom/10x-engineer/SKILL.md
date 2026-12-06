@@ -143,7 +143,7 @@ which steps a trivial task skips, by your run's Fuel.
 | skip_refine | you | run: simplify_plan; skip: present |
 | simplify_plan | simplify-plan | done: standards_plan |
 | standards_plan | standards-plan | done: align_plan |
-| align_plan | reviewer | done: present |
+| align_plan | align-plan | done: present |
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: breakdown; questions: present |
 | adjust | you | done: gather |
@@ -425,12 +425,8 @@ Work that needs a new plan: `state record merge.next_round` takes the run back
 to gather with fresh budgets.
 
 **Finish.** When every task is `merged`, `kept`, `delivered` or `parked`, spawn a
-fresh-context audit, a `subagent_type: reviewer` agent, given the run
-directory, where it runs `state show`. From that, `gh` and `git worktree list`
-it checks that every task is merged, kept, delivered or parked with a reason, issues of
-merged tasks are closed, issues of parked tasks stay open and are listed, an epic child's
-issues counting as its final PR's, `state pending` is empty, and worktrees of
-merged tasks are gone. It reports and never closes anything. Fix what fails,
+fresh-context audit, a `subagent_type: tenx-audit` agent, given the run
+directory. It reports each failed check with its fix. Fix what fails,
 then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,

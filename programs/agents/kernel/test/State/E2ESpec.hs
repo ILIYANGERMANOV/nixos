@@ -5127,7 +5127,7 @@ refinePasses :: [Act]
 refinePasses =
     [ Handback "simplify-plan" ready
     , Handback "standards-plan" ready
-    , Handback "reviewer" ready
+    , Handback "align-plan" ready
     , Record ["present.done"]
     ]
 

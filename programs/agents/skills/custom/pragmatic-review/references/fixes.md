@@ -35,7 +35,10 @@ and say in one line under the assumptions why. Otherwise continue here.
 ## 3. Review the fix diff yourself
 
 Read `references/bar.md` - it is your bar too - and `references/blockers.md`.
-Then, over the fix diff only:
+Large fixes that do not widen get split, so each agent keeps a small context:
+cut them into parts, a set of requirements or a file group each, and spawn
+one `reviewer` per part. Its prompt holds the bar's path, `$D` and its part.
+Judge their returns as your own checks. Then, over the fix diff only:
 
 - **Requirements the fixes touch.** A requirement is touched when the fix diff
   changes a file, function or behaviour inside its scope. Recheck each touched
