@@ -258,7 +258,7 @@ Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back
 
 == await_ci
 HANDBACK AWAIT ci the PR
-  at await_ci: a step you run - do the task below, run the option that fits its result, then state next
+  at await_ci: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   outcomes:
     state record await_ci.green - on to ready
     state record await_ci.red <check>... - on to fix_pr
@@ -542,7 +542,7 @@ Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back
 
 == await_ci
 HANDBACK AWAIT ci the PR
-  at await_ci: a step you run - do the task below, run the option that fits its result, then state next
+  at await_ci: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   outcomes:
     state record await_ci.green - on to ready
     state record await_ci.red <check>... - on to fix_pr
@@ -824,7 +824,7 @@ Describe: a fixer on row S0. Row S0: `pr-description`'s Simplify; your hand-back
 
 == await_ci
 HANDBACK AWAIT ci the PR
-  at await_ci: a step you run - do the task below, run the option that fits its result, then state next
+  at await_ci: a wait - do what the first line says; once the wait ends, do the task below, run the option that fits its result, then state next
   outcomes:
     state record await_ci.green - on to ready
     state record await_ci.red <check>... - on to fix_pr

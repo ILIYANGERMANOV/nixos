@@ -13,7 +13,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Protocol.Advice
-import State.Protocol.Record (Option (..), commandOption)
+import State.Protocol.Record (Option (..), commandOption, spawnChildOption)
 import State.Role (Rung (Lead))
 import State.Run.Ask (
     Above (..),
@@ -605,6 +605,13 @@ spec = describe "State.Protocol.Advice" $ do
         it "spawns the next free task" $
             next noFacts (tenXAt (t1 :| [t2]) [Spawned (childOf "c1" "t1")])
                 `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
+        it "offers a 10x child at its fork, where the architect's offers none" $
+            map
+                ( \lead ->
+                    "state brief 10x" `Text.isInfixOf` (spawnChildOption lead EngineerFlow).means
+                )
+                [TenXFlow, ArchitectFlow]
+                `shouldBe` [True, False]
         it
             "has a child that ended unrecorded handed back first, one it holds finished never"
             $ [ next
