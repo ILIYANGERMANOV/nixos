@@ -260,7 +260,7 @@ class HandbackTool:
 @dataclass(frozen=True, slots=True)
 class SkillTool:
     name: ClassVar[str] = "Skill"
-    skill: str
+    skill: SkillName
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,7 +345,7 @@ class Agent:
     instruction_chars: int = 0  # the instructions files sent before its first call
     listing_chars: int = 0  # the skill listing sent before its first call
     texts: list[str] = field(default_factory=list)  # assistant text blocks, in order
-    preloads: list[str] = field(default_factory=list)  # skills its role preloaded
+    preloads: list[SkillName] = field(default_factory=list)  # skills its role preloaded
     start: float = 0.0
     end: float = 0.0
 
@@ -715,7 +715,7 @@ def parse_subagent(path: Path) -> Transcript:
     transcript = parse_transcript(path, meta.kind, meta.description)
     transcript.agent.parent = meta.parent
     # A subagent's command lines are the skills its role preloads.
-    transcript.agent.preloads = transcript.commands
+    transcript.agent.preloads = [SkillName(c) for c in transcript.commands]
     return transcript
 
 
@@ -999,7 +999,7 @@ def parse_tool(name: str, raw: dict[str, Json]) -> Tool:  # noqa: PLR0911 - one 
         case (HandbackTool.name, {"message": str(message)}):
             return HandbackTool(message)
         case (SkillTool.name, {"skill": str(skill)}):
-            return SkillTool(skill)
+            return SkillTool(SkillName(skill))
         case _:
             return OtherTool(name, tool_label(raw))
 
@@ -2359,7 +2359,8 @@ def skills(agents: list[tuple[Session, Agent]]) -> Section:
 
 
 def skill_uses(installed: InstalledSkills, sessions: list[Session]) -> Section:
-    """Every installed skill, unused ones too, so a skill nobody calls shows."""
+    """Every installed skill, unused ones too, so a skill nobody calls shows.
+    A use is a Skill call, a slash command, a subagent's preload or a Read of its SKILL.md."""
     uses = Counter(
         name
         for s in sessions
@@ -2369,11 +2370,10 @@ def skill_uses(installed: InstalledSkills, sessions: list[Session]) -> Section:
         [name, str(uses[name])]
         for name in sorted(installed.names, key=lambda n: (-uses[n], n))
     ]
-    # a Skill call, a slash command, a subagent's preload or a Read of its SKILL.md
     return Section("skill-uses", lead(rows, 0, 1), table(["skill", "uses"], rows))
 
 
-def skills_used(skills_dir: Path, agents: list[Agent]) -> Iterator[str]:
+def skills_used(skills_dir: Path, agents: list[Agent]) -> Iterator[SkillName]:
     """The skills `agents` preloaded, called or read; a main agent's slash commands are its session's."""
     for agent in agents:
         yield from agent.preloads
@@ -2382,7 +2382,7 @@ def skills_used(skills_dir: Path, agents: list[Agent]) -> Iterator[str]:
                 yield skill
 
 
-def skill_of(tool: Tool, skills_dir: Path) -> str | None:
+def skill_of(tool: Tool, skills_dir: Path) -> SkillName | None:
     """The skill a call used: one it called, or one whose installed SKILL.md it read.
     A Read of a repo copy of a SKILL.md is not a use."""
     match tool:
@@ -2391,7 +2391,7 @@ def skill_of(tool: Tool, skills_dir: Path) -> str | None:
         case ReadTool(path=path):
             file = Path(path)
             installed = file.name == "SKILL.md" and file.parent.parent == skills_dir
-            return file.parent.name if installed else None
+            return SkillName(file.parent.name) if installed else None
         case (
             BashTool()
             | EditTool()
