@@ -1064,16 +1064,20 @@ waiting kind work =
 untriaged :: (Ord i) => Kind w i a s -> Work i a s n -> [(Child, Stop)]
 untriaged kind work =
     [ (childRun.child, stop)
-    | node <- nodesOf kind work
-    , not (settledAt kind work (kind.key node))
-    , Just childRun <- [latestChildOf kind work (kind.key node)]
-    , Heard (Ended stop) : _ <- [reverse childRun.said]
+    | (childRun, stop) <- stoppedRuns kind work
+    , Heard _ : _ <- [reverse childRun.said]
     ]
 
 -- | The stopped children, their stop triaged or not, oldest first: each its node's latest child.
 stoppedChildren :: (Ord i) => Kind w i a s -> Work i a s n -> [(Child, Stop)]
-stoppedChildren kind work =
-    [ (childRun.child, stop)
+stoppedChildren kind work = [(childRun.child, stop) | (childRun, stop) <- stoppedRuns kind work]
+
+{- | The latest child of each unsettled node whose last word is a stop,
+triaged or not, oldest first.
+-}
+stoppedRuns :: (Ord i) => Kind w i a s -> Work i a s n -> [(ChildRun, Stop)]
+stoppedRuns kind work =
+    [ (childRun, stop)
     | node <- nodesOf kind work
     , not (settledAt kind work (kind.key node))
     , Just childRun <- [latestChildOf kind work (kind.key node)]
