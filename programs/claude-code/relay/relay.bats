@@ -75,6 +75,7 @@ trust_dir() {
 
   [ "$status" -eq 2 ] || fail "exit $status: $output"
   [[ "$output" == *"is not trusted"*"/engineer resume run1"* ]] || fail "no way on: $output"
+  [[ "$output" == *"fix: start Claude Code once in $WORK/repo and trust it"* ]] || fail "the fix does not name the main checkout: $output"
   [ ! -s "$CALLS" ] || fail "it went on: $(cat "$CALLS")"
   [ "$(cat "$config")" = '{}' ] || fail ".claude.json changed"
 }
@@ -87,7 +88,40 @@ trust_dir() {
   CLAUDE_PID=$$ run relay run1 1 "/engineer resume run1"
 
   [ "$status" -eq 2 ] || fail "exit $status: $output"
+  [[ "$output" == *"fix: start Claude Code once in $WORK/plain and trust it"* ]] || fail "the fix does not name the dir: $output"
   [ ! -s "$CALLS" ] || fail "it went on: $(cat "$CALLS")"
+}
+
+@test "trusts a 10x run's own repository at ~/.10x/<run>, then starts the successor" {
+  git init -q "$HOME/.10x/run1"
+  echo '{}' >"$config"
+  cd "$HOME/.10x/run1"
+
+  CLAUDE_PID=$$ relay run1 1 "/10x-engineer resume"
+
+  local work
+  work=$(pwd -P)
+  jq -e --arg dir "$work" '.projects[$dir].hasTrustDialogAccepted' "$config" >/dev/null ||
+    fail "the run dir was not trusted: $(cat "$config")"
+  grep -q "^tmux -L claude-relay-run1-1 new-session .* -c $work " "$CALLS" ||
+    fail "the successor did not start: $(cat "$CALLS")"
+}
+
+@test "refuses ~/.10x itself, a dir inside a run, and a run that links out of ~/.10x" {
+  git init -q "$HOME/.10x/run1"
+  mkdir "$HOME/.10x/run1/sub"
+  git init -q "$WORK/outside"
+  ln -s "$WORK/outside" "$HOME/.10x/linked"
+  echo '{}' >"$config"
+
+  local dir
+  for dir in "$HOME/.10x" "$HOME/.10x/run1/sub" "$HOME/.10x/linked"; do
+    cd "$dir"
+    CLAUDE_PID=$$ run relay run1 1 "/10x-engineer resume"
+    [ "$status" -eq 2 ] || fail "$dir: exit $status: $output"
+  done
+  [ ! -s "$CALLS" ] || fail "it went on: $(cat "$CALLS")"
+  [ "$(cat "$config")" = '{}' ] || fail ".claude.json changed"
 }
 
 @test "starts no successor when the kernel refuses the relay" {
