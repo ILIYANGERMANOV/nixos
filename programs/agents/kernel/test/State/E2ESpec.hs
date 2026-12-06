@@ -2400,12 +2400,7 @@ spec = describe "the state binary" $ do
                             =<< state bin repo ["record", "task", "t2", "parked", "out", "of", "scope"]
                     awaiting <- succeeded =<< state bin repo ["next"]
                     take 1 awaiting
-                        `shouldBe` [ "AWAIT ci "
-                                        <> prUrl
-                                        <> " - run `pr-ci-wait "
-                                        <> prUrl
-                                        <> "` as a background shell task; its last line names the outcome"
-                                   ]
+                        `shouldBe` [ciAwaited]
                     for_ [["await_ci.green"], ["ready.done", prUrlString]] $ \argv -> succeeded =<< state bin w1 ("record" : argv)
                     _ <- succeeded =<< state bin w1 ["next"]
                     left <- succeeded =<< state bin repo ["next"]
@@ -2447,13 +2442,7 @@ spec = describe "the state binary" $ do
                     waits <- succeeded =<< state bin repo ["next"]
                     (recorded waits, take 1 waits)
                         `shouldBe` ( []
-                                   ,
-                                       [ "AWAIT ci "
-                                            <> prUrl
-                                            <> " - run `pr-ci-wait "
-                                            <> prUrl
-                                            <> "` as a background shell task; its last line names the outcome"
-                                       ]
+                                   , [ciAwaited]
                                    )
                     _ <-
                         succeeded =<< state bin repo ["record", "task", "t1", "review", prUrlString]
@@ -2902,12 +2891,7 @@ spec = describe "the state binary" $ do
                     map (take 1) [grandAwait, midAwait]
                         `shouldBe` replicate 2 ["HANDBACK AWAIT ci " <> prUrl]
                     take 1 topAwait
-                        `shouldBe` [ "AWAIT ci "
-                                        <> prUrl
-                                        <> " - run `pr-ci-wait "
-                                        <> prUrl
-                                        <> "` as a background shell task; its last line names the outcome"
-                                   ]
+                        `shouldBe` [ciAwaited]
 
         describe "a child run's own worktree" $ do
             -- Pinned, so a fork the derivation stops finding fails here and is not silently untried.
@@ -5299,6 +5283,15 @@ prUrl = Text.pack prUrlString
 
 prUrlString :: String
 prUrlString = "https://github.com/o/r/pull/1"
+
+-- | The top lead's CI wait on 'prUrl', as @state next@ prints it.
+ciAwaited :: Text
+ciAwaited =
+    "AWAIT ci "
+        <> prUrl
+        <> " - run `pr-ci-wait "
+        <> prUrl
+        <> "` as a background shell task; its last line names the outcome"
 
 -- | The branch's PR as @gh pr view --json@ prints it: draft or not, and its GitHub state.
 pullRequest :: Bool -> String -> String
