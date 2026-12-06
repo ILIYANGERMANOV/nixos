@@ -25,7 +25,6 @@ import State.Run.Ask (
     Refusal (MustAnswer),
     Route (..),
     Weight (..),
-    principalShape,
  )
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
@@ -33,6 +32,7 @@ import State.Run.EventGen (
     corrected,
     fuelSet,
     genSaid,
+    genShape,
     genStart,
     genStopgapEvent,
     genTaskState,
@@ -162,24 +162,20 @@ spec = describe "State.Protocol.Advice" $ do
 
     describe "prRef" $ do
         it "reads the PR a review reviews by its URL, whatever its shape" . hedgehog $ do
-            begun <- forAll genStart
+            shape <- forAll genShape
             url <- forAll (Url <$> genText)
-            let shape = principalShape begun.principal
             cover 10 "a round" (shape /= OwnPr)
             cover 10 "its own PR" (shape == OwnPr)
             prRef (Reviews (ReviewsPr url)) shape === PrAt url
 
-        it "reads what the shape names for any other run" . hedgehog $ do
-            begun <- forAll genStart
-            let shape = principalShape begun.principal
-            cover 10 "a review of a base" $ case begun.flow of
-                Reviews (ReviewsFrom _) -> True
-                Reviews (ReviewsPr _) -> False
-                Leads _ -> False
-            case begun.flow of
-                Reviews (ReviewsPr _) -> pure ()
-                Reviews (ReviewsFrom _) -> prRef begun.flow shape === byShape shape
-                Leads _ -> prRef begun.flow shape === byShape shape
+        it "reads the branch's PR for any other run of its own PR" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            prRef flow OwnPr === BranchPr
+
+        it "reads a round's PR by its URL for any other run" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            url <- forAll (Url <$> genText)
+            prRef flow (RoundOn url) === PrAt url
 
     describe "fuel" $ do
         it "advises a root's Fuel step first, the user asked only when no Fuel is given" $
@@ -1457,8 +1453,8 @@ confirming = \case
     ByUser shape -> ByUser shape
     ByCaller shape -> ByCaller shape
 
--- | The PR a shape names: a round's by URL, a run's own its branch's.
-byShape :: Shape -> PrRef
-byShape = \case
-    OwnPr -> BranchPr
-    RoundOn url -> PrAt url
+-- | A run's flow that names no PR: a lead, or a review of a base branch.
+genFlowNamingNoPr :: Gen RunFlow
+genFlowNamingNoPr =
+    Gen.choice
+        [Leads <$> Gen.enumBounded, Reviews . ReviewsFrom . Branch <$> genText]
