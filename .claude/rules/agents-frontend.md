@@ -15,8 +15,8 @@ agent or forces a chain of commands: `docs/adr/0013-deterministic-programs-over-
 
 Nothing in `programs/agents` may reach `programs/claude-code`, `opencode` or
 `codex`, even through another program (Deslop `agents-name-no-vendor`).
-`adapters/agents.nix` is its only adapter: it injects `flake = false` inputs as
-`externalSrcs`, `playwright`'s `qa` and the host's `secrets`.
+`adapters/agents.nix` is its only adapter: it injects `playwright`'s `qa`, the
+host's `secrets` and any `flake = false` skill source as `externalSrcs`.
 
 ### Source
 

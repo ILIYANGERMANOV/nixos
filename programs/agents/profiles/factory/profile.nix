@@ -3,8 +3,8 @@
 { mkFragment, mkInstructions, ... }:
 {
   # self-improve measures this box's own transcripts; android describes the
-  # toolchain only the factory has; 10x-engineer relies on its session tools and
-  # unattended rules.
+  # toolchain only the factory has, read by path from this profile's agent.md;
+  # 10x-engineer relies on its session tools and unattended rules.
   skills = [
     "10x-engineer"
     "self-improve"

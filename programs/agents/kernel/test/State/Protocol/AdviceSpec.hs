@@ -13,7 +13,8 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Protocol.Advice
-import State.Protocol.Record (Option (..), commandOption)
+import State.Protocol.Handback (tokenWordText)
+import State.Protocol.Record (Option (..), commandOption, spawnChildOption)
 import State.Role (Rung (Lead))
 import State.Run.Ask (
     Above (..),
@@ -26,11 +27,13 @@ import State.Run.Ask (
     Route (..),
     Weight (..),
  )
+import State.Run.Ask qualified as Ask (deliver)
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     corrected,
     fuelSet,
+    genAction,
     genRunFlow,
     genSaid,
     genShape,
@@ -624,6 +627,13 @@ spec = describe "State.Protocol.Advice" $ do
         it "spawns the next free task" $
             next noFacts (tenXAt (t1 :| [t2]) [Spawned (childOf "c1" "t1")])
                 `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
+        it "offers a 10x child at its fork, where the architect's offers none" $
+            map
+                ( \lead ->
+                    "state brief 10x" `Text.isInfixOf` (spawnChildOption lead EngineerFlow).means
+                )
+                [TenXFlow, ArchitectFlow]
+                `shouldBe` [True, False]
         it
             "has a child that ended unrecorded handed back first, one it holds finished never"
             $ [ next
@@ -1015,6 +1025,32 @@ spec = describe "State.Protocol.Advice" $ do
                 cover 10 "a child lost at a restart" (not (null shown))
                 Set.fromList shown === Set.fromList resumed
 
+    describe "expected" $ do
+        it "never has a lead under a parent run or a caller ask the user" . hedgehog $ do
+            from <- forAll (Gen.filter ((/= TheUser) . Ask.deliver . (.principal)) genStart)
+            action <- forAll genAction
+            filter (== AsksUser) (toList (expected steps from action)) === []
+
+        it "hands back exactly where deliver hands back, and then expects nothing else"
+            . hedgehog
+            $ do
+                from <- forAll genStart
+                action <- forAll genAction
+                let calls = expected steps from action
+                cover 10 "hands back" (handsBack (deliver from action))
+                (all handingBack calls, any handingBack calls)
+                    === (handsBack (deliver from action), handsBack (deliver from action))
+
+        it "expects only calls of the kind deliver's line 1 names" . hedgehog $ do
+            from <- forAll genStart
+            action <- forAll genAction
+            let line = Text.words (deliver from action)
+            cover 5 "a spawn" (take 1 line == ["SPAWN"])
+            cover 5 "a run" (take 1 line == ["RUN"])
+            cover 5 "an ask" (take 1 line == ["ASK"])
+            cover 5 "an await" (take 1 line == ["AWAIT"])
+            filter (not . fits line) (toList (expected steps from action)) === []
+
     describe "deliver" $ do
         it "spawns in the background only where the interface can" $
             map
@@ -1230,7 +1266,7 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "refuses to send the user a question the run's row must answer itself" $
             ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?") mempty
-                `shouldBe` Left (MustAnswer Lead Fact)
+                `shouldBe` Left (MustAnswer (QId run 1) Lead Fact)
   where
     -- The user reads the question as the turn's last text, so no tool call may follow it;
     -- the line names how to record the answer, under the question's id.
@@ -1453,6 +1489,31 @@ confirming = \case
     ByRole parent shape _ -> ByRole parent shape ChildConfirms
     ByUser shape -> ByUser shape
     ByCaller shape -> ByCaller shape
+
+handingBack :: Expected -> Bool
+handingBack = \case
+    HandsBack _ -> True
+    Spawns _ -> False
+    RunsState _ -> False
+    RunsShell _ -> False
+    EndsTurn -> False
+    AsksUser -> False
+    Resumes _ -> False
+
+{- | Whether a call is of the kind a delivered line's words name by their
+token: a hand-back and a resume by their second word too.
+-}
+fits :: [Text] -> Expected -> Bool
+fits line = \case
+    Spawns _ -> token == ["SPAWN"]
+    RunsState sub -> token == ["RUN"] || (token == ["ASK"] && sub == "ask")
+    RunsShell _ -> token `elem` [["RUN"], ["AWAIT"]]
+    EndsTurn -> token `elem` map pure ["RUN", "PARKED", "AWAIT", "STOP", "DONE"]
+    AsksUser -> token == ["ASK"]
+    HandsBack word -> take 2 line == ["HANDBACK", tokenWordText word]
+    Resumes child -> take 2 line == ["RESUME", runIdText child]
+  where
+    token = take 1 line
 
 -- | A run's flow that names no PR: a lead, or a review of a base branch.
 genFlowNamingNoPr :: Gen RunFlow

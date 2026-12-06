@@ -1,6 +1,7 @@
 ---
 name: category-theory-doc
 description: Write a Category Theory model of a design, when asked for one.
+disable-model-invocation: true
 ---
 
 # Category Theory model of a design
