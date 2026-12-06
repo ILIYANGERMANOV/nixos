@@ -1396,7 +1396,7 @@ reviewSpawned world = do
 
 -- | The review-lead @a1@ 'reviewSpawned' spawns, as a hook names its agent.
 reviewLead :: Value
-reviewLead = object ["id" .= ("a1" :: Text), "role" .= ("review-lead" :: Text)]
+reviewLead = subagentOf "review-lead" "a1"
 
 -- | A 10x run at its fan-out of tasks t1 and t2, its engineer leads e1 and e2 spawned and bound by the hooks; its id.
 twoLeadsSpawned :: IORef World -> IO Text
