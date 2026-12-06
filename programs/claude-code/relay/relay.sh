@@ -61,6 +61,14 @@ relay() {
   echo "claude-relay: started \"$name\" (tmux -L $tmux_name attach); this session ends now"
 }
 
+# main_checkout <dir>: its repository's main checkout; outside a repository
+# none, so empty, which is never trusted.
+main_checkout() {
+  local worktrees
+  worktrees=$(git -C "$1" worktree list --porcelain) || worktrees=
+  sed -n '1s/^worktree //p' <<<"$worktrees"
+}
+
 # trust_worktree <dir> <main checkout, or empty>: Claude Code trusts a folder
 # whose own record or a parent's accepted the dialog, its walk up stopping at
 # the git root. A 10x worktree lives outside its repository, so it is trusted
@@ -89,14 +97,6 @@ trust_worktree() {
     echo "claude-relay: trust write $attempt of 2 did not hold" >&2
   done
   return 1
-}
-
-# main_checkout <dir>: its repository's main checkout; outside a repository
-# none, so empty, which is never trusted.
-main_checkout() {
-  local worktrees
-  worktrees=$(git -C "$1" worktree list --porcelain) || worktrees=
-  sed -n '1s/^worktree //p' <<<"$worktrees"
 }
 
 # linux-systemd, linux or darwin: where the successor starts, as the run's log records it.
