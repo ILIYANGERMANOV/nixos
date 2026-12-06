@@ -590,7 +590,7 @@ takenOverOf call run calls = case call.session of
 
 {- | A hook's reply to its job: how work begins needs no run, a lead skill
 marking its agent a lead; a route denies a @state@ call at another run than
-the caller's and an unbound lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
+the caller's, a @state init@ with a command after it and an unbound lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
 known: the bound one, then the one found. One before either, such as reading
 the caller's binding, names none, as no run is known yet.
 -}
@@ -605,9 +605,11 @@ jobReply steps name input call job = case job of
             Hook.SpawnedLead -> pure ("", Nothing)
             Hook.SpawnedWorker _ -> ("",) <$> workedRun
         pure (replyOf job (beginText steps run begin <> marked))
+    -- A subagent's parentless init is told first: its fix is a new init line.
     Routes (RunsShell command)
-        | Just _ <- call.agent
-        , Just why <- Route.parentlessInit steps command ->
+        | Just why <-
+            (call.agent *> Route.parentlessInit steps command)
+                <|> Route.initNotLast command ->
             pure (Deny why)
     Routes gate ->
         callerBinding call >>= \(slot, bound) -> case bound of
