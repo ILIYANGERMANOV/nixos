@@ -13,24 +13,20 @@ no confirm, record each requirement, your brief's included:
 the acceptance criteria plus what must hold where you are least sure of the
 implementation. Each plan decision is one too, met only when the diff
 follows it. A `Security-sensitive:` line adds `security-sensitive: <topics>`.
-`requirements.md` in the notes directory is `state requirements`, then the
-out-of-scope list as assumptions, in your words, so a deliberately skipped
-edge case is not raised.
 
 ## Each round
 
 At `spawn_review`, the review-lead's prompt is `state brief review-lead`,
 filled in. Its `state init --parent` line starts a child review run and
-records your spawn: record none. The child reviews your requirements and
-records its rows and verdicts.
+records your spawn: record none. The child reviews your requirements,
+read with `state requirements`, and records its rows and verdicts.
 
 - **Its own worktree.** The review-lead runs the init line as written,
   from any directory: it starts with `cd <your worktree> &&`. `state`
   gives the child a worktree of its own, prints `cd <path>`, and removes
   it once the child hands back or stops. Add none yourself.
-- **`--requirements <file>`**, your `requirements.md`, goes in the prompt
-  as the skill's argument, never on the init line, which takes none: its
-  assumptions reach the child. Its ids stay your run's.
+- **The plan's path** goes in the prompt: its Out of scope and Trade-offs
+  & gaps are the child's assumptions. Hand it no requirements file.
 - **`<dir>`** is a fresh notes dir per child run, never yours or an earlier
   child's: a finished run's dir starts no other run.
   `/tmp/review-<owner>-<repo>-<PR>-<head short sha>/` fits, plus `-2` for a
@@ -46,8 +42,9 @@ child's run id: its `state init` prints it, and its return names it.
 
 A `re_review` is a worker pass, no run: its prompt is
 "invoke `pragmatic-review` with: `--requirements <path> <PR> --fixes <sha>
-Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Its
-requirements are a copy with a "finding N is fixed: <What and Impact>" line
+Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Write
+`<path>` fresh each pass: `state requirements`, a line naming the plan's
+path for assumptions, then a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
 changes a skill gets a dry run in round 1, as your Skill dry run row says: a fresh
 `subagent_type: reviewer` agent walks the skill on a toy task. The first
