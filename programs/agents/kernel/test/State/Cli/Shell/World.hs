@@ -314,7 +314,7 @@ withDoubles input program w =
                 . runState w.disk
                 . runState (OtherTops w.others)
                 . runFileSystemInMemory
-                . runGhScripted w.pr
+                . runGhScripted w.branch w.pr
                 . (if w.gitOnPath then runGitScripted (worktreeOf w) else runGitMissing)
                 . runErrorNoCallStack @OpenRefusal
                 . runState w.runs

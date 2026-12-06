@@ -2951,6 +2951,17 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["DONE findings: none"]
                     doesDirectoryExist repo.work `shouldReturn` True
 
+            it "syncs the PR a review names on a detached HEAD" $ \repo -> do
+                git repo ["checkout", "-q", "--detach"]
+                _ <-
+                    startedIn
+                        bin
+                        repo
+                        ["--notes", repo.notes, "--flow", "review", "--pr", roundUrlString]
+                advice <- succeeded =<< state bin repo ["next"]
+                filter (Text.isPrefixOf "  PR") advice
+                    `shouldBe` ["  PR: " <> Text.pack roundUrlString <> " (ready)"]
+
         describe "brief" $ do
             it "gives a refactorer its step's task and the stop rule" $ \repo -> do
                 _ <- drive bin repo []
@@ -5244,10 +5255,12 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
                 }
     createDirectory bin
     -- `gh pr view [<url>] --json ...` as gh answers it: the PR a URL names, open
-    -- for review on the branch; else the branch's PR, or none.
+    -- for review on the branch; else the branch's PR, or none, and no branch's
+    -- on a detached HEAD.
     writeExecutable (bin </> "gh") . unlines $
         [ "#!" <> sh
         , "case \"$3\" in https://*) printf '{\"url\":\"%s\",\"baseRefName\":\"main\",\"headRefName\":\"feat\",\"isDraft\":false,\"state\":\"OPEN\"}' \"$3\"; exit 0;; esac"
+        , "if ! git symbolic-ref -q HEAD >/dev/null; then echo 'could not determine current branch: failed to run git: not on any branch' >&2; exit 1; fi"
         , "if [ -f '" <> prJson <> "' ]; then cat '" <> prJson <> "'"
         , "else echo 'no pull requests found for branch \"feat\"' >&2; exit 1; fi"
         ]

@@ -178,7 +178,7 @@ To look inside a run, or keep what a fresh agent needs:
 | `state slice merged <id> <sha>` | the slice's branch merged into the PR branch at that commit. Slices that wait on it can start. The merge that settles the last live slice ends the `implementers` await |
 | `state slice spawned\|stopped <id>`, `state reviewer spawned <id>` | the lead's record of a worker's spawn or stop, when the hook missed it |
 | `state requirement add --source <source> <text>`, `state requirement change <id> <text>`, `state requirement drop <id>` | a requirement `R<n>`, edited at any step. A change makes its next version; a dropped id is never used again |
-| `state requirements` | prints the requirements file `pragmatic-review` reads |
+| `state requirements` | prints the run's requirements; a review child's are its parent's |
 | `state reviewer drop <id>` | drops a requirement group's reviewer `G<n>`: its id is never used again |
 | `state reviewers --fuel <f> --tier <t> [...]` | prints the locked reviewers a review spawns, by the rule a review run seeds them with |
 | `state init --flow review --pr <url>\|--base <ref> [--parent <run>]` | starts a review run of a PR or of the diff from a base: standalone, or as a child of `--parent` |

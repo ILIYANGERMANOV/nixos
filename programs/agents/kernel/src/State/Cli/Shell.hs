@@ -94,8 +94,7 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
-import State.Category.Flow (Name)
-import State.Category.Fuel (Fuel, PerFuel, SkipWhen, unrecorded)
+import State.Category.Fuel (Fuel, unrecorded)
 import State.Category.Graph (Node (..), OpenGraph (..))
 import State.Category.Step (StateName, stateNameText)
 import State.Cli.Command (
@@ -181,6 +180,7 @@ import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
     Facts (..),
+    PrRef (BranchPr),
     PullRequest (..),
     advise,
     changedLinesOf,
@@ -192,6 +192,7 @@ import State.Protocol.Advice (
     handsBack,
     nothingRead,
     ownAsk,
+    prRef,
     pullRequestOf,
     skippable,
  )
@@ -289,7 +290,7 @@ import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
-import State.Role (RoleDef (..), SomeFlow (..), graphOf)
+import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above (ParentRun),
@@ -409,7 +410,7 @@ import State.Step.Artifact (
     shellPathText,
     shellWord,
  )
-import State.Step.Catalog (outcome, termSkips)
+import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
@@ -1718,7 +1719,7 @@ runAnswer steps call found want = case want of
                         <$> act (Stamp stamp.ts stamp.head call.session) run
         pure (either (aboutKnown (Just found) . failureText "hook") id result)
     -- GitHub unread is no PR: the hook speaks.
-    runPr = fromRight Nothing . pullRequestOf <$> (Gh.prView =<< runShape)
+    runPr = fromRight Nothing . pullRequestOf <$> (Gh.prView =<< runPrRef)
 
 -- | A store that is not this kernel's, or a newer kernel's, is bad input: the user moves or upgrades.
 refusalAware ::
@@ -1819,6 +1820,7 @@ execute steps = \case
     Help -> saying $ pure (Right (help steps))
     ListRoles -> saying $ pure (Right (roleFamilies steps))
     Render block flow -> saying $ pure (Right (rendered steps block flow))
+    RenderFuel fuelRole -> saying $ pure (Right (Render.fuel fuelRole))
     Reviewers fuel tiered groups ->
         saying . pure . Right $
             "locked reviewers: "
@@ -5116,7 +5118,6 @@ unreplayed run refusal =
 rendered :: Steps -> Block -> FlowName -> Text
 rendered steps block flow = case block of
     States -> Render.states g steps
-    FuelRows -> Render.fuel (flowSkips flow) g
     Mermaid -> mermaid g
     Kinds -> Render.kinds
     StopRule -> Render.stopRule
@@ -5131,11 +5132,6 @@ rendered steps block flow = case block of
   where
     g = graphOf flow
 
--- | The optional blocks of the flow, with the levels that skip each.
-flowSkips :: FlowName -> [(Name, PerFuel SkipWhen)]
-flowSkips flowName = case (Role.role flowName).flow of
-    SomeFlow flow -> termSkips flow
-
 -- | The top of the worktree the current directory is in, where the store places its run.
 worktreeHere :: (Git :> es) => Eff es (Either Failure FilePath)
 worktreeHere =
@@ -5149,23 +5145,25 @@ worktreeHere =
         )
         <$> Git.toplevel
 
-{- | What the worktree's run does to its PR now, by its start or its
-request's target: a round reads its PR by URL. No run, or a log that does
-not replay, is a PR of its own, as before rounds.
+{- | The PR the worktree's run reads, by its start ('prRef'): a round or a
+review of a PR reads it by URL. No run, or a log that does not replay, reads
+the branch's PR, as before rounds.
 -}
-runShape :: (Shell es) => Eff es Shape
-runShape =
-    onRun (\_ run -> ([], Right (Fold.shape run.state))) <&> \case
-        Ran (Right shape) -> shape
-        Ran (Left _) -> OwnPr
-        NoRun -> OwnPr
+runPrRef :: (Shell es) => Eff es PrRef
+runPrRef =
+    onRun
+        (\_ run -> ([], Right (prRef run.state.start.flow (Fold.shape run.state))))
+        <&> \case
+            Ran (Right ref) -> ref
+            Ran (Left _) -> BranchPr
+            NoRun -> BranchPr
 
 {- | The run's PR on GitHub and the lines it changes, each 'Nothing' when
 it cannot be read, with a line saying why, and its running children's logs.
 -}
 readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
-    reply <- Gh.prView =<< runShape
+    reply <- Gh.prView =<< runPrRef
     (ended, lastLogged) <- partitionEithers <$> childLogs
     launcher <- relayLauncher
     let facts changed pr = Facts changed pr ended lastLogged launcher

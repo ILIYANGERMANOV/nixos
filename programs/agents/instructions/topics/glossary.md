@@ -130,11 +130,11 @@ An integration branch that collects the PRs of a run's tasks.
 
 **Fuel**:
 The spend level the user picks: Low, Balanced or Max. It names the tokens
-and time the user will spend; the Fuel table says what each level changes.
+and time the user will spend; your Fuel rows say what each level changes.
 
 **Fuel row**:
-One line of the spend table in the instructions, a cell per level. A step
-that names its row reads the cell for the level its brief carries.
+One line of a role's Fuel table in its skill, a cell per level. A step that
+names its row reads the cell for the level its brief carries.
 
 ## Review
 

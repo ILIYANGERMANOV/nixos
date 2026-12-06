@@ -4,7 +4,7 @@ RUN state record fuel.set <low|balanced|max>
   options:
     state record fuel.set <low|balanced|max> - on to gather
   fuel: low
-Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.
+Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.
 The Fuel given: low. Record it, unless the request names another.
 
 == gather
@@ -230,7 +230,7 @@ SPAWN review-lead background: no
     re_review.rows - back to pick, the fix loop's next round
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
+Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
@@ -290,7 +290,7 @@ RUN state record fuel.set <low|balanced|max>
   options:
     state record fuel.set <low|balanced|max> - on to gather
   fuel: balanced
-Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.
+Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.
 The Fuel given: balanced. Record it, unless the request names another.
 
 == gather
@@ -514,7 +514,7 @@ SPAWN review-lead background: no
     re_review.rows - back to pick, the fix loop's next round
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
+Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
 
 == describe
 SPAWN fixer background: no
@@ -574,7 +574,7 @@ RUN state record fuel.set <low|balanced|max>
   options:
     state record fuel.set <low|balanced|max> - on to gather
   fuel: max
-Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.
+Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.
 The Fuel given: max. Record it, unless the request names another.
 
 == gather
@@ -796,7 +796,7 @@ SPAWN review-lead background: no
     re_review.rows - back to pick, the fix loop's next round
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.
+Review: one review-lead for the fix. Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
 
 == describe
 SPAWN fixer background: no

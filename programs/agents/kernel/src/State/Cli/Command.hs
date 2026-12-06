@@ -125,6 +125,7 @@ import State.Cli.Query (
     parseSince,
     reportName,
  )
+import State.Cli.Render (FuelRole, fuelRoleName, fuelRoles)
 import State.FlowName (ledOf)
 import State.Protocol.Hook (HookName, hookName, hookPurpose)
 import State.Protocol.Record (
@@ -305,6 +306,8 @@ data Command
       HandbackOf AgentRole (Maybe RunId) (Maybe Worked)
     | Next
     | Render Block FlowName
+    | -- | A role's Fuel rows: no flow's whole table, so each role pastes only its own.
+      RenderFuel FuelRole
     | Help
     | -- | Each role the installed @state@ lists and its family.
       ListRoles
@@ -393,7 +396,7 @@ data RunCommand
       Park Text OneLine
     | StopRun Stop
     | Pending
-    | -- | The live requirements, as the file pragmatic-review reads.
+    | -- | The run's live requirements (a review child: its parent's).
       ListRequirements
     | -- | A note under its topic, then its text and labels.
       NoteOn Text Text (Set RunLabel)
@@ -444,7 +447,6 @@ data AnswerMode = AsChosen | AsOther | AsPark
 -- | What @state render@ prints: each a block the skills paste.
 data Block
     = States
-    | FuelRows
     | Mermaid
     | Kinds
     | StopRule
@@ -747,13 +749,11 @@ commandInfo steps scope =
                 "Print a run's events, one JSON envelope per line"
                 (fmap Dump . runId <$> textArgument "<run>")
             , sub "render" "Print a block of the flow, as the skills paste it" $
-                ( \block flow ->
-                    Render
-                        <$> maybe (Right States) (named "block" (parseByName blockName)) block
-                        <*> flowOf flow
-                )
-                    <$> optional (textArgument (choices blockName))
+                renderOf
+                    <$> optional (textArgument (fuelBlock <> "|" <> choices blockName))
                     <*> optional flowOption
+                    <*> optional
+                        (textOption "role" fuelRoleChoices "whose Fuel rows (fuel only)")
             , freeText "ask" "Ask a question: the run's, a worker's or a child's" $
                 askOf
                     <$> textOption "kind" (choices kindName) "the question's kind"
@@ -890,7 +890,7 @@ commandInfo steps scope =
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
             , sub
                 "requirements"
-                "Print the requirements file pragmatic-review reads"
+                "Print the run's requirements (a review child: its parent's)"
                 (pure (Right (OnRun ListRequirements)))
             , freeText
                 "feedback"
@@ -1737,6 +1737,36 @@ recordEvent scope = Optparse.hsubparser (Optparse.metavar "EVENT" <> foldMap eve
     freeWords r = if Text.null r.positional then mempty else Optparse.forwardOptions
     describe r = if Text.null (usageOf r) then "no arguments" else usageOf r
 
+{- | A block of the flow, by @--flow@, or a role's Fuel rows, by @--role@:
+@fuel@ takes a role and no flow, every other block a flow and no role.
+-}
+renderOf :: Maybe Text -> Maybe Text -> Maybe Text -> Either Failure Command
+renderOf block flow fuelRole
+    | block == Just fuelBlock = case (fuelRole, flow) of
+        (Just raw, Nothing) -> RenderFuel <$> fuelRoleNamed raw
+        (Just _, Just other) -> Left (usage ("fuel --flow " <> other) "fuel takes --role, not --flow")
+        (Nothing, _) -> Left (usage "fuel with no --role" ("--role is one of " <> fuelRoleChoices))
+    | otherwise = case fuelRole of
+        Just raw -> Left (usage ("--role " <> raw) "only fuel takes --role")
+        Nothing ->
+            Render
+                <$> maybe (Right States) (named "block" (parseByName blockName)) block
+                <*> flowOf flow
+  where
+    fuelRoleNamed raw =
+        parsedOr
+            ("no role " <> raw)
+            ("--role is one of " <> fuelRoleChoices)
+            (lookup raw [(fuelRoleName r, r) | r <- fuelRoles])
+
+-- | Every role's name, as a usage line offers them: @a|b|c@.
+fuelRoleChoices :: Text
+fuelRoleChoices = Text.intercalate "|" (map fuelRoleName fuelRoles)
+
+-- | The block that prints a role's Fuel rows, apart from 'Block' as it takes a role, not a flow.
+fuelBlock :: Text
+fuelBlock = "fuel"
+
 flowOption :: Optparse.Parser Text
 flowOption = textOption "flow" (choices Codec.flowText) "the flow (default engineer)"
 
@@ -1882,7 +1912,6 @@ notesDir raw =
 blockName :: Block -> Text
 blockName = \case
     States -> "states"
-    FuelRows -> "fuel"
     Mermaid -> "mermaid"
     Kinds -> "kinds"
     StopRule -> "stop-rule"

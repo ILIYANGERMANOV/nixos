@@ -20,6 +20,7 @@ module State.Review.Seed (
     factSwitches,
     GroupCount (..),
     sweptAlone,
+    reviewAgents,
     lockedReviewers,
     lockedNames,
 ) where
@@ -27,7 +28,7 @@ module State.Review.Seed (
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), PerFuel, byLevel)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), lockedText)
 
 {- | How much a diff risks, as the review-lead judges it. A sensitive diff
@@ -161,6 +162,18 @@ sweptAlone fuel tier = case fuel of
     Low -> triviality tier == Trivial
     Balanced -> False
     Max -> False
+
+{- | Where the review-lead gets its review agents at each level, as
+'lockedReviewers' seeds them: @state reviewers@, or none at a level that
+sweeps a trivial diff alone ('sweptAlone'), else one per requirement group.
+-}
+reviewAgents :: PerFuel Text
+reviewAgents = byLevel agentsAt
+  where
+    agentsAt level =
+        if any (sweptAlone level) (tiers SweepClean Trivial)
+            then "`state reviewers`, or the sweep"
+            else "`state reviewers`, one per group"
 
 {- | The locked reviewers, one per lane, in lane order. Low on a trivial
 diff seeds none ('sweptAlone'). Low otherwise reviews as Balanced.

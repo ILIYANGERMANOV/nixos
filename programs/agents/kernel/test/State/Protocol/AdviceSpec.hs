@@ -13,6 +13,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
 import State.Protocol.Advice
+import State.Protocol.Handback (tokenWordText)
 import State.Protocol.Record (Option (..), commandOption, spawnChildOption)
 import State.Role (Rung (Lead))
 import State.Run.Ask (
@@ -26,12 +27,16 @@ import State.Run.Ask (
     Route (..),
     Weight (..),
  )
+import State.Run.Ask qualified as Ask (deliver)
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     corrected,
     fuelSet,
+    genAction,
+    genRunFlow,
     genSaid,
+    genShape,
     genStart,
     genStopgapEvent,
     genTaskState,
@@ -158,6 +163,23 @@ spec = describe "State.Protocol.Advice" $ do
                            , Left "gh pr view: error connecting to api.github.com"
                            , Left "gh pr view printed no PR: Error in $: unknown PR state LOCKED"
                            ]
+
+    describe "prRef" $ do
+        it "reads the PR a review reviews by its URL, whatever its shape" . hedgehog $ do
+            shape <- forAll genShape
+            url <- forAll (Url <$> genText)
+            cover 10 "a round" (shape /= OwnPr)
+            cover 10 "its own PR" (shape == OwnPr)
+            prRef (Reviews (ReviewsPr url)) shape === PrAt url
+
+        it "reads the branch's PR for any other run of its own PR" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            prRef flow OwnPr === BranchPr
+
+        it "reads a round's PR by its URL for any other run" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            url <- forAll (Url <$> genText)
+            prRef flow (RoundOn url) === PrAt url
 
     describe "fuel" $ do
         it "advises a root's Fuel step first, the user asked only when no Fuel is given" $
@@ -1003,6 +1025,32 @@ spec = describe "State.Protocol.Advice" $ do
                 cover 10 "a child lost at a restart" (not (null shown))
                 Set.fromList shown === Set.fromList resumed
 
+    describe "expected" $ do
+        it "never has a lead under a parent run or a caller ask the user" . hedgehog $ do
+            from <- forAll (Gen.filter ((/= TheUser) . Ask.deliver . (.principal)) genStart)
+            action <- forAll genAction
+            filter (== AsksUser) (toList (expected steps from action)) === []
+
+        it "hands back exactly where deliver hands back, and then expects nothing else"
+            . hedgehog
+            $ do
+                from <- forAll genStart
+                action <- forAll genAction
+                let calls = expected steps from action
+                cover 10 "hands back" (handsBack (deliver from action))
+                (all handingBack calls, any handingBack calls)
+                    === (handsBack (deliver from action), handsBack (deliver from action))
+
+        it "expects only calls of the kind deliver's line 1 names" . hedgehog $ do
+            from <- forAll genStart
+            action <- forAll genAction
+            let line = Text.words (deliver from action)
+            cover 5 "a spawn" (take 1 line == ["SPAWN"])
+            cover 5 "a run" (take 1 line == ["RUN"])
+            cover 5 "an ask" (take 1 line == ["ASK"])
+            cover 5 "an await" (take 1 line == ["AWAIT"])
+            filter (not . fits line) (toList (expected steps from action)) === []
+
     describe "deliver" $ do
         it "spawns in the background only where the interface can" $
             map
@@ -1441,3 +1489,37 @@ confirming = \case
     ByRole parent shape _ -> ByRole parent shape ChildConfirms
     ByUser shape -> ByUser shape
     ByCaller shape -> ByCaller shape
+
+handingBack :: Expected -> Bool
+handingBack = \case
+    HandsBack _ -> True
+    Spawns _ -> False
+    RunsState _ -> False
+    RunsShell _ -> False
+    EndsTurn -> False
+    AsksUser -> False
+    Resumes _ -> False
+
+{- | Whether a call is of the kind a delivered line's words name by their
+token: a hand-back and a resume by their second word too.
+-}
+fits :: [Text] -> Expected -> Bool
+fits line = \case
+    Spawns _ -> token == ["SPAWN"]
+    RunsState sub -> token == ["RUN"] || (token == ["ASK"] && sub == "ask")
+    RunsShell _ -> token `elem` [["RUN"], ["AWAIT"]]
+    EndsTurn -> token `elem` map pure ["RUN", "PARKED", "AWAIT", "STOP", "DONE"]
+    AsksUser -> token == ["ASK"]
+    HandsBack word -> take 2 line == ["HANDBACK", tokenWordText word]
+    Resumes child -> take 2 line == ["RESUME", runIdText child]
+  where
+    token = take 1 line
+
+-- | A run's flow that names no PR: a lead, or a review of a base branch.
+genFlowNamingNoPr :: Gen RunFlow
+genFlowNamingNoPr = Gen.filter namesNoPr genRunFlow
+  where
+    namesNoPr = \case
+        Leads _ -> True
+        Reviews (ReviewsPr _) -> False
+        Reviews (ReviewsFrom _) -> True
