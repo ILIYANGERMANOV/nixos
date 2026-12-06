@@ -31,7 +31,7 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -56,7 +56,7 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
-import State.Cli.Command (pathWord)
+import State.Cli.Command (pathWord, resumeInit)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
@@ -103,6 +103,7 @@ import State.Run.Event (
     Asker (..),
     Asking (..),
     Branch,
+    Child (run),
     Envelope (..),
     Event (Observed, SelfResumed),
     Note (..),
@@ -147,7 +148,7 @@ import State.Run.Id (SliceId, eventRefText, numberedText)
 import State.Run.Observation (observationLine)
 import State.Run.SelfResume (selfResumeLine)
 import State.Run.Stall (Stall (..), Subject (..))
-import State.Run.Work (Breakdown (..), Work (..), asWork)
+import State.Run.Work (Breakdown (..), ChildRun (child), Work (..), asWork)
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -476,10 +477,10 @@ sliceBrief steps g state agent slice =
     version = Slice.liveVersion state.slices slice
 
 {- | A brief for a child that takes no task, to fill in: the fields a task
-would give it, where its run starts as to Fuel, the request in the user's
-words, the plan it carries out and when it is done, then the line that
-starts its run under this one. Unlike a task's child, nothing records its
-Fuel line for it.
+would give it, the request in the user's words, the plan it carries out and
+when it is done, then the line that starts its run under this one and, after
+it, what that new run records as to Fuel. Unlike a task's child, nothing
+records its Fuel line for it.
 -}
 untaskedBrief :: RunState -> AbsPath -> FlowName -> Text
 untaskedBrief state worktree = \case
@@ -499,17 +500,16 @@ reviewBrief :: RunState -> AbsPath -> Text
 reviewBrief state worktree =
     Text.unlines
         [ "Fuel: " <> maybe "<low|balanced|max>" fuelLabel state.fuel
-        , "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
         , "It reviews the parent run's requirements (state requirements lists them) and hands back once."
         , ""
+        , "cd "
+            <> pathWord (absPathText worktree)
+            <> " && "
+            <> Text.stripEnd (initLine state ReviewFlow "<dir>" Nothing)
+            <> " "
+            <> maybe "--base <branch>" (("--pr " <>) . urlText) (Fold.recordedPr state)
+        , fuelStep ReviewFlow
         ]
-        <> "cd "
-        <> pathWord (absPathText worktree)
-        <> " && "
-        <> Text.stripEnd (initLine state ReviewFlow "<dir>" Nothing)
-        <> " "
-        <> maybe "--base <branch>" (("--pr " <>) . urlText) (Fold.recordedPr state)
-        <> "\n"
 
 -- | A brief for a child engineer or 10x that takes no task.
 requestBrief :: RunState -> FlowName -> Text
@@ -518,11 +518,6 @@ requestBrief state flow =
         [ "Fuel: <low|balanced|max>"
         , "Base: <branch>"
         , "Branch: <branch>"
-        , case fixedFuel flow of
-            Nothing ->
-                "Your run starts at fuel: record the Fuel line there, state record fuel.set <level>."
-            Just fuel ->
-                "Your run starts past fuel, at " <> fuelLabel fuel <> ": record no fuel.set."
         , ""
         , "## The user's words"
         , "<the request, verbatim>"
@@ -535,6 +530,18 @@ requestBrief state flow =
         , ""
         ]
         <> initLine state flow "<dir>" Nothing
+        <> fuelStep flow
+        <> "\n"
+
+{- | What a child run started by a brief's init line records as to Fuel. It
+follows the init line, never precedes it: a literal reader ran a fuel.set
+named above the line on the parent run, before the child's existed.
+-}
+fuelStep :: FlowName -> Text
+fuelStep flow = case fixedFuel flow of
+    Nothing -> "Then record the Fuel line: state record fuel.set <level>."
+    Just fuel ->
+        "Your run starts past fuel, at " <> fuelLabel fuel <> ": record no fuel.set."
 
 {- | A step runner's brief where the run is: the task text of the step the
 run is at, else of the step whose spawn led there, as a researcher's leads
@@ -564,7 +571,9 @@ briefHere steps g at agent =
 
 {- | A child engineer's brief head: its task's fields, then the line that
 starts its run under this one, on the task's flow: in the task's worktree and
-notes dir when the breakdown names them.
+notes dir when the breakdown names them. A task whose child run waits on its
+lead ('Work.waiting') is rejoined, never started again: its worktree holds
+that run, so a new run's init there is refused.
 -}
 taskBrief :: RunState -> TaskWork -> Task -> Text
 taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
@@ -574,19 +583,28 @@ taskBrief state fan found = Text.unlines (taskLines found) <> "\n" <> taskInit
             ""
             (\path -> "cd " <> Text.pack (shellPathText path) <> " && ")
             found.worktree
-            <> initLine
-                state
-                found.flow
-                ( maybe
-                    "<dir>"
-                    ( engineerNotes
-                        (Task.rounds fan found.id)
-                        (Work.tries Task.kind fan found.id)
-                        found.branch
-                    )
-                    found.repo
-                )
-                (Just (taskIdText found.id))
+            <> case waitingChild of
+                Just child -> resumeInit child <> "\n"
+                Nothing ->
+                    initLine
+                        state
+                        found.flow
+                        ( maybe
+                            "<dir>"
+                            ( engineerNotes
+                                (Task.rounds fan found.id)
+                                (Work.tries Task.kind fan found.id)
+                                found.branch
+                            )
+                            found.repo
+                        )
+                        (Just (taskIdText found.id))
+    waitingChild =
+        listToMaybe
+            [ c.child.run
+            | c <- Work.waiting Task.kind fan
+            , ((.id) <$> Task.childTask fan c.child.run) == Just found.id
+            ]
     taskLines task =
         [ "Task: " <> taskIdText task.id
         , "Title: " <> nonBlankText task.title

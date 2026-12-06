@@ -52,6 +52,7 @@ module State.Protocol.Hook (
     initSession,
     Claim (..),
     latestClaim,
+    awaitsTakeOver,
     parseHookEvent,
     Job (..),
     Want (..),
@@ -148,7 +149,7 @@ import State.Run.Event (
     Branch,
     DraftPr (..),
     Envelope (..),
-    Event (Restarted, SessionStarted, Took),
+    Event (HandedOver, Restarted, SessionStarted, Took),
     Harness,
     RunId,
     Session (..),
@@ -370,6 +371,24 @@ latestClaim logged =
         ByInit -> True
         ByHarness _ -> False
 
+{- | Whether the caller must take the run over before it drives it: the
+session that bound the run last handed it over since, so the run waits for
+a successor's own @state init --resume@, which logs the restart that tells
+the advice its agents are gone. Its predecessor and a caller of no known
+session are never held: a missed hook or env never blocks.
+-}
+awaitsTakeOver :: (Foldable t) => Maybe SessionId -> t Envelope -> Bool
+awaitsTakeOver caller logged = case (caller, latestClaim logged) of
+    (Just session, Just claim) ->
+        session /= claim.session
+            && or
+                [ envelope.seq > claim.seq
+                | envelope <- Foldable.toList logged
+                , HandedOver _ <- [envelope.event]
+                ]
+    (Just _, Nothing) -> False
+    (Nothing, _) -> False
+
 -- | The event on stdin; an unknown event, tool or source is an error, as in @agent_hook.py@.
 parseHookEvent :: LBS.ByteString -> Either Text HookEvent
 parseHookEvent input = either (Left . Text.pack) Right $ do
@@ -482,8 +501,8 @@ data Gate
     = RunsShell Text
     | Edits (Maybe FilePath)
     | Writes (Maybe FilePath)
-    | -- | A spawn, of the role its input names, if any.
-      Spawns (Maybe AgentRole)
+    | -- | A spawn, of the role its input names, if any, by its call, if named.
+      Spawns (Maybe AgentRole) (Maybe ToolCallId)
     deriving stock (Eq, Show)
 
 -- | What a hook asks of the worktree's run.
@@ -618,13 +637,13 @@ wants steps hook event = case hook of
         AgentError {} -> undeclared
         SessionEnded {} -> undeclared
     RouteHook -> case event of
-        BeforeTool call tool _ input _ ->
+        BeforeTool call tool toolCall input _ ->
             Right $
                 Routes <$> case tool of
                     Shell -> RunsShell <$> textAt "command" input
                     Edit -> Just (Edits (fileOf call input))
                     Write -> Just (Writes (fileOf call input))
-                    Delegate -> Just (Spawns (AgentRole <$> textAt "subagent_type" input))
+                    Delegate -> Just (Spawns (AgentRole <$> textAt "subagent_type" input) toolCall)
                     Read -> Nothing
                     HandbackTool -> Nothing
                     Web -> Nothing

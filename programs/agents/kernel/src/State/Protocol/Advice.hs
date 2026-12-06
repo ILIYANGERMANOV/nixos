@@ -23,6 +23,7 @@ module State.Protocol.Advice (
     waitedOn,
     heldBy,
     drained,
+    handedOn,
     deliver,
     deliverMore,
     handsBack,
@@ -1050,17 +1051,27 @@ atOnce at ended state =
     -- A resume or a spawn starts a child lead: at most 'maxChildLeads' work at once.
     room = fromIntegral (childLeadRoom state)
     resumes =
-        [ ( task
-          , Resume
-                c.child.run
-                ("with the answer to " <> qidText qid <> ": " <> replyText kind answer)
+        [ ( task.id
+          , answered
+                c
+                task
+                ("the answer to " <> qidText qid <> ": " <> replyText kind answer)
           )
         | (qid, kind, answer) <- given state
         , Just c <- [Work.askedBy here qid]
         , c `elem` waiting
-        , Tasked task <- [Task.childTaskId c.child]
+        , Just task <- [Task.childTask here c.child.run]
         ]
             <> lost
+    -- A message reaches only an agent of this session: one a restart lost takes a fresh agent.
+    answered c task reply = case c.agent of
+        Work.InSession -> Resume c.child.run ("with " <> reply)
+        Work.LostAtRestart ->
+            resumeFresh
+                c.child.run
+                "lost at a restart"
+                (taskRole task)
+                ("with its spawn prompt and " <> reply)
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
     -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
@@ -1077,9 +1088,12 @@ atOnce at ended state =
         , not (Work.settledAt Task.kind here task.id)
         , Nothing <- [Work.latest c]
         ]
-    taskRole task = (Role.role task.flow).name
     retryable task =
         if Work.retryLeft Task.kind (fuelOf state) here task then Just task else Nothing
+
+-- | The role whose agent works on the task: its flow's lead.
+taskRole :: Task -> AgentRole
+taskRole task = (Role.role task.flow).name
 
 -- | A child run whose agent is gone, resumed by a fresh agent of its role: why it is gone, and what the agent starts from.
 resumeFresh :: RunId -> Text -> AgentRole -> Text -> Action
@@ -1605,24 +1619,50 @@ heldBy start workers advice = case workers of
             <> " \"<why>\" for a lost one"
         ]
 
+-- | What ends a session that handed its run over: its launch line, else @state show@ and who resumes.
+handedOn :: Relay.Ending -> Action
+handedOn = Run . uncurry one . Relay.endingCommand
+
 {- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
 no new work, a researcher alone. While the lead drains, a spawn of any other
 role, a resume or an option that starts work (a spawn, a child run's brief)
 is held: the run waits on a worker or the child leads at work, and once none
-is, hands over. Its other lines, such as recording a hand-back, stand. Once
-handed over, the successor takes the run on: every line but the run's end
-gives way to that wait, then the successor's launch.
+is, hands over. Its other lines, such as recording a hand-back, stand. The
+spawn the drain owes ('Relay.owing') comes first: its task waits on it, as
+the drain waits on the task. Once handed over, the successor takes the run
+on: every line but the run's end gives way to that wait, then the
+successor's launch.
 -}
 drained ::
-    Relay.Ending -> Relay.Handing -> [Worker] -> [TaskId] -> Advice -> Advice
-drained ending handing workers tasks advice =
+    Relay.Ending ->
+    Relay.Handing ->
+    Relay.Owing ->
+    [Worker] ->
+    Map ScopedFan TaskWork ->
+    Advice ->
+    Advice
+drained end handing owing workers fans advice =
     advice
-        { action = fromMaybe waited (kept advice.action)
-        , more = mapMaybe kept advice.more
+        { action = first
+        , more = rest
         , leads = filter keptOption advice.leads
         , facts = drainFact : advice.facts
         }
   where
+    (first, rest) = case owedSpawns of
+        owed : others -> (owed, others <> mapMaybe kept (advice.action : advice.more))
+        [] -> (fromMaybe waited (kept advice.action), mapMaybe kept advice.more)
+    owedSpawns = case (handing, owing) of
+        (Relay.Drains, Relay.Owes owed) ->
+            [ Spawn (taskRole task) (Just (ForTask task.id))
+            | taskId <- toList owed
+            , fan <- Map.elems fans
+            , Set.member taskId fan.atWork
+            , Just task <- [Task.lookupTask fan taskId]
+            ]
+        (Relay.Drains, Relay.OwesNone) -> []
+        (Relay.HandedOn, _) -> []
+    tasks = [task | fan <- Map.elems fans, task <- Set.toList fan.atWork]
     waited = case (workers, NonEmpty.nonEmpty tasks, handing) of
         (worker : _, _, _) -> AwaitWorker worker
         ([], Just atWork, _) -> AwaitChildren atWork
@@ -1632,22 +1672,7 @@ drained ending handing workers tasks advice =
                     Relay.handoverCommand
                     "no agent is at work: hand the run over, a fresh session takes it on"
                 )
-        ([], Nothing, Relay.HandedOn) -> Run (one command why)
-    (command, why) = case ending of
-        Relay.Launches line ->
-            ( line
-            , "the handover is recorded: this starts the successor session, which takes the run on, then ends this one"
-            )
-        Relay.UserResumes prompt ->
-            ( "state show"
-            , "the handover is recorded: end this session and tell the user to resume the run in a fresh one with `"
-                <> prompt
-                <> "`"
-            )
-        Relay.EndsByHand ->
-            ( "state show"
-            , "the handover is recorded: end this session, a fresh one takes the run on"
-            )
+        ([], Nothing, Relay.HandedOn) -> handedOn end
     drainFact =
         "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
     kept action = case handing of

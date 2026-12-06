@@ -346,8 +346,10 @@ counts from 1, as the log's first line is its @started@.
 newtype Until = Until {seq :: Natural}
     deriving stock (Eq, Show)
 
--- | A sleeper's two moves: armed as the lead's turn ends, then its check.
-data WakeStep = Arm | Check
+{- | A sleeper's moves: armed as the lead's turn ends, its polls for a child
+the lead spawned that ended since, then its check.
+-}
+data WakeStep = Arm | Poll | Check
     deriving stock (Eq, Show)
 
 -- | A command on the worktree's run, read and written under the log's lock.
@@ -914,8 +916,8 @@ commandInfo steps scope =
                 (Optparse.hsubparser (relaySuccessor <> relayEnded))
             , sub
                 "wake"
-                "Arm a sleeper as the lead's turn ends, or check whether it wakes the lead"
-                (Optparse.hsubparser (wakeArm <> wakeCheck))
+                "Arm a sleeper as the lead's turn ends, poll for a child's end, or check whether it wakes the lead"
+                (Optparse.hsubparser (wakeArm <> wakeEnded <> wakeCheck))
             , sub "resume" "Print the packet a fresh agent resumes the run from" $
                 (\run k -> Resume <$> traverse runId run <*> traverse untilOf k)
                     <$> optional (textArgument "<run>")
@@ -1204,6 +1206,11 @@ commandInfo steps scope =
             "arm"
             "Arm the sleeper: exit 0 for a live run, logged; exit 1 for none, which needs no sleeper"
             (pure (Right (Wake Arm)))
+    wakeEnded =
+        sub
+            "ended"
+            "Whether a child the lead spawned ended since the arm, read only: exit 0 names it; exit 1 for none"
+            (pure (Right (Wake Poll)))
     wakeCheck =
         sub
             "check"

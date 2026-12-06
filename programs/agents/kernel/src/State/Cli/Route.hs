@@ -348,7 +348,7 @@ writeOf :: Gate -> Maybe Text
 writeOf = \case
     Edits _ -> Just "its edit"
     Writes _ -> Just "its write"
-    Spawns _ -> Just "its spawn"
+    Spawns _ _ -> Just "its spawn"
     RunsShell command ->
         listToMaybe
             [ "`" <> segment.written <> "`"

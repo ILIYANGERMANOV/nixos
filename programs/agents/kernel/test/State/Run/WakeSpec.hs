@@ -9,11 +9,18 @@ import Hedgehog (Gen, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Step (StateName (..))
+import State.Role (AgentRole (..))
 import State.Run.Event (
     Asker (..),
     Asking (..),
     Envelope (..),
     Event (..),
+    Harness (..),
+    SpanEnding (..),
+    SpanId (..),
+    SpanStart (..),
+    TokenWord (..),
+    unreported,
  )
 import State.Run.EventGen (
     genEvent,
@@ -129,6 +136,34 @@ spec = describe "State.Run.Wake" $ do
                 )
                 `shouldBe` Woke Silent
 
+    describe "childEnded" $ do
+        it "names a span the lead spawned that ended since the newest arm" $
+            childEnded (spawnedLog [Nothing] [armed, ended 1])
+                `shouldBe` Just (SpanId 1)
+
+        it "names none that ended before the newest arm" $
+            ( childEnded (spawnedLog [Nothing] [ended 1, armed])
+            , childEnded (spawnedLog [Nothing] [armed, ended 1, armed])
+            )
+                `shouldBe` (Nothing, Nothing)
+
+        it "names none an agent spawned: its end starts no turn of the lead's" $
+            childEnded (spawnedLog [Nothing, Just (SpanId 1)] [armed, ended 2])
+                `shouldBe` Nothing
+
+        it "names none in a log never armed" $
+            childEnded (spawnedLog [Nothing] [ended 1]) `shouldBe` Nothing
+
+        it "names none for an arm no span_ended follows, whatever else it logs"
+            . hedgehog
+            $ do
+                logged <- forAll genLog
+                after <-
+                    forAll (Gen.list (Range.linear 0 8) (Gen.filter (not . spanEnded) genEvent))
+                let sinceArm = foldl (`append` now) (append logged now armed) after
+
+                childEnded sinceArm === Nothing
+
     describe "quietFor" $ do
         it "counts from the newer of the run's last event and the last wake" $
             ( quietFor now (quietLog 50)
@@ -184,6 +219,31 @@ spec = describe "State.Run.Wake" $ do
     wokeCheck = \case
         WakeChecked (Woke _) _ -> True
         _ -> False
+    armed = Observed (WakeArmed (Quiet 1800))
+    ended n = SpanEnded (SpanId n) (WithHandback ReadyWord "READY done") unreported
+    spanEnded = \case
+        SpanEnded {} -> True
+        _ -> False
+
+{- | A log that spawned a span per parent, at seqs 1 on, then logged these
+events.
+-}
+spawnedLog :: [Maybe SpanId] -> [Event] -> NonEmpty Envelope
+spawnedLog parents events =
+    foldl
+        (`append` now)
+        (quietLog 10)
+        (map spawned parents <> events)
+  where
+    spawned parent =
+        SpanStarted
+            ( SpanStart
+                (AgentRole "implementer")
+                (Harness "claude-code")
+                "build"
+                parent
+                Nothing
+            )
 
 now :: UTCTime
 now = UTCTime (fromGregorian 2026 12 4) 43200
