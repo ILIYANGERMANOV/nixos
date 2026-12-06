@@ -103,6 +103,7 @@ module State.Run.Work (
     namedBy,
     known,
     childrenOf,
+    latestChildOf,
     lookupChild,
     running,
     waiting,
@@ -890,9 +891,9 @@ unparked kind stamp node work = case kind.settles <$> statusOf work node of
     Just Awaited -> work
     Nothing -> work
   where
-    stopSettled after = case reverse (childrenOf kind work node) of
-        lastChild : _ -> triaged lastChild.child.run after
-        [] -> after
+    stopSettled after = case latestChildOf kind work node of
+        Just lastChild -> triaged lastChild.child.run after
+        Nothing -> after
 
 {- | The lead resumes a child that waits on it: refused while a worker works
 on its node. A node set aside and resumed runs again, as one sent a new child does.
@@ -913,21 +914,27 @@ resumed ::
     Either (ChildRefusal i) (Work i a s n)
 resumed kind fuel stamp run work = case lookupChild work run of
     Nothing -> Left (UnknownChild run)
-    Just found -> case (live found, reverse found.said, kind.childNode found.child) of
-        (True, _, Tasked node)
+    Just found -> case (live found, kind.childNode found.child) of
+        (True, Tasked node)
             | Set.member node work.atWork -> Left (AtWork node)
             | otherwise -> Right (rejoined (takenUp kind stamp node work))
-        (True, _, Untasked) -> Right (rejoined work)
-        (False, TriagedStop stop : _, Tasked node)
-            | ((.child.run) <$> lastChild node) == Just run && retryLeft kind fuel work node ->
+        (True, Untasked) -> Right (rejoined work)
+        (False, Tasked node) -> reopened node (reverse found.said)
+        (False, Untasked) -> Left (ChildOver run)
+  where
+    reopened node = \case
+        TriagedStop stop : _
+            | ((.child.run) <$> latestChildOf kind work node) == Just run
+                && retryLeft kind fuel work node ->
                 Right
                     ( onChild
                         (\childRun -> childRun {said = childRun.said <> [ReopenedFrom stop]})
                         work
                     )
-        (False, _, _) -> Left (ChildOver run)
-  where
-    lastChild node = listToMaybe (reverse (childrenOf kind work node))
+        TriagedStop _ : _ -> Left (ChildOver run)
+        Heard _ : _ -> Left (ChildOver run)
+        ReopenedFrom _ : _ -> Left (ChildOver run)
+        [] -> Left (ChildOver run)
     rejoined = onChild (\childRun -> childRun {agent = InSession})
     onChild change after =
         after
@@ -1058,7 +1065,7 @@ untriaged kind work =
     [ (childRun.child, stop)
     | node <- nodesOf kind work
     , not (settledAt kind work (kind.key node))
-    , childRun : _ <- [reverse (childrenOf kind work (kind.key node))]
+    , Just childRun <- [latestChildOf kind work (kind.key node)]
     , Heard (Ended stop) : _ <- [reverse childRun.said]
     ]
 
@@ -1118,6 +1125,10 @@ childrenOf kind work node =
     , kind.childNode childRun.child == Tasked node
     ]
 
+-- | The node's latest child, if any child was sent to it.
+latestChildOf :: (Eq i) => Kind w i a s -> Work i a s n -> i -> Maybe ChildRun
+latestChildOf kind work node = listToMaybe (reverse (childrenOf kind work node))
+
 {- | The node is settled, by its 'Settling': with no status, open until its
 worker finished. A stopped child leaves it open: another child may take it,
 or the lead sets it aside.
@@ -1154,7 +1165,7 @@ finished :: (Ord i) => Kind w i a s -> Work i a s n -> i -> Bool
 finished kind work node =
     Completed `elem` endingsAt work node (versionOf work node) || childFinished
   where
-    childFinished = case latest =<< listToMaybe (reverse (childrenOf kind work node)) of
+    childFinished = case latest =<< latestChildOf kind work node of
         Just (Finished _ _) -> True
         Just (AsksUp _) -> False
         Just (Awaits _ _) -> False

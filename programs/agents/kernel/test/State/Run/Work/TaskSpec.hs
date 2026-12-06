@@ -7,7 +7,7 @@ import Data.List (inits)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Hedgehog (Gen, assert, cover, forAll, (===))
@@ -730,7 +730,7 @@ merged fan task = case Work.statusOf fan task of
 -- | The task's PR is in CI after its latest child finished: CI is awaited, nothing built again.
 awaitsCi :: TaskWork -> TaskId -> Bool
 awaitsCi fan task = case ( Work.statusOf fan task
-                         , latest =<< listToMaybe (reverse (childrenOf fan task))
+                         , latest =<< latestChildOf fan task
                          ) of
     (Just (InCi _), Just (Finished _ _)) -> True
     _ -> False
@@ -982,5 +982,5 @@ untriaged = Work.untriaged kind
 waiting :: TaskWork -> [ChildRun]
 waiting = Work.waiting kind
 
-childrenOf :: TaskWork -> TaskId -> [ChildRun]
-childrenOf = Work.childrenOf kind
+latestChildOf :: TaskWork -> TaskId -> Maybe ChildRun
+latestChildOf = Work.latestChildOf kind

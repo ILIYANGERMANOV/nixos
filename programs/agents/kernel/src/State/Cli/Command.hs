@@ -2837,12 +2837,11 @@ handed back since: a reopen run again finds its goal holds, whether or not
 the lead recorded the child resumed since.
 -}
 reopenedAlready :: RunState -> TaskId -> Maybe (Task, RunId)
-reopenedAlready state task = case ( Task.lookupTask fan task
-                                  , reverse (Work.childrenOf Task.kind fan task)
-                                  ) of
-    (Just found, latest : _)
-        | Just _ <- Work.reopenedFrom latest -> Just (found, latest.child.run)
-    _ -> Nothing
+reopenedAlready state task = do
+    found <- Task.lookupTask fan task
+    latest <- Work.latestChildOf Task.kind fan task
+    _ <- Work.reopenedFrom latest
+    Just (found, latest.child.run)
   where
     fan = Fold.taskFan state task
 

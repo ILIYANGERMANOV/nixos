@@ -1554,7 +1554,7 @@ taskLine fan open task =
                 <> held
             )
   where
-    latestChild = listToMaybe (reverse (Work.childrenOf Task.kind fan task.id))
+    latestChild = Work.latestChildOf Task.kind fan task.id
     childText = case latestChild of
         Nothing -> ["not started"]
         Just c ->
