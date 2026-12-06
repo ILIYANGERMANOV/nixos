@@ -14,7 +14,8 @@ Available options:
 
 Available commands:
   init                     Start a run: a child of --parent, a round on --pr; or
-                           take a run over with --resume
+                           take a run over with --resume, a stopped one with
+                           --reopen
   record                   Record an event: 'state record --help' lists them
   handback                 Record a role's hand-back, read from stdin
   next                     Print the next action, its facts and the step's task
@@ -48,6 +49,10 @@ Available commands:
   reviewers                Print the locked reviewers a review spawns, by Fuel,
                            tier and facts
   handover                 Hand the run over to a fresh agent
+  relay                    Let a fresh session take the run on after its
+                           handover, or record its predecessor ended
+  wake                     Arm a sleeper as the lead's turn ends, poll for a
+                           child's end, or check whether it wakes the lead
   resume                   Print the packet a fresh agent resumes the run from
   gap                      Move a gap on: a fix proposed, fixed, or won't fix
   report                   Print a fixed report over every run, as TSV

@@ -196,7 +196,7 @@ gateSpec :: Spec
 gateSpec = describe "the gate of an agent bound to no run" $ do
     let denied lead = map (gate lead Nothing)
         writes =
-            [Edits (Just "/w/a.hs"), Writes (Just "/w/b.md"), Spawns]
+            [Edits (Just "/w/a.hs"), Writes (Just "/w/b.md"), Spawns Nothing Nothing]
                 <> map RunsShell recordedCommands
         initFix = "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
     it "denies a typed /engineer's edit, naming the init that starts its run" $
@@ -210,12 +210,12 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         gate engineer (Just (runId "0a1b2c3d")) (Edits (Just "/w/a.hs"))
             `shouldSatisfy` maybe
                 False
-                ( "fix: state init --resume 0a1b2c3d takes run 0a1b2c3d over and binds this session; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                ( "fix: state init --resume 0a1b2c3d takes run 0a1b2c3d over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
                     `Text.isSuffixOf`
                 )
 
     it "points a spawned lead at its prompt's init even where a run lives" $
-        gate RoleLead (Just (runId "0a1b2c3d")) Spawns
+        gate RoleLead (Just (runId "0a1b2c3d")) (Spawns Nothing Nothing)
             `shouldSatisfy` maybe
                 False
                 ("fix: run the `state init` line in your prompt, as written\n" `Text.isSuffixOf`)

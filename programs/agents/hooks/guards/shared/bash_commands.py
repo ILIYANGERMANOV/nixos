@@ -13,7 +13,8 @@ from typing import cast
 
 from agent_hook import Json, parse_json
 
-# Substituted at build time: guards/default.nix for a guard, `python-tests` for a test.
+# Substituted at build time by guards/default.nix; a test's comes from $SHFMT via
+# programs/agents/conftest.py.
 SHFMT = "@shfmt@"
 SHFMT_TIMEOUT_SECONDS = 2
 # Longest first, so that `>>` is never read as `>`.

@@ -1,5 +1,6 @@
 module State.Cli.ViewSpec (spec) where
 
+import Data.Bifunctor (bimap)
 import Data.ByteString qualified as BS
 import Data.Either (fromLeft, fromRight)
 import Data.Foldable (for_, toList)
@@ -11,6 +12,7 @@ import Data.Text.Encoding (encodeUtf16LE)
 import Hedgehog (assert, forAll)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import State.Artifact (AbsPath, absPathText)
 import State.Category.Flow (Runner (..))
 import State.Category.Fuel (Fuel (Balanced))
 import State.Category.Graph (OpenGraph)
@@ -31,12 +33,15 @@ import State.Protocol.Handback (tokenWords)
 import State.Protocol.Hook (Begin (..), LeadSkill (..))
 import State.Role (leads)
 import State.Run.Event (
+    AgentId (..),
     AgentRole (..),
-    Event (Gapped, Noted, SliceAdded, SpanStarted, Took),
+    Event (Gapped, Noted, Observed, SliceAdded, SpanStarted, Took),
     Harness (..),
     Slice (..),
     SpanStart (..),
+    Start (..),
     StateName (..),
+    runIdText,
  )
 import State.Run.EventGen (
     bareGap,
@@ -48,8 +53,13 @@ import State.Run.EventGen (
     titled,
  )
 import State.Run.Fold (RunState (..), Worker (..), replay)
-import State.Run.Id (SpanId (..))
+import State.Run.Id (Key (..), SpanId (..))
 import State.Run.Job (BriefPart (..), Job (..))
+import State.Run.Observation (
+    ErrorKind (..),
+    Observation (..),
+    SessionEndReason (..),
+ )
 import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt, toSlice)
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
@@ -77,7 +87,7 @@ spec = describe "the texts that need no run" $ do
             "is refused at a step the role does not run, naming each step it runs, for every step runner"
             $ for_ (filter (isNothing . leads) (agentRoles steps))
             $ \role ->
-                brief steps g (runAt []) role Nothing
+                briefAt steps g (runAt []) role Nothing
                     `shouldBe` Left (NoStepHere (stepsOf role))
 
         it
@@ -91,7 +101,7 @@ spec = describe "the texts that need no run" $ do
 
         it "names every hand-back token for line 1 at a step the role runs" $ do
             let atImplement = runAt (fuelSet Balanced : take 15 happyPath)
-            brief steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
+            briefAt steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
                 Right text ->
                     take 1 (Text.lines text) == ["## implement_slice"]
                         && all (\word -> ("`" <> word) `Text.isInfixOf` text) tokenWords
@@ -116,7 +126,7 @@ spec = describe "the texts that need no run" $ do
                     `shouldSatisfy` either (const False) (Render.planWrong `Text.isSuffixOf`)
 
         it "is refused for a role that runs no step, naming no step" $
-            brief steps g (runAt []) (AgentRole "Explore") Nothing
+            briefAt steps g (runAt []) (AgentRole "Explore") Nothing
                 `shouldBe` Left (NoStepHere [])
 
     describe "one section of a role's brief" $ do
@@ -172,6 +182,17 @@ spec = describe "the texts that need no run" $ do
                     ]
             showRun steps g (runAt events) (toList (logOf (started :| events)))
                 `shouldSatisfy` Text.isInfixOf "labels:\n  code: r7f2:4\n  design: r7f2:2, r7f2:4\n"
+
+        it "lists what the harness was observed doing, each after its seq" $ do
+            let events =
+                    [ fuelSet Balanced
+                    , Observed
+                        (AgentErrored (AgentKey (AgentId "a1b2")) RateLimited "You've hit\nyour limit")
+                    , Observed (SessionEnded EndedByExit Nothing)
+                    ]
+            showRun steps g (runAt events) (toList (logOf (started :| events)))
+                `shouldSatisfy` Text.isInfixOf
+                    "observed:\n  2 agent error rate_limited (subagent a1b2): You've hit your limit\n  3 session ended: exited\n"
 
         it "lists no labels when no line carries one" $
             showRun steps g (runAt [fuelSet Balanced, Noted "traps" "cold cache" mempty]) []
@@ -230,7 +251,16 @@ spec = describe "the texts that need no run" $ do
                 steps
                 (begun steps twoSlices implementer (Unlinked (Set.singleton firstSpan)))
                 (SpawnedWorker implementer)
-                `shouldBe` fromRight "" (briefPart steps g twoSlices implementer (OfSlice (sliceId "s2")))
+                `shouldBe` fromRight
+                    ""
+                    ( briefPart
+                        steps
+                        g
+                        twoSlices
+                        twoSlices.start.worktree
+                        implementer
+                        (OfSlice (sliceId "s2"))
+                    )
 
         it
             "keeps a linked implementer's own slice while another span of its role is open"
@@ -302,11 +332,48 @@ spec = describe "the texts that need no run" $ do
                 (SpawnedWorker (AgentRole "review-lead"))
                 `shouldBe` beginText steps Nothing SpawnedLead
 
-        it "tells a worker at a fork of agents of its role no lead's start" $
-            beginText
+        it
+            "tells a worker at a fork of agents of its role, a role that leads a flow, its run starts as a lead's"
+            $ beginText
                 steps
                 (atKids steps (Agents (AgentRole "review-lead")) (AgentRole "review-lead"))
                 (SpawnedWorker (AgentRole "review-lead"))
+                `shouldBe` beginText steps Nothing SpawnedLead
+
+        it
+            "gives a review-lead at a fork of agents of its role the line that starts its review run under this run"
+            $ do
+                let (kids, run) = forkedAt (Agents (AgentRole "review-lead"))
+                (Text.lines <$> briefAt steps kids run (AgentRole "review-lead") Nothing)
+                    `shouldSatisfy` either
+                        (const False)
+                        ( elem
+                            ( "cd "
+                                <> Text.pack (absPathText run.start.worktree)
+                                <> " && state init --notes <dir> --flow review --parent "
+                                <> runIdText run.run
+                                <> " --base <branch>"
+                            )
+                        )
+
+        it
+            "tells a review-lead to record its Fuel line only after the line that starts its run"
+            $ do
+                let (kids, run) = forkedAt (Agents (AgentRole "review-lead"))
+                    split =
+                        break ("state init" `Text.isInfixOf`)
+                            . Text.lines
+                            <$> briefAt steps kids run (AgentRole "review-lead") Nothing
+                    fuelSetBefore = any ("fuel.set" `Text.isInfixOf`)
+                (bimap fuelSetBefore (drop 1) <$> split)
+                    `shouldBe` Right (False, ["Then record the Fuel line: state record fuel.set <level>."])
+
+        it
+            "tells a worker at a fork of agents of a role that leads no flow no lead's start"
+            $ beginText
+                steps
+                (atKids steps (Agents (AgentRole "researcher")) (AgentRole "researcher"))
+                (SpawnedWorker (AgentRole "researcher"))
                 `shouldNotBe` beginText steps Nothing SpawnedLead
 
         it
@@ -316,6 +383,8 @@ spec = describe "the texts that need no run" $ do
                     `shouldBe` beginText steps Nothing (CalledSkill TenXSkill)
                 beginText steps Nothing (TypedSkill EngineerSkill Nothing) `shouldSatisfy` \text -> all (`Text.isInfixOf` text) ["`state init ...`", "`state next`"]
   where
+    -- The brief of a run that works where it started.
+    briefAt steps graph run = brief steps graph run run.start.worktree
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlanEvents = fuelSet Balanced : take 9 happyPath
     atReviewEvents = fuelSet Balanced : take 20 happyPath
@@ -351,11 +420,20 @@ spec = describe "the texts that need no run" $ do
         RunState ->
         AgentRole ->
         Holding ->
-        Maybe (OpenGraph, RunState, WorkerBegin)
-    begun steps state role holding = Just (g, state, workerBegin steps g state role holding)
+        Maybe (OpenGraph, RunState, AbsPath, WorkerBegin)
+    begun steps state role holding =
+        Just (g, state, state.start.worktree, workerBegin steps g state role holding)
     briefs = ["Slice: s1\nBrief: v1", "Slice: s2", "Reviewer: blockers", "Look.", ""]
-    -- The run just started, at the @kids@ fork of 'forkGraph'.
     atKids steps runner role =
-        let kids = forkGraph runner
-            state = either (error . show) id (replay kids (logOf (started :| [])))
-         in Just (kids, state, workerBegin steps kids state role (Unlinked mempty))
+        let (kids, state) = forkedAt runner
+         in Just
+                ( kids
+                , state
+                , state.start.worktree
+                , workerBegin steps kids state role (Unlinked mempty)
+                )
+    -- The run just started, at the @kids@ fork of 'forkGraph'.
+    forkedAt runner =
+        ( forkGraph runner
+        , either (error . show) id (replay (forkGraph runner) (logOf (started :| [])))
+        )

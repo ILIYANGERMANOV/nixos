@@ -1,0 +1,9 @@
+[
+{"error_type":"rate_limited","detail":"You've hit your limit"},
+{"agent":"a1b2","error_type":"auth_failed","detail":"the error text"},
+{"agent":"a1b2","error_type":"account_blocked","detail":"the error text"},
+{"agent":"a1b2","error_type":"invalid_request","detail":"the error text"},
+{"agent":"a1b2","error_type":"server_error","detail":"the error text"},
+{"agent":"a1b2","error_type":"output_limit","detail":"the error text"},
+{"agent":"a1b2","error_type":"unknown","detail":"the error text"}
+]

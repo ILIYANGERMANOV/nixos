@@ -16,7 +16,7 @@ data Trigger = ByHarness StartSource | ByInit
     deriving stock (Eq, Show)
 
 -- | Why the harness started a session: @vocabulary.json@'s sources, in its order.
-data StartSource = Startup | Resumed | Compact
+data StartSource = Startup | Resumed | Compact | Clear
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | A trigger as stored: the hook's own word, and @init@ for a bind.
@@ -38,3 +38,4 @@ startSourceName = \case
     Startup -> "startup"
     Resumed -> "resume"
     Compact -> "compact"
+    Clear -> "clear"

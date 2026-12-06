@@ -8,6 +8,7 @@ module Doubles.FileSystem (
     runFileSystemInMemory,
     absolute,
     existingDirectory,
+    ancestors,
 ) where
 
 import Data.ByteString (ByteString)
@@ -42,9 +43,9 @@ runRoFileSystemInMemory ::
     (State Disk :> es) => Eff (RoFileSystem : es) a -> Eff es a
 runRoFileSystemInMemory = interpret $ \env -> \case
     ReadBytes path -> absolute path >>= readFile'
-    Absolute path ->
-        absolute path
-            >>= maybe (failure userErrorType "makeAbsolute" path) pure . absPath
+    Absolute path -> absolutePath "makeAbsolute" path
+    -- The disk holds no symlinks: a path resolves to itself.
+    Resolved path -> absolutePath "canonicalizePath" path
     -- Only absence fails a read here: the double keeps no file modes.
     ReadContents path ->
         maybe Unreadable Readable
@@ -82,6 +83,8 @@ runRoFileSystemInMemory = interpret $ \env -> \case
                 localSeqUnlift env (\unlift -> unlift act)
                     `finally` modify @Disk (\d -> d {cwd = before})
   where
+    absolutePath call path =
+        absolute path >>= maybe (failure userErrorType call path) pure . absPath
     readFile' file =
         gets @Disk (Map.lookup file . (.files))
             >>= maybe (failure doesNotExistErrorType "openFile" file) pure

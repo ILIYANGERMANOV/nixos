@@ -23,6 +23,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (DiffTime, UTCTime (..), fromGregorian)
 import Hedgehog (evalIO, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
@@ -58,9 +59,14 @@ import State.Run.Event (
     unreported,
     verbatimText,
  )
-import State.Run.EventGen (fuelSet, line, logOf, run, runId, started)
+import State.Run.EventGen (aWait, fuelSet, line, logOf, run, runId, started)
 import State.Run.Fold (RunState (..))
 import State.Run.Id (SpanId (..))
+import State.Run.Observation (
+    ErrorKind (..),
+    SessionEndReason (..),
+    WatchdogWait,
+ )
 import State.Run.RunGen (
     architectGraph,
     childOf,
@@ -189,9 +195,88 @@ spec = describe "the hooks" $ do
                                     (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "fixer")))))
                                     [AgentId "a1", AgentId "b2"]
                                     unreported
+                                    Nothing
+                                    []
                                 )
-                           , Right (AgentStop (called Nothing) [] unreported)
+                           , Right (AgentStop (called Nothing) [] unreported Nothing [])
                            ]
+
+        it "reads an agent's stop with the closing message it left" $
+            parseHookEvent (agentStopSaying fixer "Done: the build passes")
+                `shouldBe` Right
+                    ( AgentStop
+                        (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "fixer")))))
+                        []
+                        unreported
+                        (Just "Done: the build passes")
+                        []
+                    )
+
+        it "refuses an agent's stop that names no final message, not even null" $
+            parseHookEvent (without "final_message" (agentStop Null []))
+                `shouldSatisfy` isLeft
+
+        it
+            "reads an agent's stop with the watchdog's waits in its last turn, oldest first"
+            $ parseHookEvent
+                (agentStopWaiting [Object rateLimitedWire, Object overloadedWire])
+                `shouldBe` Right
+                    (AgentStop (called Nothing) [] unreported Nothing [rateLimited, overloaded])
+
+        it
+            "refuses an agent's stop with no waits, or a wait no attempt made or ending before it starts"
+            $ map
+                parseHookEvent
+                [ without "waits" (agentStop Null [])
+                , agentStopWaiting [Object (KeyMap.insert "attempts" (Number 0) rateLimitedWire)]
+                , agentStopWaiting
+                    [Object (KeyMap.insert "end_time" "2026-12-04T00:18:11.716Z" rateLimitedWire)]
+                , agentStopWaiting
+                    [Object (KeyMap.insert "start_time" "2026-12-04T00:18:11Z" rateLimitedWire)]
+                ]
+                `shouldSatisfy` all isLeft
+
+        it "reads an agent's failed request, of its kind, with the harness's text" $
+            map
+                parseHookEvent
+                [ agentError fixer "invalid_request" "no such model"
+                , agentError Null "rate_limited" ""
+                ]
+                `shouldBe` [ Right
+                                ( AgentError
+                                    (called (Just (Agent (Just (AgentId "a1")) (Just (AgentRole "fixer")))))
+                                    InvalidRequest
+                                    "no such model"
+                                )
+                           , Right (AgentError (called Nothing) RateLimited "")
+                           ]
+
+        it "refuses an agent error of a kind the vocabulary has not, or with no detail" $
+            map
+                parseHookEvent
+                [ agentError fixer "rate_limit" ""
+                , withNull "detail" (agentError fixer "unknown" "")
+                ]
+                `shouldSatisfy` all isLeft
+
+        it "reads a session's end and why" $
+            parseHookEvent (sessionEnded "cleared")
+                `shouldBe` Right (SessionEnded (called Nothing) EndedByClear Nothing)
+
+        it "reads a session's end with its main agent's context peak" $
+            parseHookEvent
+                ( edited
+                    (KeyMap.insert "context_peak_tokens" (Number 180000))
+                    (sessionEnded "exited")
+                )
+                `shouldBe` Right (SessionEnded (called Nothing) EndedByExit (Just 180000))
+
+        it "refuses a session end that leaves its context peak out" $
+            parseHookEvent (without "context_peak_tokens" (sessionEnded "exited"))
+                `shouldSatisfy` isLeft
+
+        it "refuses a session end of a reason the vocabulary has not" $
+            parseHookEvent (sessionEnded "logout") `shouldSatisfy` isLeft
 
         it "refuses an agent's stop that lists no agents running" $
             parseHookEvent
@@ -221,6 +306,7 @@ spec = describe "the hooks" $ do
                         Nothing
                         KeyMap.empty
                         (String "ok")
+                        Nothing
                     )
 
         it "refuses an afterTool with no output, as the contract requires one" $
@@ -239,6 +325,8 @@ spec = describe "the hooks" $ do
                     , "agentStart"
                     , "promptExpansion"
                     , "agentStop"
+                    , "agentError"
+                    , "sessionEnded"
                     ]
             map
                 (\name -> toolOf <$> parseHookEvent (beforeTool name Null (object [])))
@@ -247,6 +335,14 @@ spec = describe "the hooks" $ do
             map
                 (\name -> sourceOf <$> parseHookEvent (sessionStart name))
                 (vocabulary Map.! "sources")
+                `shouldBe` map (Right . Just) [minBound .. maxBound]
+            map
+                (\name -> errorOf <$> parseHookEvent (agentError fixer name ""))
+                (vocabulary Map.! "errors")
+                `shouldBe` map (Right . Just) [minBound .. maxBound]
+            map
+                (\name -> reasonOf <$> parseHookEvent (sessionEnded name))
+                (vocabulary Map.! "endReasons")
                 `shouldBe` map (Right . Just) [minBound .. maxBound]
 
     describe "what a hook asks of the run" $ do
@@ -330,11 +426,17 @@ spec = describe "the hooks" $ do
             $ [ wants
                     steps
                     StopHook
-                    (AgentStop (called (Just reviewLead)) [AgentId "a2"] tokens)
-              , wants steps StopHook (AgentStop (called Nothing) [] unreported)
+                    (AgentStop (called (Just reviewLead)) [AgentId "a2"] tokens (Just "done") [])
+              , wants
+                    steps
+                    StopHook
+                    (AgentStop (called Nothing) [] unreported Nothing [rateLimited])
               ]
-                `shouldBe` [ Right (Just (Ends (Stops (AgentKey (AgentId "a2")) [AgentId "a2"] tokens)))
-                           , Right (Just (Ends (Stops Main [] unreported)))
+                `shouldBe` [ Right
+                                ( Just
+                                    (Ends (Stops (AgentKey (AgentId "a2")) [AgentId "a2"] tokens (Just "done") []))
+                                )
+                           , Right (Just (Ends (Stops Main [] unreported Nothing [rateLimited])))
                            ]
 
         it "ends the agent a stop call names, and nothing at another tool" $
@@ -347,10 +449,32 @@ spec = describe "the hooks" $ do
                     Nothing
                     (KeyMap.fromList [("task_id", String "c1")])
                     (object [])
+                    Nothing
                 )
             | tool <- [StopAgent, Shell]
             ]
                 `shouldBe` [Right (Just (Ends (StopsAgent (AgentId "c1")))), Right Nothing]
+
+        it "ends a failed agent by its key, the lead by its own, with its error" $
+            [ wants
+                steps
+                StopHook
+                (AgentError (called (Just reviewLead)) ServerError "overloaded")
+            , wants steps StopHook (AgentError (called Nothing) AuthFailed "")
+            ]
+                `shouldBe` [ Right (Just (Ends (Fails (AgentKey (AgentId "a2")) ServerError "overloaded")))
+                           , Right (Just (Ends (Fails Main AuthFailed "")))
+                           ]
+
+        it "ends the session, and runs no other hook at an error or a session's end" $
+            ( wants steps StopHook (SessionEnded (called Nothing) EndedByExit (Just 7))
+            , wants steps ResumeHook (SessionEnded (called Nothing) EndedByExit Nothing)
+            , wants steps BindHook (AgentError (called Nothing) UnknownError "")
+            )
+                `shouldBe` ( Right (Just (Ends (EndsSession EndedByExit (Just 7))))
+                           , Left "state-hook resume does not run at sessionEnded"
+                           , Left "state-hook bind does not run at agentError"
+                           )
 
         it "refuses a hook at an event it is not declared on" $
             wants
@@ -377,7 +501,9 @@ spec = describe "the hooks" $ do
 
         it "routes an edit, a write and a spawn, for the gate to weigh" $
             map (\tool -> shell Nothing tool "") [Edit, Write, Delegate]
-                `shouldBe` map (Right . Just . Routes) [Edits Nothing, Writes Nothing, Spawns]
+                `shouldBe` map
+                    (Right . Just . Routes)
+                    [Edits Nothing, Writes Nothing, Spawns Nothing Nothing]
 
         it
             "routes an edit or write with its file, joined to the caller's directory when relative"
@@ -509,6 +635,7 @@ spec = describe "the hooks" $ do
                         Nothing
                         (KeyMap.fromList [("command", String command)])
                         (object ["stdout" .= (stdout :: Text), "stderr" .= ("" :: Text)])
+                        Nothing
                     )
             spawnedOf role =
                 wants
@@ -520,6 +647,7 @@ spec = describe "the hooks" $ do
                         (Just spawnCall)
                         (KeyMap.fromList [("subagent_type", String role)])
                         (object ["status" .= ("completed" :: Text), "agentId" .= ("c1" :: Text)])
+                        Nothing
                     )
         it "binds the caller to the run its state init printed" $
             ran "cd /wt && state init --notes /n" "started 0a1b2c3d\nrun 0a1b2c3d\n"
@@ -704,8 +832,9 @@ spec = describe "the hooks" $ do
             map (\source -> restartOf steps source childAtWork) [Startup, Resumed]
                 `shouldBe` [Just Restarted, Just Restarted]
 
-        it "records nothing after a compaction, which keeps the agents" $
-            restartOf steps Compact childAtWork `shouldBe` Nothing
+        it "records nothing after a compaction or a clear, which keep the agents" $
+            map (\source -> restartOf steps source childAtWork) [Compact, Clear]
+                `shouldBe` [Nothing, Nothing]
 
         it
             "records a restart when the lead lost a span of a step runner, and none for another role's"
@@ -879,7 +1008,7 @@ explored = Spawn spawnCall (AgentRole "Explore") "find the hooks" Nothing
 
 -- | Tokens an agent reports, the cache writes not.
 tokens :: Usage
-tokens = Usage (Just 1200) (Just 300) (Just 1000) Nothing
+tokens = Usage (Just 1200) (Just 300) (Just 1000) Nothing (Just 700)
 
 message :: Text -> Object
 message text = KeyMap.fromList [("message", String text)]
@@ -937,16 +1066,90 @@ event = \case
     "agentStart" -> agentStart "implementer"
     "promptExpansion" -> promptExpansion "engineer" Null
     "agentStop" -> agentStop fixer ["a1"]
+    "agentError" -> agentError fixer "unknown" ""
+    "sessionEnded" -> sessionEnded "other"
     _ -> encodeObject (afterToolFields "shell")
 
--- | This agent stopping, these agents running.
-agentStop :: Value -> [Text] -> LBS.ByteString
-agentStop agent running =
+-- | This agent's request failing for good, of this kind, with this text.
+agentError :: Value -> Text -> Text -> LBS.ByteString
+agentError agent kind detail =
     encodeObject
         ( common agent
             <> KeyMap.fromList
-                [("event", "agentStop"), ("running", toJSON running), ("usage", Null)]
+                [ ("event", "agentError")
+                , ("error_type", String kind)
+                , ("detail", String detail)
+                ]
         )
+
+-- | The session ending for this reason.
+sessionEnded :: Text -> LBS.ByteString
+sessionEnded reason =
+    encodeObject
+        ( common Null
+            <> KeyMap.fromList
+                [ ("event", "sessionEnded")
+                , ("reason", String reason)
+                , ("context_peak_tokens", Null)
+                ]
+        )
+
+-- | This agent stopping, these agents running.
+agentStop :: Value -> [Text] -> LBS.ByteString
+agentStop agent running = agentStopWith agent running Null
+
+-- | An agent's stop, none running, with the closing message it left.
+agentStopSaying :: Value -> Text -> LBS.ByteString
+agentStopSaying agent said = agentStopWith agent [] (String said)
+
+agentStopWith :: Value -> [Text] -> Value -> LBS.ByteString
+agentStopWith agent running said =
+    encodeObject
+        ( common agent
+            <> KeyMap.fromList
+                [ ("event", "agentStop")
+                , ("running", toJSON running)
+                , ("usage", Null)
+                , ("final_message", said)
+                , ("waits", toJSON ([] :: [Value]))
+                ]
+        )
+
+-- | The lead's stop, none running, after these watchdog waits.
+agentStopWaiting :: [Value] -> LBS.ByteString
+agentStopWaiting waits = edited (KeyMap.insert "waits" (toJSON waits)) (agentStop Null [])
+
+{- | A wait as @agent_hook.py@ sends it, and as it reads: 425 attempts
+rate-limited, the last answered 429, over 3.5 hours.
+-}
+rateLimitedWire :: Object
+rateLimitedWire =
+    KeyMap.fromList
+        [ ("start_time", "2026-12-04T00:18:11.717Z")
+        , ("end_time", "2026-12-04T03:50:04.135Z")
+        , ("attempts", Number 425)
+        , ("http_response_status_code", Number 429)
+        ]
+
+rateLimited :: WatchdogWait
+rateLimited = aWait (on 1091.717) (on 13804.135) 425 429
+
+-- | Two attempts overloaded, a 529, the turn ending in the wait.
+overloadedWire :: Object
+overloadedWire =
+    KeyMap.fromList
+        [ ("start_time", "2026-12-04T03:52:00.000Z")
+        , ("end_time", "2026-12-04T03:52:30.500Z")
+        , ("attempts", Number 2)
+        , ("http_response_status_code", Number 529)
+        ]
+
+overloaded :: WatchdogWait
+overloaded = aWait (on 13920) (on 13950.5) 2 529
+
+-- | A time on 2026-12-04, by its seconds since midnight UTC.
+on :: DiffTime -> UTCTime
+on = UTCTime (fromGregorian 2026 12 4)
 
 -- | A subagent of this role starting.
 agentStart :: Text -> LBS.ByteString
@@ -1000,15 +1203,19 @@ eventOf = \case
     AgentStart _ -> "agentStart"
     PromptExpansion {} -> "promptExpansion"
     AgentStop {} -> "agentStop"
+    AgentError {} -> "agentError"
+    SessionEnded {} -> "sessionEnded"
 
 toolOf :: HookEvent -> Maybe Tool
 toolOf = \case
     BeforeTool _ tool _ _ _ -> Just tool
-    AfterTool _ tool _ _ _ -> Just tool
+    AfterTool _ tool _ _ _ _ -> Just tool
     SessionStart _ _ -> Nothing
     AgentStart _ -> Nothing
     PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
 
 sourceOf :: HookEvent -> Maybe StartSource
 sourceOf = \case
@@ -1018,6 +1225,30 @@ sourceOf = \case
     AgentStart _ -> Nothing
     PromptExpansion {} -> Nothing
     AgentStop {} -> Nothing
+    AgentError {} -> Nothing
+    SessionEnded {} -> Nothing
+
+errorOf :: HookEvent -> Maybe ErrorKind
+errorOf = \case
+    AgentError _ kind _ -> Just kind
+    SessionStart _ _ -> Nothing
+    BeforeTool {} -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart _ -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentStop {} -> Nothing
+    SessionEnded {} -> Nothing
+
+reasonOf :: HookEvent -> Maybe SessionEndReason
+reasonOf = \case
+    SessionEnded _ reason _ -> Just reason
+    SessionStart _ _ -> Nothing
+    BeforeTool {} -> Nothing
+    AfterTool {} -> Nothing
+    AgentStart _ -> Nothing
+    PromptExpansion {} -> Nothing
+    AgentStop {} -> Nothing
+    AgentError {} -> Nothing
 
 -- | @vocabulary.json@: each list of names.
 type Vocabulary = Map Text [Text]

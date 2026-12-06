@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name:          state
-version:       0.6.0
+version:       0.7.0
 synopsis:
   The kernel of the agent flows: typed steps, the run log and its advice
 
@@ -98,6 +98,7 @@ library
     State.Protocol.Handback
     State.Protocol.Hook
     State.Protocol.Record
+    State.Protocol.Relay
     State.Requirement
     State.Requirement.Id
     State.Review.Reviewer
@@ -113,9 +114,14 @@ library
     State.Run.Id
     State.Run.IJson
     State.Run.Job
+    State.Run.Lifecycle
+    State.Run.Observation
     State.Run.Place
+    State.Run.SelfResume
+    State.Run.Stall
     State.Run.Stopgap
     State.Run.Trigger
+    State.Run.Wake
     State.Run.Work
     State.Run.Work.Reviewer
     State.Run.Work.Slice
@@ -193,6 +199,7 @@ test-suite state-test
     Doubles.Log
     Doubles.Random
     Effects.FileSystemSpec
+    Effects.GitSpec
     Effects.LogSpec
     Effects.RandomSpec
     Effects.Store.Fixtures
@@ -224,7 +231,9 @@ test-suite state-test
     State.Cli.Shell.RequirementSpec
     State.Cli.Shell.ReviewerSpec
     State.Cli.Shell.ReviewRunSpec
+    State.Cli.Shell.SelfResumeSpec
     State.Cli.Shell.SliceSpec
+    State.Cli.Shell.WakeSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
     State.Cli.ViewSpec
@@ -243,6 +252,7 @@ test-suite state-test
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
     State.Protocol.Printed
+    State.Protocol.RelaySpec
     State.RequirementSpec
     State.Review.SeedSpec
     State.RoleSpec
@@ -255,10 +265,13 @@ test-suite state-test
     State.Run.GapSpec
     State.Run.IJsonSpec
     State.Run.JobSpec
+    State.Run.LifecycleSpec
     State.Run.PlaceSpec
     State.Run.ReplaySpec
     State.Run.RunGen
+    State.Run.StallSpec
     State.Run.StopgapSpec
+    State.Run.WakeSpec
     State.Run.Work.ReviewerSpec
     State.Run.Work.SliceSpec
     State.Run.Work.TaskSpec

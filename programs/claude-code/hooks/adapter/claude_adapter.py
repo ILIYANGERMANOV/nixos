@@ -11,8 +11,16 @@ name is `other`, which only hooks naming no tools see.
 
 A shell call's `history` and a tool result's `context` come from the calling
 agent's own transcript, its last TAIL_BYTES only. A subagent's hand-back and
-its stop carry the `usage` of its whole transcript. A transcript it cannot read
+its stop carry the `usage` of its whole transcript, and a session's end the
+context peak of the lead's. A stop's `final_message`
+is Claude's `last_assistant_message`, else the last text in that tail. The
+lead's stop carries the watchdog's `waits` in its last turn, read back from
+the end of its transcript to the turn's prompt. A transcript it cannot read
 gives none: they are facts a hook may use, never a reason to fail the call.
+
+A StopFailure is the neutral `agentError`, Claude's `error` mapped to a
+neutral kind, and a SessionEnd `sessionEnded`: Claude ignores what either
+prints.
 
 A session's start appends `export STATE_SESSION=<session id>` to the file
 Claude names in CLAUDE_ENV_FILE, which Claude sources before each shell
@@ -26,13 +34,15 @@ import json
 import os
 import shlex
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from agent_hook import (
     AfterTool,
     Agent,
+    AgentError,
     AgentId,
     AgentStart,
     AgentStop,
@@ -41,6 +51,8 @@ from agent_hook import (
     CallId,
     ContextSize,
     Deny,
+    EndReason,
+    ErrorKind,
     Event,
     Harness,
     Json,
@@ -50,6 +62,7 @@ from agent_hook import (
     Observed,
     PromptExpansion,
     Role,
+    SessionEnded,
     SessionId,
     SessionStart,
     SkillName,
@@ -57,6 +70,7 @@ from agent_hook import (
     Tool,
     Usage,
     Verdict,
+    WatchdogWait,
     as_list,
     as_str,
     dispatch_note,
@@ -67,6 +81,7 @@ from agent_hook import (
     parse_transcript,
     run_note_hook,
     run_verdict_hook,
+    watchdog_wait,
 )
 
 # Claude's tool name -> its vendor-free name.
@@ -74,15 +89,19 @@ type ToolNames = Mapping[str, Tool]
 
 # A transcript's lines, read on demand: most events need none.
 type ReadLines = Callable[[Path], Sequence[bytes]]
+# A transcript's lines newest first, read as far as the caller takes them.
+type ReadBackwards = Callable[[Path], Iterable[bytes]]
 
 
 @dataclass(frozen=True, slots=True)
 class Reads:
-    """The two ways the adapter reads a transcript: its tail, enough for the
-    recent facts, or the whole file, for the tokens of every request."""
+    """The ways the adapter reads a transcript: its tail, enough for the
+    recent facts; the whole file, for the tokens of every request; or back
+    from its end, as far as the last turn goes."""
 
     tail: ReadLines
     whole: ReadLines
+    backwards: ReadBackwards
 
 
 # Enough for two model calls unless a single result is larger, which only
@@ -98,7 +117,9 @@ def main() -> None:
         tools = parse_tools(Path(tools_path).read_text())
         manifest = parse_manifest(Path(manifest_path).read_text())
         event = parse_claude(
-            parse_json(sys.stdin.read()), tools, Reads(tail_lines, whole_lines)
+            parse_json(sys.stdin.read()),
+            tools,
+            Reads(tail_lines, whole_lines, lines_backwards),
         )
     except ValueError as error:
         sys.exit(f"agent-hook-claude: {error}")
@@ -127,6 +148,8 @@ def answer(manifest: Manifest, event: Event) -> JsonObject:
             | AgentStart()
             | PromptExpansion()
             | AgentStop()
+            | AgentError()
+            | SessionEnded()
         ):
             return note_to_claude(event, dispatch_note(hooks, event, run_note_hook))
 
@@ -144,7 +167,9 @@ def parse_tools(text: str) -> ToolNames:
             raise ValueError("the tool table is not a JSON object")
 
 
-def parse_claude(payload: Json, tools: ToolNames, read: Reads) -> Event:
+def parse_claude(  # noqa: C901, PLR0911, PLR0912 - one case per Claude event
+    payload: Json, tools: ToolNames, read: Reads
+) -> Event:
     match payload:
         case {"transcript_path": main}:
             session_transcript = parse_transcript(main)
@@ -263,11 +288,96 @@ def parse_claude(payload: Json, tools: ToolNames, read: Reads) -> Event:
                 harness=HARNESS,
                 transcript=session_transcript,
                 usage=subagent_usage(payload.get("transcript_path"), agent, read.whole),
+                final_message=closing_message(payload, agent, read.tail),
+                waits=lead_waits(payload.get("transcript_path"), agent, read.backwards),
+            )
+        case {
+            "hook_event_name": "StopFailure",
+            "session_id": str(session),
+            "cwd": str(cwd),
+        }:
+            return AgentError(
+                SessionId(session),
+                Path(cwd),
+                parse_agent(payload),
+                error_kind(payload.get("error")),
+                error_detail(payload),
+                harness=HARNESS,
+                transcript=session_transcript,
+            )
+        case {
+            "hook_event_name": "SessionEnd",
+            "session_id": str(session),
+            "cwd": str(cwd),
+        }:
+            return SessionEnded(
+                SessionId(session),
+                Path(cwd),
+                end_reason(payload.get("reason")),
+                harness=HARNESS,
+                transcript=session_transcript,
+                context_peak=context_peak(
+                    transcript(payload.get("transcript_path"), None, read.whole)
+                ),
             )
         case _:
             raise ValueError(
-                "not a SessionStart, PreToolUse, PostToolUse, SubagentStart, UserPromptExpansion, SubagentStop or Stop event"
+                "not a SessionStart, PreToolUse, PostToolUse, SubagentStart, UserPromptExpansion, SubagentStop, Stop, StopFailure or SessionEnd event"
             )
+
+
+# Claude's StopFailure `error` -> its neutral kind. A value Claude adds later
+# is `unknown` (error_kind), never a failed hook.
+CLAUDE_ERRORS: Mapping[str, ErrorKind] = {
+    "rate_limit": ErrorKind.RATE_LIMITED,
+    "authentication_failed": ErrorKind.AUTH_FAILED,
+    "oauth_org_not_allowed": ErrorKind.AUTH_FAILED,
+    "cloud_credential_error": ErrorKind.AUTH_FAILED,
+    "account_on_hold": ErrorKind.ACCOUNT_BLOCKED,
+    "billing_error": ErrorKind.ACCOUNT_BLOCKED,
+    "invalid_request": ErrorKind.INVALID_REQUEST,
+    "model_not_found": ErrorKind.INVALID_REQUEST,
+    "server_error": ErrorKind.SERVER_ERROR,
+    "max_output_tokens": ErrorKind.OUTPUT_LIMIT,
+    "unknown": ErrorKind.UNKNOWN,
+}
+
+# Claude's SessionEnd `reason` -> its neutral reason; any other is `other`.
+CLAUDE_END_REASONS: Mapping[str, EndReason] = {
+    "clear": EndReason.CLEARED,
+    "resume": EndReason.RESUMED,
+    "logout": EndReason.LOGGED_OUT,
+    "prompt_input_exit": EndReason.EXITED,
+    "other": EndReason.OTHER,
+}
+
+
+def error_kind(error: Json) -> ErrorKind:
+    match error:
+        case str():
+            return CLAUDE_ERRORS.get(error, ErrorKind.UNKNOWN)
+        case _:
+            return ErrorKind.UNKNOWN
+
+
+def end_reason(reason: Json) -> EndReason:
+    match reason:
+        case str():
+            return CLAUDE_END_REASONS.get(reason, EndReason.OTHER)
+        case _:
+            return EndReason.OTHER
+
+
+def error_detail(payload: JsonObject) -> str:
+    """A StopFailure's error text: Claude puts it in `last_assistant_message`,
+    with `error_details` beside it at some errors."""
+    match payload:
+        case {"last_assistant_message": str(text)} if text.strip():
+            return text
+        case {"error_details": str(text)}:
+            return text
+        case _:
+            return ""
 
 
 def parse_model(model: Json) -> str | None:
@@ -358,12 +468,14 @@ class ToolUse:
 class ModelLine:
     """One content block of a model call: the transcript writes each block as
     its own line, every one with the call's usage: each count it reports.
-    `context` is the context it sent from the counts it reports, 0 with none."""
+    `context` is the context it sent from the counts it reports, 0 with none;
+    `texts` the text it wrote, none blank."""
 
     message_id: str | None
     usage: Usage
     context: int
     tool_uses: list[ToolUse]
+    texts: list[str]
 
 
 def transcript(path: Json, agent: Agent | None, read: ReadLines) -> list[ModelLine]:
@@ -397,6 +509,31 @@ def tail_lines(path: Path) -> list[bytes]:
         return []
 
 
+# A block of lines_backwards: a wait logs a failed attempt every 30 s, so a
+# long one spans many.
+BACK_BLOCK_BYTES = 64 * 1024
+
+
+def lines_backwards(path: Path, block: int = BACK_BLOCK_BYTES) -> Iterator[bytes]:
+    """The file's lines newest first, a block at a time from its end, so a
+    caller that stops early reads only the tail; none past a read error, as
+    tail_lines."""
+    try:
+        with path.open("rb") as file:
+            end = file.seek(0, os.SEEK_END)
+            # The start of the oldest line read so far, maybe partial.
+            head = b""
+            while end > 0:
+                start = max(0, end - block)
+                _ = file.seek(start)
+                first, *rest = (file.read(end - start) + head).split(b"\n")
+                end, head = start, first
+                yield from reversed(rest)
+            yield head
+    except OSError:
+        return
+
+
 def whole_lines(path: Path) -> list[bytes]:
     """The whole file as lines; none when it cannot be read, as tail_lines."""
     try:
@@ -415,11 +552,47 @@ def subagent_usage(path: Json, agent: Agent | None, read: ReadLines) -> Usage | 
             return agent_usage(transcript(path, agent, read))
 
 
+def closing_message(
+    payload: JsonObject, agent: Agent | None, read: ReadLines
+) -> str | None:
+    """The stopping agent's closing text, None when it left none. Claude sends
+    `last_assistant_message` only when the agent's last block is text, and
+    older clients never: then the last text of its own transcript stands in.
+    That read is lossy: the hook may run before Claude flushed the last line,
+    so an older text, or none, may stand in for it."""
+    match payload.get("last_assistant_message"):
+        case str(said) if said.strip():
+            return said
+        case None | str():
+            return last_text(transcript(payload.get("transcript_path"), agent, read))
+        case said:
+            raise ValueError(f"last_assistant_message {said!r} is not a string")
+
+
+def lead_waits(
+    path: Json, agent: Agent | None, read: ReadBackwards
+) -> tuple[WatchdogWait, ...]:
+    """The watchdog's waits in the lead's last turn. A subagent's are not on
+    disk: its stop carries none."""
+    match path, agent:
+        case str(main), None:
+            return turn_waits(read(Path(main)))
+        case _:
+            return ()
+
+
+def last_text(lines: list[ModelLine]) -> str | None:
+    return next(
+        (text for line in reversed(lines) for text in reversed(line.texts)),
+        None,
+    )
+
+
 def agent_usage(lines: list[ModelLine]) -> Usage | None:
-    """The sum over the agent's requests, each counted once by its last line.
-    A count is summed only when every request reports it, and there is none
-    with no request. A line with no message id names no request: Claude
-    writes one on every model call's line."""
+    """The sum over the agent's requests, each counted once by its last line,
+    and their context peak. A count is summed only when every request reports
+    it, and there is none with no request. A line with no message id names no
+    request: Claude writes one on every model call's line."""
     requests = {
         line.message_id: line.usage for line in lines if line.message_id is not None
     }
@@ -432,7 +605,22 @@ def agent_usage(lines: list[ModelLine]) -> Usage | None:
                 summed([usage.output for usage in usages]),
                 summed([usage.cache_read for usage in usages]),
                 summed([usage.cache_write for usage in usages]),
+                context_peak(lines),
             )
+
+
+def context_peak(lines: list[ModelLine]) -> int | None:
+    """The most context one request sent: the largest `input` of a line
+    that names its request, None when none reports it. A request's lines
+    may repeat: a max counts each request once whatever the repeats."""
+    return max(
+        (
+            line.usage.input
+            for line in lines
+            if line.message_id is not None and line.usage.input is not None
+        ),
+        default=None,
+    )
 
 
 def summed(counts: list[int | None]) -> int | None:
@@ -502,6 +690,11 @@ def parse_model_line(line: bytes) -> ModelLine | None:
                     use
                     for block in as_blocks(message.get("content"))
                     for use in tool_use(block)
+                ],
+                [
+                    text
+                    for block in as_blocks(message.get("content"))
+                    for text in text_of(block)
                 ],
             )
         case _:
@@ -580,6 +773,153 @@ def tool_use(block: Json) -> Iterator[ToolUse]:
             pass
 
 
+def text_of(block: Json) -> Iterator[str]:
+    match block:
+        case {"type": "text", "text": str(text)} if text.strip():
+            yield text
+        case _:
+            pass
+
+
+# ---- Watchdog waits ----------------------------------------------------------------
+#
+# With CLAUDE_CODE_RETRY_WATCHDOG, Claude Code retries a request that failed,
+# a 429 or 529, every 30 s until it goes through, and no hook fires meanwhile.
+# Only the main transcript tells: a line per failed attempt,
+#
+#     {"type": "system", "subtype": "api_error", "timestamp": ...,
+#      "error": {"status": 429, ...}, "retryAttempt": ..., ...}
+#
+# and the next `assistant` line is the reply that ended the wait. That format
+# is undocumented (Claude Code 2.1.332): a line that does not match is
+# skipped, never an error, and a change shows as no waits.
+
+
+@dataclass(frozen=True, slots=True)
+class Prompt:
+    """A person's prompt: the turn begins."""
+
+
+@dataclass(frozen=True, slots=True)
+class FailedAttempt:
+    """A request the watchdog retries failed, with this HTTP status, None
+    when it got no response. A status no HTTP one drops its wait
+    (watchdog_wait)."""
+
+    at: datetime
+    status: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    at: datetime
+
+
+type TurnLine = Prompt | FailedAttempt | Reply
+
+
+def turn_waits(newest_first: Iterable[bytes]) -> tuple[WatchdogWait, ...]:
+    """The waits since the last prompt, oldest first, from a transcript's
+    lines newest first: it takes none before that prompt."""
+    turn: list[FailedAttempt | Reply] = []
+    for raw in newest_first:
+        match turn_line(raw):
+            case Prompt():
+                break
+            case FailedAttempt() | Reply() as line:
+                turn.append(line)
+            case None:
+                pass
+    return waits_in(turn[::-1])
+
+
+def waits_in(turn: Sequence[FailedAttempt | Reply]) -> tuple[WatchdogWait, ...]:
+    """Each run of failed attempts with no reply among them is one wait,
+    ended by the reply after it, or by its last attempt when the turn ended
+    with none."""
+    waits: list[WatchdogWait | None] = []
+    attempts: list[FailedAttempt] = []
+    for line in turn:
+        match line:
+            case FailedAttempt():
+                attempts.append(line)
+            case Reply(at=at):
+                waits.append(wait_of(attempts, at))
+                attempts = []
+    if attempts:
+        waits.append(wait_of(attempts, attempts[-1].at))
+    return tuple(wait for wait in waits if wait is not None)
+
+
+def wait_of(attempts: Sequence[FailedAttempt], end: datetime) -> WatchdogWait | None:
+    """The wait these attempts made, None when there were none. A wait no
+    attempt of which got a status is skipped: the network was down, and the
+    kernel takes a wait only with its status."""
+    match attempts, [a.status for a in attempts if a.status is not None]:
+        case [first, *_], [*_, status]:
+            return watchdog_wait(first.at, end, len(attempts), status)
+        case _:
+            return None
+
+
+def turn_line(raw: bytes) -> TurnLine | None:
+    """None for any line that is no prompt, failed attempt or reply, and for
+    a partial one."""
+    try:
+        parsed = parse_json(raw.decode())
+    except ValueError:
+        return None
+    match parsed:
+        case {"type": "user", "message": {"content": content}} if parsed.get(
+            "isMeta"
+        ) is not True and is_prompt(content):
+            return Prompt()
+        case {
+            "type": "system",
+            "subtype": "api_error",
+            "timestamp": str(at),
+            "error": dict() as error,
+        } if (time := zoned_time(at)) is not None:
+            return FailedAttempt(time, http_status(error))
+        case {"type": "assistant", "timestamp": str(at)} if (
+            time := zoned_time(at)
+        ) is not None:
+            return Reply(time)
+        case _:
+            return None
+
+
+def is_prompt(content: Json) -> bool:
+    """A person's words, not a tool's result, which Claude logs as the user's too."""
+    match content:
+        case str():
+            return True
+        case list() if content:
+            return not any(
+                isinstance(block, dict) and block.get("type") == "tool_result"
+                for block in content
+            )
+        case _:
+            return False
+
+
+def zoned_time(timestamp: str) -> datetime | None:
+    """None for a timestamp that is no time with a zone."""
+    try:
+        time = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
+    return None if time.tzinfo is None else time
+
+
+def http_status(error: JsonObject) -> int | None:
+    match error.get("status"):
+        case int(status) if not isinstance(status, bool):
+            return status
+        case _:
+            return None
+
+
 def verdict_to_claude(verdict: Verdict) -> JsonObject:
     """Claude's PreToolUse output. An allow sets no permissionDecision: an
     `allow` there would skip Claude's own permission check, and Claude applies
@@ -609,6 +949,9 @@ def note_to_claude(event: Observed, note: Note) -> JsonObject:
         # Any context or decision at SubagentStop or Stop keeps the agent
         # going, so a stop is only ever let through.
         case AgentStop():
+            return {}
+        # Claude ignores what a StopFailure or SessionEnd hook prints.
+        case AgentError() | SessionEnded():
             return {}
 
 

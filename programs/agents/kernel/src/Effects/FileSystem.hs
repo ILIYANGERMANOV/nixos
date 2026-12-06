@@ -9,6 +9,7 @@ module Effects.FileSystem (
     readBytes,
     readText,
     absolute,
+    resolved,
     readContents,
     listDirectory,
     inDirectory,
@@ -57,6 +58,7 @@ data RoFileSystem :: Effect where
     ReadBytes :: FilePath -> RoFileSystem m ByteString
     ReadText :: FilePath -> RoFileSystem m (Maybe Text)
     Absolute :: FilePath -> RoFileSystem m AbsPath
+    Resolved :: FilePath -> RoFileSystem m AbsPath
     ReadContents :: AbsPath -> RoFileSystem m Contents
     ListDirectory :: FilePath -> RoFileSystem m [FilePath]
     InDirectory :: FilePath -> m a -> RoFileSystem m a
@@ -84,6 +86,12 @@ the path the user named is the one registered.
 -}
 absolute :: (RoFileSystem :> es) => FilePath -> Eff es AbsPath
 absolute = send . Absolute
+
+{- | The path as 'absolute' gives it, but with each symlink in the part that
+exists resolved, as git names a worktree's top.
+-}
+resolved :: (RoFileSystem :> es) => FilePath -> Eff es AbsPath
+resolved = send . Resolved
 
 {- | The file's bytes, read once, or 'Unreadable' when it does not exist or
 may not be read. Any other failure throws.
@@ -137,11 +145,9 @@ runRoFileSystemIO = interpret $ \env -> \case
             doesFileExist path >>= \case
                 False -> pure Nothing
                 True -> Just <$> Text.readFile path
-    -- makeAbsolute normalises: a path it gives is one absPath takes.
-    Absolute path ->
-        liftIO $
-            Directory.makeAbsolute path
-                >>= maybe (ioError (userError ("not absolute: " <> path))) pure . absPath
+    -- Both normalise: a path they give is one absPath takes.
+    Absolute path -> absolutePath Directory.makeAbsolute path
+    Resolved path -> absolutePath Directory.canonicalizePath path
     ReadContents path ->
         liftIO $
             catchJust
@@ -150,6 +156,11 @@ runRoFileSystemIO = interpret $ \env -> \case
                 (const (pure Unreadable))
     ListDirectory dir -> liftIO (orIfAbsent [] (Directory.listDirectory dir))
     InDirectory dir act -> localSeqUnliftIO env $ \unlift -> withCurrentDirectory dir (unlift act)
+  where
+    absolutePath made path =
+        liftIO $
+            made path
+                >>= maybe (ioError (userError ("not absolute: " <> path))) pure . absPath
 
 runWrFileSystemIO :: (IOE :> es) => Eff (WrFileSystem : es) a -> Eff es a
 runWrFileSystemIO = interpret $ \_ -> \case

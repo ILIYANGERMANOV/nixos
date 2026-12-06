@@ -1,0 +1,45 @@
+== state show
+run: 00010203 (engineer)
+step: gather
+fuel: max
+Researchers: 0 used, one per group
+Interview questions: 0 of 200 used, 200 left
+Plan rounds: 0 of 30 used, 30 left
+pending:
+  00010203:3 Fact to triage from this run: Which branch is the base?
+  00010203:4 Scope forwarded from this run: Does the slice cover the docs too?
+  00010203:6 Design parked (waits on the store research) from this run: One table or two?
+gaps:
+  9 kernel blocker "The take-over cannot bind its session" (area gather, by engineer): fixed https://github.com/o/r/pull/2
+  10 kernel slowdown "The old flow graph cannot replay" (area gather, by engineer): won't fix: the flow graph is unversioned by design
+hooks:
+  gather/research.spawned: the spawn hook, as the lead spawns a researcher
+  gather/research.handed_back: the handback hook, at its hand-back
+  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+
+== state next
+RUN state rule 00010203:3 --answer <a> --why <w> --cost <c> | state forward 00010203:3 - Fact 00010203:3: Which branch is the base?
+  at gather: a branch you pick - take one option below, then state next
+  fuel: max
+  Researchers: 0 used, one per group
+  Interview questions: 0 of 200 used, 200 left
+  Plan rounds: 0 of 30 used, 30 left
+
+== state resume
+resume run 00010203 (engineer), active at gather, fuel max
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+goal: none - log it: state record instructed goal '<the user's request, word for word>'
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+owed to the user:
+  - answer 00010203:4
+open questions (3):
+  00010203:6 Design parked (waits on the store research) from this run: One table or two?
+  00010203:4 Scope forwarded from this run: Does the slice cover the docs too?
+  00010203:3 Fact to triage from this run: Which branch is the base?
+
+context map (load on demand, or in a subagent):
+  raw log: state dump 00010203
+
