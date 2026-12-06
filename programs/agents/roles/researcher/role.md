@@ -11,9 +11,7 @@ ranked index of them.
 
 ## Where to look
 
-- Your brief's task lists what your prompt holds: your Fuel, the topic, the
-  notes directory, the roots to read, the questions, each with the decision
-  it feeds, and the facts already known.
+- Your brief's task lists what your prompt holds.
 - Facts come from the roots' code and docs, the web and small probes under
   `/tmp`. Read code in the checkout your prompt names, at the sha it gives.
 

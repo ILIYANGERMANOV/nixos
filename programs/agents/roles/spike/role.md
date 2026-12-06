@@ -54,6 +54,5 @@ and it adds no dependency.
 
 Line 1 is the verdict: yes, no, or the option that wins, with one sentence
 why. Then the evidence: each command, its output trimmed to what matters,
-and `path:line` for the code it rests on, each labelled `verified` or
-`inferred`. Then what you did not check, the notes path and the throwaway
+and `path:line` for the code it rests on. Then what you did not check, the notes path and the throwaway
 path your caller removes.
