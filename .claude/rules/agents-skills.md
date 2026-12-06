@@ -23,11 +23,22 @@ its `scripts/analyze.py` is tested by `checks.python-tests` on synthetic
 transcripts and `state` event logs only (this repo is public). `10x-engineer` is in `factory` and `local` and
 spawns the `engineer` role, which preloads `engineer`.
 
+### Optional skills
+
+A skill most sessions never use is never preloaded or listed: it sets the
+Claude Code field `disable-model-invocation: true` (not `skillOverrides`: the
+field travels to OpenCode and the budget reads it), and its reader's prose says
+"read `~/.claude/skills/<name>/SKILL.md` when <trigger>". Nothing calls it with
+the Skill tool. The one exception is a user command with no reader yet: the
+user types `/<name>`, and its `skills/default.nix` comment names the task that
+adds a reader. Where it stays installed: `agents-profiles.md`.
+
 ### Adding a skill
 
 - **Third-party**: add the repo as a `flake = false` input in `flake.nix`,
-  forward it through `adapters/agents.nix` as `externalSrcs.<name>`, add a
-  source entry in `skills/default.nix`, then the skill name to a profile.
+  forward it through `adapters/agents.nix` as `externalSrcs.<name>`, take
+  `externalSrcs` in `skills/default.nix` and add a source entry there, then
+  the skill name to a profile.
 - **Custom**: create `skills/custom/<name>/SKILL.md`, add `<name>` to
   `custom`, then to a profile.
 

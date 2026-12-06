@@ -63,9 +63,11 @@ the last refactor), so flows spawn roles freely.
   Skill listing, and `omitClaudeMd` is set. Never add `ToolSearch` to a deny
   list: that inlines every deferred tool. Path-scoped `.claude/rules` still load
   on a Read.
-- **Only `engineer` has the Skill tool** (the `skill` capability). Other roles
-  get `skills:` preloads for what they always need, and `agent.md` says
-  invoking a skill means reading its `SKILL.md`. A preload
+- **No role has the Skill tool**: `roles/golden.nix` shows none with the
+  `skill` capability. A role gets `skills:` preloads for what it always needs
+  and reads any other skill by path (`agent.md` "Skills and git"). The
+  capability stays for `kernel/hooks.nix`'s `state-begin-skill`, which matches
+  the leads' Skill tool. A preload
   expands `${CLAUDE_SKILL_DIR}`, but `$ARGUMENTS` becomes empty: a preloaded
   skill must not depend on it.
 - **A role has no root `CLAUDE.md`.** The brief names its checks, and
