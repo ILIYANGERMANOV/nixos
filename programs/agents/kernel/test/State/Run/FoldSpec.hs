@@ -1288,13 +1288,18 @@ spec = describe "State.Run.Fold" $ do
 
     describe "a void" $ do
         it "a_void_replays_as_the_line_never_logged" . hedgehog $ do
-            events <- forAll genAccepted
+            events <- forAll (genAccepted >>= retiering)
             let logged = logOf (started :| events)
                 lastSeq = fromIntegral (length events)
+                retiered = [item | Retiered item _ <- events]
             -- The last line, logged in error just now, is the void a run makes most.
             target <-
                 forAll
-                    (Gen.frequency [(1, pure lastSeq), (4, Gen.integral (Range.linear 0 lastSeq))])
+                    ( Gen.frequency
+                        ( [(1, pure lastSeq), (4, Gen.integral (Range.linear 0 lastSeq))]
+                            <> [(2, Gen.element items) | Just items <- [nonEmpty retiered]]
+                        )
+                    )
             state <- evalEither (replay g logged)
             let kept = NonEmpty.filter ((/= target) . (.seq)) logged
                 -- The line that breaks is the last of the shortest prefix that does not replay.
@@ -1313,6 +1318,7 @@ spec = describe "State.Run.Fold" $ do
                     appendTo g state logged (line (lastSeq + 1) (Voided target "logged in error"))
             cover 5 "the log without it replays" (isRight without)
             cover 5 "the log without it does not" (not (isRight without))
+            cover 5 "it voids a retiered item" (target `elem` retiered)
             (unseenIn <$> voided)
                 === either (Left . VoidBreaks target) (Right . Appended . unseen) without
         it "refuses a seq no line the run replays has: none, a voided one, a void" $ do
@@ -1548,6 +1554,40 @@ spec = describe "State.Run.Fold" $ do
         pure (splitAt cut events)
     spliced before stopping rest =
         started :| before <> [Stopped stopping, Reopened "fixed"] <> rest
+    {- A note or an artifact and its retier, spliced into a generated run at
+    any two points in order: 'genAccepted' holds no seq reference, so every
+    other line replays unchanged. A log with none stays possible. -}
+    retiering :: [Event] -> Gen [Event]
+    retiering events =
+        Gen.frequency
+            [ (1, pure events)
+            , ( 3
+              , do
+                    i <- Gen.int (Range.linear 0 (length events))
+                    j <- Gen.int (Range.linear i (length events))
+                    item <-
+                        Gen.element
+                            [ Noted "traps" "cold cache" mempty Core
+                            , ArtifactLogged
+                                (Registry.Url Registry.Doc (uri "https://example.com/d"))
+                                Nothing
+                                Nothing
+                                mempty
+                                Useful
+                            ]
+                    tier <- Gen.enumBounded
+                    let (before, rest) = splitAt i events
+                        (between, after) = splitAt (j - i) rest
+                    -- The first line, @started@, is seq 0: the item lands at seq i + 1.
+                    pure
+                        ( before
+                            <> [item]
+                            <> between
+                            <> [Retiered (fromIntegral i + 1) tier]
+                            <> after
+                        )
+              )
+            ]
     -- The event, logged once the run walked its happy path to out.
     afterFinish event =
         replay g (logOf ((started :| fuelSet Balanced : happyPath) <> pure event))

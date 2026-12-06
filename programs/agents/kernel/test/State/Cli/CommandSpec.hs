@@ -1,6 +1,7 @@
 module State.Cli.CommandSpec (spec) where
 
 import Data.Either (fromLeft, fromRight)
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
@@ -124,7 +125,7 @@ import State.Run.RunGen (
     sha,
  )
 import State.Run.Stopgap (StopgapAt (..), stopgapKeyRule)
-import State.Run.Tier (Tier (Archive, Core, Useful), tierText)
+import State.Run.Tier (Tier (Archive, Core, Useful))
 import State.Run.Tier qualified as Item
 import State.Run.Work qualified as Work
 import State.Run.Work.Task qualified as Task
@@ -167,6 +168,10 @@ spec = describe "State.Cli.Command" $ do
             Left said -> case usage "state" said of
                 Right _ -> Left "help"
                 Left text -> Left (Text.takeWhile (/= '\n') text)
+        -- The refusal an argv parses to, else why it is none.
+        refusal argv = case parseCommand steps argv of
+            Right (_, Left failure) -> Right failure
+            _ -> Left "not a refusal"
         -- The labels a note given this one --label parses to.
         noteLabelled raw =
             labelled
@@ -643,31 +648,42 @@ spec = describe "State.Cli.Command" $ do
 
         it
             "refuses a note or artifact with no --tier, a fix per tier repeating its words"
-            $ case parseCommand steps ["note", "--topic", "traps", "it's cold"] of
-                Right (_, Left failure) ->
-                    (failure.what, failure.fixes)
-                        `shouldBe` ( "--tier"
-                                   , "state note --topic traps 'it'\\''s cold' --tier core  # a fresh agent must read it"
-                                        :| [ "state note --topic traps 'it'\\''s cold' --tier useful  # a fresh agent reads it when it helps"
-                                           , "state note --topic traps 'it'\\''s cold' --tier archive  # kept for the record only"
-                                           ]
-                                   )
-                _ -> expectationFailure "not a refusal"
+            $ map
+                (fmap (\failure -> (failure.what, failure.fixes)) . refusal)
+                [ ["note", "--topic", "traps", "it's cold"]
+                , ["artifact", "a.md", "--kind", "plan"]
+                ]
+                `shouldBe` [ Right
+                                ( "--tier"
+                                , "state note --tier core --topic traps 'it'\\''s cold'  # a fresh agent must read it"
+                                    :| [ "state note --tier useful --topic traps 'it'\\''s cold'  # a fresh agent reads it when it helps"
+                                       , "state note --tier archive --topic traps 'it'\\''s cold'  # kept for the record only"
+                                       ]
+                                )
+                           , Right
+                                ( "--tier"
+                                , "state artifact --tier core a.md --kind plan  # a fresh agent must read it"
+                                    :| [ "state artifact --tier useful a.md --kind plan  # a fresh agent reads it when it helps"
+                                       , "state artifact --tier archive a.md --kind plan  # kept for the record only"
+                                       ]
+                                )
+                           ]
 
         it
-            "takes the tier its fixes add, after the words, to a note, an artifact and a retier"
+            "parses each fix of a missing --tier to its tier, its words kept, past a -- too"
             $ map
-                ( \tier ->
-                    tiered
-                        <$> traverse
-                            (parse . (<> ["--tier", tierText tier]))
-                            [ ["note", "--topic", "traps", "cold", "cache"]
-                            , ["artifact", "a.md", "--kind", "plan", "--label", "design"]
-                            , ["retier", "7"]
-                            ]
+                ( \argv ->
+                    refusal argv
+                        >>= traverse (fmap tieredText . parse . fixArgv) . toList . (.fixes)
                 )
-                [Core, Useful, Archive]
-                `shouldBe` [Right (replicate 3 (Just tier)) | tier <- [Core, Useful, Archive]]
+                [ ["note", "--topic", "x", "--", "-1", "is", "it"]
+                , ["artifact", "a.md", "--kind", "plan", "--label", "design"]
+                , ["retier", "7"]
+                ]
+                `shouldBe` [ Right [(Just tier, Just "-1 is it") | tier <- [Core, Useful, Archive]]
+                           , Right [(Just tier, Nothing) | tier <- [Core, Useful, Archive]]
+                           , Right [(Just tier, Nothing) | tier <- [Core, Useful, Archive]]
+                           ]
 
         it "refuses a retier with no --tier, or a tier of no name" $
             map
@@ -1335,12 +1351,17 @@ spec = describe "State.Cli.Command" $ do
     usageError program = \case
         Left said -> fromLeft "no usage error" (usage program said)
         Right _ -> "no usage error"
-    tiered :: [Command] -> [Maybe Item.Tier]
-    tiered = map $ \case
-        OnRun (NoteOn _ _ _ tier) -> Just tier
-        Register _ _ _ _ tier -> Just tier
-        OnRun (Record (Plain (Retiered 7 tier))) -> Just tier
-        _ -> Nothing
+    -- A command's tier, and a note's text.
+    tieredText :: Command -> (Maybe Item.Tier, Maybe Text)
+    tieredText = \case
+        OnRun (NoteOn _ text _ tier) -> (Just tier, Just text)
+        Register _ _ _ _ tier -> (Just tier, Nothing)
+        OnRun (Record (Plain (Retiered 7 tier))) -> (Just tier, Nothing)
+        _ -> (Nothing, Nothing)
+    -- A fix line's argv: its words past @state@, its comment cut. Holds for
+    -- words printed bare, as these tests' are.
+    fixArgv :: Text -> [Text]
+    fixArgv = drop 1 . Text.words . fst . Text.breakOn "  #"
     failureWhat :: Either Text a -> Maybe Text
     failureWhat = either Just (const Nothing)
     originOf :: Command -> Maybe Origin

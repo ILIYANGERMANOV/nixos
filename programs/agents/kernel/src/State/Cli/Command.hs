@@ -1881,10 +1881,13 @@ tierOf argv = \case
                 (fmap fix (minBound :| [succ minBound ..]))
             )
   where
+    -- Right after the subcommand word: past a @--@ it would be text.
     fix tier =
         "state "
-            <> Text.unwords (map Artifact.shellWord (argv <> ["--tier", tierText tier]))
+            <> Text.unwords
+                (map Artifact.shellWord (subcommand <> ["--tier", tierText tier] <> rest))
                 `commented` tierMeaning tier
+    (subcommand, rest) = splitAt 1 argv
 
 -- | A parse's value, else the usage failure: what is wrong, and why.
 parsedOr :: Text -> Text -> Maybe a -> Either Failure a
