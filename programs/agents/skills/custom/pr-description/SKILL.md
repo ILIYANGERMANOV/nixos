@@ -9,6 +9,12 @@ A PR description helps the reviewer understand the change at a high level.
 The diff already lists the files: the description explains what they cannot
 see there. Write it from facts and never claim proof that was not run.
 
+## Gather the facts
+
+Read the diff against the merge-base, not a moving `main`: line 1 of
+`ctx diff origin/<base>` is a folder, `<base>` the PR's base branch. Read its
+`index`, then each file's range of `diff`. The commits are in its `log`.
+
 ## Rule 1: the repository's template wins
 
 Look for a PR template: `.github/pull_request_template.md`,
@@ -156,6 +162,20 @@ The "Writing for people" rules in your instructions apply. On top:
 - A PR or issue in another repository is its full URL,
   `https://github.com/<owner>/<repo>/pull/<n>`, since `#<n>` resolves to this
   repository and `owner/repo#<n>` shorthand does not render everywhere.
+
+### Visuals
+
+"Writing for people" in your instructions says which visual to pick. In a PR,
+keep each under about 10 nodes, top-down, readable on a phone.
+
+- Mermaid renders on GitHub. Any type fits where it shows the change best,
+  such as `flowchart TD`, `sequenceDiagram` or `stateDiagram-v2`.
+- UI changes: before/after screenshots, in Proof.
+
+Quote mermaid labels that contain `()[]:;#` - `A["parse(x)"]` - since a syntax
+error renders as an error box, not a diagram. A label like `"<Component />"`,
+raw or `&lt;`-escaped, renders as an empty node on GitHub: write a plain label
+such as `"Slot component"`.
 
 ### Collapsed blocks
 

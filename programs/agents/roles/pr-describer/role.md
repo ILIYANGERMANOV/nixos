@@ -18,9 +18,7 @@ says which rows you fix and where the rest go in the body: read it at
 Gather the facts before you write, since a claim with no source misleads the
 reviewer:
 
-- The diff against the merge-base, not a moving `main`: line 1 of
-  `ctx diff origin/<base>` is a folder, `<base>` the PR's base branch. Read its
-  `index`, then each file's range of `diff`. The commits are in its `log`.
+- The diff, read as pr-description's "Gather the facts" says.
 - The issue it closes, if the branch, the commits or your prompt name one.
 - The plan, if one exists: its Goals, Decisions, Trade-offs & gaps, Out of
   scope and Acceptance criteria.

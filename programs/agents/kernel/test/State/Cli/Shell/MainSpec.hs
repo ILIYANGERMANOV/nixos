@@ -53,6 +53,8 @@ import State.Run.RunGen (
  )
 import State.Show (timeText, tshow)
 import State.Step.Artifact (Sha (..), shellPath)
+import State.Step.Ship (Sing (SimplifyPR))
+import State.Table qualified as Table
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -678,14 +680,16 @@ spec = describe "state over the doubles" $ do
                             (encodeUtf8 ("READY Simplified: " <> sha <> "\n"))
                             ["handback", "pr-simplifier"]
 
+                    -- The shape comes from the simplify_pr task (flows/steps.nix), so the
+                    -- refusal and the task cannot drift apart.
+                    let asked = snd (Text.breakOnEnd "Hand back " (Table.row table SimplifyPR).task)
+                        shape =
+                            Text.replace
+                                "<head sha>"
+                                sha
+                                (Text.dropWhileEnd (== '.') (Text.filter (/= '`') asked))
                     (ran.code, drop 1 ran.err)
-                        `shouldBe` ( 2
-                                   ,
-                                       [ "fix: state handback pr-simplifier < <the hand-back, READY on line 1, then a blank line, then Simplified: "
-                                            <> sha
-                                            <> " as the last line>"
-                                       ]
-                                   )
+                        `shouldBe` (2, ["fix: state handback pr-simplifier < <the hand-back, " <> shape <> ">"])
                     loggedEvents world `shouldReturn` untouched
 
             it "refuses a hand-back that is not UTF-8, with exit 2" $ \world -> do

@@ -476,7 +476,8 @@ in
       runner = "pr-simplifier";
       lead = "Describe: one pr-simplifier on row S0.";
       # The trailer's shape, which pr-simplifier's role.md points at; the kernel's
-      # refusal of a hand-back without it shows the same shape (State.Cli.Shell).
+      # refusal of a hand-back without it shows the same shape (State.Cli.Shell),
+      # and a kernel test fails when the two differ.
       task = "Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.";
       tools = [
         "read"

@@ -8,19 +8,8 @@ Row V0: pick the visuals that explain the change faster than prose, and add
 them to the body in place, in the pr-description format. A visual shows what
 the diff holds, so draw only from the diff, never invent.
 
-### Visual rules
-
-"Writing for people" in your instructions says which visual to pick. In a PR,
-keep each under about 10 nodes, top-down, readable on a phone.
-
-- Mermaid renders on GitHub. Any type fits where it shows the change best,
-  such as `flowchart TD`, `sequenceDiagram` or `stateDiagram-v2`.
-- UI changes: before/after screenshots, in Proof.
-
-Quote mermaid labels that contain `()[]:;#` - `A["parse(x)"]` - since a syntax
-error renders as an error box, not a diagram. A label like `"<Component />"`,
-raw or `&lt;`-escaped, renders as an empty node on GitHub: write a plain label
-such as `"Slot component"`.
+Pick and draw them as pr-description's Visuals says, its Mermaid label
+rules among them.
 
 ## Where to look
 

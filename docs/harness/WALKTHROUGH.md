@@ -369,8 +369,9 @@ Read: [FLOWS: the caps](FLOWS.md#the-caps),
 Described from the flow. This page was written in this very step, by the
 `fixer` the lead spawned at 13:47:24 (`seq` 127).
 
-- A `fixer` runs three steps: `describe` writes the PR text, `visual` adds
-  its pictures, `simplify_pr` makes the text plainer.
+- Three roles run three steps: a `pr-describer` writes the PR text at
+  `describe`, a `pr-visualizer` adds its pictures at `visual`, and a
+  `pr-simplifier` makes the text plainer at `simplify_pr`.
 - No Fuel skips them.
 
 Read: [FLOWS: who runs each state](FLOWS.md#who-runs-each-state).
@@ -381,7 +382,7 @@ Described from the flow; this step had not run when this page was written.
 
 - At `await_ci` the lead waits for CI: `state next` prints
   `AWAIT ci <PR>`, and the lead ends its turn until CI reports.
-- Red: `await_ci.red` goes to `fix_pr`; a `fixer` fixes CI and the run
+- Red: `await_ci.red` goes to `fix_pr`; a `ci-fixer` fixes CI and the run
   waits again.
 - Green: `await_ci.green` goes to `ready`. The lead marks the PR ready, and
   `state next` prints `DONE <url>`.
