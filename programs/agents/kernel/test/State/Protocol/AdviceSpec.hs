@@ -31,6 +31,7 @@ import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     corrected,
     fuelSet,
+    genRunFlow,
     genSaid,
     genShape,
     genStart,
@@ -1455,6 +1456,9 @@ confirming = \case
 
 -- | A run's flow that names no PR: a lead, or a review of a base branch.
 genFlowNamingNoPr :: Gen RunFlow
-genFlowNamingNoPr =
-    Gen.choice
-        [Leads <$> Gen.enumBounded, Reviews . ReviewsFrom . Branch <$> genText]
+genFlowNamingNoPr = Gen.filter namesNoPr genRunFlow
+  where
+    namesNoPr = \case
+        Leads _ -> True
+        Reviews (ReviewsPr _) -> False
+        Reviews (ReviewsFrom _) -> True
