@@ -46,16 +46,19 @@ let
       ./roles
       ./instructions
     ];
-    exempt = [
-      ./instructions/topics/fuel.md
-      ./skills/custom/self-improve
-    ];
-    allowed = [
-      {
-        file = ./skills/custom/engineer/SKILL.md;
-        labels = [ "Low:" ];
-      }
-    ];
+    exempt = [ ./skills/custom/self-improve ];
+    rendered = lib.attrValues fuelSkills;
+  };
+  # Each Fuel role's SKILL.md, by its `state render fuel --role` name: the
+  # skill pastes that role's rows, and kernel/rendered.nix holds them equal.
+  # Literal file paths, so deslop can resolve each one.
+  fuelSkills = {
+    engineer = ./skills/custom/engineer/SKILL.md;
+    "10x" = ./skills/custom/10x-engineer/SKILL.md;
+    architect = ./skills/custom/architect/SKILL.md;
+    review-lead = ./skills/custom/pragmatic-review/SKILL.md;
+    researcher = ./skills/custom/researcher/SKILL.md;
+    refactorer = ./skills/custom/refactor/SKILL.md;
   };
   sectionsLib = import ./lib/passes/sections.nix {
     inherit pkgs lib;
@@ -584,12 +587,11 @@ in
     {
       name = "rendered";
       path = import ./kernel/rendered.nix {
-        inherit pkgs state;
+        inherit pkgs state fuelSkills;
         engineer = ./skills/custom/engineer;
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
         review = ./skills/custom/pragmatic-review;
-        fuel = ./instructions/topics/fuel.md;
         agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };

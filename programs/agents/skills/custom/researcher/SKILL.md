@@ -13,7 +13,7 @@ what you read. You run as a `researcher` agent, with this text loaded, or as
 ## Callers
 
 Read this section only. Spawn with `subagent_type: researcher`, one agent per
-group of questions, merging groups to fit your Fuel row's Researchers, and no
+group of questions, merging groups to fit your Researchers Fuel row, and no
 agent when no decision depends on the answer. An implementer explores its own
 slice. The prompt holds:
 
@@ -25,8 +25,13 @@ slice. The prompt holds:
 
 ## Budget
 
-Your row in the Fuel table's Researchers: its agent count is per task, its
-tool calls and notes per agent. Notes writes are not tool calls. Stay under
+Your Fuel rows: tool calls and notes per agent, by the Fuel in your prompt.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Research depth | 8 calls, notes past the hand-back limit | 15 calls, notes | 30 calls, notes, top 5 facts re-checked |
+
+Notes writes are not tool calls. Stay under
 about 60k tokens of context above your start. Questions that plainly fit 5
 lookups get their answers in the hand-back, with no notes file.
 

@@ -7,7 +7,7 @@ child or by the parent's fallback, settles the await on to pick.
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
 import Control.Monad ((<=<))
-import Data.IORef (IORef, readIORef)
+import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -15,6 +15,7 @@ import Data.Text qualified as Text
 import Doubles.FileSystem (Disk (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
+import State.Protocol.Advice (Readiness (..))
 import State.Requirement (Version (..))
 import State.Run.Event (
     Envelope (..),
@@ -452,6 +453,16 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
             w <- readIORef world
             ownWorktreeGone w child
+
+        it "syncs the PR it reviews by its URL on its detached HEAD" $ \world -> do
+            engineer <- engineerAtReview world
+            modifyIORef' world (\w -> w {branch = Nothing, pr = draftPr IsDraft})
+            _ <- reviewHere world engineer
+
+            advice <- succeeded =<< state world ["next"]
+
+            filter (Text.isPrefixOf "  PR") advice
+                `shouldBe` ["  PR: " <> prUrl <> " (draft)"]
 
         it "is not started again by a retried init once it stopped" $ \world -> do
             engineer <- engineerAtReview world

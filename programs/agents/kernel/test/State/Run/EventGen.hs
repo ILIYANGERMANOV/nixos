@@ -72,6 +72,7 @@ module State.Run.EventGen (
     genStart,
     genPrincipal,
     genShape,
+    genRunFlow,
     genArtifact,
     genSpanEnding,
     genUsage,
