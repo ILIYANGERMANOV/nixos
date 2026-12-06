@@ -114,8 +114,8 @@ Your Fuel rows: how deep the pass goes, by the Fuel in your brief.
 |---|---|---|---|
 | Refactor depth | quick: items 1-3, no `tests.md` | full | full |
 
-A quick pass plans items 1-3 only, without the tests reference. It runs
-item 3 as one read of the diff, not a sweep of every rule.
+A quick pass runs item 3 as one read of the diff, not a sweep of every
+rule.
 
 ## Output
 
