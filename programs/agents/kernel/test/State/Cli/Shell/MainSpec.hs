@@ -519,6 +519,10 @@ spec = describe "state over the doubles" $ do
                                    , "fix: state record gather.interview"
                                    , "fix: state record gather.research"
                                    ]
+                    shown <- succeeded =<< state world ["show"]
+                    -- Each fix its own line of show's, behind one fix:.
+                    filter (\line -> any (`Text.isPrefixOf` line) ["refused: ", "fix: "]) shown
+                        `shouldBe` drop 1 (take 5 warned)
 
             it
                 "fixes a refused event by the arrows this Fuel takes, never a skip it refuses"

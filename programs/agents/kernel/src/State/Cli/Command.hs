@@ -36,6 +36,8 @@ module State.Cli.Command (
     untargetedReview,
     CommandRefusal (..),
     refusedNote,
+    noteFixes,
+    fixLines,
     explainRefusal,
     outsideRunTree,
     sqlRefused,
@@ -480,7 +482,7 @@ failureText sub failure =
         <> " - "
         <> failure.why
         <> "\n"
-        <> foldMap (\fix -> "fix: " <> fix <> "\n") failure.fixes
+        <> foldMap (<> "\n") (fixLines failure.fixes)
 
 -- | The fix where a run is missing: start one, its notes dir as the skills name it.
 initFix :: Text
@@ -1923,10 +1925,24 @@ refusedNote g fuel at refusal =
     Note
         (refusalCode refusal)
         (failure.what <> " - " <> failure.why)
-        -- The log keeps one fix text: its readers print it after a @fix: @.
-        (Text.intercalate "\nfix: " (toList failure.fixes))
+        (Text.intercalate noteFixSeparator (toList failure.fixes))
   where
     failure = explainRefusal g fuel at refusal
+
+-- | A logged refusal's fix lines, each without its @fix: @ ('fixLines' prints them).
+noteFixes :: Note -> NonEmpty Text
+noteFixes note =
+    fromMaybe (pure note.fix) (nonEmpty (Text.splitOn noteFixSeparator note.fix))
+
+{- | The log keeps a note's fix lines in one text, each after the first
+behind this: the shape every log holds since a refusal took several fixes.
+-}
+noteFixSeparator :: Text
+noteFixSeparator = "\nfix: "
+
+-- | Fix lines as the reader runs them: each on its own line, behind one @fix: @.
+fixLines :: (Foldable t) => t Text -> [Text]
+fixLines = map ("fix: " <>) . toList
 
 {- | A command's refusal, as the reader acts on it: what, why, and the
 commands to run instead, each one shell line with every value the kernel

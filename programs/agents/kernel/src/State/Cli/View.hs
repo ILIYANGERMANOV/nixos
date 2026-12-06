@@ -62,7 +62,7 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
-import State.Cli.Command (pathWord, resumeInit)
+import State.Cli.Command (fixLines, noteFixes, pathWord, resumeInit)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
@@ -213,9 +213,10 @@ showRun steps g state kept =
             <> [ "stopped: " <> stopText stop
                | Just stop <- [state.stopped]
                ]
-            <> [ "refused: " <> note.message <> "; fix: " <> note.fix
-               | Just note <- [state.refused]
-               ]
+            <> concat
+                [ ("refused: " <> note.message) : fixLines (noteFixes note)
+                | Just note <- [state.refused]
+                ]
             <> section "reviewers:" (reviewerLines state)
             <> section "pending:" (pendingLines state)
             <> section "rulings:" (map rulingLine (byWeight state.rulings))

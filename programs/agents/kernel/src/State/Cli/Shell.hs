@@ -122,10 +122,12 @@ import State.Cli.Command (
     explain,
     explainRefusal,
     failureText,
+    fixLines,
     help,
     initFix,
     notOpenYet,
     notStarted,
+    noteFixes,
     openQid,
     optparseText,
     outsideRunTree,
@@ -3638,7 +3640,9 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
                 ( parentRuns top settled.state.start advice
                     <> foldMap (<> "\n") (deliverMore settled.state.start advice)
                     <> foldMap
-                        (\note -> "refused: " <> note.message <> "\nfix: " <> note.fix <> "\n")
+                        ( \note ->
+                            foldMap (<> "\n") (("refused: " <> note.message) : fixLines (noteFixes note))
+                        )
                         settled.state.refused
                     <> Text.concat
                         [ "  " <> line <> "\n"
