@@ -268,11 +268,11 @@ data Verdict = Ruled Ruling | Forward Question
 -- | A choice the role's row does not allow.
 data Refusal
     = -- | The row forwards this kind.
-      MayNotRule Rung Kind
+      MayNotRule QId Rung Kind
     | {- | The row answers this kind and may not forward it: a 'Fact' below the
       user, or any kind at the user, who has no one to forward to.
       -}
-      MustAnswer Rung Kind
+      MustAnswer QId Rung Kind
     | -- | The row says this kind never reaches the role.
       NeverAskedOf Rung Kind
     | -- | A ruling on a 'Security' question names no basis.
@@ -313,7 +313,7 @@ rule up role reading question proposal = case authority role raised.kind of
     NeverAsked -> Left (NeverAskedOf role raised.kind)
     Forwards -> case up of
         AnswerSelf -> accept raised proposal
-        Up _ -> Left (MayNotRule role raised.kind)
+        Up _ -> Left (MayNotRule question.qid role raised.kind)
     Answers -> accept raised proposal
     AnswersIf _ -> accept raised proposal
   where
@@ -346,13 +346,13 @@ user's attention may climb (#351's user "may" cell for 'Pick').
 -}
 forwardAnswered :: Rung -> Question -> Either Refusal Question
 forwardAnswered role question = case role of
-    User -> Left (MustAnswer User question.kind)
+    User -> Left (MustAnswer question.qid User question.kind)
     Worker -> belowUser
     Lead -> belowUser
     Orchestrator -> belowUser
   where
     belowUser = case question.kind of
-        Fact -> Left (MustAnswer role Fact)
+        Fact -> Left (MustAnswer question.qid role Fact)
         Pick -> Right question
         Design -> Right question
         Scope -> Right question

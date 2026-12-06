@@ -328,7 +328,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 `shouldBe` ( 2
                            ,
                                [ "state resume: no run in this worktree - no state init ran here"
-                               , "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+                               , "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\""
                                ]
                            )
 

@@ -7,7 +7,7 @@ argument-hint: "[question, idea, PR, branch or topic] | resume <run>"
 # Architect
 
 Begin with `state`: your first command is
-`state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect`,
+`state init --notes "/tmp/architect-<owner>-<repo>-<slug>/" --flow architect`,
 the slug a short name for the topic, each character but `[A-Za-z0-9._-]` a
 `-`. With no repo, the notes dir is `/tmp/architect-<slug>/`. Then get
 current, as the Current code rule says; with no repo, skip it. Then loop `state next`,
@@ -241,9 +241,7 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    change it: `state record brief.adjusted`, back to the talk.
 2. **Spawn.** At `spawn_delegates` record nothing: spawn the engineer as its
    option says, in the background or the foreground, with the brief filled
-   at `brief`, its prompt naming its worktree. Only `engineer` applies
-   here. The advice also names `state brief 10x`, shared with the 10x's
-   fan-out: never spawn a 10x.
+   at `brief`, its prompt naming its worktree. Never spawn a 10x.
    - `Base:` the branch its PR merges into, `main` unless the talk names one.
    - `Branch:` a new branch named after the change; its worktree is
      `git worktree add -b <branch> <path> origin/<base>`.
@@ -268,7 +266,7 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
      `state next`." Green, it finishes `ready`; red, it runs its CI fix.
    - **Answers.** An answer that could not reach its run: your `state
      answer` (or `state rule`) prints `child <id>: <why>` and its `fix: cd
-     <its worktree> && ...`. Run that as printed, from your worktree, `cd`
+     <its worktree> && ...`. Run that line as written, from your worktree, `cd`
      back, then resume the child as for CI, saying "Answer to `<qid>`:
      `<a>`, in your run already. Run `state next`."
    - Its PR: review it (`review`) when the user asks, and answer impact
@@ -305,10 +303,9 @@ whether to go on: yes is `state record extend <why>`, no is
   | `AWAIT worker <role> <id>` | end the turn: its hand-back wakes you |
   | `STOP <reason>` | the run is over: say why in one line |
 
-  A `fix:` line names the command that works now: run it. A `discuss`
-  question is `state ask --kind <Design|Scope>`: there is no Discuss kind.
-  It puts one recommendation first, plus the alternatives worth weighing,
-  each with its trade-offs.
+  A `discuss` question is `state ask --kind <Design|Scope>`: there is no
+  Discuss kind. It puts one recommendation first, plus the alternatives
+  worth weighing, each with its trade-offs.
 - **Current code.** After `git fetch origin main`: a clean worktree with no
   pushed work, `git merge --ff-only origin/main`; else a fresh worktree from
   `origin/main` (`git worktree add <dir> origin/main`, then `state move
