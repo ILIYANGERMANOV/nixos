@@ -1561,8 +1561,9 @@ spec = describe "State.Run.Fold" $ do
     retiering events =
         Gen.frequency
             [ (1, pure events)
-            , ( 3
-              , do
+            ,
+                ( 3
+                , do
                     i <- Gen.int (Range.linear 0 (length events))
                     j <- Gen.int (Range.linear i (length events))
                     item <-
@@ -1586,7 +1587,7 @@ spec = describe "State.Run.Fold" $ do
                             <> [Retiered (fromIntegral i + 1) tier]
                             <> after
                         )
-              )
+                )
             ]
     -- The event, logged once the run walked its happy path to out.
     afterFinish event =
