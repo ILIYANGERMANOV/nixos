@@ -375,8 +375,8 @@ the same for the child that awaits it, in the foreground: unrecorded,
 A fixer's push after the child is done: `state record task <id> ci <url>`,
 the same wait. Red: a fresh ci-fixer per `references/brief.md`, and the same
 check red 2 rounds in a row is stuck (Failures). `conflicting` takes Rebase
-in `${CLAUDE_SKILL_DIR}/references/merge.md`; `no-checks` asks with
-`state ask --kind <K>`. Green: `state record task <id> review <url>`,
+in `${CLAUDE_SKILL_DIR}/references/merge.md`; `no-checks` follows
+your instructions' rule; its ask is `state ask --kind <K>`. Green: `state record task <id> review <url>`,
 then the merge loop's gates.
 
 **READY.** The child is done. `state handback engineer` records the PR its
