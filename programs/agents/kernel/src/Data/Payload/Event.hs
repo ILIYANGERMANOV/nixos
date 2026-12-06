@@ -928,6 +928,8 @@ reviewerData reviewer =
         Locked (Blockers depth) -> "depth" .= depthText depth
         Locked Regressions -> mempty
         Locked HouseRules -> mempty
+        Locked DataModel -> mempty
+        Locked Scream -> mempty
         Locked Tests -> mempty
         Grouped _ requirements ->
             "requirements" .= Artifact.requirementGroupData requirements
@@ -938,6 +940,8 @@ reviewerOf obj =
         LaneId BlockersLane -> Locked . Blockers <$> (obj .: "depth" >>= depthNamed)
         LaneId RegressionsLane -> pure (Locked Regressions)
         LaneId HouseRulesLane -> pure (Locked HouseRules)
+        LaneId DataModelLane -> pure (Locked DataModel)
+        LaneId ScreamLane -> pure (Locked Scream)
         LaneId TestsLane -> pure (Locked Tests)
         GroupId n ->
             Grouped n <$> (obj .: "requirements" >>= Artifact.requirementGroupOf)

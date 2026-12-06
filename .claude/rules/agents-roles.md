@@ -40,10 +40,12 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `general-purpose`: research and probes `researcher`; the 10x spike
   `spike`; the simplify and standards refine passes `simplify-plan` and
   `standards-plan`; slices `implementer`; `refactor` `refactorer`; a
-  delegated `engineer` `engineer`; review passes `review-lead`; review
-  briefs, skill dry runs, QA evidence and the 10x audit `reviewer`; fixes and
-  PR-body rewrites `fixer`; a long check `checker`; the QA planner
-  `qa-planner`; the QA executor `qa-runner`.
+  delegated `engineer` `engineer`; review passes `review-lead`; a locked
+  review lane its `<lane>-reviewer` (a `roles/<lane>-reviewer` folder, whose
+  `offFlow` row `laneRoles` in `flows/steps.nix` derives from it);
+  requirement groups, review briefs, skill dry runs, QA evidence and the 10x
+  audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
+  `checker`; the QA planner `qa-planner`; the QA executor `qa-runner`.
 
 ### The shape of a role.md
 

@@ -1787,7 +1787,9 @@ REVIEW_ROLES = (
     ("blockers DEEP", re.compile(r"blockers?\b.*\bdeep\b|\bdeep\b.*\bblockers?")),
     ("blockers", re.compile(r"blocker")),
     ("regressions", re.compile(r"regression")),
-    ("house rules", re.compile(r"house|scream")),
+    ("house rules", re.compile(r"house")),
+    ("data model", re.compile(r"data.?model")),
+    ("scream", re.compile(r"scream")),
     ("tests", re.compile(r"\btests?\b")),
 )
 
