@@ -426,8 +426,8 @@ to gather with fresh budgets.
 
 **Finish.** When every task is `merged`, `kept`, `delivered` or `parked`, spawn a
 fresh-context audit, a `subagent_type: tenx-audit` agent, given the run
-directory. It reports each failed check with its fix and never closes
-anything. Fix what fails, then run it again. Then `state record merge.done <url>`, the epic's final PR
+directory. It reports each failed check with its fix. Fix what fails,
+then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,
 yours and the children's, IMPORTANT ones first, each in bold.

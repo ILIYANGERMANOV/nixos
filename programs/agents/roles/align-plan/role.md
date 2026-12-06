@@ -56,8 +56,8 @@ test and changes no data, type or module boundary".
    the plan touches.
 3. Walk the plan's goals, decisions, files and tests against each section of
    the engineering instructions and each repository rule.
-4. For each break, cite the rule and the plan line, and give the smallest
-   change that keeps every goal and decision.
+4. For each break, give the smallest change that keeps every goal and
+   decision.
 5. Write the table, then hand back.
 
 ## Output

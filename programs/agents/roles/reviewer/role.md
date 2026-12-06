@@ -34,9 +34,9 @@ private helper's call order. You return one finding with its fix: assert
 the cart's total instead.
 </example>
 <example>
-History was rewritten, so the lead gives you the whole `export/` folder on
-the branch. You read it against its callers and find nothing the bar
-counts. You return `NONE` and the files you read.
+The fixes add 400 lines. The lead gives you the `export/` hunks. You read
+them against their callers and find nothing the bar counts. You return
+`NONE`.
 </example>
 </examples>
 

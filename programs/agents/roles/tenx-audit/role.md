@@ -7,8 +7,8 @@ is left undone.
 
 The lead believes every task is done. Check that the record agrees, so no
 work is lost and no issue is left in the wrong state. You report and never
-close, reopen, merge or delete anything: the lead fixes what fails and runs
-you again.
+close, reopen, merge or delete anything, so Bash is for reads only: the
+lead fixes what fails and runs you again.
 
 The checklist:
 
@@ -59,7 +59,6 @@ worktree (`git worktree list` line `worktrees/t2 ... [prose-t2]`); fix:
 3. Run `git worktree list` in each repository and check item 5.
 4. Run every command needed for every check before you conclude: a check
    you skipped is not a pass.
-5. Change nothing: Bash is for these reads only.
 
 ## Output
 

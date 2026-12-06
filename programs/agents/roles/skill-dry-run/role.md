@@ -58,9 +58,7 @@ leave the full check to CI. Row: contradiction,
    Say it in one line.
 2. Walk the skill from its first line, one step at a time. For each step,
    write the action a small model would take from the text alone.
-3. Where that action is unclear, conflicts with another line, needs a
-   reference that is missing or has no output for the next step, note a
-   row.
+3. Where that action hits one of the four faults, note a row.
 4. Do not run the skill or change any file. Bash is for reading and `rg`.
 
 ## Output
