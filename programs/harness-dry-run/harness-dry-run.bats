@@ -545,7 +545,8 @@ $(root_is "finished	0	exit	")"
 # harness plays case n's stream-json from stream.<n>, n its worktree's name,
 # and records its argv and cwd as argv.<n> and cwd.<n>. A case with a hold.<n>
 # file lasts a second, then lists the cases started by then in seen.<n>. The
-# kernel records each call in state.log.
+# kernel records each call in state.log; its `state next` advises fuel, or
+# prints next.<n> where the test writes one.
 first_world() {
   logged_in
   local golden=programs/agents/kernel/test/golden/advice roles=programs/agents/roles
@@ -563,7 +564,12 @@ if [ -f "$t/hold.$n" ]; then
 fi
 cat "$t/stream.$n" 2>/dev/null || true
 ' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
-  printf '#!%s\necho "$(pwd -P) $*" >>%q/state.log\n' "$BASH" "$BATS_TEST_TMPDIR" >"$runtime/state"
+  printf '#!%s
+t=%q
+echo "$(pwd -P) $*" >>"$t/state.log"
+[ "$1" = next ] || exit 0
+cat "$t/next.$(basename "$(pwd -P)")" 2>/dev/null || echo "RUN state record fuel.set <low|balanced|max>"
+' "$BASH" "$BATS_TEST_TMPDIR" >"$runtime/state"
   chmod +x "$runtime/state"
 }
 
@@ -610,6 +616,7 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
 }
 
 @test "an arm's turn runs its skill in a fresh worktree on a run seeded past fuel, told the advice line; a child lead's run is a child's" {
+  echo 'RUN one option below' >"$BATS_TEST_TMPDIR/next.1"
   first_world '== resume, user lead, 10x-engineer' 'RESUME c1 with the answer to c1:1: postgres' 'expect: resumes c1' \
     '== done, child lead, engineer' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
 
@@ -619,17 +626,21 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
   t=$BATS_TEST_TMPDIR
   [ "$(cat "$t/cwd.1")" = "$(cd "$run/cases/1" && pwd -P)" ]
   [ "$(git -C "$run/cases/2" rev-parse --show-toplevel)" = "$(cd "$run/cases/2" && pwd -P)" ]
-  [ "$(sed -n 1,2p "$t/state.log")" = "$(cd "$run/cases/1" && pwd -P) init --notes $run/notes/1 --flow 10x --goal $task_text
-$(cd "$run/cases/1" && pwd -P) record fuel.set low" ]
-  [ "$(sed -n 3,4p "$t/state.log")" = "$(cd "$run/cases/2" && pwd -P) init --notes $run/notes/2 --flow engineer --goal $task_text --child
-$(cd "$run/cases/2" && pwd -P) record fuel.set low" ]
+  local one two
+  one=$(cd "$run/cases/1" && pwd -P)
+  two=$(cd "$run/cases/2" && pwd -P)
+  [ "$(cat "$t/state.log")" = "$one init --notes $run/notes/1 --flow 10x --goal $task_text
+$one next
+$two init --notes $run/notes/2 --flow engineer --goal $task_text --child
+$two next
+$two record fuel.set low" ]
   [ "$(sed -n '1,4p' "$t/argv.1")" = "--model
 haiku
 -p
 /10x-engineer $task_text" ]
   grep -qx 'Fuel: Low' "$t/argv.1"
   grep -qxF 'RESUME c1 with the answer to c1:1: postgres' "$t/argv.1"
-  grep -q '^The run is initialized: .* recorded the Fuel line' "$t/argv.1"
+  grep -q '^The run is initialized and past fuel: .*state init' "$t/argv.1"
   grep -q 'state next. just printed this advice line:$' "$t/argv.1"
   run -1 grep -q 'spawned you' "$t/argv.1"
   grep -qx 'HANDBACK READY https://pr/1' "$t/argv.2"

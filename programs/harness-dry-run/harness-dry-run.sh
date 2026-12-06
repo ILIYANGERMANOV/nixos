@@ -260,14 +260,10 @@ first_case() {
   case $base in
     *", user lead" | *", child lead")
       [[ $base != *", child lead" ]] || child=(--child)
-      (
-        cd "$dir"
-        in_world state init --notes "$run/notes/$n" --flow "$flow" --goal "$task" "${child[@]}"
-        in_world state record fuel.set "${fuel,,}"
-      ) >/dev/null
+      (cd "$dir" && seed_past_fuel "$n" "$flow" "${child[@]}")
       prompt="/$target $task"$'\n'"Fuel: $fuel"
       [[ ${#child[@]} -eq 0 ]] || prompt+=$'\n'"A 10x-engineer spawned you to lead this task: you hand back to it."
-      prompt+=$'\n'"The run is initialized: you already ran \`state init\` and recorded the Fuel line."
+      prompt+=$'\n'"The run is initialized and past fuel: you already ran \`state init\`, and its Fuel is set."
       prompt+=$'\n'"\`state next\` just printed this advice line:"$'\n'"$text"
       ;;
     "begin typed skill")
@@ -297,6 +293,20 @@ first_case() {
     --permission-mode auto --max-turns "$max_turns" --output-format stream-json --verbose 9>&-) \
     </dev/null >"$run/cases/$n.jsonl" 2>"$run/cases/$n.err" &
   turn_pid=$!
+}
+
+# Seeds case $1's run of flow $2 in the current dir, a child's on --child $3,
+# past fuel: it records the Fuel only where `state next` advises it, since a
+# flow with a fixed Fuel (the 10x) starts past it, and the kernel owns that
+# rule.
+seed_past_fuel() {
+  local next
+  in_world state init --notes "$run/notes/$1" --flow "$2" --goal "$task" "${@:3}" >/dev/null
+  next=$(in_world state next)
+  case ${next%%$'\n'*} in
+    "RUN state record fuel.set "*) in_world state record fuel.set "${fuel,,}" >/dev/null ;;
+    *) ;;
+  esac
 }
 
 # The kernel flow lead skill $1 runs: the skill's own name, but the 10x's.
