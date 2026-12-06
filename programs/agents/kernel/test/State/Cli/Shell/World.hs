@@ -1091,14 +1091,14 @@ toSimplifyPr =
         : toImplement
             <> [ ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
                ]
 
 balancedPath :: [Act]
 balancedPath =
     toSimplifyPr
-        <> [ Handback "fixer" simplified
+        <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrl]
            ]

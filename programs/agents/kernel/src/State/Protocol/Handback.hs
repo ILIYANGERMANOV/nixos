@@ -178,14 +178,19 @@ data Token
     | Failed OneLine
     deriving stock (Eq, Show)
 
--- | Why a hand-back records nothing: line 1 opens with no 'TokenWord', a @Touches:@ name is no 'Area', or another reason.
-data Refusal = NoToken | NoArea Text | Why Text
+{- | Why a hand-back records nothing: line 1 opens with no 'TokenWord', a
+@Touches:@ name is no 'Area', a Simplify's hand-back has no @Simplified:@
+line below line 1 (with the worktree's head, if known, for its fix), or
+another reason.
+-}
+data Refusal = NoToken | NoArea Text | NoSimplified (Maybe Sha) | Why Text
     deriving stock (Eq, Show)
 
 refusalText :: Refusal -> Text
 refusalText = \case
     NoToken -> "line 1 is no token: one of " <> Text.intercalate ", " tokenWords
     NoArea name -> "Touches: names " <> name <> ", not one of " <> areaNames
+    NoSimplified _ -> "no Simplified: <sha> line below line 1"
     Why why -> why
 
 -- | Every area a @Touches:@ line may name, and none.
@@ -677,12 +682,12 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         let (handsBack, events) = doneOf place.scope step
         case handsBack of
             WithToken | isReport -> Left NoToken
-            WithToken -> Bifunctor.first Why events
-            AsReport -> Bifunctor.first Why events
+            WithToken -> events
+            AsReport -> events
     {- One arm per layer, each total over its steps: how the step's worker
     hands back, and its outcome in the step's scope.
     -}
-    doneOf :: ScopePath -> AnyStep -> (HandsBack, Either Text [Event])
+    doneOf :: ScopePath -> AnyStep -> (HandsBack, Either Refusal [Event])
     doneOf scope (AnyStep l (SomeStep s)) = case l of
         GatherLayer -> case s of
             Gather.Research -> tokened (took Gather.ResearchHandedBack)
@@ -727,7 +732,9 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Ship.Visual -> tokened (took . VisualDone =<< atHead)
             Ship.SimplifyPR ->
                 tokened
-                    (took . SimplifyPrDone =<< required "Simplified: <sha>" handback.simplified)
+                    ( took . SimplifyPrDone
+                        =<< maybe (Left (NoSimplified worktreeHead)) Right handback.simplified
+                    )
             Ship.FixPR -> tokened (took . FixPrDone =<< atHead)
             Ship.AwaitCi -> inline s
             Ship.Ready -> inline s
@@ -743,17 +750,17 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         PickLayer -> inline s
         FuelLayer -> inline s
       where
-        took :: (KnownLayer k) => Outcome (s :: k) l -> Either Text [Event]
+        took :: (KnownLayer k) => Outcome (s :: k) l -> Either Refusal [Event]
         took outcome = Right [tookIn scope outcome]
     reported events = (AsReport, events)
     tokened events = (WithToken, events)
-    inline :: (StepSet k) => Sing (s :: k) -> (HandsBack, Either Text [Event])
+    inline :: (StepSet k) => Sing (s :: k) -> (HandsBack, Either Refusal [Event])
     inline s =
         let StateName label = stepName s
-         in (WithToken, Left (label <> " has no done a subagent hands back"))
-    atHead :: Either Text Sha
+         in (WithToken, Left (Why (label <> " has no done a subagent hands back")))
+    atHead :: Either Refusal Sha
     atHead = required "HEAD (run it in the worktree)" worktreeHead
-    commit :: Set Area -> Either Text Commit
+    commit :: Set Area -> Either Refusal Commit
     commit unstated = (\sha -> Commit sha (fromMaybe unstated handback.touches)) <$> atHead
-    required :: Text -> Maybe a -> Either Text a
-    required what = maybe (Left ("no " <> what)) Right
+    required :: Text -> Maybe a -> Either Refusal a
+    required what = maybe (Left (Why ("no " <> what))) Right

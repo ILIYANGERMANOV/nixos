@@ -58,7 +58,7 @@ let
     architect = ./skills/custom/architect/SKILL.md;
     review-lead = ./skills/custom/pragmatic-review/SKILL.md;
     researcher = ./roles/researcher/role.md;
-    refactorer = ./skills/custom/refactor/SKILL.md;
+    refactorer = ./roles/refactorer/role.md;
   };
   sectionsLib = import ./lib/passes/sections.nix {
     inherit pkgs lib;
@@ -237,16 +237,6 @@ let
             phrase.handbackCap
           ];
           task = "p15";
-        }
-        {
-          file = ./skills/custom/refactor/SKILL.md;
-          phrases = [ phrase.delegated ];
-          task = "p9";
-        }
-        {
-          file = ./roles/refactorer/role.md;
-          phrases = [ phrase.delegated ];
-          task = "p9";
         }
       ];
     };

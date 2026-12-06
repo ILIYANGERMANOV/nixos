@@ -7,7 +7,8 @@ paths:
 
 `roles/<name>/` is one role: `role.nix`, its record, and `role.md`, its prose.
 `shared/` is not a role. The ladder: `agents-frontend.md`;
-`shared/building.md` serves `implementer`, `fixer` and `refactorer`.
+`shared/building.md` serves `implementer`, `refactorer` and the five
+fixer roles: `fixer`, `ci-fixer`, `pr-describer`, `pr-visualizer`, `pr-simplifier`.
 
 `shared/common.md` is what every worker needs: asking its caller, the
 hand-back, its checks. No step row names it: the base profile lists it in
@@ -44,8 +45,10 @@ hand-back, its checks. No step row names it: the base profile lists it in
   review lane its `<lane>-reviewer` (a `roles/<lane>-reviewer` folder, whose
   `offFlow` row `laneRoles` in `flows/steps.nix` derives from it);
   requirement groups, review briefs, skill dry runs, QA evidence and the 10x
-  audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
-  `checker`; the QA planner `qa-planner`; the QA executor `qa-runner`.
+  audit `reviewer`; review rows and requested changes `fixer`; red CI and
+  rebases `ci-fixer`; the PR body `pr-describer`, its visuals `pr-visualizer`
+  and its shortening `pr-simplifier`; a long check `checker`; the QA planner
+  `qa-planner`; the QA executor `qa-runner`.
 
 ### The shape of a role.md
 
@@ -63,8 +66,8 @@ place. `checks.agents` fails a role that breaks it.
   and taken from the role's real work. Two or more sit inside one
   `<examples>`, and each shows a different case (Anthropic prompting
   guidance: relevant, diverse, tagged).
-- A role that wraps a preloaded skill (`engineer`, `refactorer`,
-  `review-lead`) gives one-line Steps and Output that point at that skill.
+- A role that wraps a preloaded skill (`engineer`, `review-lead`) gives
+  one-line Steps and Output that point at that skill.
 - Preloads are never restated in a `role.md`: they are the derived record.
 - Optional, last: `## Read when needed`, for files loaded lazily, one level
   deep. One bullet each: "Read `<file>` when <trigger>." A lazy file over 100

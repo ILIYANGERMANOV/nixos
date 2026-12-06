@@ -5,11 +5,12 @@ fuel: balanced
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn
 
 == state next
 RUN one option below
-  at skip_refactor: an optional block - take one option below, then state next
+  at skip_refactor: an optional block
+  next: take one option below, then state next
   options:
     state record skip_refactor.run - on to refactor
     state record skip_refactor.skip - on to spawn_review

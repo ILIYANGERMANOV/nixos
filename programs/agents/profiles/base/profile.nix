@@ -23,7 +23,6 @@
     "pr-description"
     "pragmatic-review"
     "qa"
-    "refactor"
     "ui-coding"
   ];
   instructions = mkInstructions {

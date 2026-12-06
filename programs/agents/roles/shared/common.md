@@ -31,6 +31,6 @@ These rules hold for every role.
   minutes yourself. Your cache lasts 5 minutes, and rewriting a large context
   costs far more than a small one. If you changed files, commit, and push if
   the branch is pushed. Then hand back naming the check: your caller spawns a
-  fresh `checker` to run it, and a failure goes to a fresh fixer.
+  fresh `checker` to run it, and a failure goes to a fresh ci-fixer.
 - Never wait on or poll CI or deploys: hand back, and your caller waits. A
   guard enforces it. A check you run yourself is still yours to wait for.

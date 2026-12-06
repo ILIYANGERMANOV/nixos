@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Orchestrates the grilling, refactor, pragmatic-review and pr-description skills and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
+description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Orchestrates the grilling, pragmatic-review and pr-description skills, spawns the refactorer and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
 argument-hint: "[feature or task] | resume <run>"
 ---
 
@@ -60,7 +60,7 @@ who owns each decision.
   | `RUN <command>` | do the step, then run the command, placeholders filled |
   | `RUN one option below` | take the one option under `options:` that fits: run its command, placeholders filled, or the spawn it names |
   | `AWAIT ci <PR>` | wait for CI the non-blocking way your instructions say, then record green or red |
-  | `AWAIT worker <role> <id>` | end the turn: its hand-back wakes you |
+  | `AWAIT worker <role> <which>` | end the turn: its hand-back wakes you |
   | `HANDBACK <line>` | the Ask rule's `HANDBACK` |
   | `STOP <reason>` | the run is over, as `blockers.md`'s Stops says |
   | `recorded <n> <event> -> <state>` | logged for you: read on |
@@ -68,7 +68,7 @@ who owns each decision.
   Off the advised arrow: `state override <state> <why>`.
 - **Where you work.** A brief naming a worktree, a repo and a base branch puts
   every command in that worktree, every `gh` call on that repo, and every
-  diff against `origin/<base>`: `refactor` gets that base ref,
+  diff against `origin/<base>`: the refactorer gets that base ref,
   `pragmatic-review` the PR URL, `pr-description` the base ref. Every prompt
   you write carries the worktree path and the base.
 - **Fuel** is in your instructions. Your Fuel rows, below, say what each
@@ -94,12 +94,11 @@ who owns each decision.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
-  blocker resume. A fixer that hands back `READY` while the check stays red
+  blocker resume. A ci-fixer that hands back `READY` while the check stays red
   counts as a round. A re-plan's new run starts it afresh.
 - **You answer the skills you invoke.** `pragmatic-review`'s two questions
   (which findings survive, what to do) and its open questions are `Pick` questions;
-  a product, scope or design answer among them is its own kind. `refactor`'s
-  big items come back as proposals: Build says what to do with them.
+  a product, scope or design answer among them is its own kind.
 - **Simplicity over completeness**, as the engineering instructions say. A
   plan's trade-offs and known gaps, a hand-back's gap or your own ruling go
   to R0 for the PR body's `Known gaps`, with why; the plan's Out of scope
@@ -169,26 +168,24 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | pick | you | final: describe; loop: fix |
 | fix | fixer | done: re_review |
 | re_review | review-lead | clean: describe; rows: pick |
-| describe | fixer | done: visual |
-| visual | fixer | done: simplify_pr |
-| simplify_pr | fixer | done: await_ci |
+| describe | pr-describer | done: visual |
+| visual | pr-visualizer | done: simplify_pr |
+| simplify_pr | pr-simplifier | done: await_ci |
 | await_ci | you | green: ready; red: fix_pr |
-| fix_pr | fixer | done: await_ci |
+| fix_pr | ci-fixer | done: await_ci |
 | ready | you | done: end; skipped: end |
 
 Every Fuel keeps Confirm, the quick security review, fact-gap research and
-the final fixer.
+describe's fix of the final rows.
 
 ## State hooks
 
-**Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`
-once; a child run's init records its own spawn. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, pipe it into `state handback <role>` if you recorded its
-spawn by hand, or if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it);
-otherwise never.
+**Hooks are best effort.** A worker's hand-back line lands in its own
+transcript, so the hooks may miss it. If a hook missed: after the spawn, if
+`state next` does not count it running, run `state record <step>.spawned`
+once; at its hand-back, if you recorded its spawn by hand or `state next`
+still counts it running, pipe it into `state handback <role>`; a child run's
+init records its own spawn.
 
 Under a parent, your `state` records your own hand-back in the parent's
 run. `state next`, `state show` and every hook read the PR from GitHub
@@ -288,16 +285,16 @@ then the fix loop until `pick.final`.
 
 ### Describe: describe, visual, simplify_pr
 
-The final fixer, row R0, writes the PR body. A fresh fixer on row V0 adds
-its visuals. Then a fresh fixer on row S0 shortens it as `pr-description`'s
-`## Simplify (row S0)` says; its `Simplified: <sha>` line is recorded and
-`ready` waits for it. A later R0 edits in place. Then, in a run with no parent, notify: the draft is complete
+A pr-describer writes the PR body, row R0, and fixes the final rows. A
+pr-visualizer adds its visuals, row V0. Then a pr-simplifier shortens it, row
+S0; its `Simplified: <sha>` line is recorded and `ready` waits for it. A later
+edit, such as a ci-fixer's, is made in place. Then, in a run with no parent, notify: the draft is complete
 and CI runs.
 
 ### Ship: await_ci, fix_pr, ready
 
 - The final state gets one full check when your instructions' Checks rules
-  call for it: brief the final fixer to run it before its push, or run it in a
+  call for it: brief the pr-describer to run it before its push, or run it in a
   fresh `subagent_type: checker` agent. Otherwise CI is the full check.
 - A CI failure or check issue: `review.md`'s CI fix, then wait again.
 - Before `gh pr ready`: every review comment on the PR has a reply or a
