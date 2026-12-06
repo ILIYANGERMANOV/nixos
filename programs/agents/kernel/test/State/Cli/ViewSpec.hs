@@ -131,6 +131,7 @@ spec = describe "the texts that need no run" $ do
 
     describe "one section of a role's brief" $ do
         let researcher = AgentRole "researcher"
+            reviewer = AgentRole "reviewer"
             headings = filter ("## " `Text.isPrefixOf`) . Text.lines
 
         it "holds only the step named, then the hand-back rule" $
@@ -142,19 +143,19 @@ spec = describe "the texts that need no run" $ do
 
         it "is the role's sections, for every section, in order" $
             mapM
-                (briefSection steps researcher)
-                [StateName "research", StateName "simplify_plan", StateName "standards_plan"]
+                (briefSection steps reviewer)
+                [StateName "align_plan", StateName "review_group"]
                 `shouldSatisfy` either
                     (const False)
                     ( \texts ->
                         concatMap headings texts
-                            == ["## research", "## simplify_plan", "## standards_plan"]
+                            == ["## align_plan", "## review_group"]
                     )
 
         it "names the role's sections when it runs no such step" $
-            briefSection steps researcher (StateName "implement")
+            briefSection steps reviewer (StateName "implement")
                 `shouldBe` Left
-                    [StateName "research", StateName "simplify_plan", StateName "standards_plan"]
+                    [StateName "align_plan", StateName "review_group"]
 
     describe "state show" $ do
         it

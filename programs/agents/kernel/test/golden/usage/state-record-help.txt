@@ -63,7 +63,7 @@ Available commands:
   review_code.handed_back  no arguments
   breakdown.done           no arguments
   task                     <id> <ci|review|merged|kept|round|delivered> <pr> |
-                           head <id> <sha> | <id> parked <why> [--pr <url>]
+                           head <id> <sha> | <id> parked <why> [--pr <pr-url>]
   held                     <task> <url>
   acted                    <task> <url>
   spawning                 <task>

@@ -2892,7 +2892,7 @@ spec = describe "the state binary" $ do
                         `shouldSatisfy` mentions "which spawns a researcher in the foreground"
                     map (take 1) [midSpawn, grandSpawn]
                         `shouldBe` [ ["SPAWN engineer --task g1 background: no"]
-                                   , ["SPAWN researcher background: no"]
+                                   , ["SPAWN simplify-plan background: no"]
                                    ]
                     map (take 1) [grandAwait, midAwait]
                         `shouldBe` replicate 2 ["HANDBACK AWAIT ci " <> prUrl]
@@ -5104,8 +5104,8 @@ toSliceStep =
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]
 refinePasses =
-    [ Handback "researcher" ready
-    , Handback "researcher" ready
+    [ Handback "simplify-plan" ready
+    , Handback "standards-plan" ready
     , Handback "reviewer" ready
     , Record ["present.done"]
     ]

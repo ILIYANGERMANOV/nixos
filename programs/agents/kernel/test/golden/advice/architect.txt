@@ -31,7 +31,7 @@ Doc: write or edit a markdown file where the user asks, in the repo or the notes
 Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> '<finding>'`. Then run `state record explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
@@ -71,7 +71,7 @@ SPAWN researcher background: no
   Discussion questions: 0 of 50 used, 50 left
   Reviewers: 0 of 2 used, 2 left
   Engineers: 0 of 1 used, 1 left
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == discuss
 RUN one option below
@@ -216,7 +216,7 @@ Doc: write or edit a markdown file where the user asks, in the repo or the notes
 Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> '<finding>'`. Then run `state record explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
@@ -256,7 +256,7 @@ SPAWN researcher background: no
   Discussion questions: 0 of 200 used, 200 left
   Reviewers: 0 of 10 used, 10 left
   Engineers: 0 of 1 used, 1 left
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == discuss
 RUN one option below
@@ -401,7 +401,7 @@ Doc: write or edit a markdown file where the user asks, in the repo or the notes
 Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.
 Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> '<finding>'`. Then run `state record explain.done`.
 Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 Review: spawn a review-lead on the code the talk names, in the background or not as its SPAWN line says; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task: Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.
 
 == architect/researchers
@@ -441,7 +441,7 @@ SPAWN researcher background: no
   Discussion questions: 0 of 500 used, 500 left
   Reviewers: 0 of 30 used, 30 left
   Engineers: 0 of 1 used, 1 left
-Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == discuss
 RUN one option below
