@@ -105,7 +105,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 take 1 busy `shouldBe` ["RUN wait for each reviewer"]
                 filter ("SPAWN " `Text.isPrefixOf`) advised
                     `shouldBe` [ "SPAWN blockers-reviewer --reviewer blockers background: no"
-                               , "SPAWN reviewer --reviewer G1 background: no"
+                               , "SPAWN requirement-reviewer --reviewer G1 background: no"
                                ]
                 (locked.code, take 1 locked.err)
                     `shouldBe` ( 2
@@ -465,7 +465,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
         it "refuses a hand-back of a reviewer never sent, naming state reviewer spawned" $ \world -> do
             grouped world
             refused <-
-                stateIn world "READY\nOk.\n" ["handback", "reviewer", "--reviewer", "G1"]
+                stateIn
+                    world
+                    "READY\nOk.\n"
+                    ["handback", "requirement-reviewer", "--reviewer", "G1"]
 
             (refused.code, filter ("fix: " `Text.isPrefixOf`) refused.err)
                 `shouldBe` (2, ["fix: state reviewer spawned G1  # if its spawn went unrecorded"])
@@ -478,7 +481,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (refused.code, take 1 refused.err)
                 `shouldBe` ( 2
                            ,
-                               [ "state handback: --reviewer G1 - only the role a reviewer runs as ends it: state handback reviewer --reviewer G1"
+                               [ "state handback: --reviewer G1 - only the role a reviewer runs as ends it: state handback requirement-reviewer --reviewer G1"
                                ]
                            )
 

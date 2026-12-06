@@ -126,7 +126,9 @@ would change a verdict. The agents inherit them.
 
 **Restate each requirement as a checkable statement**: "no behaviour changes"
 becomes "every changed function returns the same output and side effects for
-every input it accepted before". Settle none yourself.
+every input it accepted before". Settle none yourself. With no requirements
+file yet (no run, no `--requirements`), write them to `$D/requirements.md`,
+one per line, numbered R1, R2 and on: a requirement agent reads them there.
 
 **Group** logically related requirements into one requirement agent; unrelated
 ones get their own.
@@ -157,7 +159,8 @@ Low sweep does.
 
 Each locked lane runs as its own role, `<lane>-reviewer`, which holds its
 steps and reads its reference by path: `blockers-reviewer` for `blockers`.
-A requirement group runs as a `reviewer`, with the brief below. The blockers
+A requirement group runs as a `requirement-reviewer`, which holds how to
+settle a requirement and the verdict line it returns. The blockers
 agent runs at DEEP when `state reviewers` names it so, every other agent at
 STANDARD. Budgets are the bar's. The lane agents never carry a requirement.
 
@@ -188,20 +191,11 @@ line ranges in `diff`, and the absolute path of this skill's `references/`
 directory. The tests agent also gets
 `/tmp/mutation-$HEAD_SHA/mutation-diff.json` or `no mutant data: <stale|missing>`.
 A lane agent gets one line: "Requirement agents cover the user's
-requirements; leave them alone."
+requirements; leave them alone." A requirement agent gets its group's label,
+its requirement numbers and the requirements file's path.
 
-A prompt names a brief file, the requirements file and the review files by
-path; it never pastes their text.
-
-**Requirement brief**, pasted with the group filled in:
-
-> You are requirement agent <label>, at <STANDARD | DEEP> depth. Your
-> requirements: <numbers> of <requirements file path>, which holds the user's
-> words, each restated as a check in one line: <list>. They are your whole
-> job, unless this prompt adds another, and inside their scope the bar is
-> lower: a real answer the user might dispute is still worth returning. Follow
-> a requirement outside the diff if it leads there; what you find there is `pre-existing`. A requirement about
-> the house rules judges them as the bar names them.
+A prompt names the bar, the requirements file and the review files by path;
+it never pastes their text.
 
 ## Phase 4 - judge, do not re-review
 

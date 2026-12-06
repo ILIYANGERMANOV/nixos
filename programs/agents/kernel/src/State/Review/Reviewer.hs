@@ -11,6 +11,7 @@ module State.Review.Reviewer (
     Lane (..),
     laneText,
     laneRole,
+    groupRole,
     laneOf,
     lockedText,
     ReviewerId (..),
@@ -76,11 +77,15 @@ laneText = \case
     ScreamLane -> "scream"
     TestsLane -> "tests"
 
-{- | The role a lane's reviewer runs as: @<lane>-reviewer@. A group's runs as
-the generic @reviewer@. TableSpec pins each in the roles list.
+{- | The role a lane's reviewer runs as: @<lane>-reviewer@. TableSpec pins
+each in the roles list.
 -}
 laneRole :: Lane -> AgentRole
 laneRole lane = AgentRole (laneText lane <> "-reviewer")
+
+-- | The role a requirement group's reviewer runs as. TableSpec pins it too.
+groupRole :: AgentRole
+groupRole = AgentRole "requirement-reviewer"
 
 laneOf :: LockedReviewer -> Lane
 laneOf = \case

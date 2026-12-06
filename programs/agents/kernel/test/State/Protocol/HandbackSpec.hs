@@ -299,7 +299,7 @@ typing = describe "typeHandback" $ do
     it
         "records each refine pass done on its runner's findings, which open with no token"
         $ [ typed (runAt (fuelSet Balanced : take n happyPath)) role findings
-          | (n, role) <- [(7, "simplify-plan"), (8, "standards-plan"), (9, "reviewer")]
+          | (n, role) <- [(7, "simplify-plan"), (8, "standards-plan"), (9, "align-plan")]
           ]
             `shouldBe` [ Right (Typed [stepTook SimplifyPlanDone] Nothing)
                        , Right (Typed [stepTook StandardsPlanDone] Nothing)

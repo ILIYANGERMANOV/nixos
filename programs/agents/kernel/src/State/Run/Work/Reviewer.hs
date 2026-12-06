@@ -52,6 +52,7 @@ import State.Review.Reviewer (
     LockedReviewer,
     Reviewer (..),
     ReviewerId (..),
+    groupRole,
     laneOf,
     laneRole,
     originText,
@@ -80,13 +81,13 @@ import State.Step.Fan qualified as Fan
 -- | No status is recorded of a reviewer: its lifecycle is its workers'.
 type ReviewerWork = Work ReviewerId Reviewer Void ()
 
-{- | The role a reviewer runs as: a lane's own role, or the generic
+{- | The role a reviewer runs as: a lane's own role, or the requirement
 reviewer for a group. Each is in the kind's worker's family.
 -}
 roleOf :: ReviewerId -> AgentRole
 roleOf = \case
     LaneId lane -> laneRole lane
-    GroupId _ -> Fan.reviewer
+    GroupId _ -> groupRole
 
 {- | A reviewer per node, as a span. Its caps by Fuel: live reviewers per
 plan ('reviewersAt'); retries and successors of a version.
