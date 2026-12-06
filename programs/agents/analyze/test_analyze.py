@@ -1,4 +1,4 @@
-"""Black-box tests for the self-improve analyzer, run by `python-tests`.
+"""Black-box tests for the session analyzer, run by `python-tests`.
 
 Each test writes synthetic transcripts in Claude Code's on-disk layout, runs
 the analyzer's CLI entry point `main(argv)` on them in-process and asserts on the
@@ -285,6 +285,16 @@ class Home:
     @property
     def store(self) -> Path:
         return self.root.parent / "state" / "kernel-v2.db"
+
+    @property
+    def skills(self) -> Path:
+        """The installed skills dir beside the transcripts, as ~/.claude/skills is."""
+        return self.root.parent / "skills"
+
+    def install(self, *names: str) -> None:
+        for name in names:
+            (self.skills / name).mkdir(parents=True)
+            _ = (self.skills / name / "SKILL.md").write_text(f"# {name}\n")
 
     def sources(self) -> list[str]:
         """The transcripts and only this home's run store, never the machine's."""
@@ -1894,75 +1904,23 @@ class TestWindow:
         home: Home,
         sid: str,
         t: float,
-        command: str | None = None,
         cwd: str = "/home/dev/repos/demo",
     ) -> None:
-        main = Transcript(cwd=cwd)
-        _ = main.command(t, command) if command else main.human(t, "work")
-        home.session(sid, main.reply(t + 60))
+        home.session(sid, Transcript(cwd=cwd).human(t, "work").reply(t + 60))
 
     def sessions(self, report: str) -> set[str]:
-        return {
-            sid for sid in ("old", "prev", "work", "current") if f"\n{sid}|" in report
-        }
+        return {sid for sid in ("old", "prev", "work") if f"\n{sid}|" in report}
 
-    def test_default_window_starts_at_the_previous_self_improve_and_skips_the_current(
-        self, home: Home
-    ) -> None:
+    def test_without_since_every_session_is_reported(self, home: Home) -> None:
         # Given
         self.session_at(home, "old", 0)
-        self.session_at(home, "prev", 1000, "self-improve")
+        self.session_at(home, "prev", 1000)
         self.session_at(home, "work", 2000)
-        self.session_at(home, "current", 3000, "self-improve")
-        # When / Then
-        assert self.sessions(home.report()) == {"prev", "work"}
-
-    def test_without_a_previous_self_improve_everything_but_the_current_is_reported(
-        self, home: Home
-    ) -> None:
-        # Given
-        self.session_at(home, "old", 0)
-        self.session_at(home, "current", 3000, "self-improve")
-        # When / Then
-        assert self.sessions(home.report()) == {"old"}
-
-    def test_a_long_lived_current_session_is_ordered_by_its_invocation_not_its_start(
-        self, home: Home
-    ) -> None:
-        # Given a session that started first but invoked /self-improve last
-        home.session(
-            "current",
-            Transcript()
-            .human(0, "work")
-            .reply(60)
-            .command(3000, "self-improve")
-            .reply(3060),
-        )
-        self.session_at(home, "prev", 1000, "self-improve")
-        self.session_at(home, "work", 2000)
-        # When / Then
-        assert self.sessions(home.report()) == {"prev", "work"}
-
-    def test_two_runs_in_one_session_report_the_work_between_them(
-        self, home: Home
-    ) -> None:
-        # Given
-        self.session_at(home, "old", 0)
-        home.session(
-            "current",
-            Transcript()
-            .command(1000, "self-improve")
-            .reply(1060)
-            .human(2000, "work")
-            .reply(2060)
-            .command(3000, "self-improve")
-            .reply(3060),
-        )
         # When
         report = home.report()
         # Then
-        assert self.sessions(report) == {"current"}
-        assert row(report, "sessions", "current")[3] == "18m"
+        assert self.sessions(report) == {"old", "prev", "work"}
+        assert report.splitlines()[0] == "# Session report (all transcripts)"
 
     def test_since_and_project_narrow_the_window(self, home: Home) -> None:
         # Given
@@ -1976,6 +1934,126 @@ class TestWindow:
         assert report.splitlines()[0] == (
             "# Session report (since 2026-01-01 00:08, project matching `demo`)"
         )
+
+
+def skill_rows(report: str) -> list[tuple[str, int]]:
+    """The skill-uses table's rows, in order, under its header."""
+    header, *lines = section(report, "skill-uses").strip().splitlines()
+    assert header == "skill|uses"
+    return [(name, int(uses)) for name, uses in (line.split("|") for line in lines)]
+
+
+class TestSkillUses:
+    def uses(self, report: str) -> dict[str, int]:
+        return dict(skill_rows(report))
+
+    def test_an_installed_skill_nobody_used_shows_with_zero(self, home: Home) -> None:
+        # Given
+        home.install("grilling")
+        home.session("s1", idle_main())
+        # When / Then
+        assert self.uses(home.report()) == {"grilling": 0}
+
+    def test_a_skill_tool_call_is_a_use(self, home: Home) -> None:
+        # Given
+        home.install("grilling", "qa")
+        main = Transcript().human(0, "go")
+        _ = main.tool(1, "Skill", 2, skill="qa")
+        home.session("s1", main)
+        # When / Then
+        assert self.uses(home.report()) == {"qa": 1, "grilling": 0}
+
+    def test_a_slash_command_is_a_use(self, home: Home) -> None:
+        # Given
+        home.install("engineer")
+        home.session("s1", Transcript().command(0, "engineer").reply(1))
+        # When / Then
+        assert self.uses(home.report()) == {"engineer": 1}
+
+    def test_a_subagent_preload_is_a_use(self, home: Home) -> None:
+        # Given: a role's preloaded skill is a command line with no slash
+        home.install("researcher")
+        preload = (
+            "<command-message>researcher</command-message>\n"
+            "<command-name>researcher</command-name>"
+        )
+        home.session("s1", idle_main(), {"a1": worker("R", subagent(preload))})
+        # When / Then
+        assert self.uses(home.report()) == {"researcher": 1}
+
+    def test_a_read_of_the_installed_skill_file_is_a_use(self, home: Home) -> None:
+        # Given
+        home.install("refactor")
+        main = Transcript().human(0, "go")
+        _ = main.tool(
+            1, "Read", 2, file_path=str(home.skills / "refactor" / "SKILL.md")
+        )
+        home.session("s1", main)
+        # When / Then
+        assert self.uses(home.report()) == {"refactor": 1}
+
+    def test_a_read_of_a_repo_copy_of_the_skill_file_is_no_use(
+        self, home: Home
+    ) -> None:
+        # Given
+        home.install("refactor")
+        main = Transcript().human(0, "go")
+        repo_copy = "/home/dev/repos/demo/skills/refactor/SKILL.md"
+        _ = main.tool(1, "Read", 2, file_path=repo_copy)
+        home.session("s1", main)
+        # When / Then
+        assert self.uses(home.report()) == {"refactor": 0}
+
+    def test_the_harness_synced_skills_are_not_listed(self, home: Home) -> None:
+        # Given: Claude Code keeps its own skills a level deeper, under synced/
+        home.install("qa", "synced/docs")
+        home.session("s1", idle_main())
+        # When / Then
+        assert self.uses(home.report()) == {"qa": 0}
+
+    def test_skills_rank_by_uses_then_name(self, home: Home) -> None:
+        # Given
+        home.install("b", "a", "c")
+        main = Transcript().command(0, "c").reply(1)
+        home.session("s1", main)
+        # When
+        report = home.report()
+        # Then
+        assert list(self.uses(report)) == ["c", "a", "b"]
+
+    def test_the_headline_names_the_most_used_skill_and_its_uses(
+        self, home: Home
+    ) -> None:
+        # Given
+        home.install("a", "b")
+        home.session("s1", Transcript().command(0, "b").reply(1))
+        # When / Then
+        assert headline(home.report(), "skill-uses") == "top b 1"
+
+
+skill_names = st.text(alphabet="abcdefghijklmnopqrstuvwxyz-", min_size=1, max_size=12)
+
+
+@settings(max_examples=20, deadline=None)
+@given(
+    st.lists(skill_names, min_size=analyze.TOP + 1, max_size=20, unique=True),
+    st.lists(skill_names, max_size=10),
+)
+def test_every_installed_skill_appears_exactly_once(
+    installed: list[str], used: list[str]
+) -> None:
+    # Given: more skills than a ranked table shows, some used, some not, some unknown
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Home(Path(tmp) / "projects")
+        home.install(*installed)
+        main = Transcript().human(0, "go")
+        for t, name in enumerate(used):
+            _ = main.tool(t + 1, "Skill", t + 1, skill=name)
+        home.session("s1", main)
+        # When
+        report = home.report()
+    # Then
+    assert sorted(name for name, _ in skill_rows(report)) == sorted(installed)
 
 
 COSTS_1K: JsonObject = {"input_tokens": 1000}

@@ -4,7 +4,7 @@ The report is a head (title, legend, `summary`, `index`) and sections. The
 legend gives the head's Read limit. Each index row is
 `section|offset|limit|headline`: Read a section with that offset and limit.
 Tables are `a|b|c` rows under one header, capped at 5 to 12 rows with
-`+N more`, except `startup`, which is uncut; `none` means empty. Ask a researcher for capped rows.
+`+N more`, except `startup` and `skill-uses`, which are uncut; `none` means empty. Ask a researcher for capped rows.
 Same transcripts give the same bytes, but live sessions keep writing inside
 an open window, so two runs differ; for an exact rerun, copy the transcripts
 and pass the copy as `--root DIR`.
@@ -28,6 +28,10 @@ and pass the copy as `--root DIR`.
 
 - `sessions`, `agent-types`, `subagents`, `skills` (`attributionSkill`): cost
   by unit, costliest first.
+- `skill-uses`: every skill installed in `~/.claude/skills` with its uses,
+  zeros included, most used first. A use is a Skill call, a slash command, a
+  subagent's preload or a Read of its installed `SKILL.md`. Claude Code's own
+  `synced/` skills are not listed.
 - `startup`: an agent's first-call context, p50 and p90 by job, every job a
   row, most agents first (sorted by n, not cost); the headline names the
   largest p50. Columns split it into instructions, skill listing and

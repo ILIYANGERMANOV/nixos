@@ -76,8 +76,9 @@ the last refactor), so flows spawn roles freely.
   with no MCP, every preload in `base`, the factory section in the factory's
   render alone, and each role under its ceiling. A new documented field goes in
   its list and in `programs/agents/lib/role.nix`.
-- `self-improve` names a role's loop step from its agent type, so a spawn site
-  that names a role needs no matching brief.
+- The session analyzer `programs/agents/analyze/analyze.py` names a role's
+  loop step from its agent type, so a spawn site that names a role needs no
+  matching brief.
 
 ### MCP wire format
 

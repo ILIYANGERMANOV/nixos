@@ -46,7 +46,7 @@ paths:
 - `passes/dedup.nix` - a guard, not a transformer: it throws if a folded profile
   still holds a skill twice or one file at two layers, across all three sets.
 - `passes/modes.nix` - a guard: it throws if a skill, role or instructions
-  file, self-improve aside, holds a Fuel table row, a `<level>:` branch or a
+  file holds a Fuel table row, a `<level>:` branch or a
   self-activation phrase. The six skills that paste Fuel rows may hold the
   rendered header line only.
 - `passes/sections.nix` - a guard: a prompt file is read whole, so it throws if
