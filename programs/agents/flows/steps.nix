@@ -317,9 +317,9 @@ in
       ];
     };
     align_plan = {
-      runner = "reviewer";
-      lead = "Propose: one reviewer, naming the plan and the notes directory.";
-      task = "Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. ${refineRules "align"} ${findingFormat}";
+      runner = "align-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan and the notes directory.";
+      task = "Check the plan your prompt names against the engineering instructions in your context, as your role says. ${refineRules "align"} ${findingFormat}";
       tools = [
         "read"
         "shell"

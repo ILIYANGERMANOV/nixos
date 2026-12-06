@@ -152,7 +152,7 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | skip_refine | you | run: simplify_plan; skip: present |
 | simplify_plan | simplify-plan | done: standards_plan |
 | standards_plan | standards-plan | done: align_plan |
-| align_plan | reviewer | done: present |
+| align_plan | align-plan | done: present |
 | present | you | done: confirm |
 | confirm | you | adjusted: adjust; confirmed: draft; questions: present |
 | adjust | you | done: gather |

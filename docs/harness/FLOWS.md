@@ -291,7 +291,8 @@ stateDiagram-v2
 | `researcher` | `research` | finds facts |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
-| `reviewer` | `align_plan`, `review_group` | reports where a plan breaks the engineering instructions; reviews one locked lane or one requirement group |
+| `align-plan` | `align_plan` | reports where a plan breaks the engineering instructions |
+| `reviewer` | `review_group` | reviews one locked lane or one requirement group |
 | `implementer` | `implement_slice` | builds one slice of the plan |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |

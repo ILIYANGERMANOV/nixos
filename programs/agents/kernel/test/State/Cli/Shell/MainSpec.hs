@@ -2307,14 +2307,17 @@ spec = describe "state over the doubles" $ do
             it "refuses a step runner at no step it runs, with a fix line per step it runs" $ \world -> do
                 _ <- drive world []
 
-                refused <- state world ["brief", "reviewer"]
+                refused <- state world ["brief", "fixer"]
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state brief: brief reviewer - the run is at no step the role runs: name the step its prompt works"
-                                   , "fix: state brief reviewer --section align_plan"
-                                   , "fix: state brief reviewer --section review_group"
+                                   [ "state brief: brief fixer - the run is at no step the role runs: name the step its prompt works"
+                                   , "fix: state brief fixer --section fix"
+                                   , "fix: state brief fixer --section describe"
+                                   , "fix: state brief fixer --section visual"
+                                   , "fix: state brief fixer --section simplify_pr"
+                                   , "fix: state brief fixer --section fix_pr"
                                    ]
                                )
 
@@ -2326,7 +2329,7 @@ spec = describe "state over the doubles" $ do
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state brief: section implement - the role's sections are align_plan, review_group"
+                                   [ "state brief: section implement - the role's sections are review_group"
                                    , "fix: state brief reviewer --section <step>"
                                    ]
                                )

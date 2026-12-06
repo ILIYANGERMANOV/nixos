@@ -38,9 +38,10 @@ hand-back, its checks. No step row names it: the base profile lists it in
   change to what a role may do.
 - Every spawn site in a skill or shared instruction names a role, never
   `general-purpose`: research and probes `researcher`; the 10x spike
-  `spike`; the simplify and standards refine passes `simplify-plan` and
-  `standards-plan`; slices `implementer`; `refactor` `refactorer`; a
-  delegated `engineer` `engineer`; review passes `review-lead`; a locked
+  `spike`; the simplify, standards and align refine passes `simplify-plan`,
+  `standards-plan` and `align-plan`; slices `implementer`; `refactor`
+  `refactorer`; a delegated `engineer` `engineer`; review passes
+  `review-lead`; a locked
   review lane its `<lane>-reviewer` (a `roles/<lane>-reviewer` folder, whose
   `offFlow` row `laneRoles` in `flows/steps.nix` derives from it);
   requirement groups, review briefs, skill dry runs, QA evidence and the 10x
