@@ -35,7 +35,8 @@ Available commands:
   slice                    Add, change or drop a slice; record its worker or its
                            merge
   requirement              Add, change or drop a requirement, by its id R<n>
-  requirements             Print the requirements file pragmatic-review reads
+  requirements             Print the run's requirements (a review child: its
+                           parent's)
   feedback                 Log the user's feedback, its sentiment and words: the
                            run reads it nowhere
   reviewer                 Drop a requirement group's reviewer, or record a

@@ -90,6 +90,7 @@ stateCalls steps cwd command =
         Help -> False
         ListRoles -> False
         Render _ _ -> False
+        RenderFuel _ -> False
         Reviewers {} -> False
         Next -> True
         HandbackOf {} -> True
@@ -148,6 +149,7 @@ reachOf = \case
     HandbackOf {} -> OwnRun
     Next -> OwnRun
     Render _ _ -> OwnRun
+    RenderFuel _ -> OwnRun
     Reviewers {} -> OwnRun
     Help -> OwnRun
     ListRoles -> OwnRun

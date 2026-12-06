@@ -94,8 +94,7 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
-import State.Category.Flow (Name)
-import State.Category.Fuel (Fuel, PerFuel, SkipWhen, unrecorded)
+import State.Category.Fuel (Fuel, unrecorded)
 import State.Category.Graph (Node (..), OpenGraph (..))
 import State.Category.Step (StateName, stateNameText)
 import State.Cli.Command (
@@ -290,7 +289,7 @@ import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
-import State.Role (RoleDef (..), SomeFlow (..), graphOf)
+import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above (ParentRun),
@@ -411,7 +410,7 @@ import State.Step.Artifact (
     shellPathText,
     shellWord,
  )
-import State.Step.Catalog (outcome, termSkips)
+import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
 import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
@@ -1814,6 +1813,7 @@ execute steps = \case
     Help -> saying $ pure (Right (help steps))
     ListRoles -> saying $ pure (Right (roleFamilies steps))
     Render block flow -> saying $ pure (Right (rendered steps block flow))
+    RenderFuel fuelRole -> saying $ pure (Right (Render.fuel fuelRole))
     Reviewers fuel tiered groups ->
         saying . pure . Right $
             "locked reviewers: "
@@ -5060,7 +5060,6 @@ unreplayed run refusal =
 rendered :: Steps -> Block -> FlowName -> Text
 rendered steps block flow = case block of
     States -> Render.states g steps
-    FuelRows -> Render.fuel (flowSkips flow) g
     Mermaid -> mermaid g
     Kinds -> Render.kinds
     StopRule -> Render.stopRule
@@ -5074,11 +5073,6 @@ rendered steps block flow = case block of
         ReviewFlow -> reviewInitFix <> "\n"
   where
     g = graphOf flow
-
--- | The optional blocks of the flow, with the levels that skip each.
-flowSkips :: FlowName -> [(Name, PerFuel SkipWhen)]
-flowSkips flowName = case (Role.role flowName).flow of
-    SomeFlow flow -> termSkips flow
 
 -- | The top of the worktree the current directory is in, where the store places its run.
 worktreeHere :: (Git :> es) => Eff es (Either Failure FilePath)

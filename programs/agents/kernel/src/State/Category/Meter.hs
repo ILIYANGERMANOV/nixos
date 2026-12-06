@@ -39,7 +39,7 @@ data Spend (s :: k) where
     Ends :: LegOf (Sig s) l -> Outcome s l -> Spend s
     Asks :: Spend s
 
-{- | A step that spends a budget: its row name in the Fuel table, and what
+{- | A step that spends a budget: its row name in its lead's Fuel rows, and what
 each event costs. 'Owes' says whether a spend starts a child that hands
 back ('State.Category.Flow.Fork'): only then may the step's outcomes be a
 spawn and a hand-back ('Owed'). 'Typeable' tells its step from another's.

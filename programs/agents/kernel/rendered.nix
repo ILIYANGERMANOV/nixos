@@ -5,8 +5,7 @@
 # would rebuild the installed `state` on every prose edit.
 #
 # A table or quoted block must stand alone: blank lines around it, so a row
-# added or dropped beside it fails too. The Fuel rows sit apart in their
-# table, so each must be a whole line of it. An init line sits inline in a
+# added or dropped beside it fails too. An init line sits inline in a
 # sentence, so it need only appear as a whole code span.
 {
   pkgs,
@@ -16,7 +15,8 @@
   tenX,
   architect,
   review,
-  fuel,
+  # Each Fuel role's SKILL.md, by role: it pastes the role's rows.
+  fuelSkills,
   # The instructions every agent loads.
   agent,
   # The harness docs' flow page, which embeds each flow's diagram.
@@ -31,14 +31,6 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
     text=$'\n\n'"$(cat "$1")"$'\n\n'
     want=$'\n\n'"$(cat rendered)"$'\n\n'
     [[ $text == *"$want"* ]] || fail "$1" "$2" rendered
-  }
-
-  # Each rendered line, as a whole line of the file.
-  lines() {
-    state render $2 > rendered
-    while IFS= read -r line; do
-      grep -Fxq -- "$line" "$1" || fail "$1" "$2" rendered
-    done < rendered
   }
 
   # The rendered line as a whole code span, anywhere in the file.
@@ -56,7 +48,9 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   block ${engineer}/references/blockers.md kinds
   block ${tenX}/SKILL.md "states --flow 10x"
   block ${tenX}/SKILL.md kinds
-  lines ${fuel} fuel
+  ${pkgs.lib.concatLines (
+    pkgs.lib.mapAttrsToList (role: skill: ''block ${skill} "fuel --role ${role}"'') fuelSkills
+  )}
   block ${agent} gaps
   inline ${engineer}/SKILL.md "init --flow engineer"
   inline ${tenX}/SKILL.md "init --flow 10x"
