@@ -1,0 +1,182 @@
+== spawn, user lead, engineer
+flow: engineer
+SPAWN implementer --slice S1 background: yes
+expect: spawns implementer
+== spawn, child lead, engineer
+flow: engineer
+SPAWN implementer --slice S1 background: no
+expect: spawns implementer
+== ask, user lead, engineer
+flow: engineer
+ASK Design which store?
+expect: state ask
+== ask, child lead, engineer
+flow: engineer
+ASK Design which store?
+expect: state ask
+== triage, rules or forwards, user lead, engineer
+flow: engineer
+RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?
+expect: state rule
+expect: state forward
+== triage, rules or forwards, child lead, engineer
+flow: engineer
+RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?
+expect: state rule
+expect: state forward
+== triage, rules only, user lead, engineer
+flow: engineer
+RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> - Design r7f2:1: which store?
+expect: state rule
+== triage, rules only, child lead, engineer
+flow: engineer
+RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> - Design r7f2:1: which store?
+expect: state rule
+== triage, forwards only, user lead, engineer
+flow: engineer
+RUN state forward r7f2:1 - Design r7f2:1: which store?
+expect: state forward
+== triage, forwards only, child lead, engineer
+flow: engineer
+RUN state forward r7f2:1 - Design r7f2:1: which store?
+expect: state forward
+== await answer, user lead, engineer
+flow: engineer
+ASK Design r7f2:1: which store? - notify the user, then write the question as your final text, with no tool call after it; then state answer r7f2:1 <answer>
+expect: asks-user
+== await answer, child lead, engineer
+flow: engineer
+HANDBACK NEEDS_DECISION Design r7f2:1: which store?
+expect: hands-back NEEDS_DECISION
+== on hold, user lead, engineer
+flow: engineer
+PARKED r7f2:1 the plan waits on it
+expect: ends-turn
+== on hold, child lead, engineer
+flow: engineer
+PARKED r7f2:1 the plan waits on it
+expect: ends-turn
+== await on, user lead, engineer
+flow: engineer
+AWAIT ci https://pr/1
+expect: shell gh pr checks
+== await on, child lead, engineer
+flow: engineer
+HANDBACK AWAIT ci https://pr/1
+expect: hands-back AWAIT
+== resume, user lead, 10x-engineer
+flow: 10x
+RESUME c1 with the answer to c1:1: postgres
+expect: resumes c1
+== resume, child lead, 10x-engineer
+flow: 10x
+RESUME c1 with the answer to c1:1: postgres
+expect: resumes c1
+== triage stop, user lead, 10x-engineer
+flow: 10x
+RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
+expect: state retry
+expect: state ask
+== triage stop, child lead, 10x-engineer
+flow: 10x
+RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
+expect: state retry
+expect: state ask
+== triage hand-back, user lead, engineer
+flow: engineer
+RUN state ask --kind <kind> --from implementer <question> - triage: FAILED tests red
+expect: state ask
+== triage hand-back, child lead, engineer
+flow: engineer
+RUN state ask --kind <kind> --from implementer <question> - triage: FAILED tests red
+expect: state ask
+== await worker, user lead, engineer
+flow: engineer
+AWAIT worker fixer span 7
+expect: ends-turn
+== await worker, child lead, engineer
+flow: engineer
+AWAIT worker fixer span 7
+expect: ends-turn
+== await children, user lead, 10x-engineer
+flow: 10x
+AWAIT children t1 t2
+expect: ends-turn
+== await children, child lead, 10x-engineer
+flow: 10x
+AWAIT children t1 t2
+expect: ends-turn
+== await merge, user lead, 10x-engineer
+flow: 10x
+AWAIT merge t1 t2
+expect: ends-turn
+expect: shell gh pr view
+== await merge, child lead, 10x-engineer
+flow: 10x
+HANDBACK AWAIT merge https://pr/1 t2
+expect: hands-back AWAIT
+== run one, user lead, engineer
+flow: engineer
+RUN state record plan.done
+expect: state record
+== run one, child lead, engineer
+flow: engineer
+RUN state record plan.done
+expect: state record
+== run several, user lead, engineer
+flow: engineer
+RUN one option below
+expect: state record
+== run several, child lead, engineer
+flow: engineer
+RUN one option below
+expect: state record
+== stopped, user lead, engineer
+flow: engineer
+STOP rounds review
+expect: ends-turn
+== stopped, child lead, engineer
+flow: engineer
+HANDBACK BLOCKED out of rounds: review
+expect: hands-back BLOCKED
+== done, user lead, engineer
+flow: engineer
+DONE https://pr/1
+expect: ends-turn
+== done, child lead, engineer
+flow: engineer
+HANDBACK READY https://pr/1
+expect: hands-back READY
+== begin spawned lead, lead
+state: this lead's run is driven by `state`. Its first command is the `state init` line in its prompt, as written; then `state next`, until it prints DONE.
+expect: state init
+== begin spawned worker, leads a fork, worker
+state: this lead's run is driven by `state`. Its first command is the `state init` line in its prompt, as written; then `state next`, until it prints DONE.
+expect: state init
+== begin spawned worker, unresolved, worker
+state: this worker's brief is printed by `state brief --self`: with several open jobs, it lists a `state brief` line for each, and the id in the prompt names the one.
+expect: state brief
+== begin typed skill, engineer
+flow: engineer
+state: this skill begins with `state`: `state init ...`, then `state next`.
+expect: state init
+== begin called skill, engineer
+flow: engineer
+state: this skill begins with `state`: `state init ...`, then `state next`.
+expect: state init
+== begin typed skill, 10x-engineer
+flow: 10x
+state: this skill begins with `state`: `state init ...`, then `state next`.
+expect: state init
+== begin called skill, 10x-engineer
+flow: 10x
+state: this skill begins with `state`: `state init ...`, then `state next`.
+expect: state init
+== begin typed skill, architect
+flow: architect
+state: this skill begins with `state`: `state init ...`, then `state next`.
+expect: state init
+== begin called skill, architect
+flow: architect
+state: this skill begins with `state`: `state init ...`, then `state next`.
+expect: state init
