@@ -254,8 +254,7 @@ brief names one. The draft PR's body is the agreed plan: goals, decisions,
 trade-offs & gaps, the `Fuel:` line and the **acceptance criteria** - each
 goal as a checkable statement, input to observable outcome. A plan touching auth, sessions,
 authorization, databases, secrets or CI states `Security-sensitive: <topics>`
-from `ci`, `auth`, `database`, `secrets`. Attach the PR to the session when
-your instructions say how (`add_repo`, `subscribe_pr_activity`). A round (`--pr`,
+from `ci`, `auth`, `database`, `secrets`. A round (`--pr`,
 a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 `state next` records the draft.
 

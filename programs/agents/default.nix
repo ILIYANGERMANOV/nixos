@@ -117,7 +117,7 @@ let
         gitShow = "`git show <ref>:";
         readCap = "up to ${toString (limits.readBytes / 1024)}KB";
         recordGap = "state record gap";
-        subscribe = "`subscribe_pr_activity`";
+        ciWait = "`pr-ci-wait <url>`";
         blocksMerge = "blocks the merge";
         fakeProof = "fake proof";
         delegated = "delegated";
@@ -158,7 +158,7 @@ let
         }
         {
           owner = ./instructions/lead.md;
-          phrases = [ phrase.subscribe ];
+          phrases = [ phrase.ciWait ];
         }
         {
           owner = ./skills/custom/pragmatic-review/references/bar.md;
@@ -179,11 +179,6 @@ let
       # entries, and a stale one throws.
       allowed = [
         {
-          file = ./skills/custom/10x-engineer/SKILL.md;
-          phrases = [ phrase.subscribe ];
-          task = "p14";
-        }
-        {
           file = ./skills/custom/10x-engineer/references/brief.md;
           phrases = [
             phrase.handbackWords
@@ -200,11 +195,6 @@ let
           file = ./skills/custom/architect/SKILL.md;
           phrases = [ phrase.gitShow ];
           task = "p12";
-        }
-        {
-          file = ./skills/custom/engineer/SKILL.md;
-          phrases = [ phrase.subscribe ];
-          task = "p13";
         }
         {
           file = ./skills/custom/pragmatic-review/SKILL.md;
