@@ -17,6 +17,8 @@ module State.Protocol.Advice (
     pullRequestOf,
     Advice (..),
     Action (..),
+    Awaited (..),
+    Prs (..),
     Assignment (..),
     End (..),
     explained,
@@ -384,7 +386,7 @@ filledIn fill advice =
         same@(Triage _ _) -> same
         same@(AwaitAnswer _) -> same
         same@(OnHold _ _) -> same
-        same@(AwaitOn _ _) -> same
+        same@(AwaitOn _) -> same
         same@(Resume _ _) -> same
         same@(TriageStop {}) -> same
         same@(TriageHandback _ _) -> same
@@ -506,8 +508,8 @@ data Action
       AwaitAnswer Question
     | -- | The run's own question, parked above it, and why: the run waits until its answer.
       OnHold Question OneLine
-    | -- | CI on this PR, or what children handed up to wait on: their refs.
-      AwaitOn Waiting Text
+    | -- | CI on this run's PRs, or what children handed up to wait on.
+      AwaitOn Awaited
     | -- | A child to resume, and what with: the answer to its question, or its CI.
       Resume RunId Text
     | -- | A stopped child's stop, for @state ask --from@ before any retry; its task while a retry is left, for @state retry@.
@@ -528,6 +530,36 @@ data Action
     | -- | What the run names at its end.
       Done End
     deriving stock (Eq, Show)
+
+-- | What an 'AwaitOn' waits on, with its refs.
+data Awaited
+    = CiOn Prs
+    | -- | The merges children handed up, in their words.
+      MergeOf Text
+    deriving stock (Eq, Show)
+
+-- | The PRs a CI wait is on: their urls, or none known yet (no PR recorded).
+data Prs = PrsKnown (NonEmpty Url) | PrUnknown
+    deriving stock (Eq, Show)
+
+-- | What an 'Awaited' waits on, as a hand-back's @AWAIT@ names it.
+awaitedOn :: Awaited -> Waiting
+awaitedOn = \case
+    CiOn _ -> Ci
+    MergeOf _ -> Merge
+
+-- | An 'Awaited''s refs, as the @AWAIT@ line prints them.
+awaitedRefs :: Awaited -> Text
+awaitedRefs = \case
+    CiOn (PrsKnown urls) -> Text.unwords (map urlText (toList urls))
+    CiOn PrUnknown -> "the PR"
+    MergeOf refs -> refs
+
+{- | The command that waits on one PR's CI and always ends, its last line
+@ci: <outcome> <url>@ (@programs/agents/pr-ci-wait@).
+-}
+ciWaitCommand :: Text
+ciWaitCommand = "pr-ci-wait"
 
 -- | What a spawned worker takes: a task of the 10x's breakdown, or a slice of the engineer's plan.
 data Assignment = ForTask TaskId | ForSlice SliceId | ForReviewer ReviewerId
@@ -672,7 +704,7 @@ advise steps g facts state =
     leads = case (state.stopped, waitedOn state, state.at, action) of
         (Nothing, [], At place, Spawn _ Nothing) -> stepLeads place
         (Nothing, [], At place, Ask Ask.Confirm _) -> stepLeads place
-        (Nothing, [], At place, AwaitOn _ _) -> stepLeads place
+        (Nothing, [], At place, AwaitOn _) -> stepLeads place
         _ -> []
     stepLeads place = case stepNamed place.name of
         Just (AnyStep _ (SomeStep s)) ->
@@ -893,7 +925,8 @@ advise steps g facts state =
             Op.Discusses -> Just $ case usedUpAt place of
                 Nothing -> Run (discussAsk NonEmpty.<| records)
                 Just _ -> Run records
-            Op.Awaits Ci -> Just (AwaitOn Ci (maybe "the PR" urlText (prUrl facts state)))
+            Op.Awaits Ci ->
+                Just (AwaitOn (CiOn (maybe PrUnknown (PrsKnown . pure) (prUrl facts state))))
             Op.Awaits Merge -> Just (atMerge records (currentFan state))
         records =
             maybe
@@ -1066,18 +1099,29 @@ atFan at ended state =
             [AwaitAnswer p.asking.question | p <- state.pending, p.waits == ForAnswer]
     -- What the waiting children handed up, CI first: this run waits on it, or hands it up again.
     handedUp on =
-        AwaitOn on . Text.unwords . NonEmpty.toList
+        AwaitOn . handedUpOn on
             <$> NonEmpty.nonEmpty
                 [ oneLineText ref
                 | c <- waiting
                 , Just (Awaits awaited ref) <- [Work.latest c]
                 , awaited == on
                 ]
+    {- A child's CI refs are its words: the PR urls among them. A child that
+    named no url hides its PR only when another child named one, a rare mix.
+    -}
+    handedUpOn on refs = case on of
+        Ci ->
+            CiOn
+                ( maybe
+                    PrUnknown
+                    PrsKnown
+                    (NonEmpty.nonEmpty (mapMaybe Task.prWord (concatMap Text.words refs)))
+                )
+        Merge -> MergeOf (Text.unwords (toList refs))
     awaitChildren = AwaitChildren <$> NonEmpty.nonEmpty (Set.toList here.atWork)
     -- A task's PR in CI, a fixer's push after its child finished: the 10x records it green or parks it.
     awaitCi =
-        AwaitOn Ci . Text.unwords . map urlText . NonEmpty.toList
-            <$> NonEmpty.nonEmpty (Task.ciAwaited here)
+        AwaitOn . CiOn . PrsKnown <$> NonEmpty.nonEmpty (Task.ciAwaited here)
     awaitMerge = AwaitMerge <$> NonEmpty.nonEmpty (withPrs here (Task.mergesAwaited here))
     leave = Run $ case Work.unsettled Task.kind here of
         task : _ ->
@@ -1798,7 +1842,7 @@ drained end handing owing workers fans advice =
         action@(Triage _ _) -> Just action
         action@(AwaitAnswer _) -> Just action
         action@(OnHold _ _) -> Just action
-        action@(AwaitOn _ _) -> Just action
+        action@(AwaitOn _) -> Just action
         action@TriageStop {} -> Just action
         action@(TriageHandback _ _) -> Just action
         action@(AwaitWorker _) -> Just action
@@ -1817,7 +1861,7 @@ drained end handing owing workers fans advice =
         Triage _ _ -> Nothing
         AwaitAnswer _ -> Nothing
         OnHold _ _ -> Nothing
-        AwaitOn _ _ -> Nothing
+        AwaitOn _ -> Nothing
         TriageStop {} -> Nothing
         TriageHandback _ _ -> Nothing
         AwaitWorker _ -> Nothing
@@ -1891,7 +1935,7 @@ deliver start = \case
             <> " "
             <> oneLineText why
             <> " - end your turn"
-    AwaitOn waiting refs -> awaiting waiting refs
+    AwaitOn awaited -> awaiting awaited
     Resume child with ->
         "RESUME "
             <> runIdText child
@@ -1931,12 +1975,12 @@ deliver start = \case
     AwaitMerge tasks
         | has Event.Await ->
             awaiting
-                Merge
-                ("tasks " <> Text.unwords (map (taskIdText . fst) (toList tasks)))
+                (MergeOf ("tasks " <> Text.unwords (map (taskIdText . fst) (toList tasks))))
         | otherwise ->
             awaiting
-                Merge
-                (Text.unwords [maybe (taskIdText task) urlText pr | (task, pr) <- toList tasks])
+                ( MergeOf
+                    (Text.unwords [maybe (taskIdText task) urlText pr | (task, pr) <- toList tasks])
+                )
     Run (option :| []) -> "RUN " <> option.command
     Run (_ :| _ : _) -> "RUN one option below"
     Stopped stop ->
@@ -1956,15 +2000,30 @@ deliver start = \case
             ForSlice _ -> "slice"
             ForReviewer _ -> "reviewer"
     -- A run that cannot be woken hands the wait up to the run above (#360's AWAIT).
-    awaiting waiting refs
+    awaiting awaited
         | has Event.Await =
-            line <> " - " <> awaitingHow waiting
+            line <> " - " <> awaitingHow awaited
         | otherwise = "HANDBACK " <> line
       where
-        line = await <> " " <> waitingText waiting <> " " <> refs
+        line =
+            await
+                <> " "
+                <> waitingText (awaitedOn awaited)
+                <> " "
+                <> awaitedRefs awaited
     awaitingHow = \case
-        Ci -> "wait for CI as your skill says, then record its result"
-        Merge -> "run your skill's merge loop"
+        CiOn (PrsKnown urls) -> ciWaits urls
+        CiOn PrUnknown -> "wait for CI as your instructions say, then record its result"
+        MergeOf _ -> "run your skill's merge loop"
+    ciWaits urls =
+        "run "
+            <> Text.intercalate
+                ", "
+                ["`" <> ciWaitCommand <> " " <> urlText url <> "`" | url <- toList urls]
+            <> case urls of
+                _ :| [] -> " as a background shell task; its last line names the outcome"
+                _ ->
+                    " as background shell tasks, one each; each last line names its PR's outcome"
     await = tokenWordText AwaitWord
     askFrom from line = "state ask --kind <kind> --from " <> from <> " <question> - triage: " <> line
     ruleLine question =
@@ -1999,7 +2058,7 @@ copiedAsWritten start = \case
     Done _ -> True
     AwaitAnswer _ -> handedUp
     Stopped _ -> handedUp
-    AwaitOn _ _ -> not (Set.member Event.Await start.interface)
+    AwaitOn _ -> not (Set.member Event.Await start.interface)
     AwaitMerge _ -> not (Set.member Event.Await start.interface)
     OnHold _ _ -> False
     Resume _ _ -> False
@@ -2032,10 +2091,12 @@ data Expected
 {- | What 'deliver' tells this lead to do first, for each way it offers. It
 makes each choice 'deliver' makes, so the two cannot part: a spawn of the
 advised role or one of its family ('State.Protocol.Hook.offAdvice' takes
-either), a hand-back where 'deliver' hands back. What a lead does on CI or
-a merge it waits on is its skill's, said here as the skills say it: the
-engineer reads CI once with @gh pr checks@, the 10x's merge loop reads the
-PR with @gh pr view@, or ends the turn until an approval wakes it.
+either), a hand-back where 'deliver' hands back. A lead waits on CI with
+'ciWaitCommand', the line 'deliver' prints; a lead whose PR is unknown yet
+looks it up first, a rare case this does not offer. What a lead does on a
+merge it waits on is its skill's, said here as the skills say it: the 10x's
+merge loop reads the PR with @gh pr view@, or ends the turn until an
+approval wakes it.
 -}
 expected :: Steps -> Start -> Action -> NonEmpty Expected
 expected steps start = \case
@@ -2048,8 +2109,8 @@ expected steps start = \case
     Triage _ ForwardsOnly -> only (RunsState "forward")
     AwaitAnswer _ -> only (above AsksUser NeedsDecisionWord)
     OnHold _ _ -> only EndsTurn
-    AwaitOn Ci _ -> only (awaiting (RunsShell "gh pr checks"))
-    AwaitOn Merge _ -> only (awaiting (RunsShell "gh pr view"))
+    AwaitOn (CiOn _) -> only (awaiting (RunsShell ciWaitCommand))
+    AwaitOn (MergeOf _) -> only (awaiting (RunsShell "gh pr view"))
     Resume child _ -> only (Resumes child)
     TriageStop _ task _ -> case task of
         Just _ -> RunsState "retry" :| [RunsState "ask"]
@@ -2296,7 +2357,7 @@ atLine steps g state action more = case state.at of
 -- | Whether the action waits on CI or a merge: the run awaits it, or hands it up.
 awaits :: Action -> Bool
 awaits = \case
-    AwaitOn _ _ -> True
+    AwaitOn _ -> True
     AwaitMerge _ -> True
     Spawn _ _ -> False
     Ask _ _ -> False
@@ -2447,7 +2508,7 @@ runOptions = \case
     Triage _ _ -> []
     AwaitAnswer _ -> []
     OnHold _ _ -> []
-    AwaitOn _ _ -> []
+    AwaitOn _ -> []
     Resume _ _ -> []
     TriageStop {} -> []
     TriageHandback _ _ -> []

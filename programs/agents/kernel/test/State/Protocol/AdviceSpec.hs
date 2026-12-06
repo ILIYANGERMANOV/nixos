@@ -599,6 +599,10 @@ spec = describe "State.Protocol.Advice" $ do
             ]
                 `shouldBe` [Nothing, Nothing]
 
+        it "waits on CI on the engineer's own PR, by its url" $
+            next withPr (runAt (knobs Balanced <> take 24 happyPath))
+                `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [])))
+
         it "records ready once GitHub says the PR is ready" $
             due withPr {pr = Just (PullRequest draftPr IsReady)} atReady
                 `shouldBe` Just (stepTook (ReadyDone prUrl))
@@ -950,7 +954,17 @@ spec = describe "State.Protocol.Advice" $ do
                 )
             | on <- [Ci, Merge]
             ]
-                `shouldBe` [AwaitOn Ci "https://pr/1", AwaitOn Merge "https://pr/1"]
+                `shouldBe` [AwaitOn (CiOn (PrsKnown (prUrl :| []))), AwaitOn (MergeOf "https://pr/1")]
+        it "waits on CI with no PR known when the child handed up none" $
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    [ Spawned (childOf "c1" "t1")
+                    , HandedBack (runId "c1") Nothing (Awaits Ci (oneLine "the PR"))
+                    ]
+                )
+                `shouldBe` AwaitOn (CiOn PrUnknown)
         it "waits on a finished task's CI, recording nothing" $ do
             let inCi =
                     [ Spawned (childOf "c1" "t1")
@@ -958,7 +972,17 @@ spec = describe "State.Protocol.Advice" $ do
                     , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     ]
             (next noFacts (tenXAt (t1 :| []) inCi), due noFacts (tenXAt (t1 :| []) inCi))
-                `shouldBe` (AwaitOn Ci "https://pr/1", Nothing)
+                `shouldBe` (AwaitOn (CiOn (PrsKnown (prUrl :| []))), Nothing)
+        it "waits on the CI of every finished task's PR at once" $
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [t2])
+                    [ TaskMoved (refTo "t1") (InCi prUrl)
+                    , TaskMoved (refTo "t2") (InCi (Url "https://pr/2"))
+                    ]
+                )
+                `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [Url "https://pr/2"])))
         it "advises each other task's own action beside the most urgent, one per task" $ do
             let ruled = fromChild <> [RuledOn asks.qid ruling]
                 advice = advise steps tenXGraph noFacts (tenXAt (t1 :| [t2, plainTask "t3" []]) ruled)
@@ -1117,15 +1141,35 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
 
         it "waits on CI or a merge itself only where the interface can" $
-            [ deliver from (AwaitOn on "u")
-            | on <- [Ci, Merge]
+            [ deliver from (AwaitOn awaited)
+            | awaited <- [CiOn (PrsKnown (prUrl :| [])), MergeOf "u"]
             , from <- [start {interface = Set.singleton Await}, start]
             ]
-                `shouldBe` [ "AWAIT ci u - wait for CI as your skill says, then record its result"
-                           , "HANDBACK AWAIT ci u"
+                `shouldBe` [ "AWAIT ci https://pr/1 - run `pr-ci-wait https://pr/1` as a background shell task; its last line names the outcome"
+                           , "HANDBACK AWAIT ci https://pr/1"
                            , "AWAIT merge u - run your skill's merge loop"
                            , "HANDBACK AWAIT merge u"
                            ]
+
+        it "names one CI wait per PR it waits on" $
+            deliver
+                start {interface = Set.singleton Await}
+                (AwaitOn (CiOn (PrsKnown (prUrl :| [Url "https://pr/2"]))))
+                `shouldBe` "AWAIT ci https://pr/1 https://pr/2 - run `pr-ci-wait https://pr/1`, `pr-ci-wait https://pr/2` as background shell tasks, one each; each last line names its PR's outcome"
+
+        it "names no CI wait command while the PR is unknown" $
+            [ deliver from (AwaitOn (CiOn PrUnknown))
+            | from <- [start {interface = Set.singleton Await}, start]
+            ]
+                `shouldBe` [ "AWAIT ci the PR - wait for CI as your instructions say, then record its result"
+                           , "HANDBACK AWAIT ci the PR"
+                           ]
+
+        it "expects a lead to start the CI wait, and a child to hand it up" $
+            [ expected steps from (AwaitOn (CiOn (PrsKnown (prUrl :| []))))
+            | from <- [start {interface = Set.singleton Await}, start]
+            ]
+                `shouldBe` [RunsShell "pr-ci-wait" :| [], HandsBack AwaitWord :| []]
 
         it "delivers the other tasks' actions under the first, never under a hand-back" $ do
             let beside first =

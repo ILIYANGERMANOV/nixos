@@ -179,6 +179,7 @@ import State.FlowName (defaultLed, fixedFuel, ledOf)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
+    Awaited (CiOn),
     Facts (..),
     PrRef (BranchPr),
     PullRequest (..),
@@ -350,7 +351,6 @@ import State.Run.Event (
     Task (..),
     TaskId,
     Verbatim,
-    Waiting (Ci),
     artifactsOf,
     parseRunId,
     parseSessionId,
@@ -3712,7 +3712,7 @@ parentRuns top start advice =
         [ "Parent runs: " <> cdThen at option.command <> "\n"
         | Just at <- [top]
         , ByRole {} <- [start.principal]
-        , AwaitOn Ci _ <- [advice.action]
+        , AwaitOn (CiOn _) <- [advice.action]
         , option <- advice.leads
         ]
 

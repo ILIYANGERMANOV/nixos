@@ -58,8 +58,8 @@ PARKED r7f2:1 the plan waits on it - end your turn
 expect: ends-turn
 == await on, user lead, engineer
 flow: engineer
-AWAIT ci https://pr/1 - wait for CI as your skill says, then record its result
-expect: shell gh pr checks
+AWAIT ci https://pr/1 - run `pr-ci-wait https://pr/1` as a background shell task; its last line names the outcome
+expect: shell pr-ci-wait
 == await on, child lead, engineer
 flow: engineer
 HANDBACK AWAIT ci https://pr/1
