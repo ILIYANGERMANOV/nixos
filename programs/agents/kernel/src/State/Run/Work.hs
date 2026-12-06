@@ -920,12 +920,22 @@ resumed kind fuel stamp run work = case lookupChild work run of
         (True, _, Untasked) -> Right (rejoined work)
         (False, TriagedStop stop : _, Tasked node)
             | ((.child.run) <$> lastChild node) == Just run && retryLeft kind fuel work node ->
-                Right (onChild (\childRun -> childRun {said = childRun.said <> [ReopenedFrom stop]}) work)
+                Right
+                    ( onChild
+                        (\childRun -> childRun {said = childRun.said <> [ReopenedFrom stop]})
+                        work
+                    )
         (False, _, _) -> Left (ChildOver run)
   where
     lastChild node = listToMaybe (reverse (childrenOf kind work node))
     rejoined = onChild (\childRun -> childRun {agent = InSession})
-    onChild change after = after {children = map (\childRun -> if childRun.child.run == run then change childRun else childRun) after.children}
+    onChild change after =
+        after
+            { children =
+                map
+                    (\childRun -> if childRun.child.run == run then change childRun else childRun)
+                    after.children
+            }
 
 -- | A question the lead asked from this child: after the child stopped, it triages the stop.
 triaged :: RunId -> Work i a s n -> Work i a s n
@@ -1199,7 +1209,10 @@ busy kind work =
 -- | The node's tries so far: each child spawned for it, and each reopen of one.
 tries :: (Eq i) => Kind w i a s -> Work i a s n -> i -> Int
 tries kind work node =
-    sum [1 + length [() | ReopenedFrom _ <- childRun.said] | childRun <- childrenOf kind work node]
+    sum
+        [ 1 + length [() | ReopenedFrom _ <- childRun.said]
+        | childRun <- childrenOf kind work node
+        ]
 
 {- | The node may take another child after a stop: its first child's stop
 gets the kind's retries at this Fuel; past them the lead asks, re-plans or

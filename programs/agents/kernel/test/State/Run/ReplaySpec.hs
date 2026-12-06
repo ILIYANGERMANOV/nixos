@@ -75,6 +75,25 @@ spec = describe "an in-flight log, as stored" $ do
     forwarded and one parked, then logged its gaps' moves and was reopened.
     -}
     reopened <- runIO (stored "engineer-stopped-reopened")
+    {- A 10x lead and its child, as the binary logged them: the lead's session
+    restarted, the child stopped to re-plan, the lead stopped and reopened,
+    then reopened the child under its id; the child's reopened keyed by the
+    lead's hook.
+    -}
+    childReopenedLead <- runIO (stored "10x-child-reopened")
+    childReopened <- runIO (stored "engineer-child-reopened")
+    it
+        "replays a lead that reopened its stopped child: the child runs again, waiting on the lead to rejoin it"
+        ( golden
+            "replay/10x-child-reopened.txt"
+            (views steps tenXGraph (replayed tenXGraph childReopenedLead))
+        )
+    it
+        "replays a child its lead reopened to the live run where it stopped"
+        ( golden
+            "replay/engineer-child-reopened.txt"
+            (views steps g (replayed g childReopened))
+        )
     it
         "replays a finished run's answer, note and artifact logged after out, still at out"
         ( golden

@@ -205,7 +205,11 @@ spec = describe "State.Run.Work.Task" $ do
         . hedgehog
         $ do
             steps <- forAll (Gen.list (Range.linear 1 24) genPaired)
-            let trail = scanl (\(now, _) (n, step) -> taken now (paired n now step)) (pairedStart, Nothing) (zip [2 ..] steps)
+            let trail =
+                    scanl
+                        (\(now, _) (n, step) -> taken now (paired n now step))
+                        (pairedStart, Nothing)
+                        (zip [2 ..] steps)
                 reopens = [verdicts | (_, Just verdicts@(LeadReopens _, _, _)) <- trail]
             cover 10 "a child reopened" (any (\(_, lead, child) -> lead && child) reopens)
             cover 5 "a reopen the lead refused" (any (\(_, lead, _) -> not lead) reopens)
@@ -219,7 +223,7 @@ spec = describe "State.Run.Work.Task" $ do
             reopened = stopped <> [Right . triaged (runId "c1"), resumed 3 (runId "c1")]
         it "runs again under its id, waiting on the lead, its stop no longer to triage" $
             ( \fan ->
-                (map (.child.run) (waiting fan), map (.child.run) (fan.children), untriaged fan)
+                (map (.child.run) (waiting fan), map (.child.run) fan.children, untriaged fan)
             )
                 <$> applied reopened
                 `shouldBe` Right ([runId "c1"], [runId "c1"], [])
@@ -889,11 +893,18 @@ pairedStart = (fresh (tasksOf (plainTask "t1" [] :| [])), [])
 a step either side refuses is taken by neither, as a command folds both
 before it writes either.
 -}
-paired :: Natural -> Pair -> Paired -> (Paired, Either Task.Refusal TaskWork, Either Barred Pair)
+paired ::
+    Natural ->
+    Pair ->
+    Paired ->
+    (Paired, Either Task.Refusal TaskWork, Either Barred Pair)
 paired n (fan, kids) step = case step of
     LeadSpawns ->
         let run = runId ("c" <> tshow n)
-         in (step, spawned n [] (childFor ("c" <> tshow n) t1) fan, Right (fan, kids <> [(run, RunActive)]))
+         in ( step
+            , spawned n [] (childFor ("c" <> tshow n) t1) fan
+            , Right (fan, kids <> [(run, RunActive)])
+            )
     ChildStops i -> on i (handedBack' (Ended stop)) (transition (Stops stop))
     LeadTriages i -> on i (\run -> Right (triaged run fan)) Right
     LeadReopens i -> on i (\run -> resumed n run fan) (transition Reopens)
@@ -904,12 +915,16 @@ paired n (fan, kids) step = case step of
         (run, standing) : _ ->
             ( step
             , lead run
-            , (\after -> (fan, [(r, if r == run then after else s) | (r, s) <- kids])) <$> child standing
+            , (\after -> (fan, [(r, if r == run then after else s) | (r, s) <- kids]))
+                <$> child standing
             )
         [] -> (step, Left (WorkRefused (UnknownChild (runId "none"))), Right (fan, kids))
 
 -- | The pair after a step both sides take, and whether each took it.
-taken :: Pair -> (Paired, Either Task.Refusal TaskWork, Either Barred Pair) -> (Pair, Maybe (Paired, Bool, Bool))
+taken ::
+    Pair ->
+    (Paired, Either Task.Refusal TaskWork, Either Barred Pair) ->
+    (Pair, Maybe (Paired, Bool, Bool))
 taken now (step, lead, child) = case (lead, child) of
     (Right fan, Right (_, kids)) -> ((fan, kids), Just (step, True, True))
     _ -> (now, Just (step, isRight lead, isRight child))

@@ -14,7 +14,6 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Foldable (for_)
-import Data.Traversable (for)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.List (isSuffixOf, sort)
 import Data.Map.Strict qualified as Map
@@ -24,6 +23,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
+import Data.Traversable (for)
 import Database.SQLite.Simple qualified as SQLite
 import Effects.Log (projected)
 import Effects.Store.Connection (Durability (Unsynced), withStore)
@@ -2269,43 +2269,68 @@ spec = describe "the state binary" $ do
                     `shouldSatisfy` mentions ("state init --notes /tmp/engineer-o-r-t1-t2/ --parent " <> parent)
                 take 1 spawn `shouldBe` ["SPAWN engineer --task t1 background: yes"]
                 (capped.code, take 1 capped.err)
-                    `shouldBe` (2, ["state retry: task t1 - 2 tries (children and reopens), its one retry is spent"])
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state retry: task t1 - 2 tries (children and reopens), its one retry is spent"
+                                   ]
+                               )
                 take 1 triage
                     `shouldBe` [ "RUN state ask --kind <kind> --from "
                                     <> c2
                                     <> " <question> - triage: BLOCKED no access still"
                                ]
 
-            it "reopens each stopped child of a stopped and reopened lead once, under its id" $ \repo -> do
-                (parent, children) <- stoppedChildren bin hookBin repo ["k3", "k8", "p3", "p4", "p6", "p8", "p9"]
-                reopened <- for children $ \child ->
-                    succeeded =<< state bin repo (reopenOf child.task)
-                childRows <- for children $ \child -> dumpOf bin child.at child.run
-                lead <- dumpOf bin repo parent
-                next <- succeeded =<< state bin repo ["next"]
-                ( [mentions ("state init --resume " <> child.run) out | (child, out) <- zip children reopened]
-                    , map (length . filter ("\"reopened\"" `Text.isInfixOf`)) childRows
-                    , [child.run | child <- children, any (\row -> "\"resumed\"" `Text.isInfixOf` row && child.run `Text.isInfixOf` row) lead]
-                    , take 1 next
-                    )
-                    `shouldBe` ( map (const True) children
-                               , map (const 1) children
-                               , map (.run) children
-                               , take 1 ["RESUME " <> child.run <> " reopened: a fresh engineer with its spawn prompt" | child <- children]
-                               )
+            it
+                "reopens each stopped child of a stopped and reopened lead once, under its id"
+                $ \repo -> do
+                    (parent, children) <-
+                        stoppedChildren bin hookBin repo ["k3", "k8", "p3", "p4", "p6", "p8", "p9"]
+                    reopened <- for children $ \child ->
+                        succeeded =<< state bin repo (reopenOf child.task)
+                    childRows <- for children $ \child -> dumpOf bin child.at child.run
+                    lead <- dumpOf bin repo parent
+                    next <- succeeded =<< state bin repo ["next"]
+                    ( [ mentions ("state init --resume " <> child.run) out
+                        | (child, out) <- zip children reopened
+                        ]
+                        , map (length . filter ("\"reopened\"" `Text.isInfixOf`)) childRows
+                        , [ child.run
+                          | child <- children
+                          , any
+                                (\row -> "\"resumed\"" `Text.isInfixOf` row && child.run `Text.isInfixOf` row)
+                                lead
+                          ]
+                        , take 1 next
+                        )
+                        `shouldBe` ( map (const True) children
+                                   , map (const 1) children
+                                   , map (.run) children
+                                   , take
+                                        1
+                                        [ "RESUME " <> child.run <> " reopened: a fresh engineer with its spawn prompt"
+                                        | child <- children
+                                        ]
+                                   )
 
-            it "rejoins a reopened child where it stopped, and refuses it a second reopen of its own" $ \repo -> do
-                (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
-                _ <- succeeded =<< state bin repo (reopenOf child.task)
-                rejoined <- succeeded =<< state bin child.at ["init", "--resume", Text.unpack child.run]
-                next <- succeeded =<< state bin child.at ["next"]
-                again <- state bin child.at ["init", "--resume", Text.unpack child.run, "--reopen", "once more"]
-                (again.code, drop 1 again.err, take 1 rejoined, next)
-                    `shouldBe` ( 2
-                               , ["fix: state init --resume <run>"]
-                               , ["resumed " <> child.run]
-                               , child.going
-                               )
+            it
+                "rejoins a reopened child where it stopped, and refuses it a second reopen of its own"
+                $ \repo -> do
+                    (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
+                    _ <- succeeded =<< state bin repo (reopenOf child.task)
+                    rejoined <-
+                        succeeded =<< state bin child.at ["init", "--resume", Text.unpack child.run]
+                    next <- succeeded =<< state bin child.at ["next"]
+                    again <-
+                        state
+                            bin
+                            child.at
+                            ["init", "--resume", Text.unpack child.run, "--reopen", "once more"]
+                    (again.code, drop 1 again.err, take 1 rejoined, next)
+                        `shouldBe` ( 2
+                                   , ["fix: state init --resume <run>"]
+                                   , ["resumed " <> child.run]
+                                   , child.going
+                                   )
 
             it "holds a reopen run again: it writes nothing and prints the brief" $ \repo -> do
                 (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
@@ -2313,18 +2338,24 @@ spec = describe "the state binary" $ do
                 lead <- logLines bin repo
                 own <- length <$> dumpOf bin child.at child.run
                 again <- succeeded =<< state bin repo (reopenOf child.task)
-                after <- (,) <$> logLines bin repo <*> (length <$> dumpOf bin child.at child.run)
+                after <-
+                    (,) <$> logLines bin repo <*> (length <$> dumpOf bin child.at child.run)
                 (mentions ("state init --resume " <> child.run) again, after)
                     `shouldBe` (True, (lead, own))
 
             it "refuses a second reopen once the task's one retry is spent" $ \repo -> do
                 (_, [child]) <- stoppedChildren bin hookBin repo ["k3"]
                 _ <- succeeded =<< state bin repo (reopenOf child.task)
-                _ <- succeeded =<< state bin child.at ["init", "--resume", Text.unpack child.run]
+                _ <-
+                    succeeded =<< state bin child.at ["init", "--resume", Text.unpack child.run]
                 _ <- succeeded =<< state bin child.at ["stop", "replan", "still", "wrong"]
                 capped <- state bin repo (reopenOf child.task)
                 (capped.code, take 1 capped.err)
-                    `shouldBe` (2, ["state retry: task k3 - 2 tries (children and reopens), its one retry is spent"])
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state retry: task k3 - 2 tries (children and reopens), its one retry is spent"
+                                   ]
+                               )
 
             it "refuses a retry of a task with no stopped child to triage" $ \repo -> do
                 _ <- childAtWork bin repo
@@ -4627,10 +4658,13 @@ data Stopped = Stopped {task :: Text, at :: Repo, run :: Text, going :: [Text]}
 task, the lead's session restarted, each child stopped to re-plan, then the
 lead stopped and reopened. The lead's id and its stopped children.
 -}
-stoppedChildren :: FilePath -> FilePath -> Repo -> [Text] -> IO (Text, [Stopped])
+stoppedChildren ::
+    FilePath -> FilePath -> Repo -> [Text] -> IO (Text, [Stopped])
 stoppedChildren bin hookBin repo tasks = do
     parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "10x"]
-    for_ (brokenDownTo [plainTask task [] | task <- tasks]) (succeeded <=< state bin repo)
+    for_
+        (brokenDownTo [plainTask task [] | task <- tasks])
+        (succeeded <=< state bin repo)
     children <- for tasks $ \task -> do
         at <- worktree repo ("w-" <> Text.unpack task)
         run <- childRun bin at parent ("n-" <> Text.unpack task) task
@@ -4640,7 +4674,10 @@ stoppedChildren bin hookBin repo tasks = do
     _ <- succeeded =<< state bin repo ["stop", "replan", "the", "lead", "died"]
     _ <-
         succeeded
-            =<< state bin repo ["init", "--resume", Text.unpack parent, "--reopen", "a new epic goes on"]
+            =<< state
+                bin
+                repo
+                ["init", "--resume", Text.unpack parent, "--reopen", "a new epic goes on"]
     pure (parent, children)
 
 -- | The lead's reopen of this task's stopped child.

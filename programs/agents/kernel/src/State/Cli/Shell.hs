@@ -109,8 +109,8 @@ import State.Cli.Command (
     Location (..),
     Origin (..),
     Raise (..),
-    RunCommand (..),
     Retrying (..),
+    RunCommand (..),
     Until (..),
     Usage (..),
     WakeStep (..),
@@ -1839,47 +1839,47 @@ execute steps = \case
     OnRun command -> saying $ onRunCommand command
   where
     onRunCommand command =
-            -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
-            liftA2 (,)
-                <$> reviewingHere
-                <*> childJudgedHere command
-                >>= \case
-                    Left failure -> pure (Left failure)
-                    Right (reviewing, judged) -> do
-                        -- And the file the command names, and the run's files.
-                        file <- traverse readAt (fileOf command)
-                        unknown <- Monad.filterM unstored (evidenceOf command)
-                        again <- rereadable
-                        handingBack
-                            steps
-                            ( \stamp run -> case heldFor command stamp run of
-                                Just failure -> (eventsOnly [], Left failure)
-                                Nothing ->
-                                    ending
-                                        again
-                                        (readBytes (toList file))
-                                        stamp
-                                        run
-                                        ( planOf
-                                            steps
-                                            stamp.head
-                                            file
-                                            unknown
-                                            reviewing
-                                            judged
-                                            run.g
-                                            run.state
-                                            (keptLines run)
-                                            (Relay.modeOf stamp.session (keptLines run))
-                                            (nextAsk run)
-                                            command
-                                        )
-                            )
-                            <&> \case
-                                -- With no run, nothing says where the run is: every event is named.
-                                NoRun | RecordUnknown name <- command -> Left (anyEvent name)
-                                NoRun -> Left noRun
-                                Ran result -> result
+        -- Read before the lock, as GitHub is: the requirements a review run under a parent reviews.
+        liftA2 (,)
+            <$> reviewingHere
+            <*> childJudgedHere command
+            >>= \case
+                Left failure -> pure (Left failure)
+                Right (reviewing, judged) -> do
+                    -- And the file the command names, and the run's files.
+                    file <- traverse readAt (fileOf command)
+                    unknown <- Monad.filterM unstored (evidenceOf command)
+                    again <- rereadable
+                    handingBack
+                        steps
+                        ( \stamp run -> case heldFor command stamp run of
+                            Just failure -> (eventsOnly [], Left failure)
+                            Nothing ->
+                                ending
+                                    again
+                                    (readBytes (toList file))
+                                    stamp
+                                    run
+                                    ( planOf
+                                        steps
+                                        stamp.head
+                                        file
+                                        unknown
+                                        reviewing
+                                        judged
+                                        run.g
+                                        run.state
+                                        (keptLines run)
+                                        (Relay.modeOf stamp.session (keptLines run))
+                                        (nextAsk run)
+                                        command
+                                    )
+                        )
+                        <&> \case
+                            -- With no run, nothing says where the run is: every event is named.
+                            NoRun | RecordUnknown name <- command -> Left (anyEvent name)
+                            NoRun -> Left noRun
+                            Ran result -> result
     fileOf = \case
         Record recording -> case recording of
             NamesFile _ path _ -> Just path
@@ -3174,7 +3174,8 @@ sends a new child (its brief's init line), or reopens that child under its
 id: the lead resumes it, and the brief's line rejoins it. A reopen that
 already holds prints the brief and logs nothing.
 -}
-retryPlan :: RunState -> QId -> TaskId -> Retrying -> OneLine -> Either Failure Plan
+retryPlan ::
+    RunState -> QId -> TaskId -> Retrying -> OneLine -> Either Failure Plan
 retryPlan state next task retrying why = case (retrying, retryOf state task) of
     (Afresh, found) -> ruled "retry" "another child run on the task" [] <$> found
     (Reopen, Right found@(_, child, _)) ->
@@ -3214,7 +3215,13 @@ retryPlan state next task retrying why = case (retrying, retryOf state task) of
                 ( \later _ ->
                     askedLine question
                         <> printed
-                            ("ruled " <> qidText question.qid <> " " <> answer <> "\n\n" <> briefOf later found)
+                            ( "ruled "
+                                <> qidText question.qid
+                                <> " "
+                                <> answer
+                                <> "\n\n"
+                                <> briefOf later found
+                            )
                 )
     briefOf after found = taskBrief after (Fold.taskFan after found.id) found
 
@@ -3358,7 +3365,8 @@ namedEvent g state reviewed judged worktreeHead n = \case
     -- A stopped child is resumed only by a reopen, which writes its own log's reopened first.
     OnChild child event -> case Fold.childRefIn state child of
         Just ref
-            | Just (Event.Ended _) <- Work.latest =<< Work.lookupChild (Fold.taskFan state ref.task) child ->
+            | Just (Event.Ended _) <-
+                Work.latest =<< Work.lookupChild (Fold.taskFan state ref.task) child ->
                 Left
                     ( Failure
                         BadInput
@@ -4824,7 +4832,9 @@ reopenedFirst task why =
         plan <- retryPlan run.state (nextAsk run) task Reopen why
         Bifunctor.bimap
             (explainIn run.g run.state)
-            (const (listToMaybe [(run.state.run, child) | Event.Resumed child _ <- plan.events]))
+            ( const
+                (listToMaybe [(run.state.run, child) | Event.Resumed child _ <- plan.events])
+            )
             (commit stamp run (map (Cli,) plan.events))
     childReopened parent stamp run =
         record
