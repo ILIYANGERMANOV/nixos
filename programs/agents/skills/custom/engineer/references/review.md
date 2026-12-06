@@ -18,8 +18,8 @@ follows it. A `Security-sensitive:` line adds `security-sensitive: <topics>`.
 
 At `spawn_review`, the review-lead's prompt is `state brief review-lead`,
 filled in. Its `state init --parent` line starts a child review run and
-records your spawn: record none. The child reviews your requirements and
-records its rows and verdicts.
+records your spawn: record none. The child reviews your requirements,
+read with `state requirements`, and records its rows and verdicts.
 
 - **Its own worktree.** The review-lead runs the init line as written,
   from any directory: it starts with `cd <your worktree> &&`. `state`
