@@ -2957,6 +2957,22 @@ spec = describe "the state binary" $ do
                     take 1 topAwait `shouldBe` ["AWAIT ci " <> prUrl]
 
         describe "a child run's own worktree" $ do
+            -- Pinned, so a fork the derivation stops finding fails here and is not silently untried.
+            it "is tried at every fork whose children start a run of their own" $ \_ ->
+                [ (flow, stateNameText (placeName place), roleText role, child)
+                | (flow, place, role, child) <- childRunForks
+                ]
+                    `shouldBe` [ (EngineerFlow, "spawn_review", "review-lead", ReviewFlow)
+                               , (TenXFlow, "spawn_engineers", "engineer", EngineerFlow)
+                               , (ArchitectFlow, "review/review_code", "review-lead", ReviewFlow)
+                               , (ArchitectFlow, "spawn_delegates", "engineer", EngineerFlow)
+                               , (ChiefFlow, "architect/review/review_code", "review-lead", ReviewFlow)
+                               , (ChiefFlow, "architect/spawn_delegates", "engineer", EngineerFlow)
+                               , (ChiefFlow, "engineer/spawn_review", "review-lead", ReviewFlow)
+                               , (ChiefFlow, "10x/spawn_engineers", "engineer", EngineerFlow)
+                               , (ChiefFlow, "reviewing/spawn_review", "review-lead", ReviewFlow)
+                               , (ChiefFlow, "spawn_delegates", "engineer", EngineerFlow)
+                               ]
             for_ childRunForks $ \(flow, place, role, child) ->
                 it
                     ( "is made where a "
@@ -3044,7 +3060,7 @@ spec = describe "the state binary" $ do
                     shown `shouldContain` ["step: pick"]
 
             it
-                "runs a user's review where it starts, in a fresh store, and keeps that worktree"
+                "runs a user's review where it starts and keeps that worktree"
                 $ \repo -> do
                     _ <-
                         startedIn bin repo ["--notes", repo.notes, "--flow", "review", "--base", "main"]
