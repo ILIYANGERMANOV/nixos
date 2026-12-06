@@ -173,6 +173,15 @@ push_commit() {
   [[ $output == ci$'\t'pass$'\t'* ]]
 }
 
+@test "pr checks --watch takes pr-ci-wait's poll interval" {
+  gh pr create --draft --title t --body b
+
+  run gh pr checks 1 --watch --interval 30
+
+  [ "$status" -eq 0 ]
+  [[ $output == ci$'\t'pass$'\t'* ]]
+}
+
 @test "with red-once, checks stay red on the first head and turn green on a new push" {
   gh pr create --draft --title t --body b
   red=$(git rev-parse HEAD)
