@@ -1907,8 +1907,9 @@ class TestWindow:
 
 
 def skill_rows(report: str) -> list[tuple[str, int]]:
-    """The skill-uses table's rows, in order, without its header."""
-    _header, *lines = section(report, "skill-uses").strip().splitlines()
+    """The skill-uses table's rows, in order, under its header."""
+    header, *lines = section(report, "skill-uses").strip().splitlines()
+    assert header == "skill|uses"
     return [(name, int(uses)) for name, uses in (line.split("|") for line in lines)]
 
 
@@ -1989,6 +1990,15 @@ class TestSkillUses:
         report = home.report()
         # Then
         assert list(self.uses(report)) == ["c", "a", "b"]
+
+    def test_the_headline_names_the_most_used_skill_and_its_uses(
+        self, home: Home
+    ) -> None:
+        # Given
+        home.install("a", "b")
+        home.session("s1", Transcript().command(0, "b").reply(1))
+        # When / Then
+        assert headline(home.report(), "skill-uses") == "top b 1"
 
 
 skill_names = st.text(alphabet="abcdefghijklmnopqrstuvwxyz-", min_size=1, max_size=12)
