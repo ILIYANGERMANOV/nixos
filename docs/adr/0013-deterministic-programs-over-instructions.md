@@ -45,8 +45,8 @@ exists.
 ## Consequences
 
 - A new `ctx` kind, hook or script states the measured cost it removes.
-- `.claude/rules/agents-frontend.md` and the self-improve playbook point here,
-  so a proposal from either side meets the rule.
+- `.claude/rules/agents-frontend.md` points here, so a proposal from it meets
+  the rule.
 - `.claude/rules/agents-logic-ladder.md` refines this rule: it says which
   rung holds a rule, from pure kernel code down to prose.
 

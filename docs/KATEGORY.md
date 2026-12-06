@@ -252,7 +252,7 @@ the lead's model. The roles keep theirs.
   headless one too. A hook's deny fails the tool call with its reason.
 - Outside the project, every agent may use `/tmp/**`, `~/.10x/**` and
   `/nix/store/**` without asking.
-- A skill marked `disable-model-invocation` (such as `self-improve`) runs only as
+- A skill marked `disable-model-invocation` (such as `grilling`) runs only as
   its command. The model cannot invoke it.
 
 A project's own OpenCode config (`.opencode/`, `opencode.json`) loads and

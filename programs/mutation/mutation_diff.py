@@ -44,7 +44,7 @@ LOG = OUT_DIR / "mutation.log"
 # Import name -> path. Only these import into their tests: the guards and the
 # statusline run as subprocesses, where no mutant could ever be killed.
 PYTHON_MODULES = {
-    "analyze": "programs/agents/skills/custom/self-improve/scripts/analyze.py",
+    "analyze": "programs/agents/analyze/analyze.py",
     "bash_commands": "programs/agents/hooks/guards/shared/bash_commands.py",
     "cache_check": "just/cache-check/cache_check.py",
     "disk_plan": "programs/software-factory/disk_plan.py",

@@ -17,11 +17,7 @@ External sets are flake inputs, not `fetchFromGitHub`: `allow-import-from-deriva
 is false, so only a plain store path can be `readDir`'d, which is what lets the
 allowlist use bare skill names searched for recursively.
 
-`self-improve` is in `pm` and `factory` only: it measures the machine's own
-transcripts, needs `python3` from `modules/home/terminal.nix` on the Macs, and
-its `scripts/analyze.py` is tested by `checks.python-tests` on synthetic
-transcripts and `state` event logs only (this repo is public). `10x-engineer` is in `factory` and `local` and
-spawns the `engineer` role, which preloads `engineer`.
+`10x-engineer` is in `factory` and `local` and spawns the `engineer` role, which preloads `engineer`.
 
 ### Optional skills
 
