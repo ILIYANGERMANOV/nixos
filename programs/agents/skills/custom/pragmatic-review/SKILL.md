@@ -85,6 +85,8 @@ the default review; do not ask for any.
 
 Your Fuel rows, as the review-lead: how many review agents you spawn and
 which fix gets a full review, by the Fuel in your prompt.
+The three per-plan and per-reviewer rows cap the `state reviewers` agents
+of one review: how many, and how often each one is respawned.
 
 | Step | Low | Balanced | Max |
 |---|---|---|---|
