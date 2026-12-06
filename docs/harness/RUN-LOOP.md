@@ -165,9 +165,10 @@ To look inside a run, or keep what a fresh agent needs:
 | `state init --goal "<goal>"` | logs `started` with the git top as `worktree` and `origin`'s GitHub `owner/name` as `repo`, then the goal word for word as an `instructed` goal |
 | `state init --resume <run> [--reopen "<why>"]` | takes the run over in this worktree, from any other, even a removed one: logs `worktree_moved` when it moves, restores the registered files its notes dir lost, binds the session and prints the resume packet. A stopped run is refused unless `--reopen` names why: then `reopened` is logged first, in the same transaction, and the run goes on where it stopped. A live run given `--reopen`, or a finished run, is refused |
 | `state move <dir>` | logs `worktree_moved`: the run now lives in that worktree |
-| `state artifact <path\|url> --kind <k> [--span <seq>]` | logs `artifact`, made by that span when `--span` names one. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
+| `state artifact <path\|url> --kind <k> --tier core\|useful\|archive [--span <seq>]` | logs `artifact` at that tier, made by that span when `--span` names one. With no `--tier` it exits 2, logs nothing and prints one `fix:` line per tier. The kernel tiers its own: a plan `core`, a transcript `archive`, a snapshot its source's. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
 | `state artifact show <run:seq>` | prints an artifact's stored bytes or its URL; exit 3 when its bytes were not stored, 4 when the line is no artifact |
-| `state note --topic <t> "<text>"` | logs `note`, context for a fresh agent |
+| `state note --topic <t> --tier core\|useful\|archive "<text>"` | logs `note`, context for a fresh agent, at that tier: `core` a fresh agent must read, `useful` it reads when it helps, `archive` kept for the record only. With no `--tier` it exits 2, logs nothing and prints one `fix:` line per tier |
+| `state retier <seq> --tier core\|useful\|archive` | logs `retiered`: the note or artifact at that seq moves to that tier, and the latest retier wins. A seq that is no live note or artifact is refused. A log with no tier on a note or artifact reads it as `useful` |
 | `state handover --reason context\|user\|crash --summary "<s>" --next "<step>"...` | logs `handover`, after a fresh snapshot of each changed file; names each file it could not read, then prints `resume with: state init --resume <run>`. A run the user started with no goal, or a written plan not registered, is refused with one `fix:` line per missing item, and nothing is logged |
 | `state epic open <name> --repo <owner/name> --branch <b>`, `state epic ready <name> --pr <url>`, `state epic merged <name>` | logs `epic_opened`, `epic_ready`, `epic_merged`: an epic opens, its final PR opens, it merges. `ready` again names a replacement final PR; `merged` again succeeds, as the goal holds. Every other move is refused |
 | `state task add <id> <title> --base <base> --branch <b> --fuel <f> [...]` | logs `task_added`: at the breakdown step it drafts the plan, past it the task joins the plan. An id the run ever used, dropped included, is refused, and so is an unknown dep or a cycle (`task_cycle`). `state task add --help` lists the flags |
@@ -264,8 +265,8 @@ from the same state.
   to hand over ([what it says](GUARDRAILS.md#guards)). A `state` lead
   enters handover mode there, and may run past the limit while its agents
   hand back. A top-level lead's hard stop lies far beyond, and is no dead
-  stop: it is told again to hand over and relay. A `state` lead runs `state note`
-  and `state handover`, which refuses while a run the user started has no
+  stop: it is told again to hand over and relay. A `state` lead runs
+  `state note --tier core|useful|archive` and `state handover`, which refuses while a run the user started has no
   goal, or a written plan is not registered. A subagent's caller then spawns a fresh one; for a top-level
   lead, a successor session takes the run on, or with none the user runs
   `/<role> resume <run>` in a fresh session, whose first command is

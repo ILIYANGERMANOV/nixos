@@ -277,7 +277,8 @@ test-sized one for a probe.
 
 A `state` lead (the top-level session or an `engineer`) enters handover
 mode at its warn limit: it spawns no new work, a researcher at most, lets
-the agents at work hand back, then runs `state note` and
+the agents at work hand back, then runs
+`state note --tier core|useful|archive` and
 `state handover --reason context`, and each `fix:` line a refused handover
 prints. Handover mode may run past the warn limit. The top-level lead then
 ends its session as `state next` says: its line starts a successor session

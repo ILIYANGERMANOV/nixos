@@ -135,7 +135,7 @@ let
         ops = [ "ask" ];
       };
       explain = architectStep {
-        task = "Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> '<finding>'`. Then run `state record explain.done`.";
+        task = "Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.";
         tools = [
           "read"
           "shell"
