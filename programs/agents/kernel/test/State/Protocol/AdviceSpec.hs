@@ -978,8 +978,12 @@ spec = describe "State.Protocol.Advice" $ do
                 noFacts
                 ( tenXAt
                     (t1 :| [t2])
-                    [ TaskMoved (refTo "t1") (InCi prUrl)
+                    [ Spawned (childOf "c1" "t1")
+                    , Spawned (childOf "c2" "t2")
+                    , TaskMoved (refTo "t1") (InCi prUrl)
                     , TaskMoved (refTo "t2") (InCi (Url "https://pr/2"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                    , HandedBack (runId "c2") Nothing (Finished (oneLine "PR #2") Routine)
                     ]
                 )
                 `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [Url "https://pr/2"])))
