@@ -148,22 +148,18 @@ an assumption. With no such question, do not wait.
 
 ## Phase 3 - spawn
 
-| Agent | Brief | Depth |
-|---|---|---|
-| **blockers** | `references/blockers.md`, which it reads | STANDARD, or DEEP as `state reviewers` names it |
-| **regressions** | `references/regressions.md`, which it reads | STANDARD |
-| **house rules** | `references/house-rules.md`, which it reads | STANDARD |
-| **tests** | `references/tests.md`, which it reads | STANDARD |
-| **requirement** (one per group) | inline, below | the group's |
-
-Budgets are the bar's. The standard agents never carry a requirement.
-
 **The kernel picks the agents**; a small diff is reviewed inline only through
 the Low sweep. A review run's `state next` names them; a worker
 spawns what `state reviewers --fuel <level> --tier <tier> <facts> --groups <n>`
 prints, then a requirement agent per group. With no agent at all, run the
 bar's always-check list over `$D/diff` yourself, rows in the report, as the
 Low sweep does.
+
+Each locked lane runs as its own role, `<lane>-reviewer`, which holds its
+steps and reads its reference by path: `blockers-reviewer` for `blockers`.
+A requirement group runs as a `reviewer`, with the brief below. The blockers
+agent runs at DEEP when `state reviewers` names it so, every other agent at
+STANDARD. Budgets are the bar's. The lane agents never carry a requirement.
 
 Your Requirement groups Fuel row caps Phase 2's groups. At `code` and
 `sensitive`, with no regressions agent while a group exists, the first
@@ -173,11 +169,9 @@ findings: no 🔍, and Phase 4's step 2 applies. With no tests agent, the
 regressions brief also asks: does a bug fix come with a test that was red
 before it?
 
-**Spawn with `subagent_type: reviewer`, in the foreground**,
-`run_in_background: false`, staggered so siblings
-reuse the cached prompt prefix: the first agent alone in one message, then all
-the others together in the next. Wait for each: a background agent dies at
-your hand-back.
+**Spawn each agent as its role, in the foreground**,
+`run_in_background: false`, all of them in one message. Wait for each: a
+background agent dies at your hand-back.
 
 **Every prompt starts with the same shared block:**
 
@@ -189,12 +183,11 @@ your hand-back.
 4. The assumptions.
 
 **Then the part that differs:** in a review run its `Reviewer: <id>` line,
-the id `state next` names; the agent's role, depth and brief, its files by
-angle with their line ranges in `diff`, and for a brief file the absolute path
-of this skill's `references/` directory. The tests agent also gets
-`/tmp/mutation-$HEAD_SHA/mutation-diff.json` or `no mutant data: <stale|missing>`;
-the engineering instructions in its context name the tests reference. A
-standard agent gets one line: "Requirement agents cover the user's
+the id `state next` names; the agent's depth, its files by angle with their
+line ranges in `diff`, and the absolute path of this skill's `references/`
+directory. The tests agent also gets
+`/tmp/mutation-$HEAD_SHA/mutation-diff.json` or `no mutant data: <stale|missing>`.
+A lane agent gets one line: "Requirement agents cover the user's
 requirements; leave them alone."
 
 A prompt names a brief file, the requirements file and the review files by
@@ -223,22 +216,23 @@ file; judge what came back:
 4. Deduplicate: every agent runs the always-check list.
 5. Correct the severity against the bar.
 
-Four exceptions:
+Five exceptions:
 
 - **Blockers.** Read the real code of each yourself, then refute it or keep
   it - the only two exits. A refutation is one listed under *Refutation* in
   `references/blockers.md`; read it only when a blocker came back. Unrefuted
   means a Major row at whatever confidence you have. You may run **one** check,
   without side effects, to settle one.
-- **House-rule findings** skip step 2. Judge on the quote: do the quoted words
-  forbid what the agent says, and does the diff plainly do it? A paraphrase is
-  dropped. Do not drop a verified one because you find it defensible - the user
-  wrote the rule - unless Job 3 of `references/house-rules.md` lists it as never
-  a violation. A Major also needs to be a data-model violation by the bar,
-  with a `trigger` naming what a record can now hold or lose, or a scream broken
-  today, per Job 1 of `references/house-rules.md`, with a `trigger` naming what
-  breaks, for whom and when; without either, correct it to Minor. A scream
-  quotes no rule, so judge it on that `trigger`.
+- **House-rule and data-model findings** skip step 2. Judge on the quote: do
+  the quoted words forbid what the agent says, and does the diff plainly do
+  it? A paraphrase is dropped. Do not drop a verified one because you find it
+  defensible - the user wrote the rule - unless `references/data-model.md`
+  lists it as not a violation. A Major also needs to be a data-model violation
+  by the bar, with a `trigger` naming what a record can now hold or lose;
+  without one, correct it to Minor.
+- **Scream findings** quote no rule: judge each on its `trigger`, what breaks,
+  for whom and when, and its CWE id. A Major also needs it broken today;
+  otherwise correct it to Minor.
 - **Test findings** are judged the same way, on the quoted rule or the quoted
   intent. A Major also needs its `trigger` to name the survivor or break the
   test misses, the intent it rejects or the old code it passes on; without

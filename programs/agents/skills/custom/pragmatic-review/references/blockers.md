@@ -1,8 +1,7 @@
 # Blocker agent - security and irreversible damage
 
 You own both classes of blocker. The bar in your prompt applies, except where
-this brief overrides its reluctant default. This file is the canonical
-statement of what a blocker is; `SKILL.md` carries only a summary for aiming.
+this brief overrides its reluctant default.
 
 **Your default is inverted.** For everything else in this review the rule when
 unsure is to drop it. For a blocker the rule when unsure is to **report it** and
@@ -26,8 +25,6 @@ top.
 tier or a `security-sensitive` requirement - you have the bar's DEEP budget and one
 more step: after the sweep, read the references your prompt names,
 `common-attacks.md` first, and follow each: its greps, then its checklist.
-
-Your return opens with the bar's `checked` line, findings or `NONE`.
 
 ## Step 1 - the mechanical sweep, before you reason about anything
 

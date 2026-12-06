@@ -34,6 +34,31 @@ let
     "topics/glossary.md"
   ];
 
+  # A review agent under a review-lead, a review brief, a skill dry run, QA
+  # evidence or the 10x audit.
+  inspect = {
+    role = "reviewer";
+    tools = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    prose = engProse;
+    ops = [ ];
+  };
+
+  # The roles of the kernel's locked review lanes, `<lane>-reviewer`
+  # (`laneRole` in State/Review/Reviewer.hs). The review-lead spawns the one
+  # each SPAWN line names; a requirement group stays a `reviewer`.
+  laneRoles = [
+    "blockers-reviewer"
+    "regressions-reviewer"
+    "house-rules-reviewer"
+    "data-model-reviewer"
+    "scream-reviewer"
+    "tests-reviewer"
+  ];
+
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
   # subagent's run spawns in the foreground. A lead's text defers to it.
   spawnMode = "in the background or not as its SPAWN line says";
@@ -178,7 +203,7 @@ let
         runner = "reviewer";
         # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
-        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
       };
       judge = reviewStep {
@@ -540,8 +565,16 @@ in
   // architectSteps
   // reviewSteps;
 
-  # Role work outside the flows: only lib/derive.nix reads it.
-  offFlow = {
+  # Role work outside the flows: only lib/derive.nix reads it. A locked review
+  # lane's role (the kernel's `laneRole`) reads a diff as `inspect` does.
+  offFlow =
+    builtins.listToAttrs (
+      map (role: {
+        name = role;
+        value = inspect // { inherit role; };
+      }) laneRoles
+    )
+    // {
     # The full check, inside `ready` and wherever lead.md's Checks send it.
     full_check = {
       role = "checker";
@@ -553,18 +586,7 @@ in
       prose = [ ];
       ops = [ ];
     };
-    # A review agent under a review-lead, a review brief, a skill dry run, QA
-    # evidence or the 10x audit.
-    inspect = {
-      role = "reviewer";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = engProse;
-      ops = [ ];
-    };
+    inherit inspect;
     # The /qa skill's executor.
     qa_run = {
       role = "qa-runner";
