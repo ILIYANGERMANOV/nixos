@@ -69,8 +69,7 @@ import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
     Expected (RunsState),
     factLines,
-    missedHandback,
-    missedStepSpawn,
+    missedStepHook,
     nothingRead,
     taskLine,
  )
@@ -332,11 +331,7 @@ hookLines steps g = case hooked of
     [] -> []
     _ ->
         hooked
-            <> [ "best effort: "
-                    <> missedStepSpawn id
-                    <> "; "
-                    <> missedHandback id "<role>"
-               ]
+            <> [missedStepHook id]
   where
     hooked =
         [ line

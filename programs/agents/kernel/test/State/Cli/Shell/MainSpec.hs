@@ -48,6 +48,7 @@ import State.Run.RunGen (
     loadSteps,
     plainTask,
     refinedTranscript,
+    resumeTail,
     roundTask,
     taskAddArgs,
  )
@@ -1049,7 +1050,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the event - the run finished: it takes no more work"
-                                   , "fix: state init --notes \"<notes-dir>\"  # a new run, in a new notes dir"
+                                   , "fix: state init --notes \"<notes>\"  # a new run, in a new notes dir"
                                    ]
                                )
 
@@ -1085,7 +1086,7 @@ spec = describe "state over the doubles" $ do
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -1757,9 +1758,21 @@ spec = describe "state over the doubles" $ do
 
                     answered `shouldBe` ["answered " <> qid]
                     take 1 topNext
-                        `shouldBe` ["RESUME " <> mid <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> mid
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail mid
+                                   ]
                     take 1 midNext
-                        `shouldBe` ["RESUME " <> grand <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> grand
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail grand
+                                   ]
                     grandShown
                         `shouldContain` ["answered:", "  " <> qid <> " Design: which store? - postgres"]
                     answersIn world `shouldReturn` [1, 1, 1]
@@ -1912,7 +1925,8 @@ spec = describe "state over the doubles" $ do
 
                         parked `shouldBe` ["parked " <> qid]
                         take 1 topNext `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
-                        take 1 grandNext `shouldBe` ["PARKED " <> qid <> " after the release"]
+                        take 1 grandNext
+                            `shouldBe` ["PARKED " <> qid <> " after the release - end your turn"]
                         take 1 grandAnswered `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
                         answersIn world `shouldReturn` [1, 1, 1]
 

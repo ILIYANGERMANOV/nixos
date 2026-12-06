@@ -35,7 +35,7 @@ import State.Run.Event (
     tookIn,
     verbatimText,
  )
-import State.Run.RunGen (plainTask)
+import State.Run.RunGen (plainTask, resumeTail)
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Step.Gather (Outcome (ResearchSpawned))
 import Test.Hspec (
@@ -224,7 +224,7 @@ spec = describe "state-hook over the doubles" $ do
 
             describe "the engineer's child review run" $ do
                 it
-                    "keeps the engineer at pick past its lead's hand-back, once the child handed back"
+                    "ends its lead's span at the lead's own hand-back, once the child handed back, and stays at pick"
                     $ \world -> do
                         engineer <- reviewSpawned world
                         _ <-
@@ -233,14 +233,17 @@ spec = describe "state-hook over the doubles" $ do
                                 engineer
                                 ["R1,R2"]
                                 ["--verdict", "R1=met", "--verdict", "R2=met"]
-                        before' <- logged world
+                        before' <- loggedEvents world
 
                         said <-
                             hook world "handback" (handedBackBy "review-lead" "a1" "READY\nReviewed.\n")
 
-                        after <- logged world
+                        after <- loggedEvents world
                         shown <- succeeded =<< state world ["show"]
-                        (said.code, length after) `shouldBe` (0, length before')
+                        said.code `shouldBe` 0
+                        contextOf said
+                            `shouldSatisfy` maybe True (not . Text.isInfixOf "state handback:")
+                        drop (length before') after `shouldBe` ["span_ended"]
                         shown `shouldContain` ["step: pick"]
 
                 it "waits at the review's await on the child run alone, not its lead's span too" $ \world -> do
@@ -1310,6 +1313,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldContain` [ "  RESUME "
                                         <> child
                                         <> " stopped, no hand-back: a fresh engineer from its notes /child"
+                                        <> resumeTail child
                                     ]
 
             it "records nothing in a child run at the stop of a worker its lead spawned" $ \world -> do

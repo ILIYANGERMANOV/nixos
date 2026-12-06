@@ -300,7 +300,7 @@ whether to go on: yes is `state record extend <why>`, no is
   | `ASK user` | notify the user, then the question as your final text; then `state answer <qid> <answer>`, `--other <text>` for a reply no option covers, `--park <why>` to leave it open |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
   | `RUN one option below` | pick the option that fits and run its command |
-  | `AWAIT worker <role> <id>` | end the turn: its hand-back wakes you |
+  | `AWAIT worker <role> <which>` | end the turn: its hand-back wakes you |
   | `STOP <reason>` | the run is over: say why in one line |
 
   A `discuss` question is `state ask --kind <Design|Scope>`: there is no
@@ -334,14 +334,12 @@ whether to go on: yes is `state record extend <why>`, no is
 - **Writing.** Follow "Writing for people". Restate confirmed decisions;
   never re-ask them. Code blocks stay under ~45 characters wide.
 
-**Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`
-once; a child run's init records its own spawn. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, pipe it into `state handback <role>` if you recorded its
-spawn by hand, or if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it);
-otherwise never.
+**Hooks are best effort.** A worker's hand-back line lands in its own
+transcript, so the hooks may miss it. If a hook missed: after the spawn, if
+`state next` does not count it running, run `state record <step>.spawned`
+once; at its hand-back, if you recorded its spawn by hand or `state next`
+still counts it running, pipe it into `state handback <role>`; a child run's
+init records its own spawn.
 
 ## Fuel rows
 

@@ -519,7 +519,7 @@ spec = describe "State.Cli.Command" $ do
 
         it "refuses a stopgap with no --reason as a usage error, before any write" $
             recorded ["stopgap", "deploy.window", "1"]
-                `shouldBe` Left "Missing: --reason <r>"
+                `shouldBe` Left "Missing: --reason <why>"
 
         it "refuses each bad key and value, saying how to fix it" $
             map
@@ -538,15 +538,15 @@ spec = describe "State.Cli.Command" $ do
                            , "an integer past 2^53-1, which not every JSON reader reads exactly: quote it as a string"
                            , "the value is no JSON text, or holds a lone surrogate: Cannot decode input: Data.Text.Internal.Encoding.decodeUtf8: Invalid UTF-8 stream"
                            , "a key or string holds the noncharacter U+FDD0, which I-JSON forbids: drop it"
-                           , "the value is null: to clear the key, state record stopgap <key> --unset --reason <r>"
+                           , "the value is null: to clear the key, state record stopgap <key> --unset --reason <why>"
                            , "the value takes 1025 octets, past the cap of 1024: keep a stopgap small"
                            , "the key alone: --unset takes no value"
                            ]
 
         it "shows a switch with no value in its row's usage" $
             [usageOf r | r <- recordables, r.name `elem` ["user_needed", "stopgap"]]
-                `shouldBe` [ "<text> | <run:seq> [--blocks <task>,...] [--url <url>] [--done] [--note <n>]"
-                           , "<key> <json> | <key> [--unset] [--task <id>] --reason <r>"
+                `shouldBe` [ "<text> | <run:seq> [--blocks <task>,...] [--url <url>] [--done] [--note <text>]"
+                           , "<key> <json> | <key> [--unset] [--task <id>] --reason <why>"
                            ]
 
     describe "context facts" $ do

@@ -3514,7 +3514,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
             ( "it has no verdict on "
                 <> Text.intercalate ", " (map Requirement.requirementIdText (toList unjudged))
             )
-            "state requirement drop R<n> for each"
+            "state requirement drop R<number> for each"
     overrules (rid, typed, theirs) =
         childRefusal
             ( "it judged "

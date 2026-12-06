@@ -60,7 +60,7 @@ who owns each decision.
   | `RUN <command>` | do the step, then run the command, placeholders filled |
   | `RUN one option below` | take the one option under `options:` that fits: run its command, placeholders filled, or the spawn it names |
   | `AWAIT ci <PR>` | wait for CI the non-blocking way your instructions say, then record green or red |
-  | `AWAIT worker <role> <id>` | end the turn: its hand-back wakes you |
+  | `AWAIT worker <role> <which>` | end the turn: its hand-back wakes you |
   | `HANDBACK <line>` | the Ask rule's `HANDBACK` |
   | `STOP <reason>` | the run is over, as `blockers.md`'s Stops says |
   | `recorded <n> <event> -> <state>` | logged for you: read on |
@@ -181,14 +181,12 @@ describe's fix of the final rows.
 
 ## State hooks
 
-**Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`
-once; a child run's init records its own spawn. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, pipe it into `state handback <role>` if you recorded its
-spawn by hand, or if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it);
-otherwise never.
+**Hooks are best effort.** A worker's hand-back line lands in its own
+transcript, so the hooks may miss it. If a hook missed: after the spawn, if
+`state next` does not count it running, run `state record <step>.spawned`
+once; at its hand-back, if you recorded its spawn by hand or `state next`
+still counts it running, pipe it into `state handback <role>`; a child run's
+init records its own spawn.
 
 Under a parent, your `state` records your own hand-back in the parent's
 run. `state next`, `state show` and every hook read the PR from GitHub

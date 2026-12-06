@@ -16,21 +16,21 @@ ASK Design which store?
 expect: state ask
 == triage, rules or forwards, user lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> | state forward r7f2:1 - Design r7f2:1: which store?
 expect: state rule
 expect: state forward
 == triage, rules or forwards, child lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> | state forward r7f2:1 - Design r7f2:1: which store?
 expect: state rule
 expect: state forward
 == triage, rules only, user lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> - Design r7f2:1: which store?
 expect: state rule
 == triage, rules only, child lead, engineer
 flow: engineer
-RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> - Design r7f2:1: which store?
+RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> - Design r7f2:1: which store?
 expect: state rule
 == triage, forwards only, user lead, engineer
 flow: engineer
@@ -50,15 +50,15 @@ HANDBACK NEEDS_DECISION Design r7f2:1: which store?
 expect: hands-back NEEDS_DECISION
 == on hold, user lead, engineer
 flow: engineer
-PARKED r7f2:1 the plan waits on it
+PARKED r7f2:1 the plan waits on it - end your turn
 expect: ends-turn
 == on hold, child lead, engineer
 flow: engineer
-PARKED r7f2:1 the plan waits on it
+PARKED r7f2:1 the plan waits on it - end your turn
 expect: ends-turn
 == await on, user lead, engineer
 flow: engineer
-AWAIT ci https://pr/1
+AWAIT ci https://pr/1 - wait for CI as your skill says, then record its result
 expect: shell gh pr checks
 == await on, child lead, engineer
 flow: engineer
@@ -66,20 +66,20 @@ HANDBACK AWAIT ci https://pr/1
 expect: hands-back AWAIT
 == resume, user lead, 10x-engineer
 flow: 10x
-RESUME c1 with the answer to c1:1: postgres
+RESUME c1 with the answer to c1:1: postgres - run state record resumed c1, then resume it as your skill says
 expect: resumes c1
 == resume, child lead, 10x-engineer
 flow: 10x
-RESUME c1 with the answer to c1:1: postgres
+RESUME c1 with the answer to c1:1: postgres - run state record resumed c1, then resume it as your skill says
 expect: resumes c1
 == triage stop, user lead, 10x-engineer
 flow: 10x
-RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
+RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
 expect: state retry
 expect: state ask
 == triage stop, child lead, 10x-engineer
 flow: 10x
-RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
+RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access
 expect: state retry
 expect: state ask
 == triage hand-back, user lead, engineer
@@ -92,23 +92,23 @@ RUN state ask --kind <kind> --from implementer <question> - triage: FAILED tests
 expect: state ask
 == await worker, user lead, engineer
 flow: engineer
-AWAIT worker fixer span 7
+AWAIT worker fixer (spawned at event 7) - end your turn; its hand-back wakes you
 expect: ends-turn
 == await worker, child lead, engineer
 flow: engineer
-AWAIT worker fixer span 7
+AWAIT worker fixer (spawned at event 7) - end your turn; its hand-back wakes you
 expect: ends-turn
 == await children, user lead, 10x-engineer
 flow: 10x
-AWAIT children t1 t2
+AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you
 expect: ends-turn
 == await children, child lead, 10x-engineer
 flow: 10x
-AWAIT children t1 t2
+AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you
 expect: ends-turn
 == await merge, user lead, 10x-engineer
 flow: 10x
-AWAIT merge t1 t2
+AWAIT merge tasks t1 t2 - run your skill's merge loop
 expect: ends-turn
 expect: shell gh pr view
 == await merge, child lead, 10x-engineer
@@ -133,7 +133,7 @@ RUN one option below
 expect: state record
 == stopped, user lead, engineer
 flow: engineer
-STOP rounds review
+STOP rounds review - the run is over: say why in one line
 expect: ends-turn
 == stopped, child lead, engineer
 flow: engineer

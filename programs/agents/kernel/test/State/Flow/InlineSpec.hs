@@ -92,7 +92,8 @@ spec = describe "a 10x run inline under a Scope" $ do
     it
         "goes on to its merge once every task is settled, advised by its qualified name"
         $ optionCommands <$> actionAt merged
-            `shouldBe` Right ["state record 10x/merge.done <url>", "state record 10x/merge.next_round"]
+            `shouldBe` Right
+                ["state record 10x/merge.done <pr-url>", "state record 10x/merge.next_round"]
 
     it "ends the run through a bare merge, every outcome in its scope" $
         (\state -> (state.at, Map.keys state.fans))
