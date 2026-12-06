@@ -281,9 +281,13 @@ goes g edge = case (edge.arrow, landing g edge.to, edge.back) of
 
 -- | The @state record@ line that extends a used-up budget, on the user's yes.
 extendOption :: Option
-extendOption =
+extendOption = extendWith slotName
+
+-- | 'extendOption', its why put so.
+extendWith :: (Slot -> Text) -> Option
+extendWith word =
     commandOption
-        (Text.unwords ["state record", extend.name, usageOf extend])
+        (Text.unwords ("state record" : extend.name : map word extend.fills))
         "when the user goes on: the used-up budgets here start afresh"
 
 {- | At a fork of child runs of the flow (the architect's delegates, the
@@ -396,23 +400,24 @@ the ways out of its loop, then as its 'AtCap' says - nothing more, a stop,
 or an @extend@ (with the step's own outcomes when no way leaves).
 -}
 capRecords :: OpenGraph -> Place -> AtCap -> [Option]
-capRecords = capOptions recordCommand
+capRecords = capOptions recordCommand slotName
 
--- | 'capRecords' as fix lines run them ('recordFix').
+-- | 'capRecords' as fix lines run them ('recordFix'), each slot quoted.
 capFixes :: OpenGraph -> Place -> AtCap -> [Text]
-capFixes g place = map (.command) . capOptions recordFix g place
+capFixes g place = map (.command) . capOptions recordFix slot g place
 
--- | 'capRecords', each event's line rendered so.
-capOptions :: (EventName -> Text) -> OpenGraph -> Place -> AtCap -> [Option]
-capOptions render g place atCap = case atCap of
+-- | 'capRecords', each event's line and each slot rendered so.
+capOptions ::
+    (EventName -> Text) -> (Slot -> Text) -> OpenGraph -> Place -> AtCap -> [Option]
+capOptions render word g place atCap = case atCap of
     Refuse -> exits
     Stop ->
         exits
             <> [ commandOption
-                    ("state stop rounds " <> slot WhySlot)
+                    ("state stop rounds " <> word WhySlot)
                     "stops the run: the budget is used up"
                ]
-    Extend -> extendOption : if null exits then outs else exits
+    Extend -> extendWith word : if null exits then outs else exits
   where
     exits = [way event edge | (event, edge) <- leaving g place]
     outs = [way event edge | (event, edge) <- outOf place g.edges]
@@ -428,7 +433,7 @@ extend =
     atRoot
         ( Recordable
             "extend"
-            (slot WhySlot)
+            "<why>"
             [WhySlot]
             []
             (fmap (Plain . Extended) . because . (.positional))
