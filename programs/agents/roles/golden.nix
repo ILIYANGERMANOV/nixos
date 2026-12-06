@@ -12,6 +12,20 @@
     operations = [ ];
     prose = [ ];
   };
+  ci-fixer = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
   engineer = {
     capabilities = [
       "read"
@@ -25,8 +39,12 @@
       "await"
       "notify"
       "spawn:checker"
+      "spawn:ci-fixer"
       "spawn:fixer"
       "spawn:implementer"
+      "spawn:pr-describer"
+      "spawn:pr-simplifier"
+      "spawn:pr-visualizer"
       "spawn:refactorer"
       "spawn:researcher"
       "spawn:review-lead"
@@ -63,6 +81,48 @@
       "shell"
     ];
     skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
+  pr-describer = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ "pr-description" ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
+  pr-simplifier = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ "pr-description" ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
+  };
+  pr-visualizer = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ "pr-description" ];
     operations = [ ];
     prose = [
       "shared/building.md"

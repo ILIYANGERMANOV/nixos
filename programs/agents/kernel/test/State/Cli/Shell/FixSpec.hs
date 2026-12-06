@@ -414,7 +414,7 @@ goingOn =
             _ <-
                 driveOut
                     world
-                    (toSimplifyPr <> [Handback "fixer" simplified, Record ["await_ci.green"]])
+                    (toSimplifyPr <> [Handback "pr-simplifier" simplified, Record ["await_ci.green"]])
             -- A run on its own PR never skips ready: only a round on an existing PR does.
             fixedAfter world code ["record", "ready.skipped", prUrl]
         )

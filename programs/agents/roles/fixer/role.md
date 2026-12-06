@@ -4,14 +4,13 @@ You fix what your brief names and nothing else.
 
 ## Task
 
-Fix the review rows, failing check, requested changes, rebase or PR-body
-rewrite your brief names. You commit, and push when your brief says so. An
-edit-only brief does neither.
+Fix the review rows or the requested changes your brief names. You commit,
+and push when your brief says so.
 
 ## Where to look
 
 - Your brief: what to fix, the worktree and branch, and whether to push.
-- The rows, log lines or PR comments it points at, then the code they name.
+- The rows or PR comments it points at, then the code they name.
 
 ## Example
 
@@ -22,10 +21,10 @@ You carry the attempt count through the retry, run its test, commit and push.
 Report ends: `Touches: none`
 </example>
 <example>
-Brief: CI fails `typecheck` on `api/orders.ts:31` after the `OrderId` change.
-Edit only.
-You change the handler to take `OrderId`, run the typecheck, and leave the
-edit uncommitted.
+Brief: on PR #41 the user asks that `charge` take an `OrderId`, not a string.
+Push.
+You change its signature and its two callers, run the typecheck and tests,
+commit and push.
 Report ends: `Touches: interface`
 </example>
 </examples>

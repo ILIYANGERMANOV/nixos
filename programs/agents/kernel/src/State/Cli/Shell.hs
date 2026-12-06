@@ -3620,6 +3620,14 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
     fixOf = \case
         NoToken -> again "a token added as line 1"
         NoArea _ -> again ("its Touches: line bare names only, comma-separated: " <> areaNames)
+        -- The shape the simplify_pr row's task asks for (flows/steps.nix), the sha
+        -- filled in. A Shell MainSpec test fails when the two differ.
+        NoSimplified head' ->
+            again
+                ( "READY on line 1, then a blank line, then Simplified: "
+                    <> maybe "<head sha>" Codec.shaText head'
+                    <> " as the last line"
+                )
         Why _ -> "state help"
     again what =
         "state handback "

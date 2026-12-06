@@ -383,7 +383,7 @@ fallback, and tell the user now and in the queue that this PR gives no
 approval wake. A check also red on the head of the default branch: Base.
 
 A fixer's push after the child is done: `state record task <id> ci <url>`,
-the same wait. Red: a fresh fixer per `references/brief.md`, and the same
+the same wait. Red: a fresh ci-fixer per `references/brief.md`, and the same
 check red 2 rounds in a row is stuck (Failures). No check at all is neither:
 a `CONFLICTING` PR gets no CI, so rebase it; else a recorded answer or ruling
 on going without CI stands, or `state ask --kind <K>` it. Green: `state record task <id> review <url>`,
@@ -452,7 +452,7 @@ yours and the children's, IMPORTANT ones first, each in bold.
   Its "Decided without you" rolls up every child PR's IMPORTANT rulings, in
   bold, the same way.
   Add its task (Breakdown) with `--base on_default --branch epic/<name>`
-  and a `--worktree`, so a fixer can rebase it. Join the merged children's
+  and a `--worktree`, so a ci-fixer can rebase it. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
   CI, the queue and the merge loop like any PR: the user reviews it and
   approves. Its queue entry summarises per child: PR link, what, rulings.
@@ -556,9 +556,9 @@ with the session, so:
 3. With `restarted` logged, `state next` prints `RESUME` for each child that
    lost its agent: `state record resumed <child>`, then a fresh agent of the
    role it names, with its spawn prompt; its `state init` line resumes its
-   run. A fixer whose `<head>` is no longer the live head pushed: a rebase
+   run. A ci-fixer whose `<head>` is no longer the live head pushed: a rebase
    takes Rebase in
-   `${CLAUDE_SKILL_DIR}/references/merge.md`, any other CI; any other fixer: a
+   `${CLAUDE_SKILL_DIR}/references/merge.md`, any other CI; a fixer: a
    fresh one. A lost session costs no try: each child keeps its run.
 4. Act on the held wakes of each task with no agent, and on each approval of
    a `review` task. Ask every pending question again, resend the queue, and

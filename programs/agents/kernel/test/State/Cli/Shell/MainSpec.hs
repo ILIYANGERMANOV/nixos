@@ -52,7 +52,9 @@ import State.Run.RunGen (
     taskAddArgs,
  )
 import State.Show (timeText, tshow)
-import State.Step.Artifact (shellPath)
+import State.Step.Artifact (Sha (..), shellPath)
+import State.Step.Ship (Sing (SimplifyPR))
+import State.Table qualified as Table
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -663,6 +665,31 @@ spec = describe "state over the doubles" $ do
                                        [ "fix: state handback implementer < <the hand-back, its Touches: line bare names only, comma-separated: interface, data-model, auth or none>"
                                        ]
                                    )
+                    loggedEvents world `shouldReturn` untouched
+
+            it
+                "refuses a Simplify hand-back with Simplified: on line 1, its fix showing the trailer last with the head sha"
+                $ \world -> do
+                    _ <- drive world toSimplifyPr
+                    Sha sha <- headOf . (.commits) <$> readIORef world
+                    untouched <- loggedEvents world
+
+                    ran <-
+                        stateIn
+                            world
+                            (encodeUtf8 ("READY Simplified: " <> sha <> "\n"))
+                            ["handback", "pr-simplifier"]
+
+                    -- The shape comes from the simplify_pr task (flows/steps.nix), so the
+                    -- refusal and the task cannot drift apart.
+                    let asked = snd (Text.breakOnEnd "Hand back " (Table.row table SimplifyPR).task)
+                        shape =
+                            Text.replace
+                                "<head sha>"
+                                sha
+                                (Text.dropWhileEnd (== '.') (Text.filter (/= '`') asked))
+                    (ran.code, drop 1 ran.err)
+                        `shouldBe` (2, ["fix: state handback pr-simplifier < <the hand-back, " <> shape <> ">"])
                     loggedEvents world `shouldReturn` untouched
 
             it "refuses a hand-back that is not UTF-8, with exit 2" $ \world -> do
@@ -2254,6 +2281,21 @@ spec = describe "state over the doubles" $ do
                 take 1 brief `shouldBe` ["## refactor"]
                 brief `shouldSatisfy` (stopRule `isSuffixOf`)
 
+            it "gives each PR-body writer and the ci-fixer the stop rule" $ \world -> do
+                _ <- drive world []
+
+                stopRule <- succeeded =<< state world ["render", "stop-rule"]
+                briefs <-
+                    traverse
+                        (\(role, step) -> succeeded =<< state world ["brief", role, "--section", step])
+                        [ ("pr-describer", "describe")
+                        , ("pr-visualizer", "visual")
+                        , ("pr-simplifier", "simplify_pr")
+                        , ("ci-fixer", "fix_pr")
+                        ]
+
+                briefs `shouldSatisfy` all (stopRule `isSuffixOf`)
+
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
@@ -2542,9 +2584,9 @@ trivialPath =
             <> [ Record ["skip_refactor.skip"]
                , ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               , Handback "fixer" simplified
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
+               , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrl]
                ]
