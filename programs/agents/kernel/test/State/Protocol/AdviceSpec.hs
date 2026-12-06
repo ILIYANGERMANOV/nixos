@@ -25,6 +25,7 @@ import State.Run.Ask (
     Refusal (MustAnswer),
     Route (..),
     Weight (..),
+    principalShape,
  )
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
@@ -158,6 +159,27 @@ spec = describe "State.Protocol.Advice" $ do
                            , Left "gh pr view: error connecting to api.github.com"
                            , Left "gh pr view printed no PR: Error in $: unknown PR state LOCKED"
                            ]
+
+    describe "prRef" $ do
+        it "reads the PR a review reviews by its URL, whatever its shape" . hedgehog $ do
+            begun <- forAll genStart
+            url <- forAll (Url <$> genText)
+            let shape = principalShape begun.principal
+            cover 10 "a round" (shape /= OwnPr)
+            cover 10 "its own PR" (shape == OwnPr)
+            prRef (Reviews (ReviewsPr url)) shape === PrAt url
+
+        it "reads what the shape names for any other run" . hedgehog $ do
+            begun <- forAll genStart
+            let shape = principalShape begun.principal
+            cover 10 "a review of a base" $ case begun.flow of
+                Reviews (ReviewsFrom _) -> True
+                Reviews (ReviewsPr _) -> False
+                Leads _ -> False
+            case begun.flow of
+                Reviews (ReviewsPr _) -> pure ()
+                Reviews (ReviewsFrom _) -> prRef begun.flow shape === byShape shape
+                Leads _ -> prRef begun.flow shape === byShape shape
 
     describe "fuel" $ do
         it "advises a root's Fuel step first, the user asked only when no Fuel is given" $
@@ -1434,3 +1456,9 @@ confirming = \case
     ByRole parent shape _ -> ByRole parent shape ChildConfirms
     ByUser shape -> ByUser shape
     ByCaller shape -> ByCaller shape
+
+-- | The PR a shape names: a round's by URL, a run's own its branch's.
+byShape :: Shape -> PrRef
+byShape = \case
+    OwnPr -> BranchPr
+    RoundOn url -> PrAt url

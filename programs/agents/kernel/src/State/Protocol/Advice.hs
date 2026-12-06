@@ -10,6 +10,8 @@ module State.Protocol.Advice (
     PullRequest (..),
     Readiness (..),
     PrView (..),
+    PrRef (..),
+    prRef,
     prViewFields,
     pullRequestOf,
     Advice (..),
@@ -198,6 +200,7 @@ import State.Run.Event (
     RunId,
     RunLabel,
     Said (..),
+    Shape (..),
     Slice (..),
     SliceId,
     Start (..),
@@ -337,6 +340,26 @@ seconds, failed with its stderr, or printed its JSON.
 -}
 data PrView = PrViewTimedOut Int | PrViewFailed Text | PrViewPrinted Text
     deriving stock (Eq, Show)
+
+{- | The PR @gh pr view@ reads: the current branch's, or the one a URL
+names, which needs no branch checked out.
+-}
+data PrRef = BranchPr | PrAt Url
+    deriving stock (Eq, Show)
+
+{- | The PR a run's sync reads. A review of a PR reads that PR, whatever
+its shape: it runs on a detached HEAD in its own worktree. Any other run
+reads what its shape names: its branch's PR, or its round's.
+-}
+prRef :: RunFlow -> Shape -> PrRef
+prRef flow runShape = case flow of
+    Reviews (ReviewsPr url) -> PrAt url
+    Reviews (ReviewsFrom _) -> byShape
+    Leads _ -> byShape
+  where
+    byShape = case runShape of
+        OwnPr -> BranchPr
+        RoundOn url -> PrAt url
 
 -- | The fields 'pullRequestOf' reads, as @gh pr view --json@ takes them.
 prViewFields :: Text
