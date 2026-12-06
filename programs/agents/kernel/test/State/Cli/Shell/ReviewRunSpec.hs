@@ -40,7 +40,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             succeeded =<< state world ["record", "tier.done", "code", "--changes-model"]
         advice <- succeeded =<< state world ["next"]
         filter ("  locked reviewers" `Text.isPrefixOf`) advice
-            `shouldBe` ["  locked reviewers the kernel seeds, never dropped: blockers, house-rules"]
+            `shouldBe` [ "  locked reviewers the kernel seeds, never dropped: blockers, house-rules, data-model, scream"
+                       ]
         advice `shouldContain` ["  with no requirement group, also regressions"]
 
     it "refuses a review run with no target, logging no run" $ \world -> do
@@ -73,7 +74,10 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 busy <- succeeded =<< state world ["next"]
                 _ <-
                     succeeded
-                        =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nNo blockers.\n")
+                        =<< hook
+                            world
+                            "handback"
+                            (handedBackBy "blockers-reviewer" "a1" "READY\nNo blockers.\n")
                 _ <-
                     succeeded
                         =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nR2 unmet.\n")
@@ -100,7 +104,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` ["reviewer_planted", "reviewer_planted", "group.done"]
                 take 1 busy `shouldBe` ["RUN wait for each reviewer"]
                 filter ("SPAWN " `Text.isPrefixOf`) advised
-                    `shouldBe` [ "SPAWN reviewer --reviewer blockers background: no"
+                    `shouldBe` [ "SPAWN blockers-reviewer --reviewer blockers background: no"
                                , "SPAWN reviewer --reviewer G1 background: no"
                                ]
                 (locked.code, take 1 locked.err)
@@ -195,7 +199,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                 spawnReviewer world "a1" "blockers"
                 _ <-
                     succeeded
-                        =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+                        =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
                 spawnReviewer world "a2" "G1"
                 waiting <- succeeded =<< state world ["next"]
                 _ <-
@@ -235,17 +239,32 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                    ]
                                )
 
-        it "takes a reviewer family member's hand-back by hand, naming its reviewer" $ \world -> do
-            joinFamily world "security-reviewer" "reviewer"
+        it "takes a lane role's hand-back by hand, naming its lane" $ \world -> do
             grouped world
-            spawnReviewerAs world "security-reviewer" "a1" "blockers"
+            spawnReviewer world "a1" "blockers"
             handed <-
                 stateIn
                     world
                     "READY\nOk.\n"
-                    ["handback", "security-reviewer", "--reviewer", "blockers"]
+                    ["handback", "blockers-reviewer", "--reviewer", "blockers"]
 
             handed.code `shouldBe` 0
+
+        it "refuses a hand-back by hand naming another lane than its role's" $ \world -> do
+            grouped world
+            spawnReviewer world "a1" "blockers"
+            refused <-
+                stateIn
+                    world
+                    "READY\nOk.\n"
+                    ["handback", "tests-reviewer", "--reviewer", "blockers"]
+
+            (refused.code, take 1 refused.err)
+                `shouldBe` ( 2
+                           ,
+                               [ "state handback: --reviewer blockers - only the role a reviewer runs as ends it: state handback blockers-reviewer --reviewer blockers"
+                               ]
+                           )
 
         it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
             atGroup world
@@ -254,7 +273,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             spawnReviewer world "a2" "G1"
             _ <-
                 succeeded
-                    =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
             _ <-
                 succeeded
                     =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
@@ -407,7 +426,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             spawnReviewer world "a2" "G1"
             _ <-
                 succeeded
-                    =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
             _ <-
                 succeeded
                     =<< hook world "handback" (handedBackBy "reviewer" "a2" "READY\nOk.\n")
@@ -422,7 +441,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             spawnReviewer world "a1" "blockers"
             _ <-
                 succeeded
-                    =<< hook world "handback" (handedBackBy "reviewer" "a1" "READY\nOk.\n")
+                    =<< hook world "handback" (handedBackBy "blockers-reviewer" "a1" "READY\nOk.\n")
             again <- leadHandsBack world "blockers" "READY\nOk.\n"
 
             again
@@ -435,7 +454,8 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             grouped world
             spawnReviewer world "a1" "blockers"
             _ <- leadHandsBack world "blockers" "READY\nOk.\n"
-            late <- hook world "handback" (handedBackBy "reviewer" "a1" "FAILED\nlate.\n")
+            late <-
+                hook world "handback" (handedBackBy "blockers-reviewer" "a1" "FAILED\nlate.\n")
             listed <- reviewerLines world
 
             (late.code, late.out, late.err) `shouldBe` (0, [], [])
@@ -458,7 +478,7 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
             (refused.code, take 1 refused.err)
                 `shouldBe` ( 2
                            ,
-                               [ "state handback: --reviewer G1 - only a reviewer's hand-back ends a reviewer: state handback reviewer --reviewer <id>"
+                               [ "state handback: --reviewer G1 - only the role a reviewer runs as ends it: state handback reviewer --reviewer G1"
                                ]
                            )
 
@@ -480,7 +500,7 @@ grouped world = do
 leadHandsBack :: IORef World -> Text -> ByteString -> IO [Text]
 leadHandsBack world reviewer report =
     succeeded
-        =<< stateIn world report ["handback", "reviewer", "--reviewer", reviewer]
+        =<< stateIn world report ["handback", reviewerRole reviewer, "--reviewer", reviewer]
 
 -- | How many lines of this event type the run's log holds.
 count :: Text -> IORef World -> IO Int
@@ -488,7 +508,7 @@ count kind world = length . filter (== kind) <$> loggedEvents world
 
 -- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
 spawnReviewer :: IORef World -> Text -> Text -> IO ()
-spawnReviewer world = spawnReviewerAs world "reviewer"
+spawnReviewer world agent reviewer = spawnReviewerAs world (reviewerRole reviewer) agent reviewer
 
 -- | 'spawnReviewer' of an agent of this role.
 spawnReviewerAs :: IORef World -> Text -> Text -> Text -> IO ()

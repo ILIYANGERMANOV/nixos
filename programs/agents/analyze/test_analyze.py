@@ -1523,6 +1523,36 @@ class TestReviewYield:
         assert cells("requirement") == ["1", "0", "0", "0", "0", "0", "1"]
         assert cells("blockers") == ["1", "0", "0", "0", "0", "0", "0"]
 
+    @pytest.mark.parametrize(
+        ("description", "role"),
+        [
+            ("House-rules reviewer", "house rules"),
+            ("Data-model reviewer", "data model"),
+            ("Scream reviewer", "scream"),
+        ],
+    )
+    def test_rule_lanes_are_counted_apart(
+        self, home: Home, description: str, role: str
+    ) -> None:
+        # Given: a review agent and one inner agent of a rule lane
+        home.session(
+            "s1",
+            idle_main(),
+            {
+                "r": worker(
+                    "Review", subagent(REVIEW_BRIEF).handback(7, REVIEW_REPORT)
+                ),
+                "l": worker(
+                    description,
+                    subagent("the bar", parent_agent="r").handback(7, "NONE"),
+                ),
+            },
+        )
+        # When
+        report = home.report()
+        # Then: the lane has its own row
+        assert row(report, "review-agents", role)[1] == "1"
+
 
 class TestAfterHandback:
     def test_only_prompts_after_the_first_gh_pr_ready_count(self, home: Home) -> None:

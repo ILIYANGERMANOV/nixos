@@ -2367,7 +2367,12 @@ spec = describe "state over the doubles" $ do
                             ]
 
                     [(r.code, r.out) | r <- ran]
-                        `shouldBe` [ (0, ["locked reviewers: blockers (deep), regressions, house-rules"])
+                        `shouldBe` [
+                                       ( 0
+                                       ,
+                                           [ "locked reviewers: blockers (deep), regressions, house-rules, data-model, scream"
+                                           ]
+                                       )
                                    , (0, ["locked reviewers: blockers"])
                                    , (0, ["locked reviewers: none - you sweep the diff alone"])
                                    ]

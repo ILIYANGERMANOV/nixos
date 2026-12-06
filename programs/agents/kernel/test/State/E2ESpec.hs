@@ -34,6 +34,7 @@ import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
+import State.Cli.Shell.World (reviewerRole)
 import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
@@ -4958,7 +4959,11 @@ reviewedIn bin lead groups judgement = do
                     bin
                     lead
                     "READY\nReviewed.\n"
-                    ["handback", "reviewer", "--reviewer", reviewer]
+                    [ "handback"
+                    , Text.unpack (reviewerRole (Text.pack reviewer))
+                    , "--reviewer"
+                    , reviewer
+                    ]
         )
         reviewers
     mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]

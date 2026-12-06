@@ -27,6 +27,7 @@ module State.Cli.Shell.World (
     tenXAtFanOutBy,
     childRun,
     childReview,
+    reviewerRole,
     childJudged,
     plantedReviewers,
     delegating,
@@ -160,8 +161,10 @@ import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
 import Effects.Store.Connection (OpenRefusal)
+import State.Category.Flow (roleText)
 import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
+import State.Review.Reviewer (parseReviewerId)
 import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
@@ -180,6 +183,7 @@ import State.Run.Event (
     runIdText,
  )
 import State.Run.RunGen (breakdownArgs, plainTask)
+import State.Run.Work.Reviewer qualified as Reviewer
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (splitDirectories, (</>))
@@ -505,7 +509,7 @@ childJudged world parent groups judgement = do
                 =<< stateIn
                     world
                     "READY\nReviewed.\n"
-                    ["handback", "reviewer", "--reviewer", reviewer]
+                    ["handback", reviewerRole reviewer, "--reviewer", reviewer]
         )
         reviewers
     _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
@@ -516,6 +520,14 @@ plantedReviewers :: [Text] -> [Text]
 plantedReviewers = concatMap $ \line -> case Text.words line of
     "reviewer" : reviewer : _ -> [reviewer]
     _ -> []
+
+-- | The role a reviewer of this id runs as, as its SPAWN names it.
+reviewerRole :: Text -> Text
+reviewerRole reviewer =
+    maybe
+        (error ("no reviewer id: " <> Text.unpack reviewer))
+        (roleText . Reviewer.roleOf)
+        (parseReviewerId reviewer)
 
 -- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text

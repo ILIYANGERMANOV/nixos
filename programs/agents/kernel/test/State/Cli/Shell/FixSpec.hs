@@ -637,7 +637,7 @@ judgingIn world groups = do
             =<< stateIn
                 world
                 "READY\nReviewed.\n"
-                ["handback", "reviewer", "--reviewer", reviewer]
+                ["handback", reviewerRole reviewer, "--reviewer", reviewer]
 
 -- | The call refused with this code, then its first fix line run as written.
 fixedAfter :: IORef World -> Text -> [Text] -> IO ()
