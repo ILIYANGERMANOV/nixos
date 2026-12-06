@@ -1,6 +1,7 @@
 # Instructions as a monoid. A fragment is one prose file at one layer; an
-# instructions value is two ordered sets of fragments: `forAll` reaches every
-# agent, subagent roles included, and `forLead` only the agent leading a session.
+# instructions value is three ordered sets of fragments: `forAll` reaches every
+# agent, subagent roles included, `forLead` only the agent leading a session,
+# and `forRole` only the subagent roles.
 #
 # `append` concatenates each set and keeps the first occurrence, so `empty` is
 # its identity and appending a value to itself changes nothing. The render sorts
@@ -29,10 +30,12 @@ let
     {
       forAll ? [ ],
       forLead ? [ ],
+      forRole ? [ ],
     }:
     {
       forAll = lib.unique forAll;
       forLead = lib.unique forLead;
+      forRole = lib.unique forRole;
     };
 
   empty = mkInstructions { };
@@ -42,13 +45,16 @@ let
     mkInstructions {
       forAll = a.forAll ++ b.forAll;
       forLead = a.forLead ++ b.forLead;
+      forRole = a.forRole ++ b.forRole;
     };
 
   # The agent leading a session.
   renderLead = instructions: render (instructions.forAll ++ instructions.forLead);
 
-  # A subagent role: `forAll`, then its own fragments (its prose and topics).
-  renderRole = instructions: fragments: render (instructions.forAll ++ fragments);
+  # A subagent role: `forAll`, `forRole`, then its own fragments (its prose and
+  # topics).
+  renderRole =
+    instructions: fragments: render (instructions.forAll ++ instructions.forRole ++ fragments);
 
   # The files of these fragments, in layer order, with a blank line between
   # each two: every fragment ends in one newline, so `partBreak` adds the blank
@@ -84,7 +90,10 @@ let
           (at "topic" "t")
         ];
       };
-      c = mkInstructions { forLead = [ (at "context" "c") ]; };
+      c = mkInstructions {
+        forLead = [ (at "context" "c") ];
+        forRole = [ (at "agent" "w") ];
+      };
       throws = import ./throws.nix;
     in
     assert lib.assertMsg (append empty a == a) "instructions: empty is not a left identity";
@@ -109,7 +118,18 @@ let
         partBreak
         "/t.md"
       ]
-    ) "instructions: the lead render is not sorted by layer";
+    ) "instructions: the lead render is not sorted by layer, or holds forRole";
+    assert lib.assertMsg (
+      renderRole (append b c) [ (at "role" "r1") ] == [
+        "/a.md"
+        partBreak
+        "/w.md"
+        partBreak
+        "/r1.md"
+        partBreak
+        "/t.md"
+      ]
+    ) "instructions: the role render does not hold forAll then forRole, or holds forLead";
     assert lib.assertMsg (
       renderRole b [
         (at "role" "r2")

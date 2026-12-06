@@ -27,9 +27,9 @@ who owns each decision.
   it prints:
   - `ASK user`: notify the user, then the question as your final text, as
     the Asking rules say; then `state answer <qid> <answer>`.
-  - `ANSWER yourself` or `RUN state rule ...`: when your row in the kinds
-    table answers, `state rule <qid> --answer <a> --why <w> --cost <c>`; else
-    `state forward <qid>`, and do what that prints.
+  - `ANSWER yourself` or `RUN state rule ...`: `state rule <qid> --answer <a>
+    --why <w> --cost <c>` when your row answers or your plan is confirmed;
+    else `state forward <qid>`, and do what that prints.
   - `HANDBACK <line>`: end your turn with `<line>` and the lines under it
     (`Run:`, `Ruling`), then your last finished step and the head SHA, all
     work pushed. Resumed with the answer: record it if `state next` says. After
@@ -38,13 +38,14 @@ who owns each decision.
 
   This covers user-facing wording and naming you are unsure of (slash
   commands, labels); mechanical internal names are yours.
-  Told to use your own judgment, you rule the rest and record each ruling,
-  with its reason, in the PR body's "Decided without you".
+  Once your plan is confirmed, or told to use your judgment, decide, never
+  ask the user; `--important` flags a dangerous ruling (blockers.md). Each
+  ruling goes in the PR body's "Decided without you", IMPORTANT ones first, each in bold.
 - **Facts are yours.** Research facts with researchers. Only you spawn them;
   workers never do.
-- **Workers stop on a blocker.** `state brief <role>` prints the stop rule into
-  every implementer, refactorer and fixer brief, and the plan-wrong line into a
-  review-lead's.
+- **Workers stop on a blocker.** The brief a worker gets at its start holds
+  the stop rule for an implementer, refactorer and fixer, and the plan-wrong
+  line for a review-lead.
 - **`state` holds the record and the mechanics** (`state help`, `state <command> --help`). With no
   `state init` line in your brief, run `state init --notes /tmp/engineer-<owner>-<repo>-<slug>/`, plus `--goal '<the request, word for word>'`, `--pr <url>` on an existing PR, `--child` as a subagent,
   the slug the branch name (on `--pr`, the PR's head branch), each character but `[A-Za-z0-9._-]` a `-`. Then loop:
@@ -53,7 +54,7 @@ who owns each decision.
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is `state brief <role> [--slice <id>]` plus the step's own part below |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>`, in the background or not as it says; its prompt is the step's own part below, plus a `Slice: <id>` line for `--slice <id>`; the worker gets its `state brief` at its start, so the prompt never repeats it |
   | `ASK <Kind> <what>` | the Ask rule above |
   | `ASK <Kind> <qid>: <q>` | asked and the user's: the `ASK user` rule |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -71,8 +72,8 @@ who owns each decision.
   diff against `origin/<base>`: `refactor` gets that base ref,
   `pragmatic-review` the PR URL, `pr-description` the base ref. Every prompt
   you write carries the worktree path and the base.
-- **Fuel** is in your instructions. Your row in the Fuel table says what
-  each step runs. A run you start stops at `fuel` first: a `Fuel:` line in
+- **Fuel** is in your instructions. Your Fuel rows, below, say what each
+  step runs. A run you start stops at `fuel` first: a `Fuel:` line in
   your prompt is `state record fuel.set <level>`. Else ask Fuel in one
   `Confirm` question, Max recommended; a re-plan keeps it. A child run
   whose `state init` line names `--task` starts at `gather`, its Fuel already
@@ -87,8 +88,10 @@ who owns each decision.
   the run relies on: the notes file is `--kind notes`, a researcher's file
   `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line and rerun it. Then hand back, or
-  with no parent tell the user `/engineer resume <run>`.
+  "<step>"`; refused, run each `fix:` line and rerun it. Then run the whole
+  `RUN` line the handover ends with in Bash, as written: it launches the
+  successor. Only when it ends with no launch line, hand back, or with no
+  parent tell the user `/engineer resume <run>`.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
@@ -109,13 +112,28 @@ who owns each decision.
   `gh pr checks <n>` once, then act or end the turn. Never in a loop.
 - **Least overhead.** One PR and few commits is fine. Shape commits and the PR
   however is easiest and safest, unless the user asks otherwise.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) as you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known
-  (`state record --help`). Refusals, overrides, voids and stuck questions
-  are logged as events.
 - **Facts.** `user_needed`, `instructed`, `stopgap` last:
   `state record --help`.
+
+## Fuel rows
+
+Your Fuel rows: how many agents, questions and rounds each step gets, and
+which steps run, by the Fuel your run records.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Researchers | 1 for all | up to 10 | one per group |
+| Interview questions | up to 15 | up to 60 | up to 200 |
+| Questions | up to 10 | up to 20 | up to 50 |
+| Plan rounds | up to 5 | up to 10 | up to 30 |
+| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 8 |
+| Skippable when trivial | `refine`, `refactor` | none | none |
+| Refactor | unless trivial | above about 100 changed lines | always |
+| Skill dry run | new or rewritten skill | new or rewritten skill | any skill change |
+| Slices per plan | up to 8 | up to 20 | up to 100 |
+| Retries per slice | up to 1 | up to 2 | up to 5 |
+| Successors per slice | up to 3 | up to 6 | up to 20 |
+| Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 
 ## States
 
@@ -191,9 +209,9 @@ Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
 the external systems, the standards that apply. Plan the topics from the
 prompt and file names (`rg -l`, `ls`), never by reading the files. One researcher per group, in parallel, as many as your
-Fuel row's Researchers, each prompt `state brief
-researcher` filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md`
-says. An answer that opens a new fact gap gets research too.
+Researchers Fuel row allows, each prompt filled in as `## Callers` in
+`~/.claude/skills/researcher/SKILL.md` says. An answer that opens a new fact
+gap gets research too.
 
 Gather is a choice, one pick at a time, in any order, as `state next` lists
 it. `gather.enough` waits until every open researcher handed back, then
@@ -250,7 +268,7 @@ a `Round on PR:` brief) stays on the PR's branch, opens no PR:
 one-line brief names the targeted checks (never the full check) and the
 notes sections it needs. Slices editing the same files get an edge.
 
-**Implement.** Each slice's prompt adds its worktree and branch, cut from
+**Implement.** Each slice's prompt also names its worktree and branch, cut from
 the PR branch once all it waits on merged, and its sha before they merged.
 Merge a slice `state next` calls done, push the PR branch, `state slice
 merged <id> <sha>`, then remove its worktree and branch. Resolve a conflict there or in a new slice. To steer a
@@ -291,10 +309,8 @@ and CI runs.
   `--org <owner>` for an org repository).
   A missing secret is a `Security` question.
 - On green and simplified, `gh pr ready <n>`, then, in a run with no parent,
-  notify, pasting the body's `## What & Why` and optional next
-  steps: `/qa <PR>` in a fresh session for a UI or
-  runtime change, `/chief feedback for <PR>: ...` for a review or
-  feedback, and `/address-pr-feedback <PR>` when others commented. Only
-  the user runs them.
+  notify, pasting the body's `## What & Why` and, for a UI or runtime
+  change, the optional next step `/qa <PR>` in a fresh session. Only the
+  user runs it.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.

@@ -5,8 +5,10 @@ and every failure in the shape the @/self-improve@ analyzer parses:
 -}
 module State.Cli.Command (
     Command (..),
+    WakeStep (..),
     Until (seq),
     RunCommand (..),
+    Retrying (..),
     Location (..),
     locationOf,
     BriefPart (..),
@@ -27,11 +29,11 @@ module State.Cli.Command (
     initFix,
     pathWord,
     resumeInit,
+    reopenInit,
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
     untargetedReview,
-    chiefInitFix,
     CommandRefusal (..),
     refusedNote,
     explainRefusal,
@@ -44,9 +46,11 @@ module State.Cli.Command (
     openQid,
     notOpenYet,
     retryOf,
+    reopenedAlready,
     answeredQid,
     notStarted,
     help,
+    roleFamilies,
 ) where
 
 import Control.Applicative (many, optional, some, (<**>), (<|>))
@@ -118,6 +122,7 @@ import State.Cli.Query (
     parseSince,
     reportName,
  )
+import State.Cli.Render (FuelRole, fuelRoleName, fuelRoles)
 import State.FlowName (ledOf)
 import State.Protocol.Hook (HookName, hookName, hookPurpose)
 import State.Protocol.Record (
@@ -163,6 +168,7 @@ import State.Run.Ask (
     Question (..),
     Reply (..),
     Route (..),
+    Weight (..),
     kindName,
     parseOneLine,
     parseQId,
@@ -170,7 +176,13 @@ import State.Run.Ask (
     replyWords,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Codec (areaText, handoverReasonText, judgementText, reasonText)
+import State.Run.Codec (
+    areaText,
+    handoverReasonText,
+    judgementText,
+    reasonText,
+    stopText,
+ )
 import State.Run.Codec qualified as Codec
 import State.Run.Epic (EpicMove (..))
 import State.Run.Epic qualified as Epic
@@ -206,19 +218,21 @@ import State.Run.Event (
     Stop (..),
     Task (..),
     TaskId (..),
-    TaskNo,
     TaskState (Kept),
     Verbatim,
     parseRunId,
     parseRunLabel,
-    parseTaskNo,
     parseVerbatim,
     roleText,
     runIdText,
-    taskNoText,
  )
 import State.Run.Feedback qualified as Feedback
-import State.Run.Fold (Answer (about, given), Refusal (..), RunState (..))
+import State.Run.Fold (
+    Answer (about, given),
+    Barred (..),
+    Refusal (..),
+    RunState (..),
+ )
 import State.Run.Fold qualified as Fold
 import State.Run.Gap (GapMove)
 import State.Run.Gap qualified as Gap
@@ -231,6 +245,8 @@ import State.Run.Id (
     parseEventRef,
     sliceIdText,
  )
+import State.Run.Job (BriefPart (..))
+import State.Run.SelfResume (Successor (..))
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -263,35 +279,42 @@ import State.Step.Artifact (
  )
 import State.Step.Artifact qualified as Artifact
 import State.Step.Catalog (shownEdges)
-import State.Table (Steps, agentRoles)
+import State.Table (Steps, agentRoles, families, familyOf)
 import System.FilePath (dropTrailingPathSeparator, normalise)
 import Text.Read (readMaybe)
 
 data Command
     = Init InitArgs
     | {- | The run takes over at this worktree, moving here if it is elsewhere,
-      its lost notes restored, and binds the caller.
+      its lost notes restored, and binds the caller; a stopped run reopened
+      first, saying why (@--reopen@).
       -}
-      InitResume RunId
+      InitResume RunId (Maybe Text)
     | {- | The hand-back on stdin, from this role, of this child run when it
       names none, and of the node its worker worked.
       -}
       HandbackOf AgentRole (Maybe RunId) (Maybe Worked)
     | Next
     | Render Block FlowName
+    | -- | A role's Fuel rows: no flow's whole table, so each role pastes only its own.
+      RenderFuel FuelRole
     | Help
+    | -- | Each role the installed @state@ lists and its family.
+      ListRoles
     | -- | The worktree's run moves to the worktree at this directory; its notes stay.
       Move FilePath
     | -- | A run's events as stored, one envelope per line, in seq order.
       Dump RunId
-    | {- | The chief's request in focus waits, saying where it stands when it
-      recorded work; this waiting request takes the focus, else a new one.
-      -}
-      Focus (Maybe TaskNo) (Maybe OneLine)
-    | -- | A card per request of the chief's run, and per child run.
+    | -- | The run's reviewers, and a line per child run.
       Tasks
     | -- | The worktree's run hands over to a fresh agent, its changed files registered again first.
       HandOver Handover
+    | -- | Whether a successor session, as the launcher names it, may take the worktree's run on after its handover.
+      RelaySuccessor Successor
+    | -- | The predecessor session of the worktree's run ended, after its successor started.
+      RelayEnded
+    | -- | A sleeper the lead's turn end armed: its arming, or its check ("State.Run.Wake").
+      Wake WakeStep
     | -- | The artifact a run logged at this seq: its bytes, its URL, or why neither.
       ShowArtifact EventRef
     | {- | A file or URL the worktree's run registers, derived from its
@@ -324,12 +347,26 @@ counts from 1, as the log's first line is its @started@.
 newtype Until = Until {seq :: Natural}
     deriving stock (Eq, Show)
 
+{- | A sleeper's moves: armed as the lead's turn ends, its polls for a child
+the lead spawned that ended since, then its check.
+-}
+data WakeStep = Arm | Poll | Check
+    deriving stock (Eq, Show)
+
+-- | How a retry takes the task again: a new child, or the stopped one reopened under its id.
+data Retrying = Afresh | Reopen
+    deriving stock (Eq, Show)
+
 -- | A command on the worktree's run, read and written under the log's lock.
 data RunCommand
     = Record Recording
     | -- | An event the grammar lacks, refused with the events the run takes where it is.
       RecordUnknown Text
     | Brief AgentRole BriefPart
+    | {- | The brief of the one open worker of the run, as a worker's start
+      is given it; refused with a @state brief@ line per job when several are open.
+      -}
+      BriefSelf
     | ShowRun
     | Override StateName Text
     | -- | The line of this seq is void, and why.
@@ -342,14 +379,14 @@ data RunCommand
       RuleOn Text Raise Proposal
     | Forward Text Raise
     | -- | A stopped child's task taken again: its stop triaged as Stuck and ruled a retry, and why.
-      Retry TaskId OneLine
+      Retry TaskId Retrying OneLine
     | -- | The answer that came down; by the run's principal unless named.
       Answer Text Reply (Maybe Above)
     | -- | A pending question left open for a later answer, and why.
       Park Text OneLine
     | StopRun Stop
     | Pending
-    | -- | The live requirements, as the file pragmatic-review reads.
+    | -- | The run's live requirements (a review child: its parent's).
       ListRequirements
     | -- | A note under its topic, then its text and labels.
       NoteOn Text Text (Set RunLabel)
@@ -364,12 +401,6 @@ data Location path = AtUrl UrlKind Uri | AtPath FileKind path
 
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
 data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
-    deriving stock (Eq, Show)
-
-{- | What of a role's brief to print: all of it, with a child engineer's
-task or an implementer's slice, or one step's section.
--}
-data BriefPart = Whole (Maybe TaskId) | OfSlice SliceId | Section StateName
     deriving stock (Eq, Show)
 
 {- | A child's flow, when not named, is its parent's fan-out's; a top run's
@@ -406,13 +437,13 @@ data AnswerMode = AsChosen | AsOther | AsPark
 -- | What @state render@ prints: each a block the skills paste.
 data Block
     = States
-    | FuelRows
     | Mermaid
     | Kinds
     | StopRule
     | PlanWrong
     | HooksRule
     | InitLine
+    | Gaps
     deriving stock (Eq, Show, Enum, Bounded)
 
 {- | Why a command did nothing, as @state <sub>: what - why@ and a @fix:@
@@ -451,6 +482,10 @@ worktree, and binds the session that runs it: only init's output binds (the
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run
 
+-- | 'resumeInit' of a stopped run, which it reopens saying why: the why a shell word.
+reopenInit :: RunId -> Text -> Text
+reopenInit run why = resumeInit run <> " --reopen " <> why
+
 -- | A path as a shell line reads it back: bare when it can be, else single-quoted.
 pathWord :: FilePath -> Text
 pathWord path = case shellPath path of
@@ -480,10 +515,6 @@ untargetedReview =
         "--flow review"
         "a review run reviews a PR or a diff: name --pr <url> or --base <ref>"
         reviewInitFix
-
--- | The chief's @state init@ line: one run holds every request of the session.
-chiefInitFix :: Text
-chiefInitFix = "state init --notes /tmp/chief-<owner>-<repo>-<slug>/ --flow chief"
 
 {- | Help asked for, or argv the grammar rejects: optparse's verdict. Its
 exit code tells the two apart, so the shell, which owns exit codes, renders it.
@@ -547,6 +578,14 @@ help steps =
             )
         )
 
+{- | @state roles@: each role the installed @state@ lists, a line each,
+@<role> <family>@: a role runs its family's steps and joins its fans.
+-}
+roleFamilies :: Steps -> Text
+roleFamilies steps =
+    Text.unlines
+        [roleText member <> " " <> roleText family | (member, family) <- families steps]
+
 {- | optparse's own parse: a misuse prints its error, then the help of the
 command it reached, so @state record nope@ lists every event. The completion
 it answers is refused: this CLI offers none, and only a shell asks for it.
@@ -605,7 +644,7 @@ commandInfo steps scope =
         mconcat
             [ sub
                 "init"
-                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume"
+                "Start a run: a child of --parent, a round on --pr; or take a run over with --resume, a stopped one with --reopen"
                 (resumeArgs <|> initArgs)
             , Optparse.command
                 "record"
@@ -617,7 +656,7 @@ commandInfo steps scope =
                 )
             , sub "handback" "Record a role's hand-back, read from stdin" $
                 ( \role child worked ->
-                    knownRole anyRole role >>= \known ->
+                    knownRole steps anyRole role >>= \known ->
                         HandbackOf known
                             <$> traverse runId child
                             <*> traverse (workedBy known) worked
@@ -641,16 +680,28 @@ commandInfo steps scope =
                 "next"
                 "Print the next action, its facts and the step's task"
                 (pure (Right Next))
-            , sub "brief" "Print a role's brief, one section, or a child's task" $
-                (\role part -> OnRun <$> (Brief <$> knownRole anyRole role <*> part))
-                    <$> textArgument "<role>"
-                    <*> ( Right . Section . StateName
-                            <$> textOption "section" "<step>" "only the section of this step"
-                            <|> fmap OfSlice . sliceIdOf
-                                <$> textOption "slice" "<id>" "the slice an implementer works"
-                            <|> Right . Whole . fmap TaskId
-                                <$> optional (textOption "task" "<id>" "the task of the breakdown")
+            , sub
+                "brief"
+                "Print a role's brief, a part of it, or this worker's"
+                ( Right (OnRun BriefSelf)
+                    <$ Optparse.flag'
+                        ()
+                        ( Optparse.long "self"
+                            <> Optparse.help
+                                "the brief of the run's one open worker, else a state brief line per open job"
                         )
+                    <|> (\role part -> OnRun <$> (Brief <$> knownRole steps anyRole role <*> part))
+                        <$> textArgument "<role>"
+                        <*> ( Right . Section . StateName
+                                <$> textOption "section" "<step>" "only the section of this step"
+                                <|> fmap OfSlice . sliceIdOf
+                                    <$> textOption "slice" "<id>" "the slice an implementer works"
+                                <|> fmap OfReviewer . reviewerIdOf
+                                    <$> textOption "reviewer" "<id>" "the reviewer a reviewer works"
+                                <|> Right . Whole . fmap TaskId
+                                    <$> optional (textOption "task" "<id>" "the task of the breakdown")
+                            )
+                )
             , sub
                 "show"
                 "Print where the run is and what it holds"
@@ -672,13 +723,11 @@ commandInfo steps scope =
                 "Print a run's events, one JSON envelope per line"
                 (fmap Dump . runId <$> textArgument "<run>")
             , sub "render" "Print a block of the flow, as the skills paste it" $
-                ( \block flow ->
-                    Render
-                        <$> maybe (Right States) (named "block" (parseByName blockName)) block
-                        <*> flowOf flow
-                )
-                    <$> optional (textArgument (choices blockName))
+                renderOf
+                    <$> optional (textArgument (fuelBlock <> "|" <> choices blockName))
                     <*> optional flowOption
+                    <*> optional
+                        (textOption "role" fuelRoleChoices "whose Fuel rows (fuel only)")
             , freeText "ask" "Ask a question: the run's, a worker's or a child's" $
                 askOf
                     <$> textOption "kind" (choices kindName) "the question's kind"
@@ -693,7 +742,7 @@ commandInfo steps scope =
                     <*> labelsOption
                     <*> sentence "<question>"
             , sub "rule" "Rule on a question: the answer, why and its cost" $
-                ( \qid strays answer why cost basis raise ->
+                ( \qid strays answer why cost basis weight raise ->
                     OnRun
                         <$> ( RuleOn
                                 <$> oneWordEach qid strays
@@ -703,6 +752,7 @@ commandInfo steps scope =
                                         <*> oneLine why
                                         <*> oneLine cost
                                         <*> traverse basisOf basis
+                                        <*> pure weight
                                     )
                             )
                 )
@@ -718,10 +768,22 @@ commandInfo steps scope =
                             "<event-id>|obvious:<why>"
                             "the event that answered it, or why it is obvious"
                         )
+                    <*> Optparse.flag
+                        Routine
+                        Important
+                        ( Optparse.long "important"
+                            <> Optparse.help "listed first, bold in the PR body"
+                        )
                     <*> optional raiseOption
             , sub "retry" "Retry a stopped child's task, printing its brief" $
-                (\task why -> OnRun . Retry (TaskId task) <$> oneLine why)
+                (\task retrying why -> OnRun . Retry (TaskId task) retrying <$> oneLine why)
                     <$> textArgument "<task>"
+                    <*> Optparse.flag
+                        Afresh
+                        Reopen
+                        ( Optparse.long "reopen"
+                            <> Optparse.help "reopen the stopped child under its id, to go on where it stopped"
+                        )
                     <*> textOption "why" "<w>" "why another try may succeed"
             , sub "forward" "Forward a question up, to the parent run or the user" $
                 (\qid raise -> OnRun . Forward qid <$> raising raise)
@@ -756,20 +818,7 @@ commandInfo steps scope =
                 "pending"
                 "List the questions awaiting an answer"
                 (pure (Right (OnRun Pending)))
-            , sub "focus" "Turn to a waiting request, else a new one" $
-                ( \task summary ->
-                    Focus
-                        <$> traverse (named "request" parseTaskNo) task
-                        <*> traverse oneLine summary
-                )
-                    <$> optional (textArgument "<request>")
-                    <*> optional
-                        ( textOption
-                            "summary"
-                            "<line>"
-                            "where the request in focus stands, once it recorded work"
-                        )
-            , sub "tasks" "Print each request's card and each child run" (pure (Right Tasks))
+            , sub "tasks" "Print the run's reviewers and each child run" (pure (Right Tasks))
             , Optparse.command
                 "artifact"
                 ( Optparse.info
@@ -815,7 +864,7 @@ commandInfo steps scope =
                 (Optparse.hsubparser (requirementAdd <> requirementChange <> requirementDrop))
             , sub
                 "requirements"
-                "Print the requirements file pragmatic-review reads"
+                "Print the run's requirements (a review child: its parent's)"
                 (pure (Right (OnRun ListRequirements)))
             , freeText
                 "feedback"
@@ -871,6 +920,14 @@ commandInfo steps scope =
                     <*> textOption "summary" "<s>" "where the work stands"
                     <*> nextStep mempty
                     <*> many (nextStep Optparse.hidden)
+            , sub
+                "relay"
+                "Let a fresh session take the run on after its handover, or record its predecessor ended"
+                (Optparse.hsubparser (relaySuccessor <> relayEnded))
+            , sub
+                "wake"
+                "Arm a sleeper as the lead's turn ends, poll for a child's end, or check whether it wakes the lead"
+                (Optparse.hsubparser (wakeArm <> wakeEnded <> wakeCheck))
             , sub "resume" "Print the packet a fresh agent resumes the run from" $
                 (\run k -> Resume <$> traverse runId run <*> traverse untilOf k)
                     <$> optional (textArgument "<run>")
@@ -908,6 +965,7 @@ commandInfo steps scope =
                 "sql"
                 "Run one read-only SELECT on the run store, as TSV"
                 (Right . Sql <$> textArgument "<select>")
+            , sub "roles" "Print each role and its family" (pure (Right ListRoles))
             , sub "help" "Print this help" (pure (Right Help))
             ]
     reportOf kind =
@@ -1141,6 +1199,47 @@ commandInfo steps scope =
         sub "drop" "Drop a live requirement: its id is never used again" $
             fmap (OnRun . Record . Plain . RequirementDropped) . requirementIdOf
                 <$> textArgument "<id>"
+    relaySuccessor =
+        sub
+            "successor"
+            "Whether a successor session may start, recorded: exit 0 lets the launcher start it"
+            ( ( \name tmux platform -> RelaySuccessor <$> (Successor <$> name <*> tmux <*> platform)
+              )
+                <$> launcherField
+                    "session-name"
+                    "<name>"
+                    "the successor's Remote Control session name"
+                <*> launcherField "tmux-session" "<session>" "the tmux session it runs in"
+                <*> launcherField "platform" "<platform>" "the platform it starts on"
+            )
+    wakeArm =
+        sub
+            "arm"
+            "Arm the sleeper: exit 0 for a live run, logged; exit 1 for none, which needs no sleeper"
+            (pure (Right (Wake Arm)))
+    wakeEnded =
+        sub
+            "ended"
+            "Whether a child the lead spawned ended since the arm, read only: exit 0 names it; exit 1 for none"
+            (pure (Right (Wake Poll)))
+    wakeCheck =
+        sub
+            "check"
+            "Check the run, logged: exit 2 wakes the lead, with what to tell it on stderr; exit 0 lets it sleep"
+            (pure (Right (Wake Check)))
+    relayEnded =
+        sub
+            "ended"
+            "The predecessor session ended, after its successor started"
+            (pure (Right RelayEnded))
+    launcherField flag meta about =
+        ( \raw ->
+            parsedOr
+                ("--" <> Text.pack flag <> " " <> raw)
+                "one line, not blank"
+                (parseNonBlank raw)
+        )
+            <$> textOption flag meta about
     reviewerDrop =
         sub "drop" "Drop a group's reviewer, G<n>: its id is never used again" $
             fmap (OnRun . Record . Plain . ReviewerDropped) . reviewerIdOf
@@ -1152,11 +1251,12 @@ commandInfo steps scope =
             $ fmap (\reviewer -> OnRun (Record (Plain (ReviewerMoved reviewer ReviewerSent))))
                 . reviewerIdOf
                 <$> textArgument "<id>"
-    -- Only a reviewer works a reviewer; an implementer works a slice.
+    -- Only a reviewer's family works a reviewer; an implementer works a slice.
     workedBy role = \case
         Left raw -> WorkedSlice <$> sliceIdOf raw
         Right raw
-            | role == Reviewer.kind.worker -> WorkedReviewer <$> reviewerIdOf raw
+            | familyOf steps role == Reviewer.kind.worker ->
+                WorkedReviewer <$> reviewerIdOf raw
             | otherwise ->
                 Left
                     ( usage
@@ -1274,7 +1374,7 @@ commandInfo steps scope =
             OnRun
                 <$> ( AskFrom
                         <$> kindOf kind
-                        <*> asker (agentRoles steps) raw
+                        <*> asker steps (agentRoles steps) raw
                         <*> oneLine question
                         <*> labels
                     )
@@ -1466,11 +1566,17 @@ repoOf raw =
 
 resumeArgs :: Optparse.Parser (Either Failure Command)
 resumeArgs =
-    fmap InitResume . runId
+    (\run reopen -> (`InitResume` reopen) <$> runId run)
         <$> textOption
             "resume"
             "<run>"
             "the run to take over in this worktree, from any other, with its notes restored"
+        <*> optional
+            ( textOption
+                "reopen"
+                "<why>"
+                "a stopped run goes on where it stopped, saying why"
+            )
 
 initArgs :: Optparse.Parser (Either Failure Command)
 initArgs =
@@ -1598,6 +1704,36 @@ recordEvent scope = Optparse.hsubparser (Optparse.metavar "EVENT" <> foldMap eve
     freeWords r = if Text.null r.positional then mempty else Optparse.forwardOptions
     describe r = if Text.null (usageOf r) then "no arguments" else usageOf r
 
+{- | A block of the flow, by @--flow@, or a role's Fuel rows, by @--role@:
+@fuel@ takes a role and no flow, every other block a flow and no role.
+-}
+renderOf :: Maybe Text -> Maybe Text -> Maybe Text -> Either Failure Command
+renderOf block flow fuelRole
+    | block == Just fuelBlock = case (fuelRole, flow) of
+        (Just raw, Nothing) -> RenderFuel <$> fuelRoleNamed raw
+        (Just _, Just other) -> Left (usage ("fuel --flow " <> other) "fuel takes --role, not --flow")
+        (Nothing, _) -> Left (usage "fuel with no --role" ("--role is one of " <> fuelRoleChoices))
+    | otherwise = case fuelRole of
+        Just raw -> Left (usage ("--role " <> raw) "only fuel takes --role")
+        Nothing ->
+            Render
+                <$> maybe (Right States) (named "block" (parseByName blockName)) block
+                <*> flowOf flow
+  where
+    fuelRoleNamed raw =
+        parsedOr
+            ("no role " <> raw)
+            ("--role is one of " <> fuelRoleChoices)
+            (lookup raw [(fuelRoleName r, r) | r <- fuelRoles])
+
+-- | Every role's name, as a usage line offers them: @a|b|c@.
+fuelRoleChoices :: Text
+fuelRoleChoices = Text.intercalate "|" (map fuelRoleName fuelRoles)
+
+-- | The block that prints a role's Fuel rows, apart from 'Block' as it takes a role, not a flow.
+fuelBlock :: Text
+fuelBlock = "fuel"
+
 flowOption :: Optparse.Parser Text
 flowOption = textOption "flow" (choices Codec.flowText) "the flow (default engineer)"
 
@@ -1709,9 +1845,10 @@ kindOf raw =
         ("one of " <> choices kindName)
         (parseByName (Text.toLower . kindName) (Text.toLower raw))
 
-knownRole :: [AgentRole] -> Text -> Either Failure AgentRole
-knownRole roles raw
-    | AgentRole raw `elem` roles = Right (AgentRole raw)
+-- | A role of the family of one of these roles, as named: a family's member is its own role.
+knownRole :: Steps -> [AgentRole] -> Text -> Either Failure AgentRole
+knownRole steps roles raw
+    | inFamilies steps roles raw = Right (AgentRole raw)
     | otherwise =
         Left
             (usage ("no role " <> raw) ("one of " <> Text.unwords (map roleText roles)))
@@ -1719,10 +1856,14 @@ knownRole roles raw
 {- | A role a step runs as, else a child run by its id: a run id never names a
 role, which the step table spells in full.
 -}
-asker :: [AgentRole] -> Text -> Either Failure Asker
-asker roles raw
-    | AgentRole raw `elem` roles = Right (Subagent (AgentRole raw))
+asker :: Steps -> [AgentRole] -> Text -> Either Failure Asker
+asker steps roles raw
+    | inFamilies steps roles raw = Right (Subagent (AgentRole raw))
     | otherwise = ChildRun <$> runId raw
+
+-- | Whether the role named is in the family of one of these roles.
+inFamilies :: Steps -> [AgentRole] -> Text -> Bool
+inFamilies steps roles raw = familyOf steps (AgentRole raw) `elem` roles
 
 {- | A run's notes dir, one spelling of it: the log's start and the same-dir
 check both hold this value. Unquoted, as the brief's init line prints it, and
@@ -1738,13 +1879,13 @@ notesDir raw =
 blockName :: Block -> Text
 blockName = \case
     States -> "states"
-    FuelRows -> "fuel"
     Mermaid -> "mermaid"
     Kinds -> "kinds"
     StopRule -> "stop-rule"
     PlanWrong -> "plan-wrong"
     HooksRule -> "hooks"
     InitLine -> "init"
+    Gaps -> "gaps"
 
 -- | A log whose first line starts no run: it has no flow to explain against.
 notStarted :: Failure
@@ -1858,11 +1999,22 @@ explain g fuel at = \case
             "the line"
             ("it is run " <> runIdText run <> "'s, not this log's")
             "state show"
-    AfterStop stop ->
-        refused
-            "the event"
-            ("the run stopped: " <> reasonText stop.reason <> " " <> stop.why)
-            "state init --notes <a new dir>"
+    Barred barred -> case barred of
+        AfterStop stop ->
+            refused
+                "the event"
+                ("the run stopped: " <> stopText stop)
+                "state init --resume <run> --reopen \"<why>\" takes it over where it stopped"
+        NotStopped ->
+            refused
+                "the reopen"
+                "the run did not stop: it goes on as it is"
+                "state init --resume <run>"
+        AfterFinish ->
+            refused
+                "the event"
+                "the run finished: it takes no more work"
+                "state init --notes <a new dir>"
     -- A child's event where the run stands at its fan-out's breakdown or merge: its own state takes it.
     NoEdge _ event
         | event.outcome `elem` [spawnedOutcome, handedBackOutcome]
@@ -1899,14 +2051,6 @@ explain g fuel at = \case
             "extend"
             ("the run is at " <> atText at <> ", where no budget asks the user to go on")
             "state next"
-    TargetOffFuel ->
-        refused
-            "target"
-            ( "the run is at "
-                <> atText at
-                <> ": a target is named at a chief run's request Fuel, before its level"
-            )
-            "state show"
     NoSingleState (StateName name) ->
         refused
             ("override to " <> name)
@@ -1952,6 +2096,11 @@ explain g fuel at = \case
                 ("a ruling on " <> qidText qid)
                 "a Security ruling names its basis"
                 (rule (qidText qid) <> " --basis <event-id>|obvious:<why>")
+        Ask.ConfirmedRules qid kind ->
+            refused
+                ("a forward of " <> kindName kind <> " to the user")
+                "the plan is confirmed: this run rules on it, the user reviews the PR"
+                (rule (qidText qid))
     NotAbove _ ->
         refused
             "the answer"
@@ -2172,26 +2321,6 @@ explain g fuel at = \case
             ("seq " <> tshow n)
             "no line the run replays has it: none does, it is voided, or it is a void"
             "state void <the seq of an event state dump prints> <why>"
-    NoFocus ->
-        refused
-            "the request switch"
-            "only a chief run going on switches requests"
-            "state next"
-    NotInFocus task ->
-        refused
-            ("the suspension of " <> taskNoText task)
-            "it is not the request in focus"
-            "state tasks"
-    NotSuspended task ->
-        refused
-            ("the focus on " <> taskNoText task)
-            "it is not a waiting request"
-            "state tasks"
-    FocusRecorded task ->
-        refused
-            ("the turn away from " <> taskNoText task)
-            "it recorded work: it is suspended first"
-            "state focus [<request>] --summary <where it stands>"
     UnknownGap n ->
         refused
             ("gap " <> tshow n)
@@ -2463,13 +2592,15 @@ refusalCode =
             NotStarted -> "not_started"
             StartedTwice -> "started_twice"
             OtherRun {} -> "other_run"
-            AfterStop {} -> "after_stop"
+            Barred inner -> case inner of
+                AfterStop {} -> "after_stop"
+                NotStopped -> "not_stopped"
+                AfterFinish -> "after_finish"
             NoEdge {} -> "no_edge"
             NotSkippable {} -> "not_skippable"
             OutOfBudget {} -> "out_of_budget"
             StillOpen {} -> "still_open"
             NothingToExtend -> "nothing_to_extend"
-            TargetOffFuel -> "target_off_fuel"
             NoSingleState {} -> "no_single_state"
             AskedTwice {} -> "asked_twice"
             NotPending {} -> "not_pending"
@@ -2482,6 +2613,7 @@ refusalCode =
                 Ask.MustAnswer {} -> "must_answer"
                 Ask.NeverAskedOf {} -> "never_asked_of"
                 Ask.NoBasis {} -> "no_basis"
+                Ask.ConfirmedRules {} -> "confirmed_rules"
             NotAbove {} -> "not_above"
             UnknownBasis {} -> "unknown_basis"
             FanRefused inner -> case inner of
@@ -2511,10 +2643,6 @@ refusalCode =
             NotAtFan -> "not_at_fan"
             NotVoidable {} -> "not_voidable"
             VoidBreaks {} -> "void_breaks"
-            NoFocus -> "no_focus"
-            NotInFocus {} -> "not_in_focus"
-            NotSuspended {} -> "not_suspended"
-            FocusRecorded {} -> "focus_recorded"
             UnknownGap {} -> "unknown_gap"
             GapClosed {} -> "gap_closed"
             SpanNotOpen {} -> "span_not_open"
@@ -2666,16 +2794,18 @@ closest name events = case (sameStep, events) of
         (step, _) -> [e | e@(event, _) <- events, (step <> ".") `Text.isPrefixOf` event]
 
 {- | The task's latest child, whose stop awaits triage, while a retry is
-left ('Work.retryLeft'): what @state retry@ triages and retries.
+left ('Work.retryLeft'): what @state retry@ triages and retries. A reopen
+also takes it once the lead triaged its stop (@state ask --from@), as the
+fold's 'Work.resumed' does: @state record resumed@ on it names the reopen.
 -}
-retryOf :: RunState -> TaskId -> Either Failure (Task, Child, Stop)
-retryOf state task = case ( Task.lookupTask fan task
-                          , lookup
-                                (Tasked task)
-                                [ (Task.childTaskId child, stopped)
-                                | stopped@(child, _) <- Work.untriaged Task.kind fan
-                                ]
-                          ) of
+retryOf :: Retrying -> RunState -> TaskId -> Either Failure (Task, Child, Stop)
+retryOf retrying state task = case ( Task.lookupTask fan task
+                                   , lookup
+                                        (Tasked task)
+                                        [ (Task.childTaskId child, stopped)
+                                        | stopped@(child, _) <- retryable Task.kind fan
+                                        ]
+                                   ) of
     (Nothing, _) -> Left (refused "the breakdown has no such task" "state show")
     (Just _, Nothing) -> Left (refused "no stopped child of it awaits triage" "state next")
     (Just _, Just (child, _))
@@ -2683,7 +2813,7 @@ retryOf state task = case ( Task.lookupTask fan task
             Left
                 ( refused
                     ( tshow (Work.tries Task.kind fan task)
-                        <> " children tried it, "
+                        <> " tries (children and reopens), "
                         <> retriesSpent (atFuel (Fold.fuelOf state) Task.kind.retries)
                     )
                     -- A Stuck question with its retry spent is the user's ('Ask.OneRetry'): forwarded, never ruled here.
@@ -2699,12 +2829,29 @@ retryOf state task = case ( Task.lookupTask fan task
     (Just found, Just (child, stop)) -> Right (found, child, stop)
   where
     fan = Fold.taskFan state task
+    retryable = case retrying of
+        Afresh -> Work.untriaged
+        Reopen -> Work.stoppedChildren
     refused = Failure BadInput ("task " <> Codec.taskIdText task)
     retriesSpent :: Natural -> Text
     retriesSpent = \case
         0 -> "it gets no retry"
         1 -> "its one retry is spent"
         n -> "its " <> tshow n <> " retries are spent"
+
+{- | The task and its latest child, when that child was reopened and has not
+handed back since: a reopen run again finds its goal holds, whether or not
+the lead recorded the child resumed since.
+-}
+reopenedAlready :: RunState -> TaskId -> Maybe (Task, RunId)
+reopenedAlready state task = do
+    found <- Task.lookupTask fan task
+    latest <- Work.latestChildOf Task.kind fan task
+    case Work.reopened latest of
+        True -> Just (found, latest.child.run)
+        False -> Nothing
+  where
+    fan = Fold.taskFan state task
 
 {- | A question its asker has not open already, and the run has no answer
 to: the same one again would wait twice on one answer, or again on one

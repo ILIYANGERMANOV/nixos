@@ -34,7 +34,9 @@
     prose = [
       "topics/engineering.md"
       "topics/fuel.md"
+      "topics/glossary.md"
       "topics/fuel-lead.md"
+      "topics/state-lead.md"
     ];
   };
   fixer = {
@@ -48,6 +50,7 @@
     prose = [
       "shared/building.md"
       "topics/engineering.md"
+      "topics/glossary.md"
     ];
   };
   implementer = {
@@ -61,6 +64,7 @@
     prose = [
       "shared/building.md"
       "topics/engineering.md"
+      "topics/glossary.md"
     ];
   };
   qa-runner = {
@@ -85,6 +89,7 @@
     prose = [
       "shared/building.md"
       "topics/engineering.md"
+      "topics/glossary.md"
       "topics/fuel.md"
     ];
   };
@@ -99,6 +104,7 @@
     prose = [
       "topics/engineering.md"
       "topics/fuel.md"
+      "topics/glossary.md"
     ];
   };
   reviewer = {
@@ -111,6 +117,7 @@
     prose = [
       "topics/engineering.md"
       "topics/fuel.md"
+      "topics/glossary.md"
     ];
   };
   review-lead = {
@@ -124,6 +131,7 @@
     prose = [
       "topics/engineering.md"
       "topics/fuel.md"
+      "topics/glossary.md"
     ];
   };
 }

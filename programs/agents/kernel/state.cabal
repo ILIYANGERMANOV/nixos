@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name:          state
-version:       0.6.0
+version:       0.7.0
 synopsis:
   The kernel of the agent flows: typed steps, the run log and its advice
 
@@ -89,7 +89,6 @@ library
     State.Flow.Block
     State.Flow.Combinator
     State.Flow.Role.Architect
-    State.Flow.Role.Chief
     State.Flow.Role.Engineer
     State.Flow.Role.Review
     State.Flow.Role.TenX
@@ -99,13 +98,13 @@ library
     State.Protocol.Handback
     State.Protocol.Hook
     State.Protocol.Record
+    State.Protocol.Relay
     State.Requirement
     State.Requirement.Id
     State.Review.Reviewer
     State.Review.Seed
     State.Role
     State.Run.Ask
-    State.Run.Card
     State.Run.Codec
     State.Run.Epic
     State.Run.Event
@@ -114,9 +113,15 @@ library
     State.Run.Gap
     State.Run.Id
     State.Run.IJson
+    State.Run.Job
+    State.Run.Lifecycle
+    State.Run.Observation
     State.Run.Place
+    State.Run.SelfResume
+    State.Run.Stall
     State.Run.Stopgap
     State.Run.Trigger
+    State.Run.Wake
     State.Run.Work
     State.Run.Work.Reviewer
     State.Run.Work.Slice
@@ -130,7 +135,6 @@ library
     State.Step.Gather
     State.Step.Pick
     State.Step.Plan
-    State.Step.Request
     State.Step.Review
     State.Step.ReviewRun
     State.Step.Ship
@@ -195,6 +199,7 @@ test-suite state-test
     Doubles.Log
     Doubles.Random
     Effects.FileSystemSpec
+    Effects.GitSpec
     Effects.LogSpec
     Effects.RandomSpec
     Effects.Store.Fixtures
@@ -221,23 +226,22 @@ test-suite state-test
     State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
     State.Cli.Shell.FeedbackSpec
-    State.Cli.Shell.FocusSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
     State.Cli.Shell.ReviewerSpec
     State.Cli.Shell.ReviewRunSpec
+    State.Cli.Shell.SelfResumeSpec
     State.Cli.Shell.SliceSpec
+    State.Cli.Shell.WakeSpec
     State.Cli.Shell.World
     State.Cli.ShellSpec
     State.Cli.ViewSpec
     State.E2ESpec
-    State.Flow.Attend
     State.Flow.BlockSpec
     State.Flow.Collect
     State.Flow.CombinatorSpec
     State.Flow.InlineSpec
-    State.Flow.Role.ChiefSpec
     State.Flow.Role.EngineerSpec
     State.Flow.Role.TenXSpec
     State.Flow.Triage
@@ -248,11 +252,11 @@ test-suite state-test
     State.Protocol.HandbackSpec
     State.Protocol.HookSpec
     State.Protocol.Printed
+    State.Protocol.RelaySpec
     State.RequirementSpec
     State.Review.SeedSpec
     State.RoleSpec
     State.Run.AskSpec
-    State.Run.CardSpec
     State.Run.CodecSpec
     State.Run.EpicSpec
     State.Run.EventGen
@@ -260,10 +264,14 @@ test-suite state-test
     State.Run.FoldSpec
     State.Run.GapSpec
     State.Run.IJsonSpec
+    State.Run.JobSpec
+    State.Run.LifecycleSpec
     State.Run.PlaceSpec
     State.Run.ReplaySpec
     State.Run.RunGen
+    State.Run.StallSpec
     State.Run.StopgapSpec
+    State.Run.WakeSpec
     State.Run.Work.ReviewerSpec
     State.Run.Work.SliceSpec
     State.Run.Work.TaskSpec

@@ -2,12 +2,13 @@ not_started
 started_twice
 other_run
 after_stop
+not_stopped
+after_finish
 no_edge
 not_skippable
 out_of_budget
 still_open
 nothing_to_extend
-target_off_fuel
 no_single_state
 asked_twice
 not_pending
@@ -19,6 +20,7 @@ may_not_rule
 must_answer
 never_asked_of
 no_basis
+confirmed_rules
 not_above
 unknown_basis
 unknown_task
@@ -70,10 +72,6 @@ swept_alone
 not_at_fan
 not_voidable
 void_breaks
-no_focus
-not_in_focus
-not_suspended
-focus_recorded
 unknown_gap
 gap_closed
 span_not_open

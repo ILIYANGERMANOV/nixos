@@ -1,4 +1,5 @@
-"""beforeTool hook on shell: deny a foreground shell call that waits.
+"""beforeTool hook on shell and delegate: deny a foreground shell call that
+waits, and a subagent's background spawn.
 
 Reads a neutral event (agent_hook.py) on stdin. A call not sent with
 run_in_background whose command sleeps MIN_SLEEP seconds or more in one go,
@@ -22,6 +23,9 @@ history or not: a subagent resumed after its caller waited reads the result
 once. So does a log read, in a loop too: `gh run view --log` of a finished run
 returns the same log, and only the filter after it changes. This guards
 accidents, not an adversary: `gh api` goes unseen.
+
+A subagent's background child dies at its hand-back, so a subagent's delegate
+call with run_in_background is denied. The lead's is its default and allowed.
 """
 
 import re
@@ -31,13 +35,13 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from itertools import dropwhile, pairwise
 
-from agent_hook import BeforeTool, Deny, Tool, emit_result, parse_event
-from bash_commands import Loop, Parsed, Simple, Unparsable, parse
+from agent_hook import Agent, BeforeTool, Deny, Tool, emit_result, parse_event
+from bash_commands import Loop, Parsed, Simple, Unparsable, is_tail_follow, parse
 
 MIN_SLEEP = 10
 # Past this context an agent hands a long check back: a wait over the 5 minute
 # cache costs more in rewrites than a fresh small agent running the check.
-CHECK_HANDBACK_AT = 60_000
+CHECK_HANDBACK_AT = int("@checkHandbackTokens@")
 HINT = (
     "Blocked: this command waits in the foreground. Run a long command with "
     "run_in_background and wait for its task notification, never polling its "
@@ -45,11 +49,15 @@ HINT = (
     "background task dies at its hand-back, so a subagent runs the long command "
     "in the foreground with timeout 600000. "
     f"Past about {CHECK_HANDBACK_AT // 1000}k context, a check "
-    "over about 4 minutes is not yours: commit, push and hand back naming it."
+    "over about @longCheckMinutes@ minutes is not yours: commit, push and hand back naming it."
 )
 CI_HINT = (
     "Blocked: a subagent never waits on CI. Hand back now and your caller waits "
     "on the PR. A one-shot `gh pr checks <n>` read is allowed."
+)
+SPAWN_HINT = (
+    "A subagent's background child dies at its hand-back: "
+    "re-call with run_in_background: false."
 )
 # GNU sleep: a number with an optional unit suffix.
 DURATION = re.compile(r"(\d+(?:\.\d*)?|\.\d+)([smhd]?)")
@@ -76,8 +84,6 @@ GH_VALUE_FLAGS = {
 # read. No command without this holds one, but for a `gh` split by a quote or a
 # continuation, which stays unseen: this guards accidents, not an adversary.
 MAY_READ_CI = re.compile(r"\bgh\b")
-# GNU tail: `-f` or `-F`, alone or after flags that take no value.
-TAIL_FOLLOW = re.compile(r"-[\dqvz]*[fF]\w*|--follow(=.*)?")
 
 
 def main() -> None:
@@ -92,6 +98,13 @@ def main() -> None:
                 background = shell.get("run_in_background") is True
                 waits = is_wait(command)
                 polls = agent is not None and polls_ci(command, history)
+            case BeforeTool(
+                tool=Tool.DELEGATE,
+                agent=Agent(),
+                input={"run_in_background": True},
+            ):
+                print(emit_result(Deny(SPAWN_HINT)))
+                return
             case _:
                 return
     except Exception:  # noqa: BLE001 - any failure must let the call through
@@ -263,12 +276,6 @@ def shell_script(words: list[str]) -> str | None:
 def after(is_flag: Callable[[str], object], args: list[str]) -> list[str]:
     """What follows the first flag, nothing without one."""
     return list(dropwhile(lambda arg: not is_flag(arg), args))[1:]
-
-
-def is_tail_follow(words: list[str]) -> bool:
-    return words[:1] == ["tail"] and any(
-        TAIL_FOLLOW.fullmatch(arg) for arg in words[1:]
-    )
 
 
 def seconds(args: list[str]) -> float:

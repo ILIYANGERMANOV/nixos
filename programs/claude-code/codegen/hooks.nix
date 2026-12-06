@@ -57,6 +57,11 @@ let
       (unmatched "SubagentStop")
       (unmatched "Stop")
     ];
+    # Every error ends its agent, a subagent's too, which gets no SubagentStop.
+    agentError = [ (unmatched "StopFailure") ];
+    # Claude gives a SessionEnd hook 1.5 s by default; the run store's write
+    # needs more on a busy box. Claude ignores its output and never waits on it.
+    sessionEnded = [ (unmatched "SessionEnd" // { timeout = 5; }) ];
   };
   unmatched = name: {
     inherit name;
@@ -78,7 +83,8 @@ let
             ++ [
               (lib.filterAttrs (_: value: value != null) {
                 matcher = claude.matcher declared;
-                hooks = [ hook ];
+                # A Claude event's own timeout in seconds, where its default is too short.
+                hooks = [ (hook // lib.optionalAttrs (claude ? timeout) { inherit (claude) timeout; }) ];
               })
             ]
           )
@@ -90,7 +96,31 @@ let
       lib.recursiveUpdate settings {
         hooks = lib.listToAttrs (lib.concatLists (lib.mapAttrsToList entries used));
       };
+
+  # The lead's sleeper (wake/), on Claude's own entry: asyncRewake is Claude's,
+  # so the vendor-free adapter cannot carry it, and an entry of its own keeps
+  # the adapter's sync. Both of the lead's turn ends arm it; Stop takes no
+  # matcher and StopFailure needs none. `wake` is its command and timeout.
+  withWake =
+    wake: settings:
+    lib.recursiveUpdate settings {
+      hooks = lib.genAttrs [ "Stop" "StopFailure" ] (
+        event:
+        settings.hooks.${event} or [ ]
+        ++ [
+          {
+            hooks = [
+              {
+                type = "command";
+                inherit (wake) command timeout;
+                asyncRewake = true;
+              }
+            ];
+          }
+        ]
+      );
+    };
 in
 {
-  inherit tools withHooks;
+  inherit tools withHooks withWake;
 }

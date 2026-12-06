@@ -1,7 +1,8 @@
 # Reading the report
 
-The report is a head (title, legend, `summary`, `index`) and sections. Each
-index row is `slug|lines|headline`: read a section with `sed -n 'A,Bp'`.
+The report is a head (title, legend, `summary`, `index`) and sections. The
+legend gives the head's Read limit. Each index row is
+`section|offset|limit|headline`: Read a section with that offset and limit.
 Tables are `a|b|c` rows under one header, capped at 5 to 12 rows with
 `+N more`, except `startup`, which is uncut; `none` means empty. Ask a researcher for capped rows.
 Same transcripts give the same bytes, but live sessions keep writing inside

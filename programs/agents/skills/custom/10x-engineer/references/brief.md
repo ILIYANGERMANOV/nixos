@@ -44,7 +44,9 @@ Its head is what `state brief engineer --task <id>` prints in the run
 directory, as printed: its last line the child's `state init`, run in the
 task's `worktree` with the notes dir its `repo` and `branch` give. A round's
 line carries `-r<n>` and a retry's `-t<n>`, a fresh dir: never edit it. A
-retry's head is what `state retry` prints.
+retry's head is what `state retry` prints. A reopen's, from `state retry
+<task> --reopen`, ends `state init --resume <child>`: it rejoins the
+stopped child's run in its worktree, its notes dir kept.
 
 ```markdown
 # <task>
@@ -76,7 +78,9 @@ retry's head is what `state retry` prints.
 
 ## Checks
 
-<exact targeted commands, the repo's lint and format included>
+<every check the repo's instructions list for the task's paths, lint,
+format and budget checks included, each as a command that runs from the
+worktree>
 
 ## Trade-offs & gaps
 

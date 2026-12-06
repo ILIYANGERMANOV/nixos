@@ -16,6 +16,8 @@ rules:
     exclude:
       # Exercised by a suite with another name: a rule below requires that suite.
       - "programs/opencode/scripted-model.py"
+      # pytest's own setup for the tests below it, not a script.
+      - "**/conftest.py"
     exists:
       - module: "{{TARGET_DIR}}/test_{{script-name}}.py"
     fix: Add {{TARGET_DIR}}/test_{{script-name}}.py.
@@ -53,8 +55,9 @@ rules:
     description: A shell script has a bats suite beside it, named after it.
     target: "**/{{script-name}}.sh"
     exclude:
-      # Test doubles for the bats suites.
+      # Test doubles for the bats suites and the checks.
       - "programs/software-factory/fakes/**"
+      - "programs/claude-code/relay/fakes/**"
 
       # Only echo: no logic to test.
       - "shells/*-install-banner.sh"
@@ -81,6 +84,7 @@ rules:
 
       # A flake check's own script: it is the test.
       - "programs/opencode/check.sh"
+      - "programs/claude-code/relay/e2e.sh"
       - "programs/opencode/check-headless.sh"
 
       # Accepted without a test: what each needs cannot run in a check.

@@ -26,7 +26,7 @@ long-term design.**
 - How the harness works, for people and agents: `docs/harness/` (README,
   ARCHITECTURE, FLOWS, CATEGORY-THEORY).
 - `state` keeps a **necessary and sufficient** command set: every command
-  the chief and the flows need, nothing more. Each command's output carries
+  the flows need, nothing more. Each command's output carries
   the context to act on it, so an agent drives `state` from its output alone.
 - **Vendor-free**: `state` knows nothing of the harness running the agents
   (Claude Code, OpenCode, Codex). It is as helpful as its own data allows:

@@ -18,8 +18,7 @@ module Data.Field (
 
 import Data.Int (Int64)
 import Data.Text (Text)
-import Data.Text qualified as Text
-import Data.Time (UTCTime, defaultTimeLocale, parseTimeM)
+import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Artifact (Sha256, parseSha256, sha256Text)
 import State.Run.Event (
@@ -31,7 +30,7 @@ import State.Run.Event (
     parseSessionId,
     runIdText,
  )
-import State.Show (timeText)
+import State.Show (parseTimeText, timeText)
 import State.Step.Artifact (lowerHex, parseSha)
 
 -- | A column's text and its parser, which takes exactly the text it writes.
@@ -49,16 +48,7 @@ the text: the Clock interpreter hands over whole milliseconds. The parser
 refuses any other spelling, an offset, lowercase and the leap second @:60@.
 -}
 time :: Codec UTCTime
-time =
-    Codec timeText parse
-  where
-    -- %Q reads any fraction; the text it was must be the one written.
-    parse raw
-        | Text.length raw /= 24 || Text.take 2 (Text.drop 17 raw) == "60" = Nothing
-        | otherwise =
-            parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M:%S%QZ" (Text.unpack raw)
-                >>= \parsed ->
-                    if encode time parsed == raw then Just parsed else Nothing
+time = Codec timeText parseTimeText
 
 -- | A SHA-256 digest, as @blobs.sha256@ keys content: 64 lowercase hex.
 sha256 :: Codec Sha256

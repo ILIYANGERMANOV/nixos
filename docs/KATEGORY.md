@@ -56,15 +56,6 @@ Rather OpenCode on DeepSeek? See [opencode-kategory](#opencode-opencode-kategory
    through subagents, reviews it and hands back a pull request with green
    CI.
 
-3. Many requests in one session, a question to discuss or a quick fix? Use
-   `/chief`. It routes each request to the right flow:
-
-   ```text
-   /chief <prompt: anything you want>
-   ```
-
-   Stopped halfway? `/chief resume` picks it up.
-
 ## Install for good
 
 Liked it? Put `claude-kategory` on your `PATH`, then start it from any
@@ -261,7 +252,7 @@ the lead's model. The roles keep theirs.
   headless one too. A hook's deny fails the tool call with its reason.
 - Outside the project, every agent may use `/tmp/**`, `~/.10x/**` and
   `/nix/store/**` without asking.
-- A skill marked `disable-model-invocation` (such as `chief`) runs only as
+- A skill marked `disable-model-invocation` (such as `self-improve`) runs only as
   its command. The model cannot invoke it.
 
 A project's own OpenCode config (`.opencode/`, `opencode.json`) loads and
@@ -284,6 +275,9 @@ review pipeline must treat it as code under review. OpenCode can skip it with
     and no transcript artifact.
   - A subagent's tokens count only the model calls this OpenCode process
     saw.
+  - No hook runs when a request fails for good or a session ends: OpenCode
+    sends neither `agentError` nor `sessionEnded`.
+  - A stop sends no retry waits: its `waits` is always empty.
 - **`~/.opencode` is always read.** OpenCode has no switch to turn it off.
 - **A writable `.opencode/` costs an npm install.** OpenCode runs
   `npm install @opencode-ai/plugin` in every config dir it can write: a

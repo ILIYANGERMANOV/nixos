@@ -46,20 +46,282 @@ let
       ./roles
       ./instructions
     ];
-    exempt = [
-      ./instructions/topics/fuel.md
-      ./skills/custom/self-improve
+    exempt = [ ./skills/custom/self-improve ];
+    rendered = lib.attrValues fuelSkills;
+  };
+  # Each Fuel role's SKILL.md, by its `state render fuel --role` name: the
+  # skill pastes that role's rows, and kernel/rendered.nix holds them equal.
+  # Literal file paths, so deslop can resolve each one.
+  fuelSkills = {
+    engineer = ./skills/custom/engineer/SKILL.md;
+    "10x" = ./skills/custom/10x-engineer/SKILL.md;
+    architect = ./skills/custom/architect/SKILL.md;
+    review-lead = ./skills/custom/pragmatic-review/SKILL.md;
+    researcher = ./skills/custom/researcher/SKILL.md;
+    refactorer = ./skills/custom/refactor/SKILL.md;
+  };
+  sectionsLib = import ./lib/passes/sections.nix {
+    inherit pkgs lib;
+    roots = [
+      ./roles
+      ./skills
+      ./instructions
+      ./profiles
+      ./flows/steps.nix
     ];
     allowed = [
       {
+        file = ./skills/custom/researcher/SKILL.md;
+        phrase = "Read this section only.";
+        task = "p3";
+      }
+      {
+        file = ./skills/custom/researcher/references/proposal.md;
+        phrase = "Your prompt names this file and one section of it";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "the researcher skill's `references/proposal.md` `## Simplify`";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "the researcher skill's `references/proposal.md` `## Standards`";
+        task = "p3";
+      }
+      {
+        file = ./flows/steps.nix;
+        phrase = "prompted per the researcher skill's `## Callers`";
+        task = "p3";
+      }
+      {
         file = ./skills/custom/engineer/SKILL.md;
-        labels = [ "Low:" ];
+        phrase = "filled in as `## Callers` in `~/.claude/skills/researcher/SKILL.md` says";
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/engineer/references/blockers.md;
+        phrase = "prompted per `## Callers` in the researcher skill";
+        task = "p13";
+      }
+      {
+        file = ./skills/custom/10x-engineer/SKILL.md;
+        phrase = "`## Callers` in `~/.claude/skills/researcher/SKILL.md`, that section only.";
+        task = "p14";
+      }
+      {
+        file = ./skills/custom/10x-engineer/references/brief.md;
+        phrase = "the stop rule paragraph from `## The stop rule` in ~/.claude/skills/engineer/references/blockers.md";
+        task = "p14";
       }
     ];
   };
+  glossaryLib = import ./lib/passes/glossary.nix {
+    inherit pkgs lib;
+    file = ./instructions/topics/glossary.md;
+    # The terms briefs and flows use without saying what they mean.
+    seeds = [
+      "brief"
+      "slice"
+      "pick"
+      "gather"
+      "packet"
+      "R0"
+      "V0"
+      "S0"
+      "hand-back"
+      "line 1"
+      "caller"
+      "step"
+      "run"
+      "lead"
+      "finding"
+      "tier"
+      "profile"
+    ];
+  };
+  ownedLib =
+    let
+      inherit (guards) limits;
+      # Each rule's fingerprint phrases, named once for its rule and its
+      # allowlist entries; the guard limits' phrases follow limits.nix.
+      phrase = {
+        handbackWords = "about 250 words";
+        handbackCap = "never over 300";
+        checkHandback = "past about ${toString (limits.checkHandbackTokens / 1000)}k tokens";
+        longCheck = "over about ${toString limits.longCheckMinutes} minutes";
+        gitShow = "`git show <ref>:";
+        readCap = "up to ${toString (limits.readBytes / 1024)}KB";
+        recordGap = "state record gap";
+        subscribe = "`subscribe_pr_activity`";
+        blocksMerge = "blocks the merge";
+        fakeProof = "fake proof";
+        delegated = "delegated";
+      };
+    in
+    import ./lib/passes/owned.nix {
+      inherit pkgs lib;
+      roots = [
+        ./skills/custom
+        ./roles
+        ./instructions
+        ./profiles
+      ];
+      code = [
+        ./kernel/src
+        ./kernel/app
+      ];
+      rules = [
+        {
+          owner = ./roles/shared/common.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+            phrase.checkHandback
+            phrase.longCheck
+          ];
+        }
+        {
+          owner = ./instructions/topics/engineering.md;
+          phrases = [
+            phrase.gitShow
+            phrase.readCap
+          ];
+        }
+        {
+          owner = ./instructions/topics/state-lead.md;
+          phrases = [ phrase.recordGap ];
+        }
+        {
+          owner = ./instructions/lead.md;
+          phrases = [ phrase.subscribe ];
+        }
+        {
+          owner = ./skills/custom/pragmatic-review/references/bar.md;
+          phrases = [
+            phrase.blocksMerge
+            phrase.fakeProof
+          ];
+        }
+        {
+          # #360's no_delegated_word, law Principal-blind: a flow never
+          # branches on who started its run, so neither the kernel nor the
+          # text that drives it names a delegated mode.
+          owner = null;
+          phrases = [ phrase.delegated ];
+        }
+      ];
+      # Restatements in files a later #612 task rewrites; that task drops its
+      # entries, and a stale one throws.
+      allowed = [
+        {
+          file = ./skills/custom/10x-engineer/SKILL.md;
+          phrases = [ phrase.subscribe ];
+          task = "p14";
+        }
+        {
+          file = ./skills/custom/10x-engineer/references/brief.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p14";
+        }
+        {
+          file = ./skills/custom/android/SKILL.md;
+          phrases = [ phrase.longCheck ];
+          task = "p10";
+        }
+        {
+          file = ./skills/custom/architect/SKILL.md;
+          phrases = [ phrase.gitShow ];
+          task = "p12";
+        }
+        {
+          file = ./skills/custom/engineer/SKILL.md;
+          phrases = [ phrase.subscribe ];
+          task = "p13";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/SKILL.md;
+          phrases = [ phrase.delegated ];
+          task = "p7";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/references/bar.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p4";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/references/first-pass.md;
+          phrases = [ phrase.delegated ];
+          task = "p7";
+        }
+        {
+          file = ./skills/custom/pragmatic-review/references/tests.md;
+          phrases = [ phrase.fakeProof ];
+          task = "p4";
+        }
+        {
+          file = ./skills/custom/qa/SKILL.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+            phrase.delegated
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/qa/references/evidence-checker.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/qa/references/executor.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/qa/references/planner.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.handbackCap
+          ];
+          task = "p15";
+        }
+        {
+          file = ./skills/custom/refactor/SKILL.md;
+          phrases = [ phrase.delegated ];
+          task = "p9";
+        }
+        {
+          file = ./skills/custom/researcher/SKILL.md;
+          phrases = [
+            phrase.handbackWords
+            phrase.gitShow
+          ];
+          task = "p3";
+        }
+        {
+          file = ./roles/refactorer/role.md;
+          phrases = [ phrase.delegated ];
+          task = "p9";
+        }
+      ];
+    };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
-    inherit (instructionsLib) renderRole;
+    inherit (instructionsLib) renderRole empty;
     skills = skills.all;
   };
 
@@ -82,6 +344,8 @@ let
     }}";
     fuel = topic ./instructions/topics/fuel.md;
     fuelLead = topic ./instructions/topics/fuel-lead.md;
+    glossary = topic ./instructions/topics/glossary.md;
+    stateLead = topic ./instructions/topics/state-lead.md;
   };
 
   skills = import ./skills { inherit pkgs lib externalSrcs; };
@@ -103,12 +367,16 @@ let
     "topics/engineering.md" = topics.engineering;
     "topics/fuel.md" = topics.fuel;
     "topics/fuel-lead.md" = topics.fuelLead;
+    "topics/glossary.md" = topics.glossary;
+    "topics/state-lead.md" = topics.stateLead;
   };
   roles = import ./roles {
     inherit lib mkFragment prose;
     inherit (roleLib) mkRole discover;
     derived = deriveLib.derive flows.table;
   };
+  # Each role's family, as the kernel reads it (lib/role.nix's `families`).
+  families = roleLib.families roles;
   # `ctx`: the review diff in a cached folder, on PATH in every session.
   ctx = import ./ctx { inherit pkgs; };
   # `state` and `state-hook`: the flows' event log, advice and hooks (the
@@ -116,7 +384,9 @@ let
   state = import ./kernel {
     inherit pkgs haskell;
     inherit (flows) steps;
+    roles = pkgs.writeText "roles.json" (builtins.toJSON families);
     vocabulary = ./hooks/vocabulary.json;
+    contextLimits = ./hooks/context.json;
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
   vale-house = import ./vale { inherit pkgs; };
@@ -134,6 +404,26 @@ let
       ;
     inherit (pkgs) ast-grep;
   };
+
+  # Law: every role's render holds roles/shared/common.md exactly once, and the
+  # lead's render none of it. The base profile is in every setup, and no other
+  # profile lists it.
+  commonCheck =
+    let
+      inherit (profiles.base) instructions;
+      common = toString ./roles/shared/common.md;
+      held = files: lib.count (file: toString file == common) files;
+      wrong = lib.filterAttrs (
+        _: role: held (instructionsLib.renderRole instructions role.instructions) != 1
+      ) roles;
+    in
+    assert lib.assertMsg (
+      wrong == { }
+    ) "common: these roles do not hold common.md exactly once: ${toString (lib.attrNames wrong)}";
+    assert lib.assertMsg (
+      held (instructionsLib.renderLead instructions) == 0
+    ) "common: the lead's render holds common.md";
+    pkgs.writeText "common-check" "";
 
   # A folded profile narrowed to what this host can run: servers whose secrets it
   # lacks dropped, secret names resolved to their paths. Its hook files become
@@ -188,6 +478,7 @@ in
       wait
       secret
       context
+      sources
       ;
   };
 
@@ -242,8 +533,24 @@ in
       path = dedupLib.check;
     }
     {
+      name = "common";
+      path = commonCheck;
+    }
+    {
       name = "modes";
       path = modesLib.check;
+    }
+    {
+      name = "sections";
+      path = sectionsLib.check;
+    }
+    {
+      name = "glossary";
+      path = glossaryLib.check;
+    }
+    {
+      name = "owned";
+      path = ownedLib.check;
     }
     {
       name = "mcp";
@@ -259,7 +566,7 @@ in
     }
     {
       name = "roles";
-      path = builtins.deepSeq roles roleLib.check;
+      path = builtins.deepSeq roles (roleLib.check ./roles);
     }
     {
       name = "flows";
@@ -280,27 +587,27 @@ in
     {
       name = "rendered";
       path = import ./kernel/rendered.nix {
-        inherit pkgs state;
+        inherit pkgs state fuelSkills;
         engineer = ./skills/custom/engineer;
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
-        chief = ./skills/custom/chief;
         review = ./skills/custom/pragmatic-review;
-        fuel = ./instructions/topics/fuel.md;
+        agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };
     }
     {
-      # #360's no_delegated_word, law Principal-blind: a flow never branches
-      # on who started its run, so neither the kernel nor the text that drives
-      # it names a delegated mode. rg exits 1 on no match, 2 on an error.
-      name = "no-delegated-word";
-      path = pkgs.runCommand "no-delegated-word" { nativeBuildInputs = [ pkgs.ripgrep ]; } ''
-        status=0
-        rg -i -n delegated ${./kernel/src} ${./kernel/app} ${./skills/custom/engineer} \
-          ${./skills/custom/10x-engineer} ${./skills/custom/architect} \
-          ${./skills/custom/chief} ${./roles/engineer} || status=$?
-        [[ $status == 1 ]] || { echo "the word delegated is back (#360 law Principal-blind)" >&2; exit 1; }
+      # The families reach `state` with no environment of the caller's, as a
+      # hook, a sandbox or a dry run calls it: `state roles` lists each.
+      name = "state-roles";
+      path = pkgs.runCommand "state-roles" { } ''
+        env -i ${state}/bin/state roles > listed
+        ${lib.concatStrings (
+          lib.mapAttrsToList (name: family: ''
+            grep -Fxq ${lib.escapeShellArg "${name} ${family}"} listed \
+              || { echo "state roles lacks ${name} ${family}:" >&2; cat listed >&2; exit 1; }
+          '') families
+        )}
         touch "$out"
       '';
     }

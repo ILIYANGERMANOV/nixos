@@ -225,6 +225,12 @@
             inherit pkgs;
             inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) claude-kategory;
           };
+          # harness-dry-run-harness's own PATH finds the fake gh first.
+          harness-dry-run =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).check;
         }
         # opencode-kategory run offline against what it promises: see
         # programs/opencode/check.sh. Where `llm-agents` has an OpenCode.
@@ -349,6 +355,13 @@
               inherit inputs pkgs;
               root = self;
             }).kategory;
+          # claude-kategory with a fake gh: what `harness-dry-run` builds from
+          # the checkout under test.
+          harness-dry-run-harness =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).harness;
           # The same harness in OpenCode on DeepSeek, in ~/.opencode-kategory:
           # `nix run github:ILIYANGERMANOV/nixos#opencode-kategory`.
           opencode-kategory =
@@ -376,6 +389,7 @@
               root = self;
             })
             kernelDev
+            state
             ;
         in
         {
@@ -385,13 +399,17 @@
           kernel = kernelDev.shell;
           # What direnv loads (.envrc): `default` plus the kernel's shell, so an
           # editor's HLS finds a matching `ghc` and cabal. CI keeps the lean
-          # `default`.
-          dev = pkgs.mkShell {
-            inputsFrom = [
-              default
-              kernelDev.shell
-            ];
-          };
+          # `default`. The Python tests' env too, so a plain `pytest` reads
+          # what it reads in python-tests.
+          dev = pkgs.mkShell (
+            (import ./programs/mutation { inherit pkgs; }).testEnv state
+            // {
+              inputsFrom = [
+                default
+                kernelDev.shell
+              ];
+            }
+          );
           nixos-install = import ./shells/nixos-install.nix { inherit pkgs inputs self; };
           darwin-install = import ./shells/darwin-install.nix { inherit pkgs inputs self; };
         }

@@ -135,8 +135,6 @@ state next:  ASK Scope 9387cd01:2: How should the harness ADRs (0011-0022) be co
 {"seq":32,"time":"12:30:53","type":"asked","data":{"qid":"9387cd01:2","question_kind":"scope","question":"How should the harness ADRs (0011-0022) be consolidated? A) Merge ... (Recommended) B) ... C) ...","step":"gather","from":{"kind":"subagent","role":"researcher"}}
 {"seq":33,"time":"12:30:56","type":"forwarded","data":{"qid":"9387cd01:2","to":{"kind":"user"}}}
 {"seq":34,"time":"12:31:47","type":"answered","data":{"qid":"9387cd01:2","reply":"chose","answer":"A) Merge into a few current ADRs, delete absorbed files, fix links","by":{"kind":"user"}}}
-{"seq":38,"time":"12:33:30","type":"asked","data":{"qid":"9387cd01:4","question_kind":"scope","question":"WALKTHROUGH.md replays a real /chief run. ... A) Rewrite it from this very /engineer run's log ...","step":"gather","from":{"kind":"self"}}}
-{"seq":40,"time":"12:34:21","type":"answered","data":{"qid":"9387cd01:4","reply":"chose","answer":"A) Rewrite from this /engineer run's log","by":{"kind":"user"}}}
 ```
 
 One record was refused. `state ask` does not move the run to `interview`,

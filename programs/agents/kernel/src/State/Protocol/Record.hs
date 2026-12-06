@@ -12,6 +12,7 @@ module State.Protocol.Record (
     depsOf,
     recordCommand,
     Option (..),
+    Starts (..),
     commandOption,
     recordOption,
     goes,
@@ -89,7 +90,6 @@ import State.Run.Event (
     Slice,
     SliceId,
     SliceMove,
-    Target (..),
     Task,
     TaskId (..),
     TaskRef,
@@ -129,7 +129,6 @@ import State.Step.Fan (Outcome (..), Sing (..), fanOuts)
 import State.Step.Fuel (Outcome (LevelSet), Sing (Fuel))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..), Sing (..), parseCorrection)
-import State.Step.Request (Outcome (..), Sing (..))
 import State.Step.Review (Outcome (..), Sing (..))
 import State.Step.ReviewRun (Outcome (..), Sing (..))
 import State.Step.Ship (Outcome (..), Sing (..))
@@ -205,17 +204,27 @@ recordCommand event =
     name = eventText event
     step = snd (unqualify name)
 
-{- | One way on from where the run is: the exact command, and what taking
-it means, where the run goes next among it. An option that spawns names
-the agent, not how it runs: whether in the background is the run's
-interface's to say, told when the option is printed.
+{- | One way on from where the run is: the exact command, what taking it
+means, where the run goes next among it, and the work it starts.
 -}
-data Option = Option {command :: Text, means :: Text, spawns :: Bool}
+data Option = Option {command :: Text, means :: Text, starts :: Starts}
+    deriving stock (Eq, Show)
+
+{- | The work taking an option starts: handover mode holds back all but
+'StartsNothing'. A spawn names the agent, not how it runs: whether in the
+background is the run's interface's to say, told when the option is printed.
+-}
+data Starts
+    = StartsNothing
+    | -- | An agent, spawned as the run records the option.
+      SpawnsAgent
+    | -- | A child run's lead, spawned from the brief the command prints.
+      BriefsChild
     deriving stock (Eq, Show)
 
 -- | An option taken by running its command.
 commandOption :: Text -> Text -> Option
-commandOption command means = Option command means False
+commandOption command means = Option command means StartsNothing
 
 -- | The record of an event along its edge, saying where the run goes.
 recordOption :: OpenGraph -> EventName -> Edge Node -> Option
@@ -245,7 +254,7 @@ extendOption =
         (Text.unwords ["state record", extend.name, usageOf extend])
         "when the user goes on: the used-up budgets here start afresh"
 
-{- | At a fork of child runs of the flow (the chief's delegate, the
+{- | At a fork of child runs of the flow (the architect's delegates, the
 engineer's review): the brief to fill in and spawn the child with, by the
 role that leads the flow. Nothing is recorded here: the child's init moves
 the run on. The spawn ends the text, as the advice adds its mode after it.
@@ -257,16 +266,15 @@ spawnChildOption flow =
         , means =
             "record nothing, as the child's state init --parent moves this run on; fill in the brief and spawn "
                 <> spawned
-        , spawns = True
+        , starts = BriefsChild
         }
   where
     spawned = case flow of
-        -- The chief's delegate may be a 10x.
+        -- A delegate may be a 10x.
         EngineerFlow -> "an engineer (a 10x for state brief 10x) with it"
         TenXFlow -> "a 10x with it"
         ReviewFlow -> "a review-lead with it"
         ArchitectFlow -> "an architect with it"
-        ChiefFlow -> "a chief with it"
 
 -- | @state slice add@ as the advice and a fix name it.
 sliceAddUsage :: Text
@@ -403,17 +411,6 @@ recordables =
     , nothing DiscussAsked
     , nothing NotesDone
     ]
-        <> [ -- Named at a request's Fuel, before its level.
-             stay "target" "<pr <url>|branch <name>|ticket <url>>" $ \case
-                ["pr", pr] ->
-                    maybe
-                        (Left (pr <> " is not " <> prUrlRule))
-                        (Right . Targeted . OnPr)
-                        (parsePrUrl pr)
-                ["branch", name] -> Right (Targeted (OnBranch (Branch name)))
-                ["ticket", link] -> Right (Targeted (OnTicket (Url link)))
-                _ -> Left "pr and its url, branch and its name, or ticket and its url"
-           ]
         <> [ outcome (builtEvent Fuel LevelSet) ("<" <> choices fuelName <> ">") [] $ \a -> case a.positional of
                 [raw] -> Plain . tookIn a.scope . LevelSet <$> known "fuel" parseFuel raw
                 _ -> Left "one level"
@@ -482,16 +479,6 @@ recordables =
            , nothing BriefAdjusted
            , nothing ReviewCodeSpawned
            , nothing ReviewCodeHandedBack
-           , url "the issue's url" OpenPlan OpenPlanDone
-           , outcome (builtEvent OpenBranch OpenBranchDone) "<branch|sha>" [] $ \a -> case a.positional of
-                [ref] -> Right (Plain (tookIn a.scope (OpenBranchDone (Branch ref))))
-                _ -> Left "the branch or sha"
-           , url "the PR's url" OpenPr OpenPrDone
-           , outcome (builtEvent Direct DirectDone) "<note>" [] $ \a -> case a.positional of
-                [] -> Left "what was asked and done"
-                note -> Right (Plain (tookIn a.scope (DirectDone (Text.unwords note))))
-           , nothing NextRequest
-           , nothing NextDone
            ]
         <> [breakdown fan | fan <- fanOuts]
         <> [ atRoot
@@ -558,7 +545,6 @@ recordables =
     breakdown fan = outcome (builtEvent (Breakdown fan) (BreakdownDone fan)) "" [] $ \a -> case a.positional of
         [] -> Right (Plain (tookIn a.scope (BreakdownDone fan TasksAdded)))
         _ -> Left "no arguments: state task add records each task first"
-    stay name usageText build = named name usageText (fmap Plain . build)
     named name usageText build = atRoot (Recordable name usageText [] (build . (.positional)))
     moving task = MovesTask (TaskId task)
     prStateNames = Text.intercalate "|" (map fst Codec.prStates)

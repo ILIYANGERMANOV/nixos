@@ -6,7 +6,7 @@ from typing import Literal
 
 import bash_commands
 import pytest
-from agent_hook import Agent
+from agent_hook import Agent, JsonObject, Tool
 from guard_harness import (
     ALLOWED,
     BLOCKED,
@@ -23,10 +23,11 @@ from guard_harness import (
     judge,
     reason,
     shell_event,
+    tool_event,
 )
 
 GUARD = os.environ["WAIT_GUARD"]
-SOURCE = Path(__file__).with_name("wait-guard.py")
+SOURCE = Path(os.environ["WAIT_GUARD_SOURCE"])
 
 FOREGROUND_CASES: list[Case[str]] = [
     (BLOCKED, "a long sleep is blocked", "sleep 30"),
@@ -519,6 +520,18 @@ AGENT_CASES: list[Case[tuple[Caller, str, bool]]] = [
 ]
 
 
+SPAWN_CASES: list[Case[tuple[Agent | None, bool]]] = [
+    (BLOCKED, "a subagent's background spawn is blocked", (SUBAGENT, True)),
+    (
+        BLOCKED,
+        "a background spawn by a subagent with no id is blocked",
+        (Agent(None, None), True),
+    ),
+    (ALLOWED, "a subagent's foreground spawn is allowed", (SUBAGENT, False)),
+    (ALLOWED, "the lead's background spawn is allowed", (None, True)),
+]
+
+
 @guard_cases(FOREGROUND_CASES)
 def test_foreground_call(want: Decision, given: str) -> None:
     assert decision(judge([GUARD], shell_event(given))) == want
@@ -536,6 +549,30 @@ def test_agent_call(want: Decision, given: tuple[Caller, str, bool]) -> None:
     verdict = judge([GUARD], call_by(caller, command, background=background))
 
     assert decision(verdict) == want
+
+
+@guard_cases(SPAWN_CASES)
+def test_spawn(want: Decision, given: tuple[Agent | None, bool]) -> None:
+    agent, background = given
+
+    verdict = judge([GUARD], spawn_event(agent, background=background))
+
+    assert decision(verdict) == want
+
+
+def test_a_spawn_with_no_background_key_is_allowed() -> None:
+    event = tool_event(Tool.DELEGATE, {"prompt": "brief"}, agent=SUBAGENT)
+
+    assert decision(judge([GUARD], event)) == ALLOWED
+
+
+def test_a_denied_spawn_says_to_re_call_it_in_the_foreground() -> None:
+    told = reason(judge([GUARD], spawn_event(SUBAGENT, background=True)))
+
+    assert told == (
+        "A subagent's background child dies at its hand-back: "
+        "re-call with run_in_background: false."
+    )
 
 
 @guard_cases(FAIL_OPEN_CASES)
@@ -621,3 +658,9 @@ def call_by(caller: Caller, command: str, *, background: bool = False) -> str:
         case "fresh":
             agent, history = SUBAGENT, []
     return shell_event(command, background=background, agent=agent, history=history)
+
+
+def spawn_event(agent: Agent | None, *, background: bool) -> str:
+    """A delegate call by `agent`, the lead for None."""
+    tool_input: JsonObject = {"prompt": "brief", "run_in_background": background}
+    return tool_event(Tool.DELEGATE, tool_input, agent=agent)

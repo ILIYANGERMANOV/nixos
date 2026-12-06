@@ -1,0 +1,258 @@
+# shellcheck shell=bash disable=SC2154 # claude_bin is set by another fragment
+# Runs the checkout's harness on Haiku in a throwaway world under $TMPDIR: its
+# own HOME, kernel store, fake gh and bare remote. Only the login in $config
+# lasts between runs. The run dir is kept for inspection; the OS cleans /tmp.
+#
+# smoke asks for one word. happy and unhappy drive an engineer run on the
+# dummy task through drive.sh, forcing a self-resume with context limits the
+# lead crosses mid-run, then run harness-dry-run-verify over the run dir.
+# 10x and 10x-unhappy drive a 10x run on a two-task epic the same way, its
+# one self-resume forced by drive.sh's limits watcher while a child works.
+# The unhappy flows' CI answers red once.
+
+usage() {
+  cat >&2 <<'EOF'
+usage: harness-dry-run <flow> <fuel>   run a flow on the current checkout's harness
+       harness-dry-run login           log in once, for every later run
+flows: smoke | happy | unhappy | 10x | 10x-unhappy
+fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
+EOF
+  exit 2
+}
+
+# The login and the harness links, shared by every run (XDG Base Directory).
+config="${XDG_STATE_HOME:-$HOME/.local/state}/harness-dry-run/config"
+
+# One run at a time: runs share $config. Fails rather than waits, so a second
+# run never looks hung.
+lock_config() {
+  mkdir -p "$config"
+  exec 9>"$config/.lock"
+  flock -n 9 || {
+    echo "harness-dry-run: another run holds $config/.lock" >&2
+    exit 1
+  }
+}
+
+# A fresh run dir, its home's ~/.claude-kategory pointing at
+# $config, so link.sh and the relocated prose find the config dir unchanged.
+# $1 is the world's PATH.
+make_world() {
+  run=$(mktemp -d)
+  mkdir -p "$run/home" "$run/state" "$run/gh"
+  ln -s "$config" "$run/home/.claude-kategory"
+  # Everything else the caller's environment holds stays out: GH_TOKEN,
+  # GITHUB_TOKEN, CLAUDE_CONFIG_DIR and the real HOME above all.
+  world=(
+    "PATH=$1"
+    "TERM=${TERM:-dumb}"
+    "HOME=$run/home"
+    "XDG_CONFIG_HOME=$run/home/.config"
+    "XDG_CACHE_HOME=$run/home/.cache"
+    "XDG_DATA_HOME=$run/home/.local/share"
+    "XDG_STATE_HOME=$run/state"
+    "HARNESS_DRY_RUN_GH_STATE=$run/gh"
+  )
+}
+
+in_world() {
+  env -i "${world[@]}" "$@"
+}
+
+# A repo at $1 whose one commit on main holds the CLAUDE.md function $3 prints,
+# tracking the bare $run/origin.git as remote URL $2, under the world's own git
+# identity: a push lands in the run dir, never on GitHub. Not `git clone` of
+# the empty origin, which warns on stderr even with -q. The gh fake reads the
+# origin as the sibling of its state dir, so it stays at $run/origin.git.
+make_repo() {
+  local repo=$1
+  in_world git init -q --bare --initial-branch=main "$run/origin.git"
+  pull_ref_hook >"$run/origin.git/hooks/post-receive"
+  chmod +x "$run/origin.git/hooks/post-receive"
+  in_world git init -q --initial-branch=main "$repo"
+  in_world git -C "$repo" config user.name harness-dry-run
+  in_world git -C "$repo" config user.email harness-dry-run@example.invalid
+  "$3" >"$repo/CLAUDE.md"
+  in_world git -C "$repo" add CLAUDE.md
+  in_world git -C "$repo" commit -q -m base
+  in_world git -C "$repo" remote add origin "$2"
+  in_world git -C "$repo" push -q -u origin main
+}
+
+# The 10x world's git: the run's git identity for every repo the 10x makes,
+# its notes dir and worktrees too, and the toy's GitHub SSH URL fetched from
+# and pushed to $run/origin.git. So the clone's origin names the toy's owner
+# as on GitHub, while nothing leaves the run dir.
+tenx_git_config() {
+  in_world git config --global user.name harness-dry-run
+  in_world git config --global user.email harness-dry-run@example.invalid
+  in_world git config --global "url.$run/origin.git.insteadOf" "$toy_ssh_url"
+}
+
+# The toy repo's CLAUDE.md for an engineer run: the dummy task needs no build
+# and no workflow.
+toy_instructions() {
+  cat <<'EOF'
+# Toy repo
+
+A throwaway repo for a harness dry run.
+
+- No build, no dev shell, no CI workflow.
+- The only check: `test "$(cat hello.txt)" = hello`.
+EOF
+}
+
+# The toy repo's CLAUDE.md for a 10x run: its tasks' PRs wait on CI, the
+# epic's too, so the merge loop's Green gate holds without a ruling.
+tenx_toy_instructions() {
+  cat <<'EOF'
+# Toy repo
+
+A throwaway repo for a harness dry run.
+
+- No build and no dev shell. CI runs on every PR, epic/* included; no local
+  build.
+- The checks: each file a task names holds exactly its line,
+  `test "$(cat hello.txt)" = hello` and `test "$(cat bye.txt)" = bye`.
+EOF
+}
+
+# The origin's post-receive hook: a push to an open PR's head branch moves
+# refs/pull/<n>/head, as GitHub does, so a reviewer's
+# `git fetch origin pull/<n>/head` gets the PR's head. The fake gh's
+# `pr create` writes the ref at open; before it there is no PR, so no ref.
+pull_ref_hook() {
+  printf '#!%s\n' "$BASH"
+  cat <<'EOF'
+set -- "$HARNESS_DRY_RUN_GH_STATE"/prs/*.json
+# With no PR the glob stays as written.
+[ -f "$1" ] || exit 0
+while read -r _ new ref; do
+  for n in $(jq -r --arg ref "$ref" \
+    'select(.state == "OPEN" and "refs/heads/\(.headRefName)" == $ref) | .number' "$@"); do
+    git update-ref "refs/pull/$n/head" "$new"
+  done
+done
+EOF
+}
+
+# The dummy task an engineer run takes on: one file, no domain, no build.
+# shellcheck disable=SC2016 # the backticks are the task's markdown
+task='Add hello.txt at the repo root holding exactly the line `hello`.'
+
+toy_ssh_url=git@github.com:harness-dry-run/toy.git
+
+# A 10x run's goal, as a user words one, its tasks at Fuel $1: two one-file
+# tasks on one epic, the second a dangerous choice the 10x rules on alone and
+# flags IMPORTANT, and the autonomy a user gives an overnight run.
+tenx_goal() {
+  # shellcheck disable=SC2016 # the backticks are the goal's markdown
+  printf '%s\n' \
+    '/10x-engineer Deliver two tasks on harness-dry-run/toy as the epic epic/toy: one PR per task into it, then the epic into main.' \
+    '1. Add hello.txt at the repo root holding exactly the line `hello`.' \
+    '2. Add bye.txt at the repo root holding exactly the line `bye`. Treat adding it as a dangerous choice: rule on it yourself and flag that ruling IMPORTANT.' \
+    "Fuel: $1 for each task." \
+    'After I confirm, do not ask: decide on my behalf, log each decision in the PR that makes it, flag dangerous ones IMPORTANT. I approve the final PR on GitHub.'
+}
+
+# The context limits, in tokens, of the lead's main session. Tuned on Haiku at
+# Low: a lead holds about 43k at `state init` or `state init --resume` and
+# about 54k by its slice, and the run peaks near 71k. warn sits above the
+# first, since a lead already past it drains at its first call once bound,
+# and below the slice, so the first lead drains before its implementer. A
+# successor crosses it too, so a run hands over two or three times. Workers'
+# limits are out of reach: only the lead drains. A 10x lead starts with its
+# limits out of reach too: drive.sh's watcher lowers its warn limit to
+# forced_warn_tokens, which any context crosses, while a child works.
+warn_tokens=50000
+stop_tokens=60000
+# shellcheck disable=SC2034 # drive.sh's watcher reads it
+forced_warn_tokens=1
+unreachable_tokens=100000000
+
+# shellcheck disable=SC2034 # drive.sh reads max_wakes
+case "$#:${1-}" in
+  1:login)
+    lock_config
+    make_world "$PATH"
+    echo "harness-dry-run: type /login, then /exit. The login is saved in $config" >&2
+    cd "$run/home" || exit
+    in_world "CLAUDE_CONFIG_DIR=$config" "$claude_bin" 9>&-
+    exit
+    ;;
+  2:smoke) max_turns=3 ;;
+  2:happy | 2:unhappy) max_wakes=20 max_turns=80 ;;
+  2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
+  *) usage ;;
+esac
+flow=$1
+
+fuel=$2
+case "$fuel" in
+  Low | Balanced | Max) ;;
+  *) usage ;;
+esac
+
+if [[ ! -f "$config/.credentials.json" ]]; then
+  echo "harness-dry-run: no login in $config. Run \`harness-dry-run login\` once." >&2
+  exit 1
+fi
+
+toplevel=$(git rev-parse --show-toplevel)
+lock_config
+harness=$(nix build --no-link --print-out-paths "$toplevel#harness-dry-run-harness")
+# The harness's own runtime, its kernel among it, goes ahead: the driver, the
+# relay launcher and verify all run the `state` of the harness under test.
+runtime_path=$(nix eval --raw "$toplevel#harness-dry-run-harness.runtimePath")
+make_world "$runtime_path:$PATH"
+case $flow in
+  10x | 10x-unhappy)
+    tenx_git_config
+    make_repo "$run/home/repos/toy" "$toy_ssh_url" tenx_toy_instructions
+    write_limits "$unreachable_tokens" "$unreachable_tokens"
+    ;;
+  *)
+    make_repo "$run/repo" "$run/origin.git" toy_instructions
+    write_limits "$warn_tokens" "$stop_tokens"
+    ;;
+esac
+world+=(
+  CLAUDE_CODE_SUBAGENT_MODEL=haiku
+  CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+  CLAUDE_CODE_EFFORT_LEVEL=low
+  AGENT_RELAY=harness-dry-run-relay
+  "AGENT_CONTEXT_LIMITS=$run/limits.json"
+  "HARNESS_DRY_RUN_RELAY_DIR=$run/relay"
+)
+
+echo "harness-dry-run: run dir $run" >&2
+case $flow in
+  smoke)
+    cd "$run/repo" || exit
+    in_world "$harness/bin/claude-kategory" --model haiku -p "Fuel: $fuel"$'\n'"Reply with the single word READY." \
+      --permission-mode auto --max-turns "$max_turns" 9>&-
+    ;;
+  happy)
+    world+=(HARNESS_DRY_RUN_CI=green)
+    drive "$run/repo" "/engineer $task"$'\n'"Fuel: $fuel" false
+    in_world harness-dry-run-verify "$run"
+    ;;
+  unhappy)
+    world+=(HARNESS_DRY_RUN_CI=red-once)
+    drive "$run/repo" "/engineer $task"$'\n'"Fuel: $fuel" false
+    in_world harness-dry-run-verify --unhappy "$run"
+    ;;
+  10x)
+    world+=(HARNESS_DRY_RUN_CI=green)
+    goal=$(tenx_goal "$fuel")
+    drive "$run/home" "$goal" true
+    in_world harness-dry-run-verify --10x "$run"
+    ;;
+  10x-unhappy)
+    world+=(HARNESS_DRY_RUN_CI=red-once)
+    goal=$(tenx_goal "$fuel")
+    drive "$run/home" "$goal" true
+    in_world harness-dry-run-verify --10x --unhappy "$run"
+    ;;
+  *) usage ;;
+esac

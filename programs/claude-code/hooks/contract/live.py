@@ -69,6 +69,8 @@ ADAPTER_FIELDS: dict[str, tuple[str, ...]] = {
         "tool_response",
         "transcript_path",
     ),
+    "StopFailure": ("hook_event_name", "session_id", "cwd"),
+    "SessionEnd": ("hook_event_name", "session_id", "cwd"),
 }
 SUBAGENT_FIELDS = ("agent_id", "agent_type")
 # The lead's events carry no agent_type.
@@ -208,6 +210,8 @@ def recording_settings(hook: list[str]) -> Json:
                 "SubagentStart",
                 "SubagentStop",
                 "Stop",
+                "StopFailure",
+                "SessionEnd",
             ),
             every,
         )
@@ -379,6 +383,11 @@ def checks(events: list[Payload], transcripts: dict[str, str]) -> list[Check]:
                 lambda depth=depth: adapter_fields(indexed, depth),
             )
             for depth in (0, 1, 2)
+        ),
+        verdict(
+            "SessionEnd fires after the lead's last Stop, with a reason",
+            0,
+            lambda: session_end(indexed),
         ),
     ]
 
@@ -672,6 +681,29 @@ def lead_stop(events: Indexed) -> Passed | Missing:
         ),
         lambda found: Passed(f"at {found.index}"),
     )
+
+
+def session_end(events: Indexed) -> Passed | Missing:
+    """The session ends after its lead's last stop: the adapter records it in
+    the runs the session is bound to."""
+    lead_stops = [index for index, event in events if is_lead_stop(event)]
+    after = lead_stops[-1] if lead_stops else -1
+    return then(
+        first(
+            [(index, event) for index, event in events if index > after],
+            "SessionEnd with a reason after the lead's last Stop",
+            lambda event: (
+                event.get("hook_event_name") == "SessionEnd"
+                and "agent_id" not in event
+                and isinstance(event.get("reason"), str)
+            ),
+        ),
+        lambda found: Passed(f"at {found.index}, reason {found.event['reason']}"),
+    )
+
+
+def is_lead_stop(event: Payload) -> bool:
+    return event.get("hook_event_name") == "Stop" and "agent_id" not in event
 
 
 def sent(transcript: str) -> list[str]:

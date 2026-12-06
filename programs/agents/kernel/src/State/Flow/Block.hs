@@ -8,9 +8,6 @@ module State.Flow.Block (
     gather,
     gatherName,
     GatherS,
-    gatherResearcherLimit,
-    research,
-    ResearchS,
     researchLoop,
     ResearchLoopS,
     discuss,
@@ -32,7 +29,6 @@ module State.Flow.Block (
 import Data.Typeable (Typeable)
 import GHC.TypeLits (Symbol)
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -85,9 +81,11 @@ gather :: Flow GatherS 'Ctx 'Nothing 'Ctx
 gather =
     researchLoop
         gatherName
-        gatherResearcherLimit
+        researcherLimit
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
+    -- The researchers a gathering spawns, by Fuel: one at Low, one per open fact group at Max.
+    researcherLimit = PerFuel (UpTo 1) (UpTo 10) PerGroup
     -- The questions the user is asked in an interview, by Fuel.
     questionLimit = upToByFuel 15 60 200
 
@@ -96,15 +94,6 @@ gatherName :: Name
 gatherName = "gather"
 
 type GatherS = ResearchLoopS '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
-
-{- | Researchers alone, up to the given cap, until the agent has enough: the
-facts before a ticket opens. Named apart from its action, @research@, as a
-pick's state is its name.
--}
-research :: PerFuel Limit -> Flow ResearchS 'Ctx 'Nothing 'Ctx
-research cap = researchLoop "exploring" cap End
-
-type ResearchS = ResearchLoopS '[] '[]
 
 {- | The design discussion named @name@: spawn a researcher on a fact gap, or
 ask the user design questions, each explained before it is asked, then the
@@ -127,7 +116,7 @@ discuss name actions =
         designResearcherLimit
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
-    -- The researchers a design spawns, by Fuel: the architect's and the chief's discussion.
+    -- The researchers a design spawns, by Fuel: the architect's discussion.
     designResearcherLimit = upToByFuel 10 60 200
     -- The design questions the user is asked in a discussion, by Fuel.
     designQuestionLimit = upToByFuel 50 200 500
@@ -162,7 +151,7 @@ researchLoop name cap actions = choiceLoop name merged (#research :-> researcher
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.
     -- Run by @flows/steps.nix@'s runner of @research@, which "State.Table" checks.
-    researchers = Group "researchers" (Agents (AgentRole "researcher"))
+    researchers = Group "researchers" (Agents Fan.researcher)
 
 type ResearchLoopS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type ResearchLoopS ss bs =
@@ -171,10 +160,6 @@ type ResearchLoopS ss bs =
 type ResearchersS = ScopeS (CappedS (ForkS (DoS Research)))
 
 type MergedS = ScopeS (AwaitS :>> DoS Notes)
-
--- | The researchers a gathering spawns, by Fuel: one at Low, one per open fact group at Max.
-gatherResearcherLimit :: PerFuel Limit
-gatherResearcherLimit = PerFuel (UpTo 1) (UpTo 10) PerGroup
 
 -- | Write the plan, refine it, then settle it with the user.
 propose :: Flow ProposeS 'Ctx ('Just 'Plan) 'Ctx

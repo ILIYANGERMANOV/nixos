@@ -10,6 +10,7 @@ module State.Run.Gap (
     gapKindText,
     Severity (..),
     severityText,
+    severityMeaning,
     GapArea (..),
     gapAreaText,
     Evidence (..),
@@ -82,6 +83,15 @@ severityText = \case
     Blocker -> "blocker"
     Slowdown -> "slowdown"
     Papercut -> "papercut"
+
+{- | When a severity fits: how much the gap hurt the run. The gaps table's
+comment and the agents' prose (@state render gaps@) both read it.
+-}
+severityMeaning :: Severity -> Text
+severityMeaning = \case
+    Blocker -> "the run could not go on"
+    Slowdown -> "it cost time or tokens"
+    Papercut -> "an annoyance"
 
 {- | Where the gap was met: by default the step the run was at, or a hand-back
 closed; any one line, not blank, @--area@ gives.

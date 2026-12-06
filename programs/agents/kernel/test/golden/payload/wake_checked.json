@@ -1,0 +1,7 @@
+[
+{"decision":"woke","reason":"silent","quiet_seconds":1925},
+{"decision":"woke","reason":"usage_limit","quiet_seconds":1860},
+{"decision":"slept","reason":"run_ended","quiet_seconds":300},
+{"decision":"slept","reason":"awaiting_user","quiet_seconds":300},
+{"decision":"slept","reason":"recent","quiet_seconds":300}
+]

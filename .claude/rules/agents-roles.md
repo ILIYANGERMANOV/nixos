@@ -9,13 +9,27 @@ paths:
 `shared/` is not a role. The ladder: `agents-frontend.md`;
 `shared/building.md` serves `implementer`, `fixer` and `refactorer`.
 
+`shared/common.md` is what every worker needs: asking its caller, the
+hand-back, its checks. No step row names it: the base profile lists it in
+`forRole`, which `renderRole` gives every role and `renderLead` never reads
+(`agents-lib.md`). A rule every agent needs stays in `instructions/agent.md`.
+
 - A `role.nix` is a function of `{ role }` returning the identity only:
   `description`, `instructions` (its own `role.md`), `tier`, `effort` and
-  `cache` (`default`, or `long` for a role that waits long on its workers).
+  `cache` (`default`, or `long` for a role that waits long on its workers),
+  and an optional `family`.
   `roles/default.nix` adds the rest from `lib/derive.nix`: `capabilities`
   (`read edit shell web delegate skill`), `skills`, `operations` and the
   `prose` fragments, each the union over the steps of `flows/steps.nix` the role
   runs. `mkRole` throws on anything else (`agents-lib.md`).
+- `family` (optional) names the role whose fan this role joins: a
+  `family = "researcher"` role is spawned, awaited and tracked as a
+  researcher, while its records keep its own name. It defaults to the role
+  itself and names a role that is its own family, one level deep
+  (`families` in `lib/role.nix`). A role name holds no `:`. The families
+  reach the kernel as `roles.json`, baked into the `state` wrapper
+  (`STATE_ROLES`), so `env -i state roles` lists them; the kernel refuses a
+  list missing a family it names (`heads` in `State/Table.hs`).
 - What a role may do is its steps' rows, never its `role.nix`. `delegate`
   comes from a `spawn:` op: `review-lead` spawns `reviewer`s, `engineer` its
   flow's runners. `skill` is a step's tool, but no step needs it: a step
@@ -28,6 +42,30 @@ paths:
   review passes `review-lead`; review briefs, skill dry runs, QA evidence and
   the 10x audit `reviewer`; fixes and PR-body rewrites `fixer`; a long check
   `checker`; the QA executor `qa-runner`.
+
+### The shape of a role.md
+
+Every `role.md` has one shape, so a small model finds each part in the same
+place. `checks.agents` fails a role that breaks it.
+
+- `# <Title>`, then one role sentence: what the role is ("You fix what your
+  brief names and nothing else.").
+- Then the parts, once each and in order. `partsOf` in `lib/role.nix` holds
+  the heading list, the one source: Task (what to do and why), Where to look
+  (inputs and files), Example, Steps, Output (what the hand-back holds).
+- No other `##` heading: put more detail under a `###` inside a part. Lines in
+  a code fence or an `<example>` block do not count as headings.
+- `## Example` holds at least one `<example>`...`</example>` block, concrete
+  and taken from the role's real work. Two or more sit inside one
+  `<examples>`, and each shows a different case (Anthropic prompting
+  guidance: relevant, diverse, tagged).
+- A role that wraps a preloaded skill (`engineer`, `refactorer`,
+  `researcher`, `review-lead`) gives one-line Steps and Output that point at
+  that skill.
+- Preloads are never restated in a `role.md`: they are the derived record.
+- Optional, last: `## Read when needed`, for files loaded lazily, one level
+  deep. One bullet each: "Read `<file>` when <trigger>." A lazy file over 100
+  lines opens with a table of contents (written rule, not checked).
 
 ### Adding a role
 

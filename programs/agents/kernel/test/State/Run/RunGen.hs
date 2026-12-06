@@ -3,7 +3,6 @@ module State.Run.RunGen (
     g,
     tenXGraph,
     architectGraph,
-    chiefGraph,
     reviewGraph,
     ticketUrl,
     ticketWritten,
@@ -34,22 +33,24 @@ module State.Run.RunGen (
     researchedIn,
     spawnedIn,
     enoughIn,
-    within,
     skipOf,
     runOf,
     pickOf,
     runAt,
     runUnder,
     loadSteps,
+    loadStepsWith,
     genAccepted,
     genAcceptedOn,
     outcomeOf,
 ) where
 
+import Data.Aeson (eitherDecodeFileStrict, encode)
 import Data.Aeson.Encoding (Encoding, encodingToLazyByteString, list)
 import Data.ByteString.Lazy qualified as LBS
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
@@ -92,7 +93,6 @@ import State.Flow.Block (review)
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator (parallel)
 import State.Flow.Role.Architect (architect)
-import State.Flow.Role.Chief (chief)
 import State.Flow.Role.Engineer (engineer)
 import State.Flow.Role.Review (reviewRun)
 import State.Flow.Role.TenX (tenX)
@@ -145,7 +145,7 @@ import State.Step.Plan (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import State.Step.Ticket (Outcome (..))
-import State.Table (Steps, parseSteps)
+import State.Table (Steps, parseRoles, parseSteps)
 import System.Environment (getEnv)
 
 g :: OpenGraph
@@ -182,9 +182,6 @@ reviewGraph = either (error . show) id (graph reviewRun)
 architectGraph :: OpenGraph
 architectGraph = either (error . show) id (graph architect)
 
-chiefGraph :: OpenGraph
-chiefGraph = either (error . show) id (graph chief)
-
 -- | The ticket an architect run writes its design into.
 ticketUrl :: Url
 ticketUrl = Url "https://github.com/o/r/issues/1"
@@ -212,7 +209,6 @@ flowGraph = \case
     EngineerFlow -> g
     TenXFlow -> tenXGraph
     ArchitectFlow -> architectGraph
-    ChiefFlow -> chiefGraph
     ReviewFlow -> reviewGraph
 
 {- | A 10x run, by the user, at its fan-out with these
@@ -409,12 +405,6 @@ enoughIn choice =
     , tookIn (scopePath (Name choice)) NotesDone
     ]
 
--- | These events as a flow run inline under this scope records them.
-within :: Name -> [Event] -> [Event]
-within scope = map $ \case
-    Took bare o -> Took (scopePath scope <> bare) o
-    other -> other
-
 -- | The outcome that skips the flows' optional block of this name.
 skipOf :: Text -> AnyOutcome
 skipOf = skipStep "skip"
@@ -555,8 +545,16 @@ runAt = runUnder start
 runUnder :: Start -> [Event] -> RunState
 runUnder from events = either (error . show) id (replay g (logOf (Started from :| events)))
 
--- | The flows' step table the build exports as STATE_STEPS (kernel/default.nix).
+-- | The flows' step table and the roles' families the build exports as STATE_STEPS and STATE_ROLES (kernel/default.nix).
 loadSteps :: IO Steps
-loadSteps = do
+loadSteps = loadStepsWith Map.empty
+
+-- | 'loadSteps' with these roles, each named with its family, added to the build's list.
+loadStepsWith :: Map Text Text -> IO Steps
+loadStepsWith members = do
+    listed <- either fail pure =<< eitherDecodeFileStrict =<< getEnv "STATE_ROLES"
     table <- LBS.readFile =<< getEnv "STATE_STEPS"
-    either (fail . Text.unpack . Text.unlines) pure (parseSteps table)
+    either
+        (fail . Text.unpack . Text.unlines)
+        pure
+        (parseRoles (encode (Map.union members listed)) >>= (`parseSteps` table))

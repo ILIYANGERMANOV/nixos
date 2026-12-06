@@ -17,7 +17,6 @@ module Data.Payload.Event (
 ) where
 
 import Data.Aeson (
-    Key,
     Object,
     Value,
     eitherDecodeStrictText,
@@ -34,11 +33,13 @@ import Data.Aeson.Encoding (
     pairs,
     unsafeToEncoding,
  )
+import Data.Aeson.Key qualified as Aeson (Key)
 import Data.Aeson.Types (Parser, Series, parseEither)
 import Data.Bifunctor (first)
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Run (RunRow (..))
 import Data.Field qualified as Field
+import Data.Functor ((<&>))
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -99,6 +100,7 @@ import State.Run.Ask (
     Proposal (..),
     QId,
     Question (..),
+    Weight (..),
     oneLineText,
     parseOneLine,
     parseQId,
@@ -116,6 +118,8 @@ import State.Run.Codec (
     usageData,
     usageOf,
     waitingText,
+    watchdogWaitData,
+    watchdogWaitOf,
  )
 import State.Run.Event (
     AgentId (..),
@@ -162,19 +166,16 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     TaskId (..),
-    TaskNo,
     TaskRef (..),
     TaskState (..),
     Url (..),
     parseHarness,
     parseRunId,
     parseRunLabel,
-    parseTaskNo,
     parseVerbatim,
     runFlowName,
     runIdText,
     runLabelText,
-    taskNoText,
     verbatimText,
  )
 import State.Run.Feedback (sentimentText)
@@ -192,12 +193,32 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
+    Key (..),
     eventIdText,
     eventRefText,
     newSliceId,
     parseEventId,
     parseEventRef,
     sliceIdText,
+ )
+import State.Run.Observation (
+    Observation (..),
+    Quiet (..),
+    WakeDecision (..),
+    decisionReasonText,
+    decisionText,
+    errorKindText,
+    sessionEndReasonText,
+    sleepReasonText,
+    wakeReasonText,
+ )
+import State.Run.SelfResume (
+    Launch (..),
+    SelfResume (..),
+    Successor (..),
+    Tokens (..),
+    relayRefusalText,
+    spawnRefusalText,
  )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
 import State.Run.Trigger (parseTrigger, triggerText)
@@ -211,8 +232,6 @@ import State.Step.Artifact (
     shapeOf,
     tag,
     tagged,
-    targetData,
-    targetOf,
     taskEncoding,
     taskIdText,
     unknownCase,
@@ -369,7 +388,6 @@ eventData = \case
             <> reviewsData start.flow
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
-    Targeted target -> targetData target
     Extended why -> "reason" .= why
     Gapped gap ->
         "gap_kind" .= gapKindText gap.kind
@@ -380,6 +398,7 @@ eventData = \case
             <> pair "evidence" (list evidenceEncoding gap.evidence)
     Took _ outcome -> outcomeData outcome
     Stopped stop -> stopData stop
+    Reopened why -> "reason" .= why
     Overridden (StateName to) why -> "to" .= to <> "reason" .= why
     Refused note ->
         "code" .= note.code.codeText <> "message" .= note.message <> "fix" .= note.fix
@@ -398,6 +417,7 @@ eventData = \case
             <> "reason" .= oneLineText proposal.why
             <> "cost" .= oneLineText proposal.cost
             <> pair "basis" (basisEncoding proposal.basis)
+            <> weightData proposal.weight
     Forwarded qid to -> qidData qid <> pair "to" (partyEncoding to)
     Answered qid reply by -> qidData qid <> replyData reply <> pair "by" (partyEncoding by)
     QuestionParked qid why -> qidData qid <> "reason" .= oneLineText why
@@ -414,8 +434,6 @@ eventData = \case
     Restarted -> mempty
     WorkerHandedBack (AgentRole role) line -> "role" .= role <> "line" .= oneLineText line
     AgentEnded agent -> "agent" .= agent.agentIdText
-    Suspended task summary -> "request" .= taskNoText task <> "summary" .= oneLineText summary
-    Focused task -> "request" .= taskNoText task
     Voided n why -> "seq" .= n <> "reason" .= why
     WorktreeMoved worktree repo -> "worktree" .= absPathText worktree <> repoData repo
     ArtifactLogged artifact from by labels ->
@@ -439,8 +457,13 @@ eventData = \case
             Propose pr -> "pr_url" .= uriText pr
             Close (Fixed pr) -> "pr_url" .= uriText pr
             Close (WontFix why) -> "reason" .= oneLineText why
+    -- The family only when it is not the role itself, as a line without it reads.
     SpanStarted start ->
-        "agent_role" .= (\(AgentRole role) -> role) start.role
+        "agent_role" .= roleText start.role
+            <> ( if start.family == start.role
+                    then mempty
+                    else "agent_family" .= roleText start.family
+               )
             <> "harness" .= (\(Harness name) -> name) start.harness
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
@@ -496,16 +519,18 @@ eventData = \case
         reviewerIdData reviewer <> case move of
             ReviewerSent -> mempty
             ReviewerHandedBack word -> "handback_token" .= tokenWordName word
+    Observed observation -> observationData observation
+    SelfResumed step -> selfResumeData step
   where
     qidData qid = "qid" .= qidText qid
 
 eventOf :: Text -> Object -> Parser Event
 eventOf kind obj = case kind of
     "started" -> Started <$> startOf obj
-    "target" -> Targeted <$> targetOf obj
     "extend" -> Extended <$> obj .: "reason"
     "gap" -> Gapped <$> gapOf obj
     "stop" -> Stopped <$> stopOf obj
+    "reopened" -> Reopened <$> obj .: "reason"
     "overridden" -> Overridden . StateName <$> obj .: "to" <*> obj .: "reason"
     {- The required @code@ changes v1 in place, against the rule that a new
     required key bumps the version: no store with the older shape shipped
@@ -524,6 +549,7 @@ eventOf kind obj = case kind of
                     <*> oneLineAt "reason" obj
                     <*> oneLineAt "cost" obj
                     <*> (obj .: "basis" >>= basisOf)
+                    <*> weightOf obj
                 )
     "forwarded" -> Forwarded <$> qidOf obj <*> (obj .: "to" >>= partyOf)
     "answered" -> Answered <$> qidOf obj <*> replyOf obj <*> (obj .: "by" >>= partyOf)
@@ -544,8 +570,6 @@ eventOf kind obj = case kind of
     "restarted" -> pure Restarted
     "worker_handed_back" -> WorkerHandedBack . AgentRole <$> obj .: "role" <*> oneLineAt "line" obj
     "agent_ended" -> AgentEnded . AgentId <$> obj .: "agent"
-    "suspended" -> Suspended <$> requestOf obj <*> oneLineAt "summary" obj
-    "focused" -> Focused <$> requestOf obj
     "voided" -> Voided <$> (obj .: "seq" >>= ijsonNatural) <*> obj .: "reason"
     "worktree_moved" -> WorktreeMoved <$> (obj .: "worktree" >>= pathOf) <*> repoOf obj
     "artifact" ->
@@ -573,11 +597,13 @@ eventOf kind obj = case kind of
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
     "gap_wont_fix" -> GapMoved <$> gapSeq <*> (Close . WontFix <$> oneLineAt "reason" obj)
-    "span_started" ->
+    -- A line without a family, as every line before families, is its role's own.
+    "span_started" -> do
+        role <- AgentRole <$> obj .: "agent_role"
+        family <- maybe role AgentRole <$> obj .:? "agent_family"
         SpanStarted
-            <$> ( SpanStart . AgentRole
-                    <$> obj .: "agent_role"
-                    <*> (obj .: "harness" >>= named "harness" parseHarness)
+            <$> ( SpanStart role family
+                    <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
                     <*> obj .:? "request_model"
@@ -676,6 +702,57 @@ eventOf kind obj = case kind of
             <*> ( ReviewerHandedBack
                     <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                 )
+    "agent_error" ->
+        fmap Observed $
+            AgentErrored . maybe Main (AgentKey . AgentId)
+                <$> obj .:? "agent"
+                <*> (obj .: "error_type" >>= named "error type" (parseByName errorKindText))
+                <*> obj .: "detail"
+    "session_ended" ->
+        fmap Observed $
+            SessionEnded
+                <$> ( obj .: "reason"
+                        >>= named "session end reason" (parseByName sessionEndReasonText)
+                    )
+                <*> (obj .:? "context_peak_tokens" >>= traverse ijsonNatural)
+    "watchdog_wait" -> Observed . WatchdogWaited <$> watchdogWaitOf obj
+    "wake_armed" -> Observed . WakeArmed . Quiet <$> (obj .: "after_seconds" >>= ijsonNatural)
+    "wake_checked" ->
+        fmap Observed $
+            WakeChecked
+                <$> ( obj .: "decision" >>= \case
+                        "woke" ->
+                            Woke
+                                <$> (obj .: "reason" >>= named "wake reason" (parseByName wakeReasonText))
+                        "slept" ->
+                            Slept
+                                <$> (obj .: "reason" >>= named "sleep reason" (parseByName sleepReasonText))
+                        other -> unknownCase "wake decision" other
+                    )
+                <*> (Quiet <$> (obj .: "quiet_seconds" >>= ijsonNatural))
+    "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
+    "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
+    "spawn_refused" ->
+        fmap SelfResumed $
+            SpawnRefused . fmap AgentRole
+                <$> obj .:? "role"
+                <*> (obj .: "reason" >>= named "spawn refusal" (parseByName spawnRefusalText))
+    "drain_finished" -> pure (SelfResumed DrainFinished)
+    "successor_launched" ->
+        fmap SelfResumed $
+            SuccessorLaunched
+                <$> ( Launch
+                        <$> ( Successor
+                                <$> nonBlankAt "session_name"
+                                <*> nonBlankAt "tmux_session"
+                                <*> nonBlankAt "platform"
+                            )
+                        <*> (obj .: "restart" >>= ijsonNatural)
+                    )
+    "relay_refused" ->
+        SelfResumed . RelayRefused
+            <$> (obj .: "reason" >>= named "relay refusal" (parseByName relayRefusalText))
+    "predecessor_ended" -> pure (SelfResumed PredecessorEnded)
     _ -> case Map.lookup step outcomeParsers of
         Just parser -> Took scope <$> parser obj
         Nothing -> fail ("unknown event type " <> show kind)
@@ -684,6 +761,7 @@ eventOf kind obj = case kind of
     gapSeq = obj .: "gap" >>= ijsonNatural
     nonBlankAt key = obj .: key >>= named "non-blank line" Artifact.parseNonBlank
     prUri = obj .: "pr_url" >>= named "absolute URI" parseUri
+    tokensAt = Tokens <$> (obj .: "tokens" >>= ijsonNatural)
 
 {- | Keyed by the event names the layers give each outcome, so a renamed
 outcome changes the wire with it. A step inside a scope logs its outcome
@@ -708,7 +786,9 @@ spanIdOf n = SpanId <$> ijsonNatural n
 
 {- | How a span ended, as OpenTelemetry's status and the kernel's token: only
 @ok@ with a token and the hand-back, or @error@ with its type and neither.
-Any other pair is refused, so a wrong row reads as 'Unknown'.
+Any other pair is refused, so a wrong row reads as 'Unknown'. A closing
+message is an optional @final_message@ beside the @error@: a reader that
+knows no such key still reads no hand-back (Must-Ignore, RFC 7493).
 -}
 endingData :: SpanEnding -> Series
 endingData = \case
@@ -716,14 +796,17 @@ endingData = \case
         "status_code" .= ("ok" :: Text)
             <> "handback_token" .= tokenWordName word
             <> "handback" .= handback
-    NoHandback ->
-        "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
+    NoHandback -> noHandback
+    FinalMessage message -> noHandback <> "final_message" .= message
+  where
+    noHandback = "status_code" .= ("error" :: Text) <> "error_type" .= ("no_handback" :: Text)
 
 endingOf :: Object -> Parser SpanEnding
 endingOf obj =
     obj .: "status_code" >>= \case
         "ok" ->
             absent "error_type"
+                *> absent "final_message"
                 *> ( WithHandback
                         <$> (obj .: "handback_token" >>= named "handback token" (parseByName tokenWordName))
                         <*> obj .: "handback"
@@ -732,16 +815,54 @@ endingOf obj =
             absent "handback_token"
                 *> absent "handback"
                 *> ( obj .: "error_type" >>= \case
-                        "no_handback" -> pure NoHandback
+                        "no_handback" -> maybe NoHandback FinalMessage <$> obj .:? "final_message"
                         other -> unknownCase "error type" other
                    )
         other -> unknownCase "status code" other
   where
-    absent :: Key -> Parser ()
+    absent :: Aeson.Key -> Parser ()
     absent key =
         (obj .:? key :: Parser (Maybe Value)) >>= \case
             Nothing -> pure ()
             Just _ -> fail (show key <> " has no place beside this status_code")
+
+{- | An observation's payload: the main agent is the one with no @agent@
+key, as a hook names no id for it.
+-}
+observationData :: Observation -> Series
+observationData = \case
+    AgentErrored agent kind detail ->
+        agentData agent <> "error_type" .= errorKindText kind <> "detail" .= detail
+    SessionEnded reason peak ->
+        "reason" .= sessionEndReasonText reason
+            <> foldMap ("context_peak_tokens" .=) peak
+    WatchdogWaited wait -> watchdogWaitData wait
+    WakeArmed after -> "after_seconds" .= after.quietSeconds
+    WakeChecked decision quiet ->
+        "decision" .= decisionText decision
+            <> "reason" .= decisionReasonText decision
+            <> "quiet_seconds" .= quiet.quietSeconds
+  where
+    agentData = \case
+        Main -> mempty
+        AgentKey agent -> "agent" .= agent.agentIdText
+
+-- | A self-resume step's payload ('State.Run.SelfResume').
+selfResumeData :: SelfResume -> Series
+selfResumeData = \case
+    HardStopCrossed tokens -> "tokens" .= tokens.tokenCount
+    DrainStarted tokens -> "tokens" .= tokens.tokenCount
+    SpawnRefused role why ->
+        foldMap (\(AgentRole spawned) -> "role" .= spawned) role
+            <> "reason" .= spawnRefusalText why
+    DrainFinished -> mempty
+    SuccessorLaunched launch ->
+        "session_name" .= Artifact.nonBlankText launch.successor.name
+            <> "tmux_session" .= Artifact.nonBlankText launch.successor.tmux
+            <> "platform" .= Artifact.nonBlankText launch.successor.platform
+            <> "restart" .= launch.restart
+    RelayRefused why -> "reason" .= relayRefusalText why
+    PredecessorEnded -> mempty
 
 -- | A stop, and a child's hand-back that ended so: its reason and its detail.
 stopData :: Stop -> Series
@@ -755,10 +876,6 @@ stopOf obj =
 
 childOf :: Object -> Parser RunId
 childOf obj = obj .: "child" >>= runIdOf
-
-requestOf :: Object -> Parser TaskNo
-requestOf obj =
-    obj .: "request" >>= \raw -> maybe (fail (show raw <> " is no request, r<n>")) pure (parseTaskNo raw)
 
 epicOf :: Object -> Parser EpicName
 epicOf obj = obj .: "epic" >>= named "epic name" Artifact.parseEpicName
@@ -884,15 +1001,30 @@ spawnedOf obj =
 -- | The event is the union, by how the child's hand-back ended its work.
 saidData :: Said -> Series
 saidData = \case
-    Finished summary -> tag "finished" <> "summary" .= oneLineText summary
+    Finished summary weight -> tag "finished" <> "summary" .= oneLineText summary <> weightData weight
     AsksUp qid -> tag "asks_up" <> "qid" .= qidText qid
     Awaits on summary -> tag "awaits" <> "on" .= waitingText on <> "summary" .= oneLineText summary
     Ended stop -> tag "ended" <> stopData stop
 
+{- | Only an 'Important' weight writes its key: a payload without one, as
+every one before weights came, is 'Routine'.
+-}
+weightData :: Weight -> Series
+weightData = \case
+    Routine -> mempty
+    Important -> "important" .= True
+
+weightOf :: Object -> Parser Weight
+weightOf obj =
+    obj .:? "important" <&> \case
+        Just True -> Important
+        Just False -> Routine
+        Nothing -> Routine
+
 saidOf :: Object -> Parser Said
 saidOf obj =
     obj .: "kind" >>= \case
-        "finished" -> Finished <$> oneLineAt "summary" obj
+        "finished" -> Finished <$> oneLineAt "summary" obj <*> weightOf obj
         "asks_up" -> AsksUp <$> qidOf obj
         "awaits" ->
             Awaits
@@ -1171,7 +1303,7 @@ basisOf = tagged "basis" $ \obj -> \case
     "obvious" -> Just . Obvious <$> oneLineAt "reason" obj
     other -> unknownCase "basis" other
 
-oneLineAt :: Key -> Object -> Parser OneLine
+oneLineAt :: Aeson.Key -> Object -> Parser OneLine
 oneLineAt key obj = obj .: key >>= oneLineOf
 
 oneLineOf :: Text -> Parser OneLine

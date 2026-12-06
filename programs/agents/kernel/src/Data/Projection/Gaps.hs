@@ -29,6 +29,7 @@ import Data.Projection (
  )
 import Data.Projection.Column (runIdValue)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Numeric.Natural (Natural)
 import State.Artifact (uriText)
 import State.Category.Flow (roleText)
@@ -46,6 +47,7 @@ import State.Run.Gap (
     gapKindText,
     gapTextText,
     openCase,
+    severityMeaning,
     severityText,
     statusCase,
  )
@@ -151,7 +153,11 @@ gaps =
         , "  kind            TEXT    NOT NULL"
         , "                  CONSTRAINT gaps_kind_enum CHECK ("
         , "                    kind IN " <> spellings gapKindText <> "),"
-        , "  -- How much it hurt. blocker: the run could not go on. slowdown: it cost time or tokens. papercut: an annoyance."
+        , "  -- How much it hurt. "
+            <> Text.unwords
+                [ severityText s <> ": " <> severityMeaning s <> "."
+                | s <- [minBound .. maxBound]
+                ]
         , "  severity        TEXT    NOT NULL"
         , "                  CONSTRAINT gaps_severity_enum CHECK (severity IN "
             <> spellings severityText

@@ -66,7 +66,9 @@ def test_diff_prints_the_folder_alone_on_line_one_then_the_manifest(
         ") .. HEAD " + git(repo, "rev-parse", "--short=7", "HEAD").strip()
     )
     assert lines[2] == "2 files, +2 -1, cached: no"
-    assert lines[-1] == "read: index, then sed -n '<first>,<last>p' diff per file"
+    assert lines[-1] == (
+        "read: index, then diff per file with Read offset <first>, limit <last>-<first>+1"
+    )
 
 
 def test_manifest_counts_each_files_lines(

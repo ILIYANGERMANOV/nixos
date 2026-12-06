@@ -206,9 +206,9 @@ def judge(argv: list[str], event: str, env: Mapping[str, str] = os.environ) -> V
     return parse_verdict(run_guard(argv, event, env))
 
 
-def observe(argv: list[str], event: str) -> Note:
+def observe(argv: list[str], event: str, env: Mapping[str, str] = os.environ) -> Note:
     """What an afterTool guard says."""
-    return parse_note(run_guard(argv, event, os.environ))
+    return parse_note(run_guard(argv, event, env))
 
 
 def decision(verdict: Verdict) -> Decision:

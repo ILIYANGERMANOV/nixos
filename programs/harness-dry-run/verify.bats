@@ -1,0 +1,381 @@
+#!/usr/bin/env bats
+# shellcheck disable=SC2312 # a masked failure fails the assertion around it
+# harness-dry-run-verify over a run dir laid out as harness-dry-run.sh lays it
+# out, its store written by the real kernel.
+
+load ../shell-check/test_helper
+
+setup() {
+  dir="$BATS_TEST_TMPDIR/run"
+  export HOME="$dir/home" XDG_STATE_HOME="$dir/state"
+  # An agent session running bats exports its own: the kernel then takes it
+  # for the run's lead and refuses the hooks fired as session s1.
+  unset STATE_SESSION CLAUDE_CODE_SESSION_ID
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  mkdir -p "$HOME" "$dir/gh"
+  git init -q --bare --initial-branch=main "$dir/origin.git"
+  git init -q --initial-branch=main "$dir/repo"
+  git -C "$dir/repo" commit -q --allow-empty -m base
+  git -C "$dir/repo" remote add origin "$dir/origin.git"
+  git -C "$dir/repo" push -q origin main
+  cd "$dir/repo" || return 1
+  root=$(state init --notes "$dir/notes" | sed -n 's/^run //p')
+  state record instructed goal "add hello.txt" >/dev/null
+}
+
+verify() { bash -euo pipefail "$BATS_TEST_DIRNAME/verify.sh" "$@"; }
+
+handed_over_and_relayed() {
+  state handover --reason context --summary "where it stands" --next "go on" >/dev/null
+  state relay successor --session-name s --tmux-session none --platform linux >/dev/null
+  state relay ended >/dev/null
+}
+
+finished() {
+  state override ready "the test skips the flow" >/dev/null
+  state record ready.done https://github.com/harness-dry-run/toy/pull/1 >/dev/null
+}
+
+# A branch on the origin whose hello.txt holds $1.
+pushed_hello() {
+  git checkout -q -b feat
+  echo "$1" >hello.txt
+  git add hello.txt
+  git commit -q -m hello
+  git push -q origin feat
+}
+
+gh_called() { printf '%s\n' "$@" >>"$dir/gh/calls.log"; }
+
+a_passing_run() {
+  handed_over_and_relayed
+  pushed_hello hello
+  gh_called "pr create --draft --title t --body-file b" "pr ready 1"
+  finished
+}
+
+@test "a run that finished, handed over, relayed, opened and readied its PR and pushed hello passes" {
+  a_passing_run
+
+  run --separate-stderr verify "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [[ $output != *FAIL* ]]
+  [ "$(grep -c '^PASS' <<<"$output")" -eq 7 ]
+}
+
+@test "a run with no context handover and no successor fails those checks" {
+  pushed_hello hello
+  gh_called "pr create --draft" "pr ready 1"
+  finished
+
+  run --separate-stderr verify "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL a context handover"* ]]
+  [[ $output == *"FAIL successor_launched logged"* ]]
+  [[ $output == *"FAIL predecessor_ended logged"* ]]
+  [[ $output == *"PASS root run $root finished"* ]]
+}
+
+@test "a run still active fails the finished check" {
+  handed_over_and_relayed
+  pushed_hello hello
+  gh_called "pr create" "pr ready 1"
+
+  run --separate-stderr verify "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL root run $root finished"* ]]
+}
+
+@test "a PR never created nor readied, and a hello.txt with other text, fail their checks" {
+  handed_over_and_relayed
+  pushed_hello bye
+  finished
+  : >"$dir/gh/calls.log"
+
+  run --separate-stderr verify "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL gh pr create called"* ]]
+  [[ $output == *"FAIL gh pr ready called"* ]]
+  [[ $output == *"FAIL origin holds a branch whose hello.txt is hello"* ]]
+}
+
+@test "a child review run in the store leaves the root run the one checked" {
+  a_passing_run
+  git worktree add -q "$dir/review"
+  (cd "$dir/review" && state init --notes "$dir/review-notes" --flow review --parent "$root" --base main >/dev/null)
+
+  run --separate-stderr verify "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+}
+
+ci_answered() { printf '%s\n' "$@" >>"$dir/gh/checks.log"; }
+
+@test "unhappy fails a run CI never answered" {
+  a_passing_run
+
+  run --separate-stderr verify --unhappy "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL CI answered red, then green"* ]]
+}
+
+@test "unhappy fails a run whose red CI answer no green one followed" {
+  a_passing_run
+  ci_answered "pass aaa" "fail bbb"
+
+  run --separate-stderr verify --unhappy "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL CI answered red, then green"* ]]
+}
+
+@test "unhappy passes a run whose red CI answer a green one followed" {
+  a_passing_run
+  ci_answered "pass aaa" "fail bbb" "pass ccc"
+
+  run --separate-stderr verify --unhappy "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [[ $output == *"PASS CI answered red, then green"* ]]
+}
+
+# A 10x root run in place of the engineer one, its session s1 bound to it by
+# the bind hook, as Claude Code fires it after the lead's `state init`.
+a_10x_root() {
+  local init=(state init --notes "$dir/notes-10x" --flow 10x --goal toy) printed
+  rm -rf "$dir/state"
+  printed=$("${init[@]}")
+  root=$(sed -n 's/^started //p' <<<"$printed")
+  fired bind "$(jq -nc --arg command "${init[*]}" --arg stdout "$printed" '{event: "afterTool",
+    tool: "shell", call: null, input: {command: $command, description: "start the run"},
+    output: {stdout: $stdout, stderr: "", interrupted: false}, context: null}')"
+}
+
+# The kernel's hook $1 fired in session s1 from this worktree, with the event
+# fields the jq object $2.
+fired() {
+  jq -nc --arg cwd "$PWD" --arg transcript "$dir/transcript" \
+    '{session: "s1", cwd: $cwd, agent: null, harness: "claude-code",
+      transcript_path: $transcript} + '"$2" | state-hook "$1" >/dev/null
+}
+
+# A 10x run at its fan-out over the toy's two tasks on epic/toy, task t1's
+# child at work: its run id in c1.
+a_10x_run_at_its_fan_out() {
+  a_10x_root
+  state override breakdown the test skips the flow >/dev/null
+  state epic open toy --repo harness-dry-run/toy --branch epic/toy >/dev/null
+  state task add t1 Hello --base on_epic:toy --branch hello --fuel low >/dev/null
+  state task add t2 Bye --base on_epic:toy --branch bye --fuel low >/dev/null
+  state record breakdown.done >/dev/null
+  c1=$(child_started t1 hello)
+}
+
+# Task $1's engineer child started in a worktree on branch $2: its run id.
+child_started() {
+  state record spawning "$1" >/dev/null
+  git worktree add -q -b "$2" "$dir/$2"
+  (cd "$dir/$2" && state init --notes "$dir/notes-$2" --parent "$root" --task "$1") |
+    sed -n 's/^started //p'
+}
+
+# Child run $1 hands back READY, as the 10x pipes it in.
+child_handed_back() { printf 'READY done\nRun: %s\n' "$1" | state handback engineer >/dev/null; }
+
+# The lead's context past its warn limit after a tool call: the run drains.
+context_past_warn() {
+  echo '{"main":{"warn":100,"stop":200},"roles":{},"other":{"warn":100,"stop":200}}' >"$dir/limits.json"
+  AGENT_CONTEXT_LIMITS="$dir/limits.json" fired context '{event: "afterTool", tool: "read",
+    call: null, input: {file_path: "a"}, output: {}, context: {tokens: 150, previous: 90}}'
+}
+
+# Task t1 merged, then t2 run and moved to $1 (merged unless given), the
+# epic's PR to main merged and the run finished; the origin and the fake gh's
+# PRs as the merges left them.
+the_rest_merged() {
+  state record task t1 merged https://github.com/harness-dry-run/toy/pull/1 >/dev/null
+  c2=$(child_started t2 bye)
+  child_handed_back "$c2"
+  state record task t2 "${1-merged}" https://github.com/harness-dry-run/toy/pull/2 >/dev/null
+  state record merge.done https://github.com/harness-dry-run/toy/pull/3 >/dev/null
+  toy_pushed_to epic/toy main
+  pr 1 MERGED "Adds hello.txt."
+  pr 2 MERGED $'Adds bye.txt.\n\n## Decided without you\n\n- **IMPORTANT: bye.txt - the goal flags it**'
+  pr 3 MERGED "Delivers epic toy."
+}
+
+# The origin's branches $@ holding hello.txt and bye.txt, each its line.
+toy_pushed_to() {
+  local branch
+  git checkout -q --detach main
+  echo hello >hello.txt
+  echo bye >bye.txt
+  git add hello.txt bye.txt
+  git commit -q -m toy
+  for branch in "$@"; do
+    git push -q -f origin "HEAD:refs/heads/$branch"
+  done
+}
+
+# The fake gh's PR #$1 in state $2 with body $3, as gh pr view prints it.
+pr() {
+  mkdir -p "$dir/gh/prs"
+  jq -n --argjson number "$1" --arg state "$2" --arg body "$3" \
+    '{number: $number, state: $state, isDraft: false, body: $body}' >"$dir/gh/prs/$1.json"
+}
+
+a_passing_10x_run() {
+  a_10x_run_at_its_fan_out
+  context_past_warn
+  child_handed_back "$c1"
+  handed_over_and_relayed
+  the_rest_merged
+}
+
+@test "a 10x run that merged every task and PR, delivered the toy and drained on a live child passes" {
+  a_passing_10x_run
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [[ $output != *FAIL* ]]
+  [ "$(grep -c '^PASS' <<<"$output")" -eq 12 ]
+}
+
+@test "a 10x run with a task delivered unmerged fails every root task merged" {
+  a_10x_run_at_its_fan_out
+  context_past_warn
+  child_handed_back "$c1"
+  handed_over_and_relayed
+  the_rest_merged delivered
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL every root task merged"* ]]
+}
+
+@test "a 10x run whose main lacks bye.txt fails the toy delivered check" {
+  a_passing_10x_run
+  git rm -q bye.txt
+  git commit -q -m "drop bye"
+  git push -q origin HEAD:main
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL origin epic/toy and main hold hello.txt hello and bye.txt bye"* ]]
+}
+
+@test "a 10x run whose IMPORTANT line is not bold fails the important check" {
+  a_passing_10x_run
+  pr 2 MERGED $'Adds bye.txt.\n\n- IMPORTANT: bye.txt - the goal flags it'
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL a PR whose body has a bold IMPORTANT line merged"* ]]
+}
+
+@test "a 10x run that never drained fails the drain checks" {
+  a_10x_run_at_its_fan_out
+  child_handed_back "$c1"
+  handed_over_and_relayed
+  the_rest_merged
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL drain_started logged"* ]]
+  [[ $output == *"FAIL drain_finished logged"* ]]
+  [[ $output == *"FAIL the drain waited on a live child"* ]]
+}
+
+@test "a 10x run that drained after its children handed back fails the live child check" {
+  a_10x_run_at_its_fan_out
+  child_handed_back "$c1"
+  context_past_warn
+  handed_over_and_relayed
+  the_rest_merged
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"PASS drain_started logged"* ]]
+  [[ $output == *"PASS drain_finished logged"* ]]
+  [[ $output == *"FAIL the drain waited on a live child"* ]]
+}
+
+@test "a 10x run that sent a second child for a task fails no child lost or re-dispatched" {
+  a_10x_run_at_its_fan_out
+  context_past_warn
+  child_handed_back "$c1"
+  handed_over_and_relayed
+  child_handed_back "$(child_started t1 hello-again)"
+  the_rest_merged
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL no child lost or re-dispatched"* ]]
+}
+
+@test "a 10x run whose session restarted with a child at work fails no child lost or re-dispatched" {
+  a_10x_run_at_its_fan_out
+  fired resume '{event: "sessionStart", source: "resume", request_model: null}'
+  context_past_warn
+  child_handed_back "$c1"
+  handed_over_and_relayed
+  the_rest_merged
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL no child lost or re-dispatched"* ]]
+}
+
+@test "a 10x run with a PR still open fails every PR merged" {
+  a_passing_10x_run
+  pr 3 OPEN "Delivers epic toy."
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL every PR merged"* ]]
+}
+
+@test "an unhappy 10x run passes when CI answered red, then green" {
+  a_passing_10x_run
+  ci_answered "fail aaa" "pass bbb"
+
+  run --separate-stderr verify --10x --unhappy "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [[ $output == *"PASS CI answered red, then green"* ]]
+}
+
+@test "a store with no run fails, naming the root run it lacks" {
+  rm -rf "$dir/state"
+  mkdir "$dir/state"
+
+  run --separate-stderr verify "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL one root run: found none"* ]]
+}
+
+@test "a bad flag or no run dir is a usage error" {
+  run --separate-stderr verify --happy "$dir"
+  [ "$status" -eq 2 ]
+  run --separate-stderr verify --unhappy
+  [ "$status" -eq 2 ]
+  run --separate-stderr verify --10x
+  [ "$status" -eq 2 ]
+  run --separate-stderr verify "$BATS_TEST_TMPDIR/nowhere"
+  [ "$status" -eq 2 ]
+}

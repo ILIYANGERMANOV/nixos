@@ -117,15 +117,17 @@ them:
 | You want | Run |
 |---|---|
 | One task to a ready PR, or an existing PR finished. **Start here.** | `/engineer <task>` |
-| Many requests in one session, a discussion, a direct fix | `/chief <prompt>` |
 | An epic: many PRs, built in parallel | `/10x-engineer` (factory only) |
 | A design talk on abstraction levels, ending in an issue, a doc or a child engineer | `/architect` |
 | The app driven in a headless browser, the proof posted on the PR | `/qa <PR>` |
 | A branch or PR cleaned up or reviewed | `/refactor`, `/pragmatic-review` |
 
-When a top-level lead's context runs past its budget, the context guard
-tells it to hand its run over and to ask you to run `/<role> resume <run>`
-in a fresh session, such as `/engineer resume 3f2a9c1e`.
+When a top-level lead's context passes its warn limit
+([the limits](GUARDRAILS.md#guards)), the context guard tells it to hand
+its run over, and a successor session takes the run on. Its hard stop is
+no dead stop: it is told again to hand over.
+If no successor starts, it asks you to run `/<role> resume <run>` in a
+fresh session, such as `/engineer resume 3f2a9c1e`.
 
 ## What it guarantees
 

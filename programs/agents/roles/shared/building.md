@@ -5,7 +5,8 @@ the repository's root `CLAUDE.md` or `AGENTS.md`, if it has one: it holds rules
 your prompt does not.
 
 Edit code with Read and Edit, never `sed -i`: a shell edit fails silently or
-hits the wrong match.
+hits the wrong match. Edit refuses a file you did not Read, and a shell print
+(`cat`, `sed -n`, `head`, `tail`) does not count.
 
 Run your checks in the foreground: never start your own check in the
 background and poll it.

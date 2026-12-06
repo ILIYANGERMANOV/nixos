@@ -22,7 +22,10 @@
     };
     wait-guard = {
       on = "beforeTool";
-      tools = [ "shell" ];
+      tools = [
+        "shell"
+        "delegate"
+      ];
       command = [ (lib.getExe guards.wait) ];
       order = 3;
     };

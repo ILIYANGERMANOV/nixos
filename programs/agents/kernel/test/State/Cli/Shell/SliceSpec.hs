@@ -292,6 +292,33 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
                 `shouldContain` [ "  slice s2: its worker ended with no hand-back recorded: pipe it in with state handback implementer --slice s2"
                                 ]
 
+        it "shows the closing message its worker stopped with, its first line cut short" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            let closing = "\n" <> Text.replicate 130 "x" <> "\nmore"
+            _ <-
+                succeeded =<< hook world "stop" (agentStopSaying "implementer" "a1" closing)
+            flagged <- succeeded =<< state world ["next"]
+
+            flagged
+                `shouldContain` [ "  slice s1: its worker ended with no hand-back recorded: pipe it in with state handback implementer --slice s1; it closed on: "
+                                    <> Text.replicate 120 "x"
+                                    <> "..."
+                                ]
+
+        it "is not flagged once its real hand-back follows its closing message" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <-
+                succeeded =<< hook world "stop" (agentStopSaying "implementer" "a1" "All done.")
+            _ <-
+                succeeded
+                    =<< hook world "handback" (handedBackBy "implementer" "a1" "READY\nDone.\n")
+            said <- succeeded =<< state world ["next"]
+
+            take 1 said `shouldBe` ["RUN state slice merged s1 <sha>"]
+            filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
+
         it "is not flagged once its stop is recorded" $ \world -> do
             _ <- drive world drawnOnly
             sentByHook world
@@ -299,6 +326,16 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             said <- succeeded =<< state world ["next"]
 
             filter ("no hand-back recorded" `Text.isInfixOf`) said `shouldBe` []
+
+        it "ends a worker's span the lead stops after the run stopped, moving no slice" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< state world ["stop", "blocked", "no", "access"]
+
+            _ <- succeeded =<< hook world "stop" (stopCall "a1")
+
+            (,) <$> count "slice_stopped" world <*> count "span_ended" world
+                `shouldReturn` (0, 1)
   where
     -- Slice s1 drawn and the run at the slices' await, no worker sent.
     drawnOnly = atSliceStep <> [Slicing ["add", "s1", "Build", "it"], Record ["slice.done"]]

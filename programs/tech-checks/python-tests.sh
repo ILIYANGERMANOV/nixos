@@ -1,9 +1,5 @@
 # shellcheck shell=bash disable=SC2154 # $out comes from the derivation
-# A test imports bash_commands.py from source, so it gets what a guard gets.
-cp -r "$PYTHON_SOURCE" source
-chmod -R u+w source
-cd source || exit 1
-substituteInPlace programs/agents/hooks/guards/shared/bash_commands.py \
-  --replace-fail @shfmt@ "$SHFMT"
+# programs/agents/conftest.py points bash_commands.py at $SHFMT, as a guard's build does.
+cd "$PYTHON_SOURCE" || exit 1
 HOME=$TMPDIR HYPOTHESIS_STORAGE_DIRECTORY=$TMPDIR/hypothesis PYTHONDONTWRITEBYTECODE=1 pytest
 touch "$out"

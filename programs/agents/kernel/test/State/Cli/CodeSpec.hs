@@ -26,7 +26,6 @@ import State.Run.Event (
     Stop (..),
     StopReason (..),
     TaskId (..),
-    TaskNo (..),
  )
 import State.Run.EventGen (
     absolutePath,
@@ -36,7 +35,7 @@ import State.Run.EventGen (
     runId,
     sliceId,
  )
-import State.Run.Fold (Refusal (..))
+import State.Run.Fold (Barred (..), Refusal (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..))
 import State.Run.RunGen (g)
@@ -102,13 +101,14 @@ samples =
         [ NotStarted
         , StartedTwice
         , OtherRun run
-        , AfterStop (Stop Blocked "why")
+        , Barred (AfterStop (Stop Blocked "why"))
+        , Barred NotStopped
+        , Barred AfterFinish
         , NoEdge Out (EventName (StateName "plan") (OutcomeName "done"))
         , NotSkippable "engineer/ready"
         , OutOfBudget cap 3
         , StillOpen 2
         , NothingToExtend
-        , TargetOffFuel
         , NoSingleState (StateName "nowhere")
         , AskedTwice qid
         , NotPending qid
@@ -120,6 +120,7 @@ samples =
         , NotAllowed (Ask.MustAnswer Worker Fact)
         , NotAllowed (Ask.NeverAskedOf User Stuck)
         , NotAllowed (Ask.NoBasis qid)
+        , NotAllowed (Ask.ConfirmedRules qid Ask.Design)
         , NotAbove TheUser
         , UnknownBasis qid (Hashed (Digest "00000000deadbeef"))
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown task)))
@@ -171,10 +172,6 @@ samples =
         , NotAtFan
         , NotVoidable 4
         , VoidBreaks 4 NotStarted
-        , NoFocus
-        , NotInFocus (TaskNo 1)
-        , NotSuspended (TaskNo 1)
-        , FocusRecorded (TaskNo 1)
         , UnknownGap 5
         , GapClosed 5 (Gap.WontFix (oneLine "out of scope"))
         , SpanNotOpen (SpanId 6)

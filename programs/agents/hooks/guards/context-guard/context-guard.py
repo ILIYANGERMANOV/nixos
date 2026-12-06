@@ -5,32 +5,43 @@ tokens the newest model call sent and those of the last earlier call that ran a
 tool, the last the hook saw. So it needs no state, loses no crossing on a
 text-only reply, and speaks only when the context crosses a line: once at the
 warn limit, at the stop limit, then every STOP_STEP past it. The limits depend
-on who calls: the top-level session (no agent), an agent by its role, or
-OTHER for any role the table does not name. With no earlier call the
-newest one counts as a crossing. Calls sent together share a message and may
-each repeat the notice. The hook only talks: blocking tools here would also
-block the commit and the push the notice asks for. Everything else, including
-any input this script does not understand or an event with no context, prints
-nothing: the guard fails open.
+on who calls: the top-level session (`main`), an agent by its role, or `other`
+for any role the table does not name. They come from hooks/context.json, which
+the kernel's `state-hook context` reads too; AGENT_CONTEXT_LIMITS names another
+file of that shape at run time, such as a test-sized one for a probe. With no
+earlier call the newest one counts as a crossing. Calls sent together share a
+message and may each repeat the notice. The hook only talks: blocking tools
+here would also block the commit and the push the notice asks for. Everything
+else, including any input this script does not understand, an event with no
+context or a limits file that does not read, prints nothing: the guard fails
+open.
 """
 
+import os
 import sys
+from pathlib import Path
 from typing import NamedTuple
 
 from agent_hook import (
     AfterTool,
     Agent,
     ContextSize,
+    Json,
     Note,
     Role,
     emit_result,
     parse_event,
+    parse_json,
 )
 
+# hooks/context.json, substituted at build. The kernel's wrapper names the same
+# file as AGENT_CONTEXT_LIMITS's default, so both read one table.
+LIMITS_FILE = "@context@"
+LIMITS_ENV = "AGENT_CONTEXT_LIMITS"
 STOP_STEP = 10_000
 WARN = (
     "Context {size}k, budget {stop}k: stop there. Until then, never run a check "
-    "over about 4 minutes yourself: commit, push and hand back naming it."
+    "over about @longCheckMinutes@ minutes yourself: commit, push and hand back naming it."
 )
 HAND_BACK = (
     "Context {size}k, over the {stop}k budget: stop now. Commit, push, hand back "
@@ -38,54 +49,99 @@ HAND_BACK = (
     "continues."
 )
 # A `state` run's lead hands over through the kernel, which keeps what a fresh
-# agent needs and refuses a packet that lacks it, one fix line per item. It holds
-# no braces: the stop texts it joins are format strings.
+# agent needs and refuses a packet that lacks it, one fix line per item. From
+# its warn limit the run is in handover mode: the kernel refuses any spawn but a
+# researcher's and any context handover while agents are at work. It holds no
+# braces: the texts it joins are format strings.
 HANDOVER = (
-    '`state note --topic <t> "<text>"` for what matters, then `state handover '
-    '--reason context --summary "<s>" --next "<step>"`; refused, run each '
-    "`fix:` line and rerun it"
+    "enter handover mode: spawn no new work (a researcher at most), let the "
+    'agents at work hand back and record them, `state note --topic <t> "<text>"` '
+    'for what matters, then `state handover --reason context --summary "<s>" '
+    '--next "<step>"`; refused, run each `fix:` line and rerun it'
 )
-# The engineer role leads a child `state` run: its caller resumes it.
-ENGINEER_HAND_BACK = (
-    "Context {size}k, over the {stop}k budget: stop now. Commit, push, run "
+# The engineer role leads a child `state` run: its caller resumes it. Its
+# handover mode starts at its warn limit, as the kernel's does.
+ENGINEER_WARN = (
+    "Context {size}k, budget {stop}k: hand over now. Commit, push, "
     + HANDOVER
     + ", then hand back; a fresh agent continues."
 )
-# The top-level agent has no caller to hand back to: the user resumes it. The
-# hook knows no role or run, so the text covers a `state` lead and any other.
-RESUME = (
+ENGINEER_HAND_BACK = (
+    "Context {size}k, over the {stop}k budget: hand over now. Commit, push, "
+    + HANDOVER
+    + ", then hand back; a fresh agent continues."
+)
+# The top-level agent has no caller to hand back to. The hook knows no role or
+# run, so the texts cover a `state` lead and any other session. A `state` lead
+# self-resumes: from its warn limit it hands over, a successor session takes
+# the run on, and this one ends. Its handover may run past the warn limit; the
+# stop far beyond is no dead stop either, it repeats the handover and the
+# relay. Without a successor the user resumes it by hand. A session with no
+# run prepares at the warn limit and stops at the stop limit.
+SUCCESSOR = (
+    "A successor session then takes the run on by itself: end this session as "
+    "`state next` says, its line starts the successor. If none starts, tell the "
+    "user to run `/<role> resume <run>` in a fresh session."
+)
+LEAD_WARN = (
     (
-        "Context {size}k, over the {stop}k budget: stop now. Commit and push. "
-        "Leading a `state` run: "
+        "Context {size}k: hand over now, the hard stop is {stop}k. Commit and "
+        "push. Leading a `state` run: "
     )
     + HANDOVER
+    + ". "
+    + SUCCESSOR
     + (
-        ", then tell the user to run `/<role> resume <run>` in a fresh session. "
-        "Else write a short note (files, decisions, what remains, how to verify) "
+        " Else note what remains in your notes dir: stop at {stop}k. Never run "
+        "a check over about 4 minutes yourself now."
+    )
+)
+RESUME = (
+    (
+        "Context {size}k, past the {stop}k hard stop: hand over now, never stop "
+        "dead. Commit and push. Leading a `state` run: "
+    )
+    + HANDOVER
+    + ", unless it is recorded. "
+    + SUCCESSOR
+    + (
+        " Else write a short note (files, decisions, what remains, how to verify) "
         "to your notes dir and tell the user how to resume in a fresh session."
     )
 )
 
 
 class Limits(NamedTuple):
-    """Context sizes in tokens: warn once at `warn`, stop with `stop_text` at `stop`."""
+    """Context sizes in tokens: warn once at `warn`, stop at `stop`."""
 
     warn: int
     stop: int
-    stop_text: str = HAND_BACK
 
 
-# Orchestrators get more room for large tasks.
-LEAD = Limits(warn=300_000, stop=400_000, stop_text=RESUME)
-ROLE_LIMITS = {
-    Role("engineer"): Limits(warn=260_000, stop=350_000, stop_text=ENGINEER_HAND_BACK)
-}
-OTHER = Limits(warn=220_000, stop=300_000)
+class Table(NamedTuple):
+    """hooks/context.json: the main session's limits, a role's own, any other role's."""
+
+    main: Limits
+    roles: dict[Role, Limits]
+    other: Limits
+
+
+class Texts(NamedTuple):
+    """What a caller is told at its warn limit and past its stop limit."""
+
+    warn: str
+    stop: str
+
+
+LEAD_TEXTS = Texts(warn=LEAD_WARN, stop=RESUME)
+ROLE_TEXTS = {Role("engineer"): Texts(warn=ENGINEER_WARN, stop=ENGINEER_HAND_BACK)}
+OTHER_TEXTS = Texts(warn=WARN, stop=HAND_BACK)
 
 
 def main() -> None:
     try:
         event = parse_event(sys.stdin.read())
+        table = read_table(Path(os.environ.get(LIMITS_ENV, LIMITS_FILE)))
     except Exception:  # noqa: BLE001 - any failure must let the call through
         sys.exit(0)
 
@@ -93,32 +149,56 @@ def main() -> None:
         case AfterTool(
             agent=agent, context=ContextSize(tokens=current, previous=previous)
         ):
-            message = notice(previous or 0, current, limits(agent))
+            limit, texts = caller(table, agent)
+            message = notice(previous or 0, current, limit, texts)
         case _:
             message = None
     if message is not None:
         print(emit_result(Note(message)))
 
 
-def limits(agent: Agent | None) -> Limits:
-    """The warn and stop limits of the caller; a role-less agent gets OTHER."""
+def read_table(path: Path) -> Table:
+    """The limits file; one that does not read raises."""
+    match parse_json(path.read_text()):
+        case {"main": lead, "roles": dict() as roles, "other": other}:
+            return Table(
+                main=limits_of(lead),
+                roles={Role(role): limits_of(own) for role, own in roles.items()},
+                other=limits_of(other),
+            )
+        case _:
+            raise ValueError(f"{path}: not a context limits table")
+
+
+def limits_of(value: Json) -> Limits:
+    match value:
+        case {"warn": int(warn), "stop": int(stop)}:
+            return Limits(warn=warn, stop=stop)
+        case _:
+            raise ValueError(f"not a warn and stop limit: {value!r}")
+
+
+def caller(table: Table, agent: Agent | None) -> tuple[Limits, Texts]:
+    """The caller's limits and texts; a role-less agent gets `other`."""
     match agent:
         case None:
-            return LEAD
-        case Agent(role=role):
-            return ROLE_LIMITS.get(role, OTHER) if role else OTHER
+            return table.main, LEAD_TEXTS
+        case Agent(role=role) if role:
+            return table.roles.get(role, table.other), ROLE_TEXTS.get(role, OTHER_TEXTS)
+        case Agent():
+            return table.other, OTHER_TEXTS
 
 
-def notice(previous: int, current: int, limit: Limits) -> str | None:
+def notice(previous: int, current: int, limit: Limits, texts: Texts) -> str | None:
     """What to say when the context moved from previous to current."""
     before, after = band(previous, limit), band(current, limit)
     match (before < after, after):
         case (False, _):
             return None
         case (True, 1):
-            template = WARN
+            template = texts.warn
         case _:
-            template = limit.stop_text
+            template = texts.stop
     return template.format(size=current // 1000, stop=limit.stop // 1000)
 
 

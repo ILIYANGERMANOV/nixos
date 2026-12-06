@@ -17,6 +17,7 @@ import Test.Hspec (
     shouldBe,
     shouldContain,
     shouldReturn,
+    shouldSatisfy,
  )
 
 spec :: Spec
@@ -209,6 +210,41 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                     `shouldBe` [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
                                ]
 
+        it
+            "moves each reviewer by a reviewer family member's spawn and hand-back, then moves on to judge by itself"
+            $ \world -> do
+                joinFamily world "security-reviewer" "reviewer"
+                grouped world
+                spawnReviewerAs world "security-reviewer" "a1" "blockers"
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "security-reviewer" "a1" "READY\nOk.\n")
+                spawnReviewerAs world "security-reviewer" "a2" "G1"
+                waiting <- succeeded =<< state world ["next"]
+                _ <-
+                    succeeded
+                        =<< hook world "handback" (handedBackBy "security-reviewer" "a2" "READY\nOk.\n")
+                judging <- succeeded =<< state world ["next"]
+
+                (take 2 waiting, take 1 judging)
+                    `shouldBe` ( ["RUN wait for each reviewer", "  at review_agents: 1 of 2 reviewers done"]
+                               ,
+                                   [ "RUN state record judge.done [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   ]
+                               )
+
+        it "takes a reviewer family member's hand-back by hand, naming its reviewer" $ \world -> do
+            joinFamily world "security-reviewer" "reviewer"
+            grouped world
+            spawnReviewerAs world "security-reviewer" "a1" "blockers"
+            handed <-
+                stateIn
+                    world
+                    "READY\nOk.\n"
+                    ["handback", "security-reviewer", "--reviewer", "blockers"]
+
+            handed.code `shouldBe` 0
+
         it "refuses the judgement once a requirement added since sits in no group" $ \world -> do
             atGroup world
             _ <- succeeded =<< state world ["record", "group.done", "R1,R2"]
@@ -240,6 +276,58 @@ spec = describe "a review run over the doubles" $ before newWorld $ do
                                [ "state record: the requirement groups - R3 sit in no group: each live requirement sits in one"
                                ]
                            )
+
+    describe "each reviewer's brief" $ do
+        let spawn world agent reviewer =
+                hook
+                    world
+                    "spawn"
+                    (spawnedWith "reviewer" agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+            started world agent = contextOf <$> hook world "begin" (agentStartedAs "reviewer" agent)
+            briefOf world reviewer =
+                Text.unlines
+                    <$> (succeeded =<< state world ["brief", "reviewer", "--reviewer", reviewer])
+
+        it "prints a reviewer's id line, what it reviews, then review_group's task" $ \world -> do
+            grouped world
+
+            brief <- succeeded =<< state world ["brief", "reviewer", "--reviewer", "G1"]
+
+            (take 3 brief, filter ("## " `Text.isPrefixOf`) brief)
+                `shouldBe` (["Reviewer: G1", "Reviews: group of R1 R2", ""], ["## review_group"])
+
+        it "refuses a reviewer the plan lacks" $ \world -> do
+            grouped world
+
+            refused <- state world ["brief", "reviewer", "--reviewer", "G9"]
+
+            refused.code `shouldBe` 2
+
+        it "gives each of two reviewers spawned one at a time its own reviewer's brief" $ \world -> do
+            grouped world
+            _ <- spawn world "r1" "blockers"
+            first <- started world "r1"
+            _ <- spawn world "r2" "G1"
+            second <- started world "r2"
+
+            briefs <- traverse (briefOf world) ["blockers", "G1"]
+            [first, second] `shouldBe` map Just briefs
+
+        it
+            "gives a reviewer started while two reviewers' spans are open the line naming state brief --self"
+            $ \world -> do
+                grouped world
+                _ <- spawn world "r1" "blockers"
+                _ <- spawn world "r2" "G1"
+
+                said <- started world "r1"
+                self <- state world ["brief", "--self"]
+
+                said `shouldSatisfy` maybe False ("`state brief --self`" `Text.isInfixOf`)
+                filter ("fix: " `Text.isPrefixOf`) self.err
+                    `shouldBe` [ "fix: state brief reviewer --reviewer blockers"
+                               , "fix: state brief reviewer --reviewer G1"
+                               ]
 
     describe "the lead's records when a hook misses" $ do
         it "names state reviewer spawned at review_agents" $ \world -> do
@@ -398,14 +486,18 @@ count kind world = length . filter (== kind) <$> loggedEvents world
 
 -- | The lead spawns reviewer @agent@ on this reviewer, its spawner's hook binding it.
 spawnReviewer :: IORef World -> Text -> Text -> IO ()
-spawnReviewer world agent reviewer = do
+spawnReviewer world = spawnReviewerAs world "reviewer"
+
+-- | 'spawnReviewer' of an agent of this role.
+spawnReviewerAs :: IORef World -> Text -> Text -> Text -> IO ()
+spawnReviewerAs world role agent reviewer = do
     _ <-
         succeeded
             =<< hook
                 world
                 "spawn"
-                (spawnedWith "reviewer" agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
-    _ <- succeeded =<< hook world "bind" (spawnResultOf "reviewer" agent)
+                (spawnedWith role agent ("Reviewer: " <> reviewer <> "\nReview it.\n"))
+    _ <- succeeded =<< hook world "bind" (spawnResultOf role agent)
     pure ()
 
 reviewerLines :: IORef World -> IO [Text]

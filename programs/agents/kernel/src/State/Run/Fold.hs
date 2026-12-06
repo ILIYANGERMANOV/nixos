@@ -4,19 +4,12 @@ log the fold accepts is a path of @Run(F)@ (law Trace soundness). Every loop
 holds a capped step whose meter bounds it, and the stuck rule short-circuits
 it (law Bounded).
 
-A question stays pending until this run rules on it, the answer comes down
-after a forward, or the run stops. Each is checked against the run's own row
-of 'State.Run.Ask.authority', the row of the role its flow runs.
+A question stays pending until this run rules on it or the answer comes down
+after a forward: a stop freezes it, for a reopen. Each is checked against the
+run's own row of 'State.Run.Ask.authority', the row of the role its flow runs.
 -}
 module State.Run.Fold (
     RunState (..),
-    Suspension (..),
-    Position,
-    waitsAt,
-    Stage (..),
-    stage,
-    focusable,
-    suspendedAsks,
     trace,
     Worker (..),
     WorkerNode (..),
@@ -26,11 +19,13 @@ module State.Run.Fold (
     returnOf,
     spanSlice,
     endSpan,
+    spanOpen,
     agentEndedIn,
     forkingAt,
     childFork,
     childFlowAt,
     forkingFlow,
+    forkingRunner,
     inFirstRound,
     childFan,
     Holder (..),
@@ -48,7 +43,11 @@ module State.Run.Fold (
     Waits (..),
     Triaging (..),
     triaging,
+    Agreed (..),
+    upward,
+    forwardRefused,
     Refusal (..),
+    Barred (..),
     RequirementsAt (..),
     requirementsAt,
     reviewHolds,
@@ -64,11 +63,10 @@ module State.Run.Fold (
     appendTo,
     fuelOf,
     goalOf,
-    targetsAt,
-    OnTarget (..),
     shape,
     onRound,
     planSettled,
+    rungOf,
     correction,
     settledSkips,
     Stuck (..),
@@ -112,7 +110,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (comparing)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -173,7 +171,7 @@ import State.Category.Step (
     stateNameText,
     stepAwaits,
  )
-import State.FlowName (FlowName (..), LedFlow (..))
+import State.FlowName (FlowName (..))
 import State.Requirement (RequirementId, Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (Lane, Reviewer (..), ReviewerId, laneOf)
@@ -190,6 +188,7 @@ import State.Run.Ask (
     Cond (OneRetry),
     Kind (Security),
     OneLine,
+    PlanStage (..),
     Principal (..),
     Proposal (..),
     QId (..),
@@ -198,7 +197,6 @@ import State.Run.Ask (
     Rule (AnswersIf),
     Ruling,
     deliver,
-    flattened,
     oneLineText,
     principalPlan,
     principalShape,
@@ -240,10 +238,8 @@ import State.Run.Event (
     StateName (..),
     Stop,
     StopReason (Failed),
-    Target (..),
     Task,
     TaskId,
-    TaskNo (..),
     TaskRef (..),
     TaskState (Delivered, InCi, InReview, Kept, Merged, Parked),
     Url,
@@ -252,13 +248,18 @@ import State.Run.Event (
     VerdictKey (..),
     eventId,
     runFlowName,
-    taskNoText,
     tookEvent,
     unreported,
  )
 import State.Run.Event qualified as Event
 import State.Run.Gap (Closure, GapMove, Tracked (..))
 import State.Run.Gap qualified as Gap
+import State.Run.Lifecycle (
+    Barred (..),
+    Standing (..),
+    effectOf,
+    transition,
+ )
 import State.Run.Stopgap (Stopgap (..), StopgapAt)
 import State.Run.Work (Breakdown (..), Stamp (..), Work (..))
 import State.Run.Work qualified as Work
@@ -279,11 +280,9 @@ import State.Step.Fan (
     fanOf,
     mergeName,
  )
-import State.Step.Fuel (FuelStep, Outcome (..), Sing (Fuel, Skip))
+import State.Step.Fuel (FuelStep, Outcome (..), Sing (Skip))
 import State.Step.Pick (PickStep)
 import State.Step.Plan (Correction, Outcome (..), PlanStep, refineName)
-import State.Step.Request (Outcome (..), RequestStep)
-import State.Step.Request qualified as Request
 import State.Step.Review (
     Outcome (..),
     ReviewStep (Review),
@@ -303,6 +302,7 @@ data RunState = RunState
     -- ^ The rounds so far of each loop the run is inside, oldest first.
     , seen :: Set EventId
     , stopped :: Maybe Stop
+    -- ^ The stop the run stands at, until a reopen: 'applyEvent' alone writes it.
     , refused :: Maybe Note
     -- ^ The refusal logged last, until the next event.
     , pending :: [Pending]
@@ -364,23 +364,19 @@ data RunState = RunState
     -- ^ A review run's tier and diff facts, recorded last at @tier@: none before.
     , judgement :: Maybe Picks
     -- ^ A review run's findings and verdicts, recorded last at @judge@: none before.
-    , endedUnreported :: Set SliceId
+    , endedUnreported :: Map SliceId (Maybe Text)
     {- ^ The slices whose worker's span ended with no hand-back, and no
-    worker or move of the slice recorded since: @state next@ asks the lead
-    to pipe the hand-back in.
+    worker or move of the slice recorded since, each with the worker's
+    closing message, if it left one: @state next@ asks the lead to pipe the
+    hand-back in.
+    -}
+    , messageEnded :: [Worker]
+    {- ^ The workers whose span ended on a closing message alone, oldest
+    first: a real hand-back may still replace that end ('endSpan'). None
+    once the lead's session restarts.
     -}
     , ticket :: Maybe Url
     -- ^ The ticket @ticket@ recorded last: the url an architect run names at its end.
-    , latest :: Maybe Url
-    {- ^ The PR or ticket url any step recorded last: what a chief's request
-    ended in, as an earlier request's PR must not stand for a later ticket.
-    -}
-    , onTarget :: Maybe OnTarget
-    -- ^ The existing work the request applies feedback to: none for new work, and on each new request.
-    , focus :: TaskNo
-    -- ^ The chief's request in focus, the one the fields above place: a run of another flow has one.
-    , suspended :: Map TaskNo Suspension
-    -- ^ The chief's requests waiting, each where it stood.
     , epics :: Map EpicName Epic
     -- ^ The epics the run opened, by name, each at its stage: none before its @epic_opened@.
     , instructions :: Map Natural Instruction
@@ -393,47 +389,37 @@ data RunState = RunState
     -}
     , corrections :: Map Natural Correction
     -- ^ Every correction @adjust@ recorded, by its line's seq: 'correction' reads the current one.
+    , agreed :: Agreed
+    -- ^ What the user confirmed of the plan round: the 10x's next round plans anew.
     }
     deriving stock (Eq, Show)
 
-{- | A waiting request: where it stood, where it stands in the lead's words,
-and its own questions then open, with how each waited. Those wait apart,
-not on the request in focus.
+{- | What the user confirmed of a plan round: nothing yet, the architect's
+brief to its child (@brief.confirmed@), or the plan (@confirm.confirmed@).
 -}
-data Suspension = Suspension {position :: Position, summary :: OneLine, asks :: [(QId, Waits)]}
-    deriving stock (Eq, Show)
+data Agreed = NothingAgreed | BriefAgreed | PlanAgreed
+    deriving stock (Eq, Show, Enum, Bounded)
 
-{- | Where a request stands: what turning back to it restores, a
-defunctionalised continuation's label and live locals. The run's fields of
-these names, in their order; positional, as a record's update of a field
-two records name is ambiguous.
+{- | The plan stage a question from this asker meets. A confirmed brief
+binds only the architect's child: the architect's own questions, and its
+subagents', are still part of its talk with the user.
 -}
-data Position
-    = Position
-        Node
-        (Maybe Fuel)
-        (Map Name (NonEmpty Round))
-        (Map Metered Natural)
-        [Question]
-        (Maybe OnTarget)
-        (Maybe Url)
-    deriving stock (Eq, Show)
+stageFor :: Agreed -> Asker -> PlanStage
+stageFor agreed asker = case agreed of
+    NothingAgreed -> Planning
+    PlanAgreed -> Confirmed
+    BriefAgreed -> case asker of
+        ChildRun _ -> Confirmed
+        Itself -> Planning
+        Subagent _ -> Planning
 
--- | The node a waiting request stands at.
-waitsAt :: Suspension -> Node
-waitsAt (Suspension (Position at _ _ _ _ _ _) _ _) = at
-
-{- | A request's target, and whether a Design or Scope question was asked
-since it was named: then the user confirms its plan after all.
--}
-data OnTarget = OnTarget {target :: Target, designAsked :: Bool}
-    deriving stock (Eq, Show)
-
-{- | A worker at work: its role, the seq of the @span_started@ that
-opened it, its span's id ('SpanId'), and the node its brief names.
+{- | A worker at work: its role and that role's family, the seq of the
+@span_started@ that opened it, its span's id ('SpanId'), and the node its
+brief names. A fan waits on its family; a hand-back names its role.
 -}
 data Worker = Worker
     { role :: AgentRole
+    , family :: AgentRole
     , spawnedAt :: Natural
     , node :: WorkerNode
     }
@@ -446,9 +432,9 @@ or none, any other worker's or a brief naming no node of the plan.
 data WorkerNode = OnSlice SliceId | OnReviewer ReviewerId | OnNoNode
     deriving stock (Eq, Show)
 
--- | The node a span's brief names: each kind's worker role reads only its own prefix.
+-- | The node a span's brief names: each kind's worker family reads only its own prefix.
 briefedNode :: AgentRole -> Text -> WorkerNode
-briefedNode role brief = case (Slice.briefSlice role brief, Reviewer.briefReviewer role brief) of
+briefedNode family brief = case (Slice.briefSlice family brief, Reviewer.briefReviewer family brief) of
     (Just slice, _) -> OnSlice slice
     (Nothing, Just reviewer) -> OnReviewer reviewer
     (Nothing, Nothing) -> OnNoNode
@@ -464,8 +450,8 @@ workerSlice worker = case worker.node of
 data ChildId = RunChild RunId | SpanChild SpanId
     deriving stock (Eq, Show)
 
--- | A child of the run spawned and yet to return or hand back its end, and the role that runs it.
-data Open = Open {child :: ChildId, role :: AgentRole}
+-- | A child of the run spawned and yet to return or hand back its end, and the family of the role that runs it.
+data Open = Open {child :: ChildId, family :: AgentRole}
     deriving stock (Eq, Show)
 
 {- | The run's open children, agents first, each oldest first: what a group's
@@ -477,7 +463,8 @@ book holds each child's hand-backs, its last one says whether it runs on.
 -}
 ledger :: OpenGraph -> RunState -> [Open]
 ledger g state =
-    [ Open (SpanChild (SpanId worker.spawnedAt)) worker.role | worker <- state.workers
+    [ Open (SpanChild (SpanId worker.spawnedAt)) worker.family
+    | worker <- state.workers
     ]
         <> [ Open (RunChild childRun.child.run) (Role.runnerRole group.runner)
            | (scoped, fan) <- Map.toList state.fans
@@ -528,8 +515,8 @@ data Refusal
       NotStarted
     | StartedTwice
     | OtherRun RunId
-    | -- | Nothing happens after a @stop@ but a logged refusal.
-      AfterStop Stop
+    | -- | The run's standing takes the event no more ("State.Run.Lifecycle").
+      Barred Barred
     | -- | The flow has no edge on this event where the run is.
       NoEdge Node EventName
     | -- | The run's Fuel never skips this step.
@@ -540,8 +527,6 @@ data Refusal
       StillOpen Natural
     | -- | An @extend@ where no budget the user may extend holds the run.
       NothingToExtend
-    | -- | A target named off a Fuel step: only a request's Fuel, before its branch, names one.
-      TargetOffFuel
     | -- | An override names a state the flow does not have, or more than one.
       NoSingleState StateName
     | -- | The question was asked already, whether pending or closed.
@@ -579,14 +564,6 @@ data Refusal
       NotVoidable Natural
     | -- | A void of this seq leaves a log that does not replay, for this refusal.
       VoidBreaks Natural Refusal
-    | -- | A request switch in a run that switches none: not a chief's, or one over.
-      NoFocus
-    | -- | A suspension naming another request than the one in focus.
-      NotInFocus TaskNo
-    | -- | A turn to a request that is not waiting: unknown, done, or in focus.
-      NotSuspended TaskNo
-    | -- | A turn away from the request in focus, which recorded work: it is suspended first.
-      FocusRecorded TaskNo
     | -- | A gap's status event naming a seq whose line is no gap of the run.
       UnknownGap Natural
     | -- | A status event for the gap of this seq, which closed already so.
@@ -725,28 +702,26 @@ begin g envelope = case runStart envelope.event of
                 , grouping = []
                 , tiered = Nothing
                 , judgement = Nothing
-                , endedUnreported = Set.empty
+                , endedUnreported = Map.empty
+                , messageEnded = []
                 , ticket = Nothing
-                , latest = Nothing
-                , onTarget = Nothing
-                , focus = TaskNo 1
-                , suspended = Map.empty
                 , epics = Map.empty
                 , instructions = Map.empty
                 , needs = Map.empty
                 , stopgaps = Map.empty
                 , corrections = Map.empty
+                , agreed = NothingAgreed
                 }
 
 -- | The run an event starts: a log's first line must start one.
 runStart :: Event -> Maybe Start
 runStart = \case
     Started start -> Just start
-    Targeted _ -> Nothing
     Extended _ -> Nothing
     Gapped _ -> Nothing
     Took _ _ -> Nothing
     Stopped _ -> Nothing
+    Reopened _ -> Nothing
     Overridden _ _ -> Nothing
     Refused _ -> Nothing
     Asked _ _ -> Nothing
@@ -768,8 +743,6 @@ runStart = \case
     Restarted -> Nothing
     WorkerHandedBack _ _ -> Nothing
     AgentEnded _ -> Nothing
-    Suspended _ _ -> Nothing
-    Focused _ -> Nothing
     Voided _ _ -> Nothing
     WorktreeMoved _ _ -> Nothing
     ArtifactLogged {} -> Nothing
@@ -798,16 +771,18 @@ runStart = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    Observed _ -> Nothing
+    SelfResumed _ -> Nothing
 
 -- | The outcome an event records, in its scope: none for any other event.
 outcomeOf :: Event -> Maybe (ScopePath, AnyOutcome)
 outcomeOf = \case
     Started _ -> Nothing
-    Targeted _ -> Nothing
     Extended _ -> Nothing
     Gapped _ -> Nothing
     Took scope outcome -> Just (scope, outcome)
     Stopped _ -> Nothing
+    Reopened _ -> Nothing
     Overridden _ _ -> Nothing
     Refused _ -> Nothing
     Asked _ _ -> Nothing
@@ -829,8 +804,6 @@ outcomeOf = \case
     Restarted -> Nothing
     WorkerHandedBack _ _ -> Nothing
     AgentEnded _ -> Nothing
-    Suspended _ _ -> Nothing
-    Focused _ -> Nothing
     Voided _ _ -> Nothing
     WorktreeMoved _ _ -> Nothing
     ArtifactLogged {} -> Nothing
@@ -859,6 +832,8 @@ outcomeOf = \case
     ReviewerPlanted _ -> Nothing
     ReviewerDropped _ -> Nothing
     ReviewerMoved _ _ -> Nothing
+    Observed _ -> Nothing
+    SelfResumed _ -> Nothing
 
 {- | The logged event that answers an effect ('Eff'), its handler's input. A
 run's live command and its replay append the same event, so one handler
@@ -876,10 +851,6 @@ data Answering (eff :: Eff) where
     Answers :: QId -> Reply -> Above -> Answering AskE
     -- | The question waits for a later answer, and why.
     Parks :: QId -> OneLine -> Answering AskE
-    -- | The chief's request in focus waits, and where it stands, logged at this seq: a new request opens.
-    Suspends :: Natural -> TaskNo -> OneLine -> Answering FocusE
-    -- | The chief turns back to this waiting request.
-    Focuses :: TaskNo -> Answering FocusE
     -- | The outcome of the step that waits, in its scopes, logged at this seq: what it waited on settled.
     Settles :: Natural -> ScopePath -> AnyOutcome -> Answering AwaitE
 
@@ -897,10 +868,6 @@ handle handler g state = case handler of
         Forwards qid to -> forwarded state qid to
         Answers qid reply by -> answered state qid reply by
         Parks qid why -> parked state qid why
-    FocusHandler -> \answering ->
-        focusable state >> case answering of
-            Suspends n task summary -> suspends g n state task summary
-            Focuses task -> focuses g state task
     AwaitHandler -> \(Settles n scope outcome) -> took g state n scope outcome
 
 {- | A pick moves along its label's edge, unless the budget of the step it
@@ -927,15 +894,35 @@ fromChild from after = case from of
     Itself -> after
     Subagent role -> after {untriaged = triagedBy role after.untriaged}
 
--- | A refusal is logged whatever the run's state; anything else needs a run going. @n@ is the event's seq.
+{- | The event's row of the lifecycle table ('transition') decides whether
+the run's standing takes it, and the run's stop is written from the standing
+it leaves, here alone. Then the event's own arm runs. @n@ is the event's seq.
+-}
 applyEvent ::
     OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
-applyEvent g state n = \case
+applyEvent g state n event = do
+    standing <-
+        Bifunctor.first Barred (transition (effectOf event) (standingOf state))
+    after <- applyArm g state n event
+    Right after {stopped = stopOf standing}
+  where
+    stopOf = \case
+        RunStopped stop -> Just stop
+        RunActive -> Nothing
+        RunFinished -> Nothing
+
+-- | What the event does to the run, once its standing takes it ('applyEvent').
+applyArm ::
+    OpenGraph -> RunState -> Natural -> Event -> Either Refusal RunState
+applyArm g state n = \case
     Refused note -> Right state {refused = Just note}
     -- Feedback is logged only, at any step and after a stop too: the run reads it nowhere.
     FedBack _ _ -> Right state
+    -- An observation is logged only, as feedback is: a session can end after the run stopped.
+    Observed _ -> Right state
+    -- A self-resume's step is logged only, as feedback is: a predecessor can end after the run stopped.
+    SelfResumed _ -> Right state
     Started _ -> going (Left StartedTwice)
-    Targeted target -> going (targeted state target)
     Extended _ -> going (extended g state)
     Gapped gap -> going (Right state {gaps = state.gaps <> [(n, Tracked gap Gap.Open)]})
     -- A step moved: an agent works the run again.
@@ -946,7 +933,12 @@ applyEvent g state n = \case
         | stepAwaits s ->
             going (working <$> handle AwaitHandler g state (Settles n scope outcome))
         | otherwise -> going (working <$> took g state n scope outcome)
-    Stopped stop -> going (Right state {stopped = Just stop, pending = []})
+    {- A stop changes nothing but the standing: the run is frozen as it stood.
+    A reopen goes on by itself where it can ('joined'): spans that ended while
+    it was stopped may have emptied the await it stands at. A refusal logged
+    while it was stopped no longer holds once it is reopened. -}
+    Stopped _ -> Right state
+    Reopened _ -> Right (joined g n state {refused = Nothing})
     Overridden name _ -> going (overridden g n state name)
     Asked asking _ -> going (handle AskHandler g state (Asks asking))
     RetaggedSecurity qid -> going (handle AskHandler g state (Retags qid))
@@ -973,9 +965,9 @@ applyEvent g state n = \case
     -- A resumed child runs again: at the fan-out's merge, it reopens the fan-out for its hand-back.
     Resumed child _ -> going $ case childHolder state child of
         Just holder ->
-            inFanAt holder.fan (Task.resumed (Stamp n) child) state
+            inFanAt holder.fan (Task.resumed (fuelOf state) (Stamp n) child) state
                 >>= reopened g n holder.fan
-        Nothing -> inFanOf (fanAt state.at) (Task.resumed (Stamp n) child)
+        Nothing -> inFanOf (fanAt state.at) (Task.resumed (fuelOf state) (Stamp n) child)
     -- An untasked child hands back wherever the run is, as an agent child does.
     HandedBack child _ said -> going $ case (untaskedFan state child, childHolder state child) of
         (Just fan, _) -> inFanAt fan (Task.handedBack child said) state
@@ -1017,12 +1009,11 @@ applyEvent g state n = \case
                     , slices = Work.restarted state.slices
                     , reviewers = Work.restarted state.reviewers
                     , workers = []
+                    , messageEnded = []
                     }
             )
     WorkerHandedBack role line -> going (Right state {untriaged = state.untriaged <> [(role, line)]})
     AgentEnded agent -> going (Right state {agentEnded = Just agent})
-    Suspended task summary -> going (handle FocusHandler g state (Suspends n task summary))
-    Focused task -> going (handle FocusHandler g state (Focuses task))
     -- Context facts for a fresh agent: they move nothing.
     WorktreeMoved _ _ -> going (Right state)
     ArtifactLogged {} -> going (Right state)
@@ -1033,11 +1024,11 @@ applyEvent g state n = \case
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
-        let worker = Worker start.role n (briefedNode start.role start.brief)
+        let worker = Worker start.role start.family n (briefedNode start.family start.brief)
          in going
                 ( (\moved -> moved {workers = state.workers <> [worker]})
                     <$> case worker.node of
-                        OnSlice slice -> Right state {endedUnreported = Set.delete slice state.endedUnreported}
+                        OnSlice slice -> Right state {endedUnreported = Map.delete slice state.endedUnreported}
                         OnReviewer reviewer -> inReviewers (Reviewer.sent (fuelOf state) reviewer)
                         OnNoNode -> Right state
                 )
@@ -1047,16 +1038,38 @@ applyEvent g state n = \case
                 moved
                     { workers = before <> after
                     , endedUnreported = case (ending, worker.node) of
-                        (NoHandback, OnSlice slice) -> Set.insert slice state.endedUnreported
+                        (NoHandback, OnSlice slice) -> Map.insert slice Nothing state.endedUnreported
+                        (FinalMessage message, OnSlice slice) -> Map.insert slice (Just message) state.endedUnreported
                         (NoHandback, _) -> state.endedUnreported
+                        (FinalMessage _, _) -> state.endedUnreported
                         (WithHandback _ _, _) -> state.endedUnreported
+                    , messageEnded = case ending of
+                        FinalMessage _ -> state.messageEnded <> [worker]
+                        NoHandback -> state.messageEnded
+                        WithHandback _ _ -> state.messageEnded
                     }
             )
                 <$> case worker.node of
                     OnReviewer reviewer -> inReviewers (Reviewer.ended reviewer ending)
                     OnSlice _ -> Right state
                     OnNoNode -> Right state
-        (_, []) -> Left (SpanNotOpen ended)
+        (_, []) -> case (ending, break (isSpan ended) state.messageEnded) of
+            {- A real hand-back replaces the closing message the span ended on.
+            Its step moves by the hand-back's own events, never by this end;
+            a reviewer, which the message failed, ends as the hand-back says. -}
+            (WithHandback word _, (before, worker : after)) ->
+                Right
+                    state
+                        { messageEnded = before <> after
+                        , endedUnreported = maybe id Map.delete (workerSlice worker) state.endedUnreported
+                        , reviewers = case worker.node of
+                            OnReviewer reviewer -> Reviewer.replaced reviewer word state.reviewers
+                            OnSlice _ -> state.reviewers
+                            OnNoNode -> state.reviewers
+                        }
+            (WithHandback _ _, (_, [])) -> Left (SpanNotOpen ended)
+            (NoHandback, _) -> Left (SpanNotOpen ended)
+            (FinalMessage _, _) -> Left (SpanNotOpen ended)
     EpicMoved epic move ->
         going
             ( (\epics -> state {epics})
@@ -1081,19 +1094,17 @@ applyEvent g state n = \case
         Just _ -> Right state {needs = Map.delete target state.needs, refused = Nothing}
         Nothing -> Left (NoOpenNeed target)
     {- No refusal is cleared and nothing joins: what the run decides never
-    reads a stopgap, so @state next@ is the same with or without one. A
-    stopped run still takes none. -}
+    reads a stopgap, so @state next@ is the same with or without one. -}
     StopgapSet at value reason ->
-        unlessStopped
-            (Right state {stopgaps = Map.insert at (Stopgap n value reason) state.stopgaps})
-    StopgapUnset at _ -> unlessStopped (Right state {stopgaps = Map.delete at state.stopgaps})
+        Right state {stopgaps = Map.insert at (Stopgap n value reason) state.stopgaps}
+    StopgapUnset at _ -> Right state {stopgaps = Map.delete at state.stopgaps}
     -- A slice's event is taken at any step: the lead plans and edits slices as it goes.
     SliceAdded slice -> going (inSlices (Slice.added (fuelOf state) n slice))
     SliceChanged slice -> going (inSlices (Slice.changed slice))
     SliceDropped slice -> going (inSlices (Slice.dropped slice))
     SliceMoved slice move ->
         going
-            ( (\moved -> moved {endedUnreported = Set.delete slice moved.endedUnreported})
+            ( (\moved -> moved {endedUnreported = Map.delete slice moved.endedUnreported})
                 <$> inSlices (Slice.moved (fuelOf state) (Stamp n) slice move)
             )
     -- A requirement's event is taken at any step, as a slice's is.
@@ -1117,10 +1128,6 @@ applyEvent g state n = \case
     inSlices change =
         (\slices -> state {slices})
             <$> Bifunctor.first SliceRefused (change state.slices)
-    {- A round reopens its fan-out where the request in focus stands at its
-    merge only: a waiting request's cursor stays where it stood, so its
-    merge, on the turn back, is refused until the round's task settles (a
-    rare case, left as is). -}
     afterMove scoped fan task = \case
         Event.Round _ -> reopened g n scoped
         InCi _ -> Right
@@ -1132,17 +1139,19 @@ applyEvent g state n = \case
     -- A task's event goes to the fan-out that holds the task, wherever the run is ('taskHolder').
     heldTask = holderOf state
     inTaskFan task change = heldTask task >>= \holder -> inFanAt holder.fan change state
-    {- Where a request stands at the fan-out, the graph's edge there must
-    take the child's event; a fan-out no request stands at takes it as is. -}
-    standing scoped check = traverse_ check (standsAt state scoped)
+    {- Where the run stands at the fan-out, the graph's edge there must
+    take the child's event; a fan-out the run does not stand at takes it as is. -}
+    standing scoped check = traverse_ check [state.at | fanAt state.at == Just scoped]
     inFanOf scoped change = case scoped of
         Just fan -> inFanAt fan change state
         Nothing -> Left NotAtFan
-    -- After any event, a state that goes on by itself does ('joined').
-    going next = unlessStopped ((\moved -> joined g n moved {refused = Nothing}) <$> next)
-    unlessStopped next = case state.stopped of
-        Just stop -> Left (AfterStop stop)
-        Nothing -> next
+    {- After the event, a state that goes on by itself does ('joined'): only
+    while the run is live, so nothing moves a stopped run. -}
+    going next = settled . (\moved -> moved {refused = Nothing}) <$> next
+    settled moved = case standingOf state of
+        RunActive -> joined g n moved
+        RunStopped _ -> moved
+        RunFinished -> moved
 
 {- | The gap of this seq moved on, as 'Gap.transition' allows. A repeat
 is no line at all ('append'), so it never reaches here; met, it changes nothing.
@@ -1161,35 +1170,6 @@ gapMoved state target move = case lookup target state.gaps of
                     }
         Gap.Again -> Right state
         Gap.Shut closure -> Left (GapClosed target closure)
-
-{- | A target is named at a request's Fuel step, before its level: its
-request's work is on it, so a PR, draft or ticket an earlier request
-recorded is not its own.
--}
-targeted :: RunState -> Target -> Either Refusal RunState
-targeted state target = case state.at of
-    At place
-        | targetsAt (runFlowName state.start.flow) place ->
-            Right
-                state
-                    { onTarget = Just (OnTarget target False)
-                    , drafted = Nothing
-                    , published = Nothing
-                    , ticket = Nothing
-                    }
-    _ -> Left TargetOffFuel
-
-{- | Whether a target may be named here: only at a chief request's Fuel
-steps, its own or its routed flow's. A flow run on its own takes its PR
-from its init, never a target.
--}
-targetsAt :: FlowName -> Place -> Bool
-targetsAt flow place = case flow of
-    ChiefFlow -> place.name == stepName Fuel
-    EngineerFlow -> False
-    TenXFlow -> False
-    ArchitectFlow -> False
-    ReviewFlow -> False
 
 {- | What the parent records when the agent leading its child run ended with
 no hand-back: an untasked child's stop, which closes it in the 'ledger'.
@@ -1229,16 +1209,31 @@ returnOf state role agent slice ending = case agent of
   where
     ofRole worker = worker.role == role
 
--- | The slice the open span's worker works, if its brief names one ('Worker').
+{- | The slice the span's worker works, if its brief names one ('Worker'):
+while the span is open, or a hand-back may still replace its end.
+-}
 spanSlice :: RunState -> SpanId -> Maybe SliceId
-spanSlice state span' = workerSlice =<< find (isSpan span') state.workers
+spanSlice state span' = workerSlice =<< find (isSpan span') (state.workers <> state.messageEnded)
 
-{- | The event ending this span so, when it is open: none for one that
-ended already, never started or was lost to a restart. Every writer of a
-span's end asks here, the rule the fold refuses by ('SpanNotOpen').
+{- | The event ending this span so, when it is open, or a real hand-back
+replacing the closing message it ended on (a harness may re-prompt an agent
+that stopped with no hand-back, so its report often follows): none for any other
+span that ended already, never started or was lost to a restart. Every
+writer of a span's end asks here, the rule the fold refuses by
+('SpanNotOpen').
 -}
 endSpan :: RunState -> SpanId -> SpanEnding -> Usage -> Maybe Event
-endSpan state ended ending usage = SpanEnded ended ending usage <$ find (isSpan ended) state.workers
+endSpan state ended ending usage =
+    SpanEnded ended ending usage <$ find (isSpan ended) (endable ending)
+  where
+    endable = \case
+        WithHandback _ _ -> state.workers <> state.messageEnded
+        NoHandback -> state.workers
+        FinalMessage _ -> state.workers
+
+-- | The span is open: its worker has yet to end it.
+spanOpen :: RunState -> SpanId -> Bool
+spanOpen state span' = any (isSpan span') state.workers
 
 isSpan :: SpanId -> Worker -> Bool
 isSpan ended worker = SpanId worker.spawnedAt == ended
@@ -1384,12 +1379,24 @@ forkingFlow g = \case
     Out -> Nothing
     Exit -> Nothing
 
+-- | What runs the children a 'State.Category.Flow.Fork' at the node starts: none off a fork.
+forkingRunner :: OpenGraph -> Node -> Maybe Runner
+forkingRunner g = \case
+    At place -> (.runner) <$> forkAt g place
+    Out -> Nothing
+    Exit -> Nothing
+
 -- | The group a 'State.Category.Flow.Fork' at the place starts, and its flow, when it starts child runs.
 childRunsAt :: OpenGraph -> Place -> Maybe (GroupOf, FlowName)
-childRunsAt g place = case Map.lookup place g.groupStates of
-    Just (Forking group) -> case group.runner of
+childRunsAt g place =
+    forkAt g place >>= \group -> case group.runner of
         ChildRuns flow -> Just (group, flow)
         Agents _ -> Nothing
+
+-- | The group a 'State.Category.Flow.Fork' at the place starts.
+forkAt :: OpenGraph -> Place -> Maybe GroupOf
+forkAt g place = case Map.lookup place g.groupStates of
+    Just (Forking group) -> Just group
     Just (Awaiting _) -> Nothing
     Nothing -> Nothing
 
@@ -1484,22 +1491,6 @@ latestHolder holds state =
             , Just found <- [holds fan]
             ]
 
-{- | Where a request of the run stands at this fan-out, at its breakdown,
-own state or merge: the one in focus first. None stands at it while the
-run's step is elsewhere.
--}
-standsAt :: RunState -> ScopedFan -> Maybe Node
-standsAt state scoped =
-    listToMaybe [at | (_, at) <- requestsAt state, fanAt at == Just scoped]
-
--- | Where each request stands: the one in focus first, then the waiting ones.
-requestsAt :: RunState -> [(TaskNo, Node)]
-requestsAt state =
-    (state.focus, state.at)
-        : [ (request, waitsAt suspension)
-          | (request, suspension) <- Map.toList state.suspended
-          ]
-
 {- | The fan-out holding this run as a child, tasked or not, wherever the
 run's step is: the one its hand-back goes to.
 -}
@@ -1550,8 +1541,6 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                 , rounds
                 , fans
                 , meters = kept g edge.to meters
-                , onTarget = if effect.anew then Nothing else state.onTarget
-                , focus = if effect.anew then nextTask state else state.focus
                 , drafted = effect.draft <|> state.drafted
                 , published = effect.pr <|> state.published
                 , ticket = effect.written <|> state.ticket
@@ -1562,9 +1551,8 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
                     Just StillPartitions -> state.grouping
                     Nothing -> state.grouping
                 , judgement = effect.picked <|> state.judgement
-                , latest =
-                    (.url) <$> effect.draft <|> effect.pr <|> effect.written <|> state.latest
                 , corrections = maybe id (Map.insert n) effect.corrected state.corrections
+                , agreed = fromMaybe state.agreed effect.staged
                 }
     Right moved {askedHere = askedAfter state.at edge (stuck moved) state.askedHere}
 
@@ -1625,8 +1613,6 @@ data Effect = Effect
     , draft :: Maybe DraftPr
     , pr :: Maybe Url
     , written :: Maybe Url
-    , anew :: Bool
-    -- ^ A new request starts: it has no target until one is named.
     , level :: Maybe Fuel
     -- ^ The run's Fuel from here on, as a 'Fuel' step sets it.
     , skip :: Maybe Skipping
@@ -1635,6 +1621,8 @@ data Effect = Effect
     -- ^ The bases of the tasks a breakdown lists: each epic they name, the run opened.
     , corrected :: Maybe Correction
     -- ^ The user's correction the next plan round is for.
+    , staged :: Maybe Agreed
+    -- ^ The plan round or brief confirmed, or a new round begun.
     , slicing :: Maybe Slicing
     -- ^ What the outcome needs of the engineer's slices.
     , judged :: Maybe (Set VerdictKey)
@@ -1670,7 +1658,7 @@ outcome's scope.
 effects :: Natural -> ScopePath -> AnyOutcome -> Effect
 effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     GatherLayer -> none
-    PlanLayer -> none {corrected = correctedBy o}
+    PlanLayer -> none {corrected = correctedBy o, staged = stagedBy o}
     BuildLayer -> none {draft = built o, slicing = slicingOf o}
     ReviewLayer -> none {problems = reviewProblems o, judged = judgedBy o}
     ReviewRunLayer ->
@@ -1683,9 +1671,8 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     ShipLayer ->
         let (found, url) = shipped o
          in none {problems = found, pr = url, skip = keeps o}
-    TicketLayer -> none {written = ticketOf o}
-    RequestLayer -> none {pr = openedPr o, anew = startsRequest o}
-    FanLayer -> none {fanned = fanOutcome n scope o, bases = basesOf o}
+    TicketLayer -> none {written = ticketOf o, staged = briefed o}
+    FanLayer -> none {fanned = fanOutcome n scope o, bases = basesOf o, staged = replans o}
     PickLayer -> none
     FuelLayer -> none {level = fuelOutcome o, skip = skipOutcome o}
   where
@@ -1696,11 +1683,11 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , draft = Nothing
             , pr = Nothing
             , written = Nothing
-            , anew = False
             , level = Nothing
             , skip = Nothing
             , bases = []
             , corrected = Nothing
+            , staged = Nothing
             , slicing = Nothing
             , judged = Nothing
             , tierSet = Nothing
@@ -1807,6 +1794,19 @@ correctedBy = \case
     ConfirmAdjusted -> Nothing
     ConfirmQuestions -> Nothing
 
+-- | A @confirm.confirmed@ confirms the plan round.
+stagedBy :: Outcome (s :: PlanStep) l -> Maybe Agreed
+stagedBy = \case
+    ConfirmConfirmed -> Just PlanAgreed
+    PlanDone _ -> Nothing
+    SimplifyPlanDone -> Nothing
+    StandardsPlanDone -> Nothing
+    AlignPlanDone -> Nothing
+    PresentDone -> Nothing
+    ConfirmAdjusted -> Nothing
+    ConfirmQuestions -> Nothing
+    AdjustDone _ -> Nothing
+
 -- | The level a 'Fuel' step sets; a skip sets none.
 fuelOutcome :: Outcome (s :: FuelStep) l -> Maybe Fuel
 fuelOutcome = \case
@@ -1833,6 +1833,17 @@ keeps = \case
     AwaitCiRed _ _ -> Nothing
     FixPrDone _ -> Nothing
 
+-- | A @brief.confirmed@ confirms the architect's brief to its child.
+briefed :: Outcome (s :: TicketStep) l -> Maybe Agreed
+briefed = \case
+    BriefConfirmed -> Just BriefAgreed
+    TicketWritten _ -> Nothing
+    ExplainDone -> Nothing
+    DocWritten _ -> Nothing
+    BriefAdjusted -> Nothing
+    ReviewCodeSpawned -> Nothing
+    ReviewCodeHandedBack -> Nothing
+
 -- | The ticket written or edited.
 ticketOf :: Outcome (s :: TicketStep) l -> Maybe Url
 ticketOf = \case
@@ -1843,26 +1854,6 @@ ticketOf = \case
     BriefAdjusted -> Nothing
     ReviewCodeSpawned -> Nothing
     ReviewCodeHandedBack -> Nothing
-
--- | The PR an @open_pr@ names: a ship from it waits on that PR's CI.
-openedPr :: Outcome (s :: RequestStep) l -> Maybe Url
-openedPr = \case
-    OpenPrDone url -> Just url
-    OpenPlanDone _ -> Nothing
-    OpenBranchDone _ -> Nothing
-    DirectDone _ -> Nothing
-    NextDone -> Nothing
-    NextRequest -> Nothing
-
--- | The next request starts: the chief's loop goes round.
-startsRequest :: Outcome (s :: RequestStep) l -> Bool
-startsRequest = \case
-    NextRequest -> True
-    NextDone -> False
-    OpenPlanDone _ -> False
-    OpenBranchDone _ -> False
-    OpenPrDone _ -> False
-    DirectDone _ -> False
 
 -- | What a build step's outcome needs of the slices.
 slicingOf :: Outcome (s :: BuildStep) l -> Maybe Slicing
@@ -1950,6 +1941,13 @@ fanOutcome n scope outcome fans = case outcome of
   where
     here = ScopedFan scope
 
+-- | The 10x's next round agrees on its plan anew.
+replans :: Outcome (s :: FanStep) l -> Maybe Agreed
+replans = \case
+    MergeNextRound _ -> Just NothingAgreed
+    BreakdownDone _ _ -> Nothing
+    MergeDone _ _ -> Nothing
+
 -- | The bases a breakdown's tasks name.
 basesOf :: Outcome (s :: FanStep) l -> [Base]
 basesOf = \case
@@ -1980,34 +1978,28 @@ skipped state scope = \case
   where
     refused block = Left (NotSkippable (Name (qualifyText scope block)))
 
-{- | What the run does to its PR now: its request's target's, else its
-start's. A branch's work opens its PR from that branch, or adopts the one open.
--}
+-- | What the run does to its PR: its start's.
 shape :: RunState -> Shape
-shape state = case (.target) <$> state.onTarget of
-    Just (OnPr url) -> RoundOn url
-    Just (OnBranch _) -> OwnPr
-    Just (OnTicket _) -> principalShape state.start.principal
-    Nothing -> principalShape state.start.principal
+shape state = principalShape state.start.principal
 
--- | The run is a round on a PR that exists already, named at init, by its parent's breakdown or by its request's target.
+-- | The run is a round on a PR that exists already, named at init or by its parent's breakdown.
 onRound :: Shape -> Bool
 onRound = \case
     OwnPr -> False
     RoundOn _ -> True
 
-{- | The run's plan needs no confirm from the user: its parent decided it, or
-the request applies feedback to a target and no Design or Scope question opened.
--}
+-- | The run's plan needs no confirm from the user: its parent decided it.
 planSettled :: RunState -> Bool
-planSettled state =
-    principalPlan state.start.principal == ParentDecided
-        || maybe False (not . (.designAsked)) state.onTarget
+planSettled state = principalPlan state.start.principal == ParentDecided
+
+-- | The rung the run's questions climb from: the role that leads its flow stands on it.
+rungOf :: RunState -> Role.Rung
+rungOf state = (Role.role (runFlowName state.start.flow)).rung
 
 {- | The correction the current plan round is for: the latest @adjust@'s, while
 the loop round it opened is still the run's. Its line opens a round of the
-loop it goes back round, so leaving that loop, or entering it anew (a chief's
-next request), leaves none.
+loop it goes back round, so leaving that loop, or entering it anew, leaves
+none.
 -}
 correction :: RunState -> Maybe Correction
 correction state =
@@ -2093,20 +2085,9 @@ asked g state asking
                     if spends && any usedUp (spentByAsk g state {meters})
                         then []
                         else state.askedHere <> [asking.question]
-                , onTarget =
-                    (\on -> on {designAsked = on.designAsked || opens asking.question.kind})
-                        <$> state.onTarget
                 }
   where
     qid = asking.question.qid
-    opens = \case
-        Ask.Design -> True
-        Ask.Scope -> True
-        Ask.Fact -> False
-        Ask.Pick -> False
-        Ask.Confirm -> False
-        Ask.Security -> False
-        Ask.Stuck -> False
     spends = case (asking.from, asking.question.kind) of
         (Itself, Ask.Stuck) -> False
         (Itself, _) -> True
@@ -2190,34 +2171,34 @@ and a tasked child's task is 'unworked' until it runs.
 -}
 awaitedBy :: Runner -> Open -> Bool
 awaitedBy runner open =
-    open.role == Role.runnerRole runner && case (runner, open.child) of
+    open.family == Role.runnerRole runner && case (runner, open.child) of
         (Agents _, SpanChild _) -> True
         (Agents _, RunChild _) -> False
         (ChildRuns _, RunChild _) -> True
         (ChildRuns _, SpanChild _) -> False
 
-{- | Whether the role leads the child runs of a fork of the graph: its
+{- | Whether the family leads the child runs of a fork of the graph: its
 spans are telemetry, so a run's hand-back waits on none of them.
 -}
 leadsChildRuns :: OpenGraph -> AgentRole -> Bool
-leadsChildRuns g role =
+leadsChildRuns g family =
     or
-        [ Role.runnerRole group.runner == role
+        [ Role.runnerRole group.runner == family
         | Awaiting group <- Map.elems g.groupStates
         , ChildRuns _ <- [group.runner]
         ]
 
-{- | At an await of child runs this role leads, the child runs still open,
-oldest first: the role's hand-back there is a child run's lead's, which no
-step of this run's takes. None off such an await.
+{- | At an await of child runs this family leads, the child runs still open,
+oldest first: a hand-back there by a role of the family is a child run's
+lead's, which no step of this run's takes. None off such an await.
 -}
 childRunsAwaited :: OpenGraph -> RunState -> AgentRole -> Maybe [RunId]
-childRunsAwaited g state role = case state.at of
+childRunsAwaited g state family = case state.at of
     At place -> case Map.lookup place g.groupStates of
         Just (Awaiting group) -> case group.runner of
             ChildRuns _
-                | Role.runnerRole group.runner == role ->
-                    Just [run | Open (RunChild run) runs <- ledger g state, runs == role]
+                | Role.runnerRole group.runner == family ->
+                    Just [run | Open (RunChild run) runs <- ledger g state, runs == family]
             ChildRuns _ -> Nothing
             Agents _ -> Nothing
         Just (Forking _) -> Nothing
@@ -2353,12 +2334,25 @@ ruledOn :: RunState -> QId -> Proposal -> Either Refusal RunState
 ruledOn state qid proposal = do
     asking <- forTriage qid state.pending
     knownBasis state.run state.seen qid proposal.basis
-    let rung = Role.rungAt (runFlowName state.start.flow) asking.step
+    let rung = rungOf state
+        ruled = Ask.rule (upward state asking.from) rung
     ruling <- Bifunctor.first NotAllowed $ case triaging state asking of
-        RulesOrForwards -> Ask.rule rung asking.question.kind asking.question proposal
+        RulesOrForwards -> ruled asking.question.kind asking.question proposal
+        RulesOnly -> ruled asking.question.kind asking.question proposal
         ForwardsOnly -> Left (Ask.MayNotRule rung asking.question.kind)
     Right
-        state {pending = close qid state.pending, rulings = state.rulings <> [ruling]}
+        (weighed asking.from proposal.weight state)
+            { pending = close qid state.pending
+            , rulings = state.rulings <> [ruling]
+            }
+
+-- | A ruling on a child's question weighs on its task ('Task.ruledImportant').
+weighed :: Asker -> Ask.Weight -> RunState -> RunState
+weighed from weight state = case from of
+    -- A run id is its child's alone: whichever fan-out holds it, only it is marked.
+    ChildRun child -> state {fans = Map.map (Work.weighed child weight) state.fans}
+    Itself -> state
+    Subagent _ -> state
 
 {- | A basis naming a line names one the run logged: a hook's line by its
 digest, the run's own by its seq. Another run's line is not checked: its
@@ -2378,17 +2372,24 @@ knownBasis run seen qid = \case
         | otherwise = Left (UnknownBasis qid event)
 
 -- | What the run may do with a question in triage.
-data Triaging = RulesOrForwards | ForwardsOnly
+data Triaging = RulesOrForwards | RulesOnly | ForwardsOnly
     deriving stock (Eq, Show)
 
 {- | A question in triage the run may rule on or forward, but a Stuck one
 from a child whose task spent its one retry: 'Ask.OneRetry' fails, and the
-run's own tries settle it, not the LLM. That one is only forwarded.
+run's own tries settle it, not the LLM. That one is only forwarded. Once a
+forward would stay with the run ('Ask.sendUp'), every question is only ruled.
 -}
 triaging :: RunState -> Asking -> Triaging
-triaging state asking = case asking.from of
+triaging state asking = case upward state asking.from of
+    Ask.AnswerSelf -> RulesOnly
+    Ask.Up _ -> byRow state asking
+
+-- | 'triaging' where a forward goes up.
+byRow :: RunState -> Asking -> Triaging
+byRow state asking = case asking.from of
     ChildRun child
-        | Ask.authority rung asking.question.kind == AnswersIf OneRetry
+        | Ask.authority (rungOf state) asking.question.kind == AnswersIf OneRetry
         , Just holder <- childHolder state child
         , not
             ( Work.retryLeft
@@ -2401,8 +2402,33 @@ triaging state asking = case asking.from of
     ChildRun _ -> RulesOrForwards
     Subagent _ -> RulesOrForwards
     Itself -> RulesOrForwards
-  where
-    rung = Role.rungAt (runFlowName state.start.flow) asking.step
+
+{- | Where a question from this asker goes when the run sends it up: once
+the plan stage it meets is confirmed, one bound for the user stays with the
+run ('Ask.sendUp').
+-}
+upward :: RunState -> Asker -> Ask.Delivery
+upward state asker =
+    Ask.sendUp (stageFor state.agreed asker) (deliver state.start.principal)
+
+{- | A forward of a question in triage that 'Ask.pass' refuses: once
+confirmed, one bound for the user is ruled. The shell refuses it; the fold
+checks the row only ('forwarded'), so a log from before the after-confirm
+rule still replays.
+-}
+forwardRefused :: RunState -> QId -> Either Refusal ()
+forwardRefused state qid = do
+    asking <- forTriage qid state.pending
+    void
+        ( Bifunctor.first
+            NotAllowed
+            ( Ask.pass
+                (upward state asking.from)
+                (rungOf state)
+                asking.question.kind
+                asking.question
+            )
+        )
 
 forwarded :: RunState -> QId -> Above -> Either Refusal RunState
 forwarded state qid to = do
@@ -2410,8 +2436,8 @@ forwarded state qid to = do
     void
         ( Bifunctor.first
             NotAllowed
-            ( Ask.pass
-                (Role.rungAt (runFlowName state.start.flow) asking.step)
+            ( Ask.passOn
+                (rungOf state)
                 asking.question.kind
                 asking.question
             )
@@ -2535,9 +2561,6 @@ nodeName = \case
 recordedPr :: RunState -> Maybe Url
 recordedPr state = state.published <|> (.url) <$> state.drafted
 
--- | Where a run stands: it goes on, it stopped, or it left its flow.
-data Standing = RunActive | RunStopped Stop | RunFinished
-
 standingOf :: RunState -> Standing
 standingOf state = case (state.stopped, state.at) of
     (Just stop, _) -> RunStopped stop
@@ -2564,7 +2587,7 @@ overridden g n state target = case Set.toList (Set.filter (\place -> placeName p
     [place] -> Right (movedTo g n state (At place))
     _ -> Left (NoSingleState target)
 
--- | The run moved to the node off the flow's edges by the line of this seq, as an override or a new request moves it.
+-- | The run moved to the node off the flow's edges by the line of this seq, as an override moves it.
 movedTo :: OpenGraph -> Natural -> RunState -> Node -> RunState
 movedTo g n state to =
     state
@@ -2573,128 +2596,6 @@ movedTo g n state to =
         , meters = kept g to state.meters
         , askedHere = []
         }
-
-{- | A run whose flow switches requests, the chief's, going on: its flow
-handles 'FocusE' ("State.Flow.Role.Chief").
--}
-focusable :: RunState -> Either Refusal ()
-focusable state = case (state.start.flow, over state) of
-    (Leads Chief, False) -> Right ()
-    (Leads Chief, True) -> Left NoFocus
-    (Leads Engineer, _) -> Left NoFocus
-    (Leads TenX, _) -> Left NoFocus
-    (Leads Architect, _) -> Left NoFocus
-    (Reviews _, _) -> Left NoFocus
-
-{- | The request in focus waits where it stands, its own open questions
-waiting apart, a forwarded one parked: a new request opens.
--}
-suspends ::
-    OpenGraph -> Natural -> RunState -> TaskNo -> OneLine -> Either Refusal RunState
-suspends g n state task summary
-    | task /= state.focus = Left (NotInFocus task)
-    | otherwise =
-        Right
-            (opened g n state)
-                { suspended =
-                    Map.insert
-                        task
-                        (Suspension (positionOf state) summary [(pendingId p, p.waits) | p <- own])
-                        state.suspended
-                , pending = map park state.pending
-                }
-  where
-    own = filter ((== Itself) . (.asking.from)) state.pending
-    park p = case (p.asking.from, p.waits) of
-        (Itself, ForAnswer) -> p {waits = ForLater (flattened ("suspended " <> taskNoText task))}
-        (Itself, ForTriage) -> p
-        (Itself, ForLater _) -> p
-        (Subagent _, _) -> p
-        (ChildRun _, _) -> p
-
-{- | Focus on the waiting request, where it stood, its questions waiting as
-they did. The request in focus, untouched or finished, is dropped: one
-underway is suspended first.
--}
-focuses :: OpenGraph -> RunState -> TaskNo -> Either Refusal RunState
-focuses g state task = case (Map.lookup task state.suspended, stage g state) of
-    (Nothing, _) -> Left (NotSuspended task)
-    (Just _, Underway) -> Left (FocusRecorded state.focus)
-    (Just suspension, Untouched) -> Right (resumed suspension)
-    (Just suspension, Finished) -> Right (resumed suspension)
-  where
-    resumed (Suspension position _ asks) =
-        (placed g position state)
-            { focus = task
-            , suspended = Map.delete task state.suspended
-            , pending =
-                map
-                    (\p -> maybe p (\waits -> p {waits}) (lookup (pendingId p) asks))
-                    state.pending
-            }
-
--- | A new request in focus by the line of this seq, at the flow's start, numbered past every request still open.
-opened :: OpenGraph -> Natural -> RunState -> RunState
-opened g n state =
-    (movedTo g n state (At g.inPort)) {onTarget = Nothing, focus = nextTask state}
-
-nextTask :: RunState -> TaskNo
-nextTask state = case maximum (state.focus : Map.keys state.suspended) of
-    TaskNo n -> TaskNo (n + 1)
-
-{- | How far the chief's request in focus went, read off the cursor, never
-stored: a turn away loses nothing of one untouched or finished.
--}
-data Stage
-    = -- | At the flow's start, its target unnamed: it recorded nothing.
-      Untouched
-    | -- | Past its start and not yet at @next@: a turn away suspends it.
-      Underway
-    | -- | At @next@: its route ran to the end, and the next request is the run's to take.
-      Finished
-    deriving stock (Eq, Show)
-
-stage :: OpenGraph -> RunState -> Stage
-stage g state
-    | state.at == At g.inPort && isNothing state.onTarget = Untouched
-    | nodeName state.at == stepName Request.Next = Finished
-    | otherwise = Underway
-
-positionOf :: RunState -> Position
-positionOf state =
-    Position
-        state.at
-        state.fuel
-        state.rounds
-        state.meters
-        state.askedHere
-        state.onTarget
-        state.latest
-
-{- | The run at the waiting request's position. A meter whose loop holds the
-request's start counts across requests, as the Requests cap does: it keeps
-its live spend, so the requests finished while this one waited still count.
--}
-placed :: OpenGraph -> Position -> RunState -> RunState
-placed g (Position at fuel rounds meters askedHere onTarget latest) state =
-    state
-        { at
-        , fuel
-        , rounds
-        , meters =
-            Map.union
-                (Map.filterWithKey (const . acrossRequests) state.meters)
-                (Map.filterWithKey (\metered _ -> not (acrossRequests metered)) meters)
-        , askedHere
-        , onTarget
-        , latest
-        }
-  where
-    acrossRequests metered = heldIn g metered.place (At g.inPort)
-
--- | The questions the waiting requests hold: none waits on the request in focus.
-suspendedAsks :: RunState -> [QId]
-suspendedAsks state = [qid | suspension <- Map.elems state.suspended, (qid, _) <- suspension.asks]
 
 {- | The rounds after a move from one node to another by the line of this
 seq. A loop's own back edge starts its next round; one entered from outside,

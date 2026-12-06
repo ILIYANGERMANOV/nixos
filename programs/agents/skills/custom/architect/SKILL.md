@@ -153,7 +153,7 @@ order:
 1. **Verdict first:** breaks, safe or unknown, with the reason.
 2. **Method:** the diff, then the touched modules, then their reverse
    dependencies (imports, flake outputs, hooks, flows), then the consumers
-   (hosts, profiles, the engineer, 10x and chief flows, CI jobs, each
+   (hosts, profiles, the engineer, 10x and architect flows, CI jobs, each
    system).
 3. **Blast radius:** a table.
 
@@ -187,10 +187,21 @@ area's rule files.
 ## Review
 
 `review` spawns a review-lead on the code, branch or PR the talk names,
-under the Fuel's Reviewers cap. Its prompt is `state brief review-lead` plus
-the step's task and the target. Relay its findings into the talk as it hands
-back, each at its level: a broken law is `[Design]`, a layer breach
-`[Architecture]`, a bug `[Code]`.
+as many as your Reviewers Fuel row allows. Its prompt is
+`state brief review-lead`, filled in, plus the step's task. Fill in its init line:
+
+- **What it reviews.** A branch with a PR: `--pr <url>`. With no PR:
+  `--base <its base>`, which reviews this worktree's HEAD against it.
+- **`<dir>`** is a fresh notes dir per review-lead, as two on one dir
+  resume one run: `/tmp/review-<owner>-<repo>-<slug>-<n>/`.
+- **Requirements.** The child judges your run's requirements. Before you
+  spawn it, record the talk's concerns it checks, each as
+  `state requirement add --source decision "<concern>"`.
+
+The review-lead runs the line as written, from any directory: a child
+review run in a worktree of its own. Relay its
+findings into the talk as it hands back, each at its level: a broken law is
+`[Design]`, a layer breach `[Architecture]`, a bug `[Code]`.
 
 ## Deliver
 
@@ -244,11 +255,22 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
    foreground one, as a subagent architect spawns, holds you until it hands
    back: then act on its report.
    - Its questions come to your `state pending` while it runs in the
-     background: answer, park or rule each.
-     A Design or Scope call is the user's: ask it as for any `ASK`.
-   - CI and an answer that could not reach its run: as the **Delegate**
-     rule's CI and Answers bullets in `~/.claude/skills/chief/SKILL.md`
-     say.
+     background: rule each. Its brief is confirmed, so `state pending` offers
+     only `state rule`, with its why and cost, `--important` on a dangerous
+     one, as `~/.claude/skills/engineer/references/blockers.md` lists. Your
+     own `discuss` questions still go to the user.
+   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Run the
+     one CI matches as printed, from your worktree (`cd <its worktree> &&
+     state record await_ci.green`, or `await_ci.red <check>...`), then `cd`
+     back. Then resume the child: SendMessage it, or past about an idle
+     hour a fresh `engineer` agent with its spawn prompt, saying "CI
+     finished on `<PR>`, recorded in your run in `<its worktree>`. Run
+     `state next`." Green, it finishes `ready`; red, it runs its CI fix.
+   - **Answers.** An answer that could not reach its run: your `state
+     answer` (or `state rule`) prints `child <id>: <why>` and its `fix: cd
+     <its worktree> && ...`. Run that as printed, from your worktree, `cd`
+     back, then resume the child as for CI, saying "Answer to `<qid>`:
+     `<a>`, in your run already. Run `state next`."
    - Its PR: review it (`review`) when the user asks, and answer impact
      questions on it.
    - `state tasks` lists it with its last event.
@@ -275,7 +297,7 @@ whether to go on: yes is `state record extend <why>`, no is
 
   | Line | You |
   |---|---|
-  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>` as it says; its prompt is `state brief <role>` plus the step's part |
+  | `SPAWN <role> background: yes\|no` | spawn `subagent_type: <role>` as it says; its prompt is the step's part; the worker gets its `state brief` at its start |
   | `ASK <Kind> <what>` | `state ask --kind <Kind> "<question>"`, then do what it prints |
   | `ASK user` | notify the user, then the question as your final text; then `state answer <qid> <answer>`, `--other <text>` for a reply no option covers, `--park <why>` to leave it open |
   | `RUN <command>` | do the step, then run the command, placeholders filled |
@@ -301,18 +323,17 @@ whether to go on: yes is `state record extend <why>`, no is
   `<notes>/notes.md`: the run ends naming it.
 - **Context budget.** At it, run `state note --topic <t> "<text>"` for what
   matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line and rerun it. Then tell the user
+  "<step>"`; refused, run each `fix:` line and rerun it. Then run the whole
+  `RUN` line the handover ends with in Bash, as written: it launches the
+  successor. Only when it ends with no launch line, tell the user
   `/architect resume <run>`.
-- **Gaps.** Log each gap (a missing tool, unclear prose, a kernel bug, a
-  permission wall, slow CI) when you hit it: `state record gap --kind <k>
-  --severity <s> "<text>"`, plus `--area` and `--evidence` when known.
 - **Facts.** Record `user_needed '<text>'` the moment the user must act
   by hand, `instructed <kind> '<words>'` for the user's words. `stopgap`
   comes last, only when no typed command fits. `state record --help` says
   which row holds what and how to close it.
 - **Fuel** is in your instructions: a `Fuel:` line in your prompt is
   `state record fuel.set <level>` at the first state, `fuel`; else ask it
-  once, when `state next` says.
+  once, when `state next` says. Your Fuel rows, below, cap the talk.
 - **Writing.** Follow "Writing for people". Restate confirmed decisions;
   never re-ask them. Code blocks stay under ~45 characters wide.
 
@@ -324,6 +345,17 @@ hand-back arrives, pipe it into `state handback <role>` if you recorded its
 spawn by hand, or if `state next` or `state show` still counts that worker
 as running (a `SPAWN` still advised, or an await still waiting on it);
 otherwise never.
+
+## Fuel rows
+
+Your Fuel rows: how many researchers, questions and reviewers the talk may
+spawn or ask, by your run's Fuel.
+
+| Step | Low | Balanced | Max |
+|---|---|---|---|
+| Researchers | up to 10 | up to 60 | up to 200 |
+| Discussion questions | up to 50 | up to 200 | up to 500 |
+| Reviewers | up to 2 | up to 10 | up to 30 |
 
 ## States
 

@@ -9,10 +9,8 @@ module State.Run.Id (
     sliceIdText,
     newSliceId,
     AgentId (..),
+    Key (..),
     SpanId (..),
-    TaskNo (..),
-    taskNoText,
-    parseTaskNo,
     parseRunId,
     runIdText,
     numberedText,
@@ -78,24 +76,13 @@ newSliceId raw
 newtype AgentId = AgentId {agentIdText :: Text}
     deriving stock (Eq, Show)
 
+-- | Which agent of a session: its main agent, which has no id, or a subagent by its id.
+data Key = Main | AgentKey AgentId
+    deriving stock (Eq, Show)
+
 -- | A span, a subagent of the run's lead: the seq of its @span_started@ line.
 newtype SpanId = SpanId {spanSeq :: Natural}
     deriving stock (Eq, Ord, Show)
-
-{- | A chief's request, by the order the run opened it: @r1@, @r2@, ...
-Not a 'TaskId', which names a task of a fan-out's breakdown.
--}
-newtype TaskNo = TaskNo Natural
-    deriving stock (Eq, Ord, Show)
-
-taskNoText :: TaskNo -> Text
-taskNoText (TaskNo n) = "r" <> Text.pack (show n)
-
--- | @r<n>@, @n@ from 1.
-parseTaskNo :: Text -> Maybe TaskNo
-parseTaskNo raw = case decimal <$> Text.stripPrefix "r" raw of
-    Just (Right (n, "")) | n > 0 -> Just (TaskNo n)
-    _ -> Nothing
 
 {- | A CLI record's id is @<run>:<seq>@ and a hook record's @h:<hash>@ (#360),
 so a run id is never @h@ and holds no @:@: either would let a CLI id spell a
