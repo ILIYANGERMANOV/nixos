@@ -1558,37 +1558,31 @@ spec = describe "State.Run.Fold" $ do
     any two points in order: 'genAccepted' holds no seq reference, so every
     other line replays unchanged. A log with none stays possible. -}
     retiering :: [Event] -> Gen [Event]
-    retiering events =
-        Gen.frequency
-            [ (1, pure events)
-            ,
-                ( 3
-                , do
-                    i <- Gen.int (Range.linear 0 (length events))
-                    j <- Gen.int (Range.linear i (length events))
-                    item <-
-                        Gen.element
-                            [ Noted "traps" "cold cache" mempty Core
-                            , ArtifactLogged
-                                (Registry.Url Registry.Doc (uri "https://example.com/d"))
-                                Nothing
-                                Nothing
-                                mempty
-                                Useful
-                            ]
-                    tier <- Gen.enumBounded
-                    let (before, rest) = splitAt i events
-                        (between, after) = splitAt (j - i) rest
-                    -- The first line, @started@, is seq 0: the item lands at seq i + 1.
-                    pure
-                        ( before
-                            <> [item]
-                            <> between
-                            <> [Retiered (fromIntegral i + 1) tier]
-                            <> after
-                        )
-                )
-            ]
+    retiering events = Gen.frequency [(1, pure events), (3, retierSpliced events)]
+    retierSpliced events = do
+        i <- Gen.int (Range.linear 0 (length events))
+        j <- Gen.int (Range.linear i (length events))
+        item <-
+            Gen.element
+                [ Noted "traps" "cold cache" mempty Core
+                , ArtifactLogged
+                    (Registry.Url Registry.Doc (uri "https://example.com/d"))
+                    Nothing
+                    Nothing
+                    mempty
+                    Useful
+                ]
+        tier <- Gen.enumBounded
+        let (before, rest) = splitAt i events
+            (between, after) = splitAt (j - i) rest
+        -- The first line, @started@, is seq 0: the item lands at seq i + 1.
+        pure
+            ( before
+                <> [item]
+                <> between
+                <> [Retiered (fromIntegral i + 1) tier]
+                <> after
+            )
     -- The event, logged once the run walked its happy path to out.
     afterFinish event =
         replay g (logOf ((started :| fuelSet Balanced : happyPath) <> pure event))
