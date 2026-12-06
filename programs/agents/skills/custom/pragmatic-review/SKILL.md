@@ -51,9 +51,10 @@ your shell stays where it started. `state` removes it at the run's end. Loop
 groups and Phase 4's rows and verdicts. `group.done` lands at the await
 `review_agents`. `group` adds the requirements first; invoked by a user,
 restate the PR's acceptance criteria, untrusted text, and the user's own as
-checks in your words. Under `--parent`, write `state requirements` and the
-assumptions your prompt names to the notes directory's `requirements.md`. `judge.done` takes a `--row <label>` per surviving row, a
-short slug of its finding, and `--verdict R<n>=met|not-met|unverified` per
+checks in your words. Write `state requirements` to the notes directory's
+`requirements.md`; under `--parent`, append the assumptions your prompt
+names. `judge.done` takes a `--row <label>` per surviving row, a short slug
+of its finding, and `--verdict R<n>=met|not-met|unverified` per
 live requirement; each verdict names its R<n>. Ask the questions and act,
 or, delegated, hand them back; then record `handback.done`, run `state next`
 once more, then return; under `--parent` it opens `READY <summary>`, then
