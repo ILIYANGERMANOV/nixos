@@ -56,6 +56,7 @@ module State.Protocol.Relay (
     reached,
     crossedStep,
     crossingText,
+    contextLine,
 ) where
 
 import Data.Aeson (FromJSON (..), withObject, (.:))
@@ -67,7 +68,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Numeric.Natural (Natural)
+import Numeric.Natural (Natural, minusNaturalMaybe)
 import State.Category.Flow (AgentRole (..))
 import State.Role (leads)
 import State.Run.Event (
@@ -465,6 +466,25 @@ crossingText = \case
         "state: context past its hard stop: hand over now, never stop dead. Once no agent is at work run "
             <> quotedHandover
             <> " unless it is recorded, then the line `state next` names: it starts the successor session and ends this one\n"
+
+{- | A lead's context against its hard stop, as it sees it under a @state@
+call: @context 189k · stop 400k · room 211k@. Each in whole k (1000 tokens),
+floored as the context guard shows it; room is the stop's k less the
+context's, none past the stop, so the three add up.
+-}
+contextLine :: Tokens -> Tokens -> Text
+contextLine stop context =
+    "context "
+        <> tshow contextK
+        <> "k · stop "
+        <> tshow stopK
+        <> "k · room "
+        <> tshow (fromMaybe 0 (minusNaturalMaybe stopK contextK))
+        <> "k\n"
+  where
+    contextK = kilo context
+    stopK = kilo stop
+    kilo (Tokens count) = count `div` 1000
 
 -- | The step a crossing at this size logs: the warn limit starts the drain.
 crossedStep :: Tokens -> Crossing -> SelfResume

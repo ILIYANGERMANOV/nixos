@@ -775,6 +775,23 @@ spec = describe "the hooks" $ do
                 ["refactorer", "reviewer", "checker", "implementer", "Explore"]
                 `shouldBe` replicate 5 Nothing
 
+        it
+            "takes a lane's reviewer role for the lane advised, and warns on another family"
+            $ map
+                (offAdvice steps refactor (role "tests-reviewer") . role)
+                ["tests-reviewer", "blockers-reviewer", "fixer"]
+                `shouldBe` [Nothing, Nothing, Just "state: the advice is SPAWN tests-reviewer, not fixer"]
+
+        it "takes a member of the advised role's family, its head included" $ do
+            members <- loadStepsWith (Map.singleton "quick-fixer" "fixer")
+            map
+                (offAdvice members refactor (role "quick-fixer") . role)
+                ["fixer", "quick-fixer", "refactorer"]
+                `shouldBe` [ Nothing
+                           , Nothing
+                           , Just "state: the advice is SPAWN quick-fixer, not refactorer"
+                           ]
+
     describe "a family's member" $ do
         it
             "opens, follows, warns on and closes its family's fan as its head does, for any member listed"

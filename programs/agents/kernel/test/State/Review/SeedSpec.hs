@@ -1,7 +1,7 @@
 -- | The seed rule's laws: today's pragmatic-review rule, over every Fuel, tier and fact.
 module State.Review.SeedSpec (spec) where
 
-import Hedgehog (PropertyT, forAll, (===))
+import Hedgehog (PropertyT, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
@@ -41,11 +41,26 @@ spec = describe "lockedReviewers" $ do
         (Blockers Deep `elem` lockedReviewers fuel tier facts groups)
             === (tier == Sensitive)
 
-    it "seeds all four lanes at Max on code and sensitive diffs" . hedgehog $ do
+    it "seeds all six lanes at Max on code and sensitive diffs" . hedgehog $ do
         (_, _, facts, groups) <- seeding
         tier <- forAll (Gen.element [Code NotTrivial, Code Trivial, Sensitive])
         map laneOf (lockedReviewers Max tier facts groups)
-            === [BlockersLane, RegressionsLane, HouseRulesLane, TestsLane]
+            === [ BlockersLane
+                , RegressionsLane
+                , HouseRulesLane
+                , DataModelLane
+                , ScreamLane
+                , TestsLane
+                ]
+
+    it "seeds data-model and scream wherever it seeds house-rules" . hedgehog $ do
+        (fuel, tier, facts, groups) <- seeding
+        let ruleLanes = [HouseRulesLane, DataModelLane, ScreamLane]
+            seeded =
+                filter
+                    (`elem` ruleLanes)
+                    (map laneOf (lockedReviewers fuel tier facts groups))
+        assert (seeded `elem` [[], ruleLanes])
 
     it "seeds none on a trivial docs-only or code diff at Low" . hedgehog $ do
         (_, _, facts, groups) <- seeding
@@ -68,16 +83,16 @@ spec = describe "lockedReviewers" $ do
             )
                 `shouldBe` ([Blockers Standard, Regressions], [Blockers Standard])
 
-        it "seeds house-rules on a model change and tests on a test change" $
+        it "seeds the rule lanes on a model change and tests on a test change" $
             lockedReviewers
                 Balanced
                 Sensitive
                 noFacts {changesModel = True, changesTests = True}
                 (GroupCount 2)
-                `shouldBe` [Blockers Deep, HouseRules, Tests]
+                `shouldBe` [Blockers Deep, HouseRules, DataModel, Scream, Tests]
 
         it
-            "seeds on docs-only blockers on a sweep hit, house-rules on a model change"
+            "seeds on docs-only blockers on a sweep hit, the rule lanes on a model change"
             $ ( lockedReviewers Balanced (DocsOnly SweepClean NotTrivial) noFacts (GroupCount 0)
               , lockedReviewers
                     Balanced
@@ -85,9 +100,9 @@ spec = describe "lockedReviewers" $ do
                     noFacts {changesModel = True}
                     (GroupCount 0)
               )
-                `shouldBe` ([], [Blockers Standard, HouseRules])
+                `shouldBe` ([], [Blockers Standard, HouseRules, DataModel, Scream])
 
-    it "seeds house-rules on docs-only at Max, and blockers on a sweep hit" $
+    it "seeds the rule lanes on docs-only at Max, and blockers on a sweep hit" $
         ( lockedReviewers Max (DocsOnly SweepClean NotTrivial) noFacts (GroupCount 0)
         , lockedReviewers
             Max
@@ -95,7 +110,9 @@ spec = describe "lockedReviewers" $ do
             noFacts
             (GroupCount 0)
         )
-            `shouldBe` ([HouseRules], [Blockers Standard, HouseRules])
+            `shouldBe` ( [HouseRules, DataModel, Scream]
+                       , [Blockers Standard, HouseRules, DataModel, Scream]
+                       )
 
 seeding :: (Monad m) => PropertyT m (Fuel, Tier, DiffFacts, GroupCount)
 seeding =
@@ -110,4 +127,6 @@ isBlockers = \case
     Blockers _ -> True
     Regressions -> False
     HouseRules -> False
+    DataModel -> False
+    Scream -> False
     Tests -> False

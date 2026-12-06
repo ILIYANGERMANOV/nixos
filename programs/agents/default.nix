@@ -210,22 +210,9 @@ let
           task = "p7";
         }
         {
-          file = ./skills/custom/pragmatic-review/references/bar.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-          ];
-          task = "p4";
-        }
-        {
           file = ./skills/custom/pragmatic-review/references/first-pass.md;
           phrases = [ phrase.delegated ];
           task = "p7";
-        }
-        {
-          file = ./skills/custom/pragmatic-review/references/tests.md;
-          phrases = [ phrase.fakeProof ];
-          task = "p4";
         }
         {
           file = ./skills/custom/qa/SKILL.md;

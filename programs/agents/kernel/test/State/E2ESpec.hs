@@ -34,6 +34,7 @@ import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
+import State.Cli.Shell.World (reviewerRole)
 import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
@@ -3127,6 +3128,27 @@ spec = describe "the state binary" $ do
                 said <- succeeded =<< hook hookBin repo "resume" (sessionStart repo)
                 said `shouldSatisfy` mentions "seq 2, type fuel (schema_version 2)"
 
+            it "show a lead its context under a state call" $ \repo -> do
+                _ <- drive bin repo [Record ["fuel.set", "balanced"]]
+                let limitsFile = repo.root </> "context.json"
+                    limited = exporting "AGENT_CONTEXT_LIMITS" limitsFile repo
+                writeFile
+                    limitsFile
+                    "{\"main\":{\"warn\":300000,\"stop\":400000},\"roles\":{},\"other\":{\"warn\":300000,\"stop\":400000}}"
+                said <-
+                    succeeded
+                        =<< hook
+                            hookBin
+                            limited
+                            "context"
+                            ( calledShell
+                                repo
+                                "state next"
+                                (object ["tokens" .= (189000 :: Int), "previous" .= (180000 :: Int)])
+                            )
+                replyField "context" said
+                    `shouldBe` Just "context 189k · stop 400k · room 211k\n"
+
             it
                 "records a restart of the lead's resumed session, so its lost child is sent again"
                 $ \repo -> do
@@ -3516,13 +3538,7 @@ spec = describe "the state binary" $ do
 
                 it "leave no event of a scripted session without its session id" $ \repo -> do
                     -- The env STATE_SESSION as the Claude adapter's SessionStart exports it.
-                    let session =
-                            Repo
-                                repo.root
-                                repo.work
-                                repo.notes
-                                repo.prJson
-                                (("STATE_SESSION", "s1") : filter ((/= "STATE_SESSION") . fst) repo.env)
+                    let session = exporting "STATE_SESSION" "s1" repo
                     run <-
                         initBound
                             bin
@@ -4223,7 +4239,15 @@ ranShell = ranShellIn "s1"
 
 -- | 'ranShell' in this session.
 ranShellIn :: Text -> Repo -> Value -> String -> [Text] -> String
-ranShellIn session repo agent command printed =
+ranShellIn session repo agent command printed = shellDone session repo agent command printed Null
+
+-- | The lead's shell command done, printing nothing, at this context size.
+calledShell :: Repo -> String -> Value -> String
+calledShell repo command = shellDone "s1" repo Null command []
+
+-- | This agent's shell command done in this session, printing these lines, at this context size.
+shellDone :: Text -> Repo -> Value -> String -> [Text] -> Value -> String
+shellDone session repo agent command printed context =
     hookEventIn
         session
         repo
@@ -4239,7 +4263,7 @@ ranShellIn session repo agent command printed =
                 , "stderr" .= String ""
                 , "interrupted" .= False
                 ]
-        , "context" .= Null
+        , "context" .= context
         ]
 
 {- | This agent spawns a researcher @w@, bound by the spawn's PostToolUse, which
@@ -4780,14 +4804,7 @@ worktree repo name = worktreeAt repo (repo.root </> name) name
 
 -- | The repo's calls under the C locale, whose charset is ASCII.
 cLocale :: Repo -> Repo
-cLocale Repo {root, work, notes, prJson, env} =
-    Repo
-        { root
-        , work
-        , notes
-        , prJson
-        , env = ("LC_ALL", "C") : [kv | kv@(name, _) <- env, name /= "LC_ALL"]
-        }
+cLocale = exporting "LC_ALL" "C"
 
 -- | A worktree at this path, on a new branch of this name.
 worktreeAt :: Repo -> FilePath -> String -> IO Repo
@@ -4942,7 +4959,11 @@ reviewedIn bin lead groups judgement = do
                     bin
                     lead
                     "READY\nReviewed.\n"
-                    ["handback", "reviewer", "--reviewer", reviewer]
+                    [ "handback"
+                    , Text.unpack (reviewerRole (Text.pack reviewer))
+                    , "--reviewer"
+                    , reviewer
+                    ]
         )
         reviewers
     mapM_ run [["record", "judge.done"] <> judgement, ["record", "handback.done"]]
@@ -5227,6 +5248,17 @@ data Repo = Repo
     , prJson :: FilePath
     , env :: [(String, String)]
     }
+
+-- | This repo with this environment variable set to this value, for every call.
+exporting :: String -> String -> Repo -> Repo
+exporting name value Repo {root, work, notes, prJson, env} =
+    Repo
+        { root
+        , work
+        , notes
+        , prJson
+        , env = (name, value) : [kv | kv@(other, _) <- env, other /= name]
+        }
 
 withRepo :: (Repo -> IO ()) -> IO ()
 withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do

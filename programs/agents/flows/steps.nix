@@ -34,6 +34,27 @@ let
     "topics/glossary.md"
   ];
 
+  # A review agent under a review-lead, a review brief, a skill dry run, QA
+  # evidence or the 10x audit.
+  inspect = {
+    role = "reviewer";
+    tools = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    prose = engProse;
+    ops = [ ];
+  };
+
+  # The roles of the kernel's locked review lanes, `<lane>-reviewer`
+  # (`laneRole` in State/Review/Reviewer.hs). The review-lead spawns the one
+  # each SPAWN line names; a requirement group stays a `reviewer`. Read from
+  # the `roles/<lane>-reviewer` folders, so each lane's role is named once.
+  laneRoles = builtins.filter (name: builtins.match ".+-reviewer" name != null) (
+    builtins.attrNames (builtins.readDir ../roles)
+  );
+
   # A research role's prose: researching.md, the rules every role that finds
   # facts follows, on top of the engineering instructions.
   researchProse = [ "shared/researching.md" ] ++ engProse;
@@ -188,8 +209,8 @@ let
         runner = "reviewer";
         # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
-        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
-        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
+        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       judge = reviewStep {
         task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";
@@ -549,69 +570,68 @@ in
   // architectSteps
   // reviewSteps;
 
-  # Role work outside the flows: only lib/derive.nix reads it.
-  offFlow = {
-    # The full check, inside `ready` and wherever lead.md's Checks send it.
-    full_check = {
-      role = "checker";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = [ ];
-      ops = [ ];
+  # Role work outside the flows: only lib/derive.nix reads it. A locked review
+  # lane's role (the kernel's `laneRole`) reads a diff as `inspect` does.
+  offFlow =
+    builtins.listToAttrs (
+      map (role: {
+        name = role;
+        value = inspect // {
+          inherit role;
+        };
+      }) laneRoles
+    )
+    // {
+      # The full check, inside `ready` and wherever lead.md's Checks send it.
+      full_check = {
+        role = "checker";
+        tools = [
+          "read"
+          "shell"
+        ];
+        skills = [ ];
+        prose = [ ];
+        ops = [ ];
+      };
+      inherit inspect;
+      # The /qa skill's executor.
+      qa_run = {
+        role = "qa-runner";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = [ "topics/engineering.md" ];
+        ops = [ ];
+      };
+      # The /qa skill's planner.
+      qa_plan = {
+        role = "qa-planner";
+        tools = [
+          "read"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
+      # The 10x skill's spike: one technical question, settled in a throwaway
+      # clone or worktree.
+      spike = {
+        role = "spike";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
     };
-    # A review agent under a review-lead, a review brief, a skill dry run, QA
-    # evidence or the 10x audit.
-    inspect = {
-      role = "reviewer";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = engProse;
-      ops = [ ];
-    };
-    # The /qa skill's executor.
-    qa_run = {
-      role = "qa-runner";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = [ "topics/engineering.md" ];
-      ops = [ ];
-    };
-    # The /qa skill's planner.
-    qa_plan = {
-      role = "qa-planner";
-      tools = [
-        "read"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = researchProse;
-      ops = [ ];
-    };
-    # The 10x skill's spike: one technical question, settled in a throwaway
-    # clone or worktree.
-    spike = {
-      role = "spike";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = researchProse;
-      ops = [ ];
-    };
-  };
 }
