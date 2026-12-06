@@ -30,17 +30,18 @@ relay() {
     echo "usage: claude-relay <run> <restart> <prompt>" >&2
     exit 2
   fi
-  local run=$1 restart=$2 prompt=$3 dir name tmux_name platform log
+  local run=$1 restart=$2 prompt=$3 dir main name tmux_name platform log
   : "${CLAUDE_PID:?claude-relay: run it from the Claude Code session that hands over, which sets CLAUDE_PID}"
   dir=$(pwd -P)
+  main=$(main_checkout "$dir")
   name="${dir##*/} · restart $restart"
   tmux_name="claude-relay-$run-$restart"
   platform=$(platform_of)
 
   # shellcheck disable=SC2310 # a predicate
-  if ! trust_worktree "$dir"; then
+  if ! trust_worktree "$dir" "$main"; then
     echo "claude-relay: $dir is not trusted, so a successor would wait on Claude Code's trust dialog" >&2
-    echo "fix: start Claude Code once in the repository's main checkout and trust it, then rerun; or end this session and resume in a fresh one with: $prompt" >&2
+    echo "fix: start Claude Code once in ${main:-$dir} and trust it, then rerun; or end this session and resume in a fresh one with: $prompt" >&2
     exit 2
   fi
   # Exit 2 with what and why when the kernel refuses, as it prints them.
@@ -60,22 +61,32 @@ relay() {
   echo "claude-relay: started \"$name\" (tmux -L $tmux_name attach); this session ends now"
 }
 
-# Claude Code trusts a folder whose own record or a parent's accepted the
-# dialog. A 10x worktree lives outside its repository, so it is trusted here
-# when the repository's main checkout is: the user approves a repository
-# once, never each worktree. This reads prior state on purpose (Keyed): that
-# approval is the user's alone. Each write is read back, and tried once more
-# if Claude Code wrote the file over it meanwhile.
+# main_checkout <dir>: its repository's main checkout; outside a repository
+# none, so empty, which is never trusted.
+main_checkout() {
+  local worktrees
+  worktrees=$(git -C "$1" worktree list --porcelain) || worktrees=
+  sed -n '1s/^worktree //p' <<<"$worktrees"
+}
+
+# trust_worktree <dir> <main checkout, or empty>: Claude Code trusts a folder
+# whose own record or a parent's accepted the dialog, its walk up stopping at
+# the git root. A 10x worktree lives outside its repository, so it is trusted
+# here when the repository's main checkout is: the user approves a repository
+# once, never each worktree. A 10x run dir, ~/.10x/<run> as the 10x skill
+# creates it (10x-engineer/SKILL.md), is its own repository with a name no
+# one knows ahead, so it is trusted as it is: only the harness makes dirs
+# there. One level only: deeper dirs are a run's worktrees, the rule above.
+# This reads prior state on purpose (Keyed): a repository's approval is the
+# user's alone. Each write is read back, and tried once more if Claude Code
+# wrote the file over it meanwhile.
 trust_worktree() {
-  local dir=$1 worktrees main attempt
+  local dir=$1 main=$2 attempt
   local -a write
-  # Outside a repository there is no main checkout: an empty one, never trusted.
-  worktrees=$(git -C "$dir" worktree list --porcelain) || worktrees=
-  main=$(sed -n '1s/^worktree //p' <<<"$worktrees")
   # shellcheck disable=SC2310 # predicates
   if trusted "$dir"; then
     write=(remote_dialog_seen)
-  elif trusted "$main"; then
+  elif trusted "$main" || [ "${dir%/*}" -ef "$HOME/.10x" ]; then
     write=(trust "$dir")
   else
     return 1
