@@ -4601,14 +4601,16 @@ holds held =
         <> " in "
         <> Text.pack held.notes
 
-{- | @state init --resume <run>@: the run taken over at this worktree, from
-any other, even one removed: a stopped one reopened when @--reopen@ says
-why, moved here ('relocated'), its registered files
-the notes dir lost restored ('restored'), its run line printed, which binds
-the caller ('Hook.bindOf'), then its resume packet and the run line again:
-the bind survives a @head@ or a @tail@ of the long output. A child the log places
-in a worktree of its own resumes there, which the @cd@ line names; one whose
-worktree is gone is told how to add it back.
+{- | @state init --resume <run>@: the run taken over, a stopped one reopened
+when @--reopen@ says why ('relocated'). It stays at the worktree its log
+places it in while that still is one, which the @cd@ line names, whichever
+worktree the caller is in: only @state move@ moves a run whose worktree
+stands. A run whose worktree is gone moves to this one, but a child's own
+worktree under the state home is told how to add it back. Then its
+registered files the notes dir lost are restored ('restored'), its run line
+printed, which binds the caller ('Hook.bindOf'), then its resume packet and
+the run line again: the bind survives a @head@ or a @tail@ of the long
+output.
 -}
 takeOverRun ::
     (Shell es) => RunId -> Maybe Text -> FilePath -> Eff es (Either Failure Text)
@@ -4618,12 +4620,15 @@ takeOverRun run reopen here = do
         onLog
             (\_ loaded -> ([], Right (worktreeOf loaded.state.start loaded.logged)))
             run
-    standing <- traverse isWorktree own
-    case (at, own, standing) of
-        (Right placed, Just path, Just True) | placed == path -> takenOver (Right path) (cdLine path)
-        (Right placed, Just path, Just False) | placed == path -> pure (Left (ownGone path))
-        _ -> takenOver (topPath here) ""
+    case at of
+        Right placed ->
+            isWorktree placed >>= \case
+                True -> takenOver (Right placed) (cdLine placed)
+                False | Just placed == own -> pure (Left (ownGone placed))
+                False -> takenOverHere
+        Left _ -> takenOverHere
   where
+    takenOverHere = takenOver (topPath here) ""
     takenOver top cd =
         either (pure . Left) (relocated ("run " <> runIdText run) run reopen) top >>= \case
             Left failure -> pure (Left failure)
