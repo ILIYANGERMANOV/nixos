@@ -21,6 +21,7 @@ module State.Cli.Route (
     Segment (..),
     segments,
     stateCommands,
+    callsState,
     parentlessInit,
     route,
     takenOver,
@@ -36,7 +37,7 @@ import Control.Monad (guard)
 import Data.Char (isDigit, isSpace)
 import Data.List (isInfixOf)
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Cli.Command (
@@ -212,14 +213,25 @@ stateCommands steps cwd command = maybe [] (walk cwd) (segments command)
         segment : rest -> case segment.tokens of
             ["cd", target] -> walk ((</> Text.unpack target) <$> (guard (plainDir target) *> dir)) rest
             "cd" : _ -> walk Nothing rest
-            "state" : argv
-                | Right (sub, Right parsed) <- parseCommand steps argv ->
+            _
+                | Just argv <- stateArgv segment
+                , Right (sub, Right parsed) <- parseCommand steps argv ->
                     (dir, sub, parsed, segment.written) : walk dir rest
             _ -> walk dir rest
     -- A directory the shell reads as written: no home, variable or previous directory.
     plainDir target = case Text.uncons target of
         Just (first, _) -> first `notElem` ['~', '-'] && not (Text.any (== '$') target)
         Nothing -> False
+
+-- | Whether a command calls @state@ at all, one that does not parse included.
+callsState :: Text -> Bool
+callsState = maybe False (any (isJust . stateArgv)) . segments
+
+-- | A simple command's arguments to @state@, when it calls @state@.
+stateArgv :: Segment -> Maybe [Text]
+stateArgv segment = case segment.tokens of
+    "state" : argv -> Just argv
+    _ -> Nothing
 
 {- | Why the first call aimed at another worktree than the bound run's is
 denied, by the worktree each call's directory is in ('Nothing': none). A
