@@ -240,7 +240,7 @@ import State.Protocol.Hook (
     Gate (..),
     HookName (..),
     Job (..),
-    LeadSkill,
+    LeadSkill (..),
     Reply (..),
     Spawn (..),
     StartSource (..),
@@ -521,11 +521,15 @@ main argv =
         Right steps -> case parseCommand steps argv of
             Left said -> usageOut "state" said
             Right (sub, parsed) ->
-                either (pure . Left) (outageAware . refusalAware . execute steps) parsed >>= \case
-                    Right (Said out) -> Console.out out $> ExitSuccess
-                    Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
-                    Right (Unwatched why) -> Console.err why $> ExitFailure 1
-                    Left failure -> failed sub failure
+                either
+                    (pure . Left)
+                    (noRunAware argv . outageAware . refusalAware . execute steps)
+                    parsed
+                    >>= \case
+                        Right (Said out) -> Console.out out $> ExitSuccess
+                        Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
+                        Right (Unwatched why) -> Console.err why $> ExitFailure 1
+                        Left failure -> failed sub failure
   where
     failed sub failure = Console.err (failureText sub failure) $> exitOf failure.exit
 
@@ -648,17 +652,20 @@ none for an agent that leads nothing.
 -}
 unboundGate :: (Shell es) => Call -> Maybe Slot -> Gate -> Eff es (Maybe Text)
 unboundGate call slot gate = do
-    began <-
-        maybe
-            (pure Nothing)
-            (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
-            slot
+    began <- skillBegun slot
     let lead = leadOf ((.role) =<< call.agent) began
     resumable <- case lead of
         SkillLead _ -> liveHere call.cwd
         RoleLead -> pure Nothing
         NotLead -> pure Nothing
     pure (Route.gate lead resumable gate)
+
+-- | The lead skill the slot's agent began, if any ('markLead').
+skillBegun :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe LeadSkill)
+skillBegun =
+    maybe
+        (pure Nothing)
+        (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
 
 {- | The context limits @AGENT_CONTEXT_LIMITS@ names (@hooks/context.json@):
 none when it names no file, so the hook records nothing. A file that does not
@@ -4339,6 +4346,28 @@ noRun =
         "no run in this worktree"
         "no state init ran here"
         (pure initFix)
+
+{- | A command that found no run here ('noRun') fixed by what the session
+@STATE_SESSION@ names: its bound run's worktree, else the init its lead skill
+begins. Only @main@ knows the command line, so the fix is named there.
+-}
+noRunAware ::
+    (Shell es) => [Text] -> Eff es (Either Failure a) -> Eff es (Either Failure a)
+noRunAware argv act =
+    act >>= \case
+        Left failure
+            | failure == noRun ->
+                Left . (\unbound -> failure {fixes = Route.initFixes unbound})
+                    <$> unboundHere ("state " <> Text.unwords (map shellWord argv))
+        result -> pure result
+
+-- | What the session knows with no run here, for this command ('Route.Unbound').
+unboundHere :: (Shell es) => Text -> Eff es Route.Unbound
+unboundHere command = do
+    slot <- stateSession >>= (`slotFor` Main)
+    slotBinding slot >>= \case
+        Just run -> maybe (Route.BoundGone run) (`Route.BoundAt` command) <$> standingRun run
+        Nothing -> Route.NewRun . fromMaybe EngineerSkill <$> skillBegun slot
 
 {- | A log replayed under the flow its first line starts, with the graph
 that replays it, which its appends then walk: the flow's current graph. A log

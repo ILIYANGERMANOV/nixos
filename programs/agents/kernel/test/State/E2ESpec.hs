@@ -3939,9 +3939,9 @@ spec = describe "the state binary" $ do
                                 False
                                 ( ( "fix: state init --resume "
                                         <> run
-                                        <> " takes run "
+                                        <> "  # takes run "
                                         <> run
-                                        <> " over and binds this session, run alone: a piped or filtered init binds none; a new run: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
+                                        <> " over and binds this session; run it alone, as a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
                                   )
                                     `Text.isSuffixOf`
                                 )

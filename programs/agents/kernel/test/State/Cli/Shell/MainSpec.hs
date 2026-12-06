@@ -406,6 +406,54 @@ spec = describe "state over the doubles" $ do
                                    ]
                                )
 
+            it "names the command run in the worktree of the run its session is bound to" $ \world -> do
+                _ <- boundRun world
+                addWorktree world "/elsewhere"
+                cdInto world "/elsewhere"
+
+                ran <- state world ["record", "fuel.set", "max"]
+
+                (ran.code, ran.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: no run in this worktree - no state init ran here"
+                                   , "fix: cd /work && state record fuel.set max"
+                                   ]
+                               )
+
+            it "names the init that takes over the session's run once its worktree is gone" $ \world -> do
+                addWorktree world "/wt"
+                cdInto world "/wt"
+                run <- boundRun world
+                cdInto world "/work"
+                removeWorktree world "/wt"
+
+                ran <- state world ["next"]
+
+                ran.err `shouldBe` noRunWith ("state init --resume " <> run)
+
+            for_
+                [ ("engineer", "state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"")
+                ,
+                    ( "10x-engineer"
+                    , "state init --notes \"$PWD\" --flow 10x  # in the run directory Intake or Resume names"
+                    )
+                ,
+                    ( "architect"
+                    , "state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect"
+                    )
+                ]
+                $ \(skill, fix) ->
+                    it
+                        ("names the init of the lead skill " <> Text.unpack skill <> " its session began")
+                        $ \world -> do
+                            _ <- succeeded =<< hook world "begin" (typedSkill skill Nothing)
+                            sessionExported world
+
+                            ran <- state world ["next"]
+
+                            ran.err `shouldBe` noRunWith fix
+
             it "names a hand-edited bad line and appends nothing after it" $ \world -> do
                 _ <- drive world []
                 run <- runOf world
@@ -2546,3 +2594,20 @@ reviewRound label verdicts =
     , Handback "review-lead" reviewed
     , Record (["pick.loop", "--row", label] <> verdicts)
     ]
+
+-- | A run started here and bound to session @s1@, whose shell names it as the SessionStart hook exports it; its id.
+boundRun :: IORef World -> IO Text
+boundRun world = do
+    started <- succeeded =<< state world ["init", "--notes", "/notes"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started))
+    sessionExported world
+    runOf world
+
+-- | The lead's shell names its session @s1@, as the SessionStart hook exports it.
+sessionExported :: IORef World -> IO ()
+sessionExported world = modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+
+-- | @state next@'s refusal with no run in the worktree, and its fix.
+noRunWith :: Text -> [Text]
+noRunWith fix =
+    ["state next: no run in this worktree - no state init ran here", "fix: " <> fix]
