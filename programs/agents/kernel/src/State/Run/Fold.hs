@@ -1050,9 +1050,9 @@ applyArm g state n = \case
     -- A resumed child runs again: at the fan-out's merge, it reopens the fan-out for its hand-back.
     Resumed child _ -> going $ case childHolder state child of
         Just holder ->
-            inFanAt holder.fan (Task.resumed (Stamp n) child) state
+            inFanAt holder.fan (Task.resumed (fuelOf state) (Stamp n) child) state
                 >>= reopened g n holder.fan
-        Nothing -> inFanOf (fanAt state.at) (Task.resumed (Stamp n) child)
+        Nothing -> inFanOf (fanAt state.at) (Task.resumed (fuelOf state) (Stamp n) child)
     -- An untasked child hands back wherever the run is, as an agent child does.
     HandedBack child _ said -> going $ case (untaskedFan state child, childHolder state child) of
         (Just fan, _) -> inFanAt fan (Task.handedBack child said) state

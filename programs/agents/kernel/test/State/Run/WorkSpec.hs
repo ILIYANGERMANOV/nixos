@@ -193,6 +193,22 @@ spec = describe "State.Run.Work" $ do
                 (applied [added 1 [], added 2 [1], Edit (Depend 1 [2])])
                 `shouldBe` [1, 2]
 
+    describe "a stopped child" $ do
+        -- Two tries for the item, so only which child it is refuses a reopen.
+        let twice = items {retries = always 2}
+            second = (childOf 1) {run = runId "c1b"}
+            stops run now = triaged run <$> handedBack twice run (Ended (Stop Blocked "no access")) now
+            both =
+                applied [added 1 []]
+                    >>= spawned twice (Stamp 2) [] (childOf 1)
+                    >>= stops (runOf 1)
+                    >>= spawned twice (Stamp 3) [] second
+                    >>= stops second.run
+            reopen run = map (.child.run) . running <$> (both >>= resumed twice Low (Stamp 4) run)
+        it "is reopened only as its item's latest child" $
+            map reopen [runOf 1, second.run]
+                `shouldBe` [Left (ChildOver (runOf 1)), Right [second.run]]
+
     describe "a span worker" $ do
         it "is one attempt however often its spawn is recorded" $
             (`attemptsOf` 1) <$> spanned [grown 1, send 1 1, send 1 1]

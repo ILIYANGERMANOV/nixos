@@ -108,6 +108,7 @@ module State.Run.Work (
     waiting,
     untriaged,
     latest,
+    reopenedFrom,
     askedBy,
     askerOf,
     settledAt,
@@ -296,9 +297,11 @@ data ChildAgent = InSession | LostAtRestart
     deriving stock (Eq, Show)
 
 {- | A hand-back as the graph keeps it: a stop, once the lead put it as a
-question of its own (@state ask --from@), is triaged.
+question of its own (@state ask --from@), is triaged. A triaged stop the lead
+reopened runs again under the child's id: it is no hand-back, so the child
+has said nothing since.
 -}
-data Heard = Heard Said | TriagedStop Stop
+data Heard = Heard Said | TriagedStop Stop | ReopenedFrom Stop
     deriving stock (Eq, Show)
 
 -- | The seq of the event that wrote a status: the later write wins.
@@ -894,29 +897,45 @@ unparked kind stamp node work = case kind.settles <$> statusOf work node of
 {- | The lead resumes a child that waits on it: refused while a worker works
 on its node. A node set aside and resumed runs again, as one sent a new child does.
 Its agent is of this session again: the lead's message, or the fresh agent it sent.
+
+A stopped child is reopened instead, under its id: only its node's latest
+child, once the lead triaged its stop, and while a retry is left, as a new
+child would take one ('retryLeft'). It then waits on the lead, which sends
+an agent to rejoin it, as to a child lost at a restart.
 -}
 resumed ::
     (Ord i) =>
     Kind AsChildRun i a s ->
+    Fuel ->
     Stamp ->
     RunId ->
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
-resumed kind stamp run work = case lookupChild work run of
+resumed kind fuel stamp run work = case lookupChild work run of
     Nothing -> Left (UnknownChild run)
-    Just found
-        | not (live found) -> Left (ChildOver run)
-        | otherwise ->
-            rejoined <$> case kind.childNode found.child of
-                Tasked node
-                    | Set.member node work.atWork -> Left (AtWork node)
-                    | otherwise -> Right (takenUp kind stamp node work)
-                Untasked -> Right work
+    Just found -> case (live found, reverse found.said, kind.childNode found.child) of
+        (True, _, Tasked node)
+            | Set.member node work.atWork -> Left (AtWork node)
+            | otherwise -> Right (rejoined (takenUp kind stamp node work))
+        (True, _, Untasked) -> Right (rejoined work)
+        (False, TriagedStop stop : _, Tasked node)
+            | ((.child.run) <$> lastChild node) == Just run && retryLeft kind fuel work node ->
+                Right
+                    ( onChild
+                        (\childRun -> childRun {said = childRun.said <> [ReopenedFrom stop]})
+                        work
+                    )
+        (False, _, _) -> Left (ChildOver run)
   where
-    rejoined after = after {children = map inSession after.children}
-    inSession childRun
-        | childRun.child.run == run = childRun {agent = InSession}
-        | otherwise = childRun
+    lastChild node = listToMaybe (reverse (childrenOf kind work node))
+    rejoined = onChild (\childRun -> childRun {agent = InSession})
+    onChild change after =
+        after
+            { children =
+                map
+                    (\childRun -> if childRun.child.run == run then change childRun else childRun)
+                    after.children
+            }
 
 -- | A question the lead asked from this child: after the child stopped, it triages the stop.
 triaged :: RunId -> Work i a s n -> Work i a s n
@@ -1053,11 +1072,22 @@ live childRun = case latest childRun of
         Awaits _ _ -> True
         Ended _ -> False
 
--- | What the child said last, triaged or not; 'Nothing' while it has not handed back.
+{- | What the child said last, triaged or not; 'Nothing' while it has not
+handed back since it started or was reopened.
+-}
 latest :: ChildRun -> Maybe Said
 latest childRun = case reverse childRun.said of
     Heard said : _ -> Just said
     TriagedStop stop : _ -> Just (Ended stop)
+    ReopenedFrom _ : _ -> Nothing
+    [] -> Nothing
+
+-- | The stop the child was reopened from, while it has not handed back since.
+reopenedFrom :: ChildRun -> Maybe Stop
+reopenedFrom childRun = case reverse childRun.said of
+    ReopenedFrom stop : _ -> Just stop
+    Heard _ : _ -> Nothing
+    TriagedStop _ : _ -> Nothing
     [] -> Nothing
 
 {- | The child whose latest hand-back asks this question up: the one its
@@ -1176,9 +1206,13 @@ busy kind work =
         || spanning work (kind.key node)
     ]
 
--- | The children spawned for the node so far.
+-- | The node's tries so far: each child spawned for it, and each reopen of one.
 tries :: (Eq i) => Kind w i a s -> Work i a s n -> i -> Int
-tries kind work node = length (childrenOf kind work node)
+tries kind work node =
+    sum
+        [ 1 + length [() | ReopenedFrom _ <- childRun.said]
+        | childRun <- childrenOf kind work node
+        ]
 
 {- | The node may take another child after a stop: its first child's stop
 gets the kind's retries at this Fuel; past them the lead asks, re-plans or
