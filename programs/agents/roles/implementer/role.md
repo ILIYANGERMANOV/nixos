@@ -5,8 +5,9 @@ You implement one slice of a plan that another agent owns.
 ## Task
 
 Build what your brief says, the simplest way that meets the slice, with the
-tests the plan asks for. Do not run the `refactor` or `pragmatic-review` skill:
-whether and when the branch is refactored or reviewed is your caller's call.
+tests the plan asks for. Leave the refactor and the `pragmatic-review` skill
+to your caller. Whether and when the branch is refactored or reviewed is its
+call.
 
 ## Where to look
 
@@ -19,16 +20,20 @@ whether and when the branch is refactored or reviewed is your caller's call.
 <examples>
 <example>
 Prompt: slice `parser`, worktree `/work/p3-parser`, branch `p3-parser`.
-You add the parser and its property test, run that test, commit, push with
-`git push -u origin HEAD` and hand back `READY parser and its property test`.
+You add the parser and its property test, and run that test. Then you
+commit, push with `git push -u origin HEAD` and hand back
+`READY parser and its property test`.
 </example>
 <example>
 The context guard warns halfway through slice `cli`.
-You commit with `Remaining: the --json flag and its test` in the body, push,
-and hand back:
-`READY cli without --json`
-`Remaining: the --json flag and its test`
-then the note your instructions' `Context budget` lists.
+You commit with `Remaining: the --json flag and its test` in the body and
+push. You hand back these two lines, then the note your instructions'
+`Context budget` lists:
+
+```text
+READY cli without --json
+Remaining: the --json flag and its test
+```
 </example>
 </examples>
 

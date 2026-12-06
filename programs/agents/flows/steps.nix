@@ -399,7 +399,7 @@ in
         "edit"
         "shell"
       ];
-      skills = [ "refactor" ];
+      skills = [ ];
       prose = buildingProse ++ [ "topics/fuel.md" ];
       ops = [ ];
       flows = [ "engineer" ];

@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Orchestrates the grilling, refactor, pragmatic-review and pr-description skills and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
+description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Orchestrates the grilling, pragmatic-review and pr-description skills, spawns the refactorer and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
 argument-hint: "[feature or task] | resume <run>"
 ---
 
@@ -68,7 +68,7 @@ who owns each decision.
   Off the advised arrow: `state override <state> <why>`.
 - **Where you work.** A brief naming a worktree, a repo and a base branch puts
   every command in that worktree, every `gh` call on that repo, and every
-  diff against `origin/<base>`: `refactor` gets that base ref,
+  diff against `origin/<base>`: the refactorer gets that base ref,
   `pragmatic-review` the PR URL, `pr-description` the base ref. Every prompt
   you write carries the worktree path and the base.
 - **Fuel** is in your instructions. Your Fuel rows, below, say what each
@@ -98,8 +98,7 @@ who owns each decision.
   counts as a round. A re-plan's new run starts it afresh.
 - **You answer the skills you invoke.** `pragmatic-review`'s two questions
   (which findings survive, what to do) and its open questions are `Pick` questions;
-  a product, scope or design answer among them is its own kind. `refactor`'s
-  big items come back as proposals: Build says what to do with them.
+  a product, scope or design answer among them is its own kind.
 - **Simplicity over completeness**, as the engineering instructions say. A
   plan's trade-offs and known gaps, a hand-back's gap or your own ruling go
   to R0 for the PR body's `Known gaps`, with why; the plan's Out of scope
