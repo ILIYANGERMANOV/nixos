@@ -96,7 +96,7 @@ of one review: how many, and how often each one is respawned.
 
 | Step | Low | Balanced | Max |
 |---|---|---|---|
-| Reviewers per plan | up to 5 | up to 8 | up to 100 |
+| Reviewers per plan | up to 7 | up to 10 | up to 100 |
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
 | Requirement groups | up to 1 | up to 4 | all |
