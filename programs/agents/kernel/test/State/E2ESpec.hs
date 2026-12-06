@@ -3127,6 +3127,35 @@ spec = describe "the state binary" $ do
                 said <- succeeded =<< hook hookBin repo "resume" (sessionStart repo)
                 said `shouldSatisfy` mentions "seq 2, type fuel (schema_version 2)"
 
+            it "show a lead its context under a state call" $ \repo -> do
+                _ <- drive bin repo [Record ["fuel.set", "balanced"]]
+                let limitsFile = repo.root </> "context.json"
+                    limited =
+                        Repo
+                            repo.root
+                            repo.work
+                            repo.notes
+                            repo.prJson
+                            ( ("AGENT_CONTEXT_LIMITS", limitsFile)
+                                : filter ((/= "AGENT_CONTEXT_LIMITS") . fst) repo.env
+                            )
+                writeFile
+                    limitsFile
+                    "{\"main\":{\"warn\":300000,\"stop\":400000},\"roles\":{},\"other\":{\"warn\":300000,\"stop\":400000}}"
+                said <-
+                    succeeded
+                        =<< hook
+                            hookBin
+                            limited
+                            "context"
+                            ( calledShell
+                                repo
+                                "state next"
+                                (object ["tokens" .= (189000 :: Int), "previous" .= (180000 :: Int)])
+                            )
+                replyField "context" said
+                    `shouldBe` Just "context 189k · stop 400k · room 211k\n"
+
             it
                 "records a restart of the lead's resumed session, so its lost child is sent again"
                 $ \repo -> do
@@ -4223,7 +4252,15 @@ ranShell = ranShellIn "s1"
 
 -- | 'ranShell' in this session.
 ranShellIn :: Text -> Repo -> Value -> String -> [Text] -> String
-ranShellIn session repo agent command printed =
+ranShellIn session repo agent command printed = shellDone session repo agent command printed Null
+
+-- | The lead's shell command done, printing nothing, at this context size.
+calledShell :: Repo -> String -> Value -> String
+calledShell repo command = shellDone "s1" repo Null command []
+
+-- | This agent's shell command done in this session, printing these lines, at this context size.
+shellDone :: Text -> Repo -> Value -> String -> [Text] -> Value -> String
+shellDone session repo agent command printed context =
     hookEventIn
         session
         repo
@@ -4239,7 +4276,7 @@ ranShellIn session repo agent command printed =
                 , "stderr" .= String ""
                 , "interrupted" .= False
                 ]
-        , "context" .= Null
+        , "context" .= context
         ]
 
 {- | This agent spawns a researcher @w@, bound by the spawn's PostToolUse, which

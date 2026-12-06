@@ -4,9 +4,13 @@ import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Hedgehog (Gen, assert, cover, forAll, (===))
+import Data.Maybe (mapMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Relay
 import State.Run.Event (
@@ -270,7 +274,32 @@ spec = describe "State.Protocol.Relay" $ do
                 , (Just (AgentRole "reviewer"), other)
                 ]
                 $ \(role, expected) -> limitsFor table role `shouldBe` expected
+    describe "contextLine" $ do
+        it "shows a context below the warn limit and its room" $
+            contextLine (Tokens 400000) (Tokens 189000)
+                `shouldBe` "context 189k · stop 400k · room 211k\n"
+        it "shows no room past the hard stop" $
+            contextLine (Tokens 300000) (Tokens 312400)
+                `shouldBe` "context 312k · stop 300k · room 0k\n"
+        it "floors each number to whole k, so the three add up" $
+            contextLine (Tokens 350999) (Tokens 189999)
+                `shouldBe` "context 189k · stop 350k · room 161k\n"
+        it "shows each size within 1k below it, and room only below the stop"
+            . hedgehog
+            $ do
+                stop <- forAll (Gen.integral (Range.linear 0 700000))
+                context <- forAll (Gen.integral (Range.linear 0 700000))
+                case shownK (contextLine (Tokens stop) (Tokens context)) of
+                    [contextK, stopK, room] -> do
+                        cover 10 "past the stop" (stopK <= contextK)
+                        assert (contextK * 1000 <= context && context < contextK * 1000 + 1000)
+                        assert (stopK * 1000 <= stop && stop < stopK * 1000 + 1000)
+                        (room == 0) === (stopK <= contextK)
+                    shown -> annotateShow shown >> failure
   where
+    -- The numbers a context line shows, in order, each in k.
+    shownK :: Text -> [Natural]
+    shownK = mapMaybe (fmap (read . Text.unpack) . Text.stripSuffix "k") . Text.words
     granted = \case
         Relay _ -> True
         Refuse _ -> False

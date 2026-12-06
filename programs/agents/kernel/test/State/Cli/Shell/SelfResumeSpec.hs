@@ -6,7 +6,7 @@ the launcher: it runs @state relay@ and starts the successor's session.
 module State.Cli.Shell.SelfResumeSpec (spec) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson (Value (..), encode, object, (.=))
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (IORef, modifyIORef')
 import Data.Map.Strict qualified as Map
@@ -82,6 +82,80 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         events <- loggedEvents world
         (said.code, filter selfResume events) `shouldBe` (0, [])
+
+    it "shows a lead its context under a state call, and nothing under another call" $ \world -> do
+        _ <- drive world atResearch
+        limitedAt world 100000 200000
+
+        underState <-
+            hook world "context" (stateCalledAt "cd /work && state next" 1000 50000)
+        underRead <- hook world "context" (contextAt 1000 50000)
+
+        (contextOf underState, contextOf underRead)
+            `shouldBe` (Just "context 50k · stop 200k · room 150k\n", Nothing)
+
+    it
+        "shows a lead its context before the notice of a limit it crossed, and under a state call past it"
+        $ \world -> do
+            _ <- drive world atResearch
+            limitedAt world 100000 200000
+
+            crossed <- hook world "context" (contextAt 90000 150000)
+            past <- hook world "context" (stateCalledAt "state next" 150000 160000)
+
+            fmap firstLine (contextOf crossed)
+                `shouldSatisfy` maybe
+                    False
+                    ( \(line, rest) ->
+                        line == "context 150k · stop 200k · room 50k"
+                            && "state: context past its warn limit" `Text.isInfixOf` rest
+                    )
+            contextOf past `shouldBe` Just "context 160k · stop 200k · room 40k\n"
+
+    it "shows a lead its context before the refusal to log a limit it crossed" $ \world -> do
+        _ <- drive world atResearch
+        limitedAt world 100000 200000
+        editLog world appendUnread
+
+        refused <- hook world "context" (contextAt 90000 150000)
+
+        fmap firstLine (contextOf refused)
+            `shouldSatisfy` maybe
+                False
+                ( \(line, rest) ->
+                    line == "context 150k · stop 200k · room 50k"
+                        && "cannot read" `Text.isInfixOf` rest
+                )
+
+    it
+        "shows no context under a state call with no size, no limits, or by a flow's worker"
+        $ \world -> do
+            _ <- drive world atResearch
+            unlimited <- hook world "context" (stateCalledAt "state next" 1000 50000)
+            limitedAt world 100000 200000
+
+            sizeless <-
+                hook world "context" $
+                    hookEvent
+                        Null
+                        [ "event" .= String "afterTool"
+                        , "tool" .= String "shell"
+                        , "call" .= Null
+                        , "input" .= object ["command" .= String "state next"]
+                        , "output" .= object []
+                        , "context" .= Null
+                        ]
+            worker <-
+                hook world "context" $
+                    calledAt
+                        (object ["id" .= String "a1", "role" .= String "implementer"])
+                        "shell"
+                        (object ["command" .= String "state next"])
+                        1000
+                        50000
+
+            map (\said -> (said.code, contextOf said)) [unlimited, sizeless, worker]
+                `shouldBe` replicate 3 (0, Nothing)
 
     it "allows a researcher and refuses new work in handover mode" $ \world -> do
         _ <- boundLead world
@@ -465,13 +539,20 @@ boundTenX world = do
 
 -- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
 limited :: IORef World -> IO ()
-limited world = do
-    putFile
+limited world = limitedAt world 100 200
+
+-- | These limits for every caller: hand over from the first, the hard stop at the second.
+limitedAt :: IORef World -> Natural -> Natural -> IO ()
+limitedAt world warn stop = do
+    putBytes
         world
         limitsFile
-        "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
+        ( LBS.toStrict
+            (encode (object ["main" .= own, "roles" .= object [], "other" .= own]))
+        )
     exported world "AGENT_CONTEXT_LIMITS" limitsFile
   where
+    own = object ["warn" .= warn, "stop" .= stop]
     limitsFile = "/etc/context.json"
 
 -- | An environment variable the commands and hooks the test runs next see.
@@ -485,15 +566,27 @@ drained world = do
     _ <- succeeded =<< hook world "context" (contextAt 90 150)
     pure ()
 
+-- | A hook's output split at its first line's end, the newline dropped.
+firstLine :: Text -> (Text, Text)
+firstLine = fmap (Text.drop 1) . Text.breakOn "\n"
+
 -- | The lead's tool call done, its context grown from these tokens to these.
 contextAt :: Natural -> Natural -> LBS.ByteString
-contextAt previous tokens =
+contextAt = calledAt Null "read" (object ["file_path" .= String "/work/a.hs"])
+
+-- | The lead's shell call of this command done, its context grown from these tokens to these.
+stateCalledAt :: Text -> Natural -> Natural -> LBS.ByteString
+stateCalledAt command = calledAt Null "shell" (object ["command" .= command])
+
+-- | This agent's call of this tool with this input done, its context grown from these tokens to these.
+calledAt :: Value -> Text -> Value -> Natural -> Natural -> LBS.ByteString
+calledAt agent tool input previous tokens =
     hookEvent
-        Null
+        agent
         [ "event" .= String "afterTool"
-        , "tool" .= String "read"
+        , "tool" .= tool
         , "call" .= Null
-        , "input" .= object ["file_path" .= String "/work/a.hs"]
+        , "input" .= input
         , "output" .= object []
         , "context" .= object ["tokens" .= tokens, "previous" .= previous]
         ]
