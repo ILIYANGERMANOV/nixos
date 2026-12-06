@@ -215,7 +215,10 @@ parseHandback message = do
             )
             (trailer "Run: ")
     reviewedHead <- traverse (sha "Reviewed head:") (trailer "Reviewed head:")
-    simplified <- traverse (sha "Simplified:") (trailer "Simplified:")
+    simplified <-
+        traverse
+            (sha "Simplified:")
+            (trailer "Simplified:" <|> lineOneTail "Simplified:")
     touches <- traverse parseTouches (trailer "Touches:")
     brief <- traverse parseBrief (trailer "Brief:")
     let remaining = Text.strip <$> trailer "Remaining:"
@@ -243,6 +246,13 @@ parseHandback message = do
     trailer prefix = case values prefix of
         [] -> Nothing
         found -> Just (last found)
+    {- A deliberate leniency: a git trailer sits on its own line, but agents
+    often end line 1 with @Simplified: <sha>@. Only that trailer is read there,
+    its first word: a sha is one, while a free-text trailer would swallow line 1.
+    -}
+    lineOneTail prefix = case Text.breakOnEnd prefix first of
+        ("", _) -> Nothing
+        (_, after) -> listToMaybe (Text.words after)
     sha label raw = case Text.strip raw of
         "" -> Left (Why (label <> " names no sha"))
         named -> Right (Sha named)

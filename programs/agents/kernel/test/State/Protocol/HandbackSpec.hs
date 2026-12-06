@@ -118,6 +118,14 @@ spec = describe "State.Protocol.Handback" $ do
                     , touches = Just (Set.fromList [Auth, DataModel])
                     }
 
+    it "reads a Simplified: sha written at the end of line 1" $
+        map
+            (fmap (.simplified) . parseHandback)
+            [ "READY refactored Simplified: 9f8e7d6"
+            , "HANDBACK READY refactored. Simplified: 9f8e7d6\nTouches: auth"
+            ]
+            `shouldBe` replicate 2 (Right (Just (Sha "9f8e7d6")))
+
     it "reads every Gap: line below line 1, list items and indented ones too" $
         (.gaps)
             <$> parseHandback
