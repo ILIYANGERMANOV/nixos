@@ -1115,7 +1115,7 @@ atFan at ended state =
                 ( maybe
                     PrUnknown
                     PrsKnown
-                    (NonEmpty.nonEmpty (mapMaybe Task.prWord (concatMap Text.words refs)))
+                    (NonEmpty.nonEmpty (concatMap (mapMaybe Task.prWord . Text.words) refs))
                 )
         Merge -> MergeOf (Text.unwords (toList refs))
     awaitChildren = AwaitChildren <$> NonEmpty.nonEmpty (Set.toList here.atWork)
