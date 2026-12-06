@@ -13,9 +13,8 @@ then stays as it is.
 
 ## Where to look
 
-- Your prompt names the plan, the research notes paths and the notes
-  directory. Your brief's task gives the rules every refine pass follows,
-  the table to hand back and the file to write it to.
+- Your brief's task lists what your prompt holds, the rules every refine
+  pass follows, the table to hand back and the file to write it to.
 - The repository the plan changes: search it for a helper, type, tool or
   check that already does what the plan would add.
 

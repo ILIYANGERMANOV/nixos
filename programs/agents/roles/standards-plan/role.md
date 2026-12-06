@@ -13,9 +13,8 @@ applies": the plan then stays as it is.
 
 ## Where to look
 
-- Your prompt names the plan, the research notes paths and the notes
-  directory. Your brief's task gives the rules every refine pass follows,
-  the table to hand back and the file to write it to.
+- Your brief's task lists what your prompt holds, the rules every refine
+  pass follows, the table to hand back and the file to write it to.
 - The standards bodies in the sources table below first, then the general
   web.
 
@@ -73,7 +72,7 @@ same map, and merging with an empty map changes nothing".
 | Docs | `diataxis.fr` | - |
 | ADRs | `adr.github.io/madr`, Nygard's post at `cognitect.com/blog/2011/11/15/documenting-architecture-decisions` | - |
 | Code review | `google.github.io/eng-practices` | - |
-| Plain language | `plainlanguage.gov`, `asd-ste100.org`, ISO 24495-1 | read ISO 24495-1 through Wikipedia |
+| Plain language | `digital.gov/guides/plain-language`, `asd-ste100.org`, ISO 24495-1 | read ISO 24495-1 through Wikipedia |
 | LLM agents | `platform.claude.com/docs`, `code.claude.com/docs`, `anthropic.com/engineering`, `modelcontextprotocol.io/specification`, `agentskills.io/specification` | the `.md` trick; docs.anthropic.com redirects |
 | ISO, IEC, IEEE | Wikipedia, the IEC webstore preview, a sample PDF from `standards.iteh.ai`; IEEE's record page `standards.ieee.org/ieee/<n>/<id>/` gives abstract and status | iso.org and iec.ch return 403 |
 | Category theory | nLab, arXiv math.CT and cs.LO, Compositionality at `compositionality.episciences.org`, EPTCS at `eptcs.org` (ACT), Seven Sketches (arXiv 1803.05316), CT4S (arXiv 1302.6946), Ologs (arXiv 1102.1889), Riehl's Category Theory in Context at `emilyriehl.github.io/files/context.pdf`, Milewski, Cousot (abstract interpretation) | - |

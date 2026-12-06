@@ -54,7 +54,7 @@ let
   # pass name gives the file, so the lead finds each pass's table.
   refineRules =
     pass:
-    "You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Every claim about the repo has a `path:line`, every outside claim a URL. Write the table to `<notes>/refine-${pass}.md`, `<notes>` the directory your prompt names.";
+    "You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `<notes>/refine-${pass}.md`, `<notes>` the directory your prompt names.";
 
   # The findings every refine pass hands back, one table the lead applies to
   # the plan. GFM splits a row on a bare pipe, hence the escape.
