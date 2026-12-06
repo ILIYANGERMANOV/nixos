@@ -226,6 +226,7 @@ test-suite state-test
     State.Cli.Shell.ChildReviewSpec
     State.Cli.Shell.ContextSpec
     State.Cli.Shell.FeedbackSpec
+    State.Cli.Shell.FixSpec
     State.Cli.Shell.HookSpec
     State.Cli.Shell.MainSpec
     State.Cli.Shell.RequirementSpec
@@ -253,6 +254,7 @@ test-suite state-test
     State.Protocol.HookSpec
     State.Protocol.Printed
     State.Protocol.RelaySpec
+    State.Protocol.SlotFill
     State.RequirementSpec
     State.Review.SeedSpec
     State.RoleSpec

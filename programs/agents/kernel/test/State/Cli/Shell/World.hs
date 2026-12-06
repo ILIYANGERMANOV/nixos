@@ -15,6 +15,7 @@ module State.Cli.Shell.World (
     hook,
     succeeded,
     askedQId,
+    askedWithAdvice,
     startedRun,
     startedIn,
     addRequirements,
@@ -27,6 +28,7 @@ module State.Cli.Shell.World (
     childRun,
     childReview,
     childJudged,
+    plantedReviewers,
     delegating,
     untaskedChild,
     atWorktree,
@@ -58,6 +60,8 @@ module State.Cli.Shell.World (
     fileBytes,
     prUrl,
     notes,
+    boundRun,
+    sessionExported,
     sessionStart,
     sessionStartIn,
     asSession,
@@ -351,10 +355,14 @@ succeeded ran
 
 -- | @state ask@ with these words, which must succeed: the qid it prints.
 askedQId :: IORef World -> [Text] -> IO Text
-askedQId world argv =
+askedQId world = fmap fst . askedWithAdvice world
+
+-- | 'askedQId', with the advice the ask prints after its qid.
+askedWithAdvice :: IORef World -> [Text] -> IO (Text, [Text])
+askedWithAdvice world argv =
     (succeeded =<< state world ("ask" : argv)) >>= \case
-        asked : _ | Just qid <- Text.stripPrefix "asked " asked -> pure qid
-        out -> "" <$ expectationFailure ("no asked line: " <> show out)
+        asked : advice | Just qid <- Text.stripPrefix "asked " asked -> pure (qid, advice)
+        out -> ("", []) <$ expectationFailure ("no asked line: " <> show out)
 
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: IORef World -> IO Text
@@ -502,11 +510,12 @@ childJudged world parent groups judgement = do
         reviewers
     _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
     pure child
-  where
-    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
-    plantedReviewers = concatMap $ \line -> case Text.words line of
-        "reviewer" : reviewer : _ -> [reviewer]
-        _ -> []
+
+-- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+plantedReviewers :: [Text] -> [Text]
+plantedReviewers = concatMap $ \line -> case Text.words line of
+    "reviewer" : reviewer : _ -> [reviewer]
+    _ -> []
 
 -- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
@@ -756,6 +765,18 @@ asSession session event = case decode event of
     Just (Object fields) -> encode (Object (KeyMap.insert "session" (String session) fields))
     Just other -> error ("a test's hook event is no object: " <> show other)
     Nothing -> error "a test's hook event is no JSON"
+
+-- | A run started here and bound to session @s1@, whose shell names it as the SessionStart hook exports it; its id.
+boundRun :: IORef World -> IO Text
+boundRun world = do
+    started <- succeeded =<< state world ["init", "--notes", "/notes"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started))
+    sessionExported world
+    runOf world
+
+-- | The lead's shell names its session @s1@, as the SessionStart hook exports it.
+sessionExported :: IORef World -> IO ()
+sessionExported world = modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
 
 sessionStart :: LBS.ByteString
 sessionStart = sessionStartIn "/work"

@@ -21,6 +21,7 @@ module State.Cli.View (
     workerBegin,
     rejoinBrief,
     beginText,
+    beginExpected,
     forkedFlowOf,
     minutesSince,
     stallLine,
@@ -62,10 +63,11 @@ import State.Category.Step (
     stateNameText,
     stepName,
  )
-import State.Cli.Command (pathWord, resumeInit)
+import State.Cli.Command (noteLines, pathWord, resumeInit)
 import State.Cli.Render qualified as Render
 import State.FlowName (FlowName (..), fixedFuel, namedFlowText)
 import State.Protocol.Advice (
+    Expected (RunsState),
     factLines,
     missedHandback,
     missedStepSpawn,
@@ -112,7 +114,6 @@ import State.Run.Event (
     Child (run),
     Envelope (..),
     Event (Observed, SelfResumed),
-    Note (..),
     Repo (..),
     RunId,
     RunLabel,
@@ -217,9 +218,10 @@ showRun steps g state kept =
             <> [ "stopped: " <> stopText stop
                | Just stop <- [state.stopped]
                ]
-            <> [ "refused: " <> note.message <> "; fix: " <> note.fix
-               | Just note <- [state.refused]
-               ]
+            <> concat
+                [ noteLines note
+                | Just note <- [state.refused]
+                ]
             <> section "reviewers:" (reviewerLines state)
             <> section "pending:" (pendingLines state)
             <> section "rulings:" (map rulingLine (byWeight state.rulings))
@@ -848,6 +850,28 @@ beginText steps run = \case
             | otherwise -> selfLine
         Just (Left _) -> ""
         Nothing -> ""
+
+{- | The first call 'beginText' states, where it states one, as a dry run
+holds a model's first call to it: a lead's and a lead skill's @state init@,
+an unresolved worker's @state brief@. A worker's own job states none: its
+brief is the prompt's, whose first step is its role's prose. A job's brief
+past 'contextCap' gives 'selfLine' too, but its size is not known here: no
+expectation for it.
+-}
+beginExpected :: Maybe WorkerBegin -> Begin -> Maybe Expected
+beginExpected begun = \case
+    SpawnedLead -> Just initRun
+    SpawnedWorker _ -> case begun of
+        Nothing -> Nothing
+        Just LeadsFork -> Just initRun
+        Just (Keeps _) -> Nothing
+        Just (Takes _) -> Nothing
+        Just SpanClosed -> Nothing
+        Just Unresolved -> Just (RunsState "brief")
+    TypedSkill _ _ -> Just initRun
+    CalledSkill _ -> Just initRun
+  where
+    initRun = RunsState "init"
 
 {- | The line a worker's start gives in place of a brief: where its brief
 is printed.
