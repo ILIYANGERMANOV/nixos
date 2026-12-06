@@ -179,7 +179,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                             <> run
                             <> "   (takes run "
                             <> run
-                            <> " over in this worktree, binds this session)"
+                            <> " over, binds this session)"
                        ]
 
     it "names the reopen, not the take-over, for a stopped run" $ \world -> do

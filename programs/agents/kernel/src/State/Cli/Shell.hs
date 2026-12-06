@@ -4436,7 +4436,7 @@ initRun here args = do
                ]
              ) of
             ((state, at) : _, _, _) -> Right (Just (state.run, at))
-            -- After a move, or once its worktree is gone: init --resume takes it over here.
+            -- Live elsewhere: init --resume takes it over, in its worktree while that is one, else here.
             ([], (state, at) : _, _) ->
                 Left
                     ( Failure

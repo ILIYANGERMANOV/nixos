@@ -286,7 +286,8 @@ import Text.Read (readMaybe)
 
 data Command
     = Init InitArgs
-    | {- | The run takes over at this worktree, moving here if it is elsewhere,
+    | {- | The caller takes the run over: it stays in its logged worktree while
+      that folder is still a worktree, and moves here only once it is gone;
       its lost notes restored, and binds the caller; a stopped run reopened
       first, saying why (@--reopen@).
       -}
@@ -1570,7 +1571,7 @@ resumeArgs =
         <$> textOption
             "resume"
             "<run>"
-            "the run to take over in this worktree, from any other, with its notes restored"
+            "the run to take over, with its notes restored: it stays in its worktree while that is one, else moves here"
         <*> optional
             ( textOption
                 "reopen"

@@ -30,7 +30,7 @@ RESUME c7 lost at a restart: a fresh engineer with its spawn prompt
 
 == state resume
 resume run r7f2 (10x), active at engineers, fuel balanced
-take over: state init --resume r7f2   (takes run r7f2 over in this worktree, binds this session)
+take over: state init --resume r7f2   (takes run r7f2 over, binds this session)
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none
