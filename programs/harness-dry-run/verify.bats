@@ -359,6 +359,74 @@ a_passing_10x_run() {
   [[ $output == *"PASS CI answered red, then green"* ]]
 }
 
+# The store holds an architect run in place of setup's engineer run, its Fuel
+# set, at its pick hub.
+architect_started() {
+  rm -rf "$dir/state"
+  state init --flow architect --notes "$dir/architect-notes" >/dev/null
+  state record fuel.set Low >/dev/null
+}
+
+# The lead wrote doc $1 with text $2, and recorded it under $3 (default $1).
+doc_written() {
+  mkdir -p "$(dirname "$1")"
+  printf '%s' "$2" >"$1"
+  state record architect.doc >/dev/null
+  state record doc.written "${3-$1}" >/dev/null
+}
+
+architect_finished() {
+  state record architect.enough >/dev/null
+  state record architect/notes.done >/dev/null
+}
+
+@test "an architect run that wrote its doc and finished passes, with no self-resume" {
+  architect_started
+  doc_written "$dir/repo/docs/design.md" "# Hello CLI"
+  architect_finished
+
+  run --separate-stderr verify --architect "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [[ $output != *FAIL* ]]
+  [[ $output == *"PASS the doc doc.written names is not empty: $dir/repo/docs/design.md"* ]]
+  [ "$(grep -c '^PASS' <<<"$output")" -eq 3 ]
+}
+
+@test "an architect run's doc recorded by a path relative to the repo is found in the repo" {
+  architect_started
+  doc_written "$dir/repo/docs/design.md" "# Hello CLI" docs/design.md
+  architect_finished
+
+  run --separate-stderr verify --architect "$dir"
+
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+}
+
+@test "an architect run that finished with no doc fails the doc checks" {
+  architect_started
+  architect_finished
+
+  run --separate-stderr verify --architect "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"PASS root run"*"finished"* ]]
+  [[ $output == *"FAIL doc.written logged"* ]]
+  [[ $output == *"FAIL the doc doc.written names is not empty: none"* ]]
+}
+
+@test "an architect run whose recorded doc is empty fails the doc check" {
+  architect_started
+  doc_written "$dir/repo/docs/design.md" ""
+  architect_finished
+
+  run --separate-stderr verify --architect "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"PASS doc.written logged"* ]]
+  [[ $output == *"FAIL the doc doc.written names is not empty"* ]]
+}
+
 @test "a store with no run fails, naming the root run it lacks" {
   rm -rf "$dir/state"
   mkdir "$dir/state"
@@ -375,6 +443,8 @@ a_passing_10x_run() {
   run --separate-stderr verify --unhappy
   [ "$status" -eq 2 ]
   run --separate-stderr verify --10x
+  [ "$status" -eq 2 ]
+  run --separate-stderr verify --10x --architect "$dir"
   [ "$status" -eq 2 ]
   run --separate-stderr verify "$BATS_TEST_TMPDIR/nowhere"
   [ "$status" -eq 2 ]

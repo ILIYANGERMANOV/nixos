@@ -362,6 +362,13 @@
               inherit inputs pkgs;
               root = self;
             }).harness;
+          # The checkout's own dry-run cli, for a flow the installed one
+          # lacks: `nix run .#harness-dry-run -- <flow> <fuel>`.
+          harness-dry-run =
+            (import ./adapters/harness-dry-run.nix {
+              inherit inputs pkgs;
+              root = self;
+            }).cli;
           # The same harness in OpenCode on DeepSeek, in ~/.opencode-kategory:
           # `nix run github:ILIYANGERMANOV/nixos#opencode-kategory`.
           opencode-kategory =

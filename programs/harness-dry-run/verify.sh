@@ -1,24 +1,29 @@
 # shellcheck shell=bash
-# `harness-dry-run-verify [--10x] [--unhappy] <run-dir>`: the pass checks over
-# a dry run's dir, as harness-dry-run.sh lays it out: the kernel store under
-# state/, the fake gh's calls.log, checks.log and prs/<n>.json under gh/ and
-# the bare origin.git. Prints PASS or FAIL per check and exits 1 on any FAIL.
-# The run checked is the root run, the one with no parent: the store also
-# holds its child runs. `--10x` checks a 10x run's root: its tasks, its drain
-# and its PRs, in place of an engineer's. `state` is the caller's: the kernel
-# of the harness under test, which wrote the store.
+# `harness-dry-run-verify [--10x | --architect] [--unhappy] <run-dir>`: the
+# pass checks over a dry run's dir, as harness-dry-run.sh lays it out: the
+# kernel store under state/, the fake gh's calls.log, checks.log and
+# prs/<n>.json under gh/, the bare origin.git and the lead's repo/. Prints
+# PASS or FAIL per check and exits 1 on any FAIL. The run checked is the root
+# run, the one with no parent: the store also holds its child runs. `--10x`
+# checks a 10x run's root: its tasks, its drain and its PRs, in place of an
+# engineer's. `--architect` checks an architect run that ended on a doc, and
+# no self-resume: a short architect run may never cross its context limits.
+# `state` is the caller's: the kernel of the harness under test, which wrote
+# the store.
 
 usage() {
-  echo "usage: harness-dry-run-verify [--10x] [--unhappy] <run-dir>" >&2
+  echo "usage: harness-dry-run-verify [--10x | --architect] [--unhappy] <run-dir>" >&2
   exit 2
 }
 
-tenx=false
+# The run's kind, which picks its checks: engineer, 10x or architect.
+kind=engineer
 unhappy=false
 while [[ ${1-} == --* ]]; do
-  case $1 in
-    --10x) tenx=true ;;
-    --unhappy) unhappy=true ;;
+  case $kind:$1 in
+    engineer:--10x) kind=10x ;;
+    engineer:--architect) kind=architect ;;
+    *:--unhappy) unhappy=true ;;
     *) usage ;;
   esac
   shift
@@ -131,6 +136,29 @@ tasks_not_run_once() {
       WHERE c.run_id = t.run_id AND c.task_id = t.id AND r.flow = 'engineer') <> 1"
 }
 
+# The engineer and 10x flows force a self-resume, so their run must show one.
+self_resumed() {
+  local handovers launched ended
+  handovers=$(root_count handovers "reason = 'context'")
+  launched=$(root_count events "type = 'successor_launched'")
+  ended=$(root_count events "type = 'predecessor_ended'")
+  check "a context handover" "$handovers" -ge 1
+  check "successor_launched logged" "$launched" -ge 1
+  check "predecessor_ended logged" "$ended" -ge 1
+}
+
+# The path the root run's last doc.written names, relative to the lead's
+# repo when it is not absolute. Empty when none is logged.
+doc_path() {
+  local path
+  path=$(sql "SELECT json_extract(data, '\$.path') FROM events
+    WHERE run_id = '$root' AND type = 'doc.written' ORDER BY seq DESC LIMIT 1")
+  case $path in
+    "" | /*) echo "$path" ;;
+    *) echo "$dir/repo/$path" ;;
+  esac
+}
+
 roots=$(sql "SELECT id FROM runs WHERE parent_run_id IS NULL")
 case $roots in
   "" | *$'\n'*)
@@ -141,9 +169,6 @@ case $roots in
   *) root=$roots ;;
 esac
 status=$(sql "SELECT status FROM run_states WHERE run_id = '$root'")
-handovers=$(root_count handovers "reason = 'context'")
-launched=$(root_count events "type = 'successor_launched'")
-ended=$(root_count events "type = 'predecessor_ended'")
 
 failed=0
 # Reports check $1 as PASS when the rest of the line, a test, holds.
@@ -159,37 +184,47 @@ check() {
 }
 
 check "root run $root finished" "$status" = finished
-check "a context handover" "$handovers" -ge 1
-check "successor_launched logged" "$launched" -ge 1
-check "predecessor_ended logged" "$ended" -ge 1
-if $tenx; then
-  tasks=$(root_count tasks 1)
-  unmerged=$(root_count tasks "status <> 'merged'")
-  delivered=$(toy_delivered)
-  important=$(prs '.state == "MERGED" and (.body | test("\\*\\*IMPORTANT"))')
-  drains=$(root_count events "type = 'drain_started'")
-  drained=$(root_count events "type = 'drain_finished'")
-  waited=$(drains_waited)
-  not_once=$(tasks_not_run_once)
-  restarts=$(root_count events "type = 'restarted'")
-  pulls=$(prs true)
-  open_pulls=$(prs '.state != "MERGED"')
-  check "every root task merged" "$((tasks >= 1 && unmerged == 0))" -eq 1
-  check "origin epic/toy and main hold hello.txt hello and bye.txt bye" "$delivered" -eq 1
-  check "a PR whose body has a bold IMPORTANT line merged" "$important" -ge 1
-  check "drain_started logged" "$drains" -ge 1
-  check "drain_finished logged" "$drained" -ge 1
-  check "the drain waited on a live child" "$waited" -ge 1
-  check "no child lost or re-dispatched" "$((not_once + restarts))" -eq 0
-  check "every PR merged" "$((pulls >= 1 && open_pulls == 0))" -eq 1
-else
-  creates=$(calls "pr create")
-  readies=$(calls "pr ready")
-  hellos=$(hello_branches)
-  check "gh pr create called" "$creates" -ge 1
-  check "gh pr ready called" "$readies" -ge 1
-  check "origin holds a branch whose hello.txt is hello" "$hellos" -ge 1
-fi
+case $kind in
+  10x)
+    self_resumed
+    tasks=$(root_count tasks 1)
+    unmerged=$(root_count tasks "status <> 'merged'")
+    delivered=$(toy_delivered)
+    important=$(prs '.state == "MERGED" and (.body | test("\\*\\*IMPORTANT"))')
+    drains=$(root_count events "type = 'drain_started'")
+    drained=$(root_count events "type = 'drain_finished'")
+    waited=$(drains_waited)
+    not_once=$(tasks_not_run_once)
+    restarts=$(root_count events "type = 'restarted'")
+    pulls=$(prs true)
+    open_pulls=$(prs '.state != "MERGED"')
+    check "every root task merged" "$((tasks >= 1 && unmerged == 0))" -eq 1
+    check "origin epic/toy and main hold hello.txt hello and bye.txt bye" "$delivered" -eq 1
+    check "a PR whose body has a bold IMPORTANT line merged" "$important" -ge 1
+    check "drain_started logged" "$drains" -ge 1
+    check "drain_finished logged" "$drained" -ge 1
+    check "the drain waited on a live child" "$waited" -ge 1
+    check "no child lost or re-dispatched" "$((not_once + restarts))" -eq 0
+    check "every PR merged" "$((pulls >= 1 && open_pulls == 0))" -eq 1
+    ;;
+  architect)
+    docs=$(root_count events "type = 'doc.written'")
+    doc=$(doc_path)
+    check "doc.written logged" "$docs" -ge 1
+    check "the doc doc.written names is not empty: ${doc:-none}" -s "$doc"
+    ;;
+  engineer)
+    self_resumed
+    creates=$(calls "pr create")
+    readies=$(calls "pr ready")
+    hellos=$(hello_branches)
+    check "gh pr create called" "$creates" -ge 1
+    check "gh pr ready called" "$readies" -ge 1
+    check "origin holds a branch whose hello.txt is hello" "$hellos" -ge 1
+    ;;
+  # Unreachable: the flag loop sets only the kinds above.
+  *) exit 2 ;;
+esac
 if $unhappy; then
   red_green=$(red_then_green)
   check "CI answered red, then green" "$red_green" -eq 1

@@ -1,22 +1,44 @@
 {- | The advice at every state of the engineer, 10x and architect flows, pinned as
 main printed it: a change to the kernel's algebra (such as the Route) must
-leave what @state next@ tells an agent in these flows as it was.
+leave what @state next@ tells an agent in these flows as it was. Beside them,
+the line 'deliver' prints for each 'Action' arm, for a user's lead and a
+child's, and the text each start gives, each with the first call the kernel
+expects ('expected', 'beginExpected'): the dry-run harness reads its cases
+from these files.
 -}
 module State.Protocol.AdviceGoldenSpec (spec) where
 
 import Control.Applicative ((<|>))
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import State.Category.Effect (Waiting (..))
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
 import State.Category.Step (stateNameText)
+import State.Cli.View (WorkerBegin (..), beginExpected, beginText)
+import State.FlowName (flowText, ledFlow)
 import State.Golden (golden)
-import State.Protocol.Advice (Facts (..), advise, nothingRead)
+import State.Protocol.Advice (
+    Action (..),
+    Assignment (..),
+    End (..),
+    Expected,
+    Facts (..),
+    advise,
+    deliver,
+    expected,
+    expectedText,
+    nothingRead,
+ )
+import State.Protocol.Advice qualified as Advice (Action (Stopped))
+import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
+import State.Protocol.Record (commandOption)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
 import State.Review.Seed (
     DiffFacts (..),
@@ -24,11 +46,15 @@ import State.Review.Seed (
     Tiered (..),
     Triviality (..),
  )
+import State.Run.Ask (Kind (..), QId (..), Question (..))
 import State.Run.Event (
     AgentRole (..),
     Event (..),
     Harness (..),
     LedFlow (..),
+    Link (..),
+    Parent (..),
+    PlanCall (..),
     Principal (..),
     RunFlow (..),
     Shape (..),
@@ -39,18 +65,29 @@ import State.Run.Event (
     SpanId (..),
     SpanStart (..),
     Start (..),
+    Stop (..),
+    StopReason (..),
     unreported,
  )
 import State.Run.EventGen (
     absolutePath,
     fuelSet,
     logOf,
+    oneLine,
     requirementId,
+    runId,
     sliceId,
     sliceOf,
+    start,
     titled,
  )
-import State.Run.Fold (RunState (..), replay)
+import State.Run.Fold (
+    RunState (..),
+    Triaging (..),
+    Worker (..),
+    WorkerNode (..),
+    replay,
+ )
 import State.Run.RunGen (
     architectGraph,
     g,
@@ -63,7 +100,12 @@ import State.Run.RunGen (
     tenXGraph,
     toSlice,
  )
-import State.Step.Artifact (Branch (..), ReviewTarget (..))
+import State.Step.Artifact (
+    Branch (..),
+    ReviewTarget (..),
+    TaskId (..),
+    Url (..),
+ )
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
 import State.Step.ReviewRun (Outcome (TierDone))
@@ -99,6 +141,13 @@ spec = describe "the advice at every state" $ do
                 [ everyState steps architectGraph (architectAt fuel)
                 | fuel <- [Low, Balanced, Max]
                 ]
+            )
+    it
+        "of each action, as a user's lead and a child's deliver it, and of each start, with the call each expects, is as pinned"
+        $ golden
+            "advice/arms.txt"
+            ( Text.unlines
+                (concatMap (armLines steps) arms <> concatMap (beginLines steps) begins)
             )
   where
     -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
@@ -265,6 +314,149 @@ sliceScenes =
                     NoHandback
                     unreported
                ]
+
+{- | Each line 'deliver' prints for an action, under its arm's name, its
+lead and the lead skill it runs under: the user's lead, which may do
+anything, and a fan-out child's, which may do nothing of its own and hands
+its questions to its parent. The skill's @flow:@ line follows, then an
+@expect:@ line for each call the kernel expects first: any one of them is on
+the advice.
+-}
+armLines :: Steps -> Action -> [Text]
+armLines steps action =
+    [ Text.intercalate
+        "\n"
+        ( ("== " <> name <> ", " <> lead <> " lead, " <> whoName who)
+            : flowLines who
+                <> (deliver from action : expectLines (toList (expected steps from action)))
+        )
+    | (lead, from) <- [("user", userLead), ("child", childLead)]
+    ]
+  where
+    (name, flow) = armOf action
+    who = Skill flow
+    userLead = start {interface = Set.fromList [minBound .. maxBound]}
+    childLead =
+        start
+            { principal = ByRole (Parent (runId "p1") Direct) OwnPr ChildConfirms
+            , interface = Set.empty
+            }
+
+-- | One action per arm of 'deliver', 'Run' with one option and with several.
+arms :: [Action]
+arms =
+    [ Spawn (AgentRole "implementer") (Just (ForSlice (sliceId "S1")))
+    , Ask Design "which store?"
+    , Triage question RulesOrForwards
+    , Triage question RulesOnly
+    , Triage question ForwardsOnly
+    , AwaitAnswer question
+    , OnHold question (oneLine "the plan waits on it")
+    , AwaitOn Ci "https://pr/1"
+    , Resume (runId "c1") "with the answer to c1:1: postgres"
+    , TriageStop (runId "c1") (Just (TaskId "t1")) (Stop Blocked "no access")
+    , TriageHandback (AgentRole "implementer") (oneLine "FAILED tests red")
+    , AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode)
+    , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
+    , AwaitMerge
+        ((TaskId "t1", Just (Url "https://pr/1")) :| [(TaskId "t2", Nothing)])
+    , Run (commandOption "state record plan.done" "the plan is written" :| [])
+    , Run
+        ( commandOption "state record gather.enough" "on to plan"
+            :| [commandOption "state record gather.research" "spawns a researcher"]
+        )
+    , Advice.Stopped (Stop OutOfRounds "review")
+    , Done (OutputEnd (Just (Url "https://pr/1")))
+    ]
+  where
+    question = Question (QId (runId "r7f2") 1) Design (oneLine "which store?")
+
+{- | An action's arm, and the led flow whose run meets it: the 10x's for
+its children's arms, the engineer's for the rest. A new 'Action'
+constructor stops the build here until it names both.
+-}
+armOf :: Action -> (Text, LedFlow)
+armOf = \case
+    Spawn {} -> ("spawn", Engineer)
+    Ask {} -> ("ask", Engineer)
+    Triage _ RulesOrForwards -> ("triage, rules or forwards", Engineer)
+    Triage _ RulesOnly -> ("triage, rules only", Engineer)
+    Triage _ ForwardsOnly -> ("triage, forwards only", Engineer)
+    AwaitAnswer {} -> ("await answer", Engineer)
+    OnHold {} -> ("on hold", Engineer)
+    AwaitOn {} -> ("await on", Engineer)
+    Resume {} -> ("resume", TenX)
+    TriageStop {} -> ("triage stop", TenX)
+    TriageHandback {} -> ("triage hand-back", Engineer)
+    AwaitWorker {} -> ("await worker", Engineer)
+    AwaitChildren {} -> ("await children", TenX)
+    AwaitMerge {} -> ("await merge", TenX)
+    Run (_ :| []) -> ("run one", Engineer)
+    Run (_ :| _ : _) -> ("run several", Engineer)
+    Advice.Stopped {} -> ("stopped", Engineer)
+    Done {} -> ("done", Engineer)
+
+{- | Who a case is for: any lead skill, any worker role, or one lead skill,
+named by the flow it runs. The harness's first flow reads the skill's flow
+from its @flow:@ line, so the kernel stays the one owner of that mapping.
+-}
+data Who = AnyLead | AnyWorker | Skill LedFlow
+
+whoName :: Who -> Text
+whoName = \case
+    AnyLead -> "lead"
+    AnyWorker -> "worker"
+    Skill flow -> leadSkillName (flowSkill flow)
+
+flowLines :: Who -> [Text]
+flowLines = \case
+    AnyLead -> []
+    AnyWorker -> []
+    Skill flow -> ["flow: " <> flowText (ledFlow flow)]
+
+{- | The text a start gives, under its kind and who starts, with its
+@flow:@ and @expect:@ lines; none for a start whose text names no first call.
+-}
+beginLines :: Steps -> (Text, Who, Maybe WorkerBegin, Begin) -> [Text]
+beginLines steps (kind, who, begun, begin) =
+    [ Text.intercalate
+        "\n"
+        ( ("== begin " <> kind <> ", " <> whoName who)
+            : flowLines who
+                <> ( Text.stripEnd
+                        (beginText steps ((g,runAt [],absolutePath "/work",) <$> begun) begin)
+                        : expectLines [expect]
+                   )
+        )
+    | Just expect <- [beginExpected begun begin]
+    ]
+
+{- | Each start a hook gives text for: a spawned lead, a spawned worker at
+each begin with no job of its own (a job's brief is the spawner's), and
+each lead skill typed and called.
+-}
+begins :: [(Text, Who, Maybe WorkerBegin, Begin)]
+begins =
+    ("spawned lead", AnyLead, Nothing, SpawnedLead)
+        : [ ( "spawned worker, " <> kind
+            , AnyWorker
+            , Just begun
+            , SpawnedWorker (AgentRole "implementer")
+            )
+          | (kind, begun) <-
+                [ ("leads a fork", LeadsFork)
+                , ("span closed", SpanClosed)
+                , ("unresolved", Unresolved)
+                ]
+          ]
+            <> [ (kind, Skill flow, Nothing, begin (flowSkill flow))
+               | flow <- [minBound .. maxBound]
+               , (kind, begin) <-
+                    [("typed skill", (`TypedSkill` Nothing)), ("called skill", CalledSkill)]
+               ]
+
+expectLines :: [Expected] -> [Text]
+expectLines = map (("expect: " <>) . expectedText)
 
 noFacts :: Facts
 noFacts = nothingRead
