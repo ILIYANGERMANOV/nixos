@@ -69,8 +69,14 @@ final=https://github.com/harness-dry-run/toy/pull/3
   [[ $stderr == *"limits_for takes 0 or 1"* ]]
 }
 
-@test "Continue answers to the same root facts count up, and any change starts over" {
+@test "Continue answers to the same root facts count up" {
   [ "$(continues continue $'active\t0\tmerge\t' $'active\t0\tmerge\t' 2)" = 3 ]
+}
+
+@test "a Continue answer at changed root facts starts the count over" {
   [ "$(continues continue $'active\t0\tmerge\t' $'active\t0\tslice\t' 2)" = 1 ]
+}
+
+@test "any wake other than Continue clears the count" {
   [ "$(continues answer $'active\t1\tmerge\t' $'active\t0\tmerge\t' 2)" = 0 ]
 }

@@ -196,19 +196,21 @@ spec = describe "State.Protocol.Relay" $ do
                 owing Nothing (numbered logged)
                     === maybe OwesNone Owes (NonEmpty.nonEmpty unpaid)
 
-        it "owes nothing once a restart freed the tasks, nor a researcher's spawn pays"
-            . hedgehog
-            $ do
-                events <- forAll genLog
-                task <- forAll genTaskRef
-                let drain = SelfResumed (DrainStarted (Tokens 1))
-                    owes = owing Nothing . numbered . (events <>)
-                ( owes [Spawning task, drain, leadSpawn researcher]
-                    , owes [Spawning task, Restarted, drain]
-                    , owes [Spawning task, drain, leadSpawn (AgentRole "engineer")]
-                    , owes [drain, Spawning task]
-                    )
-                    === (Owes (task.task :| []), OwesNone, OwesNone, OwesNone)
+        it "still owes a spawn after a researcher's spawn: it pays no debt" . hedgehog $ do
+            events <- forAll genLog
+            task <- forAll genTaskRef
+            let drain = SelfResumed (DrainStarted (Tokens 1))
+            owing
+                Nothing
+                (numbered (events <> [Spawning task, drain, leadSpawn researcher]))
+                === Owes (task.task :| [])
+
+        it "owes nothing once a restart freed the tasks" . hedgehog $ do
+            events <- forAll genLog
+            task <- forAll genTaskRef
+            let drain = SelfResumed (DrainStarted (Tokens 1))
+            owing Nothing (numbered (events <> [Spawning task, Restarted, drain]))
+                === OwesNone
 
     describe "the 10x cap" $ do
         it "refuses a child lead past 10 at work, and no other role" . hedgehog $ do

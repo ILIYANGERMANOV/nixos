@@ -309,6 +309,12 @@ origin() {
 
   [ "$(gh pr view 1 --json number,url,headRefName --jq '[.number, .url, .headRefName] | @tsv')" = $'1\thttps://github.com/harness-dry-run/toy/pull/1\ta' ]
   [ "$(gh pr view 2 --json url,headRefOid --jq '[.url, .headRefOid] | @tsv')" = "https://github.com/harness-dry-run/toy/pull/2"$'\t'"$(origin rev-parse b)" ]
+}
+
+@test "pr view naming no PR views the current branch's" {
+  pr_adding a
+  pr_adding b
+
   [ "$(gh pr view --json number --jq .number)" = 2 ]
 }
 
@@ -450,7 +456,14 @@ origin() {
   run gh api "repos/harness-dry-run/toy/compare/main...$(origin rev-parse b)"
 
   [ "$output" = '{"status":"diverged","ahead_by":1,"behind_by":1,"total_commits":1}' ]
-  [ "$(gh api "repos/o/r/compare/main...$(origin rev-parse main)" --jq '[.status, .behind_by] | @tsv')" = $'identical\t0' ]
+}
+
+@test "api compare of the base with its own head is identical, on any owner and repo" {
+  git push -q origin HEAD:main
+
+  run gh api "repos/o/r/compare/main...$(origin rev-parse main)" --jq '[.status, .behind_by] | @tsv'
+
+  [ "$output" = $'identical\t0' ]
 }
 
 @test "api pulls commits lists the PR's commits ahead of its base, oldest first" {
@@ -527,14 +540,21 @@ origin() {
   [ "$status" -eq 1 ]
 }
 
-@test "runs are numbered in the order their heads are first seen, and an unknown run is not found" {
+@test "runs are numbered in the order their heads are first seen" {
   pr_adding a
   pr_adding b
 
   run gh run view 2
+
   [[ $output == *'✓ b ci · 2'* ]]
   [ "$(gh pr checks 2 | cut -f4)" = https://github.com/harness-dry-run/toy/actions/runs/2 ]
-  run --separate-stderr gh run view 3
+}
+
+@test "run view of an unknown run is not found" {
+  pr_adding a
+
+  run --separate-stderr gh run view 2
+
   [ "$status" -eq 1 ]
   [[ $stderr == *'HTTP 404'* ]]
 }
@@ -561,18 +581,34 @@ origin() {
   [ "$(cat "$HARNESS_DRY_RUN_GH_STATE/checks.log")" = "fail $(origin rev-parse a)" ]
 }
 
-@test "run list gives each head its run, newest first, filtered by --branch, in gh's JSON shape" {
+# Runs 1 and 2 on PR #1's branch a, its old head $old red once, then run 3
+# on PR #2's branch b.
+runs_on_a_twice_then_b() {
   pr_adding a
   old=$(origin rev-parse a)
   red_once pr checks 1 || true
   push_commit
   pr_adding b
+}
+
+@test "run list gives each head its run, newest first, filtered by --branch, in gh's JSON shape" {
+  runs_on_a_twice_then_b
 
   run red_once run list --branch a --json databaseId,headSha,headBranch,status,conclusion,event
 
   [ "$status" -eq 0 ]
   [ "$output" = '[{"databaseId":2,"headSha":"'"$(origin rev-parse a)"'","headBranch":"a","status":"completed","conclusion":"success","event":"pull_request"},{"databaseId":1,"headSha":"'"$old"'","headBranch":"a","status":"completed","conclusion":"failure","event":"pull_request"}]' ]
+}
+
+@test "run list with no filter lists every branch's runs, newest first" {
+  runs_on_a_twice_then_b
+
   [ "$(gh run list --json databaseId --jq '[.[].databaseId] | @tsv')" = $'3\t2\t1' ]
+}
+
+@test "run list --commit lists that head's runs only" {
+  runs_on_a_twice_then_b
+
   [ "$(gh run list --commit "$old" --limit 5 --json databaseId --jq '.[].databaseId')" = 1 ]
 }
 

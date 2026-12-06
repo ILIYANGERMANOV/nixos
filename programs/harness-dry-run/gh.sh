@@ -214,7 +214,7 @@ resolve_run() {
   local found
   id=${target##*/}
   register_runs
-  found=$(awk -F'\t' -v id="$id" '$1 == id' "$runs")
+  found=$(run_line "$id")
   if [[ -z $found ]]; then
     echo "failed to get run: HTTP 404: Not Found (https://api.github.com/repos/$repo/actions/runs/$id)" >&2
     exit 1
@@ -237,6 +237,10 @@ all_prs() {
 # The --json fields of a PR object, as a jq function.
 # shellcheck disable=SC2016 # a jq function, $f and $p are jq's
 pick='def pick($f): . as $p | reduce ($f | split(","))[] as $k ({}; .[$k] = $p[$k]);'
+
+# A run's verdict, pass or fail, as a check's conclusion, as a jq function.
+# shellcheck disable=SC2016 # a jq function, $v is jq's
+conclusion='def conclusion($v): if $v == "pass" then "success" else "failure" end;'
 
 view() {
   local out
@@ -388,12 +392,17 @@ approve() {
     exit 1
   fi
   oid=$(pr_head "$pr")
-  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  now=$(utc_now)
   # shellcheck disable=SC2016 # a jq filter, $owner, $oid and $now are jq's
   update '.reviews += [{author: {login: $owner}, authorAssociation: "OWNER", body: "",
     state: "APPROVED", commit: {oid: $oid}, submittedAt: $now}]' \
     --arg owner "$owner" --arg oid "$oid" --arg now "$now"
   echo "✓ Approved pull request $repo#$n" >&2
+}
+
+# Now, as GitHub stamps a review or a run: UTC, to the second.
+utc_now() {
+  date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
 # The REST calls the merge loop makes, on any owner and repo.
@@ -519,14 +528,14 @@ run_list() {
 # Run $1 as gh's --json fields of a workflow run name it.
 run_object() {
   local found m sha created verdict attempt=1
-  found=$(awk -F'\t' -v id="$1" '$1 == id' "$runs")
+  found=$(run_line "$1")
   IFS=$'\t' read -r _ m sha created <<<"$found"
   verdict=$(verdict "$1")
   [[ ! -f $dir/ci/$1.rerun ]] || attempt=2
   jq -c --argjson id "$1" --arg sha "$sha" --arg created "$created" --arg v "$verdict" \
     --arg url "$runs_url/$1" --argjson attempt "$attempt" \
-    '{databaseId: $id, number: $id, attempt: $attempt, headSha: $sha, headBranch: .headRefName,
-      status: "completed", conclusion: (if $v == "pass" then "success" else "failure" end),
+    "$conclusion"'{databaseId: $id, number: $id, attempt: $attempt, headSha: $sha, headBranch: .headRefName,
+      status: "completed", conclusion: conclusion($v),
       name: "ci", workflowName: "ci", displayTitle: .title, event: "pull_request", url: $url,
       createdAt: $created, startedAt: $created, updatedAt: $created}' "$prs/$m.json"
 }
@@ -547,8 +556,8 @@ check_runs() {
   for run in $ids; do
     verdict=$(verdict "$run")
     checks+=("$(jq -n -c --argjson id "$run" --arg sha "$sha" --arg url "$runs_url/$run" --arg v "$verdict" \
-      '{id: $id, name: "ci", head_sha: $sha, status: "completed",
-        conclusion: (if $v == "pass" then "success" else "failure" end), html_url: $url, details_url: $url}')")
+      "$conclusion"'{id: $id, name: "ci", head_sha: $sha, status: "completed",
+        conclusion: conclusion($v), html_url: $url, details_url: $url}')")
   done
   if ((${#checks[@]} == 0)); then
     checks=("$(jq -n -c --arg sha "$sha" '{name: "ci", head_sha: $sha, status: "completed", conclusion: "success"}')")
@@ -567,7 +576,7 @@ register_runs() {
     touch "$runs"
     all=$(all_prs)
     heads=$(jq -r '.[] | select(.state == "OPEN") | [.number, .headRefName] | @tsv' <<<"$all")
-    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    now=$(utc_now)
     while IFS=$'\t' read -r m branch; do
       # With no open PR the here-string is one empty line.
       [[ -n $m ]] || continue
@@ -578,6 +587,11 @@ register_runs() {
       printf '%s\t%s\t%s\t%s\n' "$((count + 1))" "$m" "$sha" "$now" >>"$runs"
     done <<<"$heads"
   } 9>"$dir/lock"
+}
+
+# Run $1's line of the register, or nothing when there is no such run.
+run_line() {
+  awk -F'\t' -v id="$1" '$1 == id' "$runs"
 }
 
 # The id of PR #$1's run on head $2, or nothing when it has none.
