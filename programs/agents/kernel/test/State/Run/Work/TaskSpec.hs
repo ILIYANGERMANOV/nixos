@@ -14,6 +14,7 @@ import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Category.Fuel (Fuel (..))
 import State.Protocol.Handback (Handback (..), parseHandback)
 import State.Run.Ask (QId (..), Weight (..), handback)
 import State.Run.Event
@@ -30,6 +31,7 @@ import State.Run.EventGen (
     runId,
     tasksOf,
  )
+import State.Run.Lifecycle (Barred, Effect (..), Standing (..), transition)
 import State.Run.RunGen (plainTask)
 import State.Run.Work (
     ChildRefusal (..),
@@ -197,6 +199,45 @@ spec = describe "State.Run.Work.Task" $ do
             , resumed 4 (runId "c1")
             ]
             `shouldBe` Left (WorkRefused (AtWork t1))
+
+    it
+        "agrees: the lead sees each child live exactly while the child's own log stands active"
+        . hedgehog
+        $ do
+            steps <- forAll (Gen.list (Range.linear 1 24) genPaired)
+            let trail = scanl (\(now, _) (n, step) -> taken now (paired n now step)) (pairedStart, Nothing) (zip [2 ..] steps)
+                reopens = [verdicts | (_, Just verdicts@(LeadReopens _, _, _)) <- trail]
+            cover 10 "a child reopened" (any (\(_, lead, child) -> lead && child) reopens)
+            cover 5 "a reopen the lead refused" (any (\(_, lead, _) -> not lead) reopens)
+            concatMap (disagreeing . fst) trail === []
+
+    describe "a stopped child reopened" $ do
+        let stopped =
+                [ spawned 2 [] (childFor "c1" t1)
+                , handedBack (runId "c1") (Ended (Stop Replan "the lead died"))
+                ]
+            reopened = stopped <> [Right . triaged (runId "c1"), resumed 3 (runId "c1")]
+        it "runs again under its id, waiting on the lead, its stop no longer to triage" $
+            ( \fan ->
+                (map (.child.run) (waiting fan), map (.child.run) (fan.children), untriaged fan)
+            )
+                <$> applied reopened
+                `shouldBe` Right ([runId "c1"], [runId "c1"], [])
+        it "counts as a try, spending the task's one retry" $
+            (\fan -> (tries fan t1, Work.retryLeft kind Max fan t1)) <$> applied reopened
+                `shouldBe` Right (2, False)
+        it "is refused while its stop is not triaged" $
+            applied (stopped <> [resumed 3 (runId "c1")])
+                `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
+        it "is refused a second time: its retry is spent" $
+            applied
+                ( reopened
+                    <> [ handedBack (runId "c1") (Ended (Stop Blocked "no access"))
+                       , Right . triaged (runId "c1")
+                       , resumed 4 (runId "c1")
+                       ]
+                )
+                `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
 
     it "closes only once every task is merged or parked" $
         map
@@ -823,6 +864,64 @@ genWork = do
         [] -> runId "none"
         children -> (children !! (i `mod` length children)).child.run
 
+-- | A step that writes both a lead's log and its child's, by the child's index among the lead's.
+data Paired = LeadSpawns | ChildStops Int | LeadTriages Int | LeadReopens Int
+    deriving stock (Show)
+
+genPaired :: Gen Paired
+genPaired =
+    Gen.frequency
+        [ (1, pure LeadSpawns)
+        , (3, ChildStops <$> child)
+        , (2, LeadTriages <$> child)
+        , (3, LeadReopens <$> child)
+        ]
+  where
+    child = Gen.int (Range.linear 0 3)
+
+-- | The lead's fan-out of one task, and each child's standing in its own log.
+type Pair = (TaskWork, [(RunId, Standing)])
+
+pairedStart :: Pair
+pairedStart = (fresh (tasksOf (plainTask "t1" [] :| [])), [])
+
+{- | The step's verdicts, the lead's then the child's, and the pair after it:
+a step either side refuses is taken by neither, as a command folds both
+before it writes either.
+-}
+paired :: Natural -> Pair -> Paired -> (Paired, Either Task.Refusal TaskWork, Either Barred Pair)
+paired n (fan, kids) step = case step of
+    LeadSpawns ->
+        let run = runId ("c" <> tshow n)
+         in (step, spawned n [] (childFor ("c" <> tshow n) t1) fan, Right (fan, kids <> [(run, RunActive)]))
+    ChildStops i -> on i (handedBack' (Ended stop)) (transition (Stops stop))
+    LeadTriages i -> on i (\run -> Right (triaged run fan)) Right
+    LeadReopens i -> on i (\run -> resumed n run fan) (transition Reopens)
+  where
+    stop = Stop Replan "the lead died"
+    handedBack' said run = handedBack run said fan
+    on i lead child = case drop (i `mod` max 1 (length kids)) kids of
+        (run, standing) : _ ->
+            ( step
+            , lead run
+            , (\after -> (fan, [(r, if r == run then after else s) | (r, s) <- kids])) <$> child standing
+            )
+        [] -> (step, Left (WorkRefused (UnknownChild (runId "none"))), Right (fan, kids))
+
+-- | The pair after a step both sides take, and whether each took it.
+taken :: Pair -> (Paired, Either Task.Refusal TaskWork, Either Barred Pair) -> (Pair, Maybe (Paired, Bool, Bool))
+taken now (step, lead, child) = case (lead, child) of
+    (Right fan, Right (_, kids)) -> ((fan, kids), Just (step, True, True))
+    _ -> (now, Just (step, isRight lead, isRight child))
+
+-- | Each child the lead sees live while its log stands stopped, or the other way.
+disagreeing :: Pair -> [RunId]
+disagreeing (fan, kids) =
+    [ run
+    | (run, standing) <- kids
+    , (run `elem` map (.child.run) (running fan)) /= (standing == RunActive)
+    ]
+
 -- | A seq later than every one 'genWork' logs, for the events a test adds after it.
 afterGenWork :: Natural
 afterGenWork = 27
@@ -844,7 +943,7 @@ spawned ::
 spawned = Task.spawned . Stamp
 
 resumed :: Natural -> RunId -> TaskWork -> Either Task.Refusal TaskWork
-resumed = Task.resumed . Stamp
+resumed = Task.resumed Max . Stamp
 
 -- | The graph's views, of the 10x's kind.
 spawnable :: [RunId] -> TaskWork -> [Task]

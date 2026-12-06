@@ -1074,12 +1074,13 @@ atOnce at ended state =
                 ("with its spawn prompt and " <> reply)
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
-    -- A child that never handed back and has no agent lost it at a restart: a fresh one resumes its run.
+    {- A child that never handed back and has no agent lost it at a restart,
+    or was reopened: a fresh one resumes its run. -}
     lost =
         [ ( task.id
           , resumeFresh
                 c.child.run
-                "lost at a restart"
+                (maybe "lost at a restart" (const "reopened") (Work.reopenedFrom c))
                 (taskRole task)
                 "with its spawn prompt"
           )
@@ -1767,7 +1768,15 @@ deliver start = \case
     Resume child with -> "RESUME " <> runIdText child <> " " <> with
     TriageStop child task stop ->
         "RUN "
-            <> foldMap (\t -> "state retry " <> taskIdText t <> " --why <w> | ") task
+            <> foldMap
+                ( \t ->
+                    "state retry "
+                        <> taskIdText t
+                        <> " --why <w> | state retry "
+                        <> taskIdText t
+                        <> " --reopen --why <w> | "
+                )
+                task
             <> askFrom (runIdText child) (stopLine stop)
     TriageHandback (AgentRole role) line -> "RUN " <> askFrom role (oneLineText line)
     AwaitWorker worker -> await <> " worker " <> roleText worker.role <> " " <> workerName worker
