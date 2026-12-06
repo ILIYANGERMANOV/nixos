@@ -327,8 +327,8 @@ hour a fresh `engineer` with its spawn prompt, saying "Answer to `<qid>`:
 (its agent died with an old session, as after a handover) never takes
 `SendMessage`: the fresh agent's `state init` line rejoins the child's run
 in its worktree. A ruling also goes into its PR
-body's "Decided without you". A child whose run stopped is never resumed:
-Failures.
+body's "Decided without you". A child whose run stopped is resumed only by
+a reopen: Failures.
 
 **Re-plan.** An answer that changes the breakdown itself, a task added,
 dropped or reshaped across tasks: `state ask --kind Confirm "<q>"`. Before
@@ -464,8 +464,8 @@ run it, then triage it as any question. No retry spawns before.
 2. A fresh engineer retries, from its PR or its worktree, with the failure in
    the brief: `state retry <task> --why <w>` triages the stop, rules the
    retry and prints the brief head, its `state init` on a fresh notes dir.
-   It refuses once the task's one retry is spent: every child of the task
-   counts as a try.
+   It refuses once the task's one retry is spent: every child of the task,
+   and every reopen of one, counts as a try.
 3. Stuck, the same failure in 2 tries in a row whatever the commit (`tries`
    in `state show`): `state ask --kind Stuck --from <run> "<q>"`. Its retry
    is spent, so it goes to the user before the breakdown is confirmed, and
@@ -475,16 +475,36 @@ run it, then triage it as any question. No retry spawns before.
    task <id> parked <why>`, notify. Its dependents wait: park them too, or
    drop the dep (Re-plan).
 
+**Reopen.** A stopped child whose plan and work still hold, stopped for a
+cause now gone (your session died, access came), goes on where it stopped
+instead of starting over. A reopen spends the task's one retry, as a new
+child does. Follow these steps in order:
+
+1. Your own run stopped too: `state init --resume <lead> --reopen "<why>"`
+   in the run directory. Your children stay stopped.
+2. A child stop never heard here (`state retry` refuses: no stopped child
+   of it awaits triage): pipe its hand-back line, as its `state stop`
+   printed it after `HANDBACK`, then `Run: <child>`, into `state handback
+   engineer`.
+3. Per child: `state retry <task> --reopen --why "<w>"`. It triages the
+   stop, rules the reopen and prints the brief head, its `state init
+   --resume <child>`. Run it again after a crash: it finishes the reopen,
+   or writes nothing and prints the same head.
+4. `state next` prints `RESUME <child> reopened`: `state record resumed
+   <child>`, then a fresh engineer with that brief head (Resume). Its init
+   line rejoins the child in its worktree.
+
 A child that died without a hand-back: `state stop failed <why>` in its
 worktree records its stop here, then `state retry` as above. It counts as a
 try. A lost session is none: its child keeps its run (Resume).
 
 A child's `plan wrong` stop (its `NEEDS_DECISION plan wrong: <q>`) asks a
-question: of the two options `state next` prints, take `state ask`, not
+question: of the options `state next` prints, take `state ask`, not
 `state retry`. `state ask --kind <K> --from <run> "<q>"`, rule or forward
 it as Triage says, then `state record spawning <id>`. Send the child on with
 the answer, or a fresh engineer with its spawn prompt: its Re-plan starts a
-new run in the same worktree, which counts as a try.
+new run in the same worktree, which counts as a try. A `plan wrong` stop
+whose plan still holds, as when your session died, takes Reopen instead.
 
 **Base.** A check red on the head of the repo's default branch, unless the PR
 is the base fix itself: an engineer opens `base-fix-<repo>-<n>`, an

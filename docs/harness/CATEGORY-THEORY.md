@@ -357,7 +357,10 @@ Before its edge, each line meets one total table, the run's lifecycle
 A stop freezes the run: it writes the standing and nothing else, so its
 questions, tasks and place survive. A `reopened` thaws it, and an
 await the spans emptied while it was stopped is left then. No row leaves
-`RunFinished`. A new standing is a column, a new event one row.
+`RunFinished`. A new standing is a column, a new event one row. A stopped
+child is reopened from its lead: the child's `reopened`, then the lead's
+`Resumed`, so the lead's view of it matches its own standing (Child view,
+below).
 
 ## The principles we build with
 
@@ -449,6 +452,7 @@ otherwise. Names are the current test names.
 | Total lifecycle | each effect has one row in each standing | `Run/LifecycleSpec.hs` "has one row for each effect in each standing"; `-Wall -Werror` refuses a missed event |
 | Freeze | a stop then a reopen leaves the run as it was; while stopped, nothing the run takes moves it | `FoldSpec` `a_stop_then_reopen_leaves_the_run_as_it_was`, `a_log_with_a_stop_and_reopen_is_a_fold`, `while_stopped_no_event_the_run_takes_moves_it` |
 | Reopen | a reopen takes any stopped run back to live; nothing leaves a finished run | `LifecycleSpec` "takes a stopped run back to live on a reopen, whatever stopped it", "never leaves a finished run" |
+| Child view | a lead sees a child live exactly while the child's own log stands active, whatever order the spawn, stops, triages and reopens come in | `Run/Work/TaskSpec.hs` "agrees: the lead sees each child live exactly while the child's own log stands active" |
 | Total fold | an event with no edge where the run is gets a `Refusal`, never a throw | `FoldSpec` "refuses an event with no edge where the run is"; `-Wall -Werror` refuses a missed case |
 | Dense seq | a run's seqs run densely from 1 | the store throws on a gap or duplicate ([Events.hs][store]) |
 | Round trip | an event's row decodes to what was encoded, for every event type | `Data/Payload/EventSpec.hs` `envelope_row_round_trips`, `dump_line_round_trips` (through `state dump`'s line), each labelled by event type |
