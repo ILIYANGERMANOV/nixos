@@ -62,8 +62,8 @@ The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/
 [`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 The work graph has caps of its own, per plan and per slice or reviewer, not
-per step. `state render fuel --role <role>` prints a lead's caps after its
-meters: the engineer's per slice, the review-lead's per reviewer.
+per step. `state render fuel --role <role>` prints a role's Fuel rows,
+caps included: the engineer's per slice, the review-lead's per reviewer.
 
 The caps by Fuel:
 

@@ -172,7 +172,7 @@ reviewAgents = byLevel agentsAt
   where
     agentsAt level =
         if any (sweptAlone level) (tiers SweepClean Trivial)
-            then "`state reviewers`, or the Low sweep"
+            then "`state reviewers`, or the sweep"
             else "`state reviewers`, one per group"
 
 {- | The locked reviewers, one per lane, in lane order. Low on a trivial

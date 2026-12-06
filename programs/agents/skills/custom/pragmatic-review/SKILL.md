@@ -96,7 +96,7 @@ of one review: how many, and how often each one is respawned.
 | Retries per reviewer | up to 1 | up to 1 | up to 2 |
 | Successors per reviewer | up to 1 | up to 2 | up to 3 |
 | Requirement groups | up to 1 | up to 4 | all |
-| Review agents | `state reviewers`, or the Low sweep | `state reviewers`, one per group | `state reviewers`, one per group |
+| Review agents | `state reviewers`, or the sweep | `state reviewers`, one per group | `state reviewers`, one per group |
 | Full review of a fix to | data model, auth | data model, auth | interface, data model, auth |
 | Large fix widens on | rewritten history | rewritten history | history, size, file count |
 
