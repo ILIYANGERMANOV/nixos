@@ -282,6 +282,8 @@ review pipeline must treat it as code under review. OpenCode can skip it with
     as a lead.
   - OpenCode writes no transcript file. A session has no `transcript_path`
     and no transcript artifact.
+  - The adapter reports no `launch_dir`: a run has no origin, so a relay
+    would start its successor in the run's worktree. OpenCode never relays.
   - A subagent's tokens count only the model calls this OpenCode process
     saw.
   - No hook runs when a request fails for good or a session ends: OpenCode

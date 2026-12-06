@@ -269,7 +269,8 @@ data HookEvent
     deriving stock (Eq, Show)
 
 {- | A hook's caller; a hook naming an empty session names none. The harness
-running the session, and the session's transcript when it names one.
+running the session, the session's transcript and the directory it was
+launched in, each when the harness names one.
 -}
 data Call = Call
     { session :: Maybe SessionId
@@ -277,6 +278,7 @@ data Call = Call
     , agent :: Maybe Agent
     , harness :: Harness
     , transcript :: Maybe AbsPath
+    , launchDir :: Maybe AbsPath
     }
     deriving stock (Eq, Show)
 
@@ -325,6 +327,7 @@ sessionOf call opened =
     Session
         { harness = call.harness
         , transcript = call.transcript
+        , launchDir = call.launchDir
         , trigger = ByHarness opened.source
         , model = opened.model
         }
@@ -342,6 +345,7 @@ initSession call logged = case call.session of
                 Session
                     { harness = call.harness
                     , transcript = call.transcript
+                    , launchDir = call.launchDir
                     , trigger = ByInit
                     , model = Nothing
                     }
@@ -400,7 +404,8 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                 <*> o .: "cwd"
                 <*> (o .: "agent" >>= agentOf)
                 <*> (o .: "harness" >>= harnessOf)
-                <*> (o .: "transcript_path" >>= traverse transcriptPath)
+                <*> (o .: "transcript_path" >>= traverse (absolute "transcript_path"))
+                <*> (o .: "launch_dir" >>= traverse (absolute "launch_dir"))
         (o .: "event" :: Parser Text) >>= \case
             "sessionStart" ->
                 SessionStart call
@@ -461,10 +466,10 @@ parseHookEvent input = either (Left . Text.pack) Right $ do
                 )
                 value
     harnessOf raw = maybe (fail "no harness: empty") pure (parseHarness raw)
-    -- Not absolute is no transcript the contract allows: refused, as an unknown source is.
-    transcriptPath raw =
+    -- Not absolute is no path the contract allows: refused, as an unknown source is.
+    absolute key raw =
         maybe
-            (fail ("no absolute normalised transcript_path " <> raw))
+            (fail ("no absolute normalised " <> key <> " " <> raw))
             pure
             (absPath raw)
     named :: (Enum a, Bounded a) => String -> (a -> Text) -> Text -> Parser a

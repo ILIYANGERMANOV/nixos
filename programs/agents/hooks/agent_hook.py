@@ -4,7 +4,7 @@ A hook is a program. It reads one event as JSON on stdin and prints one result
 as JSON on stdout, or nothing, which allows:
 
     stdin:  {event, session, cwd, agent: {id, role} | null, harness, transcript_path,
-             tool, call, input, output, source, request_model, history, context,
+             launch_dir, tool, call, input, output, source, request_model, history, context,
              skill, running, usage, final_message, error_type, detail, reason,
              context_peak_tokens, waits}
     stdout: beforeTool: {decision: allow | deny, reason, context, updatedInput}
@@ -26,7 +26,9 @@ the agent has done so far, so a hook needs no state of its own:
 Every event names the harness that runs the session (`harness`, its
 backend's own constant: `claude-code`, `opencode`) and, as `null` when its
 harness gives none, the session's transcript file (`transcript_path`, an
-absolute path). A sessionStart also names the model it asked for
+absolute path) and the directory the session was launched in (`launch_dir`,
+an absolute path that stays put when the agent's shell changes directory,
+OpenTelemetry's `process.working_directory` of the harness). A sessionStart also names the model it asked for
 (`request_model`, `null` when none).
 
 A beforeTool or afterTool names its tool call (`call`, the harness's own id of
@@ -221,9 +223,9 @@ def watchdog_wait(
 
 @dataclass(frozen=True, slots=True)
 class SessionStart:
-    """A session starts. `transcript` is absolute; it and `model` are None when
-    the harness gives none. Every other event names `harness` and `transcript`
-    too."""
+    """A session starts. `transcript` and `launch_dir` are absolute; they and
+    `model` are None when the harness gives none. Every other event names
+    `harness`, `transcript` and `launch_dir` too."""
 
     session: SessionId
     cwd: Path
@@ -232,6 +234,7 @@ class SessionStart:
     harness: Harness
     transcript: Path | None
     model: str | None
+    launch_dir: Path | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +250,7 @@ class BeforeTool:
     history: tuple[str, ...] = ()
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
 
@@ -265,6 +269,7 @@ class AfterTool:
     context: ContextSize | None = None
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
     call: CallId | None = field(default=None, kw_only=True)
 
 
@@ -277,6 +282,7 @@ class AgentStart:
     agent: Agent
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +298,7 @@ class PromptExpansion:
     args: str | None
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,6 +316,7 @@ class AgentStop:
     running: tuple[AgentId, ...]
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
     usage: Usage | None = field(default=None, kw_only=True)
     final_message: str | None = field(default=None, kw_only=True)
     waits: tuple[WatchdogWait, ...] = field(default=(), kw_only=True)
@@ -327,6 +335,7 @@ class AgentError:
     detail: str
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +349,7 @@ class SessionEnded:
     reason: EndReason
     harness: Harness = field(kw_only=True)
     transcript: Path | None = field(default=None, kw_only=True)
+    launch_dir: Path | None = field(default=None, kw_only=True)
     context_peak: int | None = field(default=None, kw_only=True)
 
 
@@ -608,6 +618,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "source": str(source),
             "request_model": None | str() as model,
         }:
@@ -619,6 +630,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 Harness(harness),
                 parse_transcript(transcript),
                 model,
+                launch_dir=parse_launch_dir(launch_dir),
             )
         case {
             "event": "beforeTool",
@@ -627,6 +639,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "tool": str(tool),
             "call": None | str() as call,
             "input": dict() as tool_input,
@@ -642,6 +655,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 tuple(as_str(command) for command in history),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
                 call=None if call is None else CallId(call),
                 usage=parse_usage(usage),
             )
@@ -652,6 +666,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "tool": str(tool),
             "call": None | str() as call,
             "input": dict() as tool_input,
@@ -668,6 +683,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 parse_context_size(context),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
                 call=None if call is None else CallId(call),
             )
         case {
@@ -677,6 +693,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
         }:
             return AgentStart(
                 SessionId(session),
@@ -684,6 +701,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 parse_subagent(agent),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
             )
         case {
             "event": "promptExpansion",
@@ -692,6 +710,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "skill": str(skill),
             "args": str() | None as args,
         }:
@@ -703,6 +722,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 args,
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
             )
         case {
             "event": "agentStop",
@@ -711,6 +731,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "running": list() as running,
             "usage": usage,
             "final_message": None | str() as final_message,
@@ -723,6 +744,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 tuple(AgentId(as_str(agent_id)) for agent_id in running),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
                 usage=parse_usage(usage),
                 final_message=final_message,
                 waits=tuple(parse_wait(wait) for wait in waits),
@@ -734,6 +756,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": agent,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "error_type": str(kind),
             "detail": str(detail),
         }:
@@ -745,6 +768,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 detail,
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
             )
         case {
             "event": "sessionEnded",
@@ -753,6 +777,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
             "agent": None,
             "harness": str(harness),
             "transcript_path": transcript,
+            "launch_dir": launch_dir,
             "reason": str(reason),
             "context_peak_tokens": peak,
         }:
@@ -762,6 +787,7 @@ def parse_event(text: str) -> Event:  # noqa: PLR0911 - one return per event
                 EndReason(reason),
                 harness=Harness(harness),
                 transcript=parse_transcript(transcript),
+                launch_dir=parse_launch_dir(launch_dir),
                 context_peak=parse_count(peak),
             )
         case _:
@@ -792,15 +818,23 @@ def parse_subagent(agent: Json) -> Agent:
 def parse_transcript(transcript: Json) -> Path | None:
     """A session's transcript file: an absolute, normalised path, or None when
     there is none. The kernel refuses any other, so it is refused here."""
-    match transcript:
+    return optional_abs_path(transcript, "transcript path")
+
+
+def parse_launch_dir(launch_dir: Json) -> Path | None:
+    """The directory the session was launched in, taken as `parse_transcript`
+    takes a path."""
+    return optional_abs_path(launch_dir, "launch dir")
+
+
+def optional_abs_path(path: Json, what: str) -> Path | None:
+    match path:
         case None:
             return None
-        case str() if absolute_normalised(transcript):
-            return Path(transcript)
+        case str() if absolute_normalised(path):
+            return Path(path)
         case _:
-            raise ValueError(
-                f"not an absolute normalised transcript path: {transcript!r}"
-            )
+            raise ValueError(f"not an absolute normalised {what}: {path!r}")
 
 
 def absolute_normalised(path: str) -> bool:
@@ -901,6 +935,7 @@ def emit_event(event: Event) -> str:  # noqa: PLR0911 - one return per event
         "agent": emit_agent(caller(event)),
         "harness": event.harness,
         "transcript_path": None if event.transcript is None else str(event.transcript),
+        "launch_dir": None if event.launch_dir is None else str(event.launch_dir),
     }
     match event:
         case AgentStart():

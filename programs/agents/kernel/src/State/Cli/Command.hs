@@ -1203,7 +1203,7 @@ commandInfo steps scope =
     relaySuccessor =
         sub
             "successor"
-            "Whether a successor session may start, recorded: exit 0 lets the launcher start it"
+            "Whether a successor session may start, recorded: exit 0 lets the launcher start it, in the directory its successor dir: line names"
             ( ( \name tmux platform -> RelaySuccessor <$> (Successor <$> name <*> tmux <*> platform)
               )
                 <$> launcherField

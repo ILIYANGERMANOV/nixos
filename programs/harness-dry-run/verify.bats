@@ -161,7 +161,7 @@ a_10x_root() {
 fired() {
   jq -nc --arg cwd "$PWD" --arg transcript "$dir/transcript" \
     '{session: "s1", cwd: $cwd, agent: null, harness: "claude-code",
-      transcript_path: $transcript} + '"$2" | state-hook "$1" >/dev/null
+      transcript_path: $transcript, launch_dir: $cwd} + '"$2" | state-hook "$1" >/dev/null
 }
 
 # A 10x run at its fan-out over the toy's two tasks on epic/toy, task t1's

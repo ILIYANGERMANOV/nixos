@@ -65,7 +65,7 @@ spec = describe "state-hook over the doubles" $ do
                 (said.code, said.err) `shouldBe` (0, [])
                 contextOf said `shouldSatisfy` maybe False ("step: gather" `Text.isInfixOf`)
 
-            it "logs the session's start, by its harness, transcript and source" $ \world -> do
+            it "logs the session's start, by its harness, transcript, launch dir and source" $ \world -> do
                 _ <- drive world [Record ["fuel.set", "balanced"]]
 
                 said <- hook world "resume" sessionStart
@@ -78,6 +78,7 @@ spec = describe "state-hook over the doubles" $ do
                                         ( Session
                                             (Harness "claude-code")
                                             (absPath transcriptFile)
+                                            (absPath "/work")
                                             (ByHarness Startup)
                                             Nothing
                                         )

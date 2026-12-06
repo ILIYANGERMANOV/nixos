@@ -3790,6 +3790,40 @@ spec = describe "the state binary" $ do
                         )
                         `shouldBe` (True, [])
 
+            describe "name the directory a relayed successor starts in" $ do
+                it "name where the run's lead was launched, a worktree apart from the run's" $ \repo -> do
+                    launched <- worktreeAt repo (repo.root </> "launched") "launched"
+                    _ <-
+                        initBound
+                            bin
+                            hookBin
+                            launched
+                            Null
+                            repo
+                            ["--notes", repo.notes, "--goal", "ship it"]
+                    _ <- succeeded =<< state bin repo contextHandover
+
+                    relayed <- succeeded =<< state bin repo relaySuccessor
+
+                    relayed `shouldSatisfy` elem ("successor dir: " <> Text.pack launched.work)
+
+                it "name the run's worktree once the launch worktree is gone" $ \repo -> do
+                    launched <- worktreeAt repo (repo.root </> "launched") "launched"
+                    _ <-
+                        initBound
+                            bin
+                            hookBin
+                            launched
+                            Null
+                            repo
+                            ["--notes", repo.notes, "--goal", "ship it"]
+                    _ <- succeeded =<< state bin repo contextHandover
+                    git repo ["worktree", "remove", launched.work]
+
+                    relayed <- succeeded =<< state bin repo relaySuccessor
+
+                    relayed `shouldSatisfy` elem ("successor dir: " <> Text.pack repo.work)
+
             describe "bind each agent to its run, wherever its hooks fire" $ do
                 it
                     "record the main session's worker spawn and hand-back in the run its init bound it to"
@@ -4614,7 +4648,7 @@ transcriptOf :: Repo -> FilePath
 transcriptOf repo = repo.root </> "s1.jsonl"
 
 {- | The neutral hook event of the lead's (a @Null@ agent) or a subagent's
-Claude Code session in the worktree.
+Claude Code session in the worktree, which it was launched in.
 -}
 hookEvent :: Repo -> Value -> [Pair] -> String
 hookEvent = hookEventIn "s1"
@@ -4630,6 +4664,7 @@ hookEventIn session repo agent fields =
               , "agent" .= agent
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptOf repo
+              , "launch_dir" .= repo.work
               ]
                 <> fields
             )
@@ -4652,6 +4687,23 @@ succeeded ran
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: FilePath -> Repo -> IO Text
 startedRun bin repo = startedIn bin repo ["--notes", repo.notes]
+
+-- | A handover as a lead whose context filled makes it.
+contextHandover :: [String]
+contextHandover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+
+-- | What a launcher asks before it starts a successor.
+relaySuccessor :: [String]
+relaySuccessor =
+    [ "relay"
+    , "successor"
+    , "--session-name"
+    , "engineer 1"
+    , "--tmux-session"
+    , "r1"
+    , "--platform"
+    , "linux"
+    ]
 
 -- | 'startedRun' with the user's goal, as a handover needs one.
 goalRun :: FilePath -> Repo -> IO Text

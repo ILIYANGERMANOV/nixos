@@ -1,12 +1,15 @@
 module State.Protocol.RelaySpec (spec) where
 
+import Control.Applicative ((<|>))
 import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust, isNothing)
 import Hedgehog (Gen, assert, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Relay
 import State.Run.Event (
@@ -14,11 +17,15 @@ import State.Run.Event (
     Event (..),
     Handover (..),
     Harness (..),
+    Session (..),
     SessionId (..),
     SpanStart (..),
     TaskRef (..),
  )
 import State.Run.EventGen (
+    absolutePath,
+    genAbsPath,
+    genEvent,
     genSelfResume,
     genStanding,
     genStop,
@@ -36,6 +43,7 @@ import State.Run.SelfResume (
     Successor (..),
     Tokens (..),
  )
+import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (parseNonBlank)
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
@@ -106,6 +114,23 @@ spec = describe "State.Protocol.Relay" $ do
 
         it "relays nothing before any handover" $
             relay RunActive Drained [] `shouldBe` NothingToRelay
+
+    describe "origin" $ do
+        it "is first-wins over the log: origin (a <> b) = origin a <|> origin b"
+            . hedgehog
+            $ do
+                a <- forAll genSessions
+                b <- forAll genSessions
+                cover 5 "a names an origin" (isJust (origin a))
+                cover 5 "only b names an origin" (isNothing (origin a) && isJust (origin b))
+                origin (a <> b) === (origin a <|> origin b)
+
+        it "keeps where the run's lead was first launched over a resumed session's" $
+            origin [startedIn (Just repo), Restarted, startedIn (Just tenX)]
+                `shouldBe` Just repo
+
+        it "names none for a run whose sessions name no launch dir" $
+            origin [startedIn Nothing, Restarted, startedIn Nothing] `shouldBe` Nothing
 
     describe "draining" $ do
         it "drains from a drain_started until the next handover" . hedgehog $ do
@@ -281,6 +306,24 @@ spec = describe "State.Protocol.Relay" $ do
 {- | A log of what a relay reads, among the restarts a session start logs;
 a quarter open with 40 to 60 handovers, about the cap.
 -}
+
+-- | A log of sessions, some naming where they were launched, among other events.
+genSessions :: Gen [Event]
+genSessions =
+    Gen.list
+        (Range.linear 0 6)
+        (Gen.frequency [(3, startedIn <$> Gen.maybe genAbsPath), (1, genEvent)])
+
+-- | A Claude Code session started by @state init@, launched here.
+startedIn :: Maybe AbsPath -> Event
+startedIn dir = SessionStarted (Session (Harness "claude-code") Nothing dir ByInit Nothing)
+
+repo :: AbsPath
+repo = absolutePath "/home/u/repo"
+
+tenX :: AbsPath
+tenX = absolutePath "/home/u/.10x/r1"
+
 genLog :: Gen [Event]
 genLog = do
     bulk <- Gen.frequency [(3, pure 0), (1, Gen.int (Range.linear 40 60))]

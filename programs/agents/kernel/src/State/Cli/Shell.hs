@@ -2435,12 +2435,13 @@ stillAtWork =
 {- | @state relay successor@: whether a successor session may take the
 worktree's run on ("State.Protocol.Relay"), and the launch or refusal
 logged. A refusal exits 2, as does a run with no handover left to relay.
+A launch names the directory the successor starts in ('successorDir').
 -}
 relaySuccessor ::
     (Shell es) => Steps -> Successor -> Eff es (Either Failure Text)
-relaySuccessor steps successor =
-    orNoRun
-        <$> onRun
+relaySuccessor steps successor = do
+    ran <-
+        onRun
             ( \stamp run ->
                 let events = keptEvents run
                     decided = Relay.relay (Fold.standingOf run.state) (drainOf steps run.state) events
@@ -2450,8 +2451,27 @@ relaySuccessor steps successor =
                         [(Cli, SelfResumed step) | step <- Relay.relayLogged successor decided events] of
                         Left refusal -> ([], Left (explainIn run.g run.state refusal))
                         Right (written, _) ->
-                            (map (.envelope) written, relayOutcome run.state.run decided)
+                            ( map (.envelope) written
+                            , (,) (Relay.origin events, worktreeOf run.state.start run.logged)
+                                <$> relayOutcome run.state.run decided
+                            )
             )
+    case orNoRun ran of
+        Left failure -> pure (Left failure)
+        Right ((origin, worktree), text) ->
+            Right . (text <>) . successorDirLine <$> successorDir origin worktree
+  where
+    successorDirLine dir = "successor dir: " <> pathText dir <> "\n"
+
+{- | The directory a successor starts in: the run's origin, where its lead
+was launched, while it is a worktree; else the run's worktree, as for a run
+that names no origin or one whose origin was removed.
+-}
+successorDir ::
+    (Git :> es, RoFileSystem :> es) => Maybe AbsPath -> AbsPath -> Eff es AbsPath
+successorDir origin worktree = case origin of
+    Nothing -> pure worktree
+    Just dir -> isWorktree dir <&> \standing -> if standing then dir else worktree
 
 -- | What @state relay successor@ prints, or why it refuses.
 relayOutcome :: RunId -> Relay.Relay -> Either Failure Text

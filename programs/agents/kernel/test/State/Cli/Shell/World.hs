@@ -680,7 +680,8 @@ fileBytes :: IORef World -> FilePath -> IO (Maybe ByteString)
 fileBytes world path = Map.lookup path . (.disk.files) <$> readIORef world
 
 {- | The neutral hook event of the lead's (a @Null@ agent) or a subagent's
-Claude Code session in the worktree, its transcript 'transcriptFile'.
+Claude Code session in the worktree, its transcript 'transcriptFile',
+launched where the hook fires.
 -}
 hookEvent :: Value -> [Pair] -> LBS.ByteString
 hookEvent = hookEventIn "/work"
@@ -694,6 +695,7 @@ hookEventIn cwd agent fields =
               , "agent" .= agent
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptFile
+              , "launch_dir" .= cwd
               ]
                 <> fields
             )
