@@ -248,6 +248,8 @@ test-suite state-test
     State.Flow.Triage
     State.Golden
     State.Protocol.AdviceGoldenSpec
+    State.Protocol.AdviceLint
+    State.Protocol.AdviceLintSpec
     State.Protocol.AdviceSpec
     State.Protocol.BindingSpec
     State.Protocol.HandbackSpec

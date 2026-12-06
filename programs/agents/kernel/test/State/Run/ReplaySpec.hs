@@ -25,6 +25,7 @@ import State.Cli.Resume qualified as Resume
 import State.Cli.View (showRun)
 import State.Golden (golden)
 import State.Protocol.Advice (advise, nothingRead)
+import State.Protocol.AdviceLint (lint)
 import State.Protocol.Printed (printed)
 import State.Review.Reviewer (ReviewerId (GroupId))
 import State.Run.Event (
@@ -82,6 +83,26 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     childReopenedLead <- runIO (stored "10x-child-reopened")
     childReopened <- runIO (stored "engineer-child-reopened")
+    it "prints for each pinned run an advice no lint rule flags" $
+        [ violation
+        | (graph, rows) <-
+            [ (tenXGraph, childReopenedLead)
+            , (g, childReopened)
+            , (architectGraph, afterOut)
+            , (g, rowsUpTo 14 reopened)
+            , (g, reopened)
+            , (tenXGraph, tenXLog)
+            , (g, midReview)
+            , (g, implemented)
+            , (reviewGraph, awaited)
+            , (reviewGraph, rowsUpTo 10 awaited)
+            , (g, textVerdicts)
+            ]
+        , let state = snd (replayed graph rows)
+        , let advice = advise steps graph nothingRead state
+        , violation <- lint state advice (printed state advice)
+        ]
+            `shouldBe` []
     it
         "replays a lead that reopened its stopped child: the child runs again, waiting on the lead to rejoin it"
         ( golden

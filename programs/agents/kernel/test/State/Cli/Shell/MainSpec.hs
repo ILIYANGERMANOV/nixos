@@ -48,11 +48,14 @@ import State.Run.RunGen (
     loadSteps,
     plainTask,
     refinedTranscript,
+    resumeTail,
     roundTask,
     taskAddArgs,
  )
 import State.Show (timeText, tshow)
-import State.Step.Artifact (shellPath)
+import State.Step.Artifact (Sha (..), shellPath)
+import State.Step.Ship (Sing (SimplifyPR))
+import State.Table qualified as Table
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -665,6 +668,31 @@ spec = describe "state over the doubles" $ do
                                    )
                     loggedEvents world `shouldReturn` untouched
 
+            it
+                "refuses a Simplify hand-back with Simplified: on line 1, its fix showing the trailer last with the head sha"
+                $ \world -> do
+                    _ <- drive world toSimplifyPr
+                    Sha sha <- headOf . (.commits) <$> readIORef world
+                    untouched <- loggedEvents world
+
+                    ran <-
+                        stateIn
+                            world
+                            (encodeUtf8 ("READY Simplified: " <> sha <> "\n"))
+                            ["handback", "pr-simplifier"]
+
+                    -- The shape comes from the simplify_pr task (flows/steps.nix), so the
+                    -- refusal and the task cannot drift apart.
+                    let asked = snd (Text.breakOnEnd "Hand back " (Table.row table SimplifyPR).task)
+                        shape =
+                            Text.replace
+                                "<head sha>"
+                                sha
+                                (Text.dropWhileEnd (== '.') (Text.filter (/= '`') asked))
+                    (ran.code, drop 1 ran.err)
+                        `shouldBe` (2, ["fix: state handback pr-simplifier < <the hand-back, " <> shape <> ">"])
+                    loggedEvents world `shouldReturn` untouched
+
             it "refuses a hand-back that is not UTF-8, with exit 2" $ \world -> do
                 _ <- startedRun world
 
@@ -1022,7 +1050,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the event - the run finished: it takes no more work"
-                                   , "fix: state init --notes \"<notes-dir>\"  # a new run, in a new notes dir"
+                                   , "fix: state init --notes \"<notes>\"  # a new run, in a new notes dir"
                                    ]
                                )
 
@@ -1058,7 +1086,7 @@ spec = describe "state over the doubles" $ do
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -1730,9 +1758,21 @@ spec = describe "state over the doubles" $ do
 
                     answered `shouldBe` ["answered " <> qid]
                     take 1 topNext
-                        `shouldBe` ["RESUME " <> mid <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> mid
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail mid
+                                   ]
                     take 1 midNext
-                        `shouldBe` ["RESUME " <> grand <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> grand
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail grand
+                                   ]
                     grandShown
                         `shouldContain` ["answered:", "  " <> qid <> " Design: which store? - postgres"]
                     answersIn world `shouldReturn` [1, 1, 1]
@@ -1885,7 +1925,8 @@ spec = describe "state over the doubles" $ do
 
                         parked `shouldBe` ["parked " <> qid]
                         take 1 topNext `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
-                        take 1 grandNext `shouldBe` ["PARKED " <> qid <> " after the release"]
+                        take 1 grandNext
+                            `shouldBe` ["PARKED " <> qid <> " after the release - end your turn"]
                         take 1 grandAnswered `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
                         answersIn world `shouldReturn` [1, 1, 1]
 
@@ -2254,6 +2295,21 @@ spec = describe "state over the doubles" $ do
                 take 1 brief `shouldBe` ["## refactor"]
                 brief `shouldSatisfy` (stopRule `isSuffixOf`)
 
+            it "gives each PR-body writer and the ci-fixer the stop rule" $ \world -> do
+                _ <- drive world []
+
+                stopRule <- succeeded =<< state world ["render", "stop-rule"]
+                briefs <-
+                    traverse
+                        (\(role, step) -> succeeded =<< state world ["brief", role, "--section", step])
+                        [ ("pr-describer", "describe")
+                        , ("pr-visualizer", "visual")
+                        , ("pr-simplifier", "simplify_pr")
+                        , ("ci-fixer", "fix_pr")
+                        ]
+
+                briefs `shouldSatisfy` all (stopRule `isSuffixOf`)
+
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
                 $ \world -> do
@@ -2307,17 +2363,14 @@ spec = describe "state over the doubles" $ do
             it "refuses a step runner at no step it runs, with a fix line per step it runs" $ \world -> do
                 _ <- drive world []
 
-                refused <- state world ["brief", "fixer"]
+                refused <- state world ["brief", "review-lead"]
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state brief: brief fixer - the run is at no step the role runs: name the step its prompt works"
-                                   , "fix: state brief fixer --section fix"
-                                   , "fix: state brief fixer --section describe"
-                                   , "fix: state brief fixer --section visual"
-                                   , "fix: state brief fixer --section simplify_pr"
-                                   , "fix: state brief fixer --section fix_pr"
+                                   [ "state brief: brief review-lead - the run is at no step the role runs: name the step its prompt works"
+                                   , "fix: state brief review-lead --section re_review"
+                                   , "fix: state brief review-lead --section review_code"
                                    ]
                                )
 
@@ -2545,9 +2598,9 @@ trivialPath =
             <> [ Record ["skip_refactor.skip"]
                , ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               , Handback "fixer" simplified
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
+               , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrl]
                ]

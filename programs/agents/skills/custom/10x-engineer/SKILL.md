@@ -15,14 +15,12 @@ A hook logs the user's request as the run's goal; if `state resume` shows
 `goal: none`, run the command it prints with the user's original request,
 or ask the user; never `resume <run>`.
 
-**Hooks are best effort.** After a spawn, if `state next` or `state show`
-does not count that worker as running, run `state record <step>.spawned`
-once; a child run's init records its own spawn. A worker's hand-back line
-lands in its own transcript, so the hooks may miss it. After a worker's
-hand-back arrives, pipe it into `state handback <role>` if you recorded its
-spawn by hand, or if `state next` or `state show` still counts that worker
-as running (a `SPAWN` still advised, or an await still waiting on it);
-otherwise never.
+**Hooks are best effort.** A worker's hand-back line lands in its own
+transcript, so the hooks may miss it. If a hook missed: after the spawn, if
+`state next` does not count it running, run `state record <step>.spawned`
+once; at its hand-back, if you recorded its spawn by hand or `state next`
+still counts it running, pipe it into `state handback <role>`; a child run's
+init records its own spawn.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who
 decides; you make their intent real. Every task ends merged, kept (a round on
@@ -104,10 +102,10 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   |---|---|
   | `SPAWN engineer --task <id> background: yes\|no` | Engineers: Spawn |
   | `SPAWN 10x --task <id> background: yes\|no` | Engineers: Spawn, a 10x child |
-  | `RESUME <child> with the answer to <qid>: <a>`, or a fresh agent | Engineers: Resume |
+  | `RESUME <child> with the answer to <qid>: <answer>`, or a fresh agent | Engineers: Resume |
   | `AWAIT ci <PR>...` | Engineers: CI |
-  | `AWAIT children <task>...` | end the turn: a hand-back wakes you |
-  | `AWAIT merge <task\|PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
+  | `AWAIT children: tasks <task>...` | end the turn: a hand-back wakes you |
+  | `AWAIT merge tasks <task>...`, `AWAIT merge <PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
   | `triage: <status>`, `RUN state ask ... - triage:` | Failures |
 
   A child's `state` records its hand-back in your run; `state next` names
@@ -383,7 +381,7 @@ fallback, and tell the user now and in the queue that this PR gives no
 approval wake. A check also red on the head of the default branch: Base.
 
 A fixer's push after the child is done: `state record task <id> ci <url>`,
-the same wait. Red: a fresh fixer per `references/brief.md`, and the same
+the same wait. Red: a fresh ci-fixer per `references/brief.md`, and the same
 check red 2 rounds in a row is stuck (Failures). No check at all is neither:
 a `CONFLICTING` PR gets no CI, so rebase it; else a recorded answer or ruling
 on going without CI stands, or `state ask --kind <K>` it. Green: `state record task <id> review <url>`,
@@ -448,7 +446,7 @@ yours and the children's, IMPORTANT ones first, each in bold.
   Its "Decided without you" rolls up every child PR's IMPORTANT rulings, in
   bold, the same way.
   Add its task (Breakdown) with `--base on_default --branch epic/<name>`
-  and a `--worktree`, so a fixer can rebase it. Join the merged children's
+  and a `--worktree`, so a ci-fixer can rebase it. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
   CI, the queue and the merge loop like any PR: the user reviews it and
   approves. Its queue entry summarises per child: PR link, what, rulings.
@@ -552,9 +550,9 @@ with the session, so:
 3. With `restarted` logged, `state next` prints `RESUME` for each child that
    lost its agent: `state record resumed <child>`, then a fresh agent of the
    role it names, with its spawn prompt; its `state init` line resumes its
-   run. A fixer whose `<head>` is no longer the live head pushed: a rebase
+   run. A ci-fixer whose `<head>` is no longer the live head pushed: a rebase
    takes Rebase in
-   `${CLAUDE_SKILL_DIR}/references/merge.md`, any other CI; any other fixer: a
+   `${CLAUDE_SKILL_DIR}/references/merge.md`, any other CI; a fixer: a
    fresh one. A lost session costs no try: each child keeps its run.
 4. Act on the held wakes of each task with no agent, and on each approval of
    a `review` task. Ask every pending question again, resend the queue, and

@@ -1,5 +1,5 @@
 { role }:
 {
-  description = "Runs the preloaded refactor skill on a diff without changing behaviour, then checks, commits and pushes.";
+  description = "Refactors a diff without changing behaviour: applies the small items, checks, commits and pushes, and hands back the big ones as proposals.";
   instructions = [ (role ./role.md) ];
 }

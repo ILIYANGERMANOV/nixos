@@ -143,13 +143,13 @@ spec = describe "the texts that need no run" $ do
 
         it "is the role's sections, for every section, in order" $
             mapM
-                (briefSection steps (AgentRole "fixer"))
-                [StateName "fix", StateName "describe"]
+                (briefSection steps (AgentRole "review-lead"))
+                [StateName "review_code", StateName "re_review"]
                 `shouldSatisfy` either
                     (const False)
                     ( \texts ->
                         concatMap headings texts
-                            == ["## fix", "## describe"]
+                            == ["## review_code", "## re_review"]
                     )
 
         it "gives a review lane role only the review_group section" $
@@ -169,7 +169,7 @@ spec = describe "the texts that need no run" $ do
                     [ "hooks:\n"
                     , "  gather/research.spawned: the spawn hook, as the lead spawns a researcher\n"
                     , "  gather/research.handed_back: the handback hook, at its hand-back\n"
-                    , "  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never\n"
+                    , "  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn\n"
                     ]
 
         it "lists the run's gaps, oldest first, each after its seq" $

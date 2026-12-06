@@ -1,5 +1,5 @@
 not_started
-  fix: state init --notes "<notes-dir>"
+  fix: state init --notes "<notes>"
 started_twice
   fix: state next
 other_run
@@ -9,7 +9,7 @@ after_stop
 not_stopped
   fix: state init --resume r7f2
 after_finish
-  fix: state init --notes "<notes-dir>"  # a new run, in a new notes dir
+  fix: state init --notes "<notes>"  # a new run, in a new notes dir
 no_edge
   fix: state record gather.enough
   fix: state record gather.interview

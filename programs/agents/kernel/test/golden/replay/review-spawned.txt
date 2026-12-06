@@ -9,11 +9,10 @@ reviewers:
 == state next
 RUN wait for each reviewer
   at review_agents: 0 of 2 reviewers done
-  the await ends by itself once every reviewer is done
-  spawn every reviewer SPAWN names, each as the <role> it names, in the foreground, and wait for each: a background child dies when you hand back
+  next: the await ends by itself once every reviewer is done
+  spawn every reviewer SPAWN names, each as the role it names, in the foreground, and wait for each: a background child dies when you hand back
   each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
-  spawns are recorded by the hook, best effort: after a spawn, if state next or state show does not count that worker as running, run state reviewer spawned <id> once
-  hand-backs are recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback <role> --reviewer <id> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state reviewer spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role> --reviewer <id>
   options:
     wait for each reviewer - you spawned them in the foreground: each hand-back is recorded as it returns, then state next
   fuel: balanced

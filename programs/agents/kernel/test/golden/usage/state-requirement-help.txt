@@ -1,6 +1,6 @@
 Usage: state requirement COMMAND
 
-  Add, change or drop a requirement, by its id R<n>
+  Add, change or drop a requirement, by its id R<number>
 
 Available options:
   -h,--help                Show this help text

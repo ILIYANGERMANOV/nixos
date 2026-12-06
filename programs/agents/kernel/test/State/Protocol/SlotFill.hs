@@ -2,20 +2,14 @@
 line runs as written: a free-text value holds a space, which a quoted slot
 keeps one word.
 -}
-module State.Protocol.SlotFill (fill, fillWith, filler) where
+module State.Protocol.SlotFill (fill, filler) where
 
 import Data.Text (Text)
-import Data.Text qualified as Text
-import State.Protocol.Record (Slot (..), slotName)
+import State.Protocol.Record (Slot (..), fillWith)
 
 -- | The line with each slot filled by 'filler'.
 fill :: Text -> Text
-fill = fillWith filler
-
--- | The line with each slot filled by this value of it.
-fillWith :: (Slot -> Text) -> Text -> Text
-fillWith value line =
-    foldr (\s -> Text.replace (slotName s) (value s)) line [minBound .. maxBound]
+fill = fillWith (Just . filler)
 
 -- | A value an agent would give the slot.
 filler :: Slot -> Text
