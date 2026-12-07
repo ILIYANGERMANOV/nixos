@@ -2644,7 +2644,7 @@ explain g fuel at = \case
                 "epic_unmerged"
                 ( "epic "
                     <> epicNameText epic
-                    <> " has not merged: its final PR takes the merge loop as its own task, and the run ends after it merges"
+                    <> " has not merged: its final PR takes the merge loop as the lead's own step, never a task, and the run ends after it merges"
                 )
                 ( "state epic merged "
                     <> epicNameText epic

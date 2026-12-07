@@ -242,9 +242,8 @@ branch starts from, one of:
 A bare branch name as `--base` is refused, and so are the task ids `head`
 and `none`. An id the run ever used, dropped included, is refused too: pick
 a fresh one. Then `state record breakdown.done` closes the breakdown over the
-tasks added. A task outside it, a base fix or an epic's final PR, joins
-mid-run with `state task add`. The final PR's task has base `on_default`
-and branch `epic/<name>`.
+tasks added. A base fix outside it joins mid-run with `state task add`.
+An epic's final PR is never a task: you open it yourself (Epics).
 
 ### Engineers
 
@@ -404,12 +403,12 @@ yours and the children's, IMPORTANT ones first, each in bold.
   `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
 - Child PRs target `epic/<name>` and take the merge loop.
 - Children of a later wave branch from the epic.
-- After the last child, open the final PR to `main` with `pr-description`. It
+- After the last child, open the final PR to `main` yourself with
+  `pr-description`: it is your own step, never a task or a child, as it holds
+  no code of its own. It
   lists every `Closes #n`, since issues auto-close only on the default branch.
   Its "Decided without you" rolls up every child PR's IMPORTANT rulings, in
-  bold, the same way.
-  Add its task (Breakdown) with `--base on_default --branch epic/<name>`
-  and a `--worktree`, so a ci-fixer can rebase it. Join the merged children's
+  bold, the same way. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
   CI, the queue and the merge loop like any PR: the user reviews it and
   approves. It is never `delivered`: it waits in review until it merges.
