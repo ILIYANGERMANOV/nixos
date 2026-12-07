@@ -53,6 +53,7 @@ import State.Cli.Shell.World (
     putFile,
     removeFile,
     removeWorktree,
+    reviewedHandover,
     runOf,
     sessionStart,
     spawnResultOf,
@@ -65,6 +66,7 @@ import State.Cli.Shell.World (
     tenXAtFanOutBy,
     toImplement,
     unknownType,
+    unreviewedHandover,
  )
 import State.Golden (golden)
 import State.Protocol.Hook (Called (..))
@@ -1037,15 +1039,6 @@ digestRun world = do
         succeeded
             =<< state world (reviewedHandover "half")
     pure run
-
--- | A context handover with this summary, its next step "go on", its index not yet reviewed.
-unreviewedHandover :: Text -> [Text]
-unreviewedHandover summary =
-    ["handover", "--reason", "context", "--summary", summary, "--next", "go on"]
-
--- | 'unreviewedHandover', its index reviewed.
-reviewedHandover :: Text -> [Text]
-reviewedHandover summary = unreviewedHandover summary <> ["--reviewed"]
 
 -- | The seq the command logs at, once it succeeded.
 registered :: IORef World -> [Text] -> IO Int

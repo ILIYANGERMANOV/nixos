@@ -2,6 +2,7 @@
 module State.Run.EventGen (
     genEnvelope,
     genEvent,
+    genAgentGone,
     genStop,
     genAction,
     genStanding,
@@ -252,6 +253,7 @@ genEvent =
                     <*> genPath
                 )
         , Resumed <$> genRunId <*> Gen.maybe genTaskRef
+        , Gone <$> genRunId <*> genAgentGone
         , HandedBack <$> genRunId <*> Gen.maybe genTaskRef <*> genSaid
         , TaskMoved <$> genTaskRef <*> genTaskState
         , Held <$> genTaskRef <*> (Url <$> genText)
@@ -1093,6 +1095,10 @@ genDigest = Digest <$> genHex 16
 
 genHex :: Int -> Gen Text
 genHex n = Gen.text (Range.singleton n) (Gen.element ("0123456789abcdef" :: String))
+
+-- | Why a child's agent is gone: its own handover, or the lead's release.
+genAgentGone :: Gen AgentGone
+genAgentGone = Gen.choice [HandoverBy <$> Gen.enumBounded, Released <$> genOneLine]
 
 genStop :: Gen Stop
 genStop = Stop <$> Gen.enumBounded <*> genText

@@ -40,6 +40,7 @@ module State.Run.Work.Task (
     spawned,
     resumed,
     handedBack,
+    gone,
     moved,
     holds,
     held,
@@ -80,6 +81,7 @@ import State.Category.Fuel (Fuel, always)
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Run.Ask (OneLine, Weight (..), oneLineText, rulingPrefix)
 import State.Run.Event (
+    AgentGone,
     Base,
     Child (..),
     ChildTask (..),
@@ -315,6 +317,10 @@ spawned stamp asking child = first WorkRefused . Work.spawned kind stamp asking 
 -- | The 10x resumes a child that waits on it, or reopens a stopped one ('Work.resumed').
 resumed :: Fuel -> Stamp -> RunId -> TaskWork -> Either Refusal TaskWork
 resumed fuel stamp run = first WorkRefused . Work.resumed kind fuel stamp run
+
+-- | A child's agent gone, its run live ('Work.gone').
+gone :: RunId -> AgentGone -> TaskWork -> Either Refusal TaskWork
+gone run cause = first WorkRefused . Work.gone kind run cause
 
 -- | A child's hand-back ('Work.handedBack').
 handedBack :: RunId -> Said -> TaskWork -> Either Refusal TaskWork

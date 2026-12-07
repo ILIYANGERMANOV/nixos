@@ -83,6 +83,7 @@ effectOf = \case
     Spawning _ -> Works
     Spawned _ -> Works
     Resumed _ _ -> Works
+    Gone _ _ -> Works
     HandedBack {} -> Works
     TaskMoved _ _ -> Works
     Held _ _ -> Works

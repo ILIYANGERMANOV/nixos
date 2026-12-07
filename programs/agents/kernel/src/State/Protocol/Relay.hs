@@ -74,6 +74,7 @@ import Data.Text (Text)
 import Numeric.Natural (Natural, minusNaturalMaybe)
 import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
+import State.Protocol.Record (failedCommand, goneCommand)
 import State.Role (leads)
 import State.Run.Event (
     Envelope (..),
@@ -385,12 +386,19 @@ spawnHeldText mode ending = \case
         "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: "
             <> drainFix
 
--- | How a lead in handover mode ends its drain: its successor session takes on the work it holds back.
+{- | How a lead in handover mode ends its drain: its successor session takes
+on the work it holds back. An agent that ended with no hand-back no hook
+saw is released by hand, or the drain never ends.
+-}
 drainFix :: Text
 drainFix =
     "let the agents at work hand back, run "
         <> quotedHandover
-        <> " unless it is recorded, then run what `state next` prints: it ends this session"
+        <> " unless it is recorded, then run what `state next` prints: it ends this session. Release an agent that ended with no hand-back: a worker with `"
+        <> failedCommand "state handback <role>"
+        <> "`, a child lead with `"
+        <> goneCommand "<child run>"
+        <> "`"
 
 {- | The command that ends a session that handed its run over, and what
 running it means: the launch line, else @state show@ and who resumes.

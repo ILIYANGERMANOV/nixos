@@ -68,6 +68,7 @@ Available commands:
   acted                    <task> <url>
   spawning                 <task>
   resumed                  <child run>
+  gone                     <child run> <why>
   merge.done               <pr-url>
   merge.next_round         no arguments
   gather.enough            no arguments

@@ -1732,6 +1732,59 @@ spec = describe "state over the doubles" $ do
                             recorded (planned <> advised) `shouldBe` transcript
                             filter (== "asked") <$> loggedEvents world `shouldReturn` []
 
+            it
+                "resumes a child that asked, was resumed, then lost its agent as a fresh agent, with the answer"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                    child <- childRun world parent "/child" "t1"
+                    qid <- askedQId world ["--kind", "Design", "--to", "user", "which", "store?"]
+                    atWorktree world "/work"
+                    _ <- succeeded =<< state world ["answer", qid, "postgres"]
+                    _ <- succeeded =<< state world ["record", "resumed", child]
+                    _ <-
+                        succeeded =<< state world ["record", "gone", child, "its", "session", "closed"]
+
+                    advised <- succeeded =<< state world ["next"]
+
+                    take 1 advised
+                        `shouldBe` [ "RESUME "
+                                        <> child
+                                        <> " released: its session closed: a fresh engineer with its spawn prompt and the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail child
+                                   ]
+
+            it
+                "resumes a child that asked, was resumed, then handed its run over as a fresh agent, with the answer"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                    child <- childRun world parent "/child" "t1"
+                    qid <- askedQId world ["--kind", "Design", "--to", "user", "which", "store?"]
+                    atWorktree world "/work"
+                    _ <- succeeded =<< state world ["answer", qid, "postgres"]
+                    _ <- succeeded =<< state world ["record", "resumed", child]
+                    atWorktree world childWorktree
+                    _ <-
+                        succeeded
+                            =<< state
+                                world
+                                ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]
+                    atWorktree world "/work"
+
+                    advised <- succeeded =<< state world ["next"]
+
+                    take 1 advised
+                        `shouldBe` [ "RESUME "
+                                        <> child
+                                        <> " handed over (user): a fresh engineer with its spawn prompt and the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail child
+                                   ]
+
             it "drops a parked task's forwarded question from pending and next" $ \world -> do
                 parent <- tenXAtFanOut world
                 _ <- childRun world parent "/child" "t1"

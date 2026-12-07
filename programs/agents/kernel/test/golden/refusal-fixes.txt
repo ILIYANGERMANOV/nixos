@@ -66,7 +66,7 @@ child_over
   fix: state next
 at_work
   fix: state next  # until its child hands back
-  fix: state retry t1 --why "<why>"  # if its child died: once its stop is recorded in the child's worktree
+  fix: state retry t1 --why "<why>"  # if its child's run cannot go on: once its stop is recorded in the child's worktree
 stop_untriaged
   fix: state ask --kind Stuck --from r7f2 "<question>"
 awaits_user
@@ -88,6 +88,8 @@ no_task_added
   fix: state task add "<id>" "<title>" --base on_default --branch "<branch>" --fuel balanced && state record breakdown.done  # add each task before the breakdown is done
 task_id_taken
   fix: state task add "<id>" "<title>" --base on_default --branch "<branch>" --fuel balanced  # under an id no breakdown names
+untasked_child
+  fix: state next
 task_cycle
   fix: state task change t1 --base on_default --after none  # so it builds on no task of the cycle
 task_dropped
@@ -194,6 +196,10 @@ sql_error
   fix: state sql "SELECT sql FROM sqlite_schema"  # it prints every table and view
 re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
+at_work
+  fix: state next  # until its child hands back
+  fix: state record gone r7f2 "<why>"  # if its agent is gone
+  fix: state retry t1 --why "<why>"  # if its child's run cannot go on: once its stop is recorded in the child's worktree
 unsettled
   fix: state next
 plan_full

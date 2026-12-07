@@ -171,7 +171,7 @@ spec = describe "the texts that need no run" $ do
                     [ "hooks:\n"
                     , "  gather/research.spawned: the spawn hook, as the lead spawns a researcher\n"
                     , "  gather/research.handed_back: the handback hook, at its hand-back\n"
-                    , "  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn\n"
+                    , "  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED \"<why>\" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> \"<why>\", never FAILED\n"
                     ]
 
         it "lists the run's gaps, oldest first, each after its seq" $

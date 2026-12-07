@@ -1,0 +1,6 @@
+[
+{"child":"c1","kind":"handed_over","handover":"user"},
+{"child":"c1","kind":"handed_over","handover":"context"},
+{"child":"c1","kind":"handed_over","handover":"crash"},
+{"child":"c1","kind":"released","why":"its session closed"}
+]

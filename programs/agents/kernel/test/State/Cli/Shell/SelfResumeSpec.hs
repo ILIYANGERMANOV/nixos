@@ -12,9 +12,10 @@ import Data.IORef (IORef)
 import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Numeric.Natural (Natural)
 import State.Cli.Shell.World
-import State.Run.RunGen (breakdownArgs, plainTask)
+import State.Run.RunGen (breakdownArgs, plainTask, resumeTail)
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
@@ -432,6 +433,121 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
 
+    it
+        "drains past a child lead whose agent ended without a hand-back once the lead records it gone, spending no try"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            atWorktree world "/work"
+            drained world
+            _ <- succeeded =<< state world goal
+
+            blocked <- state world handover
+            _ <-
+                succeeded =<< state world ["record", "gone", child, "its", "session", "closed"]
+            shown <- succeeded =<< state world ["show"]
+            passed <- state world handover
+
+            (blocked.code, passed.code) `shouldBe` (2, 0)
+            blocked.err `shouldSatisfy` any ("agents are at work" `Text.isInfixOf`)
+            shown
+                `shouldSatisfy` any
+                    ( ("task t1: child " <> child <> " released: its session closed, tries 1")
+                        `Text.isInfixOf`
+                    )
+
+    it
+        "resumes a tasked child that handed its run over as a fresh agent, and drains past it, spending no try"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            _ <- succeeded =<< state world userHandover
+            atWorktree world "/work"
+
+            advised <- succeeded =<< state world ["next"]
+            shown <- succeeded =<< state world ["show"]
+            drained world
+            _ <- succeeded =<< state world goal
+            passed <- state world handover
+
+            take 1 advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (user): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+            shown
+                `shouldSatisfy` any
+                    (("task t1: child " <> child <> " handed over (user), tries 1") `Text.isInfixOf`)
+            passed.code `shouldBe` 0
+
+    it
+        "prints a tasked child's hand-back after its handover, which its parent takes as held, still resuming it"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            said <- succeeded =<< state world userHandover
+            atWorktree world "/work"
+            let handback =
+                    take 2 (drop 1 (dropWhile (not . Text.isPrefixOf "hand back these lines") said))
+
+            piped <-
+                stateIn world (encodeUtf8 (Text.unlines handback)) ["handback", "engineer"]
+            advised <- succeeded =<< state world ["next"]
+
+            handback `shouldBe` ["AWAIT handover user", "Run: " <> child]
+            piped.code `shouldBe` 0
+            take 1 advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (user): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+
+    it
+        "records a child's repeated handover in its parent as its latest, resuming it once"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            _ <- succeeded =<< state world userHandover
+            _ <- succeeded =<< state world (Text.replace "user" "crash" <$> userHandover)
+            atWorktree world "/work"
+
+            advised <- succeeded =<< state world ["next"]
+            shown <- succeeded =<< state world ["show"]
+
+            filter (Text.isPrefixOf "RESUME ") advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (crash): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+            shown
+                `shouldSatisfy` any
+                    (("task t1: child " <> child <> " handed over (crash), tries 1") `Text.isInfixOf`)
+
+    it "hands a child over whose parent refuses it, printing its lead's release" $ \world -> do
+        parent <- tenXAtFanOut world
+        _ <- succeeded =<< state world ["record", "spawning", "t1"]
+        child <- childRun world parent "/child" "t1"
+        atWorktree world "/work"
+        _ <- succeeded =<< state world ["stop", "failed", "the", "plan", "is", "wrong"]
+        atWorktree world childWorktree
+
+        said <- succeeded =<< state world userHandover
+
+        said
+            `shouldSatisfy` any
+                ( ( "fix: hand back the lines above, with this line for your lead to run: state record gone "
+                        <> child
+                  )
+                    `Text.isPrefixOf`
+                )
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")
@@ -558,16 +674,7 @@ goal :: [Text]
 goal = ["record", "instructed", "goal", "build it"]
 
 handover :: [Text]
-handover =
-    [ "handover"
-    , "--reason"
-    , "context"
-    , "--summary"
-    , "s"
-    , "--next"
-    , "go on"
-    , "--reviewed"
-    ]
+handover = reviewedHandover "s"
 
 -- | The run moved to the engineer's fork of its child review run.
 spawnReview :: [Text]

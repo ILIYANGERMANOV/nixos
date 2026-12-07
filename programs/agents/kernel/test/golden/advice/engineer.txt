@@ -47,7 +47,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 SPAWN researcher background: no
   at gather/research: a step a researcher subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
+  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
   outcomes:
     spawned - back to gather, the gather loop's next round
   fuel: low
@@ -91,7 +91,7 @@ RUN one option below
 SPAWN simplify-plan background: no
   at simplify_plan: a step a simplify-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
   outcomes:
     done - on to standards_plan
   fuel: low
@@ -102,7 +102,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN standards-plan background: no
   at standards_plan: a step a standards-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
   outcomes:
     done - on to align_plan
   fuel: low
@@ -113,7 +113,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN align-plan background: no
   at align_plan: a step an align-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
   outcomes:
     done - on to present
   fuel: low
@@ -199,7 +199,7 @@ RUN one option below
 SPAWN refactorer background: no
   at refactor: a step a refactorer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback refactorer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback refactorer, or echo FAILED "<why>" | state handback refactorer if it died with none
   outcomes:
     done - on to spawn_review
   fuel: low
@@ -236,7 +236,7 @@ Review: `final` goes on to describe, where the pr-describer gets the picked rows
 SPAWN fixer background: no
   at fix: a step a fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer, or echo FAILED "<why>" | state handback fixer if it died with none
   outcomes:
     done - on to re_review
   fuel: low
@@ -247,7 +247,7 @@ Review: one fixer for the picked rows. Fix the picked rows your prompt names.
 SPAWN review-lead background: no
   at re_review: a step a review-lead subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead, or echo FAILED "<why>" | state handback review-lead if it died with none
   outcomes:
     clean - on to describe
     rows - back to pick, the fix loop's next round
@@ -259,7 +259,7 @@ Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last re
 SPAWN pr-describer background: no
   at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer, or echo FAILED "<why>" | state handback pr-describer if it died with none
   outcomes:
     done - on to visual
   fuel: low
@@ -269,7 +269,7 @@ Describe: one pr-describer for R0 and the final round's picked rows. Write row R
 SPAWN pr-visualizer background: no
   at visual: a step a pr-visualizer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer, or echo FAILED "<why>" | state handback pr-visualizer if it died with none
   outcomes:
     done - on to simplify_pr
   fuel: low
@@ -279,7 +279,7 @@ Describe: one pr-visualizer on row V0. Add row V0's visuals to the PR your promp
 SPAWN pr-simplifier background: no
   at simplify_pr: a step a pr-simplifier subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier, or echo FAILED "<why>" | state handback pr-simplifier if it died with none
   outcomes:
     done - on to await_ci
   fuel: low
@@ -300,7 +300,7 @@ Ship: CI on the PR. `green` when every check passes; `red` names the failing che
 SPAWN ci-fixer background: no
   at fix_pr: a step a ci-fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer, or echo FAILED "<why>" | state handback ci-fixer if it died with none
   outcomes:
     done - back to await_ci, the ci loop's next round
   fuel: low
@@ -366,7 +366,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 SPAWN researcher background: no
   at gather/research: a step a researcher subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
+  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
   outcomes:
     spawned - back to gather, the gather loop's next round
   fuel: balanced
@@ -408,7 +408,7 @@ RUN state record skip_refine.run
 SPAWN simplify-plan background: no
   at simplify_plan: a step a simplify-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
   outcomes:
     done - on to standards_plan
   fuel: balanced
@@ -419,7 +419,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN standards-plan background: no
   at standards_plan: a step a standards-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
   outcomes:
     done - on to align_plan
   fuel: balanced
@@ -430,7 +430,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN align-plan background: no
   at align_plan: a step an align-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
   outcomes:
     done - on to present
   fuel: balanced
@@ -516,7 +516,7 @@ RUN one option below
 SPAWN refactorer background: no
   at refactor: a step a refactorer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback refactorer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback refactorer, or echo FAILED "<why>" | state handback refactorer if it died with none
   outcomes:
     done - on to spawn_review
   fuel: balanced
@@ -553,7 +553,7 @@ Review: `final` goes on to describe, where the pr-describer gets the picked rows
 SPAWN fixer background: no
   at fix: a step a fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer, or echo FAILED "<why>" | state handback fixer if it died with none
   outcomes:
     done - on to re_review
   fuel: balanced
@@ -564,7 +564,7 @@ Review: one fixer for the picked rows. Fix the picked rows your prompt names.
 SPAWN review-lead background: no
   at re_review: a step a review-lead subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead, or echo FAILED "<why>" | state handback review-lead if it died with none
   outcomes:
     clean - on to describe
     rows - back to pick, the fix loop's next round
@@ -576,7 +576,7 @@ Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last re
 SPAWN pr-describer background: no
   at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer, or echo FAILED "<why>" | state handback pr-describer if it died with none
   outcomes:
     done - on to visual
   fuel: balanced
@@ -586,7 +586,7 @@ Describe: one pr-describer for R0 and the final round's picked rows. Write row R
 SPAWN pr-visualizer background: no
   at visual: a step a pr-visualizer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer, or echo FAILED "<why>" | state handback pr-visualizer if it died with none
   outcomes:
     done - on to simplify_pr
   fuel: balanced
@@ -596,7 +596,7 @@ Describe: one pr-visualizer on row V0. Add row V0's visuals to the PR your promp
 SPAWN pr-simplifier background: no
   at simplify_pr: a step a pr-simplifier subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier, or echo FAILED "<why>" | state handback pr-simplifier if it died with none
   outcomes:
     done - on to await_ci
   fuel: balanced
@@ -617,7 +617,7 @@ Ship: CI on the PR. `green` when every check passes; `red` names the failing che
 SPAWN ci-fixer background: no
   at fix_pr: a step a ci-fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer, or echo FAILED "<why>" | state handback ci-fixer if it died with none
   outcomes:
     done - back to await_ci, the ci loop's next round
   fuel: balanced
@@ -683,7 +683,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 SPAWN researcher background: no
   at gather/research: a step a researcher subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
+  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
   outcomes:
     spawned - back to gather, the gather loop's next round
   fuel: max
@@ -725,7 +725,7 @@ RUN state record skip_refine.run
 SPAWN simplify-plan background: no
   at simplify_plan: a step a simplify-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
   outcomes:
     done - on to standards_plan
   fuel: max
@@ -736,7 +736,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN standards-plan background: no
   at standards_plan: a step a standards-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
   outcomes:
     done - on to align_plan
   fuel: max
@@ -747,7 +747,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN align-plan background: no
   at align_plan: a step an align-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
   outcomes:
     done - on to present
   fuel: max
@@ -831,7 +831,7 @@ RUN state record skip_refactor.run
 SPAWN refactorer background: no
   at refactor: a step a refactorer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback refactorer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback refactorer, or echo FAILED "<why>" | state handback refactorer if it died with none
   outcomes:
     done - on to spawn_review
   fuel: max
@@ -868,7 +868,7 @@ Review: `final` goes on to describe, where the pr-describer gets the picked rows
 SPAWN fixer background: no
   at fix: a step a fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback fixer, or echo FAILED "<why>" | state handback fixer if it died with none
   outcomes:
     done - on to re_review
   fuel: max
@@ -879,7 +879,7 @@ Review: one fixer for the picked rows. Fix the picked rows your prompt names.
 SPAWN review-lead background: no
   at re_review: a step a review-lead subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead, or echo FAILED "<why>" | state handback review-lead if it died with none
   outcomes:
     clean - on to describe
     rows - back to pick, the fix loop's next round
@@ -891,7 +891,7 @@ Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last re
 SPAWN pr-describer background: no
   at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer, or echo FAILED "<why>" | state handback pr-describer if it died with none
   outcomes:
     done - on to visual
   fuel: max
@@ -901,7 +901,7 @@ Describe: one pr-describer for R0 and the final round's picked rows. Write row R
 SPAWN pr-visualizer background: no
   at visual: a step a pr-visualizer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-visualizer, or echo FAILED "<why>" | state handback pr-visualizer if it died with none
   outcomes:
     done - on to simplify_pr
   fuel: max
@@ -911,7 +911,7 @@ Describe: one pr-visualizer on row V0. Add row V0's visuals to the PR your promp
 SPAWN pr-simplifier background: no
   at simplify_pr: a step a pr-simplifier subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-simplifier, or echo FAILED "<why>" | state handback pr-simplifier if it died with none
   outcomes:
     done - on to await_ci
   fuel: max
@@ -932,7 +932,7 @@ Ship: CI on the PR. `green` when every check passes; `red` names the failing che
 SPAWN ci-fixer background: no
   at fix_pr: a step a ci-fixer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback ci-fixer, or echo FAILED "<why>" | state handback ci-fixer if it died with none
   outcomes:
     done - back to await_ci, the ci loop's next round
   fuel: max
