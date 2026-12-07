@@ -2,7 +2,7 @@
 fills (#649), decided from the run's log alone:
 
 @
-context warn limit   drain_started       handover mode: the lead spawns researchers alone ('spawnRefusal')
+context warn limit   drain_started       handover mode: owed spawns, then researchers alone ('spawnRefusal')
 no agent at work     handover            drain_finished, then the handover (@state handover@)
 state relay          successor_launched, or relay_refused ('relay')
 successor started    session_started, then predecessor_ended
@@ -45,6 +45,7 @@ module State.Protocol.Relay (
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    drainRule,
     drainFix,
     handoverCommand,
     maxChildLeads,
@@ -383,8 +384,20 @@ spawnHeldText mode ending = \case
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
   where
     drainingText =
-        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: "
+        "state: the lead hands its run over, its context past its warn limit: "
+            <> drainRule
+            <> "\nfix: "
             <> drainFix
+
+{- | What a lead that drains may spawn, as every drain text says it: the
+spawns its drain owes ('owing'), then a researcher alone. A text that only
+forbade new work read as forbidding the owed spawn too, so a lead never made
+it and the drain waited on it forever (#669). Once handed over, the lead
+spawns a researcher alone, so its texts keep their own words.
+-}
+drainRule :: Text
+drainRule =
+    "spawn what is already recorded as owed (each task recorded spawning), then nothing new but a researcher"
 
 {- | How a lead in handover mode ends its drain: its successor session takes
 on the work it holds back. An agent that ended with no hand-back no hook
@@ -502,7 +515,9 @@ crossingOf = \case
 crossingText :: Crossing -> Text
 crossingText = \case
     WarnCrossed ->
-        "state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note "
+        "state: context past its warn limit: handover mode, the run drains for its handover: "
+            <> drainRule
+            <> "; let the agents at work hand back and record them, `state note "
             <> tierChoice
             <> "` what a fresh session needs, then run "
             <> quotedHandover

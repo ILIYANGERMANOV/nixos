@@ -17,7 +17,7 @@ git -C <clone> worktree add -b <branch> ~/.10x/<run>/worktrees/<task> origin/<ba
 | `Base:` | `<base>` |
 |---|---|
 | `on_default` | the repo's default branch |
-| `on_epic:<name>` | the epic's branch |
+| an epic's branch | that branch |
 | `on_task:<id>` | the branch of task `<id>` |
 
 The kernel spawns a task only once its deps merge. So `on_task:<id>` fits a
@@ -40,12 +40,18 @@ init` is refused. A named PR's branch that exists locally: reuse the worktree ho
 ## Brief
 
 `~/.10x/<run>/briefs/<task>.md`, with every field. No pasted research: paths.
-Its head is what `state brief engineer --task <id>` prints in the run
-directory, as printed; a retry's or a reopen's is what `state retry` prints.
+The kernel writes its head, never you: in the run directory, run
+
+```sh
+state brief engineer --task <id> >~/.10x/<run>/briefs/<id>.md
+```
+
+then append the sections below with `cat >>`. A retry's or a reopen's head
+is what `state retry` prints, written the same way. A head lost or retyped
+drops its `state init` line: the child then starts a root run yours never
+sees.
 
 ```markdown
-# <task>
-
 <`state brief engineer --task <id>`: the task's fields, then its `state init` line>
 
 ## The user's words
@@ -55,6 +61,11 @@ directory, as printed; a retry's or a reopen's is what `state retry` prints.
 ## Plan
 
 <decided plan: goal, approach, decisions, shared interfaces from the pre-flight>
+
+## Rulings
+
+<each ruling made for this task, an IMPORTANT one as a bold `**IMPORTANT**`
+line: the child copies each into its PR's "Decided without you". Or none.>
 
 ## Acceptance criteria
 

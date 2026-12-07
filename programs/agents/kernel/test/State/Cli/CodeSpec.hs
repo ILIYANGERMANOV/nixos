@@ -472,6 +472,7 @@ constructorSamples given =
         , EpicRefused (Epic.EpicNotOpen epic)
         , EpicRefused (Epic.EpicNotReady epic)
         , EpicRefused (Epic.UnknownEpic epic)
+        , EpicRefused (Epic.EpicUnmerged epic)
         , NoActiveInstruction 7 GoalInstruction [3, 6]
         , NoOpenNeed 8 [EventRef run 2]
         , UnknownItem given.run 9

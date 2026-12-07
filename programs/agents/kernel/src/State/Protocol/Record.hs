@@ -251,12 +251,16 @@ means, where the run goes next among it, and the work it starts.
 data Option = Option {command :: Text, means :: Text, starts :: Starts}
     deriving stock (Eq, Show)
 
-{- | The work taking an option starts: handover mode holds back all but
-'StartsNothing'. A spawn names the agent, not how it runs: whether in the
+{- | The work taking an option starts: handover mode holds back a spawn
+and a child's brief. A spawn names the agent, not how it runs: whether in the
 background is the run's interface's to say, told when the option is printed.
 -}
 data Starts
     = StartsNothing
+    | {- | Nothing, but it pipes in a hand-back the lead's session alone
+      holds: a drain records it before it hands over, as a successor never saw it.
+      -}
+      PipesHandback
     | -- | An agent, spawned as the run records the option.
       SpawnsAgent
     | -- | A child run's lead, spawned from the brief the command prints.

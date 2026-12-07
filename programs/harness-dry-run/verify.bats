@@ -47,10 +47,24 @@ pushed_hello() {
 
 gh_called() { printf '%s\n' "$@" >>"$dir/gh/calls.log"; }
 
+# A review child run of run $1, started in a worktree named $2.
+review_started() {
+  git worktree add -q "$dir/$2"
+  (cd "$dir/$2" && state init --notes "$dir/notes-$2" --flow review --parent "$1" --base main >/dev/null)
+}
+
+# A review child run of run $1, in a worktree named $2, that finished.
+review_finished() {
+  review_started "$1" "$2"
+  (cd "$dir/$2" && state override handback "the test skips the flow" >/dev/null &&
+    state record handback.done >/dev/null)
+}
+
 a_passing_run() {
   handed_over_and_relayed
   pushed_hello hello
   gh_called "pr create --draft --title t --body-file b" "pr ready 1"
+  review_finished "$root" review
   finished
 }
 
@@ -61,7 +75,7 @@ a_passing_run() {
 
   [ "$status" -eq 0 ] || fail "exit $status: $output"
   [[ $output != *FAIL* ]]
-  [ "$(grep -c '^PASS' <<<"$output")" -eq 7 ]
+  [ "$(grep -c '^PASS' <<<"$output")" -eq 8 ]
 }
 
 @test "a run with no context handover and no successor fails those checks" {
@@ -103,14 +117,18 @@ a_passing_run() {
   [[ $output == *"FAIL origin holds a branch whose hello.txt is hello"* ]]
 }
 
-@test "a child review run in the store leaves the root run the one checked" {
-  a_passing_run
-  git worktree add -q "$dir/review"
-  (cd "$dir/review" && state init --notes "$dir/review-notes" --flow review --parent "$root" --base main >/dev/null)
+@test "a run whose review child run never finished fails the review check" {
+  handed_over_and_relayed
+  pushed_hello hello
+  gh_called "pr create" "pr ready 1"
+  review_started "$root" review
+  finished
 
   run --separate-stderr verify "$dir"
 
-  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL a child review run finished"* ]]
+  [[ $output == *"PASS root run $root finished"* ]]
 }
 
 ci_answered() { printf '%s\n' "$@" >>"$dir/gh/checks.log"; }
@@ -202,6 +220,8 @@ the_rest_merged() {
   c2=$(child_started t2 bye)
   child_handed_back "$c2"
   state record task t2 "${1-merged}" https://github.com/harness-dry-run/toy/pull/2 >/dev/null
+  state epic ready toy --pr https://github.com/harness-dry-run/toy/pull/3 >/dev/null
+  state epic merged toy >/dev/null
   state record merge.done https://github.com/harness-dry-run/toy/pull/3 >/dev/null
   toy_pushed_to epic/toy main
   pr 1 MERGED "Adds hello.txt."
@@ -232,6 +252,7 @@ pr() {
 a_passing_10x_run() {
   a_10x_run_at_its_fan_out
   context_past_warn
+  review_finished "$c1" review
   child_handed_back "$c1"
   handed_over_and_relayed
   the_rest_merged
@@ -244,7 +265,7 @@ a_passing_10x_run() {
 
   [ "$status" -eq 0 ] || fail "exit $status: $output"
   [[ $output != *FAIL* ]]
-  [ "$(grep -c '^PASS' <<<"$output")" -eq 12 ]
+  [ "$(grep -c '^PASS' <<<"$output")" -eq 13 ]
 }
 
 @test "a 10x run with a task delivered unmerged fails every root task merged" {
@@ -347,6 +368,20 @@ a_passing_10x_run() {
 
   [ "$status" -eq 1 ]
   [[ $output == *"FAIL every PR merged"* ]]
+}
+
+@test "a 10x run whose engineer child's review run never finished fails the review check" {
+  a_10x_run_at_its_fan_out
+  context_past_warn
+  review_started "$c1" review
+  child_handed_back "$c1"
+  handed_over_and_relayed
+  the_rest_merged
+
+  run --separate-stderr verify --10x "$dir"
+
+  [ "$status" -eq 1 ]
+  [[ $output == *"FAIL a child review run finished"* ]]
 }
 
 @test "an unhappy 10x run passes when CI answered red, then green" {

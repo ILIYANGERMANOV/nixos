@@ -126,9 +126,11 @@ module State.Cli.Shell.World (
     gathered,
     atResearch,
     hookEvent,
+    nextIn,
+    ownWorktreeNamed,
 ) where
 
-import Control.Monad (void, (<=<))
+import Control.Monad (void, (<=<), (>=>))
 import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
 import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -452,12 +454,20 @@ startedIn world argv =
     )
         >>= \case
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
-            [line, _, cd, "next: state next"]
+            [line, _, next]
                 | Just runId <- Text.stripPrefix "started " line
-                , Just top <- Text.stripPrefix "cd " cd -> do
+                , Just top <- ownWorktreeNamed next -> do
                     cdInto world (Text.unpack top)
                     pure runId
             other -> fail ("not started: " <> show other)
+
+-- | The next line of a child run in its own worktree at this path.
+nextIn :: FilePath -> Text
+nextIn top = "next: cd " <> Text.pack top <> " && state next"
+
+-- | The worktree a child's next line names: @next: cd <path> && state next@.
+ownWorktreeNamed :: Text -> Maybe Text
+ownWorktreeNamed = Text.stripPrefix "next: cd " >=> Text.stripSuffix " && state next"
 
 -- | Later calls run in this directory, as a @cd@ moves them: git finds the worktree it is in.
 cdInto :: IORef World -> FilePath -> IO ()

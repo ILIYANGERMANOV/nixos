@@ -276,8 +276,8 @@ environment names another file of that shape for both, such as a
 test-sized one for a probe.
 
 A `state` lead (the top-level session or an `engineer`) enters handover
-mode at its warn limit: it spawns no new work, a researcher at most, lets
-the agents at work hand back, then runs
+mode at its warn limit: it spawns what is already recorded as owed, then
+nothing new but a researcher, lets the agents at work hand back, then runs
 `state note --tier core|useful|archive` and
 `state handover --reason context`, and each `fix:` line a refused handover
 prints. Handover mode may run past the warn limit. The top-level lead then

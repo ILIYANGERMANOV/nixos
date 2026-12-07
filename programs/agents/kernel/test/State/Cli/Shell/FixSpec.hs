@@ -315,6 +315,21 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
             _ <- succeeded =<< state world ["epic", "merged", "auth"]
             fixedAfter world "epic_not_open" ["epic", "ready", "auth", "--pr", prUrl]
 
+        it "epic_unmerged: the run ends once its epic merged" $ \world -> do
+            parent <- tenXAtFanOutOf world [plainTask "t1" []]
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            atWorktree world "/work"
+            _ <- succeeded =<< stateIn world (readyFrom child) ["handback", "engineer"]
+            _ <- succeeded =<< state world ["record", "task", "t1", "merged", prUrl]
+            _ <-
+                succeeded
+                    =<< state world ["epic", "open", "auth", "--repo", "o/r", "--branch", "epic/auth"]
+            _ <- succeeded =<< state world ["epic", "ready", "auth", "--pr", prUrl]
+            fixedAfter world "epic_unmerged" ["record", "merge.done", prUrl]
+            _ <- succeeded =<< state world ["record", "merge.done", prUrl]
+            pure ()
+
         it "task_cycle: a base change on none of the cycle" $ \world -> do
             _ <- tenXAtFanOut world
             fixedAfter world "task_cycle" ["task", "change", "t1", "--base", "on_task:t2"]

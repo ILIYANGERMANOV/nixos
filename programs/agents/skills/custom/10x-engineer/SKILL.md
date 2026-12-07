@@ -225,7 +225,9 @@ open choice is the user's. Log every row, taken or not and why, in the plan's
 
 Add each task, in the plan's order, with `state task add`, its flags as
 `state task add --help` lists them. The title is one line naming the task.
-Pass `--repo` and `--worktree <absolute path>` (`~` expanded).
+Pass `--repo` and `--worktree <absolute path>` (`~` expanded): the path
+`references/brief.md`'s Worktree creates on the task's branch before its
+spawn. Never a `--detach` placeholder, and never removed before its PR merges.
 `--shape round_on:<url>` makes a round task on that PR: its child skips
 `ready`, and its READY settles it `kept`. `--plan parent_decided` marks a
 task whose plan is already settled: its child skips the refine passes and
@@ -242,9 +244,8 @@ branch starts from, one of:
 A bare branch name as `--base` is refused, and so are the task ids `head`
 and `none`. An id the run ever used, dropped included, is refused too: pick
 a fresh one. Then `state record breakdown.done` closes the breakdown over the
-tasks added. A task outside it, a base fix or an epic's final PR, joins
-mid-run with `state task add`. The final PR's task has base `on_default`
-and branch `epic/<name>`.
+tasks added. A base fix outside it joins mid-run with `state task add`.
+An epic's final PR is never a task: you open it yourself (Epics).
 
 ### Engineers
 
@@ -300,7 +301,10 @@ handover` shows handed over: its run is live, its agent gone. `state next`
 prints `RESUME` for it, and it costs no try. A line naming a fresh agent
 (lost at a restart, handed over, released) never takes `SendMessage`: the
 fresh agent gets its spawn prompt and that message, without the answer when
-the line names none. Its `state init` line rejoins the child's run in its worktree. A ruling also goes into its PR
+the line names none. Its `state init` line rejoins the child's run in its
+worktree. A resumed child's reply with no token on line 1 records nothing:
+pipe it into `state handback engineer` with the token its words name as
+line 1 and `Run: <child>` as line 2. A ruling also goes into its PR
 body's "Decided without you". A child whose run stopped is resumed only by
 a reopen: Failures.
 
@@ -366,7 +370,9 @@ Fail the user reports is a comment from the user.
 These run from the first `review` task on, during `engineers` too; the
 `merge` step is what is left once every task settled.
 
-**Review queue.** Send it when no engineer runs, or when no task can start.
+**Review queue.** Only PRs to the default branch join it: an epic child's PR
+merges into its epic without the user's approval.
+Send it when no engineer runs, or when no task can start.
 Merge order, safest first:
 
 ```text
@@ -379,8 +385,9 @@ Merge order, safest first:
 The user approves on GitHub and tells you here. Push one line saying how
 many PRs wait.
 
-**Merge loop.** At each wake, or at once for an epic child, follow
-`${CLAUDE_SKILL_DIR}/references/merge.md`.
+**Merge loop.** At each wake, or at once for an epic child, read and follow
+`${CLAUDE_SKILL_DIR}/references/merge.md`. It merges only with the exact
+`gh pr merge` command merge.md names.
 
 **Next round.** The user wants another round on a task's PR: Round on a PR.
 Work that needs a new plan: `state record merge.next_round` takes the run back
@@ -401,15 +408,16 @@ yours and the children's, IMPORTANT ones first, each in bold.
   `state epic open <name> --repo <owner>/<repo> --branch epic/<name>`.
 - Child PRs target `epic/<name>` and take the merge loop.
 - Children of a later wave branch from the epic.
-- After the last child, open the final PR to `main` with `pr-description`. It
+- After the last child, open the final PR to `main` yourself with
+  `pr-description`: it is your own step, never a task or a child, as it holds
+  no code of its own. It
   lists every `Closes #n`, since issues auto-close only on the default branch.
   Its "Decided without you" rolls up every child PR's IMPORTANT rulings, in
-  bold, the same way.
-  Add its task (Breakdown) with `--base on_default --branch epic/<name>`
-  and a `--worktree`, so a ci-fixer can rebase it. Join the merged children's
+  bold, the same way. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
   CI, the queue and the merge loop like any PR: the user reviews it and
-  approves. Its queue entry summarises per child: PR link, what, rulings.
+  approves. It is never `delivered`: it waits in review until it merges.
+  Its queue entry summarises per child: PR link, what, rulings.
   Once it opens, `state epic ready <name> --pr <url>`, again for a
   replacement final PR; once it merges, `state epic merged <name>`.
 - A parked child holds the final PR. `state ask --kind <K>` once: retry it, ship the rest as a

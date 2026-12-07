@@ -71,7 +71,8 @@ A `state init` line in your prompt starts a review run. Run it alone, as written
 it reads like `state init --notes "/tmp/review-<owner>-<repo>-<slug>/" --flow review --pr "<pr-url>"`,
 or `--base <ref>` for a branch. `<slug>` is the PR number or the branch,
 `/` as `-`, then `-` and the head's short sha, so a new head starts fresh.
-When init prints `cd <path>`, the run has a worktree of its own: run every
+Run init alone, never chained with other commands. When it prints `next:
+cd <path> && state next`, the run has a worktree of its own: run every
 later command as `cd <path> && ...`, `git`, `ctx`, `gh` and `state` alike,
 as your shell stays where it started. `state` removes it at the run's end.
 Loop `state next`, do what it says and record the outcome, until `DONE` or

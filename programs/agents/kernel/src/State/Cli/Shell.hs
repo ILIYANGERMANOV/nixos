@@ -2668,13 +2668,16 @@ reviewIndex beside rows bytesRead written after =
 
 {- | A context handover refused until its caller saw the index its successor
 loads, shown above the fix: exit 2. The fix is its own command line, with
-@--reviewed@.
+@--reviewed@. The first line says the run is not handed over yet: the index
+holds a @handover <ref>@ line, which a lead that read no further took for
+the handover itself.
 -}
 unreviewed :: Text -> Text -> Failure
 unreviewed index fix =
     Showing
         { exit = BadInput
-        , what = "your successor loads the index below"
+        , what =
+            "not handed over yet: review the index below, which your successor loads, then run the fix line, with --reviewed"
         , why =
             "promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over"
         , shown = index
@@ -2701,15 +2704,17 @@ handedOverAdvice run start ending' = \case
     resumeLine = "resume with: " <> resumeInit run <> "\n"
 
 {- | A context handover refused in handover mode while agents are at work:
-exit 2. The lead spawns no new work (a researcher at most) and hands over once
-they hand back, or releases each agent that ended without a hand-back: a
-worker's no hook recorded, a child's.
+exit 2. The lead spawns only what its drain owes ('Relay.drainRule') and
+hands over once they hand back, or releases each agent that ended without a
+hand-back: a worker's no hook recorded, a child's.
 -}
 drainsWhileAtWork :: RunState -> NonEmpty Relay.AtWork -> Failure
 drainsWhileAtWork state agents =
     stillAtWork
         "a fresh session would lose them, so the run drains first"
-        ( "you are in handover mode: spawn no new work (a researcher at most); rerun state handover once these agents hand back: "
+        ( "you are in handover mode: "
+            <> Relay.drainRule
+            <> "; rerun state handover once these agents hand back: "
             <> agentsNamed agents
         )
         (concatMap released agents)
@@ -3560,7 +3565,7 @@ retryPlan state next task retrying why = case (retrying, retryOf retrying state 
                 found
             )
     (Reopen, Left failure) -> case reopenedAlready state task of
-        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief found child)))
+        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief state.epics found child)))
         Nothing -> Left failure
   where
     ruled answer cost after (found, child, stop) =
@@ -4804,14 +4809,14 @@ initRun here args = do
   where
     -- Its own worktree added before the parent takes the child, as the parent's spawned names it.
     opened home principal verb run at sha = do
-        cd <-
+        next <-
             if Just at == ownWorktree home run
                 then fmap (const (cdLine at)) <$> ownWorktreeAdded at sha
-                else pure (Right "")
-        case cd of
+                else pure (Right nextLine)
+        case next of
             Left failure -> pure (Left failure)
             Right line ->
-                fmap (const (runLines verb run <> line <> nextLine))
+                fmap (const (runLines verb run <> line))
                     <$> takenBy principal run at
     -- The run line only once the parent took the child: a refused child binds nothing.
     takenBy principal run at = case principal of
@@ -4886,9 +4891,12 @@ noStateHome =
         "neither XDG_STATE_HOME nor HOME is an absolute path, so it has no place"
         (pure "export HOME, then retry the same state init")
 
--- | The line that names where a run in a worktree of its own runs its commands.
+{- | The next line of a run in a worktree of its own, its @cd@ in the
+command: a lead that chains its next calls behind init in the parent's
+directory would hit the parent run with a bare @cd@ line.
+-}
 cdLine :: AbsPath -> Text
-cdLine at = "cd " <> pathWord (absPathText at) <> "\n"
+cdLine at = "next: cd " <> pathWord (absPathText at) <> " && state next\n"
 
 {- | A child run's own worktree at its path, detached at HEAD, where git
 has none: a retry finds the one it added. A worktree removed by hand, which

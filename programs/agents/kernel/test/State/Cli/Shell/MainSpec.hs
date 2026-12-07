@@ -2225,6 +2225,17 @@ spec = describe "state over the doubles" $ do
                                    , (2, ["state task: unknown_task - task t9 is not in the breakdown"])
                                    ]
 
+            it "briefs a task built on an epic with the epic's branch as its base" $ \world -> do
+                _ <- tenXAtFanOut world
+                _ <-
+                    succeeded
+                        =<< state world ["epic", "open", "toy", "--repo", "o/r", "--branch", "epic/toy"]
+                _ <- succeeded =<< state world ["task", "change", "t1", "--base", "on_epic:toy"]
+
+                brief <- succeeded =<< state world ["brief", "engineer", "--task", "t1"]
+
+                filter ("Base: " `Text.isPrefixOf`) brief `shouldBe` ["Base: epic/toy"]
+
             it "records a task delivered, its PR left open, as its status" $ \world -> do
                 _ <- tenXAtFanOut world
 

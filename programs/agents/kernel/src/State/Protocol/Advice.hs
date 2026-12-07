@@ -960,6 +960,10 @@ someOptions =
 one :: Text -> Text -> NonEmpty Option
 one command means = commandOption command means :| []
 
+-- | The one option that pipes in a hand-back the lead holds.
+piped :: Text -> Text -> NonEmpty Option
+piped command means = Option command means PipesHandback :| []
+
 -- | The budgets that hold the run, in the order they are shown.
 shownBudgets :: OpenGraph -> RunState -> [(Metered, Budget)]
 shownBudgets g state =
@@ -1172,7 +1176,7 @@ atOnce at ended state =
         { unrecorded =
             [ ( task.id
               , Run
-                    ( one
+                    ( piped
                         ("state handback " <> roleText (taskRole task))
                         ( "child "
                             <> runIdText c.child.run
@@ -1422,7 +1426,7 @@ slicesAtOnce ::
     Category.Fuel -> [Ask.Kind] -> Map SliceId (Maybe Text) -> SliceWork -> [Action]
 slicesAtOnce fuel asked unreported work =
     [ Run
-        ( one
+        ( piped
             (pipeHandback slice.id)
             ( sliceText slice.id
                 <> "'s worker ended with no hand-back recorded: pipe it in"
@@ -1789,10 +1793,11 @@ handedOn :: Relay.Ending -> Action
 handedOn = Run . uncurry one . Relay.endingCommand
 
 {- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
-no new work, a researcher alone. While the lead drains, a spawn of any other
+no new work but what its drain owes, a researcher alone. While the lead drains, a spawn of any other
 role, a resume or an option that starts work (a spawn, a child run's brief)
 is held: the run waits on a worker or the child leads at work, and once none
-is, hands over. Its other lines, such as recording a hand-back, stand. The
+is, hands over. Its other lines stand; with no agent at work, they follow
+the handover, but a hand-back to pipe in and the run's end come before it. The
 spawn the drain owes ('Relay.owing') comes first: its task waits on it, as
 the drain waits on the task. Once handed over, the successor takes the run
 on: every line but the run's end gives way to that wait, then the
@@ -1816,7 +1821,13 @@ drained end handing owing workers fans advice =
   where
     (first, rest) = case owedSpawns of
         owed : others -> (owed, others <> mapMaybe kept (advice.action : advice.more))
-        [] -> (fromMaybe waited (kept advice.action), mapMaybe kept advice.more)
+        [] -> case kept advice.action of
+            Just action
+                | nothingAtWork && not (outranksHandover action) ->
+                    (handoverNow, action : keptMore)
+                | otherwise -> (action, keptMore)
+            Nothing -> (waited, keptMore)
+    keptMore = mapMaybe kept advice.more
     owedSpawns = case (handing, owing) of
         (Relay.Drains, Relay.Owes owed) ->
             [ Spawn (taskRole task) (Just (ForTask task.id))
@@ -1831,15 +1842,23 @@ drained end handing owing workers fans advice =
     waited = case (workers, NonEmpty.nonEmpty tasks, handing) of
         (worker : _, _, _) -> AwaitWorker worker
         ([], Just atWork, _) -> AwaitChildren atWork
-        ([], Nothing, Relay.Drains) ->
-            Run
-                ( one
-                    Relay.handoverCommand
-                    "no agent is at work: hand the run over to a fresh session"
-                )
+        ([], Nothing, Relay.Drains) -> handoverNow
         ([], Nothing, Relay.HandedOn) -> handedOn end
-    drainFact =
-        "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
+    -- Draining with no agent at work: nothing to wait on before the handover.
+    nothingAtWork =
+        null workers && null tasks && case handing of
+            Relay.Drains -> True
+            Relay.HandedOn -> False
+    handoverNow =
+        Run
+            ( one
+                Relay.handoverCommand
+                "no agent is at work: hand the run over to a fresh session"
+            )
+    drainFact = case handing of
+        Relay.Drains -> "handover mode, context past its warn limit: " <> Relay.drainRule
+        Relay.HandedOn ->
+            "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
     kept action = case handing of
         Relay.Drains -> idle action
         Relay.HandedOn -> ends action
@@ -1884,8 +1903,28 @@ drained end handing owing workers fans advice =
         AwaitMerge _ -> Nothing
     startsNothing option = case option.starts of
         StartsNothing -> True
+        PipesHandback -> True
         SpawnsAgent -> False
         BriefsChild -> False
+    -- What stands before an idle drain's handover: a hand-back only this
+    -- session holds, an agent at work, the run's end. A step, a question, a
+    -- triage or a wait on CI or a merge is in the log: the successor takes it.
+    outranksHandover = \case
+        Run options -> any ((== PipesHandback) . (.starts)) options
+        Spawn _ _ -> False
+        Ask _ _ -> False
+        Resume _ _ -> False
+        Triage _ _ -> False
+        AwaitAnswer _ -> False
+        OnHold _ _ -> False
+        AwaitOn _ -> False
+        TriageStop {} -> False
+        TriageHandback _ _ -> False
+        AwaitMerge _ -> False
+        AwaitWorker _ -> True
+        AwaitChildren _ -> True
+        Stopped _ -> True
+        Done _ -> True
 
 -- | An outcome in words, as a reader says it: @handed back@.
 outcomeWords :: OutcomeName -> Text
@@ -2538,6 +2577,7 @@ optionMeans start option = case option.starts of
     SpawnsAgent -> option.means <> spawnMode
     BriefsChild -> option.means <> spawnMode
     StartsNothing -> option.means
+    PipesHandback -> option.means
   where
     spawnMode =
         if Set.member Event.Background start.interface
