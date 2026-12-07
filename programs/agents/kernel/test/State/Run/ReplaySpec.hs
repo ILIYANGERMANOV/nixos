@@ -21,8 +21,10 @@ import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
 import State.Category.Graph (OpenGraph)
+import State.Category.Step (eventText)
 import State.Cli.Packet (utf8Bytes)
 import State.Cli.Resume qualified as Resume
+import State.Cli.Shell.World qualified as World
 import State.Cli.View (showRun)
 import State.Golden (golden)
 import State.Protocol.Advice (advise, nothingRead)
@@ -36,11 +38,20 @@ import State.Run.Event (
     StateName (..),
     stepTook,
  )
-import State.Run.Fold (RunState (..), nodeName, replay, unvoided)
+import State.Run.Fold (
+    Refusal (NoEdge),
+    RunState (..),
+    Standing (RunActive, RunFinished),
+    nodeName,
+    replay,
+    standingOf,
+    unvoided,
+ )
 import State.Run.RunGen (architectGraph, g, loadSteps, reviewGraph, tenXGraph)
 import State.Step.Review (Outcome (PickFinal))
+import State.Step.Ship (Outcome (GapsDone))
 import State.Table (Steps)
-import Test.Hspec (Spec, describe, it, runIO, shouldBe)
+import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldNotBe)
 
 spec :: Spec
 spec = describe "an in-flight log, as stored" $ do
@@ -84,6 +95,13 @@ spec = describe "an in-flight log, as stored" $ do
     -}
     childReopenedLead <- runIO (stored "10x-child-reopened")
     childReopened <- runIO (stored "engineer-child-reopened")
+    {- The text-verdicts run above, as the flow before derisk,
+    generalize_plan, cleanup and gaps logged it, with no row of theirs, on
+    through describe, CI and ready.done: a run that finished. The tail is
+    written by hand in the dump's shape.
+    -}
+    beforeDerisk <- runIO (stored "engineer-finished-before-derisk")
+    oldFlowSpec beforeDerisk textVerdicts
     it "prints for each pinned run an advice no lint rule flags" $
         [ violation
         | (graph, rows) <-
@@ -195,6 +213,74 @@ spec = describe "an in-flight log, as stored" $ do
            in nodeName . (.at) <$> replay g (logged <> (final :| []))
                 `shouldBe` Right (StateName "describe")
 
+{- | A log the flow before derisk wrote replays under the current graph up
+to @gather/notes.done@, its last line still on both. Past it, @plan.done@ has
+no edge at derisk: the log is refused, finished or not, and every command
+prints the fix the shell gives a log that does not replay. Such a run holds
+no worktree, so it never revives: a finished one stays over.
+-}
+oldFlowSpec :: Text -> Text -> Spec
+oldFlowSpec old current = describe "a log of the flow before derisk" $ do
+    it "replays cut at gather/notes.done to derisk, the step after it now" $
+        nodeName (snd (replayed g (rowsUpTo 7 old))).at
+            `shouldBe` StateName "derisk"
+    it "is refused at plan.done past gather/notes, finished at ready.done or not" $
+        [refusedAt (rowsUpTo n old) | n <- [9, length (Text.lines old)]]
+            `shouldBe` [Just "plan.done", Just "plan.done"]
+    it
+        "with the new steps' rows put in, its ready.done leaves the run live at gaps, and gaps.done ends it"
+        $ let (logged, _) = replayed g current
+              -- describe.done on to ready.done, then gaps.done.
+              tail' = map (.event) (drop 31 (toList (logOf old))) <> [stepTook GapsDone]
+              renumbered =
+                zipWith
+                    (\n event -> (NonEmpty.last logged) {seq = (NonEmpty.last logged).seq + n, event})
+                    [1 ..]
+                    tail'
+              standings k = case replay g (logged <> NonEmpty.fromList (take k renumbered)) of
+                Right state -> Right (nodeName state.at, standingOf state)
+                Left refused -> Left (show refused)
+           in map standings [5, 6]
+                `shouldBe` [ Right (StateName "gaps", RunActive)
+                           , Right (StateName "out", RunFinished)
+                           ]
+    it
+        "is refused by show and next with the shell's fix, still dumps, and holds no worktree: init starts afresh"
+        $ do
+            world <- World.newWorld
+            run <- World.startedRun world
+            World.editLog
+                world
+                ( \rows ->
+                    foldl
+                        (flip World.appendEvent)
+                        (take 1 rows)
+                        (map (.event) (NonEmpty.tail (logOf old)))
+                )
+            refusals <- traverse (World.refusal world "" . pure) ["show", "next"]
+            refusals
+                `shouldBe` [ ( "state "
+                                <> command
+                                <> ": run "
+                                <> run
+                                <> " does not replay - plan.done - no such arrow out of the end"
+                             ,
+                                 [ "state dump "
+                                    <> run
+                                    <> " prints its events; state init --notes <a new dir> starts afresh"
+                                 ]
+                             )
+                           | command <- ["show", "next"]
+                           ]
+            dumped <- World.succeeded =<< World.state world ["dump", run]
+            length dumped `shouldBe` length (Text.lines old)
+            afresh <- World.startedRun world
+            afresh `shouldNotBe` run
+  where
+    refusedAt rows = case replay g (logOf rows) of
+        Left (NoEdge _ event) -> Just (eventText event)
+        _ -> Nothing
+
 -- | The fixture's rows, as @state dump@ printed them.
 stored :: String -> IO Text
 stored name = Text.readFile ("test/golden/replay/" <> name <> ".jsonl")
@@ -205,11 +291,16 @@ rowsUpTo n = Text.unlines . take n . Text.lines
 
 -- | The run's log, read from the rows as the store reads them, and the run it replays to.
 replayed :: OpenGraph -> Text -> (NonEmpty Envelope, RunState)
-replayed graph rows = case loggedUntil shipped Nothing (map rowOf (Text.lines rows)) of
+replayed graph rows =
+    let logged = logOf rows
+     in (logged, either (error . show) id (replay graph logged))
+
+-- | The run's log, read from the rows as the store reads them.
+logOf :: Text -> NonEmpty Envelope
+logOf rows = case loggedUntil shipped Nothing (map rowOf (Text.lines rows)) of
     Left unread -> error ("a stored row does not read: " <> show unread)
     Right Logged {events = []} -> error "the fixture holds no event"
-    Right Logged {events = first : rest} ->
-        (first :| rest, either (error . show) id (replay graph (first :| rest)))
+    Right Logged {events = first : rest} -> first :| rest
 
 {- | What @state show@, @state next@ and @state resume@ print of the run its
 rows replay to.
