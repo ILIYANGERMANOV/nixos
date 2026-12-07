@@ -156,6 +156,7 @@ steps, never these.
 | [RUN-LOOP](RUN-LOOP.md) | reference | how a run moves, what `state next` prints, the run store, resume |
 | [FLOWS](FLOWS.md) | reference | each flow as a diagram drawn by the kernel, who runs each step, the caps |
 | [GUARDRAILS](GUARDRAILS.md) | reference | Fuel and caps, the stuck rule, the authority table, hooks and guards |
-| [CONTEXT-BASELINE](CONTEXT-BASELINE.md) | reference | each job's first-turn context before the prose cuts, to measure them by |
+| [CONTEXT-BASELINE](CONTEXT-BASELINE.md) | reference | each job's first-turn context before the prose cuts, to measure them by, and the static sizes before and after |
+| [PROSE-GAPS-612](PROSE-GAPS-612.md) | reference | what happened to each prose-rooted gap the prose epic set out to fix |
 
 Only CATEGORY-THEORY assumes category theory. The rest are engineering docs.
