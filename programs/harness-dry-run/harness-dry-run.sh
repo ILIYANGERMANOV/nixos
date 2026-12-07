@@ -250,7 +250,7 @@ first_flow() {
   # Every case as a flat list, so the turns can overlap and still report in
   # case order.
   local n=0 base target
-  local -a labels=() bases=() targets_of=() flows_of=() ats_of=() texts_of=() expects_of=() pids=() binds=() targets
+  local -a labels=() bases=() targets_of=() flows_of=() ats_of=() texts_of=() expects_of=() pids=() binds_of=() targets
   for i in "${!headers[@]}"; do
     base=${headers[i]%, *}
     last=${headers[i]##*, }
@@ -285,7 +285,7 @@ first_flow() {
       [[ -z ${pids[k]} ]] || wait "${pids[k]}" || true
       mapfile -t expect <<<"${expects_of[k]}"
       shown=$(printf '%s | ' "${expect[@]}")
-      verdict=$(judge "$run/cases/$k.jsonl" "${binds[k]}" "${expect[@]}")
+      verdict=$(judge "$run/cases/$k.jsonl" "${binds_of[k]}" "${expect[@]}")
       got=${verdict#*$'\t'}
       verdict=${verdict%%$'\t'*}
       case $verdict in
@@ -296,10 +296,11 @@ first_flow() {
       echo "$verdict ${labels[k]} expected ${shown% | } got $got"
     fi
     if ((s <= n)); then
-      turn_pid= turn_binds=
+      turn_pid=
+      turn_binds=
       first_case "$s" "${bases[s]}" "${targets_of[s]}" "${flows_of[s]}" "${ats_of[s]}" "${texts_of[s]}"
       pids[s]=$turn_pid
-      binds[s]=$turn_binds
+      binds_of[s]=$turn_binds
     fi
   done
   echo "first: $n cases, $pass PASS, $fail FAIL, $error ERROR"
