@@ -195,8 +195,9 @@ allSteps = concatMap stepsOf layers
 their readers stay (ADR 0023), so each old line decodes, and the fold
 replays it. No layer lists them, so none has a row or a state.
 
-The architect's talk once picked @issue@ and @doc@ itself; finalize now
-delivers them. Its pick keeps those two labels here, so an old
+The architect's talk once picked @issue@ and @doc@ itself, and
+@engineer@ for a child's brief; finalize now delivers the first two, and
+prompt writes the brief. Its pick keeps those labels here, so an old
 @architect.issue@ decodes typed: lenient replay drops it as an edge the
 graph lacks, and a strict resume refuses the run.
 -}
@@ -205,7 +206,11 @@ historicalSteps =
     [ AnyStep ReviewLayer (SomeStep Review)
     , AnyStep
         PickLayer
-        (SomeStep (Pick @'Ctx @'[ '("issue", 'Ctx), '("doc", 'Ctx)] "architect"))
+        ( SomeStep
+            ( Pick @'Ctx @'[ '("issue", 'Ctx), '("doc", 'Ctx), '("engineer", 'Ctx)]
+                "architect"
+            )
+        )
     ]
 
 {- | The step outcomes no lead records: a forked child's done, which its

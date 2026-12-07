@@ -7,14 +7,15 @@ stateDiagram-v2
   state "derisk/researchers" as derisk__researchers
   state "derisk/notes" as derisk__notes
   state "derisk/derisk_research" as derisk__derisk_research
+  state "10x/brief" as 10x__brief
   state "review/reviewers" as review__reviewers
   [*] --> fuel
   fuel --> architect: set
   architect --> discuss: discuss
-  architect --> brief: engineer
   architect --> architect__researchers: enough
   architect --> explain: explain
   architect --> derisk: finalize
+  architect --> prompt_kind: prompt
   architect --> architect__research: research
   architect --> review__review_code: review
   architect__researchers --> architect__notes: done
@@ -50,9 +51,13 @@ stateDiagram-v2
   deliver --> architect: notes
   ticket --> architect: written
   doc --> architect: written
-  brief --> architect: adjusted
-  brief --> spawn_delegates: confirmed
+  prompt_kind --> 10x__brief: 10x
+  prompt_kind --> brief: engineer
+  brief --> prompt_how: written
+  prompt_how --> architect: give
+  prompt_how --> spawn_delegates: spawn
   spawn_delegates --> architect: spawned
+  10x__brief --> architect: written
   review__reviewers --> delegates: done
   review__reviewers --> review__reviewers: handed_back
   delegates --> [*]: done

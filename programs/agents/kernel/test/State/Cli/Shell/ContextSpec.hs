@@ -22,12 +22,14 @@ import State.Artifact (
     sha256Text,
  )
 import State.Cli.Shell.World (
+    Act (..),
     Ran (..),
     World (..),
     appendSpan,
     atWorktree,
     delegating,
     draftPr,
+    driveOn,
     editLog,
     hook,
     logged,
@@ -36,6 +38,7 @@ import State.Cli.Shell.World (
     notes,
     putBytes,
     putFile,
+    refinePasses,
     removeFile,
     sessionStart,
     startedIn,
@@ -485,6 +488,33 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             ran <- handover world
 
             ran.code `shouldBe` 0
+
+        it
+            "takes the handover of an architect run whose two finalizes registered two designs"
+            $ \world -> do
+                _ <- startedIn world ["--flow", "architect", "--goal", "design the store"]
+                _ <- succeeded =<< state world ["record", "fuel.set", "balanced"]
+                for_ ["/notes/design-a.md", "/notes/design-b.md"] $ \design -> do
+                    _ <-
+                        driveOn
+                            world
+                            [ Record ["architect.finalize"]
+                            , Record ["derisk.enough"]
+                            , Record ["derisk/notes.done"]
+                            ]
+                    putFile world (Text.unpack design) "a design"
+                    _ <- succeeded =<< state world ["record", "plan.done", design]
+                    _ <- succeeded =<< state world ["next"]
+                    _ <-
+                        driveOn
+                            world
+                            (refinePasses <> [Record ["confirm.confirmed"], Record ["deliver.notes"]])
+                    pure ()
+                designs <- artifactsLogged world
+
+                ran <- handover world
+
+                (designs, ran.code) `shouldBe` (["/notes/design-a.md", "/notes/design-b.md"], 0)
 
     describe "tiers the kernel writes" $ do
         it "logs a plan.done's plan as core" $ \world -> do

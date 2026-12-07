@@ -2155,12 +2155,7 @@ architectRun = describe "the architect's run" $ do
         $ hedgehog
         $ do
             rounds <- forAll (Gen.int (Range.linear 1 4))
-            let forked =
-                    [ Took mempty (pickOf "architect" "engineer")
-                    , stepTook BriefConfirmed
-                    , Spawned (Child (runId "c1") Untasked "/wt/c1")
-                    ]
-                finalizes :: Int -> [Event]
+            let finalizes :: Int -> [Event]
                 finalizes n =
                     concat
                         [ finalized ("design-" <> show i <> ".md")
@@ -2185,7 +2180,7 @@ architectRun = describe "the architect's run" $ do
                     ]
                 forwards n =
                     (\state -> map (forwardRefused state) [QId run 900, QId run 901])
-                        <$> architect (forked <> finalizes n <> asks)
+                        <$> architect (spawnedChild <> finalizes n <> asks)
             forwards rounds === forwards 1
             forwards 1
                 === Right [Right (), Left (NotAllowed (ConfirmedRules (QId run 901) Design))]
@@ -2196,7 +2191,7 @@ architectRun = describe "the architect's run" $ do
             `shouldBe` Right (Out, Nothing)
 
     it
-        "rules on its child's Design question once the brief is confirmed, and refuses its forward to the user"
+        "rules on its child's Design question once its prompt is written, and refuses its forward to the user"
         $ do
             let qid = QId run 9
                 childAsks =
@@ -2207,11 +2202,7 @@ architectRun = describe "the architect's run" $ do
                             (ChildRun (runId "c1"))
                         )
                         mempty
-                briefed =
-                    [ Took mempty (pickOf "architect" "engineer")
-                    , stepTook BriefConfirmed
-                    , childAsks
-                    ]
+                briefed = spawnedChild <> [childAsks]
                 ruling =
                     Proposal
                         (oneLine "sqlite")
@@ -2224,6 +2215,14 @@ architectRun = describe "the architect's run" $ do
             [ruled, forward]
                 `shouldBe` [Right (), Left (NotAllowed (ConfirmedRules qid Design))]
   where
+    -- An engineer's prompt written, and a child spawned on it with no confirm.
+    spawnedChild =
+        [ Took mempty (pickOf "architect" "prompt")
+        , Took mempty (pickOf "prompt_kind" "engineer")
+        , stepTook (BriefWritten "/n/prompt-store.md")
+        , Took mempty (pickOf "prompt_how" "spawn")
+        , Spawned (Child (runId "c1") Untasked "/wt/c1")
+        ]
     architect events =
         replay
             architectGraph

@@ -314,6 +314,11 @@ spawn or ask, by your run's Fuel.
 | Researchers | up to 10 | up to 60 | up to 200 |
 | Discussion questions | up to 50 | up to 200 | up to 500 |
 | Reviewers | up to 2 | up to 10 | up to 30 |
+| Derisk researchers | the skeptic alone | up to 5 | half the open groups |
+| Derisk questions | up to 5 | up to 10 | up to 25 |
+| Questions | up to 10 | up to 20 | up to 50 |
+| Plan rounds | up to 5 | up to 10 | up to 30 |
+| Skippable when trivial | `refine` | none | none |
 
 ## States
 
@@ -322,17 +327,36 @@ Each step is a state; `state next` names the one you are in.
 | State | Run by | Arrows out |
 |---|---|---|
 | fuel | you | set: architect |
-| architect | you | discuss: discuss; doc: doc; engineer: brief; enough: architect/researchers; explain: explain; issue: ticket; research: architect/research; review: review/review_code |
+| architect | you | discuss: discuss; enough: architect/researchers; explain: explain; finalize: derisk; prompt: prompt_kind; research: architect/research; review: review/review_code |
 | architect/researchers | await | done: architect/notes; handed_back: architect/researchers |
 | architect/notes | you | done: review/reviewers |
 | architect/research | researcher | spawned: architect |
 | discuss | you | asked: architect |
 | explain | you | done: architect |
 | review/review_code | review-lead | spawned: architect |
+| derisk | you | enough: derisk/researchers; interview: derisk_interview; research: derisk/derisk_research |
+| derisk/researchers | await | done: derisk/notes; handed_back: derisk/researchers |
+| derisk/notes | you | done: plan |
+| derisk/derisk_research | researcher | spawned: derisk |
+| derisk_interview | you | asked: derisk |
+| plan | you | done: skip_refine |
+| skip_refine | you | run: simplify_plan; skip: present |
+| simplify_plan | simplify-plan | done: generalize_plan |
+| generalize_plan | generalizer | done: standards_plan |
+| standards_plan | standards-plan | done: align_plan |
+| align_plan | align-plan | done: present |
+| present | you | done: confirm |
+| confirm | you | adjusted: adjust; confirmed: adopt; questions: present |
+| adjust | you | done: derisk |
+| adopt | you | done: deliver |
+| deliver | you | doc: doc; issue: ticket; notes: architect |
 | ticket | you | written: architect |
 | doc | you | written: architect |
-| brief | you | adjusted: architect; confirmed: spawn_delegates |
+| prompt_kind | you | 10x: 10x/brief; engineer: brief |
+| brief | you | written: prompt_how |
+| prompt_how | you | give: architect; spawn: spawn_delegates |
 | spawn_delegates | fan-out | spawned: architect |
+| 10x/brief | you | written: architect |
 | review/reviewers | await | done: delegates; handed_back: review/reviewers |
 | delegates | await | done: end; handed_back: delegates |
 

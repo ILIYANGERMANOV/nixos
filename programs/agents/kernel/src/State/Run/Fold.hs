@@ -405,7 +405,7 @@ data RunState = RunState
     deriving stock (Eq, Show)
 
 {- | What the user confirmed of a plan round: nothing yet, the architect's
-brief to its child (@brief.confirmed@) or a design it adopted back into its
+prompt (@brief.written@) or a design it adopted back into its
 talk (@adopt.done@), or the plan (@confirm.confirmed@).
 -}
 data Agreed = NothingAgreed | BriefAgreed | PlanAgreed
@@ -1981,14 +1981,15 @@ keeps = \case
     FixPrDone _ -> Nothing
     GapsDone -> Nothing
 
--- | A @brief.confirmed@ confirms the architect's brief to its child.
+{- | A @brief.written@ settles the architect's prompt: a child spawned on
+it is bound by it, with no second confirm.
+-}
 briefed :: Outcome (s :: TicketStep) l -> Maybe Agreed
 briefed = \case
-    BriefConfirmed -> Just BriefAgreed
+    BriefWritten _ -> Just BriefAgreed
     TicketWritten _ -> Nothing
     ExplainDone -> Nothing
     DocWritten _ -> Nothing
-    BriefAdjusted -> Nothing
     ReviewCodeSpawned -> Nothing
     ReviewCodeHandedBack -> Nothing
 
@@ -1998,8 +1999,7 @@ ticketOf = \case
     TicketWritten url -> Just url
     ExplainDone -> Nothing
     DocWritten _ -> Nothing
-    BriefConfirmed -> Nothing
-    BriefAdjusted -> Nothing
+    BriefWritten _ -> Nothing
     ReviewCodeSpawned -> Nothing
     ReviewCodeHandedBack -> Nothing
 

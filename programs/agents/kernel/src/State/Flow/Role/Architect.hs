@@ -1,13 +1,14 @@
 {- | The architect flow: a talk with the user about a design, at the level
 each answer needs. One discussion, the agent's choice each round: explain,
 ask a design question, spawn a researcher on a fact gap or a review-lead on
-code, finalize the talk's design, or brief one child engineer, which starts
-once the user confirms the brief. Finalize derisks, plans, refines and
-settles the design as the engineer's plan, adopts it back into the talk,
-then delivers it as an issue, a repo doc or notes only. @enough@ waits for
-every researcher and merges their notes; the run then waits for every
-review-lead and the child engineer, and its end names the notes, the issue's
-url and the child's PR, each if there is one.
+code, finalize the talk's design, or write a prompt. Finalize derisks,
+plans, refines and settles the design as the engineer's plan, adopts it
+back into the talk, then delivers it as an issue, a repo doc or notes only.
+A prompt is for an engineer or a 10x: the agent gives it to the user, or
+spawns a child engineer on an engineer's prompt, with no second confirm.
+@enough@ waits for every researcher and merges their notes; the run then
+waits for every review-lead and child engineer, and its end names the
+notes, the issue's url and the children's PRs, each if there is one.
 -}
 module State.Flow.Role.Architect (architect, ArchitectS) where
 
@@ -39,9 +40,11 @@ import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Plan (PlanStep (Adopt), Sing (Adopt))
 import State.Step.Ticket (Sing (..), TicketStep (..))
 
-{- | One child engineer per run: the cap counts confirmed briefs, as a
-'Fork' of a whole flow takes no cap. Another needs the user's yes. Each
-fork sits in a scope with its 'Await', as a group is named in its scope.
+{- | One engineer's prompt per run: the cap counts them, as a 'Fork' of a
+whole flow takes no cap. Another needs the user's yes. Each fork sits in a
+scope with its 'Await', as a group is named in its scope. A 10x's prompt is
+only given, so it takes no cap; its 'Brief' sits in a scope, as one step
+drawn twice in a scope is one state. The architect forks no 10x.
 -}
 architect :: Flow (HandleS PickE ArchitectS) 'Ctx 'Nothing ('List 'PR)
 architect =
@@ -59,9 +62,18 @@ architect =
                     :> choice
                         "deliver"
                         (#issue :-> Do WriteTicket :& #doc :-> Do Doc :& #notes :-> Id :& End)
-                    :& #engineer
-                    :-> upTo 1 Extend (Step Brief)
-                    :> Case (#confirmed :-> Fork delegates engineer :& #adjusted :-> Id :& End)
+                    :& #prompt
+                    :-> choice
+                        "prompt_kind"
+                        ( #engineer
+                            :-> upTo 1 Extend (Step Brief)
+                            :> choice
+                                "prompt_how"
+                                (#give :-> Id :& #spawn :-> Fork delegates engineer :& End)
+                            :& #10x
+                            :-> Scope "10x" (Do Brief)
+                            :& End
+                        )
                     :& End
                 )
             :> Scope "review" (Await reviewers)
@@ -79,7 +91,7 @@ type ArchitectS =
                 '[ '("explain", 'Ctx)
                  , '("review", 'Ctx)
                  , '("finalize", 'Ctx)
-                 , '("engineer", 'Ctx)
+                 , '("prompt", 'Ctx)
                  ]
                 '[ DoS Explain
                  , ScopeS (CappedS (ForkS (DoS ReviewCode)))
@@ -89,7 +101,16 @@ type ArchitectS =
                             'Ctx
                             '[ '("issue", 'Ctx), '("doc", 'Ctx), '("notes", 'Ctx)]
                             '[DoS WriteTicket, DoS Doc, IdS]
-                 , CappedS (DoS Brief) :>> CaseS '[ForkS (HandleS PickE EngineerS), IdS]
+                 , ChoiceS
+                    'Ctx
+                    '[ '("engineer", 'Ctx), '("10x", 'Ctx)]
+                    '[ CappedS (DoS Brief)
+                        :>> ChoiceS
+                                'Ctx
+                                '[ '("give", 'Ctx), '("spawn", 'Ctx)]
+                                '[IdS, ForkS (HandleS PickE EngineerS)]
+                     , ScopeS (DoS Brief)
+                     ]
                  ]
         :>> ScopeS AwaitS
         :>> AwaitS

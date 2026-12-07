@@ -11,6 +11,7 @@ import Doubles.Gh (printedPr)
 import Hedgehog (Gen, assert, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import State.Category.Flow (scopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Protocol.Advice
 import State.Protocol.Handback (tokenWordText)
@@ -92,6 +93,7 @@ import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
+import State.Step.Ticket (Outcome (..))
 import Test.Hspec (
     Spec,
     describe,
@@ -496,10 +498,10 @@ spec = describe "State.Protocol.Advice" $ do
             $ next noFacts (architectRun [])
                 `shouldBe` offering
                     [ "state record architect.discuss"
-                    , "state record architect.engineer"
                     , "state record architect.enough"
                     , "state record architect.explain"
                     , "state record architect.finalize"
+                    , "state record architect.prompt"
                     , "state record architect.research"
                     , "state record architect.review"
                     ]
@@ -543,9 +545,55 @@ spec = describe "State.Protocol.Advice" $ do
                 (architectRun (finalized "design.md" <> [Took mempty (pickOf "deliver" "doc")]))
                 `shouldBe` offering ["state record doc.written <path>"]
 
-        it "asks the user to confirm the engineer's brief before a child starts" $
-            next noFacts (architectRun [Took mempty (pickOf "architect" "engineer")])
-                `shouldBe` Ask Confirm "the engineer's brief: confirmed, or adjusted?"
+        it "asks which prompt to write: an engineer's or a 10x's" $
+            next noFacts (architectRun [Took mempty (pickOf "architect" "prompt")])
+                `shouldBe` offering
+                    [ "state record prompt_kind.10x"
+                    , "state record prompt_kind.engineer"
+                    ]
+
+        it "writes an engineer's prompt with no confirm, then gives it or spawns on it" $
+            let engineerPrompt =
+                    [ Took mempty (pickOf "architect" "prompt")
+                    , Took mempty (pickOf "prompt_kind" "engineer")
+                    ]
+             in ( next noFacts (architectRun engineerPrompt)
+                , next
+                    noFacts
+                    (architectRun (engineerPrompt <> [stepTook (BriefWritten "/n/p.md")]))
+                )
+                    `shouldBe` ( offering ["state record brief.written <path>"]
+                               , offering
+                                    [ "state record prompt_how.give"
+                                    , "state record prompt_how.spawn"
+                                    ]
+                               )
+
+        it "briefs a child engineer on its prompt, with no confirm" $
+            next
+                noFacts
+                ( architectRun
+                    [ Took mempty (pickOf "architect" "prompt")
+                    , Took mempty (pickOf "prompt_kind" "engineer")
+                    , stepTook (BriefWritten "/n/p.md")
+                    , Took mempty (pickOf "prompt_how" "spawn")
+                    ]
+                )
+                `shouldBe` offering ["state brief engineer"]
+
+        it "gives a 10x's prompt only, back at the talk once written" $
+            let tenX =
+                    [ Took mempty (pickOf "architect" "prompt")
+                    , Took mempty (pickOf "prompt_kind" "10x")
+                    ]
+             in ( next noFacts (architectRun tenX)
+                , next
+                    noFacts
+                    (architectRun (tenX <> [tookIn (scopePath "10x") (BriefWritten "/n/p.md")]))
+                )
+                    `shouldBe` ( offering ["state record 10x/brief.written <path>"]
+                               , next noFacts (architectRun [])
+                               )
 
         it "ends with no ticket on enough, naming its notes file" $
             next noFacts (architectRun (enoughIn "architect"))

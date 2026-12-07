@@ -65,8 +65,7 @@ Available commands:
   ticket.written           <url>
   explain.done             no arguments
   doc.written              <path>
-  brief.confirmed          no arguments
-  brief.adjusted           no arguments
+  brief.written            <path>
   review_code.spawned      no arguments
   review_code.handed_back  no arguments
   breakdown.done           no arguments
@@ -95,10 +94,14 @@ Available commands:
   architect.explain        no arguments
   architect.review         no arguments
   architect.finalize       no arguments
-  architect.engineer       no arguments
+  architect.prompt         no arguments
   deliver.issue            no arguments
   deliver.doc              no arguments
   deliver.notes            no arguments
+  prompt_kind.engineer     no arguments
+  prompt_kind.10x          no arguments
+  prompt_how.give          no arguments
+  prompt_how.spawn         no arguments
   stopgap                  <key> <json> | <key> [--unset] [--task <id>] --reason
                            <why>
 
