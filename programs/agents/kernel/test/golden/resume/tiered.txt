@@ -1,0 +1,34 @@
+Your context size prints right below this packet.
+resume run 00010203 (engineer), active at fuel, fuel max
+take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+
+core [1.0]: printed below, ~262k tok
+goal: ship the packet
+handover 00010203:12 (context): half
+next:
+  1. go on
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+note "design" 00010203:3: pick zod
+plan 00010203:6 /work/plan.md ~5 tok:
+  the plan
+  step two
+dump.bin  BIG  ~262k  read /work/dump.bin
+core is over its soft budget of ~10k tok. Demote what you do not need now:
+  dump.bin  ~262k  state retier 7 --tier useful
+
+useful [0.5]: load on demand
+  note "traps"         ~5    state sql "select text from notes where run_id = '00010203' and id = 4"
+  research-ci.md  BIG  ~12k  state artifact show 00010203:8
+  span researcher 13   ~9    state sql "select brief, handback from spans where run_id = '00010203' and id = 13"
+
+archive [0.0]: 3 items and 14 events, ~1.0k tok
+  state dump 00010203
+
+How to load:
+- Read every core item now: ~262k tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.

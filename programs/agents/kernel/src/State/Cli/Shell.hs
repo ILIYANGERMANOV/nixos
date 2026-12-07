@@ -29,6 +29,7 @@ import Data.Functor (($>), (<&>))
 import Data.List (find, genericLength)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, maybeToList)
 import Data.Set (Set)
@@ -145,6 +146,7 @@ import State.Cli.Command (
     unknownEvent,
     untargetedReview,
  )
+import State.Cli.Packet qualified as Packet
 import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
 import State.Cli.Resume (Missing (..), missingFix, missingOf)
@@ -2806,7 +2808,11 @@ dump :: (Log :> es) => RunId -> Eff es (Either Failure Text)
 dump run =
     Log.rows run <&> \case
         [] -> Left (noSuchRun run)
-        lines' -> Right (foldMap (<> "\n") lines')
+        lines' -> Right (dumpText lines')
+
+-- | The rows as @state dump@ prints them: one line each.
+dumpText :: [Text] -> Text
+dumpText = foldMap (<> "\n")
 
 noSuchRun :: RunId -> Failure
 noSuchRun run =
@@ -2836,17 +2842,38 @@ resumePacket named k =
                 Right Log.Logged {events = []} -> pure (Left (noSuchRun run))
                 Right Log.Logged {events = first : rest} -> case replayed run (first :| rest) of
                     Left failure -> pure (Left failure)
-                    Right (_, state) ->
-                        Right
-                            . Resume.packet
-                            . Resume.Input state (first :| rest)
-                            . Map.fromList
-                            . catMaybes
-                            <$> traverse
-                                notesDirOf
-                                [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
+                    Right (_, state) -> do
+                        let logged = first :| rest
+                        notesDirs <-
+                            Map.fromList . catMaybes
+                                <$> traverse
+                                    notesDirOf
+                                    [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
+                        bodies <- coreBodies state logged
+                        dumped <- maybe id (take . fromIntegral . (.seq)) k <$> Log.rows run
+                        pure
+                            ( Right
+                                ( Resume.packet
+                                    Resume.Input
+                                        { state
+                                        , logged
+                                        , notesDirs
+                                        , bodies
+                                        , logBytes = Packet.utf8Bytes (dumpText dumped)
+                                        }
+                                )
+                            )
   where
     notesDirOf child = fmap ((child,) . (.notes)) <$> startedAs child
+
+-- | The stored bytes of each file 'Resume.coreFiles' names, by its seq.
+coreBodies ::
+    (Shell es) => RunState -> NonEmpty Envelope -> Eff es (Map Natural Blob)
+coreBodies state logged =
+    Map.fromList . catMaybes
+        <$> traverse
+            (\(n, file) -> fmap (n,) <$> Log.blob file.ref.sha256)
+            (Resume.coreFiles state logged)
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))

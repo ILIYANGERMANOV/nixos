@@ -3,7 +3,8 @@
 # log keeps only its tail, which the 30-row table could push the OVER rows out of.
 sizes="$1" ceilings="$2" status=0
 
-# About 4 bytes per token for English across modern tokenizers, rounded up.
+# About 4 bytes per token for English across modern tokenizers, rounded up:
+# the kernel's bytesPerToken (programs/agents/kernel/src/State/Cli/Packet.hs).
 tokens() {
   echo $((($1 + 3) / 4))
 }
