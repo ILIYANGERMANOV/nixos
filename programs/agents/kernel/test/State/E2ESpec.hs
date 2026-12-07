@@ -687,7 +687,7 @@ spec = describe "the state binary" $ do
                                , ["\"reopened\""]
                                , take 1 going
                                )
-                printed `shouldContain` ["cd " <> Text.pack old.work]
+                printed `shouldContain` ["next: cd " <> Text.pack old.work <> " && state next"]
 
         it
             "keeps a 10x run in its run directory when its relayed lead resumes it from the worktree it was launched in, and routes its state calls there"
@@ -711,7 +711,7 @@ spec = describe "the state binary" $ do
                 said <- succeeded =<< hook hookBin repo "route" (ranIn repo Null "state next")
                 moved <- filter ("\"worktree_moved\"" `Text.isInfixOf`) <$> dumpOf bin repo run
 
-                printed `shouldContain` ["cd " <> Text.pack tenX]
+                printed `shouldContain` ["next: cd " <> Text.pack tenX <> " && state next"]
                 replyField "decision" said `shouldBe` Just "deny"
                 replyField "reason" said
                     `shouldSatisfy` maybe
@@ -754,12 +754,11 @@ spec = describe "the state binary" $ do
                         )
                         [(repo, tenXRun), (w1, engineerRun), (lead, reviewRun)]
 
-                [ [line | line <- printed, "cd " `Text.isPrefixOf` line]
+                [ [line | line <- printed, "next: cd " `Text.isPrefixOf` line]
                   | printed <- resumed
                   ]
-                    `shouldBe` [ ["cd " <> Text.pack repo.work]
-                               , ["cd " <> Text.pack w1.work]
-                               , ["cd " <> Text.pack lead.work]
+                    `shouldBe` [ ["next: cd " <> Text.pack at <> " && state next"]
+                               | at <- [repo.work, w1.work, lead.work]
                                ]
                 moved `shouldBe` [[], [], []]
 
