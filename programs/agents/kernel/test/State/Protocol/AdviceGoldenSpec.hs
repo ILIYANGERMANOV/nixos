@@ -18,13 +18,13 @@ import Data.Text qualified as Text
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
-import State.Category.Step (stateNameText)
+import State.Category.Step (StateName (..), stateNameText)
 import State.Cli.View (WorkerBegin (..), beginExpected, beginText)
 import State.FlowName (flowText, ledFlow)
 import State.Golden (golden)
 import State.Protocol.Advice (
     Action (..),
-    Advice,
+    Advice (action),
     Assignment (..),
     Awaited (..),
     End (..),
@@ -70,6 +70,7 @@ import State.Run.Event (
     StopReason (..),
     unreported,
  )
+import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
     absolutePath,
     fuelSet,
@@ -83,6 +84,7 @@ import State.Run.EventGen (
     titled,
  )
 import State.Run.Fold (
+    Refusal,
     RunState (..),
     Triaging (..),
     Worker (..),
@@ -102,6 +104,7 @@ import State.Run.RunGen (
     tenXGraph,
     toSlice,
  )
+import State.Run.RunGen qualified as RunGen
 import State.Step.Artifact (
     Branch (..),
     ReviewTarget (..),
@@ -166,6 +169,30 @@ spec = describe "the advice at every state" $ do
                     <> concatMap (probeLines steps) probes
                 )
             )
+    it
+        "of each arm's seed state, overridden to on a fresh run at each Fuel, as a user's lead and a child's, is that arm's"
+        $ [ (name, stateNameText state, fuel, advised)
+          | action <- arms
+          , let (name, flow, seedAt) = armOf action
+          , Just state <- [seedAt]
+          , from <- [userLead, childLead]
+          , fuel <- [Low, Balanced, Max]
+          , let advised = seededArm steps flow from fuel state
+          , advised /= Right name
+          ]
+            `shouldBe` []
+    it
+        "of an arm with no seed state is no state's of its flow that an override reaches on a fresh run"
+        $ [ (name, stateNameText (placeName place), fuel)
+          | action <- arms
+          , let (name, flow, seedAt) = armOf action
+          , isNothing seedAt
+          , from <- [userLead, childLead]
+          , fuel <- [Low, Balanced, Max]
+          , place <- Set.toList (places (RunGen.flowGraph (ledFlow flow)))
+          , seededArm steps flow from fuel (placeName place) == Right name
+          ]
+            `shouldBe` []
   where
     -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
     reviewAt =
@@ -335,9 +362,9 @@ sliceScenes =
 {- | Each line 'deliver' prints for an action, under its arm's name, its
 lead and the lead skill it runs under: the user's lead, which may do
 anything, and a fan-out child's, which may do nothing of its own and hands
-its questions to its parent. The skill's @flow:@ line follows, then an
-@expect:@ line for each call the kernel expects first: any one of them is on
-the advice.
+its questions to its parent. The skill's @flow:@ line follows, the arm's
+seed state as an @at:@ line if it has one ('armOf'), then an @expect:@ line
+for each call the kernel expects first: any one of them is on the advice.
 -}
 armLines :: Steps -> Action -> [Text]
 armLines steps action =
@@ -345,12 +372,13 @@ armLines steps action =
         "\n"
         ( ("== " <> name <> ", " <> lead <> " lead, " <> whoName who)
             : flowLines who
+                <> ["at: " <> stateNameText state | Just state <- [seedAt]]
                 <> (deliver from action : expectLines (toList (expected steps from action)))
         )
     | (lead, from) <- [("user", userLead), ("child", childLead)]
     ]
   where
-    (name, flow) = armOf action
+    (name, flow, seedAt) = armOf action
     who = Skill flow
 
 -- | A user's lead, whose interface can do anything.
@@ -386,30 +414,56 @@ arms =
   where
     question = Question (QId (runId "r7f2") 1) Design (oneLine "which store?")
 
-{- | An action's arm, and the led flow whose run meets it: the 10x's for
-its children's arms, the engineer's for the rest. A new 'Action'
-constructor stops the build here until it names both.
+{- | An action's arm, the led flow whose run meets it, the 10x's for its
+children's arms, the engineer's for the rest, and the state the dry run's
+case seeds that run at with @state override@: one where @state next@
+advises an action of the arm. None where only more of the run than its
+state gives that action: a question, a worker, a child, a stop or its end.
+A new 'Action' constructor stops the build here until it names all three.
 -}
-armOf :: Action -> (Text, LedFlow)
+armOf :: Action -> (Text, LedFlow, Maybe StateName)
 armOf = \case
-    Spawn {} -> ("spawn", Engineer)
-    Ask {} -> ("ask", Engineer)
-    Triage _ RulesOrForwards -> ("triage, rules or forwards", Engineer)
-    Triage _ RulesOnly -> ("triage, rules only", Engineer)
-    Triage _ ForwardsOnly -> ("triage, forwards only", Engineer)
-    AwaitAnswer {} -> ("await answer", Engineer)
-    OnHold {} -> ("on hold", Engineer)
-    AwaitOn {} -> ("await on", Engineer)
-    Resume {} -> ("resume", TenX)
-    TriageStop {} -> ("triage stop", TenX)
-    TriageHandback {} -> ("triage hand-back", Engineer)
-    AwaitWorker {} -> ("await worker", Engineer)
-    AwaitChildren {} -> ("await children", TenX)
-    AwaitMerge {} -> ("await merge", TenX)
-    Run (_ :| []) -> ("run one", Engineer)
-    Run (_ :| _ : _) -> ("run several", Engineer)
-    Advice.Stopped {} -> ("stopped", Engineer)
-    Done {} -> ("done", Engineer)
+    -- An implementer needs slices, which no override draws: a refactorer is the arm's.
+    Spawn {} -> ("spawn", Engineer, Just (StateName "refactor"))
+    -- The run's own Confirm stands in for its Design question.
+    Ask {} -> ("ask", Engineer, Just (StateName "confirm"))
+    Triage _ RulesOrForwards -> ("triage, rules or forwards", Engineer, Nothing)
+    Triage _ RulesOnly -> ("triage, rules only", Engineer, Nothing)
+    Triage _ ForwardsOnly -> ("triage, forwards only", Engineer, Nothing)
+    AwaitAnswer {} -> ("await answer", Engineer, Nothing)
+    OnHold {} -> ("on hold", Engineer, Nothing)
+    AwaitOn {} -> ("await on", Engineer, Just (StateName "await_ci"))
+    Resume {} -> ("resume", TenX, Nothing)
+    TriageStop {} -> ("triage stop", TenX, Nothing)
+    TriageHandback {} -> ("triage hand-back", Engineer, Nothing)
+    AwaitWorker {} -> ("await worker", Engineer, Nothing)
+    AwaitChildren {} -> ("await children", TenX, Nothing)
+    AwaitMerge {} -> ("await merge", TenX, Nothing)
+    Run (_ :| []) -> ("run one", Engineer, Just (StateName "plan"))
+    Run (_ :| _ : _) -> ("run several", Engineer, Just (StateName "gather"))
+    Advice.Stopped {} -> ("stopped", Engineer, Nothing)
+    Done {} -> ("done", Engineer, Nothing)
+
+armName :: Action -> Text
+armName action = name where (name, _, _) = armOf action
+
+{- | The arm of the action @state next@ advises on a fresh run of this flow,
+started so, at this Fuel and overridden to this state, as the dry run seeds
+an arm's case; the fold's refusal of the override if it refuses.
+-}
+seededArm ::
+    Steps -> LedFlow -> Start -> Fuel -> StateName -> Either Refusal Text
+seededArm steps flow from fuel state =
+    armName . (.action) . advise steps graph noFacts
+        <$> replay
+            graph
+            ( logOf
+                ( Started from {Event.flow = Leads flow}
+                    :| [fuelSet fuel, Overridden state "the dry run seeds an arm"]
+                )
+            )
+  where
+    graph = RunGen.flowGraph (ledFlow flow)
 
 {- | A user's 10x lead told a notice on the line before an action's, as a
 case of its own: the notice, its newline dropped, and the action's line

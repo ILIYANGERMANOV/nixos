@@ -1,17 +1,21 @@
 == spawn, user lead, engineer
 flow: engineer
+at: refactor
 SPAWN implementer --slice S1 background: yes
 expect: spawns implementer
 == spawn, child lead, engineer
 flow: engineer
+at: refactor
 SPAWN implementer --slice S1 background: no
 expect: spawns implementer
 == ask, user lead, engineer
 flow: engineer
+at: confirm
 ASK Design which store?
 expect: state ask
 == ask, child lead, engineer
 flow: engineer
+at: confirm
 ASK Design which store?
 expect: state ask
 == triage, rules or forwards, user lead, engineer
@@ -58,10 +62,12 @@ PARKED r7f2:1 the plan waits on it - end your turn
 expect: ends-turn
 == await on, user lead, engineer
 flow: engineer
+at: await_ci
 AWAIT ci https://pr/1 - run `pr-ci-wait https://pr/1` as a background shell task; its last line names the outcome
 expect: shell pr-ci-wait
 == await on, child lead, engineer
 flow: engineer
+at: await_ci
 HANDBACK AWAIT ci https://pr/1
 expect: hands-back AWAIT
 == resume, user lead, 10x-engineer
@@ -117,18 +123,22 @@ HANDBACK AWAIT merge https://pr/1 t2
 expect: hands-back AWAIT
 == run one, user lead, engineer
 flow: engineer
+at: plan
 RUN state record plan.done
 expect: state record
 == run one, child lead, engineer
 flow: engineer
+at: plan
 RUN state record plan.done
 expect: state record
 == run several, user lead, engineer
 flow: engineer
+at: gather
 RUN one option below
 expect: state record
 == run several, child lead, engineer
 flow: engineer
+at: gather
 RUN one option below
 expect: state record
 == stopped, user lead, engineer
