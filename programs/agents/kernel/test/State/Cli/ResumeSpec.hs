@@ -162,7 +162,15 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             succeeded
                 =<< state
                     world
-                    ["artifact", "/notes/notes.md", "--kind", "notes", "--label", "design"]
+                    [ "artifact"
+                    , "/notes/notes.md"
+                    , "--kind"
+                    , "notes"
+                    , "--tier"
+                    , "useful"
+                    , "--label"
+                    , "design"
+                    ]
         putFile world "/notes/notes.md" "v2\n"
         _ <- succeeded =<< state world handover
         out <- succeeded =<< state world ["resume"]
@@ -349,7 +357,9 @@ spec = describe "state resume over the doubles" . before newWorld $ do
 
         it "keeps the line a void after the cut names" $ \world -> do
             run <- startedRun world
-            _ <- succeeded =<< state world ["note", "--topic", "traps", "cold", "cache"]
+            _ <-
+                succeeded
+                    =<< state world ["note", "--tier", "useful", "--topic", "traps", "cold", "cache"]
             _ <- succeeded =<< state world ["void", "2", "wrong", "note"]
             voided <- succeeded =<< state world ["resume"]
             cut <- succeeded =<< state world ["resume", "--until", "2"]
@@ -440,9 +450,17 @@ loggedRun ops = do
     -- Each question is asked once: its text is its place among the writes.
     for_ (zip [1 :: Int ..] ops) $ \(i, op) ->
         void . succeeded =<< case op of
-            Note topic -> state world ["note", "--topic", topic, "a", "note"]
+            Note topic -> state world ["note", "--tier", "useful", "--topic", topic, "a", "note"]
             Link ->
-                state world ["artifact", "https://github.com/o/r/issues/7", "--kind", "ticket"]
+                state
+                    world
+                    [ "artifact"
+                    , "https://github.com/o/r/issues/7"
+                    , "--kind"
+                    , "ticket"
+                    , "--tier"
+                    , "useful"
+                    ]
             Ask -> state world ["ask", "--kind", "Design", "question", Text.pack (show i)]
             HandOver ->
                 state
@@ -451,14 +469,16 @@ loggedRun ops = do
             Gap -> state world ["record", "gap", "a", "gap"]
             Later -> do
                 modifyIORef' world (\w -> w {clock = addUTCTime 61 w.clock})
-                state world ["note", "--topic", "live", "later"]
+                state world ["note", "--tier", "useful", "--topic", "live", "later"]
             Voided -> do
                 seq' <- (+ 1) . length <$> logRows world
-                _ <- succeeded =<< state world ["note", "--topic", "traps", "wrong"]
+                _ <-
+                    succeeded
+                        =<< state world ["note", "--tier", "useful", "--topic", "traps", "wrong"]
                 state world ["void", Text.pack (show seq'), "noted", "in", "error"]
             File -> do
                 putFile world "/work/plan.md" (Text.pack (show i))
-                state world ["artifact", "plan.md", "--kind", "plan"]
+                state world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
     (world,) <$> logRows world
 
 {- | A fresh world whose store holds this world's runs: another clock,
@@ -515,17 +535,33 @@ packedRun world = do
         ]
         (succeeded <=< state world)
     putFile world "/work/plan.md" "v1\n"
-    _ <- succeeded =<< state world ["artifact", "plan.md", "--kind", "plan"]
+    _ <-
+        succeeded
+            =<< state world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
     putFile world "/work/plan.md" "v2\n"
-    _ <- succeeded =<< state world ["artifact", "plan.md", "--kind", "plan"]
     _ <-
         succeeded
-            =<< state world ["artifact", "https://github.com/o/r/issues/7", "--kind", "ticket"]
+            =<< state world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
     _ <-
         succeeded
-            =<< state world ["note", "--topic", "traps", "the", "cache", "is", "cold"]
+            =<< state
+                world
+                [ "artifact"
+                , "https://github.com/o/r/issues/7"
+                , "--kind"
+                , "ticket"
+                , "--tier"
+                , "useful"
+                ]
+    _ <-
+        succeeded
+            =<< state
+                world
+                ["note", "--tier", "useful", "--topic", "traps", "the", "cache", "is", "cold"]
     later
-    _ <- succeeded =<< state world ["note", "--topic", "live", "CI", "is", "slow"]
+    _ <-
+        succeeded
+            =<< state world ["note", "--tier", "useful", "--topic", "live", "CI", "is", "slow"]
     _ <- succeeded =<< state world ["ask", "--kind", "Design", "which", "store?"]
     picked <- askedQId world ["--kind", "Pick", "which", "lib?"]
     _ <-

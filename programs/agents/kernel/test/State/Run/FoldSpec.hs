@@ -1,10 +1,10 @@
 module State.Run.FoldSpec (spec) where
 
-import Control.Monad (void)
+import Control.Monad (foldM, void)
 import Data.Either (isRight)
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList)
 import Data.List (inits, intercalate)
-import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust, isNothing)
@@ -32,6 +32,7 @@ import Hedgehog (
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Artifact qualified as Registry
 import State.Category.Flow (
     Flow (..),
     Group (..),
@@ -130,6 +131,8 @@ import State.Run.EventGen (
     started,
     titled,
     unlabelled,
+    untiered,
+    uri,
     verbatim,
  )
 import State.Run.Fold hiding (Answer (..))
@@ -166,6 +169,7 @@ import State.Run.RunGen (
     ticketWritten,
     toSlice,
  )
+import State.Run.Tier (Tier (..))
 import State.Run.Trigger (Trigger (ByInit))
 import State.Run.Work qualified as Work
 import State.Run.Work.Task (TaskWork)
@@ -1284,13 +1288,18 @@ spec = describe "State.Run.Fold" $ do
 
     describe "a void" $ do
         it "a_void_replays_as_the_line_never_logged" . hedgehog $ do
-            events <- forAll genAccepted
+            events <- forAll (genAccepted >>= retiering)
             let logged = logOf (started :| events)
                 lastSeq = fromIntegral (length events)
+                retiered = [item | Retiered item _ <- events]
             -- The last line, logged in error just now, is the void a run makes most.
             target <-
                 forAll
-                    (Gen.frequency [(1, pure lastSeq), (4, Gen.integral (Range.linear 0 lastSeq))])
+                    ( Gen.frequency
+                        ( [(1, pure lastSeq), (4, Gen.integral (Range.linear 0 lastSeq))]
+                            <> [(2, Gen.element items) | Just items <- [nonEmpty retiered]]
+                        )
+                    )
             state <- evalEither (replay g logged)
             let kept = NonEmpty.filter ((/= target) . (.seq)) logged
                 -- The line that breaks is the last of the shortest prefix that does not replay.
@@ -1309,6 +1318,7 @@ spec = describe "State.Run.Fold" $ do
                     appendTo g state logged (line (lastSeq + 1) (Voided target "logged in error"))
             cover 5 "the log without it replays" (isRight without)
             cover 5 "the log without it does not" (not (isRight without))
+            cover 5 "it voids a retiered item" (target `elem` retiered)
             (unseenIn <$> voided)
                 === either (Left . VoidBreaks target) (Right . Appended . unseen) without
         it "refuses a seq no line the run replays has: none, a voided one, a void" $ do
@@ -1461,7 +1471,7 @@ spec = describe "State.Run.Fold" $ do
             `shouldBe` replicate 3 (Left (Barred run AfterFinish))
 
     it "logs a note after the run finished, still at out" $
-        (.at) <$> afterFinish (Noted "outcome" "shipped" mempty)
+        (.at) <$> afterFinish (Noted "outcome" "shipped" mempty Useful)
             `shouldBe` Right Out
 
     it "logs a session's start and its restart after the run finished, still at out" $
@@ -1544,6 +1554,35 @@ spec = describe "State.Run.Fold" $ do
         pure (splitAt cut events)
     spliced before stopping rest =
         started :| before <> [Stopped stopping, Reopened "fixed"] <> rest
+    {- A note or an artifact and its retier, spliced into a generated run at
+    any two points in order: 'genAccepted' holds no seq reference, so every
+    other line replays unchanged. A log with none stays possible. -}
+    retiering :: [Event] -> Gen [Event]
+    retiering events = Gen.frequency [(1, pure events), (3, retierSpliced events)]
+    retierSpliced events = do
+        i <- Gen.int (Range.linear 0 (length events))
+        j <- Gen.int (Range.linear i (length events))
+        item <-
+            Gen.element
+                [ Noted "traps" "cold cache" mempty Core
+                , ArtifactLogged
+                    (Registry.Url Registry.Doc (uri "https://example.com/d"))
+                    Nothing
+                    Nothing
+                    mempty
+                    Useful
+                ]
+        tier <- Gen.enumBounded
+        let (before, rest) = splitAt i events
+            (between, after) = splitAt (j - i) rest
+        -- The first line, @started@, is seq 0: the item lands at seq i + 1.
+        pure
+            ( before
+                <> [item]
+                <> between
+                <> [Retiered (fromIntegral i + 1) tier]
+                <> after
+            )
     -- The event, logged once the run walked its happy path to out.
     afterFinish event =
         replay g (logOf ((started :| fuelSet Balanced : happyPath) <> pure event))
@@ -2756,7 +2795,7 @@ userFacts = describe "the user's instructions and needs" $ do
             replayed
             [ [Instructed goal (Just 1)]
             , [Instructed goal Nothing, Instructed rule (Just 1), Instructed goal (Just 1)]
-            , [Noted "topic" "text" mempty, Instructed goal (Just 1)]
+            , [Noted "topic" "text" mempty Useful, Instructed goal (Just 1)]
             ]
             `shouldBe` [ Left (NoActiveInstruction 1 GoalInstruction [])
                        , Left (NoActiveInstruction 1 GoalInstruction [2])
@@ -2776,19 +2815,103 @@ userFacts = describe "the user's instructions and needs" $ do
             replayed
             [ [UserNeededDone 1 Nothing]
             , [UserNeeded need, UserNeededDone 1 Nothing, UserNeededDone 1 Nothing]
-            , [Noted "topic" "text" mempty, UserNeededDone 1 Nothing]
+            , [Noted "topic" "text" mempty Useful, UserNeededDone 1 Nothing]
             ]
             `shouldBe` [Left (NoOpenNeed 1 []), Left (NoOpenNeed 1 []), Left (NoOpenNeed 1 [])]
 
     it "takes a need's done after the run stopped" $
         (.needs) <$> replayed [UserNeeded need, Stopped halt, UserNeededDone 1 Nothing]
             `shouldBe` Right Map.empty
+
+    it
+        "keeps each note's and artifact's tier, the latest retier winning, after a stop too"
+        $ (.tiers)
+            <$> replayed
+                [ Noted "traps" "cold cache" mempty Core
+                , ArtifactLogged doc Nothing Nothing mempty Archive
+                , Retiered 1 Archive
+                , Stopped halt
+                , Retiered 1 Useful
+                , Retiered 2 Archive
+                ]
+            `shouldBe` Right (Map.fromList [(1, Useful), (2, Archive)])
+
+    it "refuses a retier of a seq that logged no live note or artifact unknown_item" $
+        map
+            ( either (\case UnknownItem _ n -> Just n; _ -> Nothing) (const Nothing)
+                . replayed
+            )
+            [ [Retiered 1 Core]
+            , [UserNeeded need, Retiered 1 Core]
+            , [Noted "traps" "cold cache" mempty Core, Voided 1 "wrong run", Retiered 1 Core]
+            ]
+            `shouldBe` [Just 1, Just 1, Just 1]
+
+    it
+        "retier_moves_only_its_item: the latest retier of a live item wins, and nothing else changes"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            cover
+                5
+                "a retier logged"
+                (any (\e -> case e.event of Retiered {} -> True; _ -> False) logged)
+            state <- evalEither (replay g logged)
+            cover 20 "an item to retier" (not (Map.null state.tiers))
+            for_ (nonEmpty (Map.keys state.tiers)) $ \items -> do
+                n <- forAll (Gen.element items)
+                tiers <- forAll (Gen.nonEmpty (Range.linear 1 3) Gen.enumBounded)
+                let retier before (seq', tier) =
+                        case append g before (line seq' (Retiered n tier)) of
+                            Right (Appended after) -> Right after
+                            other -> Left other
+                after <-
+                    evalEither
+                        (foldM retier state (zip [(NonEmpty.last logged).seq + 1 ..] (toList tiers)))
+                after.tiers === Map.insert n (NonEmpty.last tiers) state.tiers
+                after {tiers = state.tiers, seen = state.seen, refused = state.refused}
+                    === state
+
+    it
+        "retier_of_no_item_is_refused: a seq no live note or artifact has is refused unknown_item"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            state <- evalEither (replay g logged)
+            n <-
+                forAll
+                    (Gen.filter (`Map.notMember` state.tiers) (Gen.integral (Range.linear 0 200)))
+            tier <- forAll Gen.enumBounded
+            append g state (line ((NonEmpty.last logged).seq + 1) (Retiered n tier))
+                === Left (UnknownItem state.run n)
+
+    it
+        "reads_untiered_items_as_useful: a log written before tiers folds each item it never retiered to useful"
+        . hedgehog
+        $ do
+            logged <- forAll (genAccepted >>= Fixtures.asking)
+            let retiered = Set.fromList [n | Retiered n _ <- map (.event) (toList logged)]
+            cover
+                5
+                "an item"
+                ( any
+                    (\e -> case e.event of Noted {} -> True; ArtifactLogged {} -> True; _ -> False)
+                    logged
+                )
+            tiered <- evalEither ((.tiers) <$> replay g logged)
+            untiered' <-
+                evalEither
+                    ((.tiers) <$> replay g (fmap (\e -> e {event = untiered e.event}) logged))
+            Map.keysSet untiered' === Map.keysSet tiered
+            Map.withoutKeys untiered' retiered
+                === (Useful <$ Map.withoutKeys tiered retiered)
   where
     -- A run of these events after its start, at seq 0.
     replayed events = replay g (logOf (started :| events))
     goal = Instruction GoalInstruction (verbatim "ship it")
     rule = Instruction RuleInstruction (verbatim "no new verb")
     need = Need (titled "add the deploy key") Set.empty Nothing
+    doc = Registry.Url Registry.Doc (uri "https://example.com/d")
 
 {- | One fan-out twice, inside scopes @a@ and @b@: each copy is its own
 fan-out, with its own tasks and children.

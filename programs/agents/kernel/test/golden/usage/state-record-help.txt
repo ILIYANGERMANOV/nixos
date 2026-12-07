@@ -95,7 +95,8 @@ A commit event records HEAD. Record a fact by the first row that fits:
   build, only when the user changes it; scope: what is in or out; rule: a
   standing do or don't; permission: what the user allows. --replaces <seq>
   retires an earlier one.
-- state note --topic <topic> '<text>' for prose context.
+- state note --topic <topic> --tier core|useful|archive '<text>' for prose
+  context.
 - stopgap <key> <json> --reason <why> for a keyed value read back later, only
   when no typed row fits; stopgap <key> --unset --reason <why> when it ends.
 Never a secret in any row. Single quotes keep the words verbatim in the shell.

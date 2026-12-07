@@ -88,6 +88,7 @@ import State.Run.SelfResume (
     Successor,
     Tokens (..),
  )
+import State.Run.Tier (tierChoice)
 import State.Run.Work (Work (..))
 import State.Show (tshow)
 
@@ -459,7 +460,9 @@ crossingOf = \case
 crossingText :: Crossing -> Text
 crossingText = \case
     WarnCrossed ->
-        "state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note` what a fresh session needs, then run "
+        "state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note "
+            <> tierChoice
+            <> "` what a fresh session needs, then run "
             <> quotedHandover
             <> " and the line `state next` names: a successor session takes the run on\n"
     StopCrossed ->

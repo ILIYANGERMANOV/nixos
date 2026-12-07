@@ -63,6 +63,7 @@ effectOf = \case
     Answered {} -> Logs
     Noted {} -> Logs
     ArtifactLogged {} -> Logs
+    Retiered _ _ -> Logs
     SessionStarted _ -> Logs
     Restarted -> Logs
     SpanStarted _ -> Logs

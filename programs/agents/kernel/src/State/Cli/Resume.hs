@@ -44,7 +44,7 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (roleText)
 import State.Category.Fuel (fuelName)
 import State.Category.Step (SomeOutcome (..), stateNameText)
-import State.Cli.Command (pathWord, reopenInit, resumeInit)
+import State.Cli.Command (pathWord, reopenInit, resumeInit, sqlLoad, sqlText)
 import State.Cli.View (
     answerLine,
     epicRow,
@@ -126,6 +126,7 @@ import State.Run.Gap (
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
+import State.Run.Tier (Tier (Core), tierText)
 import State.Run.Work (
     Breakdown (..),
     ChildRun (..),
@@ -217,7 +218,12 @@ missingFix :: Missing -> Text
 missingFix = \case
     NoGoal -> "state record instructed goal '<the user's request, word for word>'"
     NoPlan path ->
-        "state artifact " <> pathWord path <> " --kind " <> fileKindText Artifact.Plan
+        "state artifact "
+            <> pathWord path
+            <> " --kind "
+            <> fileKindText Artifact.Plan
+            <> " --tier "
+            <> tierText Core
 
 -- | The packet's lines, as @state resume@ prints them.
 packet :: Input -> Text
@@ -699,7 +705,8 @@ notesByTopic input = case topics of
                 Map.toList
                     ( Map.fromListWith
                         (<>)
-                        [(topic, line.seq :| []) | line <- kept input, Noted topic _ _ <- [line.event]]
+                        [ (topic, line.seq :| []) | line <- kept input, Noted topic _ _ _ <- [line.event]
+                        ]
                     )
             ]
 
@@ -944,20 +951,6 @@ table rows =
         ]
     cell i row = fromMaybe "" (lookup i (zip [0 ..] row))
     pad width = Text.justifyLeft width ' '
-
-{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
-query's own quotes stay SQL's single ones.
--}
-sqlLoad :: Text -> Text
-sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
-  where
-    escape c
-        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
-        | otherwise = Text.singleton c
-
--- | A SQL string literal: single quotes, one doubled inside.
-sqlText :: Text -> Text
-sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"
 
 lastMaybe :: [a] -> Maybe a
 lastMaybe = listToMaybe . reverse

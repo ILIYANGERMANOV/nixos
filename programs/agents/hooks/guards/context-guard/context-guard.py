@@ -55,8 +55,9 @@ HAND_BACK = (
 # braces: the texts it joins are format strings.
 HANDOVER = (
     "enter handover mode: spawn no new work (a researcher at most), let the "
-    'agents at work hand back and record them, `state note --topic <t> "<text>"` '
-    'for what matters, then `state handover --reason context --summary "<s>" '
+    "agents at work hand back and record them, "
+    '`state note --topic <t> --tier core|useful|archive "<text>"` for what '
+    'matters, then `state handover --reason context --summary "<s>" '
     '--next "<step>"`; refused, run each `fix:` line and rerun it'
 )
 # The engineer role leads a child `state` run: its caller resumes it. Its

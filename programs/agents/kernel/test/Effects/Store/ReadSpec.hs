@@ -125,9 +125,9 @@ spec = describe "the store's read side" $ do
                             , "engineer"
                             , "stopped"
                             , at 1
-                            , at 17
+                            , at 18
                             , "1"
-                            , "17"
+                            , "18"
                             , "2"
                             , "\\N"
                             , "\\N"

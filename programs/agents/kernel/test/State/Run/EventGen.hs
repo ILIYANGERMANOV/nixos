@@ -32,6 +32,8 @@ module State.Run.EventGen (
     genRunLabels,
     runLabels,
     unlabelled,
+    untiered,
+    genItem,
     genOneLine,
     bareGap,
     genTasks,
@@ -190,6 +192,7 @@ import State.Run.SelfResume (
     Tokens (..),
  )
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
+import State.Run.Tier qualified as RunTier
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
@@ -259,12 +262,8 @@ genEvent =
         , AgentEnded . AgentId <$> genText
         , Voided <$> genIJsonNatural <*> genText
         , WorktreeMoved <$> genAbsPath <*> Gen.maybe genRepo
-        , ArtifactLogged
-            <$> genArtifact
-            <*> Gen.maybe genIJsonNatural
-            <*> Gen.maybe (SpanId <$> genIJsonNatural)
-            <*> genRunLabels
-        , Noted <$> genText <*> genText <*> genRunLabels
+        , genItem
+        , Retiered <$> genIJsonNatural <*> Gen.enumBounded
         , HandedOver
             <$> ( Handover
                     <$> Gen.enumBounded
@@ -330,6 +329,19 @@ genEvent =
             <*> Gen.choice [pure ReviewerSent, ReviewerHandedBack <$> Gen.enumBounded]
         , Observed <$> genObservation
         , SelfResumed <$> genSelfResume
+        ]
+
+-- | A note or an artifact: a line a tier ranks.
+genItem :: Gen Event
+genItem =
+    Gen.choice
+        [ ArtifactLogged
+            <$> genArtifact
+            <*> Gen.maybe genIJsonNatural
+            <*> Gen.maybe (SpanId <$> genIJsonNatural)
+            <*> genRunLabels
+            <*> Gen.enumBounded
+        , Noted <$> genText <*> genText <*> genRunLabels <*> Gen.enumBounded
         ]
 
 -- | Any observation, of every case.
@@ -699,8 +711,15 @@ epicNamed = fromMaybe (error "a test's epic name is a slug") . parseEpicName
 unlabelled :: Event -> Event
 unlabelled = \case
     Asked asking' _ -> Asked asking' mempty
-    ArtifactLogged artifact from by _ -> ArtifactLogged artifact from by mempty
-    Noted topic text _ -> Noted topic text mempty
+    ArtifactLogged artifact from by _ tier -> ArtifactLogged artifact from by mempty tier
+    Noted topic text _ tier -> Noted topic text mempty tier
+    other -> other
+
+-- | The event at the tier a log written before tiers reads it at.
+untiered :: Event -> Event
+untiered = \case
+    ArtifactLogged artifact from by labels _ -> ArtifactLogged artifact from by labels RunTier.Useful
+    Noted topic text labels _ -> Noted topic text labels RunTier.Useful
     other -> other
 
 -- | Labels for a test, each a valid one.
