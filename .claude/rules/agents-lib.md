@@ -52,7 +52,12 @@ paths:
 - `passes/sections.nix` - a guard: a prompt file is read whole, so it throws if
   a role, skill, instruction, profile or `flows/steps.nix` says to read only a
   section of one, or an allowlist entry (`{ file; phrase; task; }`) is stale.
-- `passes/walk.nix` - the file walk over the roots both guards read.
+- `passes/skill-reads.nix` - a guard: it throws if a profile's prose reads
+  `~/.claude/skills/<name>/` for a skill not in base or that profile. A
+  profile's readers are its fragments and its own skills; the shared prose
+  (`instructions/`, `roles/`, `flows/`) and base's skills are base's, so they
+  read base's skills only.
+- `passes/walk.nix` - the file walk over the roots the guards read.
 - `passes/owned.nix` - a guard: it throws if a rule's fingerprint phrase
   shows up outside its owner file, a banned phrase (an owner of null) shows
   up anywhere, kernel code included, an allowlist entry's phrase left its
