@@ -1,7 +1,7 @@
 module State.Run.FoldSpec (spec) where
 
 import Control.Monad (foldM, void)
-import Data.Either (isRight)
+import Data.Either (isLeft, isRight)
 import Data.Foldable (for_, toList)
 import Data.List (inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
@@ -933,6 +933,21 @@ spec = describe "State.Run.Fold" $ do
         state <- evalEither (replay flow (logOf (started :| events)))
         event <- forAll (Gen.element (events <> happyPath))
         inScope flow state event === event
+
+    it "a_log_that_traces_traces_the_same_leniently" . hedgehog $ do
+        flow <- forAll (Gen.element [g, tenXGraph])
+        events <- forAll (genAcceptedOn [] flow)
+        let logged = logOf (started :| events)
+        traced <- evalEither (trace flow logged)
+        traceLenient flow logged === Right traced
+
+    -- A step from anywhere in a walk: where it has no edge, the lenient trace drops it.
+    it "a_lenient_trace_never_refuses_for_want_of_an_edge" . hedgehog $ do
+        events <- forAll genCandidate
+        cover 10 "refused" (isLeft (trace g (logOf (started :| events))))
+        case traceLenient g (logOf (started :| events)) of
+            Left (NoEdge at name) -> annotateShow (at, name) >> failure
+            _ -> success
 
     it "every_accepted_log_of_a_scoped_flow_is_a_path" . hedgehog $ do
         AnyFlow f <- forAll (Gen.filter builds genFlow)

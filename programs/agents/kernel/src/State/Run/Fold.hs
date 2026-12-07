@@ -11,6 +11,7 @@ run's own row of 'State.Run.Ask.authority', the row of the role its flow runs.
 module State.Run.Fold (
     RunState (..),
     trace,
+    traceLenient,
     Worker (..),
     WorkerNode (..),
     ChildId (..),
@@ -58,6 +59,7 @@ module State.Run.Fold (
     Answering (..),
     handle,
     replay,
+    replayLenient,
     unvoided,
     runStart,
     fold,
@@ -623,11 +625,20 @@ replay g = Bifunctor.first breakRefusal . replayTo g
 
 -- | 'replay', telling the line that refuses.
 replayTo :: OpenGraph -> NonEmpty Envelope -> Either Break RunState
-replayTo g logged = do
-    lines' <- traceTo g logged
+replayTo g logged = lastOf logged <$> traceTo g logged
+
+{- | 'replay' of a log the flow's graph has changed under since: each line
+'traceLenient' drops is left out. Only what needs no edge may be read from
+the run it reaches, and only a line that needs none may be appended to it.
+-}
+replayLenient :: OpenGraph -> NonEmpty Envelope -> Either Refusal RunState
+replayLenient g logged = lastOf logged <$> traceLenient g logged
+
+-- | The run after a trace of the log, each line of the log seen, a void and the line it names too.
+lastOf :: NonEmpty Envelope -> NonEmpty (Envelope, RunState) -> RunState
+lastOf logged lines' =
     let after = snd (NonEmpty.last lines')
-    Right
-        after
+     in after
             { seen =
                 after.seen
                     <> Set.fromList (map eventId (snd (unvoided (NonEmpty.toList logged))))
@@ -649,14 +660,37 @@ breakRefusal = \case
 -- | 'trace', telling the line that refuses.
 traceTo ::
     OpenGraph -> NonEmpty Envelope -> Either Break (NonEmpty (Envelope, RunState))
-traceTo g logged = case fst (unvoided (NonEmpty.toList logged)) of
+traceTo g = traceBy g (append g)
+
+{- | 'trace' of a log the flow's graph has changed under since: a line the
+graph has no edge for where the run is ('NoEdge') is dropped, the run left as
+it was. A gap, a span, feedback or a question needs no edge, so each folds as
+in 'trace'; where the run is, and all a step decides, may be wrong. A log
+'trace' takes it traces the same: it meets no 'NoEdge'. Any other refusal
+still refuses.
+-}
+traceLenient ::
+    OpenGraph -> NonEmpty Envelope -> Either Refusal (NonEmpty (Envelope, RunState))
+traceLenient g = Bifunctor.first breakRefusal . traceBy g lenient
+  where
+    lenient state envelope = case append g state envelope of
+        Left (NoEdge _ _) -> Right AlreadyLogged
+        appended -> appended
+
+-- | The trace of the log, each line after the first taken so.
+traceBy ::
+    OpenGraph ->
+    (RunState -> Envelope -> Either Refusal Append) ->
+    NonEmpty Envelope ->
+    Either Break (NonEmpty (Envelope, RunState))
+traceBy g taking logged = case fst (unvoided (NonEmpty.toList logged)) of
     [] -> Left StartGone
     first : rest -> do
         state <- Bifunctor.first (const StartGone) (begin g first)
         NonEmpty.reverse <$> foldM next ((first, state) :| []) rest
   where
     next done@((_, state) :| _) envelope =
-        Bifunctor.first (BreaksAt envelope.seq) (append g state envelope) <&> \case
+        Bifunctor.first (BreaksAt envelope.seq) (taking state envelope) <&> \case
             Appended after -> NonEmpty.cons (envelope, after) done
             AlreadyLogged -> done
 

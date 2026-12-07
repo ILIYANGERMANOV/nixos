@@ -1709,6 +1709,57 @@ spec = describe "the state binary" $ do
                                    , [child]
                                    )
 
+            it
+                "reports the gaps of a run the flow's graph refuses, rebuilt, and takes a gap's fix and source on it"
+                $ \repo -> do
+                    _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
+                    old <-
+                        Text.readFile "test/golden/replay/engineer-finished-before-derisk-gaps.jsonl"
+                    SQLite.withConnection (storeOf repo) $ \c -> do
+                        SQLite.execute_
+                            c
+                            "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('00010203', 'engineer', '/notes', '2026-11-13T00:00:00.000Z')"
+                        -- Rebuild every projection from the log, as a newer kernel's first read does.
+                        SQLite.execute_ c "DELETE FROM projection_versions"
+                    for_ (Text.lines old) $ \line -> case Aeson.decodeStrictText line of
+                        Just row
+                            | Just (Number n) <- field "seq" row
+                            , Just (String kind) <- field "type" row
+                            , Just payload <- field "data" row ->
+                                appendByHand
+                                    repo
+                                    "00010203"
+                                    (truncate n)
+                                    (OlderEvent 1 kind (decodeUtf8 (LBS8.toStrict (encode payload))))
+                        _ -> expectationFailure ("not a dump line: " <> show line)
+                    let gaps =
+                            sort . mapMaybe (columns . Text.splitOn "\t") . drop 1
+                                <$> (succeeded =<< state bin repo ["report", "gaps", "--run", "00010203"])
+                        columns = \case
+                            gap : source : _ : _ : _ : status : pr : _ -> Just [gap, source, status, pr]
+                            _ -> Nothing
+                    before <- gaps
+                    _ <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["gap", "fixed", "00010203:23", "--pr", "https://github.com/o/r/pull/2"]
+                    _ <- succeeded =<< state bin repo ["gap", "source", "00010203:9", "code"]
+                    after <- gaps
+                    (before, after)
+                        `shouldBe` (
+                                       [ ["00010203:23", "harness", "open", "\\N"]
+                                       , ["00010203:27", "code", "open", "\\N"]
+                                       , ["00010203:9", "harness", "open", "\\N"]
+                                       ]
+                                   ,
+                                       [ ["00010203:23", "harness", "fixed", "https://github.com/o/r/pull/2"]
+                                       , ["00010203:27", "code", "open", "\\N"]
+                                       , ["00010203:9", "code", "open", "\\N"]
+                                       ]
+                                   )
+
             it "prints a SELECT as TSV, the schema with its comments" $ \repo -> do
                 _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
                 ( succeeded
