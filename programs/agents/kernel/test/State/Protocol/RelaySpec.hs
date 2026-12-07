@@ -30,6 +30,7 @@ import State.Run.EventGen (
     genTaskRef,
     genText,
     genVerbatim,
+    genWorker,
     line,
  )
 import State.Run.Fold (Standing (..))
@@ -58,7 +59,8 @@ spec = describe "State.Protocol.Relay" $ do
         it "never relays while an agent is at work" . hedgehog $ do
             standing <- forAll genStanding
             events <- forAll genLog
-            assert (not (granted (relay standing Busy events)))
+            agents <- forAll genAtWork
+            assert (not (granted (relay standing (Busy agents) events)))
 
         it "never relays a run past its 50th handover" . hedgehog $ do
             standing <- forAll genStanding
@@ -103,10 +105,11 @@ spec = describe "State.Protocol.Relay" $ do
             events <- forAll genLog
             handover <- forAll genHandover
             successor <- forAll genSuccessor
+            agents <- forAll genAtWork
             let busy = events <> [handover]
-                first = relayLogged successor (relay RunActive Busy busy) busy
+                first = relayLogged successor (relay RunActive (Busy agents) busy) busy
                 again = busy <> map SelfResumed first
-            relayLogged successor (relay RunActive Busy again) again === []
+            relayLogged successor (relay RunActive (Busy agents) again) again === []
 
         it "relays nothing before any handover" $
             relay RunActive Drained [] `shouldBe` NothingToRelay
@@ -348,7 +351,13 @@ genHandover =
             )
 
 genDrain :: Gen Drain
-genDrain = Gen.element [Drained, Busy]
+genDrain = Gen.choice [pure Drained, Busy <$> genAtWork]
+
+genAtWork :: Gen (NonEmpty AtWork)
+genAtWork =
+    Gen.nonEmpty
+        (Range.linear 1 3)
+        (Gen.choice [WorkerAtWork <$> genWorker, ChildLeadAtWork <$> genTaskId])
 
 genRole :: Gen AgentRole
 genRole =

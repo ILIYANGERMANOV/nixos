@@ -37,6 +37,7 @@ module State.Protocol.Advice (
     reopenRetry,
     deliverMore,
     handsBack,
+    atWorkName,
     resumeFresh,
     deliverPrompt,
     ownAsk,
@@ -1893,6 +1894,12 @@ inBackground = \case
     Just (ForTask _) -> True
     Just (ForSlice _) -> True
     Nothing -> True
+
+-- | An agent at work as the advice names it: a worker after its role, a child lead by its task.
+atWorkName :: Relay.AtWork -> Text
+atWorkName = \case
+    Relay.WorkerAtWork worker -> roleText worker.role <> " " <> workerName worker
+    Relay.ChildLeadAtWork task -> "task " <> taskIdText task
 
 {- | A worker as the advice names it, after its role: by the slice or
 reviewer its brief names, else by the event that spawned it, as a span

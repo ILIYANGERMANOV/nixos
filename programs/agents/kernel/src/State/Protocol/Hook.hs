@@ -118,7 +118,7 @@ import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable qualified as Foldable
 import Data.List (find)
-import Data.List.NonEmpty (NonEmpty, toList)
+import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -143,7 +143,7 @@ import State.Protocol.Binding (
     SpanLink,
     bindingIn,
  )
-import State.Protocol.Relay (Drain (..), childLeadsAtWork)
+import State.Protocol.Relay (AtWork (..), Drain (..), childLeadTasks)
 import State.Role (drawnOutcomes, leads)
 import State.Run.Codec (ijsonNatural, usageOf, watchdogWaitOf)
 import State.Run.Event (
@@ -1080,14 +1080,14 @@ restartOf steps source state = case source of
   where
     lost = case drainOf steps state of
         Drained -> Nothing
-        Busy -> Just Restarted
+        Busy _ -> Just Restarted
 
--- | Whether an agent the run's lead sent is at work: a child lead of its fan-outs, or a step's worker.
+-- | The agents the run's lead sent that are at work: a step's workers, then the child leads of its fan-outs.
 drainOf :: Steps -> RunState -> Drain
 drainOf steps state =
-    if childLeadsAtWork state == 0 && null (atWork steps state)
-        then Drained
-        else Busy
+    maybe Drained Busy . nonEmpty $
+        map WorkerAtWork (atWork steps state)
+            <> map ChildLeadAtWork (childLeadTasks state)
 
 {- | The ids of a hook's records, one per event it appends, in order: a hash
 of the run, the agent and its message, so the same hand-back seen twice
