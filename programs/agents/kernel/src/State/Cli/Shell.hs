@@ -2592,13 +2592,16 @@ reviewIndex beside rows bytesRead written after =
 
 {- | A context handover refused until its caller saw the index its successor
 loads, shown above the fix: exit 2. The fix is its own command line, with
-@--reviewed@.
+@--reviewed@. The first line says the run is not handed over yet: the index
+holds a @handover <ref>@ line, which a lead that read no further took for
+the handover itself.
 -}
 unreviewed :: Text -> Text -> Failure
 unreviewed index fix =
     Showing
         { exit = BadInput
-        , what = "your successor loads the index below"
+        , what =
+            "not handed over yet: review the index below, which your successor loads, then run the fix line, with --reviewed"
         , why =
             "promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over"
         , shown = index
@@ -2625,14 +2628,16 @@ handedOverAdvice run start ending' = \case
     resumeLine = "resume with: " <> resumeInit run <> "\n"
 
 {- | A context handover refused in handover mode while agents are at work:
-exit 2. The lead spawns no new work (a researcher at most) and hands over once
-they hand back.
+exit 2. The lead spawns only what its drain owes ('Relay.drainRule') and
+hands over once they hand back.
 -}
 drainsWhileAtWork :: NonEmpty Relay.AtWork -> Failure
 drainsWhileAtWork agents =
     stillAtWork
         "a fresh session would lose them, so the run drains first"
-        ( "you are in handover mode: spawn no new work (a researcher at most); rerun state handover once these agents hand back: "
+        ( "you are in handover mode: "
+            <> Relay.drainRule
+            <> "; rerun state handover once these agents hand back: "
             <> agentsNamed agents
         )
 
@@ -3454,7 +3459,7 @@ retryPlan state next task retrying why = case (retrying, retryOf retrying state 
                 found
             )
     (Reopen, Left failure) -> case reopenedAlready state task of
-        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief found child)))
+        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief state.epics found child)))
         Nothing -> Left failure
   where
     ruled answer cost after (found, child, stop) =

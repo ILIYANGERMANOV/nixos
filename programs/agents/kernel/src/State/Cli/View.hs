@@ -164,6 +164,7 @@ import State.Run.Work.Task (TaskWork)
 import State.Run.Work.Task qualified as Task
 import State.Show (timeText, tshow)
 import State.Step.Artifact (
+    Base (..),
     EpicName,
     baseText,
     epicNameText,
@@ -640,9 +641,10 @@ that run, so a new run's init there is refused.
 -}
 taskBrief :: RunState -> TaskWork -> Task -> Text
 taskBrief state fan found = case waitingChild of
-    Just child -> rejoinBrief found child
+    Just child -> rejoinBrief state.epics found child
     Nothing ->
         briefWith
+            state.epics
             found
             ( initLine
                 state
@@ -667,12 +669,15 @@ taskBrief state fan found = case waitingChild of
             ]
 
 -- | The brief head that rejoins the task's child run where it stands, in the task's worktree.
-rejoinBrief :: Task -> RunId -> Text
-rejoinBrief found child = briefWith found (resumeInit child <> "\n")
+rejoinBrief :: Map EpicName Epic -> Task -> RunId -> Text
+rejoinBrief epics found child = briefWith epics found (resumeInit child <> "\n")
 
--- | The task's fields, then this init line, in the task's worktree when the breakdown names one.
-briefWith :: Task -> Text -> Text
-briefWith found taskInit =
+{- | The task's fields, then this init line, in the task's worktree when the
+breakdown names one. The base names the epic's branch, the one the child's
+PR targets: a child given @on_epic:<name>@ opened its PR on @main@.
+-}
+briefWith :: Map EpicName Epic -> Task -> Text -> Text
+briefWith epics found taskInit =
     Text.unlines taskLines
         <> "\n"
         <> maybe
@@ -685,7 +690,7 @@ briefWith found taskInit =
         [ "Task: " <> taskIdText found.id
         , "Title: " <> nonBlankText found.title
         , "Fuel: " <> fuelLabel found.fuel
-        , "Base: " <> baseText found.base
+        , "Base: " <> baseBranchText epics found.base
         , "Branch: " <> branchText found.branch
         , "Depends on: " <> listed (map taskIdText found.deps)
         , "QA: " <> yesNo found.qa
@@ -699,6 +704,15 @@ briefWith found taskInit =
         [] -> "none"
         items -> Text.intercalate ", " items
     yesNo = bool "no" "yes"
+
+{- | A base as a brief names it: an epic's by its branch, which the epic
+holds from its opening on, any other as 'baseText' spells it.
+-}
+baseBranchText :: Map EpicName Epic -> Base -> Text
+baseBranchText epics base = case base of
+    OnEpic name -> maybe (baseText base) (branchText . epicBranch) (Map.lookup name epics)
+    OnDefault -> baseText base
+    OnTask _ -> baseText base
 
 -- | The line that starts a child run under this one: on this flow, in these notes, taking this task, if at a fan-out.
 initLine :: RunState -> FlowName -> Text -> Maybe Text -> Text

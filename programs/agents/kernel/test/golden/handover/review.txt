@@ -1,4 +1,4 @@
-state handover: your successor loads the index below - promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over
+state handover: not handed over yet: review the index below, which your successor loads, then run the fix line, with --reviewed - promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over
 
 core [1.0]: printed below, ~262k tok
 goal: ship the packet

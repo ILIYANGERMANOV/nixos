@@ -1822,8 +1822,10 @@ drained end handing owing workers fans advice =
                     "no agent is at work: hand the run over to a fresh session"
                 )
         ([], Nothing, Relay.HandedOn) -> handedOn end
-    drainFact =
-        "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
+    drainFact = case handing of
+        Relay.Drains -> "handover mode, context past its warn limit: " <> Relay.drainRule
+        Relay.HandedOn ->
+            "handover mode: the lead's context is past its warn limit, so it starts no new work, a researcher at most"
     kept action = case handing of
         Relay.Drains -> idle action
         Relay.HandedOn -> ends action
