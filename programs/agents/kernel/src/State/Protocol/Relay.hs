@@ -2,7 +2,7 @@
 fills (#649), decided from the run's log alone:
 
 @
-context warn limit   drain_started       handover mode: the lead spawns researchers alone ('spawnRefusal')
+context warn limit   drain_started       handover mode: owed spawns, then researchers alone ('spawnRefusal')
 no agent at work     handover            drain_finished, then the handover (@state handover@)
 state relay          successor_launched, or relay_refused ('relay')
 successor started    session_started, then predecessor_ended
