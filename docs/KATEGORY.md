@@ -92,6 +92,7 @@ PR-activity wake-ups.
   `/config`), plugins and MCP servers (`/mcp`, `claude-kategory mcp add ...`).
 - **Set by Nix on every launch:** the harness skills, roles and `CLAUDE.md`
   (rewritten on disk), and its hooks and guards (passed from the Nix store).
+  Agents read them without a prompt but never edit them without asking.
 
 ## Update
 
