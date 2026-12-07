@@ -36,9 +36,15 @@ Each folder has its own rule, loaded when you work in it:
 
 `default.nix` is the surface: `profiles`, `fold`, `renderLead`, `renderRole`,
 `skills`, `ctx`, `state`, `kernel` (the `state` package), `guards`, `hooks`,
-`roles`, `budget` and `check`. `checks.agents` proves every law and every
+`roles`, `budget`, `homePathPattern` and `check`. `checks.agents` proves every law and every
 rejection, and holds the blocks the skills paste, each role's Fuel rows included, equal
 to `state render` (`kernel/rendered.nix`).
+
+`homePathPattern` is the one grep pattern a path into the user's `~/.claude`
+hits. Each backend's `relocate.sh` takes it to prove its relocated files name
+none. Its hit and miss cases are the `home-paths` check, which also proves the
+kernel prints none: step text and kernel output never pass through
+`relocate.sh`.
 
 ### Kernel
 

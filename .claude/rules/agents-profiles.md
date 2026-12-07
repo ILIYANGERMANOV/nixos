@@ -29,6 +29,10 @@ flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
 Every flavor gets every shared skill. An optional skill (`agents-skills.md`)
 stays installed in every profile whose prose names its path; one with no
 reader yet, a user command, in every profile its user types it in.
+`checks.agents` (`lib/passes/skill-reads.nix`) fails on a
+`~/.claude/skills/<name>/` read of a skill not installed where the reader
+runs. A read in prose form ("the grilling skill's SKILL.md") it does not
+parse: keep its skill installed by hand.
 
 `secretFiles` maps a variable to a secret **name**, for a program that reads
 the file itself: the backend exports the decrypted file's **path**, never its

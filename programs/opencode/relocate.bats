@@ -3,6 +3,8 @@
 
 load ../shell-check/test_helper
 
+# LEFTOVER stands in for programs/agents' homePathPattern, whose own hit and
+# miss cases are its check there: these tests pin the rewrite around it.
 setup() {
   export WORK="$BATS_TEST_TMPDIR"
   tree="$WORK/tree" out="$WORK/out"
@@ -10,7 +12,7 @@ setup() {
 }
 
 relocate() {
-  bash "$BATS_TEST_DIRNAME/relocate.sh" "$tree" "$out"
+  bash "$BATS_TEST_DIRNAME/relocate.sh" "$tree" "$out" LEFTOVER
 }
 
 @test "every known form of a ~/.claude path names the output dir" {
@@ -64,13 +66,13 @@ cat $out/agents/y.md" ]
   [ -w "$out/skills/a/scripts/run.sh" ]
 }
 
-@test "a form the rewrite does not know fails" {
-  echo 'cat ${HOME}/.claude/skills/x/SKILL.md' >"$tree/skills/a/SKILL.md"
+@test "a line the pattern hits fails and is shown" {
+  echo 'cat LEFTOVER/skills/x/SKILL.md' >"$tree/skills/a/SKILL.md"
 
   run relocate
 
   [ "$status" -eq 1 ]
-  [[ "$output" == *'${HOME}/.claude/skills'*'still name ~/.claude'* ]]
+  [[ "$output" == *'LEFTOVER/skills'*'still name ~/.claude'* ]]
 }
 
 @test "a tree with no skills and no ~/.claude path is copied as it is" {

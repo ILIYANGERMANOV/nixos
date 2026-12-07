@@ -80,6 +80,34 @@ let
       }
     ];
   };
+  # Each profile's readers may read base's skills and its own. The shared
+  # prose runs in every flavor, so it is base's reader: its fragments,
+  # topics.engineering's source included, live under these folders.
+  skillReadsLib = import ./lib/passes/skill-reads.nix {
+    inherit pkgs lib;
+    profiles = lib.mapAttrsToList (
+      name: profile:
+      let
+        dirs = map (skill: skills.all.${skill});
+        own = lib.subtractLists profiles.base.skills profile.skills;
+        inherit (profile.instructions) forAll forLead forRole;
+      in
+      {
+        profile = name;
+        installed = profiles.base.skills ++ own;
+        readers =
+          if name == "base" then
+            [
+              ./instructions
+              ./roles
+              ./flows
+            ]
+            ++ dirs profile.skills
+          else
+            map (fragment: fragment.file) (forAll ++ forLead ++ forRole) ++ dirs own;
+      }
+    ) profiles;
+  };
   glossaryLib = import ./lib/passes/glossary.nix {
     inherit pkgs lib;
     file = ./instructions/topics/glossary.md;
@@ -196,23 +224,6 @@ let
           phrases = [ phrase.gitShow ];
           task = "p12";
         }
-        {
-          file = ./skills/custom/qa/SKILL.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-            phrase.delegated
-          ];
-          task = "p15";
-        }
-        {
-          file = ./skills/custom/qa/references/executor.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-          ];
-          task = "p15";
-        }
       ];
     };
   budget = import ./lib/passes/budget.nix {
@@ -250,6 +261,12 @@ let
     skillNames = skills.names;
   };
   flows = import ./flows { inherit pkgs lib; };
+  # A grep -E pattern for a path into the user's ~/.claude: the home directory
+  # in any spelling, then `.claude` not followed by a name character, `-` or
+  # `.`, so `.claude-kategory`, `.claude.json` and a project's own `.claude/`
+  # do not match. Wider than any rewrite of those paths, so a form the rewrite
+  # misses still hits.
+  homePathPattern = ''(~|HOME\}?|home\(\))[]/", ]{1,5}\.claude([^-.[:alnum:]_]|$)'';
   deriveLib = import ./lib/derive.nix {
     inherit pkgs lib;
     inherit (roleLib) capabilities;
@@ -419,6 +436,10 @@ in
   # `ceilings`. See lib/passes/budget.nix.
   inherit budget;
 
+  # A grep -E pattern a path into the user's ~/.claude hits, for a backend
+  # whose files live elsewhere to prove none is left: see `homePathPattern`.
+  inherit homePathPattern;
+
   # Every build-time check over shared agent config, wired into `nix flake check`
   # as `checks.agents`.
   check = pkgs.linkFarm "agents-check" [
@@ -462,6 +483,10 @@ in
     {
       name = "sections";
       path = sectionsLib.check;
+    }
+    {
+      name = "skill-reads";
+      path = skillReadsLib.check;
     }
     {
       name = "glossary";
@@ -528,6 +553,44 @@ in
         )}
         touch "$out"
       '';
+    }
+    {
+      # The kernel prints no ~/.claude path: what it prints never passes
+      # through a backend's relocate.sh. Each fixture line must hit, or must
+      # miss, `homePathPattern`. grep exits 1 on no line and 2 on an error,
+      # which must not pass.
+      name = "home-paths";
+      path =
+        let
+          pattern = lib.escapeShellArg homePathPattern;
+          hits = builtins.toFile "home-path-hits" (
+            lib.concatLines [
+              "read ~/.claude/skills/x/SKILL.md"
+              "cat $HOME/.claude/agents/y.md"
+              "cat \${HOME}/.claude/skills/x/SKILL.md"
+              ''root = Path.home() / ".claude" / "projects"''
+              ''root = os.path.join(os.environ["HOME"], ".claude", "projects")''
+              "the dir ~/.claude"
+            ]
+          );
+          misses = builtins.toFile "home-path-misses" (
+            lib.concatLines [
+              "see .claude/rules/x.md"
+              "the login in ~/.claude.json"
+              "read ~/.claude-kategory/skills/x/SKILL.md"
+              "cat $HOME/.claude-kategory/agents/y.md"
+              ''root = Path.home() / ".claude-kategory"''
+              "a worktree in /repo/.claude/worktrees/w"
+            ]
+          );
+        in
+        pkgs.runCommand "home-paths" { } ''
+          none() { msg=$1; shift; grep "$@" >&2 && { echo "home-paths: $msg" >&2; exit 1; }; [ $? -eq 1 ] || exit 2; }
+          none "the lines above miss the home path pattern" -vE ${pattern} ${hits}
+          none "the lines above hit the home path pattern" -E ${pattern} ${misses}
+          none "the kernel prints the ~/.claude paths above" -rnoIE ${pattern} ${flows.steps} ${./kernel/src} ${./kernel/app} ${./kernel/hooks.nix}
+          touch "$out"
+        '';
     }
   ];
 }
