@@ -178,8 +178,8 @@ is available; the run directory. Its role says what it writes and returns.
 
 ### 3. Unblock
 
-Each researcher stays read-only: it may check a URL on the app step 1
-started, never starts or builds it. A missing `QA.md`, the PR repo's or a
+Each `researcher` you launch before asking stays read-only: it may check a
+URL on the app step 1 started, never starts or builds it. A missing `QA.md`, the PR repo's or a
 host's, is a blocker. Show the draft and ask about each gap it lists. Then
 ask whether to commit it (close-out says where). Fold the answers into
 `<run>/plan.md`.
