@@ -1,25 +1,42 @@
 -- | @state resume@ over the doubles: the packet a fresh agent takes a run up from.
 module State.Cli.ResumeSpec (spec) where
 
-import Control.Monad (void, (<=<))
+import Control.Monad (void, when, (<=<))
 import Data.Entity.Event (EventRow)
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (dropWhileEnd)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Payload.Event (Decoded (..), decodeRow, eventRow)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
+import Data.Traversable (for)
 import Hedgehog (Gen, annotateShow, evalIO, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
+import State.Artifact (
+    FileArtifact (..),
+    FileKind (..),
+    FileRef (..),
+    UrlKind (..),
+    sha256Of,
+    sizeOf,
+ )
+import State.Category.Flow (AgentRole (..))
+import State.Cli.Packet (Cost (..), Item (..), ItemRef (..), Span (..))
+import State.Cli.Packet qualified as Packet
+import State.Cli.Resume (itemLoad, loadedItems)
 import State.Cli.Shell.World (
     Act (..),
     Ran (..),
     World (..),
     addWorktree,
+    appendEvent,
     appendSpan,
     appendUnread,
     askedQId,
@@ -36,6 +53,7 @@ import State.Cli.Shell.World (
     putFile,
     removeFile,
     removeWorktree,
+    reviewedHandover,
     runOf,
     sessionStart,
     spawnResultOf,
@@ -48,14 +66,28 @@ import State.Cli.Shell.World (
     tenXAtFanOutBy,
     toImplement,
     unknownType,
+    unreviewedHandover,
  )
 import State.Golden (golden)
-import State.Run.RunGen (plainTask)
+import State.Protocol.Hook (Called (..))
+import State.Run.Event (
+    Event (SpanEnded),
+    SpanEnding (..),
+    SpanId (..),
+    TokenWord (..),
+    unreported,
+ )
+import State.Run.EventGen (absolutePath, uri)
+import State.Run.EventGen qualified as EventGen
+import State.Run.RunGen (loadSteps, plainTask)
+import State.Run.SelfResume (Tokens (..))
+import State.Run.Tier (Tier (..), tierText)
 import Test.Hspec (
     Spec,
     before,
     describe,
     it,
+    runIO,
     shouldBe,
     shouldContain,
     shouldSatisfy,
@@ -63,7 +95,100 @@ import Test.Hspec (
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
-spec = describe "state resume over the doubles" . before newWorld $ do
+spec = do
+    loadedSpec
+    doubles
+
+-- | Which indexed item a lead's call loads, by the command the packet printed for it.
+loadedSpec :: Spec
+loadedSpec = describe "loadedItems" $ do
+    steps <- runIO loadSteps
+    let loaded = loadedItems steps EventGen.run indexed
+    it "maps a read of an indexed file's path to its item" $
+        loaded (CalledRead (absolutePath "/w/plan.md")) `shouldBe` [planItem]
+    it "maps a read of a file no item indexes to nothing" $
+        loaded (CalledRead (absolutePath "/w/other.md")) `shouldBe` []
+    it "maps the artifact show of a stored file's seq to its item" $
+        loaded (CalledShell "cd /w && state artifact show r7f2:3 | head")
+            `shouldBe` [planItem]
+    it "maps the very query the packet printed for a note to its note" $
+        loaded (CalledShell (itemLoad EventGen.run noteItem.ref)) `shouldBe` [noteItem]
+    it "maps a query written any other way to nothing" $
+        loaded (CalledShell "state sql \"select text from notes where id = 2\"")
+            `shouldBe` []
+    it "maps a load of a core item to nothing: the packet holds it already" $
+        loaded (CalledRead (absolutePath "/w/core.md")) `shouldBe` []
+    it
+        "maps every sized useful or archive item's own load back to it, and no other item's"
+        $ hedgehog
+        $ do
+            items <- forAll genItems
+            [loadedItems steps EventGen.run items (loadCall item) | item <- items]
+                === [[item | item.tier /= Core, sized item] | item <- items]
+  where
+    indexed = [noteItem, planItem, coreItem]
+    noteItem = Item (NoteItem 2 (Packet.Note "traps" "t")) Useful (Sized (Tokens 1)) []
+    planItem = fileItem 3 "/w/plan.md" Plan Useful
+    coreItem = fileItem 4 "/w/core.md" Plan Core
+    sized item = case item.cost of
+        Sized _ -> True
+        Unsized -> False
+
+{- | The call a lead makes to load an item as the packet prints it: a read
+of a file whose bytes the run never stored, else the printed command.
+-}
+loadCall :: Item -> Called
+loadCall item = case (item.ref, Text.isPrefixOf "state " printed) of
+    (FileItem _ file, False) -> CalledRead file.ref.path
+    _ -> CalledShell printed
+  where
+    printed = itemLoad EventGen.run item.ref
+
+-- | Items of every kind at distinct seqs and paths, each at any tier.
+genItems :: Gen [Item]
+genItems = do
+    kinds <-
+        Gen.list
+            (Range.linear 1 12)
+            (Gen.element [note, stored, unstored, url, spanned])
+    for (zip [1 ..] kinds) $ \(n, kind) -> do
+        tier <- Gen.enumBounded
+        tokens <- Gen.integral (Range.linear 0 50000)
+        pure (kind n tier tokens)
+  where
+    note n tier tokens =
+        Item
+            (NoteItem n (Packet.Note "a \"topic\"" "$text`"))
+            tier
+            (Sized (Tokens tokens))
+            []
+    stored n tier _ = fileItem n ("/w/" <> show n <> " it's.md") Plan tier
+    unstored n tier _ = fileItem n ("/w/" <> show n <> ".jsonl") Transcript tier
+    url n tier _ =
+        Item (UrlItem n Issue (uri "https://github.com/o/r/issues/7")) tier Unsized []
+    spanned n tier tokens =
+        Item
+            (SpanItem (Span (SpanId n) (AgentRole "researcher") Nothing (tokens * 4)))
+            tier
+            (Sized (Tokens tokens))
+            []
+
+-- | A file item of 4 bytes at this path, of this kind.
+fileItem :: Natural -> FilePath -> FileKind -> Tier -> Item
+fileItem n path kind tier =
+    Item
+        ( FileItem
+            n
+            (FileArtifact kind (FileRef (absolutePath path) (sha256Of bytes) (sizeOf bytes)))
+        )
+        tier
+        (Sized (Tokens 1))
+        []
+  where
+    bytes = encodeUtf8 "xxxx"
+
+doubles :: Spec
+doubles = describe "state resume over the doubles" . before newWorld $ do
     it
         "prints the packet: goal, instructions in force, handover, moved worktree, plan to read first, a need open and one done, questions, decisions, open workers, stopgaps, notes, other files, URL, a child run, a session, spans"
         $ \world -> do
@@ -98,6 +223,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                         , "researched\nthe cache is cold"
                         , "--next"
                         , "plan the fix"
+                        , "--reviewed"
                         ]
             for_
                 [ ["record", "gather.research"]
@@ -113,6 +239,176 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                         ["rule", picked, "--answer", "zod", "--why", "already used", "--cost", "none"]
             ran <- state world ["resume"]
             pure (golden "resume/since.txt" (decodeUtf8Lenient ran.stdout))
+
+    it
+        "prints core in full, each useful item as a line with its cost and load command, the archive as a count, BIG items and the core over its budget"
+        $ \world -> do
+            _ <- tieredRun world
+            ran <- state world ["resume"]
+            pure (golden "resume/tiered.txt" (decodeUtf8Lenient ran.stdout))
+
+    it
+        "runs the demote line as printed, and the next packet lists the item under useful"
+        $ \world -> do
+            _ <- tieredRun world
+            out <- succeeded =<< state world ["resume"]
+            let demotes =
+                    [ Text.words (snd (Text.breakOn "state retier" row))
+                    | row <- drop 1 (dropWhile (not . Text.isPrefixOf "core is over") out)
+                    , "state retier" `Text.isInfixOf` row
+                    ]
+            case demotes of
+                ["state" : argv] -> do
+                    _ <- succeeded =<< state world argv
+                    after <- succeeded =<< state world ["resume"]
+                    ( filter (Text.isInfixOf "dump.bin") (tierOf "useful" after)
+                        , filter (Text.isPrefixOf "core is over") after
+                        )
+                        `shouldSatisfy` (\(useful, over) -> length useful == 1 && null over)
+                other -> fail ("one demote line, not " <> show other)
+
+    it
+        "refuses an unreviewed context handover, showing the index its successor loads: a changed file's new bytes, the span before it archived, and its own command with --reviewed"
+        $ \world -> do
+            _ <- tieredUntilHandover world
+            putFile world "/work/plan.md" "the plan\nstep two, revised\n"
+            ran <-
+                state
+                    world
+                    (unreviewedHandover "it's half\ndone")
+            pure (golden "handover/review.txt" (Text.unlines ran.err))
+
+    it
+        "says on an unreviewed context handover's first line that the run is not handed over until --reviewed"
+        $ \world -> do
+            _ <- tieredUntilHandover world
+
+            ran <- state world (unreviewedHandover "half done")
+
+            take 1 ran.err
+                `shouldSatisfy` \case
+                    [line] -> all (`Text.isInfixOf` line) ["not handed over yet", "--reviewed"]
+                    _ -> False
+
+    it
+        "lists each digest under its source: a fresh one, a re-snapshotted one still fresh, a stale one whose source moved on, and an archived one counted"
+        $ \world -> do
+            _ <- digestRun world
+            ran <- state world ["resume"]
+            pure (golden "resume/digest.txt" (decodeUtf8Lenient ran.stdout))
+
+    it
+        "runs the digest register line as printed, and the next packet lists the digest under its source"
+        $ \world -> do
+            _ <- startedIn world ["--goal", "digest the logs"]
+            putFile world "/work/ci-logs.txt" (Text.replicate 48000 "l")
+            putFile world "/work/ci-digest.md" "the cause is the cache\n"
+            source <-
+                registered
+                    world
+                    ["artifact", "ci-logs.txt", "--kind", "research", "--tier", "useful"]
+            out <- succeeded =<< state world ["resume"]
+            let fill =
+                    Text.replace "<path>" "ci-digest.md"
+                        . Text.replace "<seq>" (Text.pack (show source))
+            case [ Text.words (fill (Text.takeWhile (/= '`') command))
+                 | row <- out
+                 , let command = Text.drop 1 (snd (Text.breakOn "`" row))
+                 , "state artifact" `Text.isPrefixOf` command
+                 ] of
+                ["state" : argv] -> do
+                    n <- registered world argv
+                    after <- succeeded =<< state world ["resume"]
+                    map Text.words (drop 1 (tierOf "useful" after))
+                        `shouldBe` [
+                                       [ "ci-logs.txt"
+                                       , "BIG"
+                                       , "~12k"
+                                       , "state"
+                                       , "artifact"
+                                       , "show"
+                                       , "00010203:" <> Text.pack (show source)
+                                       ]
+                                   , ["digest", "~6", "state", "artifact", "show", "00010203:" <> Text.pack (show n)]
+                                   , []
+                                   ]
+                other -> fail ("one register line, not " <> show other)
+
+    it "marks BIG on a core item printed in full and on a digest's line" $ \world -> do
+        _ <- startedIn world ["--goal", "digest the logs"]
+        putFile world "/work/big.md" (Text.replicate 48000 "b")
+        putFile world "/work/ci-logs.txt" "the logs\n"
+        putFile world "/work/ci-digest.md" (Text.replicate 48000 "d")
+        _ <-
+            succeeded
+                =<< state
+                    world
+                    ["note", "--tier", "core", "--topic", "big", Text.replicate 48000 "n"]
+        _ <-
+            registered world ["artifact", "big.md", "--kind", "research", "--tier", "core"]
+        logs <-
+            registered
+                world
+                ["artifact", "ci-logs.txt", "--kind", "research", "--tier", "useful"]
+        _ <-
+            registered
+                world
+                [ "artifact"
+                , "ci-digest.md"
+                , "--kind"
+                , "research"
+                , "--label"
+                , "digest"
+                , "--from"
+                , Text.pack (show logs)
+                , "--tier"
+                , "useful"
+                ]
+        out <- succeeded =<< state world ["resume"]
+        let marked section' =
+                [ last (takeWhile (/= "BIG") ws)
+                | ws <- map Text.words (tierOf section' out)
+                , "BIG" `elem` ws
+                ]
+        (marked "core", marked "useful")
+            `shouldBe` (["\"big\"", "/work/big.md"], ["digest"])
+
+    it
+        "lists each note in its tier's section alone: a core one's text in core, a useful one's load line, an archived one's text nowhere"
+        $ \_ -> hedgehog $ do
+            tiers <-
+                forAll
+                    ( Gen.list
+                        (Range.linear 1 8)
+                        ((,) <$> Gen.enumBounded <*> Gen.maybe Gen.enumBounded)
+                    )
+            (out, noted) <- evalIO $ do
+                world <- newWorld
+                _ <- startedIn world ["--goal", "ship the fix"]
+                noted <- for (zip [1 :: Int ..] tiers) $ \(i, (tier, retier)) -> do
+                    n <- (+ 1) . length <$> logRows world
+                    let body = "body-" <> Text.pack (show i)
+                    _ <-
+                        succeeded
+                            =<< state world ["note", "--tier", tierText tier, "--topic", "t", body]
+                    for_ retier $ \later ->
+                        succeeded
+                            =<< state world ["retier", Text.pack (show n), "--tier", tierText later]
+                    pure (n, body, fromMaybe tier retier)
+                (,noted) <$> (succeeded =<< state world ["resume"])
+            let loads n = Text.isInfixOf ("and id = " <> Text.pack (show n) <> "\"")
+                inside section' p = length (filter p (tierOf section' out))
+            for_ noted $ \(n, body, tier) ->
+                ( inside "core" (Text.isInfixOf body)
+                , inside "useful" (loads n)
+                , length (filter (Text.isInfixOf body) out)
+                )
+                    === case tier of
+                        Core -> (1, 0, 1)
+                        Useful -> (0, 1, 0)
+                        Archive -> (0, 0, 0)
+            map (fst . Text.breakOn " items") (take 1 (tierOf "archive" out))
+                === ["archive [0.0]: " <> Text.pack (show (length [() | (_, _, Archive) <- noted]))]
 
     it "prints the brief a spawned lead was spawned with as its run's goal" $ \world -> do
         tenX <- tenXAtFanOutBy world [] [plainTask "t1" []]
@@ -163,7 +459,15 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             succeeded
                 =<< state
                     world
-                    ["artifact", "/notes/notes.md", "--kind", "notes", "--label", "design"]
+                    [ "artifact"
+                    , "/notes/notes.md"
+                    , "--kind"
+                    , "notes"
+                    , "--tier"
+                    , "useful"
+                    , "--label"
+                    , "design"
+                    ]
         putFile world "/notes/notes.md" "v2\n"
         _ <- succeeded =<< state world handover
         out <- succeeded =<< state world ["resume"]
@@ -261,14 +565,13 @@ spec = describe "state resume over the doubles" . before newWorld $ do
         _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
         out <- succeeded =<< state world ["resume"]
         out `shouldContain` ["  pr: " <> prUrl, "  notes dir: /notes"]
-        drop (length out - 2) out
-            `shouldBe` [ ""
-                       , "live state (not in the log): gh pr checks "
-                            <> prUrl
-                            <> "; gh pr view "
-                            <> prUrl
-                            <> " --json mergeable"
-                       ]
+        out
+            `shouldContain` [ "live state (not in the log): gh pr checks "
+                                <> prUrl
+                                <> "; gh pr view "
+                                <> prUrl
+                                <> " --json mergeable"
+                            ]
 
     it "refuses a run with a line it cannot read, naming the line's seq and type" $ \world -> do
         run <- startedRun world
@@ -330,7 +633,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 `shouldBe` ( 2
                            ,
                                [ "state resume: no run in this worktree - no state init ran here"
-                               , "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+                               , "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\""
                                ]
                            )
 
@@ -351,12 +654,20 @@ spec = describe "state resume over the doubles" . before newWorld $ do
 
         it "keeps the line a void after the cut names" $ \world -> do
             run <- startedRun world
-            _ <- succeeded =<< state world ["note", "--topic", "traps", "cold", "cache"]
+            _ <-
+                succeeded
+                    =<< state world ["note", "--tier", "useful", "--topic", "traps", "cold", "cache"]
             _ <- succeeded =<< state world ["void", "2", "wrong", "note"]
             voided <- succeeded =<< state world ["resume"]
             cut <- succeeded =<< state world ["resume", "--until", "2"]
             (noteLines voided, noteLines cut)
-                `shouldBe` ([], ["notes by topic: traps 1 (last " <> run <> ":2)"])
+                `shouldBe` ( []
+                           ,
+                               [ "  note \"traps\"  ~3  state sql \"select text from notes where run_id = '"
+                                    <> run
+                                    <> "' and id = 2\""
+                               ]
+                           )
 
         it
             "equals resume over a store of the log's first k lines, a line it cannot read after k refusing nothing"
@@ -401,10 +712,28 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 editLog other (const [eventRow e | Known e <- map (decodeRow shipped) rows])
                 state other ["resume", run]
             (first.code, again.stdout) === (0, first.stdout)
+
+    it
+        "shows, refusing an unreviewed context handover, the index state resume prints once it is taken"
+        $ \_ -> hedgehog $ do
+            ops <- forAll genOps
+            changed <- forAll Gen.bool
+            (world, _) <- evalIO (loggedRun ops)
+            -- A plan registered before is registered again by the handover.
+            evalIO (when changed (putFile world "/work/plan.md" "changed"))
+            refused <- evalIO (state world (unreviewedHandover "s"))
+            _ <- evalIO (succeeded =<< state world handover)
+            resumed <- evalIO (succeeded =<< state world ["resume"])
+            (refused.code, indexOf refused.err) === (2, indexOf resumed)
   where
-    runOfHeader = map (Text.takeWhile (/= ',')) . take 1
-    noteLines = filter ("notes by topic" `Text.isPrefixOf`)
-    handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+    indexOf =
+        dropWhileEnd Text.null
+            . takeWhile
+                (\line -> not (any (`Text.isPrefixOf` line) ["fix: ", "How to load:"]))
+            . dropWhile (not . Text.isPrefixOf "core [")
+    runOfHeader = map (Text.takeWhile (/= ',')) . take 1 . drop 1
+    noteLines = filter ("note \"traps\"" `Text.isInfixOf`)
+    handover = reviewedHandover "s"
     sinceLines =
         takeWhile
             (\line -> "  " `Text.isPrefixOf` line || "since" `Text.isPrefixOf` line)
@@ -442,25 +771,35 @@ loggedRun ops = do
     -- Each question is asked once: its text is its place among the writes.
     for_ (zip [1 :: Int ..] ops) $ \(i, op) ->
         void . succeeded =<< case op of
-            Note topic -> state world ["note", "--topic", topic, "a", "note"]
+            Note topic -> state world ["note", "--tier", "useful", "--topic", topic, "a", "note"]
             Link ->
-                state world ["artifact", "https://github.com/o/r/issues/7", "--kind", "ticket"]
+                state
+                    world
+                    [ "artifact"
+                    , "https://github.com/o/r/issues/7"
+                    , "--kind"
+                    , "ticket"
+                    , "--tier"
+                    , "useful"
+                    ]
             Ask -> state world ["ask", "--kind", "Design", "question", Text.pack (show i)]
             HandOver ->
                 state
                     world
-                    ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    (reviewedHandover "s")
             Gap -> state world ["record", "gap", "a", "gap"]
             Later -> do
                 modifyIORef' world (\w -> w {clock = addUTCTime 61 w.clock})
-                state world ["note", "--topic", "live", "later"]
+                state world ["note", "--tier", "useful", "--topic", "live", "later"]
             Voided -> do
                 seq' <- (+ 1) . length <$> logRows world
-                _ <- succeeded =<< state world ["note", "--topic", "traps", "wrong"]
+                _ <-
+                    succeeded
+                        =<< state world ["note", "--tier", "useful", "--topic", "traps", "wrong"]
                 state world ["void", Text.pack (show seq'), "noted", "in", "error"]
             File -> do
                 putFile world "/work/plan.md" (Text.pack (show i))
-                state world ["artifact", "plan.md", "--kind", "plan"]
+                state world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
     (world,) <$> logRows world
 
 {- | A fresh world whose store holds this world's runs: another clock,
@@ -517,17 +856,33 @@ packedRun world = do
         ]
         (succeeded <=< state world)
     putFile world "/work/plan.md" "v1\n"
-    _ <- succeeded =<< state world ["artifact", "plan.md", "--kind", "plan"]
+    _ <-
+        succeeded
+            =<< state world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
     putFile world "/work/plan.md" "v2\n"
-    _ <- succeeded =<< state world ["artifact", "plan.md", "--kind", "plan"]
     _ <-
         succeeded
-            =<< state world ["artifact", "https://github.com/o/r/issues/7", "--kind", "ticket"]
+            =<< state world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
     _ <-
         succeeded
-            =<< state world ["note", "--topic", "traps", "the", "cache", "is", "cold"]
+            =<< state
+                world
+                [ "artifact"
+                , "https://github.com/o/r/issues/7"
+                , "--kind"
+                , "ticket"
+                , "--tier"
+                , "useful"
+                ]
+    _ <-
+        succeeded
+            =<< state
+                world
+                ["note", "--tier", "useful", "--topic", "traps", "the", "cache", "is", "cold"]
     later
-    _ <- succeeded =<< state world ["note", "--topic", "live", "CI", "is", "slow"]
+    _ <-
+        succeeded
+            =<< state world ["note", "--tier", "useful", "--topic", "live", "CI", "is", "slow"]
     _ <- succeeded =<< state world ["ask", "--kind", "Design", "which", "store?"]
     picked <- askedQId world ["--kind", "Pick", "which", "lib?"]
     _ <-
@@ -585,11 +940,132 @@ packedRun world = do
                 , "merge t1"
                 , "--next"
                 , "spawn t2"
+                , "--reviewed"
                 ]
     editLog world (appendSpan "Explore" . appendSpan "engineer")
     pure tenX
   where
     later = modifyIORef' world (\w -> w {clock = addUTCTime 90 w.clock})
+
+{- | An engineer run with an item of each tier: core notes and a plan, a
+core download too large to store, BIG and over core's budget; a useful note
+and a BIG research file; an archived note and URL; a span that ended before
+the handover and one after it.
+-}
+tieredRun :: IORef World -> IO Text
+tieredRun world = do
+    run <- tieredUntilHandover world
+    _ <-
+        succeeded
+            =<< state world (reviewedHandover "half")
+    researched world
+    pure run
+
+-- | 'tieredRun' up to its handover; the run's id.
+tieredUntilHandover :: IORef World -> IO Text
+tieredUntilHandover world = do
+    run <- startedIn world ["--goal", "ship the packet"]
+    putFile world "/work/plan.md" "the plan\nstep two\n"
+    putFile world "/work/dump.bin" (Text.replicate 1048577 "x")
+    putFile world "/work/research-ci.md" (Text.replicate 48000 "r")
+    for_
+        [ ["note", "--tier", "core", "--topic", "design", "pick zod"]
+        , ["note", "--tier", "useful", "--topic", "traps", "the cache is cold"]
+        , ["note", "--tier", "archive", "--topic", "old", "an old guess"]
+        , ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
+        , ["artifact", "dump.bin", "--kind", "download", "--tier", "core"]
+        , ["artifact", "research-ci.md", "--kind", "research", "--tier", "useful"]
+        ,
+            [ "artifact"
+            , "https://github.com/o/r/issues/7"
+            , "--kind"
+            , "issue"
+            , "--tier"
+            , "archive"
+            ]
+        ]
+        (succeeded <=< state world)
+    researched world
+    pure run
+
+-- | A researcher's span, started and ended with its hand-back.
+researched :: IORef World -> IO ()
+researched world = do
+    n <- (+ 1) . length <$> logRows world
+    editLog
+        world
+        ( appendEvent
+            ( SpanEnded
+                (SpanId (fromIntegral n))
+                (WithHandback ReadyWord "found the cause")
+                unreported
+            )
+            . appendSpan "researcher"
+        )
+
+{- | A run with digests of a core plan, a useful log and an archived one:
+one fresh, one re-snapshotted at the handover and still fresh, one stale, as
+the log was snapshotted again at the handover, and one the archive counts.
+-}
+digestRun :: IORef World -> IO Text
+digestRun world = do
+    run <- startedIn world ["--goal", "digest the logs"]
+    putFile world "/work/plan.md" "the plan\n"
+    putFile world "/work/ci-logs.txt" (Text.replicate 48000 "l")
+    putFile world "/work/old.log" "an old log\n"
+    for_ ["plan-summary.md", "plan-digest.md", "ci-digest.md", "old-digest.md"] $ \path ->
+        putFile world ("/work/" <> path) ("a digest of " <> Text.pack path <> "\n")
+    plan <-
+        registered world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
+    logs <-
+        registered
+            world
+            ["artifact", "ci-logs.txt", "--kind", "research", "--tier", "useful"]
+    old <-
+        registered
+            world
+            ["artifact", "old.log", "--kind", "research", "--tier", "archive"]
+    for_
+        [ ("plan-summary.md", plan, "useful")
+        , ("plan-digest.md", plan, "archive")
+        , ("ci-digest.md", logs, "useful")
+        , ("old-digest.md", old, "useful")
+        ]
+        $ \(path, from, tier) ->
+            registered
+                world
+                [ "artifact"
+                , path
+                , "--kind"
+                , "research"
+                , "--label"
+                , "digest"
+                , "--from"
+                , Text.pack (show from)
+                , "--tier"
+                , tier
+                ]
+    putFile world "/work/ci-logs.txt" (Text.replicate 48000 "m")
+    putFile world "/work/plan-digest.md" "a newer digest of plan.md\n"
+    _ <-
+        succeeded
+            =<< state world (reviewedHandover "half")
+    pure run
+
+-- | The seq the command logs at, once it succeeded.
+registered :: IORef World -> [Text] -> IO Int
+registered world argv = do
+    n <- (+ 1) . length <$> logRows world
+    _ <- succeeded =<< state world argv
+    pure n
+
+-- | A tier's section of a packet: its title line, up to the next title.
+tierOf :: Text -> [Text] -> [Text]
+tierOf name out = case dropWhile (not . Text.isPrefixOf (name <> " [")) out of
+    title : rest -> title : takeWhile (\line -> not (any (`Text.isPrefixOf` line) titles)) rest
+    [] -> []
+  where
+    titles = ["core [", "useful [", "archive [", "How to load:"]
 
 -- | Every later call runs in the session @STATE_SESSION@ names.
 inSession :: IORef World -> String -> IO ()

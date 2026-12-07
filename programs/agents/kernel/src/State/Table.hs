@@ -1,17 +1,30 @@
 {- | The step table, @programs/agents/flows/steps.nix@ written as JSON: who
 runs each step and the task text @state next@ prints for it. A step's types
 and outcomes are the layers' ("State.Step.Catalog") alone: the table holds
-only what they lack.
+only what they lack. Beside it, each role's family
+(@programs/agents/roles@): a role runs the steps its family runs.
 -}
 module State.Table (
     Steps,
+    Roles,
     Row (..),
     Runner (..),
+    parseRoles,
     parseSteps,
     namingProblems,
     row,
     agentRoles,
     stepsRunBy,
+    familyOf,
+    families,
+    heads,
+    fixer,
+    refactorer,
+    checker,
+    prDescriber,
+    prVisualizer,
+    prSimplifier,
+    ciFixer,
 ) where
 
 import Data.Aeson (FromJSON (..), eitherDecode, withObject, (.:), (.:?))
@@ -50,9 +63,87 @@ import State.Step.Catalog (
     historicalSteps,
     outcomeDecoders,
  )
+import State.Step.Fan qualified as Fan
 
--- | A row for every step of the layers and no other. Only 'parseSteps' builds one.
-newtype Steps = Steps (Map StateName Row)
+{- | A row for every step of the layers and no other, and the roles'
+families. Only 'parseSteps' builds one.
+-}
+data Steps = Steps (Map StateName Row) Roles
+
+{- | Each listed role's family: the role whose fan it joins, which is its
+own family. A role not listed, a harness's own agent type, is its own
+family. Only 'parseRoles' builds one.
+-}
+newtype Roles = Roles (Map AgentRole AgentRole)
+
+{- | The families the kernel names: its fans' runners, the roles spawned
+beside the advice and those whose hand-back has its own rule. Constants,
+as they are the kernel's fan semantics; 'parseRoles' refuses a list that
+misses one, so a rename fails as the list loads.
+-}
+heads :: [AgentRole]
+heads =
+    [ Fan.implementer
+    , Fan.reviewer
+    , Fan.researcher
+    , fixer
+    , refactorer
+    , Fan.reviewLead
+    , checker
+    , prDescriber
+    , prVisualizer
+    , prSimplifier
+    , ciFixer
+    ]
+
+-- | The role that fixes what a review found: its hand-back names what it touched.
+fixer :: AgentRole
+fixer = AgentRole "fixer"
+
+-- | The role that refactors a branch: its hand-back follows the stop rule.
+refactorer :: AgentRole
+refactorer = AgentRole "refactorer"
+
+-- | The roles that write a PR's body, add its visuals and simplify it.
+prDescriber, prVisualizer, prSimplifier :: AgentRole
+prDescriber = AgentRole "pr-describer"
+prVisualizer = AgentRole "pr-visualizer"
+prSimplifier = AgentRole "pr-simplifier"
+
+-- | The role that fixes a PR's failing checks or rebases its branch.
+ciFixer :: AgentRole
+ciFixer = AgentRole "ci-fixer"
+
+-- | The role that runs a long check, spawned beside the advice.
+checker :: AgentRole
+checker = AgentRole "checker"
+
+{- | The roles' families, @{ "<role>": "<family>" }@, or every way the list
+breaks them: a family that is not its own, or a head of 'heads' missing or
+in another's family.
+-}
+parseRoles :: ByteString -> Either [Text] Roles
+parseRoles raw = do
+    written <- either (\why -> Left [Text.pack why]) Right (eitherDecode raw)
+    let listed =
+            Map.fromList
+                [ (AgentRole name, AgentRole family)
+                | (name, family) <- Map.toList (written :: Map Text Text)
+                ]
+        ownFamily name = Map.lookup name listed == Just name
+        problems =
+            [ name <> ": its family " <> family <> " is no role that is its own family"
+            | (AgentRole name, AgentRole family) <- Map.toList listed
+            , not (ownFamily (AgentRole family))
+            ]
+                <> [ name
+                        <> ": the kernel names this family, which the list misses or puts in another"
+                   | head'@(AgentRole name) <- heads
+                   , not (ownFamily head')
+                   ]
+    case problems of
+        [] -> Right (Roles listed)
+        _ -> Left problems
 
 {- | What the kernel reads of a row. The task is what the runner executes:
 @state next@ prints an agent step's lead part and then the task, @state
@@ -90,8 +181,8 @@ are checked too, as the table is read: step and outcome wire names are each
 unique, and each step reads exactly its own outcomes, so no layer can leave
 one out or name another's.
 -}
-parseSteps :: ByteString -> Either [Text] Steps
-parseSteps raw = do
+parseSteps :: Roles -> ByteString -> Either [Text] Steps
+parseSteps roles raw = do
     written <- either (\why -> Left [Text.pack why]) Right (eitherDecode raw)
     let rows = Map.mapKeys StateName (written :: Map Text Written)
         known = Set.fromList stepNames
@@ -100,9 +191,9 @@ parseSteps raw = do
             | StateName name <- Map.keys rows
             , not (Set.member (StateName name) known)
             ]
-        checked = map (check rows) allSteps
+        checked = map (check roles rows) allSteps
     case catalogProblems <> unknown <> concat (lefts checked) of
-        [] -> Right (Steps (Map.fromList (rights checked)))
+        [] -> Right (Steps (Map.fromList (rights checked)) roles)
         problems -> Left problems
 
 stepNames :: [StateName]
@@ -146,27 +237,39 @@ namingProblems steps readers declared =
 stepEvents :: (StepSet k) => Sing (s :: k) -> [EventName]
 stepEvents s = map (EventName (stepName s)) (outcomeNames (outcomes s))
 
-check :: Map StateName Written -> AnyStep -> Either [Text] (StateName, Row)
-check rows (AnyStep _ (SomeStep s)) = case Map.lookup name rows of
+check ::
+    Roles -> Map StateName Written -> AnyStep -> Either [Text] (StateName, Row)
+check roles rows (AnyStep _ (SomeStep s)) = case Map.lookup name rows of
     Nothing -> Left [label <> ": no row"]
-    Just written -> case (runnerOf written.runner written.lead, roleProblems written) of
+    Just written -> case (runnerOf written.runner written.lead, roleProblems roles written) of
         (Right runner, []) -> Right (name, Row runner written.task ("notify" `elem` written.ops))
         (runner, found) -> Left (map ((label <> ": ") <>) (lefts [runner] <> found))
   where
     name@(StateName label) = stepName s
 
-{- | Every way a row's roles miss the registry ("State.Role"): each flow it
-names is a flow, and its runner is spawned leading no flow, since a lead
-runs its own flow's steps inline.
+{- | Every way a row's roles miss the registry ("State.Role") and the
+families: each flow it names is a flow, its runner is spawned leading no
+flow, since a lead runs its own flow's steps inline, and heads its family,
+since a role runs its family's steps.
 -}
-roleProblems :: Written -> [Text]
-roleProblems written =
+roleProblems :: Roles -> Written -> [Text]
+roleProblems roles written =
     [ "flows names " <> flow <> ", which is no flow"
     | flow <- written.flows
     , flow `notElem` map flowText [minBound .. maxBound]
     ]
         <> [ written.runner <> " leads a flow, so it runs no step as a subagent"
            | Just _ <- [leads (AgentRole written.runner)]
+           ]
+        <> [ written.runner
+                <> " is in "
+                <> family
+                <> "'s family, so "
+                <> family
+                <> " runs the step"
+           | written.runner /= "inline"
+           , AgentRole family <- [familyIn roles (AgentRole written.runner)]
+           , family /= written.runner
            ]
 
 -- | The runner sum: an inline step has no lead, a role's step has one.
@@ -181,7 +284,7 @@ runnerOf runner lead = case (runner, lead) of
 step of the layers, so the lookup cannot miss.
 -}
 row :: (StepSet k) => Steps -> Sing (s :: k) -> Row
-row (Steps rows) s =
+row (Steps rows _) s =
     fromMaybe
         (error "parseSteps keeps a row for every step")
         (Map.lookup (stepName s) rows)
@@ -195,11 +298,22 @@ agentRoles steps =
         , Agent role _ <- [(row steps s).runner]
         ]
 
--- | The steps this role runs, in the catalog's order.
+-- | The steps this role runs, its family's, in the catalog's order.
 stepsRunBy :: Steps -> AgentRole -> [AnyStep]
 stepsRunBy steps agent =
     [ step
     | step@(AnyStep _ (SomeStep s)) <- allSteps
     , Agent runner _ <- [(row steps s).runner]
-    , runner == agent
+    , runner == familyOf steps agent
     ]
+
+-- | The role whose fan this role joins: its own, unless the list puts it in another's.
+familyOf :: Steps -> AgentRole -> AgentRole
+familyOf (Steps _ roles) = familyIn roles
+
+familyIn :: Roles -> AgentRole -> AgentRole
+familyIn (Roles listed) agent = Map.findWithDefault agent agent listed
+
+-- | Each listed role and its family, by role.
+families :: Steps -> [(AgentRole, AgentRole)]
+families (Steps _ (Roles listed)) = Map.toList listed

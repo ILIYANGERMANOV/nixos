@@ -49,7 +49,7 @@ costs rework, tech debt and bugs.
 
 - Spawn every subagent as a role, by `subagent_type`, never
   `general-purpose`.
-- Act as an orchestrator: hand self-contained work that would flood your own
+- Delegate: hand self-contained work that would flood your own
   context to a subagent and keep only its conclusion. Good candidates are long
   verification runs (diffing builds, checking two outputs are equal), broad
   searches, log and test-output triage, and research. Give the subagent the
@@ -58,10 +58,10 @@ costs rework, tech debt and bugs.
 - The exception: when exploring feeds directly into a change, one subagent both
   explores and implements. Splitting them makes the implementer re-read
   everything the explorer already read.
-- In the top-level session, run subagents in the background by default. Use
-  the foreground only when your very next step needs the result and nothing
-  else can usefully happen meanwhile, so you stay free to do other work and the
-  person can steer.
+- Spawn in the background or the foreground as the `SPAWN` line's
+  `background:` says. With no `SPAWN` line, the top-level session spawns in
+  the background unless its very next step needs the result, so it stays free
+  to work and the person can steer.
 - As a subagent, spawn every child in the foreground: a background child dies
   at your hand-back, and nothing wakes you to await it.
 - Trust a subagent's verified report and the CI results, and never re-fetch
@@ -72,31 +72,31 @@ costs rework, tech debt and bugs.
 
 - A large change gets one full check on its final state: one that touches
   build or evaluation logic, many modules, or code with tests beyond the
-  targeted ones. The orchestrator owns that: it hands the duty to the last
-  agent to push, or runs it in a fresh `checker` agent when the last pass changed
-  nothing or that agent hands it back. Rerun it only after a code edit, never after a docs-only edit.
-  CI has the final say.
+  targeted ones. You own it: hand the duty to the last agent to push, or run
+  it in a fresh `checker` agent when the last pass changed nothing or that
+  agent hands it back. Rerun it only after a code edit, never after a
+  docs-only edit. CI has the final say.
 - Run anything expected to take over a minute with `run_in_background`. It
   wakes you when it exits: never `sleep`, loop on `until`, or poll its output.
-- A check that may pass the foreground Bash cap goes to a fresh `checker`
-  agent. If no rerun resumes it, that agent hands back and its caller runs it
-  with `run_in_background`, or hands it back in turn when it is a subagent.
 
 ## Context budget
 
 - Never send new scope to a large agent: start a fresh one.
 - The prompt cache expires after about 5 minutes idle. Never resume a large
   agent after a gap; spawn a fresh one from a summary.
-- Wait on a pull request's CI without blocking: after your final push, call
-  `subscribe_pr_activity` if not yet subscribed and end your turn, so CI
-  results wake you. An event
-  for a commit that is not the branch head, or for your own action (your
-  push, `ready_for_review`), needs nothing: end the turn without a tool call.
-  Where subscribing is unavailable or refused, run `gh pr checks <n> --watch`
-  as a background Bash command (`run_in_background`) instead, with no `sleep`
-  in front, even right after a push; it exits 8 while checks are pending,
-  which is not a failure.
+- Wait on a pull request's CI without blocking, as a top-level lead only: a
+  subagent hands back and its caller waits. After your final push, run
+  `pr-ci-wait <url>` as a background shell task, with no `sleep` in front,
+  and end your turn. A backend without background tasks runs it in the
+  foreground. It always ends, and its last line `ci: <outcome> <url>` says
+  what to do:
+  - `green` or `red`: record it as your flow says.
+  - `conflicting`: no CI runs. Bring the base in, push, and wait again.
+  - `no-checks`: going on without CI needs a recorded answer or ruling, else
+    ask.
+  - `timeout`, or no `ci:` line: run it again.
+  - `merged` or `closed`: the PR is done; go on as your flow says.
 - Fanning out in parallel, launch one agent first and the rest after it, so
   they share its cached prefix.
-- `CLAUDE.md` is already in your context: read it only to edit it or for
-  another revision (`git show origin/main:CLAUDE.md`).
+- `CLAUDE.md` is already in your context: read it only to edit it. For
+  another revision, read `git diff <ref> -- CLAUDE.md`.

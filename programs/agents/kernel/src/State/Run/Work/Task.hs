@@ -40,6 +40,7 @@ module State.Run.Work.Task (
     spawned,
     resumed,
     handedBack,
+    gone,
     moved,
     holds,
     held,
@@ -59,6 +60,7 @@ module State.Run.Work.Task (
     pullRequest,
     statePr,
     saidPr,
+    prWord,
     finishedPrs,
     mergesAwaited,
     ciAwaited,
@@ -70,7 +72,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
@@ -79,6 +81,7 @@ import State.Category.Fuel (Fuel, always)
 import State.FlowName (FlowName (EngineerFlow), flowText)
 import State.Run.Ask (OneLine, Weight (..), oneLineText, rulingPrefix)
 import State.Run.Event (
+    AgentGone,
     Base,
     Child (..),
     ChildTask (..),
@@ -315,6 +318,10 @@ spawned stamp asking child = first WorkRefused . Work.spawned kind stamp asking 
 resumed :: Fuel -> Stamp -> RunId -> TaskWork -> Either Refusal TaskWork
 resumed fuel stamp run = first WorkRefused . Work.resumed kind fuel stamp run
 
+-- | A child's agent gone, its run live ('Work.gone').
+gone :: RunId -> AgentGone -> TaskWork -> Either Refusal TaskWork
+gone run cause = first WorkRefused . Work.gone kind run cause
+
 -- | A child's hand-back ('Work.handedBack').
 handedBack :: RunId -> Said -> TaskWork -> Either Refusal TaskWork
 handedBack run said = first WorkRefused . Work.handedBack kind run said
@@ -492,9 +499,13 @@ statePr = \case
 
 -- | The PR a child's READY names, when its summary opens on one.
 saidPr :: OneLine -> Maybe Url
-saidPr summary = case Text.words (oneLineText summary) of
-    pr : _ | "https://" `Text.isPrefixOf` pr -> Just (Url pr)
-    _ -> Nothing
+saidPr summary = prWord =<< listToMaybe (Text.words (oneLineText summary))
+
+-- | A word of a child's hand-back that names a PR: its url.
+prWord :: Text -> Maybe Url
+prWord word
+    | "https://" `Text.isPrefixOf` word = Just (Url word)
+    | otherwise = Nothing
 
 -- | The PR each child that finished last named, oldest child first.
 finishedPrs :: TaskWork -> [Url]

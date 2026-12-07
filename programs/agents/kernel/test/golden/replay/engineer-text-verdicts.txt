@@ -5,29 +5,40 @@ fuel: balanced
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
-SPAWN fixer background: yes
-  at describe: a step a fixer subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback fixer if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next
+SPAWN pr-describer background: yes
+  at describe: a step a pr-describer subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer, or echo FAILED "<why>" | state handback pr-describer if it died with none
   outcomes:
-    describe.done - on to visual
+    done - on to visual
   fuel: balanced
-Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.
+Describe: one pr-describer for R0 and the final round's picked rows. Write row R0 and fix the picked rows your prompt names.
 
 == state resume
+Your context size prints right below this packet.
 resume run 00010203 (engineer), active at describe, fuel balanced
 take over: state init --resume 00010203   (takes run 00010203 over, binds this session)
+
+core [1.0]: printed below, ~79 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none
   pr: https://github.com/o/r/pull/1
   notes dir: /notes
-read first:
-  plan 00010203:8 /notes/plan.md 8 bytes   load: state artifact show 00010203:8
-
-context map (load on demand, or in a subagent):
-  raw log: state dump 00010203
-
 live state (not in the log): gh pr checks https://github.com/o/r/pull/1; gh pr view https://github.com/o/r/pull/1 --json mergeable
+
+useful [0.5]: load on demand
+  plan.md  ~2  state artifact show 00010203:8
+
+archive [0.0]: 0 items and 31 events, ~1.9k tok
+  state dump 00010203
+
+How to load:
+- Read every core item now: ~79 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.
 

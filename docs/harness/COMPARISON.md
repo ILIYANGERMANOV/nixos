@@ -46,18 +46,18 @@ today.
 
 | Planned | Today |
 |---|---|
-| Agents choose from a library of flows and compose them for any task | Flows are fixed: chief, engineer, 10x, architect, review and the blocks ([FLOWS](FLOWS.md)) |
+| Agents choose from a library of flows and compose them for any task | Flows are fixed: engineer, 10x, architect and review ([FLOWS](FLOWS.md)) |
 | A cheap, fast model reaches a top model's quality, because each flow hands it small jobs | Claude is the main model |
 | Harder enforcement of `state` | Hooks gate a lead's work until `state init`, not every action after ([`Route.hs`][route]) |
-| Codex backend, and hooks in OpenCode | Claude Code, and OpenCode without hooks ([KATEGORY](../KATEGORY.md#opencode-opencode-kategory)) |
+| Codex backend | Claude Code, and OpenCode, which runs the same hooks through a plugin ([KATEGORY: known gaps](../KATEGORY.md#known-gaps)) |
 
 ## What it costs
 
 Fair to the other columns:
 
 - **Nix is required.** Bare Claude Code installs anywhere.
-- **Fixed flows.** A task that fits no flow goes to the chief's direct path,
-  with fewer guarantees ([FLOWS](FLOWS.md#the-chief-routes-requests)).
+- **Fixed flows.** A task that fits no flow has no flow to run it: the
+  agent works without the kernel's steps and checks.
 - **More steps for small work.** Plan, review and CI rounds take time and
   tokens; Fuel `low` skips the optional ones, never review.
 - **Hooks are best effort.** A rule on a hook holds only when the client
@@ -65,8 +65,8 @@ Fair to the other columns:
 - **Built for this repo first.** It serves this repository and the
   author's headless server first; anyone with Nix can use it
   ([Scope](../../programs/agents/VISION.md#scope)).
-- **No benchmarks yet.** No measured comparison is committed. The
-  `self-improve` analyzer could produce one.
+- **No benchmarks yet.** No measured comparison is committed. The session
+  analyzer (`python3 -I programs/agents/analyze/analyze.py`) could produce one.
 
 [restartOf]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Protocol/Hook.hs#L676
 [hookspec231]: https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/test/State/Protocol/HookSpec.hs#L496

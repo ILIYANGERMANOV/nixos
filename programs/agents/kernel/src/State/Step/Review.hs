@@ -8,8 +8,11 @@ module State.Step.Review (
     ReviewStep (..),
     Sing (..),
     Outcome (..),
+    skillDryRun,
 ) where
 
+import Data.Text (Text)
+import State.Category.Fuel (PerFuel (..))
 import State.Category.Meter (Meter (..), Spend (..))
 import State.Category.Step
 import State.Category.Ty (TyOf (..))
@@ -127,3 +130,12 @@ instance Meter PickRows where
         Ends _ (PickLoop _) -> 1
         Ends _ (PickFinal _) -> 0
         Asks -> 0
+
+{- | Which skill change gets a dry run in the first fix round, at each
+level: a fresh @skill-dry-run@ agent walks the changed skill on a toy task,
+and the pick refuses rows the child did not find, so its rows go in the
+fixer's brief.
+-}
+skillDryRun :: PerFuel Text
+skillDryRun =
+    PerFuel "new or rewritten skill" "new or rewritten skill" "any skill change"

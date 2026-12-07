@@ -198,7 +198,33 @@ spec = describe "State.Run.Work.Task" $ do
             , resumed 3 (runId "c1")
             , resumed 4 (runId "c1")
             ]
-            `shouldBe` Left (WorkRefused (AtWork t1))
+            `shouldBe` Left (WorkRefused (ChildAtWork t1 (runId "c1")))
+
+    it
+        "frees a task whose child's agent is gone, spending no try, until the child is resumed"
+        $ do
+            let fan =
+                    applied
+                        [ spawned 2 [] (childFor "c1" t1)
+                        , gone (runId "c1") (Released (oneLine "its session closed"))
+                        ]
+            ((.atWork) <$> fan, (`tries` t1) <$> fan) `shouldBe` (Right Set.empty, Right 1)
+            ((.atWork) <$> (fan >>= resumed 4 (runId "c1")))
+                `shouldBe` Right (Set.singleton t1)
+
+    it "refuses a gone agent of no child, and of a child that finished" $
+        map
+            applied
+            [ [gone (runId "c9") (HandoverBy User)]
+            ,
+                [ spawned 2 [] (childFor "c1" t1)
+                , handedBack (runId "c1") (Finished (oneLine "PR #1") Routine)
+                , gone (runId "c1") (HandoverBy User)
+                ]
+            ]
+            `shouldBe` [ Left (WorkRefused (UnknownChild (runId "c9") []))
+                       , Left (WorkRefused (ChildOver (runId "c1")))
+                       ]
 
     it
         "agrees: the lead sees each child live exactly while the child's own log stands active"
@@ -345,9 +371,12 @@ spec = describe "State.Run.Work.Task" $ do
             ]
             `shouldBe` Left (WorkRefused (ChildOver (runId "c1")))
 
-    it "refuses a hand-back from a child never spawned" $
-        applied [handedBack (runId "c9") (Finished (oneLine "PR") Routine)]
-            `shouldBe` Left (WorkRefused (UnknownChild (runId "c9")))
+    it "refuses a hand-back from a child never spawned, naming the children running" $
+        applied
+            [ spawned 2 [] (childFor "c1" t1)
+            , handedBack (runId "c9") (Finished (oneLine "PR") Routine)
+            ]
+            `shouldBe` Left (WorkRefused (UnknownChild (runId "c9") [runId "c1"]))
 
     it "refuses a task the breakdown lacks" $
         applied [held (TaskId "t9") (Url "u")]
@@ -917,7 +946,8 @@ paired n (fan, kids) step = case step of
             , (\after -> (fan, [(r, if r == run then after else s) | (r, s) <- kids]))
                 <$> child standing
             )
-        [] -> (step, Left (WorkRefused (UnknownChild (runId "none"))), Right (fan, kids))
+        [] ->
+            (step, Left (WorkRefused (UnknownChild (runId "none") [])), Right (fan, kids))
 
 -- | The pair after a step both sides take, and whether each took it.
 taken ::

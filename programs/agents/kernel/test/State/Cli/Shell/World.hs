@@ -8,12 +8,19 @@ module State.Cli.Shell.World (
     World (..),
     Ran (..),
     newWorld,
+    joinFamily,
     state,
     stateIn,
     inWorld,
     hook,
     succeeded,
     askedQId,
+    askedWithAdvice,
+    fixesOf,
+    fixLines,
+    refusal,
+    ranAsWritten,
+    ranFilled,
     startedRun,
     startedIn,
     addRequirements,
@@ -25,7 +32,9 @@ module State.Cli.Shell.World (
     tenXAtFanOutBy,
     childRun,
     childReview,
+    reviewerRole,
     childJudged,
+    plantedReviewers,
     delegating,
     untaskedChild,
     atWorktree,
@@ -57,6 +66,16 @@ module State.Cli.Shell.World (
     fileBytes,
     prUrl,
     notes,
+    boundRun,
+    sessionExported,
+    exported,
+    drained,
+    unreviewedHandover,
+    reviewedHandover,
+    limited,
+    limitedAt,
+    contextAt,
+    calledAt,
     sessionStart,
     sessionStartIn,
     asSession,
@@ -71,6 +90,7 @@ module State.Cli.Shell.World (
     spawnedSlice,
     spawnedSliceBy,
     agentStarted,
+    agentStartedAs,
     stateCall,
     stateCallFrom,
     subagentOf,
@@ -106,9 +126,11 @@ module State.Cli.Shell.World (
     gathered,
     atResearch,
     hookEvent,
+    nextIn,
+    ownWorktreeNamed,
 ) where
 
-import Control.Monad ((<=<))
+import Control.Monad (void, (<=<), (>=>))
 import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
 import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -156,8 +178,14 @@ import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
 import Effects.Store.Connection (OpenRefusal)
+import Numeric.Natural (Natural)
+import State.Category.Flow (roleText)
+import State.Cli.Route (Segment (..), segments)
 import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
+import State.Protocol.Record (Slot, fillWith)
+import State.Protocol.SlotFill (filler)
+import State.Review.Reviewer (parseReviewerId)
 import State.Run.Codec (eventType)
 import State.Run.Event (
     AgentRole (..),
@@ -176,6 +204,7 @@ import State.Run.Event (
     runIdText,
  )
 import State.Run.RunGen (breakdownArgs, plainTask)
+import State.Run.Work.Reviewer qualified as Reviewer
 import System.Environment (getEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath (splitDirectories, (</>))
@@ -203,16 +232,21 @@ data World = World
     , entropy :: [Word8]
     }
 
--- | The world, holding the flows' step table the build exports as @STATE_STEPS@ (kernel/default.nix).
+{- | The world, holding the flows' step table and the roles' families the
+build exports as @STATE_STEPS@ and @STATE_ROLES@ (kernel/default.nix).
+-}
 newWorld :: IO (IORef World)
 newWorld = do
     steps <- BS.readFile =<< getEnv "STATE_STEPS"
+    roles <- BS.readFile =<< getEnv "STATE_ROLES"
     newIORef
         World
-            { env = Map.fromList [("STATE_STEPS", stepsPath), ("HOME", "/home")]
+            { env =
+                Map.fromList
+                    [("STATE_STEPS", stepsPath), ("STATE_ROLES", rolesFile), ("HOME", "/home")]
             , disk =
                 Disk
-                    { files = Map.singleton stepsPath steps
+                    { files = Map.fromList [(stepsPath, steps), (rolesFile, roles)]
                     , dirs = Set.fromList ["/", "/etc", "/work", "/work/.git"]
                     , cwd = "/work"
                     }
@@ -229,6 +263,30 @@ newWorld = do
             }
   where
     stepsPath = "/etc/steps.json"
+
+-- | Where the world keeps the roles' families @STATE_ROLES@ names ('joinFamily').
+rolesFile :: FilePath
+rolesFile = "/etc/roles.json"
+
+-- | The world's roles list this role, a member of this family, as a role's @family@ in its role.nix lists it.
+joinFamily :: IORef World -> Text -> Text -> IO ()
+joinFamily world member family = modifyIORef' world $ \w ->
+    let disk = w.disk
+        listed =
+            fromMaybe
+                Map.empty
+                (decode . LBS.fromStrict =<< Map.lookup rolesFile disk.files) ::
+                Map Text Text
+     in w
+            { disk =
+                disk
+                    { files =
+                        Map.insert
+                            rolesFile
+                            (LBS.toStrict (encode (Map.insert member family listed)))
+                            disk.files
+                    }
+            }
 
 -- | One call: its exit code, its output line by line, and its stdout as written.
 data Ran = Ran {code :: Int, out :: [Text], err :: [Text], stdout :: ByteString}
@@ -281,7 +339,7 @@ withDoubles input program w =
                 . runState w.disk
                 . runState (OtherTops w.others)
                 . runFileSystemInMemory
-                . runGhScripted w.pr
+                . runGhScripted w.branch w.pr
                 . (if w.gitOnPath then runGitScripted (worktreeOf w) else runGitMissing)
                 . runErrorNoCallStack @OpenRefusal
                 . runState w.runs
@@ -322,10 +380,60 @@ succeeded ran
 
 -- | @state ask@ with these words, which must succeed: the qid it prints.
 askedQId :: IORef World -> [Text] -> IO Text
-askedQId world argv =
+askedQId world = fmap fst . askedWithAdvice world
+
+-- | 'askedQId', with the advice the ask prints after its qid.
+askedWithAdvice :: IORef World -> [Text] -> IO (Text, [Text])
+askedWithAdvice world argv =
     (succeeded =<< state world ("ask" : argv)) >>= \case
-        asked : _ | Just qid <- Text.stripPrefix "asked " asked -> pure qid
-        out -> "" <$ expectationFailure ("no asked line: " <> show out)
+        asked : advice | Just qid <- Text.stripPrefix "asked " asked -> pure (qid, advice)
+        out -> ("", []) <$ expectationFailure ("no asked line: " <> show out)
+
+-- | The fix lines of a refused call, each as written: one at least.
+fixesOf :: IORef World -> [Text] -> IO [Text]
+fixesOf world = fmap snd . refusal world ""
+
+-- | A call's refusal, fed this on stdin: its first line, what it refused and why, then its fix lines.
+refusal :: IORef World -> ByteString -> [Text] -> IO (Text, [Text])
+refusal world input argv = do
+    ran <- stateIn world input argv
+    case (ran.code, ran.err) of
+        (2, said : printed)
+            | fixes@(_ : _) <- fixLines printed -> pure (said, fixes)
+        _ ->
+            ("", [])
+                <$ expectationFailure
+                    ("not refused with a fix: " <> show (argv, ran.code, ran.err))
+
+-- | The fix lines among a refusal's lines, each as written.
+fixLines :: [Text] -> [Text]
+fixLines printed = [fix | line <- printed, Just fix <- [Text.stripPrefix "fix: " line]]
+
+ranAsWritten :: IORef World -> Text -> IO ()
+ranAsWritten world = ranFilled world filler
+
+{- | The fix line run as a shell runs it, the agent's own slots filled so:
+each command in turn must exit 0, a @cd@ moves the commands after it, and
+an @echo@ piped into a state command is its stdin.
+-}
+ranFilled :: IORef World -> (Slot -> Text) -> Text -> IO ()
+ranFilled world value fix = case segments filled of
+    Just found@(_ : _) -> ran found
+    _ -> expectationFailure ("no command in " <> show fix)
+  where
+    filled = fillWith (Just . value) fix
+    ran = \case
+        [] -> pure ()
+        Segment _ ("echo" : said) : Segment _ ("state" : argv) : rest
+            | " | state " `Text.isInfixOf` filled -> do
+                void (succeeded =<< stateIn world (encodeUtf8 (Text.unwords said <> "\n")) argv)
+                ran rest
+        segment : rest -> do
+            case segment.tokens of
+                ["cd", dir] -> cdInto world (Text.unpack dir)
+                "state" : argv -> void (succeeded =<< state world argv)
+                _ -> expectationFailure ("neither cd nor state: " <> show segment.written)
+            ran rest
 
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: IORef World -> IO Text
@@ -346,12 +454,20 @@ startedIn world argv =
     )
         >>= \case
             [line, _, "next: state next"] | Just runId <- Text.stripPrefix "started " line -> pure runId
-            [line, _, cd, "next: state next"]
+            [line, _, next]
                 | Just runId <- Text.stripPrefix "started " line
-                , Just top <- Text.stripPrefix "cd " cd -> do
+                , Just top <- ownWorktreeNamed next -> do
                     cdInto world (Text.unpack top)
                     pure runId
             other -> fail ("not started: " <> show other)
+
+-- | The next line of a child run in its own worktree at this path.
+nextIn :: FilePath -> Text
+nextIn top = "next: cd " <> Text.pack top <> " && state next"
+
+-- | The worktree a child's next line names: @next: cd <path> && state next@.
+ownWorktreeNamed :: Text -> Maybe Text
+ownWorktreeNamed = Text.stripPrefix "next: cd " >=> Text.stripSuffix " && state next"
 
 -- | Later calls run in this directory, as a @cd@ moves them: git finds the worktree it is in.
 cdInto :: IORef World -> FilePath -> IO ()
@@ -468,31 +584,46 @@ childJudged world parent groups judgement = do
                 =<< stateIn
                     world
                     "READY\nReviewed.\n"
-                    ["handback", "reviewer", "--reviewer", reviewer]
+                    ["handback", reviewerRole reviewer, "--reviewer", reviewer]
         )
         reviewers
     _ <- succeeded =<< state world (["record", "judge.done"] <> judgement)
     pure child
-  where
-    -- The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
-    plantedReviewers = concatMap $ \line -> case Text.words line of
-        "reviewer" : reviewer : _ -> [reviewer]
-        _ -> []
 
--- | A chief run whose first request is routed to a child run: at the fork that hands it on.
+-- | The ids of @state tasks@' @reviewer <id> (...): planned@ lines.
+plantedReviewers :: [Text] -> [Text]
+plantedReviewers = concatMap $ \line -> case Text.words line of
+    "reviewer" : reviewer : _ -> [reviewer]
+    _ -> []
+
+-- | The role a reviewer of this id runs as, as its SPAWN names it.
+reviewerRole :: Text -> Text
+reviewerRole reviewer =
+    maybe
+        (error ("no reviewer id: " <> Text.unpack reviewer))
+        (roleText . Reviewer.roleOf)
+        (parseReviewerId reviewer)
+
+-- | An architect run whose confirmed brief hands the work to a child engineer: at the fork that spawns it.
 delegating :: IORef World -> IO Text
 delegating world = do
-    chief <- startedIn world ["--flow", "chief"]
+    architect <- startedIn world ["--flow", "architect"]
     mapM_
         (succeeded <=< state world)
-        ([["record", "fuel.set", "balanced"], ["record", "route.delegate"]] :: [[Text]])
-    pure chief
+        ( [["record", "fuel.set", "balanced"], ["record", "architect.engineer"]] ::
+            [[Text]]
+        )
+    qid <- askedQId world ["--kind", "Confirm", "the", "brief?"]
+    mapM_
+        (succeeded <=< state world)
+        ([["answer", qid, "yes"], ["record", "brief.confirmed"]] :: [[Text]])
+    pure architect
 
--- | A child run of the chief that names no task, in 'childWorktree', where later calls run; its id.
+-- | A child run of the parent that names no task, in 'childWorktree', where later calls run; its id.
 untaskedChild :: IORef World -> Text -> IO Text
-untaskedChild world chief = do
+untaskedChild world parent = do
     atWorktree world childWorktree
-    startedIn world ["--notes", "/child", "--parent", chief]
+    startedIn world ["--notes", "/child", "--parent", parent]
 
 -- | The worktree a child runs in, apart from the parent's at @/work@.
 childWorktree :: FilePath
@@ -618,6 +749,7 @@ appendSpan role =
         ( SpanStarted
             ( SpanStart
                 (AgentRole role)
+                (AgentRole role)
                 (Harness "claude-code")
                 ("brief of " <> role)
                 Nothing
@@ -723,6 +855,73 @@ asSession session event = case decode event of
     Just other -> error ("a test's hook event is no object: " <> show other)
     Nothing -> error "a test's hook event is no JSON"
 
+-- | A run started here and bound to session @s1@, whose shell names it as the SessionStart hook exports it; its id.
+boundRun :: IORef World -> IO Text
+boundRun world = do
+    started <- succeeded =<< state world ["init", "--notes", "/notes"]
+    _ <- succeeded =<< hook world "bind" (leadInitRan (Text.unlines started))
+    sessionExported world
+    runOf world
+
+-- | The lead's shell names its session @s1@, as the SessionStart hook exports it.
+sessionExported :: IORef World -> IO ()
+sessionExported world = modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+
+-- | An environment variable the commands and hooks the test runs next see.
+exported :: IORef World -> String -> String -> IO ()
+exported world name value = modifyIORef' world (\w -> w {env = Map.insert name value w.env})
+
+-- | The lead's context past its warn limit alone: the run drains.
+drained :: IORef World -> IO ()
+drained world = do
+    limited world
+    _ <- succeeded =<< hook world "context" (contextAt 90 150)
+    pure ()
+
+-- | A context handover with this summary, its next step "go on", its index not yet reviewed.
+unreviewedHandover :: Text -> [Text]
+unreviewedHandover summary =
+    ["handover", "--reason", "context", "--summary", summary, "--next", "go on"]
+
+-- | 'unreviewedHandover', its index reviewed.
+reviewedHandover :: Text -> [Text]
+reviewedHandover summary = unreviewedHandover summary <> ["--reviewed"]
+
+-- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
+limited :: IORef World -> IO ()
+limited world = limitedAt world 100 200
+
+-- | These limits for every caller: hand over from the first, the hard stop at the second.
+limitedAt :: IORef World -> Natural -> Natural -> IO ()
+limitedAt world warn stop = do
+    putBytes
+        world
+        limitsFile
+        ( LBS.toStrict
+            (encode (object ["main" .= own, "roles" .= object [], "other" .= own]))
+        )
+    exported world "AGENT_CONTEXT_LIMITS" limitsFile
+  where
+    own = object ["warn" .= warn, "stop" .= stop]
+    limitsFile = "/etc/context.json"
+
+-- | The lead's tool call done, its context grown from these tokens to these.
+contextAt :: Natural -> Natural -> LBS.ByteString
+contextAt = calledAt Null "read" (object ["file_path" .= String "/work/a.hs"])
+
+-- | This agent's call of this tool with this input done, its context grown from these tokens to these.
+calledAt :: Value -> Text -> Value -> Natural -> Natural -> LBS.ByteString
+calledAt agent tool input previous tokens =
+    hookEvent
+        agent
+        [ "event" .= String "afterTool"
+        , "tool" .= tool
+        , "call" .= Null
+        , "input" .= input
+        , "output" .= object []
+        , "context" .= object ["tokens" .= tokens, "previous" .= previous]
+        ]
+
 sessionStart :: LBS.ByteString
 sessionStart = sessionStartIn "/work"
 
@@ -802,9 +1001,13 @@ spawnCall agent = "toolu_" <> agent
 
 -- | A subagent @a1@ of this role starting in the worktree.
 agentStarted :: Text -> LBS.ByteString
-agentStarted role =
+agentStarted role = agentStartedAs role "a1"
+
+-- | A subagent of this role and id starts.
+agentStartedAs :: Text -> Text -> LBS.ByteString
+agentStartedAs role agent =
     hookEvent
-        (subagentOf role "a1")
+        (subagentOf role agent)
         ["event" .= String "agentStart"]
 
 -- | A subagent of this role and id, as a hook event names its agent.
@@ -1028,14 +1231,14 @@ toSimplifyPr =
         : toImplement
             <> [ ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
                ]
 
 balancedPath :: [Act]
 balancedPath =
     toSimplifyPr
-        <> [ Handback "fixer" simplified
+        <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrl]
            ]
@@ -1086,9 +1289,9 @@ toSliceStep =
 -- | Each refine pass hands back, then the lead presents the plan: from @plan@'s done to @confirm@.
 refinePasses :: [Act]
 refinePasses =
-    [ Handback "researcher" ready
-    , Handback "researcher" ready
-    , Handback "reviewer" ready
+    [ Handback "simplify-plan" ready
+    , Handback "standards-plan" ready
+    , Handback "align-plan" ready
     , Record ["present.done"]
     ]
 

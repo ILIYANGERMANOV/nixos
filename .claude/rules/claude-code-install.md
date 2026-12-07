@@ -39,8 +39,7 @@ has it open, and Claude Code keeps its own `synced/` there.
 
 The factory's Remote Control units run the unwrapped binary, so
 `modules/home/factory/claude-factory.nix` installs the factory profile's
-`runtime` (`qa`, `ctx` and the Haskell `state` from `programs/agents/kernel`)
-too.
+`runtime` too (listed in `programs/agents/profiles/base/profile.nix`).
 
 ### Subagent files
 

@@ -56,6 +56,7 @@ module State.Protocol.Hook (
     parseHookEvent,
     Job (..),
     Want (..),
+    Called (..),
     Bind (..),
     Begin (..),
     End (..),
@@ -75,7 +76,7 @@ module State.Protocol.Hook (
     silent,
     offAdvice,
     followedAt,
-    beside,
+    spawnedBeside,
     tracked,
     atWork,
     spawnedAt,
@@ -86,6 +87,7 @@ module State.Protocol.Hook (
     spanReplacedSource,
     sliceSentSource,
     selfResumeSource,
+    observedSource,
     sliceStoppedSource,
     spanOfCall,
     spanStartOf,
@@ -116,7 +118,7 @@ import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable qualified as Foldable
 import Data.List (find)
-import Data.List.NonEmpty (NonEmpty, toList)
+import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -141,7 +143,7 @@ import State.Protocol.Binding (
     SpanLink,
     bindingIn,
  )
-import State.Protocol.Relay (Drain (..), childLeadsAtWork)
+import State.Protocol.Relay (AtWork (..), Drain (..), childLeadTasks)
 import State.Role (drawnOutcomes, leads)
 import State.Run.Codec (ijsonNatural, usageOf, watchdogWaitOf)
 import State.Run.Event (
@@ -173,6 +175,7 @@ import State.Run.Fold (
     RunState (..),
     Worker (..),
     forks,
+    leadsChildRuns,
     ledger,
     over,
     unvoided,
@@ -180,9 +183,12 @@ import State.Run.Fold (
 import State.Run.Id (digestOf)
 import State.Run.Observation (
     ErrorKind,
+    Observation,
     SessionEndReason,
     WatchdogWait,
     errorKindText,
+    observationLine,
+    observationType,
     sessionEndReasonText,
  )
 import State.Run.SelfResume (SelfResume, Tokens (..), selfResumeType)
@@ -193,8 +199,8 @@ import State.Step.Catalog (AnyOutcome (..), AnyStep (..), Layer (..))
 import State.Step.Fan qualified as Fan
 import State.Step.Gather qualified as Gather
 import State.Step.Ticket qualified as Ticket
-import State.Table (Steps, agentRoles, stepsRunBy)
-import System.FilePath ((</>))
+import State.Table (Steps, agentRoles, checker, familyOf, stepsRunBy)
+import System.FilePath (normalise, (</>))
 
 data HookName
     = ResumeHook
@@ -229,7 +235,8 @@ hookPurpose = \case
     RouteHook -> "Denies a state call off its run, a write before init"
     BeginHook -> "At a spawn or a lead skill: how its work begins"
     StopHook -> "At a stop, error or session end: records what ended"
-    ContextHook -> "After a tool: records a lead's context past its limits"
+    ContextHook ->
+        "After a tool: shows a lead its context under a state call, records it past its limits"
 
 {- | One event of the neutral contract. @history@ and @context@ are required,
 never read. A tool's call carries the harness's id of it, when it gives one; a
@@ -524,8 +531,16 @@ data Want
       HandedBack Text Agent AgentRole Usage
     | -- | Any other subagent's hand-back, its message and tokens: only its span ends.
       SpanHandback Text Usage
-    | -- | A lead's context after a tool's call ran: the run records the limits it crossed.
-      ContextGrew (Maybe ToolCallId) Tokens
+    | {- | A lead's context after a tool's call ran, and what it ran: the run
+      records the limits it crossed, and the lead sees its context.
+      -}
+      ContextGrew (Maybe ToolCallId) Called Tokens
+    deriving stock (Eq, Show)
+
+{- | What a tool's call ran: a shell call's command, a read's file, else
+only its tool.
+-}
+data Called = CalledShell Text | CalledRead AbsPath | CalledTool Tool
     deriving stock (Eq, Show)
 
 {- | A subagent spawned, as its spawn call names it: the call, its role, its
@@ -694,7 +709,8 @@ wants steps hook event = case hook of
         AgentStart _ -> undeclared
         PromptExpansion {} -> undeclared
     ContextHook -> case event of
-        AfterTool call _ toolCall _ _ size -> Right (lead call . ContextGrew toolCall =<< size)
+        AfterTool call tool toolCall input _ size ->
+            Right (lead call . ContextGrew toolCall (calledOf call tool input) =<< size)
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
@@ -742,14 +758,13 @@ typedOf args = case Text.words args of
     _ -> Goal <$> parseVerbatim args
 
 {- | The skills a lead's run begins under, as the skill catalog names them
-(@programs/agents/skills/custom@): the engineer's, the 10x's, the architect's
-and the chief's.
+(@programs/agents/skills/custom@): the engineer's, the 10x's and the architect's.
 
 Typed here, as no source names them apart: the step table's @skills@ (which
 the kernel does not read) puts them on the leads' inline steps, and a flow's
 name is not its skill's (the @10x@ flow runs under @10x-engineer@).
 -}
-data LeadSkill = EngineerSkill | TenXSkill | ArchitectSkill | ChiefSkill
+data LeadSkill = EngineerSkill | TenXSkill | ArchitectSkill
     deriving stock (Eq, Show, Enum, Bounded)
 
 -- | The lead skill a name names; 'Nothing' for any other skill.
@@ -761,7 +776,6 @@ leadSkillName = \case
     EngineerSkill -> "engineer"
     TenXSkill -> "10x-engineer"
     ArchitectSkill -> "architect"
-    ChiefSkill -> "chief"
 
 -- | The lead skill a led flow's run begins under: a fresh session resumes the run with it.
 flowSkill :: LedFlow -> LeadSkill
@@ -769,7 +783,6 @@ flowSkill = \case
     Engineer -> EngineerSkill
     TenX -> TenXSkill
     Architect -> ArchitectSkill
-    Chief -> ChiefSkill
 
 {- | What a tool's result binds: a shell command that ran @state init@ binds
 its caller to the run init printed, a rerun (a resume) again; a spawn links
@@ -789,7 +802,7 @@ bindOf steps tool toolCall input output = case tool of
             <$> (textAt "agentId" =<< outputObject)
       where
         worker = case AgentRole <$> textAt "subagent_type" input of
-            Just role | role `elem` flowRoles steps -> Just role
+            Just role | inFlows steps role -> Just role
             _ -> Nothing
     Read -> Nothing
     Edit -> Nothing
@@ -829,7 +842,7 @@ delivery want key slot bound linked = case want of
     ResumeRun _ -> ToRun
     SpawnRole _ _ -> ToRun
     StartsSpan _ -> ToRun
-    ContextGrew _ _ -> ToRun
+    ContextGrew {} -> ToRun
   where
     waits :: Maybe a -> Delivery
     waits found = case (key, found) of
@@ -847,9 +860,27 @@ aboutRun run said
 aboutKnown :: Maybe RunId -> Text -> Text
 aboutKnown = maybe id aboutRun
 
--- | The file an edit or write names, joined to the caller's directory: an absolute one stays as it is.
+-- | The file a read, edit or write names, joined to the caller's directory: an absolute one stays as it is.
 fileOf :: Call -> Object -> Maybe FilePath
 fileOf call input = (call.cwd </>) . Text.unpack <$> textAt "file_path" input
+
+{- | What a call of this tool with this input ran. A read's file is
+normalised, so it equals an artifact's path ('AbsPath'); a @..@ or a
+symlink stays as written.
+-}
+calledOf :: Call -> Tool -> Object -> Called
+calledOf call tool input = case tool of
+    Shell -> maybe (CalledTool Shell) CalledShell (textAt "command" input)
+    Read ->
+        maybe (CalledTool Read) CalledRead (absPath . normalise =<< fileOf call input)
+    Edit -> CalledTool tool
+    Write -> CalledTool tool
+    Delegate -> CalledTool tool
+    HandbackTool -> CalledTool tool
+    Web -> CalledTool tool
+    Skill -> CalledTool tool
+    StopAgent -> CalledTool tool
+    Other -> CalledTool tool
 
 textAt :: Text -> Object -> Maybe Text
 textAt key input = case KeyMap.lookup (Key.fromText key) input of
@@ -863,20 +894,22 @@ worker.
 isLead :: Steps -> Maybe Agent -> Bool
 isLead steps = \case
     Nothing -> True
-    Just agent -> maybe True (`notElem` flowRoles steps) agent.role
+    Just agent -> maybe True (not . inFlows steps) agent.role
 
--- | Every role a flow spawns: a step's runner, or one spawned beside the advice.
-flowRoles :: Steps -> [AgentRole]
-flowRoles steps = agentRoles steps <> beside
+-- | Whether a flow spawns this role's family: a step's runner, or one spawned beside the advice.
+inFlows :: Steps -> AgentRole -> Bool
+inFlows steps role = familyOf steps role `elem` (agentRoles steps <> beside)
 
-{- | A role whose hand-back this hook reads: a step's runner. Its spawn is
-logged, so the lead hands back only once it returned; a reviewer or checker
-spawned beside reports to its spawner alone.
+{- | A role whose hand-back this hook reads: one of a step's runner's
+family. Its spawn is logged, so the lead hands back only once it returned; a
+reviewer or checker spawned beside reports to its spawner alone.
 -}
 tracked :: Steps -> AgentRole -> Bool
-tracked steps role = role `elem` agentRoles steps
+tracked steps role = familyOf steps role `elem` agentRoles steps
 
--- | The agent's role, when it is a step's runner, whose hand-back the run reads ('tracked').
+{- | The agent's role, when its family runs a step, whose hand-back the run
+reads ('tracked'): its own role, which the hand-back records.
+-}
 trackedRole :: Steps -> Agent -> Maybe AgentRole
 trackedRole steps agent = case agent.role of
     Just role | tracked steps role -> Just role
@@ -890,19 +923,21 @@ atWork :: Steps -> RunState -> [Worker]
 atWork steps state = filter (tracked steps . (.role)) state.workers
 
 {- | Whether the run records this step runner's hand-back: one also spawned
-beside the advice while the run is at a step the role runs, or while the flow
-forks its step and the run's 'ledger' has a child of its role open, wherever
-the run is. A child run records its own in its parent's run.
+beside the advice, or leading the run's child runs, while the run is at a step
+the role runs, or while the flow forks its step and the run's 'ledger' has a
+child of its role open, wherever the run is. A child run records its own in
+its parent's run, so its lead's own hand-back past that child's await is no
+step's: it ends the lead's span alone (a review-lead's, once the run is at pick).
 -}
 followedAt :: Steps -> OpenGraph -> RunState -> AgentRole -> Bool
 followedAt steps g state role =
-    role `notElem` beside
+    not (spawnedBeside steps role || leadsChildRuns g (familyOf steps role))
         || or
             [ stepName s == place.name
             | At place <- [state.at]
             , AnyStep _ (SomeStep s) <- runs
             ]
-        || ( any ((== role) . (.role)) (ledger g state)
+        || ( any ((== familyOf steps role) . (.family)) (ledger g state)
                 && or
                     [ stepName s == metered.step
                     | metered <- forks g state
@@ -964,16 +999,20 @@ opening scope l s = case l of
         Ticket.Explain -> Nothing
         Ticket.Doc -> Nothing
         Ticket.Brief -> Nothing
-    RequestLayer -> Nothing
     FanLayer -> Nothing
     PickLayer -> Nothing
     FuelLayer -> Nothing
 
-{- | Spawned beside the advised role, never instead of it: a dry-run reviewer
-next to the review-lead, a fact-gap researcher, a checker for the full check.
+{- | Spawned beside the advised role, never instead of it: a reviewer a
+re-review's review-lead spawns for large fixes, a fact-gap researcher, a
+checker for the full check.
 -}
 beside :: [AgentRole]
-beside = map AgentRole ["reviewer", "researcher", "checker"]
+beside = [Fan.reviewer, Fan.researcher, checker]
+
+-- | Whether this role's family is spawned beside the advised role ('beside').
+spawnedBeside :: Steps -> AgentRole -> Bool
+spawnedBeside steps role = familyOf steps role `elem` beside
 
 {- | The hooks stay silent on a run that is over, bound by its draft PR to
 another branch than HEAD's (@Nothing@: a detached HEAD), or whose drafted PR
@@ -1006,16 +1045,16 @@ boundBranch envelopes = case [ draft.branch
     branch : _ -> Just branch
     [] -> Nothing
 
-{- | The warning on a spawn off the advice: a flow role that is neither the
-advised one nor one spawned beside it. Implementer slices run one after
+{- | The warning on a spawn off the advice: a flow role whose family is
+neither the advised role's nor one spawned beside it. Implementer slices run one after
 another, so at the slices' await or the refactor a slice's implementer
 spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
-    | spawned `notElem` flowRoles steps = Nothing
-    | spawned == advised || spawned `elem` beside = Nothing
-    | spawned == Fan.implementer
+    | not (inFlows steps spawned) = Nothing
+    | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
+    | family == Fan.implementer
         && atStep [namedState Fan.implementers, stepName Build.Refactor] =
         Nothing
     | otherwise =
@@ -1026,6 +1065,7 @@ offAdvice steps at advised spawned
                 <> roleText spawned
             )
   where
+    family = familyOf steps spawned
     atStep names = case at of
         At place -> place.name `elem` names
         Out -> False
@@ -1045,14 +1085,14 @@ restartOf steps source state = case source of
   where
     lost = case drainOf steps state of
         Drained -> Nothing
-        Busy -> Just Restarted
+        Busy _ -> Just Restarted
 
--- | Whether an agent the run's lead sent is at work: a child lead of its fan-outs, or a step's worker.
+-- | The agents the run's lead sent that are at work: a step's workers, then the child leads of its fan-outs.
 drainOf :: Steps -> RunState -> Drain
 drainOf steps state =
-    if childLeadsAtWork state == 0 && null (atWork steps state)
-        then Drained
-        else Busy
+    maybe Drained Busy . nonEmpty $
+        map WorkerAtWork (atWork steps state)
+            <> map ChildLeadAtWork (childLeadTasks state)
 
 {- | The ids of a hook's records, one per event it appends, in order: a hash
 of the run, the agent and its message, so the same hand-back seen twice
@@ -1100,6 +1140,17 @@ selfResumeSource run toolCall step = case toolCall of
     Just (ToolCallId made) -> Hook (digestOf [runIdText run, made, selfResumeType step])
     Nothing -> Cli
 
+{- | The id of an observation a tool's call logged, by what it observed:
+logged once, however often its hook fires. A call with no id logs it as the
+CLI does.
+-}
+observedSource :: RunId -> Maybe ToolCallId -> Observation -> Source
+observedSource run toolCall seen = case toolCall of
+    Just (ToolCallId made) ->
+        Hook
+            (digestOf [runIdText run, made, observationType seen, observationLine seen])
+    Nothing -> Cli
+
 -- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
 sliceSentSource :: RunId -> ToolCallId -> Source
 sliceSentSource run (ToolCallId toolCall) =
@@ -1117,11 +1168,14 @@ spanOfCall run toolCall logged =
     SpanId . (.seq)
         <$> find ((== spanStartedSource run toolCall) . (.source)) logged
 
--- | A span's start: the spawn, by the harness the session runs on, under the span of its spawner, if any.
-spanStartOf :: Harness -> Maybe SpanId -> Spawn -> SpanStart
-spanStartOf harness parent spawn =
+{- | A span's start: the spawn, with its role's family, by the harness the
+session runs on, under the span of its spawner, if any.
+-}
+spanStartOf :: Steps -> Harness -> Maybe SpanId -> Spawn -> SpanStart
+spanStartOf steps harness parent spawn =
     SpanStart
         { role = spawn.role
+        , family = familyOf steps spawn.role
         , harness
         , brief = spawn.brief
         , parent
@@ -1161,7 +1215,7 @@ toldOf job said = case job of
     Asks (StartsSpan _) -> Allow said
     Asks (HandedBack {}) -> Allow said
     Asks (SpanHandback {}) -> Allow said
-    Asks (ContextGrew _ _) -> Note said
+    Asks (ContextGrew {}) -> Note said
     Binds _ -> Note said
     Routes _ -> Allow said
     Begins SpawnedLead -> Note said

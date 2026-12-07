@@ -47,7 +47,7 @@ rules:
     allows:
       - import: "{{TARGET_DIR}}/**"
       - import: "{{TARGET_DIR}}/..*/shared/**"
-    fix: Move prose a second role needs into the nearest shared/ above both, and back into the role when only one reads it.
+    fix: Move prose a second role needs into the nearest shared/ above both, and back into the role when only one reads it. Prose every role needs goes in roles/shared/common.md, which the base profile's forRole gives every role.
 
   - id: adapters-are-thin
     description: An adapter binds flake inputs to a program's entry point and does nothing else.

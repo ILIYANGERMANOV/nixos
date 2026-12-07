@@ -3,24 +3,28 @@ run: f2b1968b (10x)
 step: engineers
 fuel: max
 Rounds: 0 of 50 used, 50 left
-task t1: child 57eb3f34 running, tries 2
+task t1: child 57eb3f34 reopened, tries 2
 rulings:
   Ruling f2b1968b:12 Stuck: reopen - the plan holds - the stopped child run again, under its id
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
-RESUME 57eb3f34 reopened: a fresh engineer with its spawn prompt
-  at engineers: children at work - each runs on its own; do what each unindented line says, then state next
+RESUME 57eb3f34 reopened: a fresh engineer with its spawn prompt - run state record resumed 57eb3f34, then resume it as your skill says
+  at engineers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   fuel: max
   Rounds: 0 of 50 used, 50 left
-  task t1: child 57eb3f34 running, tries 2
+  task t1: child 57eb3f34 reopened, tries 2
 
 == state resume
+Your context size prints right below this packet.
 resume run f2b1968b (10x), active at engineers, fuel max
 take over: state init --resume f2b1968b   (takes run f2b1968b over, binds this session)
+
+core [1.0]: printed below, ~186 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /tmp/state-e2e/work   repo: none
@@ -31,13 +35,21 @@ tasks (breakdown f2b1968b:4, in breakdown order):
   t1  running  no       on_default  -   -     57eb3f34
 decisions (1, oldest first):
   Ruling f2b1968b:12 Stuck: reopen - the plan holds - the stopped child run again, under its id
+child runs:
+  57eb3f34 t1 active - notes dir -
+    load: state resume 57eb3f34
+sessions:
+  s0 - 2026-12-06T11:47:17.686Z to 2026-12-06T11:47:17.913Z transcript -
+  s1 claude-code 2026-12-06T11:47:17.826Z to 2026-12-06T11:47:17.826Z transcript /tmp/state-e2e/s1.jsonl
 
-context map (load on demand, or in a subagent):
-  child runs
-    57eb3f34 t1 active - notes dir -
-      load: state resume 57eb3f34
-  sessions
-    s0 - 2026-12-06T11:47:17.686Z to 2026-12-06T11:47:17.913Z transcript -
-    s1 claude-code 2026-12-06T11:47:17.826Z to 2026-12-06T11:47:17.826Z transcript /tmp/state-e2e/s1.jsonl
-  raw log: state dump f2b1968b
+useful [0.5]: none
+
+archive [0.0]: 0 items and 14 events, ~1.0k tok
+  state dump f2b1968b
+
+How to load:
+- Read every core item now: ~186 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.
 

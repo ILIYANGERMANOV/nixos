@@ -9,15 +9,16 @@ task t3: child c3 finished: PR #3 ready, PR review https://github.com/o/r/pull/3
 task t4: child c4b running, PR round https://github.com/o/r/pull/4, tries 2
 task t5: child c5 finished: blocked on access, PR parked: needs prod access, tries 1
 task t6: not started, tries 0
-task fix: child c7 running, tries 1
+task fix: child c7 lost at a restart, tries 1
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
-RESUME c7 lost at a restart: a fresh engineer with its spawn prompt
-  at engineers: children at work - each runs on its own; do what each unindented line says, then state next
+RESUME c7 lost at a restart: a fresh engineer with its spawn prompt - run state record resumed c7, then resume it as your skill says
+  at engineers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
   fuel: balanced
   Rounds: 0 of 15 used, 15 left
   task t1: child c1 finished: PR #1 ready, PR merged https://github.com/o/r/pull/1, tries 1
@@ -26,11 +27,14 @@ RESUME c7 lost at a restart: a fresh engineer with its spawn prompt
   task t4: child c4b running, PR round https://github.com/o/r/pull/4, tries 2
   task t5: child c5 finished: blocked on access, PR parked: needs prod access, tries 1
   task t6: not started, tries 0
-  task fix: child c7 running, tries 1
+  task fix: child c7 lost at a restart, tries 1
 
 == state resume
+Your context size prints right below this packet.
 resume run r7f2 (10x), active at engineers, fuel balanced
 take over: state init --resume r7f2   (takes run r7f2 over, binds this session)
+
+core [1.0]: printed below, ~356 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none
@@ -47,22 +51,30 @@ tasks (breakdown r7f2:4, in breakdown order):
   fix  running    no       on_default  -                              -        c7
 held wakes (1):
   t2 https://github.com/o/r/pull/2#discussion_r2
+child runs:
+  c1 t1 finished ready notes dir -
+    load: state resume c1
+  c3 t3 finished ready notes dir -
+    load: state resume c3
+  c4 t4 finished ready notes dir -
+    load: state resume c4
+  c5 t5 finished ready notes dir -
+    load: state resume c5
+  c2 t2 finished ready notes dir -
+    load: state resume c2
+  c4b t4 active - notes dir -
+    load: state resume c4b
+  c7 fix active - notes dir -
+    load: state resume c7
 
-context map (load on demand, or in a subagent):
-  child runs
-    c1 t1 finished ready notes dir -
-      load: state resume c1
-    c3 t3 finished ready notes dir -
-      load: state resume c3
-    c4 t4 finished ready notes dir -
-      load: state resume c4
-    c5 t5 finished ready notes dir -
-      load: state resume c5
-    c2 t2 finished ready notes dir -
-      load: state resume c2
-    c4b t4 active - notes dir -
-      load: state resume c4b
-    c7 fix active - notes dir -
-      load: state resume c7
-  raw log: state dump r7f2
+useful [0.5]: none
+
+archive [0.0]: 0 items and 38 events, ~2.4k tok
+  state dump r7f2
+
+How to load:
+- Read every core item now: ~356 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.
 

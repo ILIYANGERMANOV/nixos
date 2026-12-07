@@ -140,12 +140,6 @@ claude.ai > **Settings**, signed in with the Max account:
 - **Account** > **Trusted devices** > **Require trusted devices**: **on**.
   Every browser or phone that steers a Remote Control session has to enrol.
   A factory enrols itself when it logs in, in step 22.
-- **Connectors** > **GitHub**: **connect** your own GitHub account, and install
-  the Claude GitHub App on every owner the factories work on (your account and
-  `Ivy-Apps`). This is not the bot's token: it is how a session attaches its
-  repository (`add_repo`) and gets woken by CI results and reviews
-  (`subscribe_pr_activity`). Without it agents are never woken by their pull
-  requests.
 
 </details>
 
@@ -588,7 +582,7 @@ Starting work, running the box, adding repositories, status and logs.
 <summary><b>Daily use</b></summary>
 
 - **Start work [phone]:** Claude app > Code > pick the repository's server >
-  new session, e.g. `/grill-me`. Each session works in its own git worktree, so
+  new session, e.g. `/engineer`. Each session works in its own git worktree, so
   two sessions in one repository do not collide. Up to 10 sessions per
   repository.
 - **Run the box [phone]:** open the factory's `admin` server and start a
@@ -766,11 +760,6 @@ or a box is compromised.
   - **not logged in:** repeat step 22;
   - **"Workspace not trusted":** restart the unit, which re-writes the trust
     record.
-- **Agents say `add_repo` or `subscribe_pr_activity` was refused:**
-  - "link your GitHub account": redo the GitHub connector in step 5;
-  - "not configured for this session" on a repository `list_repos` does not
-    show: the Claude GitHub App is not installed on that owner, or not granted
-    that repository.
 - **Clones fail [box]:**
   - test the bot's access with `ssh -T git@github.com`. It should greet the
     bot by name;

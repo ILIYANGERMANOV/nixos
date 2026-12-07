@@ -97,10 +97,6 @@ spec = describe "laws" $ do
             AnyFlow f <- forAll (Gen.filter builds genFlow)
             (drawn (Id :> f), drawn (f :> Id)) === (drawn f, drawn f)
 
-        it "into_walks_as_identity" . hedgehog $ do
-            AnyFlow f <- forAll (Gen.filter builds genFlow)
-            drawn (f :> Into) === drawn f
-
         it "series_is_associative" . hedgehog $ do
             (AnyFlow f, AnyFlow g, AnyFlow h) <-
                 forAll
@@ -288,10 +284,9 @@ spec = describe "laws" $ do
             AnyFlow f <- forAll (Gen.filter builds genFlow)
             ( drawn (Handle PickHandler f)
                 , drawn (Handle AskHandler f)
-                , drawn (Handle FocusHandler f)
                 , drawn (Handle AwaitHandler f)
                 )
-                === (drawn f, drawn f, drawn f, drawn f)
+                === (drawn f, drawn f, drawn f)
 
     describe "Scope" $ do
         it "scope_preserves_the_graph_but_its_names" . hedgehog $ do
@@ -564,7 +559,7 @@ stateNames = Set.map placeName . places
 
 {- | The steps law Keep never lets Fuel skip: the review that holds the
 security pass, the re-review that holds the blockers, fact research and the
-final fixer, @describe@, @visual@ and @simplify_pr@.
+describe rows, @describe@, @visual@ and @simplify_pr@.
 -}
 kept :: [Name]
 kept =
@@ -585,7 +580,6 @@ budgetsOf = \case
     Capped limit _ (Step s) -> [(Name (meterName s), capped limit)]
     Capped limit _ (ForkOf _ s) -> [(Name (meterName s), capped limit)]
     Id -> []
-    Into -> []
     f :> g -> budgetsOf f <> budgetsOf g
     Loop _ body -> budgetsOf body
     Case branches -> concat (branchesWith budgetsOf branches)

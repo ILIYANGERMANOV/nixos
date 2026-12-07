@@ -1,6 +1,6 @@
 Usage: state reviewers --fuel low|balanced|max --tier docs-only|code|sensitive
                        [--changes-model] [--changes-tests] [--sweep-hit]
-                       [--trivial] [--groups <n>]
+                       [--trivial] [--groups <number>]
 
   Print the locked reviewers a review spawns, by Fuel, tier and facts
 
@@ -8,5 +8,5 @@ Available options:
   --fuel low|balanced|max  the review's Fuel
   --tier docs-only|code|sensitive
                            the diff's tier, as tier.done takes it
-  --groups <n>             how many requirement groups it draws (default 0)
+  --groups <number>        how many requirement groups it draws (default 0)
   -h,--help                Show this help text

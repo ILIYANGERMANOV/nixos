@@ -10,6 +10,8 @@ module State.Review.Reviewer (
     depthText,
     Lane (..),
     laneText,
+    laneRole,
+    groupRole,
     laneOf,
     lockedText,
     ReviewerId (..),
@@ -25,6 +27,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Read (decimal)
 import Numeric.Natural (Natural)
+import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (parseByName)
 import State.Requirement.Id (RequirementId, requirementIdText)
 import State.Show (tshow)
@@ -37,10 +40,16 @@ data Reviewer
     deriving stock (Eq, Show)
 
 -- | A reviewer the kernel's rule seeds: it is never dropped.
-data LockedReviewer = Blockers Depth | Regressions | HouseRules | Tests
+data LockedReviewer
+    = Blockers Depth
+    | Regressions
+    | HouseRules
+    | DataModel
+    | Scream
+    | Tests
     deriving stock (Eq, Show)
 
--- | How deep the blockers reviewer reads, as pragmatic-review names it.
+-- | How deep the blockers reviewer reads, as the review-lead role names it.
 data Depth = Standard | Deep
     deriving stock (Eq, Show, Enum, Bounded)
 
@@ -50,7 +59,13 @@ depthText = \case
     Deep -> "deep"
 
 -- | A locked reviewer's lane: one reviewer per lane, whatever its depth.
-data Lane = BlockersLane | RegressionsLane | HouseRulesLane | TestsLane
+data Lane
+    = BlockersLane
+    | RegressionsLane
+    | HouseRulesLane
+    | DataModelLane
+    | ScreamLane
+    | TestsLane
     deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 laneText :: Lane -> Text
@@ -58,13 +73,27 @@ laneText = \case
     BlockersLane -> "blockers"
     RegressionsLane -> "regressions"
     HouseRulesLane -> "house-rules"
+    DataModelLane -> "data-model"
+    ScreamLane -> "scream"
     TestsLane -> "tests"
+
+{- | The role a lane's reviewer runs as: @<lane>-reviewer@. TableSpec pins
+each in the roles list.
+-}
+laneRole :: Lane -> AgentRole
+laneRole lane = AgentRole (laneText lane <> "-reviewer")
+
+-- | The role a requirement group's reviewer runs as. TableSpec pins it too.
+groupRole :: AgentRole
+groupRole = AgentRole "requirement-reviewer"
 
 laneOf :: LockedReviewer -> Lane
 laneOf = \case
     Blockers _ -> BlockersLane
     Regressions -> RegressionsLane
     HouseRules -> HouseRulesLane
+    DataModel -> DataModelLane
+    Scream -> ScreamLane
     Tests -> TestsLane
 
 -- | A locked reviewer as the advice names it: its lane, and a deep blockers' depth.
@@ -74,6 +103,8 @@ lockedText = \case
     Blockers Standard -> laneText BlockersLane
     Regressions -> laneText RegressionsLane
     HouseRules -> laneText HouseRulesLane
+    DataModel -> laneText DataModelLane
+    Scream -> laneText ScreamLane
     Tests -> laneText TestsLane
 
 -- | A reviewer's id: a locked one's lane, or a group's number.
@@ -105,6 +136,8 @@ originText = \case
     Locked (Blockers depth) -> "locked, " <> depthText depth
     Locked Regressions -> "locked"
     Locked HouseRules -> "locked"
+    Locked DataModel -> "locked"
+    Locked Scream -> "locked"
     Locked Tests -> "locked"
     Grouped _ requirements ->
         "group of " <> Text.unwords (map requirementIdText (toList requirements))

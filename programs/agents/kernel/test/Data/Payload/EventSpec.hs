@@ -89,6 +89,7 @@ import State.Run.Codec (
     waitingText,
  )
 import State.Run.Event (
+    AgentGone (..),
     AgentId (..),
     AgentRole (..),
     AnyOutcome,
@@ -137,10 +138,8 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     StopReason (..),
-    Target (..),
     Task (..),
     TaskId (..),
-    TaskNo (..),
     TaskRef (..),
     TaskState (..),
     TokenWord (..),
@@ -160,6 +159,7 @@ import State.Run.EventGen (
     epicNamed,
     gapText,
     genEnvelope,
+    genItem,
     genJson,
     genObject,
     genTaskState,
@@ -176,6 +176,7 @@ import State.Run.EventGen (
     stopgapKey,
     titled,
     unlabelled,
+    untiered,
     uri,
     verbatim,
  )
@@ -216,6 +217,7 @@ import State.Run.SelfResume (
     spawnRefusalText,
  )
 import State.Run.Stopgap (StopgapAt (..))
+import State.Run.Tier (Tier (Archive, Core, Useful))
 import State.Run.Trigger (StartSource (Startup), Trigger (..))
 import State.Run.Trigger qualified as Trigger
 import State.Step.Artifact (areaName, judgementName, planName, shellPath)
@@ -226,7 +228,6 @@ import State.Step.Fan (Outcome (..), engineers)
 import State.Step.Fuel (Outcome (..))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
@@ -310,6 +311,19 @@ spec = describe "Data.Payload.Event" $ do
                         other -> other
                 decodeRow shipped row {Row.payload = jsonText keyless}
                     === Known e {event = unlabelled e.event}
+
+        it
+            "reads_no_tier_key_as_useful: a note or artifact written before tiers reads as useful"
+            . hedgehog
+            $ do
+                item <- forAll genItem
+                e <- (\e -> e {event = item}) <$> forAll genEnvelope
+                let row = eventRow e
+                    keyless = case payloadValue row.payload of
+                        Object o -> Object (KeyMap.delete "tier" o)
+                        other -> other
+                decodeRow shipped row {Row.payload = jsonText keyless}
+                    === Known e {event = untiered item}
 
     it "decode_is_total: any row decodes, its type and data kept when not known"
         . hedgehog
@@ -608,14 +622,9 @@ spec = describe "Data.Payload.Event" $ do
             )
             `shouldBe` Right reviewRows {event = Took (scopePath "x") (pickOf "gather" "enough")}
 
-    it
-        "writes the chief's picks under their route's and branch's names, a block's inside the blocks' route"
-        $ map ((.eventType) . eventRow) chiefPicks
-            `shouldBe` ["route.engineer", "block.shipping"]
-
-    it "reads the chief's picks back by their route's and branch's names" $
-        map (fmap (.event) . decodeLine . encodeLine) chiefPicks
-            `shouldBe` map (Right . (.event)) chiefPicks
+    it "writes a flow's picks under their choice's and branch's names" $
+        map ((.eventType) . eventRow) flowPicks
+            `shouldBe` ["architect.engineer", "architect.issue"]
 
     it "refuses a run's event inside a scope: only a step's outcome is named so" $
         decodeLine
@@ -935,7 +944,7 @@ eventGoldens =
                 )
            , Started
                 ( Start
-                    (Leads Chief)
+                    (Leads Architect)
                     "/n"
                     (ByRole (Parent parent Direct) OwnPr ChildConfirms)
                     Set.empty
@@ -961,8 +970,6 @@ eventGoldens =
                     Nothing
                 )
            ]
-    , Targeted (OnPr pr)
-        :| [Targeted (OnBranch (Branch "feature")), Targeted (OnTicket ticket)]
     , Extended "the plan grew a slice" :| []
     , Reopened "the blocker is fixed" :| []
     , FedBack Negative (titled "the button reads Save, not Submit")
@@ -1033,6 +1040,11 @@ eventGoldens =
     , Spawned (Child child (Tasked t1) "/wt/t1")
         :| [Spawned (Child child Untasked "/wt/c1")]
     , Resumed child (Just t1) :| [Resumed child Nothing]
+    , Gone child (HandoverBy User)
+        :| [ Gone child (HandoverBy Context)
+           , Gone child (HandoverBy Crash)
+           , Gone child (Released (oneLine "its session closed"))
+           ]
     , HandedBack
         child
         (Just t1)
@@ -1070,8 +1082,6 @@ eventGoldens =
     , Restarted :| []
     , WorkerHandedBack implementer (oneLine "READY abc123") :| []
     , AgentEnded agent :| []
-    , Suspended (TaskNo 2) (oneLine "waits on CI") :| []
-    , Focused (TaskNo 2) :| []
     , Voided 7 "logged in the wrong run" :| []
     , WorktreeMoved (absolutePath "/work/b") (Just (Repo "o" "r"))
         :| [WorktreeMoved (absolutePath "/work/c") Nothing]
@@ -1085,19 +1095,23 @@ eventGoldens =
         (Just 4)
         (Just (SpanId 9))
         mempty
+        Core
         :| [ ArtifactLogged
                 (Registry.Url Pr (uri "https://github.com/o/r/pull/7"))
                 Nothing
                 Nothing
                 mempty
+                Useful
            , ArtifactLogged
                 (Registry.Url Pr (uri "https://github.com/o/r/pull/7"))
                 Nothing
                 Nothing
                 (runLabels ["design", "v2.1_draft-B"])
+                Archive
            ]
-    , Noted "decisions" "the cap stays at 1 MiB" mempty
-        :| [Noted "decisions" "the cap stays at 1 MiB" (runLabels ["design"])]
+    , Noted "decisions" "the cap stays at 1 MiB" mempty Core
+        :| [Noted "decisions" "the cap stays at 1 MiB" (runLabels ["design"]) Useful]
+    , Retiered 12 Core :| [Retiered 12 Useful, Retiered 12 Archive]
     , HandedOver
         ( Handover
             Context
@@ -1119,6 +1133,7 @@ eventGoldens =
     , SpanStarted
         ( SpanStart
             implementer
+            implementer
             (Harness "claude-code")
             "Build slice A.\nFuel: Max."
             (Just (SpanId 3))
@@ -1126,6 +1141,7 @@ eventGoldens =
         )
         :| [ SpanStarted
                 ( SpanStart
+                    (AgentRole "Explore")
                     (AgentRole "Explore")
                     (Harness "opencode")
                     "find the codec"
@@ -1209,6 +1225,9 @@ eventGoldens =
     , Observed (WakeChecked (Woke Silent) (Quiet 1925))
         :| [Observed (WakeChecked (Woke UsageLimit) (Quiet 1860))]
         <> [Observed (WakeChecked (Slept reason) (Quiet 300)) | reason <- [minBound ..]]
+    , Observed (HandoverContext (Tokens 312480)) :| []
+    , Observed (ResumeContext (Tokens 41210)) :| []
+    , Observed (ItemLoaded 17 (Tokens 2304)) :| []
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
@@ -1276,8 +1295,6 @@ outcomeGoldens =
         )
     , ("failing", outcome (AwaitCiRed sha (Check "lint" :| [Check "test"])) :| [])
     , ("url", outcome (TicketWritten ticket) :| [])
-    , ("branch", outcome (OpenBranchDone (Branch "feature")) :| [])
-    , ("note", outcome (DirectDone "renamed the README's title") :| [])
     ,
         ( "correction"
         , outcome (AdjustDone (corrected "keep the retry, drop the cache")) :| []
@@ -1344,11 +1361,11 @@ metR1 :: Text
 metR1 =
     "{\"kind\":\"keyed\",\"requirement\":\"R1\",\"version\":1,\"outcome\":\"met\"}"
 
--- | The chief's picks of a route and of a block.
-chiefPicks :: [Envelope]
-chiefPicks =
-    [ reviewRows {event = Took mempty (pickOf "route" "engineer")}
-    , reviewRows {event = Took mempty (pickOf "block" "shipping")}
+-- | The architect's picks of two of its actions.
+flowPicks :: [Envelope]
+flowPicks =
+    [ reviewRows {event = Took mempty (pickOf "architect" "engineer")}
+    , reviewRows {event = Took mempty (pickOf "architect" "issue")}
     ]
 
 -- | A dumped void, reason @r@, of the seq this JSON number spells.

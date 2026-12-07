@@ -17,7 +17,7 @@ git -C <clone> worktree add -b <branch> ~/.10x/<run>/worktrees/<task> origin/<ba
 | `Base:` | `<base>` |
 |---|---|
 | `on_default` | the repo's default branch |
-| `on_epic:<name>` | the epic's branch |
+| an epic's branch | that branch |
 | `on_task:<id>` | the branch of task `<id>` |
 
 The kernel spawns a task only once its deps merge. So `on_task:<id>` fits a
@@ -40,17 +40,18 @@ init` is refused. A named PR's branch that exists locally: reuse the worktree ho
 ## Brief
 
 `~/.10x/<run>/briefs/<task>.md`, with every field. No pasted research: paths.
-Its head is what `state brief engineer --task <id>` prints in the run
-directory, as printed: its last line the child's `state init`, run in the
-task's `worktree` with the notes dir its `repo` and `branch` give. A round's
-line carries `-r<n>` and a retry's `-t<n>`, a fresh dir: never edit it. A
-retry's head is what `state retry` prints. A reopen's, from `state retry
-<task> --reopen`, ends `state init --resume <child>`: it rejoins the
-stopped child's run in its worktree, its notes dir kept.
+The kernel writes its head, never you: in the run directory, run
+
+```sh
+state brief engineer --task <id> >~/.10x/<run>/briefs/<id>.md
+```
+
+then append the sections below with `cat >>`. A retry's or a reopen's head
+is what `state retry` prints, written the same way. A head lost or retyped
+drops its `state init` line: the child then starts a root run yours never
+sees.
 
 ```markdown
-# <task>
-
 <`state brief engineer --task <id>`: the task's fields, then its `state init` line>
 
 ## The user's words
@@ -60,6 +61,11 @@ stopped child's run in its worktree, its notes dir kept.
 ## Plan
 
 <decided plan: goal, approach, decisions, shared interfaces from the pre-flight>
+
+## Rulings
+
+<each ruling made for this task, an IMPORTANT one as a bold `**IMPORTANT**`
+line: the child copies each into its PR's "Decided without you". Or none.>
 
 ## Acceptance criteria
 
@@ -78,7 +84,9 @@ stopped child's run in its worktree, its notes dir kept.
 
 ## Checks
 
-<exact targeted commands, the repo's lint and format included>
+<every check the repo's instructions list for the task's paths, lint,
+format and budget checks included, each as a command that runs from the
+worktree>
 
 ## Trade-offs & gaps
 
@@ -104,25 +112,23 @@ line is your first command.
 
 ## Fixer prompt
 
-For CI failures, requested changes and rebases, a fresh
-`subagent_type: fixer` agent, background as the SPAWN line says:
+A fresh agent, background as the SPAWN line says. CI failures and rebases go
+to `subagent_type: ci-fixer`, which also edits the body when its fix changes
+what it says. Requested changes go to `subagent_type: fixer`:
 
 ```text
 <the data line from SKILL.md's Rules>
 Fuel: <the task's>. Worktree: <path>, use it for every command. PR: <URL>, base <base>. Fix: <the failing
 check and its log, the review comments, or the rebase>. Run <targeted checks>, commit, push with `git push -u origin
-HEAD`. Hand back in about 250 words, never over 300, starting with exactly one
-of `READY <PR URL>`, `NEEDS_DECISION <question>`, `BLOCKED <reason>` or
-`FAILED <reason>`.
-<the stop rule paragraph from `## The stop rule` in
-~/.claude/skills/engineer/references/blockers.md, pasted as it stands>
+HEAD`.
+<the stop rule quoted in ~/.claude/skills/engineer/references/blockers.md, pasted as it stands>
 ```
 
-A rebase fixer gets the PR's live `headRefOid` as `<old head>`, and in place of
+A rebase ci-fixer gets the PR's live `headRefOid` as `<old head>`, and in place of
 the push line:
 
 ```sh
-git rebase --abort             # only if a dead fixer left one in progress
+git rebase --abort             # only if a dead ci-fixer left one in progress
 git fetch origin <branch> <base>
 git status --porcelain         # must print nothing
 git rev-list <old head>..HEAD  # must print nothing

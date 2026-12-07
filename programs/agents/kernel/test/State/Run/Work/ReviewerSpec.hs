@@ -13,6 +13,7 @@ import Hedgehog (Gen, PropertyT, cover, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Numeric.Natural (Natural)
+import State.Category.Flow (AgentRole (..))
 import State.Category.Fuel (Fuel (..))
 import State.Requirement.Id (RequirementId)
 import State.Review.Reviewer (
@@ -23,6 +24,7 @@ import State.Review.Reviewer (
     ReviewerId (..),
     parseReviewerId,
     reviewerId,
+    reviewerIdText,
  )
 import State.Run.Event (
     Event (ReviewerDropped, ReviewerPlanted, Started),
@@ -54,15 +56,45 @@ spec = describe "State.Run.Work.Reviewer" $ do
                 `shouldBe` [LaneId BlockersLane, LaneId HouseRulesLane, GroupId 2]
 
         it "reads an id back as it spells it, and no other spelling" $
-            map parseReviewerId ["blockers", "house-rules", "G3", "G0", "G03", "g3", "deep"]
+            map
+                parseReviewerId
+                [ "blockers"
+                , "house-rules"
+                , "data-model"
+                , "scream"
+                , "G3"
+                , "G0"
+                , "G03"
+                , "g3"
+                , "deep"
+                ]
                 `shouldBe` [ Just (LaneId BlockersLane)
                            , Just (LaneId HouseRulesLane)
+                           , Just (LaneId DataModelLane)
+                           , Just (LaneId ScreamLane)
                            , Just (GroupId 3)
                            , Nothing
                            , Nothing
                            , Nothing
                            , Nothing
                            ]
+
+        it "reads back every id it spells" . hedgehog $ do
+            reviewer <- reviewerId <$> forAll genReviewer
+            parseReviewerId (reviewerIdText reviewer) === Just reviewer
+
+        it
+            "runs a lane's reviewer as the lane's role and a group's as the requirement reviewer"
+            $ map
+                Reviewer.roleOf
+                [LaneId BlockersLane, LaneId DataModelLane, LaneId ScreamLane, GroupId 2]
+                `shouldBe` map
+                    AgentRole
+                    [ "blockers-reviewer"
+                    , "data-model-reviewer"
+                    , "scream-reviewer"
+                    , "requirement-reviewer"
+                    ]
 
     describe "a drop" $ do
         it "refuses a locked reviewer, planted or not" $
@@ -97,8 +129,8 @@ spec = describe "State.Run.Work.Reviewer" $ do
             foldM
                 (\work n -> Reviewer.planted Low n (group n [n]) work)
                 Work.empty
-                [1 .. 6]
-                `shouldBe` Left (SpanRefused (Full 5))
+                [1 .. 8]
+                `shouldBe` Left (SpanRefused (Full 7))
 
         it "seeds only the lanes the plan lacks" $
             Reviewer.seeding

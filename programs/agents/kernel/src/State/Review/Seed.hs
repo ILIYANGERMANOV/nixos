@@ -1,7 +1,7 @@
 {- | The rule that seeds a review run's locked reviewers: from the run's
 Fuel, the tier and the diff's facts the review-lead records at @tier@, and
 how many requirement groups it draws. The one place it lives:
-pragmatic-review reads the set off the run, never this rule.
+the review-lead reads the set off the run, never this rule.
 -}
 module State.Review.Seed (
     Tier (..),
@@ -20,6 +20,7 @@ module State.Review.Seed (
     factSwitches,
     GroupCount (..),
     sweptAlone,
+    reviewAgents,
     lockedReviewers,
     lockedNames,
 ) where
@@ -27,7 +28,7 @@ module State.Review.Seed (
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
-import State.Category.Fuel (Fuel (..))
+import State.Category.Fuel (Fuel (..), PerFuel, byLevel)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), lockedText)
 
 {- | How much a diff risks, as the review-lead judges it. A sensitive diff
@@ -162,6 +163,18 @@ sweptAlone fuel tier = case fuel of
     Balanced -> False
     Max -> False
 
+{- | Where the review-lead gets its review agents at each level, as
+'lockedReviewers' seeds them: @state reviewers@, or none at a level that
+sweeps a trivial diff alone ('sweptAlone'), else one per requirement group.
+-}
+reviewAgents :: PerFuel Text
+reviewAgents = byLevel agentsAt
+  where
+    agentsAt level =
+        if any (sweptAlone level) (tiers SweepClean Trivial)
+            then "`state reviewers`, or the sweep"
+            else "`state reviewers`, one per group"
+
 {- | The locked reviewers, one per lane, in lane order. Low on a trivial
 diff seeds none ('sweptAlone'). Low otherwise reviews as Balanced.
 Balanced's regressions reviewer runs only with no requirement group: the
@@ -174,20 +187,23 @@ lockedReviewers fuel tier facts (GroupCount groups) = case fuel of
         | otherwise -> balanced
     Balanced -> balanced
     Max -> case tier of
-        DocsOnly sweep _ -> swept sweep <> [HouseRules]
+        DocsOnly sweep _ -> swept sweep <> ruleLanes
         Code _ -> everyLane
         Sensitive -> everyLane
   where
     balanced = case tier of
-        DocsOnly sweep _ -> swept sweep <> [HouseRules | facts.changesModel]
+        DocsOnly sweep _ -> swept sweep <> modelLanes
         Code _ -> codeRow
         Sensitive -> codeRow
     codeRow =
         [Blockers depth]
             <> [Regressions | groups == 0]
-            <> [HouseRules | facts.changesModel]
+            <> modelLanes
             <> [Tests | facts.changesTests]
-    everyLane = [Blockers depth, Regressions, HouseRules, Tests]
+    everyLane = [Blockers depth, Regressions] <> ruleLanes <> [Tests]
+    modelLanes = [lane | facts.changesModel, lane <- ruleLanes]
+    -- The three lanes that split one house-rules review: each runs wherever one does.
+    ruleLanes = [HouseRules, DataModel, Scream]
     swept = \case
         SweepHit -> [Blockers Standard]
         SweepClean -> []

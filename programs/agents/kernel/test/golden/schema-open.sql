@@ -532,6 +532,9 @@ CREATE TABLE notes (
   topic  TEXT    NOT NULL,
   -- The note itself.
   text   TEXT    NOT NULL,
+  -- How much it matters to a fresh agent, its latest retiered. One written before tiers reads useful.
+  tier   TEXT    NOT NULL
+         CONSTRAINT notes_tier_enum CHECK (tier IN ('core', 'useful', 'archive')),
   PRIMARY KEY (run_id, id),
   FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq)
 ) STRICT;
@@ -563,6 +566,9 @@ CREATE TABLE artifacts (
   span_id            INTEGER,
   -- The artifact this one was made from. prov:wasDerivedFrom. Optional: most have no source.
   source_artifact_id INTEGER,
+  -- How much it matters to a fresh agent, its latest retiered. One written before tiers reads useful.
+  tier               TEXT    NOT NULL
+                     CONSTRAINT artifacts_tier_enum CHECK (tier IN ('core', 'useful', 'archive')),
   PRIMARY KEY (run_id, id),
   FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq),
   FOREIGN KEY (run_id, span_id) REFERENCES spans (run_id, id),

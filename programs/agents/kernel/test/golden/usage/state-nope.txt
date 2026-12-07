@@ -19,7 +19,7 @@ Available commands:
   record                   Record an event: 'state record --help' lists them
   handback                 Record a role's hand-back, read from stdin
   next                     Print the next action, its facts and the step's task
-  brief                    Print a role's brief, one section, or a child's task
+  brief                    Print a role's brief, a part of it, or this worker's
   show                     Print where the run is and what it holds
   override                 Move the run to a state by hand, saying why
   void                     Void a line logged in error, by its seq, saying why
@@ -33,16 +33,17 @@ Available commands:
   answer                   Record the answer to a question, or park it
   stop                     Stop the run, with a reason and why
   pending                  List the questions awaiting an answer
-  focus                    Turn to a waiting request, else a new one
-  tasks                    Print each request's card and each child run
+  tasks                    Print the run's reviewers and each child run
   artifact                 Register a file or URL; 'artifact show' prints one
   note                     Note context for a fresh agent, under a topic
   epic                     Open an epic, mark it ready for review, or merged
   task                     Add a task to the breakdown, change one, or drop one
   slice                    Add, change or drop a slice; record its worker or its
                            merge
-  requirement              Add, change or drop a requirement, by its id R<n>
-  requirements             Print the requirements file pragmatic-review reads
+  requirement              Add, change or drop a requirement, by its id
+                           R<number>
+  requirements             Print the run's requirements (a review child: its
+                           parent's)
   feedback                 Log the user's feedback, its sentiment and words: the
                            run reads it nowhere
   reviewer                 Drop a requirement group's reviewer, or record a
@@ -56,13 +57,15 @@ Available commands:
                            child's end, or check whether it wakes the lead
   resume                   Print the packet a fresh agent resumes the run from
   gap                      Move a gap on: a fix proposed, fixed, or won't fix
+  retier                   Move a note or artifact, by its seq, to another tier
   report                   Print a fixed report over every run, as TSV
   sql                      Run one read-only SELECT on the run store, as TSV
+  roles                    Print each role and its family
   help                     Print this help
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck
 stop reasons: blocked|failed|replan|rounds
-roles: researcher reviewer implementer refactorer fixer review-lead
+roles: researcher simplify-plan standards-plan align-plan implementer refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
 areas (--touches): interface|data-model|auth
 
 Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure.

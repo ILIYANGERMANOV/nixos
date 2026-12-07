@@ -1,13 +1,16 @@
 # Questions and blockers
 
-A worker is an implementer, refactorer, fixer or review-lead you spawn. A
-worker never asks and never researches past the repo: it stops and hands the
-question back. Only you spawn researchers.
+Contents: The stop rule, Who answers, Answers, Triage (Resume, Fact path,
+Re-plan), Stops.
+
+A worker is an implementer, refactorer, fixer, ci-fixer, pr-* role or
+review-lead you spawn. A worker never asks and never researches past the
+repo: it stops and hands the question back. Only you spawn researchers.
 
 ## The stop rule
 
-`state brief` puts this paragraph into every implementer, refactorer and fixer
-brief:
+The brief `state` gives every implementer, refactorer, fixer, ci-fixer and
+pr-* role holds this paragraph:
 
 > A question that blocks your work and that the repo, this brief and the plan
 > do not settle, or choosing differently from a decision the plan states:
@@ -18,7 +21,7 @@ brief:
 > Start your hand-back with `NEEDS_DECISION <question>`, then that commit, what
 > you tried and the evidence paths. Spawn no researcher.
 
-A review-lead brief, the Low sweep's included, gets this line instead, and
+A review-lead brief gets this line instead, and
 passes nothing of it to its reviewers:
 
 > The plan is wrong when a finding shows a wrong approach, a requirement that
@@ -52,8 +55,7 @@ ask` prints `ANSWER yourself` and a forward to the user is refused
 (`confirmed_rules`). Decide it with `state rule`, its why and its cost. A
 Security ruling still takes `--basis`: the confirm event's id or
 `obvious:<why>`. Add `--important` to a dangerous one: an irreversible data
-or stored-format change, auth, secrets or deploy. The PR body lists it first, in
-bold (pr-description). It never blocks a merge. A question for a parent run or your caller still goes up.
+or stored-format change, auth, secrets or deploy. It never blocks a merge. A question for a parent run or your caller still goes up.
 
 ## Answers
 
@@ -64,8 +66,7 @@ bold (pr-description). It never blocks a merge. A question for a parent run or y
 | A reply no option covers, or a new request | `state answer <qid> --other <text>` |
 | No answer yet, on purpose | `state answer <qid> --park <why>`: the question stays open, the asker's `state next` prints `PARKED`, a later `state answer` closes it |
 
-`ASK user` is one question as your final text, as the Asking rules say. A
-parent answers, parks or rules a child run's qid from its own run; only that
+A parent answers, parks or rules a child run's qid from its own run; only that
 child resumes.
 
 ## Triage
@@ -91,11 +92,10 @@ same role with its brief, the answer, the delta plan when there is one, and
 does not build, make it build first". A slice's successor works on the
 slice's branch. The kernel reads `Remaining:` from the hand-back, not the
 commit: a `READY` without it counts the slice done. Commits are never
-reverted unless the user asks. The same question back in 2 rounds in a row, whatever the commit,
-trips the stuck guard.
+reverted unless the user asks.
 
-**Fact path.** One researcher per fact gap, prompted per `## Callers` in the
-researcher skill with the question in it; it does not count against
+**Fact path.** One researcher per fact gap, its prompt holding what the
+research step's task lists, with the question in it; it does not count against
 Gather's. Write a delta plan: what the facts change. Run the refine passes
 on it as Propose does, unless Low skips them. Record the fact and the delta in
 the PR body, `state rule` the question, then resume. A fact that changes a
@@ -113,8 +113,7 @@ stopped. Under a parent the new run is the task's next child, so it counts as
 a try. Work on the same branch and PR, at the same Fuel: Gather for the
 open question only, never re-asking what was just answered, then Propose and
 confirm. Until the new run's plan is confirmed, its questions follow the
-table again. The
-new plan goes into the PR body; its `Considered options` stay in the plan.
+table again. The new plan goes into the PR body.
 Existing commits stay and the new plan adds commits on top; its review
 starts again at round 1, so the re-review cap and the stuck guard reset.
 
@@ -123,8 +122,7 @@ starts again at round 1, so the re-review cap and the stuck guard reset.
 `state stop <reason> <why>` ends the run; `state next` then prints `STOP
 <reason>`, or under a parent the `HANDBACK` line to send instead.
 
-- `rounds`: a budget that stops ran out - Plan rounds (its Fuel table row), CI
-  fixes 5, a 10x's Rounds (9, 15 or 50 next rounds by Fuel). Tell the
-  user what is left.
+- `rounds`: a cap that stops ran out: your Plan rounds row, a 10x's Rounds
+  row, or the fixed 5 CI fixes. Tell the user what is left.
 - `blocked` or `failed`: tell the user why, with the head SHA and what remains.
 - `replan`: the Re-plan above.

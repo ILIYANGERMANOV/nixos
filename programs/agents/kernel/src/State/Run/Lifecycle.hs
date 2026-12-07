@@ -63,6 +63,7 @@ effectOf = \case
     Answered {} -> Logs
     Noted {} -> Logs
     ArtifactLogged {} -> Logs
+    Retiered _ _ -> Logs
     SessionStarted _ -> Logs
     Restarted -> Logs
     SpanStarted _ -> Logs
@@ -71,7 +72,6 @@ effectOf = \case
     Stopped stop -> Stops stop
     Reopened _ -> Reopens
     Started _ -> Works
-    Targeted _ -> Works
     Extended _ -> Works
     Took _ _ -> Works
     Overridden _ _ -> Works
@@ -83,6 +83,7 @@ effectOf = \case
     Spawning _ -> Works
     Spawned _ -> Works
     Resumed _ _ -> Works
+    Gone _ _ -> Works
     HandedBack {} -> Works
     TaskMoved _ _ -> Works
     Held _ _ -> Works
@@ -91,8 +92,6 @@ effectOf = \case
     TaskChanged _ _ -> Works
     TaskDropped _ -> Works
     WorkerHandedBack _ _ -> Works
-    Suspended _ _ -> Works
-    Focused _ -> Works
     WorktreeMoved _ _ -> Works
     HandedOver _ -> Works
     EpicMoved _ _ -> Works

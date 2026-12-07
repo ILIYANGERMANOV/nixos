@@ -211,7 +211,7 @@ briefHead slice version = ["Slice: " <> sliceIdText slice, briefLine version]
 briefLine :: Natural -> Text
 briefLine version = "Brief: v" <> tshow version
 
--- | The slice a worker of this role works, by its first @Slice: <id>@ line ('briefHead').
+-- | The slice a worker of this family works, by its first @Slice: <id>@ line ('briefHead').
 briefSlice :: AgentRole -> Text -> Maybe SliceId
 briefSlice =
     Work.briefNode kind "Slice:" (either (const Nothing) Just . newSliceId)

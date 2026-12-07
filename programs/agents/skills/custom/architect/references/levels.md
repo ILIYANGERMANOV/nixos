@@ -157,7 +157,7 @@ Examples:
 
 - **A run is its log** *(law)*: what a run knows is a pure fold over its
   events, so the same log gives the same state. Example: a fresh agent
-  resumes a run from the store alone. (`State/Run/Fold.hs:501`)
+  resumes a run from the store alone. (`State/Run/Fold.hs:619`)
 - **Hooks make the agent deterministic** *(guide)*: the client fires a hook
   at a moment only it sees, a tool call, a spawn, a hand-back, and the hook
   calls `state`, so tested code runs whether or not the model remembers.
@@ -231,7 +231,7 @@ Snippets from the code, each with its `path:line`. Show the signature first,
 then the body only where the question needs it:
 
 ```haskell
--- State/Run/Fold.hs:501
+-- State/Run/Fold.hs:619
 replay :: OpenGraph -> NonEmpty Envelope
        -> Either Refusal RunState
 ```

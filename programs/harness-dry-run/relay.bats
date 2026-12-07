@@ -20,7 +20,7 @@ relay() { bash -euo pipefail "$BATS_TEST_DIRNAME/relay.sh" "$@"; }
 
 launches() { state sql "SELECT count(*) FROM events WHERE type = 'successor_launched'" | tail -n 1; }
 
-handed_over() { state handover --reason context --summary "where it stands" --next "go on" >/dev/null; }
+handed_over() { state handover --reason context --summary "where it stands" --next "go on" --reviewed >/dev/null; }
 
 @test "after a context handover it logs the successor's launch" {
   handed_over

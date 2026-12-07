@@ -45,13 +45,15 @@ data Upcaster
 {- | What this kernel ships: @context_warned@ read as @hard_stop_crossed@,
 its name while #649 was built, whose probe runs logged it; @await_reviewers.done@
 retired, as the reviewers' await now goes on by itself and its row carried
-nothing; the picks' upcaster.
+nothing; @focused@, @suspended@ and @target@ retired with the chief flow, the
+only one that wrote them; the picks' upcaster.
 -}
 shipped :: Upcasts
 shipped =
     Upcasts
         { aliases = Map.singleton "context_warned" "hard_stop_crossed"
-        , retired = Set.fromList ["await_reviewers.done"]
+        , retired =
+            Set.fromList ["await_reviewers.done", "focused", "suspended", "target"]
         , upcasters =
             Map.fromList
                 [ ("pick.final", [PickVerdictsByText])

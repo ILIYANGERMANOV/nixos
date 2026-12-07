@@ -5,36 +5,103 @@
 #   { runner = "inline"; task; }        the lead runs the step itself
 #   { runner = "<role>"; lead; task; }  a subagent of that role runs it
 # `task` is what the runner executes: `state next` prints it, after `lead`,
-# the lead's part, for a subagent's step; `state brief` prints it alone.
+# the lead's part, for a subagent's step; `state brief` prints it alone, as a
+# worker's start context holds it.
 #
 # The profile (#351 section 8) every role's record is derived from
 # (lib/derive.nix): `tools` the step uses, as role capabilities (`delegate`
 # comes from a `spawn:` op); `skills` its runner preloads; `prose` the
 # instruction fragments it reads, by name (programs/agents/default.nix);
 # `ops` what it may call: `ask`, `await`, `notify`, `spawn:<role>`. `flows`
-# names the flows the step is in, `engineer`, `10x`, `architect`, `chief` or `review`. A role leads
+# names the flows the step is in, `engineer`, `10x`, `architect` or `review`. A role leads
 # the flow named after it, the review-lead the `review` flow (the kernel's `State.Role`, and
 # flows/default.nix's `leads`), so the `engineer` flow's inline rows are the engineer role's.
 # `offFlow` is a `role`'s work outside the flows: the
 # kernel never sees it, and only the derivation reads it.
 let
-  # The engineering instructions, and the Fuel table and its run rules the
-  # lead reads at every step it decides to run or skip.
-  leadProse = engProse ++ [ "topics/fuel-lead.md" ];
+  # The engineering instructions, the Fuel rules, the run rules the lead
+  # reads at every step it decides to run or skip, and the lead's run-log rules.
+  leadProse = engProse ++ [
+    "topics/fuel-lead.md"
+    "topics/state-lead.md"
+  ];
 
-  # The engineering instructions and the Fuel table, without its run rules: a
-  # role that varies by Fuel but runs no flow.
+  # The engineering instructions, the Fuel rules without the run rules and the
+  # glossary: a role that varies by Fuel but runs no flow.
   engProse = [
     "topics/engineering.md"
     "topics/fuel.md"
+    "topics/glossary.md"
   ];
 
+  # A role that reads and reports, changing nothing: the large-fixes
+  # re-review's `reviewer`, a review-lead's lanes and requirement groups, the
+  # skill dry run, the QA evidence check and the 10x audit.
+  inspect = {
+    role = "reviewer";
+    tools = [
+      "read"
+      "shell"
+    ];
+    skills = [ ];
+    prose = engProse;
+    ops = [ ];
+  };
+
+  # The roles a review-lead's reviewers run as, `<lane>-reviewer` for a
+  # locked lane and `requirement-reviewer` for a requirement group (`roleOf`
+  # in State/Run/Work/Reviewer.hs). The review-lead spawns the one each SPAWN
+  # line names. Read from the `roles/*-reviewer` folders, so each is named
+  # once.
+  reviewerRoles = builtins.filter (name: builtins.match ".+-reviewer" name != null) (
+    builtins.attrNames (builtins.readDir ../roles)
+  );
+
+  # A review role's prose: the bar every review role judges at, the shared
+  # review texts it reads, and the engineering instructions.
+  reviewProse = texts: [ "shared/bar.md" ] ++ texts ++ engProse;
+
+  # A reviewer's shared text is the one its lane holds with the review-lead
+  # or a requirement group.
+  reviewerProse =
+    role:
+    reviewProse (
+      {
+        blockers-reviewer = [ "shared/blockers.md" ];
+        data-model-reviewer = [ "shared/data-model.md" ];
+        regressions-reviewer = [ "shared/regressions.md" ];
+        requirement-reviewer = [ "shared/regressions.md" ];
+      }
+      .${role} or [ ]
+    );
+
+  # The review-lead's own sweeps and judging read Blockers and Data model.
+  reviewLeadProse = reviewProse [
+    "shared/blockers.md"
+    "shared/data-model.md"
+  ];
+
+  # A research role's prose: researching.md, the rules every role that finds
+  # facts follows, on top of the engineering instructions.
+  researchProse = [ "shared/researching.md" ] ++ engProse;
+
+  # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
+  # subagent's run spawns in the foreground. A lead's text defers to it.
+  spawnMode = "in the background or not as its SPAWN line says";
+
   # A code-writing role's prose: building.md points at the engineering
-  # instructions, so the two travel together.
+  # instructions, so the two travel together, and the glossary of its brief.
   buildingProse = [
     "shared/building.md"
     "topics/engineering.md"
+    "topics/glossary.md"
   ];
+
+  # What every refine pass holds to, and where it writes its findings: the
+  # pass name gives the file, so the lead finds each pass's table.
+  refineRules =
+    pass:
+    "You report findings and never edit the plan: the engineer decides each row. Keep the plan's goals and intent: a change still meets every goal and every decision the user made, and a design issue's settled Decisions stand as written. Write the table to `<notes>/refine-${pass}.md`, `<notes>` the directory your prompt names.";
 
   # The findings every refine pass hands back, one table the lead applies to
   # the plan. GFM splits a row on a bare pipe, hence the escape.
@@ -86,7 +153,7 @@ let
     in
     {
       discuss = architectStep {
-        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, record `discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
+        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
         tools = [
           "read"
           "web"
@@ -94,7 +161,7 @@ let
         ops = [ "ask" ];
       };
       explain = architectStep {
-        task = "Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <t> --label <level> '<finding>'`. Then record `explain.done`.";
+        task = "Explain: answer at the level the question needs, as the skill says, and note each finding with `state note --topic <topic> --label <level> --tier core|useful|archive '<finding>'`. Then run `state record explain.done`.";
         tools = [
           "read"
           "shell"
@@ -102,11 +169,11 @@ let
         ];
       };
       ticket = architectStep {
-        task = "Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then record `ticket.written <url>`.";
+        task = "Issue: write the design so far into the issue the request named, or a new one, as the skill says. Then run `state record ticket.written <url>`.";
         tools = [ "shell" ];
       };
       doc = architectStep {
-        task = "Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then record `doc.written <path>`.";
+        task = "Doc: write or edit a markdown file where the user asks, in the repo or the notes directory, as the skill says. Commit only when the user asks. Then run `state record doc.written <path>`.";
         tools = [
           "read"
           "edit"
@@ -114,7 +181,7 @@ let
         ];
       };
       brief = architectStep {
-        task = "Brief: write the child engineer's brief, as the skill says, and present it. Record `brief.confirmed` once the user confirms it, then spawn the child; `brief.adjusted` when they change it.";
+        task = "Brief: write the child engineer's brief, as the skill says, and present it. Run `state record brief.confirmed` once the user confirms it, then spawn the child; `state record brief.adjusted` when they change it.";
         tools = [
           "read"
           "edit"
@@ -123,14 +190,14 @@ let
       };
       review_code = {
         runner = "review-lead";
-        lead = "Review: spawn a review-lead in the background on the code the talk names; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
-        task = "Run `pragmatic-review` on the code, branch or PR your prompt names, and hand back the findings.";
+        lead = "Review: spawn a review-lead on the code the talk names, ${spawnMode}; the hooks record its spawn and hand-back. Relay its findings into the talk as it hands back. Its task:";
+        task = "Review the code, branch or PR your prompt names, as your role says, and hand back the findings.";
         tools = [
           "read"
           "shell"
         ];
-        skills = [ "pragmatic-review" ];
-        prose = engProse;
+        skills = [ ];
+        prose = reviewLeadProse;
         ops = [ "spawn:reviewer" ];
         flows = [ "architect" ];
       };
@@ -149,8 +216,8 @@ let
             "read"
             "shell"
           ];
-          skills = [ "pragmatic-review" ];
-          prose = engProse;
+          skills = [ ];
+          prose = reviewLeadProse;
           ops = [ ];
           flows = [ "review" ];
         }
@@ -158,71 +225,23 @@ let
     in
     {
       tier = reviewStep {
-        task = "Review: write the diff and judge its tier and facts as `references/first-pass.md` Phase 1 says. Record `tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
+        task = "Review: write the diff and judge its tier and facts as your role's Phase 1 says. Run `state record tier.done <docs-only|code|sensitive>` with the facts it names: `--changes-model`, `--changes-tests`, `--sweep-hit`, `--trivial`.";
       };
       group = reviewStep {
-        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as `references/first-pass.md` says, then record `group.done <R<n>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
+        task = "Review: add each requirement with `state requirement add --source plan` (under `--parent`, none: you judge the parent's), then draw the requirement groups as your role's Phase 2 says, then run `state record group.done <R<number>,...>`, one argument per group and none for no group. The kernel seeds the locked reviewers this step names: never drop one.";
       };
       # Forked: each reviewer runs it while the run awaits the group of reviewers.
       review_group = reviewStep {
         runner = "reviewer";
-        # The lead's prompt carries the brief: a reviewer loads no skill.
-        skills = [ ];
-        lead = "Review: spawn one `reviewer` per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
-        task = "Review the diff for the lane or requirement group your prompt names, as pragmatic-review's reviewer brief says, and hand back your findings table.";
+        prose = reviewerProse "reviewer";
+        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task:";
+        task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       judge = reviewStep {
-        task = "Review: judge the reviewers' findings and each requirement as pragmatic-review's report says, then record `judge.done`.";
+        task = "Review: judge the reviewers' findings and each requirement as your role's Phase 4 says, then run `state record judge.done`.";
       };
       handback = reviewStep {
-        task = "Review: hand back once, the findings and a verdict per requirement id, as pragmatic-review's report says. Then record `handback.done`.";
-      };
-    };
-
-  # The chief's steps around a request: the inputs a block opens, a request
-  # no flow fits, and the next request. The lead runs each.
-  chiefSteps =
-    let
-      chiefStep =
-        step:
-        {
-          runner = "inline";
-          tools = [ "shell" ];
-          skills = [ "chief" ];
-          prose = leadProse;
-          ops = [ ];
-          flows = [ "chief" ];
-        }
-        // step;
-    in
-    {
-      # Every role's root and each chief request: Fuel is an input, recorded as given.
-      fuel = chiefStep {
-        task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for as the Fuel table says.";
-        skills = [ ];
-        flows = [
-          "engineer"
-          "10x"
-          "architect"
-          "chief"
-        ];
-      };
-      open_plan = chiefStep {
-        task = "Open: the issue the request names holds the plan to build. Read it with `gh issue view <url>` and record its url; the block builds what its plan says.";
-      };
-      open_branch = chiefStep {
-        task = "Open: the branch or sha the request names is what the block works on. Fetch it and check it out: when `git worktree list` shows a worktree holding the branch, `state move <that worktree>` and work there instead. Record it.";
-      };
-      open_pr = chiefStep {
-        task = "Open: the PR the request names is what the block works on. Check out its branch (`gh pr checkout <url>`): when `git worktree list` shows a worktree holding it, `state move <that worktree>` and work there instead. Record its url.";
-      };
-      direct = chiefStep {
-        task = "Direct: no flow fits the request, so do it yourself, the hooks and the context guard as everywhere; you may commit and open PRs. Record one line: what was asked and what you did.";
-      };
-      next = chiefStep {
-        tools = [ ];
-        ops = [ "ask" ];
-        task = "Next: tell the user in one line what the request ended in, the last result below, then ask for the next request or whether they are done, and end the turn. `request` when they name one, carrying that result as its context; `done` when they are done. At the Fuel's cap, asked whether to go on: yes is `extend <why>`, no is `done`.";
+        task = "Review: hand back once, the findings and a verdict per requirement id, as your role's Output says. Then run `state record handback.done`.";
       };
     };
 in
@@ -230,15 +249,15 @@ in
   steps = {
     research = {
       runner = "researcher";
-      lead = "Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task:";
-      task = "Research the open fact group your prompt names, as the researcher skill says.";
+      lead = "Gather: spawn a researcher per open fact group, ${spawnMode}, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task:";
+      task = "Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.";
       tools = [
         "read"
         "shell"
         "web"
       ];
-      skills = [ "researcher" ];
-      prose = engProse;
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
       flows = [
         "engineer"
@@ -248,14 +267,10 @@ in
     };
     interview = {
       runner = "inline";
-      task = "Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.";
-      # `skill` invokes grilling, which the engineer does not preload; `web`
-      # reads a link or doc an answer points to.
-      tools = [
-        "read"
-        "web"
-        "skill"
-      ];
+      task = "Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record interview.asked` takes you back to the gather. There `state record gather.research` spawns a researcher for any fact an answer opens, and `state record gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record gather.enough`.";
+      # The task reads grilling's SKILL.md (agent.md says where skills live),
+      # so grilling must stay installed in every profile the engineer runs in.
+      tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
       ops = [ "ask" ];
@@ -293,16 +308,16 @@ in
       ];
     };
     simplify_plan = {
-      runner = "researcher";
-      lead = "Propose: one researcher, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings.";
-      task = "Run the researcher skill's `references/proposal.md` `## Simplify` on the plan your prompt names. ${findingFormat}";
+      runner = "simplify-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory. An adjust that changed the approach reruns every refine pass; any other adjust reruns none: record each pass's `.done` on the earlier findings.";
+      task = "Review the plan your prompt names for where it could be simpler, as your role says. ${refineRules "simplify"} ${findingFormat}";
       tools = [
         "read"
         "shell"
         "web"
       ];
-      skills = [ "researcher" ];
-      prose = engProse;
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
       flows = [
         "engineer"
@@ -310,16 +325,16 @@ in
       ];
     };
     standards_plan = {
-      runner = "researcher";
-      lead = "Propose: one researcher, naming the plan, the research notes paths and the notes directory.";
-      task = "Run the researcher skill's `references/proposal.md` `## Standards` on the plan your prompt names. ${findingFormat}";
+      runner = "standards-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory.";
+      task = "Review the plan your prompt names against the standards that apply to it, as your role says. ${refineRules "standards"} ${findingFormat}";
       tools = [
         "read"
         "shell"
         "web"
       ];
-      skills = [ "researcher" ];
-      prose = engProse;
+      skills = [ ];
+      prose = researchProse;
       ops = [ ];
       flows = [
         "engineer"
@@ -327,9 +342,9 @@ in
       ];
     };
     align_plan = {
-      runner = "reviewer";
-      lead = "Propose: one reviewer, naming the plan and the notes directory.";
-      task = "Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. Write the table to `<notes>/refine-align.md`, `<notes>` the directory your prompt names. ${findingFormat}";
+      runner = "align-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan and the notes directory.";
+      task = "Check the plan your prompt names against the engineering instructions in your context, as your role says. ${refineRules "align"} ${findingFormat}";
       tools = [
         "read"
         "shell"
@@ -344,7 +359,7 @@ in
     };
     present = {
       runner = "inline";
-      task = "Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from `confirm.questions`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or \"no change\". Never re-send the whole plan. Ask nothing: `confirm` asks.";
+      task = "Propose: compose the full plan message as `engineer/references/present.md` says, in `<notes>/present.md`. Back from the user's questions at `confirm`, write `<notes>/answers.md` instead: each question answered in a line or two, then only the plan lines that changed, or \"no change\". Never re-send the whole plan. Ask nothing: `confirm` asks.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -356,7 +371,7 @@ in
     };
     confirm = {
       runner = "inline";
-      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `confirm.confirmed`; adjust `confirm.adjusted`; questions `confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, \"Ask questions first\" is the user's yes to go on: record `state record extend <why>` first, then `confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.";
+      task = "Propose: one message, `<notes>/present.md` (back from questions: `<notes>/answers.md`), then one Confirm question as its final text with exactly three options: \"Yes, build it (Recommended)\" (10x: \"Yes, start (Recommended)\"), \"No, adjust\", \"Ask questions first\". Record the answer: yes `state record confirm.confirmed`; adjust `state record confirm.adjusted`; questions `state record confirm.questions`, with the user's questions kept for `present`; if they did not say, ask them first. At the Questions cap, \"Ask questions first\" is the user's yes to go on: run `state record extend <why>` first, then `state record confirm.questions`. Confirm already answered (after extend): record its answer, ask nothing.";
       tools = [ ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -399,7 +414,7 @@ in
     # Forked: each slice's implementer runs it while the run awaits the group of implementers.
     implement_slice = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, briefed with `state brief implementer --slice <id>`. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"
@@ -423,14 +438,14 @@ in
     };
     refactor = {
       runner = "refactorer";
-      lead = "Build: one refactorer, briefed with `state brief refactorer`.";
+      lead = "Build: one refactorer.";
       task = "Refactor the branch's diff; hand back each bigger proposal as a Scope question.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ "refactor" ];
+      skills = [ ];
       prose = buildingProse ++ [ "topics/fuel.md" ];
       ops = [ ];
       flows = [ "engineer" ];
@@ -446,7 +461,7 @@ in
     };
     pick = {
       runner = "inline";
-      task = "Review: `final` goes on to describe, where the final fixer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<n>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
+      task = "Review: `final` goes on to describe, where the pr-describer gets the picked rows; `loop` sends them to a fixer, then a re-review, and spends one Re-review. Right after the child review, record either with no `--row` or `--verdict`, or a `--row` subset: the pick is the child's judgement, its rows and verdicts, and a clean one, no rows and no Not met (or no Re-review left), is `final`. After a re-review, pick the rows to fix and judge each requirement, as `references/review.md` says. An Unverified requirement is a verdict (`--verdict R<number>=unverified`), never a row: with no surviving Major and no Not met, `final` with no `--row`.";
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -455,7 +470,7 @@ in
     };
     fix = {
       runner = "fixer";
-      lead = "Review: one fixer for the picked rows, briefed with `state brief fixer`.";
+      lead = "Review: one fixer for the picked rows.";
       task = "Fix the picked rows your prompt names.";
       tools = [
         "read"
@@ -469,56 +484,59 @@ in
     };
     re_review = {
       runner = "review-lead";
-      lead = "Review: one review-lead for the fix, briefed with `state brief review-lead`.";
-      task = "Run `pragmatic-review` with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Fuel row's Full review of a fix to names gets the whole branch.";
-      # Its Low sweep reads the Fuel table; it spawns the `reviewer`s.
+      lead = "Review: one review-lead for the fix.";
+      task = "Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file.";
+      # Its Low sweep reads the trivial rule in `topics/fuel.md`; it spawns the `reviewer`s.
       tools = [
         "read"
         "shell"
       ];
-      skills = [ "pragmatic-review" ];
-      prose = engProse;
+      skills = [ ];
+      prose = reviewLeadProse;
       ops = [ "spawn:reviewer" ];
       flows = [ "engineer" ];
     };
     describe = {
-      runner = "fixer";
-      lead = "Describe: the final fixer, briefed with `state brief fixer`.";
-      task = "Fix row R0, writing the PR body's full facts as `pr-description` says, and any picked rows your prompt names; nothing reviews your fix.";
+      runner = "pr-describer";
+      lead = "Describe: one pr-describer for R0 and the final round's picked rows.";
+      task = "Write row R0 and fix the picked rows your prompt names.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
     visual = {
-      runner = "fixer";
-      lead = "Describe: a fixer on row V0, briefed with `state brief fixer`.";
-      task = "Row V0: `pr-description`'s Visual.";
+      runner = "pr-visualizer";
+      lead = "Describe: one pr-visualizer on row V0.";
+      task = "Add row V0's visuals to the PR your prompt names.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
     };
     simplify_pr = {
-      runner = "fixer";
-      lead = "Describe: a fixer on row S0, briefed with `state brief fixer`.";
-      task = "Row S0: `pr-description`'s Simplify; your hand-back ends `Simplified: <head sha>`.";
+      runner = "pr-simplifier";
+      lead = "Describe: one pr-simplifier on row S0.";
+      # The trailer's shape, which pr-simplifier's role.md points at; the kernel's
+      # refusal of a hand-back without it shows the same shape (State.Cli.Shell),
+      # and a kernel test fails when the two differ.
+      task = "Simplify the body of the PR your prompt names, row S0. Hand back `READY` on line 1, then a blank line, then `Simplified: <head sha>` as the last line.";
       tools = [
         "read"
         "edit"
         "shell"
       ];
-      skills = [ ];
+      skills = [ "pr-description" ];
       prose = buildingProse;
       ops = [ ];
       flows = [ "engineer" ];
@@ -533,8 +551,8 @@ in
       flows = [ "engineer" ];
     };
     fix_pr = {
-      runner = "fixer";
-      lead = "Ship: one fixer on the failing checks, as `references/review.md`'s CI fix says, briefed with `state brief fixer`.";
+      runner = "ci-fixer";
+      lead = "Ship: one ci-fixer on the failing checks, as `references/review.md`'s CI fix says.";
       task = "Fix the failing checks your prompt names.";
       tools = [
         "read"
@@ -558,49 +576,98 @@ in
       ];
       flows = [ "engineer" ];
     };
+    # Every role's root: Fuel is an input, recorded as given. The lead runs it.
+    fuel = {
+      runner = "inline";
+      tools = [ "shell" ];
+      skills = [ ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+        "architect"
+      ];
+      task = "Fuel: record the Fuel given: your brief's, parent's or request's `Fuel:` line, or the level the request asks for.";
+    };
   }
   // fanSteps
   // architectSteps
-  // reviewSteps
-  // chiefSteps;
+  // reviewSteps;
 
-  # Role work outside the flows: only lib/derive.nix reads it.
-  offFlow = {
-    # The full check, inside `ready` and wherever lead.md's Checks send it.
-    full_check = {
-      role = "checker";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = [ ];
-      ops = [ ];
+  # Role work outside the flows: only lib/derive.nix reads it. Each role here
+  # reads and reports as `inspect` does: a review-lead's reviewers, and the
+  # skill dry run, the 10x audit and the QA evidence check, each its own
+  # family so the hooks leave its spawn and hand-back alone.
+  offFlow =
+    let
+      # An `inspect` row run by `role`, reading `prose`.
+      inspectBy = prose: role: {
+        name = role;
+        value = inspect // {
+          inherit role prose;
+        };
+      };
+    in
+    builtins.listToAttrs (
+      map (role: inspectBy (reviewerProse role) role) reviewerRoles
+      ++ map (inspectBy engProse) [
+        "skill-dry-run"
+        "tenx-audit"
+        "qa-evidence"
+      ]
+    )
+    // {
+      # The full check, inside `ready` and wherever lead.md's Checks send it.
+      full_check = {
+        role = "checker";
+        tools = [
+          "read"
+          "shell"
+        ];
+        skills = [ ];
+        prose = [ ];
+        ops = [ ];
+      };
+      inherit inspect;
+      # The /qa skill's executor.
+      qa_run = {
+        role = "qa-runner";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = [ "topics/engineering.md" ];
+        ops = [ ];
+      };
+      # The /qa skill's planner.
+      qa_plan = {
+        role = "qa-planner";
+        tools = [
+          "read"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
+      # The 10x skill's spike: one technical question, settled in a throwaway
+      # clone or worktree.
+      spike = {
+        role = "spike";
+        tools = [
+          "read"
+          "edit"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
     };
-    # A review agent under a review-lead, a review brief, a skill dry run, QA
-    # evidence or the 10x audit.
-    inspect = {
-      role = "reviewer";
-      tools = [
-        "read"
-        "shell"
-      ];
-      skills = [ ];
-      prose = engProse;
-      ops = [ ];
-    };
-    # The /qa skill's executor.
-    qa_run = {
-      role = "qa-runner";
-      tools = [
-        "read"
-        "edit"
-        "shell"
-        "web"
-      ];
-      skills = [ ];
-      prose = [ "topics/engineering.md" ];
-      ops = [ ];
-    };
-  };
 }

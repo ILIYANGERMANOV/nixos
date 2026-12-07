@@ -2,15 +2,11 @@
 
 One merge at a time. A wake only says where to look: re-read everything live.
 
-Under a parent, `state next` at merge hands back `AWAIT merge <PR>...`. The
-top merges each by this loop, then resumes that child with "Merged `<PR>`.":
-the child runs `state record task <id> merged <PR>`, then `state next`.
-
 ## Read
 
 ```sh
 gh pr view <n> --repo <owner>/<repo> \
-  --json state,isDraft,baseRefName,headRefOid,mergeable,reviews
+  --json state,isDraft,baseRefName,headRefOid,mergeable,reviews,comments
 gh pr checks <n> --repo <owner>/<repo>
 gh api repos/<owner>/<repo>/compare/<base>...<headRefOid> --jq .behind_by
 gh api 'repos/<owner>/<repo>/commits/HEAD/check-runs?per_page=100' \
@@ -30,14 +26,14 @@ only: they do not require CI, and they keep an approval across later pushes.
 | Gate | Holds when | Otherwise |
 |---|---|---|
 | Open | `state` is `OPEN`, `isDraft` false | Merged or closed: Wakes. Draft: `state ask --kind <K>` |
-| Approved | the user's latest non-`COMMENTED` review is `APPROVED`, on this SHA or on one the task's merge-safe heads chain to it | Ask for approval |
+| Approved | an epic child (base `epic/<name>`): always, never ask. Else the user's latest non-`COMMENTED` review is `APPROVED`, on this SHA or on one the task's merge-safe heads chain to it | Ask for approval |
 | Green | `gh pr checks` exits 0 with at least one check, or the PR has no check and a recorded answer or ruling accepts that | SKILL.md's CI |
 | Base | `failed` is 0, or this PR is the base fix | SKILL.md's **Base** under Failures, as for a red PR, then take the next PR |
 | Current | `behind_by` is 0 and `mergeable` is not `CONFLICTING` | Rebase |
 
 Only the user's review counts, read from `reviews`, never a comment. A CI fix or
-any other push after approval needs a new approval. An epic child skips the
-Approved gate; a PR to `main` never does.
+any other push after approval needs a new approval. A PR to `main` never
+skips the Approved gate.
 
 ## Merge
 
@@ -51,7 +47,7 @@ from the top. Refused twice: `state ask --kind Stuck`.
 
 ## Rebase
 
-Through a fresh fixer in the task's worktree, in `references/brief.md`'s form,
+Through a fresh ci-fixer in the task's worktree, in `references/brief.md`'s form,
 given the live `headRefOid`. On its hand-back,
 with `<new head>` read live, compare yourself:
 
@@ -77,11 +73,10 @@ GitHub sends no webhook when a base advance makes a PR conflict, so check it
 yourself:
 
 1. Confirm `state` is `MERGED`. `state record task <id> merged <url>`, notify;
-   a PR from a child's `AWAIT merge`: resume that child, as above. A task
-   based on the merged one now builds on that one's base:
-   `state task change <id> --base <base>`, `<base>` as
-   `on_default`, `on_epic:<name>` or `on_task:<task>`, `<task>` any task; a
-   cycle is refused `task_cycle`. Its open PR still targets the merged branch: retarget it,
+   a PR from a child's `AWAIT merge`: resume that child with "Merged
+   `<PR>`.", and it runs `state record task <id> merged <PR>`, then
+   `state next`. A task based on the merged one now builds on that one's
+   base: `state task change <id> --base <base>`. Its open PR still targets the merged branch: retarget it,
    `gh pr edit <n> --base <branch>`, `<branch>` the new base's branch.
 2. `git -C <clone> worktree remove <path>`, then
    `git -C <clone> branch -D <branch>`, with `<clone>` as `references/brief.md`
@@ -100,8 +95,12 @@ yourself:
 
 ## Wakes
 
+GitHub sends no wake for a review or a comment. The loop runs at each wake
+you get: a CI result, a hand-back or the user's message, such as
+"approved". The Read finds:
+
 - `APPROVED`: this loop for a task in review. One in CI gets here once green.
-- `CHANGES_REQUESTED` or a comment from the user: triage it like a hand-back.
+- `CHANGES_REQUESTED` or a new comment from the user: triage it like a hand-back.
   What it needs goes to a fresh fixer, then SKILL.md's CI, then a new
   approval.
 - PR merged by hand: After each merge. Closed unmerged:

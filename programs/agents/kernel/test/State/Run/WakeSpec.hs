@@ -239,6 +239,7 @@ spawnedLog parents events =
         SpanStarted
             ( SpanStart
                 (AgentRole "implementer")
+                (AgentRole "implementer")
                 (Harness "claude-code")
                 "build"
                 parent

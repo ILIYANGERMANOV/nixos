@@ -1,6 +1,6 @@
 # What every setup gets. agent.md reaches every agent, subagent roles included;
-# lead.md is the lead's own role, and the lead also gets the engineering and
-# Fuel topics.
+# common.md every subagent role and no lead; lead.md is the lead's own role, and
+# the lead also gets the engineering, Fuel, glossary and state-lead topics.
 {
   mkFragment,
   mkInstructions,
@@ -8,26 +8,22 @@
   qa,
   ctx,
   state,
+  vale-house,
+  pr-ci-wait,
+  ast-grep,
 }:
 {
-  # Every skill is here, ui-coding included, because a model-invoked skill costs
-  # only its description until a task needs it.
+  # Every flavor gets these. An optional skill stays installed here because
+  # the prose every flavor loads names its path (.claude/rules/agents-skills.md).
   skills = [
-    "address-pr-feedback"
     "architect"
     "category-theory-doc"
-    "chief"
+    "deep-security"
     "engineer"
-    "grill-with-docs"
-    "grilling"
     "domain-modeling"
-    "grill-me"
+    "grilling"
     "pr-description"
-    "pragmatic-review"
     "qa"
-    "refactor"
-    "researcher"
-    "setup-matt-pocock-skills"
     "ui-coding"
   ];
   instructions = mkInstructions {
@@ -35,6 +31,13 @@
       (mkFragment {
         layer = "agent";
         file = ../../instructions/agent.md;
+      })
+    ];
+    # What every subagent role needs and no lead does (roles/shared/common.md).
+    forRole = [
+      (mkFragment {
+        layer = "agent";
+        file = ../../roles/shared/common.md;
       })
     ];
     forLead = [
@@ -45,15 +48,23 @@
       topics.engineering
       topics.fuel
       topics.fuelLead
+      topics.glossary
+      topics.stateLead
     ];
   };
   # On PATH in every session, whatever the project: /qa's `qa-node` (Playwright,
   # Chromium, viem and the qa-wallet helper) and `qa-mp4` (ffmpeg), `ctx`, the
-  # review diff in a cached folder, and `state`, the engineer flow's event log.
+  # review diff in a cached folder, `state`, the engineer flow's event log,
+  # `vale-house`, vale with the house style for prose (programs/agents/vale),
+  # `pr-ci-wait`, the lead's CI wait on a PR, and `ast-grep`, structural code
+  # search and rewrite.
   runtime = [
     qa
     ctx
     state
+    vale-house
+    pr-ci-wait
+    ast-grep
   ];
   # /qa's wallet key, handed out as the decrypted file's PATH for qa-wallet to
   # read, never as a value. A host without the secret gets no variable.

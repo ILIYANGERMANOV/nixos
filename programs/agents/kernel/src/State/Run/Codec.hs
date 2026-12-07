@@ -90,7 +90,6 @@ import State.Step.Artifact (
 eventType :: Event -> Text
 eventType = \case
     Started _ -> "started"
-    Targeted _ -> "target"
     Extended _ -> "extend"
     Gapped _ -> "gap"
     Took scope outcome -> eventText (tookEvent scope outcome)
@@ -107,6 +106,7 @@ eventType = \case
     Spawning _ -> "spawning"
     Spawned _ -> "spawned"
     Resumed _ _ -> "resumed"
+    Gone _ _ -> "gone"
     HandedBack {} -> "handed_back"
     TaskMoved _ _ -> "task"
     Held _ _ -> "held"
@@ -117,12 +117,11 @@ eventType = \case
     Restarted -> "restarted"
     WorkerHandedBack _ _ -> "worker_handed_back"
     AgentEnded _ -> "agent_ended"
-    Suspended _ _ -> "suspended"
-    Focused _ -> "focused"
     Voided _ _ -> "voided"
     WorktreeMoved _ _ -> "worktree_moved"
     ArtifactLogged {} -> "artifact"
     Noted {} -> "note"
+    Retiered _ _ -> "retiered"
     HandedOver _ -> "handover"
     SessionStarted _ -> "session_started"
     GapMoved _ move -> case move of
@@ -201,16 +200,16 @@ sliceEndingText = \case
 takes there: the hand-back's spelling of a stop. The log's is
 "Data.Payload.Event"'s @reason@ and @detail@.
 -}
-stopToken :: StopReason -> (Text, Text)
+stopToken :: StopReason -> (TokenWord, Text)
 stopToken = \case
-    Blocked -> ("BLOCKED", "")
-    Failed -> ("FAILED", "")
-    Replan -> ("NEEDS_DECISION", "plan wrong: ")
-    OutOfRounds -> ("BLOCKED", "out of rounds: ")
+    Blocked -> (BlockedWord, "")
+    Failed -> (FailedWord, "")
+    Replan -> (NeedsDecisionWord, "plan wrong: ")
+    OutOfRounds -> (BlockedWord, "out of rounds: ")
 
 -- | A stop's hand-back token and its payload.
 stopWire :: Stop -> (Text, Text)
-stopWire stop = (word, prefix <> stop.why)
+stopWire stop = (tokenWordText word, prefix <> stop.why)
   where
     (word, prefix) = stopToken stop.reason
 
@@ -229,7 +228,7 @@ parseStop token payload =
         [ Stop reason why
         | reason <- sortOn (Text.null . snd . stopToken) [minBound .. maxBound]
         , let (word, prefix) = stopToken reason
-        , word == token
+        , tokenWordText word == token
         , Just why <- [Text.stripPrefix prefix payload]
         ]
 

@@ -5,15 +5,15 @@ step: gather
 fuel: balanced
 Researchers: 0 of 10 used, 10 left
 Interview questions: 0 of 60 used, 60 left
-Plan rounds: 0 of 10 used, 10 left
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  best effort: after a spawn, if state next or state show does not count that worker as running, run state record <step>.spawned once; a child run's init records its own spawn; after a worker's hand-back arrives, pipe it into state handback <role> if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
 RUN one option below
-  at gather: a branch you pick - take one option below, then state next
+  at gather: a branch you pick
+  next: take one option below, then state next
   options:
     state record gather.enough - on to gather/researchers
     state record gather.interview - on to interview
@@ -21,21 +21,31 @@ RUN one option below
   fuel: balanced
   Researchers: 0 of 10 used, 10 left
   Interview questions: 0 of 60 used, 60 left
-  Plan rounds: 0 of 10 used, 10 left
-Gather: the `grilling` interview, one question at a time, each through `state ask`; once this round's are answered, `interview.asked` takes you back to the gather. There `gather.research` spawns a researcher for any fact an answer opens, and `gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `gather.enough`.
-Gather: spawn a researcher per open fact group, in the background or not as its option says, each prompted per the researcher skill's `## Callers`; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as the researcher skill says.
+Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record interview.asked` takes you back to the gather. There `state record gather.research` spawns a researcher for any fact an answer opens, and `state record gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record gather.enough`.
+Gather: spawn a researcher per open fact group, in the background or not as its SPAWN line says, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task: Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.
 
 == state resume
+Your context size prints right below this packet.
 resume run 57eb3f34 (engineer), active at gather, fuel balanced
 take over: state init --resume 57eb3f34   (takes run 57eb3f34 over, binds this session)
+
+core [1.0]: printed below, ~68 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /tmp/state-e2e/w-t1   repo: none
   pr: none yet
   notes dir: /tmp/state-e2e/n-t1
+sessions:
+  s0 - 2026-12-06T11:47:17.771Z to 2026-12-06T11:47:17.898Z transcript -
 
-context map (load on demand, or in a subagent):
-  sessions
-    s0 - 2026-12-06T11:47:17.771Z to 2026-12-06T11:47:17.898Z transcript -
-  raw log: state dump 57eb3f34
+useful [0.5]: none
+
+archive [0.0]: 0 items and 4 events, ~285 tok
+  state dump 57eb3f34
+
+How to load:
+- Read every core item now: ~68 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.
 

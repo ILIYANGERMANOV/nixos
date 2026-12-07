@@ -1,6 +1,7 @@
 ---
 name: android
 description: How to build, test and lint Android, Kotlin and Kotlin Multiplatform projects with Gradle on this machine - the global toolchain, running Gradle in the background one build at a time, stopping the daemon, and what to do when the SDK lacks a component. Use before running any Gradle task (`./gradlew`) or touching an Android or KMP project's build.
+disable-model-invocation: true
 ---
 
 # Android and Kotlin on this machine
@@ -26,8 +27,7 @@ The box has 7.7 GB of memory. `~/.gradle/gradle.properties`
 runs Gradle as one 4 GB JVM with the Kotlin compiler inside it; two Gradle
 daemons running lint at once have run it out of memory.
 
-- Run every Gradle command with `run_in_background`. An agent past about 60k
-  context hands a build over about 4 minutes back. Only a fresh `checker`
+- Run every Gradle command with `run_in_background`. Only a fresh `checker`
   agent runs one in the foreground, with `timeout: 600000` as
   `timeout 590 ./gradlew ...`. A cold build downloads dependencies and can take
   well over 10 minutes. Downloads and finished tasks survive, so on exit 124

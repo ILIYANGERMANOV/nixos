@@ -18,6 +18,10 @@ module State.Cli.Route (
     StateCall (..),
     Target (..),
     stateCalls,
+    Segment (..),
+    segments,
+    stateCommands,
+    callsState,
     parentlessInit,
     initNotLast,
     route,
@@ -26,12 +30,15 @@ module State.Cli.Route (
     Lead (..),
     leadOf,
     gate,
+    Unbound (..),
+    initFixes,
 ) where
 
 import Control.Monad (guard)
 import Data.Char (isDigit, isSpace)
-import Data.List (isInfixOf, tails)
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.List (inits, isInfixOf, tails)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import State.Cli.Command (
@@ -42,7 +49,6 @@ import State.Cli.Command (
     Origin (..),
     RunCommand (..),
     architectInitFix,
-    chiefInitFix,
     failureText,
     initFix,
     parseCommand,
@@ -51,7 +57,7 @@ import State.Cli.Command (
     tenXInitFix,
  )
 import State.Protocol.Hook (Claim (..), Gate (..), LeadSkill (..))
-import State.Protocol.Record (Recording (NeedDone))
+import State.Protocol.Record (Recording (NeedDone), commented)
 import State.Role (leads)
 import State.Run.Event (AgentRole, RunId, SessionId (..), runIdText)
 import State.Table (Steps)
@@ -68,7 +74,7 @@ data Target = Target {top :: FilePath, parent :: Maybe RunId}
     deriving stock (Eq, Show)
 
 {- | The calls of a command run in this directory that read a run, in order.
-@init@, @help@, @render@, @reviewers@, @show@, @dump@, @artifact show@, @resume@, @report@, @sql@ and argv @state@
+@init@, @help@, @roles@, @render@, @reviewers@, @show@, @dump@, @artifact show@, @resume@, @report@, @sql@ and argv @state@
 refuses never route.
 -}
 stateCalls :: Steps -> FilePath -> Text -> [StateCall]
@@ -83,19 +89,20 @@ stateCalls steps cwd command =
         -- It names its run, and takes it over wherever it runs.
         InitResume {} -> False
         Help -> False
+        ListRoles -> False
         Render _ _ -> False
+        RenderFuel _ -> False
         Reviewers {} -> False
         Next -> True
         HandbackOf {} -> True
         Move _ -> True
-        Focus _ _ -> True
         Tasks -> True
         -- It names its run and writes nothing, whatever directory it runs in.
         Dump _ -> False
         ShowArtifact _ -> False
         -- It names the gap's run, whatever directory it runs in.
         MoveGap _ _ -> False
-        HandOver _ -> True
+        HandOver _ _ -> True
         RelaySuccessor _ -> True
         RelayEnded -> True
         Wake _ -> True
@@ -127,13 +134,15 @@ parentlessInit steps command =
     denial sub written =
         failureText
             sub
-            Failure
+            Showing
                 { exit = BadInput
                 , what = written <> " starts a user's run"
                 , why =
                     "a subagent's run is a child: it neither asks the user nor spawns in the background"
-                , fix =
-                    "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
+                , shown = ""
+                , fixes =
+                    pure
+                        "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
                 }
 
 {- | Why a command is denied when a @state init@, new or @--resume@, is not
@@ -141,24 +150,32 @@ its last command: the bind hook fires only once the whole call succeeds, and
 reads the run line init prints, so a command after it, listed or piped, can
 leave the agent bound elsewhere. A @cd@ before it goes on. Read by its
 words, not parsed: an init line a typo breaks is still told to run alone.
+Its fix is the init as written, after the @cd@s before it, so it runs where
+the agent aimed it.
 -}
 initNotLast :: Text -> Maybe Text
 initNotLast command =
     listToMaybe
-        [ denial segment.written
-        | segment : _ : _ <- tails (fromMaybe [] (segments command))
+        [ denial segment.written (map (.written) (filter isCd before <> [segment]))
+        | (before, segment : _ : _) <- zip (inits found) (tails found)
         , "state" : "init" : _ <- [segment.tokens]
         ]
   where
-    denial written =
+    found = fromMaybe [] (segments command)
+    isCd segment = take 1 segment.tokens == ["cd"]
+    denial written alone =
         failureText
             "init"
-            Failure
-                { exit = BadInput
-                , what = written <> " is followed by another command"
-                , why = "a later command can fail the call or cut the run line init prints"
-                , fix = runInitAlone <> "; then follow the lines it prints"
-                }
+            ( Failure
+                BadInput
+                (written <> " is followed by another command")
+                "a later command can fail the call or cut the run line init prints"
+                ( pure
+                    ( Text.intercalate " && " alone
+                        `commented` (runInitAlone <> "; then follow the lines it prints")
+                    )
+                )
+            )
 
 -- | How a @state init@ binds its agent, as a denial's fix names it.
 runInitAlone :: Text
@@ -177,14 +194,25 @@ stateCommands steps cwd command = maybe [] (walk cwd) (segments command)
         segment : rest -> case segment.tokens of
             ["cd", target] -> walk ((</> Text.unpack target) <$> (guard (plainDir target) *> dir)) rest
             "cd" : _ -> walk Nothing rest
-            "state" : argv
-                | Right (sub, Right parsed) <- parseCommand steps argv ->
+            _
+                | Just argv <- stateArgv segment
+                , Right (sub, Right parsed) <- parseCommand steps argv ->
                     (dir, sub, parsed, segment.written) : walk dir rest
             _ -> walk dir rest
     -- A directory the shell reads as written: no home, variable or previous directory.
     plainDir target = case Text.uncons target of
         Just (first, _) -> first `notElem` ['~', '-'] && not (Text.any (== '$') target)
         Nothing -> False
+
+-- | Whether a command calls @state@ at all, one that does not parse included.
+callsState :: Text -> Bool
+callsState = maybe False (any (isJust . stateArgv)) . segments
+
+-- | A simple command's arguments to @state@, when it calls @state@.
+stateArgv :: Segment -> Maybe [Text]
+stateArgv segment = case segment.tokens of
+    "state" : argv -> Just argv
+    _ -> Nothing
 
 {- | Why the first call aimed at another worktree than the bound run's is
 denied, by the worktree each call's directory is in ('Nothing': none). A
@@ -206,7 +234,7 @@ route bound at calls =
     denial call top =
         failureText
             call.sub
-            Failure
+            Showing
                 { exit = BadInput
                 , what =
                     maybe
@@ -218,7 +246,8 @@ route bound at calls =
                         <> runIdText bound
                         <> " at "
                         <> Text.pack at
-                , fix = cdThen at call.written
+                , shown = ""
+                , fixes = pure (cdThen at call.written)
                 }
 
 {- | Why a session's first call is denied once another session's
@@ -237,7 +266,7 @@ takenOver bound session latest calls = do
     pure
         ( failureText
             call.sub
-            Failure
+            Showing
                 { exit = BadInput
                 , what =
                     "run "
@@ -248,7 +277,8 @@ takenOver bound session latest calls = do
                         <> Text.pack (show claim.seq)
                 , why =
                     "the session that took a run over leads it, and this one stopped leading it"
-                , fix = "stop: make no more calls for this run, and end your turn"
+                , shown = ""
+                , fixes = pure "stop: make no more calls for this run, and end your turn"
                 }
         )
 
@@ -284,38 +314,68 @@ its init, which resumes its run too.
 gate :: Lead -> Maybe RunId -> Gate -> Maybe Text
 gate lead resumable call = case lead of
     NotLead -> Nothing
-    SkillLead skill -> denial (resumeOr (skillInit skill)) <$> writeOf call
+    SkillLead skill ->
+        denial (initFixes (maybe (NewRun skill) (`LiveHere` skill) resumable))
+            <$> writeOf call
     RoleLead ->
-        denial "run the `state init` line in your prompt, as written" <$> writeOf call
+        denial (pure "run the `state init` line in your prompt, as written")
+            <$> writeOf call
   where
-    resumeOr fresh = case resumable of
-        Nothing -> fresh
-        Just run ->
-            resumeInit run
-                <> " takes run "
-                <> runIdText run
-                -- The hook binds from the init's printed run line, which a pipe can cut.
-                <> " over and binds this session; "
-                <> runInitAlone
-                <> ", and a piped or filtered init binds none; a new run: "
-                <> fresh
-    denial fix act =
+    denial fixes act =
         failureText
             "init"
-            Failure
+            Showing
                 { exit = BadInput
                 , what = "this lead has no run, so " <> act <> " waits"
                 , why = "a lead's writes go in its run's record, which `state init` starts"
-                , fix
+                , shown = ""
+                , fixes
                 }
 
--- | The init a lead skill's run starts with, as its skill names it.
-skillInit :: LeadSkill -> Text
-skillInit = \case
-    EngineerSkill -> initFix
-    TenXSkill -> tenXInitFix <> ", in the run directory Intake or Resume names"
-    ArchitectSkill -> architectInitFix
-    ChiefSkill -> chiefInitFix
+-- | What the kernel knows of a session with no run in its worktree, which names the init it takes.
+data Unbound
+    = -- | Its session is bound to a run whose worktree stands there: this command, run there.
+      BoundAt FilePath Text
+    | -- | Its session is bound to a run whose worktree is gone.
+      BoundGone RunId
+    | -- | A live run here binds no session; the lead skill it began, else the engineer.
+      LiveHere RunId LeadSkill
+    | -- | Nothing to take over; the lead skill it began, else the engineer.
+      NewRun LeadSkill
+    deriving stock (Eq, Show)
+
+{- | The fix lines of a session with no run here, the likeliest first: the
+command in its bound run's worktree, else the init that takes a run over, else
+its lead skill's init of a new run.
+-}
+initFixes :: Unbound -> NonEmpty Text
+initFixes = \case
+    BoundAt dir command -> pure (cdThen dir command)
+    -- init --resume takes the run over here, from any worktree, even one removed.
+    BoundGone run -> pure (resumeInit run)
+    LiveHere run skill ->
+        ( resumeInit run
+            -- The hook binds from the init's printed run line, which a pipe can cut.
+            `commented` ( "takes run "
+                            <> runIdText run
+                            <> " over and binds this session; "
+                            <> runInitAlone
+                            <> ", and a piped or filtered init binds none"
+                        )
+        )
+            :| [skillInit ["a new run"] skill]
+    NewRun skill -> pure (skillInit [] skill)
+
+-- | The init a lead skill's run starts with, as its skill names it, these conditions and where it runs as its comment.
+skillInit :: [Text] -> LeadSkill -> Text
+skillInit conditions skill = case conditions <> place of
+    [] -> line
+    said -> line `commented` Text.intercalate ", " said
+  where
+    (line, place) = case skill of
+        EngineerSkill -> (initFix, [])
+        TenXSkill -> (tenXInitFix, ["in the run directory Intake or Resume names"])
+        ArchitectSkill -> (architectInitFix, [])
 
 -- | A write a run must see, as a denial names it; 'Nothing' for any other call.
 writeOf :: Gate -> Maybe Text
@@ -359,6 +419,7 @@ scan acc = \case
         (quoted, '\'' : after) -> scan (wrote ('\'' : quoted <> "'") (inWord quoted acc)) after
         _ -> Nothing
     '"' : rest -> doubleQuoted acc "" "" rest
+    '$' : '\'' : rest -> ansiQuoted acc "" "" rest
     -- A line continuation is no character at all.
     '\\' : '\n' : rest -> scan acc rest
     '\\' : c : rest -> scan (wrote ['\\', c] (inWord [c] acc)) rest
@@ -414,6 +475,25 @@ doubleQuoted acc value text = \case
     '$' : '(' : _ -> Nothing
     c : rest -> doubleQuoted acc (c : value) (c : text) rest
     [] -> Nothing
+
+{- | Inside @$'...'@ (XCU 2.2.4): the word's text so far and the text as
+written, each reversed. It reads the escapes a fix line's words carry,
+@\\n@, @\\t@, @\\\\@, @\\'@ and @\\"@; any other stays as written, a
+backslash and its character, as bash leaves an unknown one.
+-}
+ansiQuoted :: Acc -> String -> String -> String -> Maybe Acc
+ansiQuoted acc value text = \case
+    '\'' : rest -> scan (wrote ("$'" <> reverse text <> "'") (inWord (reverse value) acc)) rest
+    '\\' : c : rest -> ansiQuoted acc (escaped c <> value) (c : '\\' : text) rest
+    c : rest -> ansiQuoted acc (c : value) (c : text) rest
+    [] -> Nothing
+  where
+    escaped = \case
+        'n' -> "\n"
+        't' -> "\t"
+        c
+            | c `elem` ['\\', '\'', '"'] -> [c]
+            | otherwise -> [c, '\\']
 
 {- | A redirection, out of the words: its operator's rest (@>>@, @>&@) and
 its target word, kept in the written text.

@@ -1,6 +1,6 @@
 ---
 name: qa
-description: QAs a pull request in any repo and publishes the proof to it. Reads the QA.md of every repo in the test, the PR's and the hosts it runs in (drafting one when absent), plans with a subagent from the instructions or the PR's acceptance criteria and diff, asks the user to unblock it one question at a time, always gets the plan approved, drives the app in a headless browser with Playwright (an EVM wallet helper included), records a happy-path video first, then unhappy-path videos and key screenshots, has a fresh subagent downgrade any Pass its evidence does not show, and replaces a collapsed QA block in the PR body. Reports bugs, never fixes them. Proposes QA.md updates and asks before committing them. Use only when the user asks to QA a PR or feature, never on your own initiative, and run it in the session that can ask the user, never in a delegated subagent.
+description: QAs a pull request in any repo and publishes the proof to it. Reads the QA.md of every repo in the test, the PR's and the hosts it runs in (drafting one when absent), plans with a subagent from the instructions or the PR's acceptance criteria and diff, asks the user to unblock it one question at a time, always gets the plan approved, drives the app in a headless browser with Playwright (an EVM wallet helper included), records a happy-path video first, then unhappy-path videos and key screenshots, has a fresh subagent downgrade any Pass its evidence does not show, and replaces a collapsed QA block in the PR body. Reports bugs, never fixes them. Proposes QA.md updates and asks before committing them. Use only when the user asks to QA a PR or feature, never on your own initiative, and run it in the session that can ask the user.
 argument-hint: "[instructions] [PR]"
 ---
 
@@ -17,11 +17,8 @@ owns the decisions.
   are `QA.md` files, and only after the user approves the diff. The one
   exception is a draft host PR the user chose in step 3, which an agent writes.
 - **Fuel changes nothing here.** QA runs only when the user asks, at any Fuel.
-- **One question per turn, as text.** Never batch blockers. Never ask what
-  a tool, the code or `QA.md` can answer.
 - **The user always approves the plan** before any plan item runs, even when
-  nothing is blocked. That approval is a question to the user, so QA runs
-  in the session that can ask, never in a delegated subagent.
+  nothing is blocked.
 - **Headless always.** The one exception is a manual login on a Mac, which the
   user does in a headed window (see Login state).
 - **Evidence or it did not happen.** A verdict without an artifact that shows
@@ -31,10 +28,8 @@ owns the decisions.
   log it. Only `qa-wallet` reads it, inside `qa-node`. Test whether the wallet
   is available with `printenv QA_EVM_KEY_FILE >/dev/null`.
 - **Protect your context.** Planning, running and evidence checks happen in
-  subagents; keep their conclusions, not their output. Each brief ends with
-  "hand back in about 250 words, never over 300; the rest goes in a file in
-  the run directory, by path". Run QA in a fresh session: one that already
-  carries other work, such as an `/engineer` run, resends it on every call.
+  subagents; keep their conclusions, not their output. Each brief says the
+  rest goes in a file in the run directory, by path.
 - **Light on the machine.** The host may be a medium server: one dev server,
   one browser at a time, no second Node server beside the app. Waiting on the
   user is fine; waiting on a tool is waste, so nothing sleeps, polls or waits
@@ -150,11 +145,9 @@ each in `<run>/repos.md`: path, `owner/repo`, role (subject, host or
 dependency), its `QA.md` path or none, and the commit QA runs at. Read the
 `QA.md` of every repo in the set before any question or probe: how to launch
 the app, log in, which steps are flaky and what worked last time, which an
-earlier run already paid for. When two disagree, the repo that owns the
-fact wins: the host on how to run it, log in, connect a wallet and navigate
-it; the subject on what the change should look like and its own flows and
-quirks. The plan names each conflict and close-out proposes the fix to the
-losing `QA.md`; never resolve one silently.
+earlier run already paid for. When two disagree, the plan names each
+conflict and close-out proposes the fix to the losing `QA.md`; never resolve
+one silently.
 
 Then start the app in the background (`run_in_background`), now, so the
 install and the first compile overlap planning and approval: the install and
@@ -177,27 +170,19 @@ planner; the plan shows the pick, and the user confirms it at approval.
 
 ### 2. Plan
 
-Spawn a fresh planner, a `subagent_type: researcher` agent, in the
-foreground. Brief: read `${CLAUDE_SKILL_DIR}/references/planner.md` and follow it; the PR; the
-instructions verbatim (or "none: derive scope from the acceptance criteria and
-diff"); `<run>/repos.md`, `<run>/pr.diff` and the `QA.md` sections it needs;
+Spawn a fresh planner, a `subagent_type: qa-planner` agent, in the
+foreground. Prompt: the PR; the instructions verbatim (or "none: derive
+scope from the acceptance criteria and diff"); `<run>/repos.md`, `<run>/pr.diff` and the `QA.md` sections it needs;
 any conflict between them; the test data step 1 resolved; whether the wallet
-is available; the run directory. It writes the plan to `<run>/plan.md` and
-returns its path, blockers, the funds each spending item needs and, for each
-repo in the set without a `QA.md`, a draft at `<run>/QA-<repo>.md`.
+is available; the run directory. Its role says what it writes and returns.
 
 ### 3. Unblock
 
-Research before you ask, as your instructions say: plan the open questions
-yourself, group them, and launch one research agent per group (read the
-code, check a URL on the app step 1 started) before your first question, each a
-`subagent_type: researcher` agent. It stays read-only, so it never starts or
-builds the app. When the
-instructions only name what to QA, the topics are yours to plan. Ask the rest
-one at a time, with concrete options. A missing `QA.md`, the PR
-repo's or a host's, is a blocker: show the draft, ask about each gap it lists
-one at a time, then ask whether to commit it (close-out says where). Fold the
-answers into `<run>/plan.md`.
+Each `researcher` you launch before asking stays read-only: it may check a
+URL on the app step 1 started, never starts or builds it. A missing `QA.md`, the PR repo's or a
+host's, is a blocker. Show the draft and ask about each gap it lists. Then
+ask whether to commit it (close-out says where). Fold the answers into
+`<run>/plan.md`.
 
 Check the funds the plan names for each spending item now, not in the
 executor: `qa-wallet balance` for the QA wallet, one probe of the balance
@@ -259,11 +244,11 @@ and tell it to start from the scripts directory.
 
 ### 7. Check the evidence
 
-Spawn a fresh evidence checker, a `subagent_type: reviewer` agent, never the executor. Brief: read
-`${CLAUDE_SKILL_DIR}/references/evidence-checker.md` and follow it; the plan;
-every repo's commit from `<run>/repos.md`; the executor's verdicts, the
-commits it reported and `<run>/results.md`. It returns the verdicts with every
-Pass its artifacts do not show turned Unverified, and why.
+Spawn a fresh evidence checker, a `subagent_type: qa-evidence` agent, never
+the executor. Brief: the plan; the run directory `<run>`, whose artifacts it
+checks; every repo's commit from `<run>/repos.md`; the executor's verdicts,
+the commits it reported and `<run>/results.md`. It returns the final
+verdicts.
 
 ### 8. Publish
 
@@ -357,9 +342,6 @@ Run <UTC timestamp> on <head sha>, in <host owner/repo> at <sha>.
 
 </details>
 ```
-
-The happy-path video comes first inside the block, the results table before
-the unhappy-path media.
 
 The overall verdict is Fail if any item fails, else Unverified if any item is
 Unverified, else Pass. Omit an empty subsection. `<head sha>` is the

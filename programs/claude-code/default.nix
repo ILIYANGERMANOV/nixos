@@ -124,12 +124,15 @@ let
   factoryExtraSettings = {
     inherit skillOverrides;
     # The Claude Docs connector, used once ever and paid for on every call.
-    # claude-code-remote is not a connector: Remote Control's bridge
-    # delivers it, so add_repo and subscribe_pr_activity stay.
     disableClaudeAiConnectors = true;
-    enabledPlugins = {
-      "typescript-lsp@claude-plugins-official" = true;
-    };
+    # Remote Control's bridge mounts the claude-code-remote MCP server in every
+    # session; the factory uses none of its tools (add_repo,
+    # subscribe_pr_activity, ...). A deny removes them from context and beats
+    # the bridge's --allowedTools. Appended: recursiveUpdate replaces lists.
+    permissions.deny = settings.base.permissions.deny ++ [ "mcp__claude-code-remote__*" ];
+    # Claude Code's switch for the Workflow tool: 0 uses since Dec 1, ~8.3k
+    # tokens on every first turn.
+    disableWorkflows = true;
   };
 
   # The factory's sessions and subagents get its profile's instructions on top
@@ -273,7 +276,7 @@ rec {
     inherit pkgs lib claude-code;
     mkTarget = seconds: (mkCodegen seconds).mkTarget;
     inherit wakeSleep;
-    inherit (agents) foldTargets;
+    inherit (agents) foldTargets homePathPattern;
     profile = factoryProfile;
     settings = lib.recursiveUpdate settings.base factoryExtraSettings;
     roleSources = factoryAgentSources;

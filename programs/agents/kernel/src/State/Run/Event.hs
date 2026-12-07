@@ -3,7 +3,7 @@ places it. A step's outcome is an 'AnyOutcome' of its layer, named by the
 step it ends ("State.Step.Catalog"), so a log is read off the flow's graph. A question is an
 'Asking' and the events on its id that close it. The 10x's fan-out logs its
 children ('Spawned', 'HandedBack'), the agents it sends ('Spawning',
-'Resumed', 'Restarted') and its tasks ('TaskAdded', 'TaskMoved', 'Held',
+'Resumed', 'Gone', 'Restarted') and its tasks ('TaskAdded', 'TaskMoved', 'Held',
 'ActedOn') as stay events. A lead logs each subagent it spawns as a span
 ('SpanStarted', 'SpanEnded'), and hands back after those at work; a child
 run, the agent leading it that ended with no hand-back ('AgentEnded'). A line
@@ -16,9 +16,6 @@ module State.Run.Event (
     eventId,
     RunId,
     AgentId (..),
-    TaskNo (..),
-    taskNoText,
-    parseTaskNo,
     parseRunId,
     runIdText,
     SessionId (..),
@@ -28,6 +25,7 @@ module State.Run.Event (
     Start (..),
     Handover (..),
     HandoverReason (..),
+    AgentGone (..),
     Session (..),
     Harness (..),
     parseHarness,
@@ -75,7 +73,6 @@ module State.Run.Event (
     EpicMove (..),
     NonBlank,
     Shape (..),
-    Target (..),
     ReviewTarget (..),
     RunFlow (..),
     runFlowName,
@@ -159,16 +156,14 @@ import State.Run.Id (
     SliceId,
     SpanId (..),
     TaskId (..),
-    TaskNo (..),
     TaskRef (..),
     parseRunId,
-    parseTaskNo,
     runIdText,
-    taskNoText,
  )
 import State.Run.Observation (Observation)
 import State.Run.SelfResume (SelfResume)
 import State.Run.Stopgap (StopgapAt)
+import State.Run.Tier (Tier)
 import State.Run.Trigger (Trigger)
 import State.Step.Artifact (
     Base (..),
@@ -189,7 +184,6 @@ import State.Step.Artifact (
     RunFlow (..),
     Sha (..),
     Shape (..),
-    Target (..),
     Task (..),
     Tasks,
     Topic (..),
@@ -237,10 +231,6 @@ parseSessionId raw = if Text.null raw then Nothing else Just (SessionId raw)
 
 data Event
     = Started Start
-    | {- | The existing work the request applies feedback to, named at a
-      request's Fuel step, before its branch: none is new work, so none is logged.
-      -}
-      Targeted Target
     | {- | The user let the gather loop go on, and why: its researchers and
       questions start afresh.
       -}
@@ -298,7 +288,7 @@ data Event
       ActedOn TaskRef Url
     | {- | A task joins the fan-out's plan (@state task add@): at the breakdown
       step, before @breakdown.done@ closes the plan, or after it, as a base
-      fix or an epic's final PR. It joins the breakdown logged at this seq; at
+      fix. It joins the breakdown logged at this seq; at
       its own seq, it starts one.
       -}
       TaskAdded Natural Task
@@ -322,14 +312,11 @@ data Event
       user's stop, its spawner's, a crash (written by the stop hook).
       -}
       AgentEnded AgentId
-    | {- | The chief's request in focus waits, at its node, and where it stands
-      in the lead's words: the run opens a new request at its start.
+    | {- | The agent of this tasked child run is gone, the run itself live
+      (@prov:wasEndedBy@, W3C PROV-DM 5.1.7): no agent is at work on its
+      task until the lead resumes it with a fresh one. No try is spent.
       -}
-      Suspended TaskNo OneLine
-    | {- | The chief turns to this waiting request, back at its node: the request
-      in focus, untouched since it opened, is dropped.
-      -}
-      Focused TaskNo
+      Gone RunId AgentGone
     | {- | The line of this seq is void, and why: replay drops it and this
       line, as if neither was logged ("State.Run.Fold").
       -}
@@ -340,11 +327,17 @@ data Event
       WorktreeMoved AbsPath (Maybe Repo)
     | {- | A file or URL the run registered, derived from the artifact of
       this seq in the same run, if any (@prov:wasDerivedFrom@), made by
-      the agent of this span, if any (@prov:wasGeneratedBy@), and its labels.
+      the agent of this span, if any (@prov:wasGeneratedBy@), its labels and its tier.
       -}
-      ArtifactLogged Artifact (Maybe Natural) (Maybe SpanId) (Set RunLabel)
-    | -- | A note under its topic, then its text and labels: context a fresh agent reads.
-      Noted Text Text (Set RunLabel)
+      ArtifactLogged Artifact (Maybe Natural) (Maybe SpanId) (Set RunLabel) Tier
+    | {- | A note under its topic, then its text, labels and tier: context a
+      fresh agent reads.
+      -}
+      Noted Text Text (Set RunLabel) Tier
+    | {- | The note or artifact logged at this seq of the run has this tier
+      from here on. Taken whatever state the run is in, a finished one too.
+      -}
+      Retiered Natural Tier
     | -- | The agent hands the run over to a fresh one, and why.
       HandedOver Handover
     | -- | A harness session started on the run (written by the session-start hook).
@@ -457,6 +450,14 @@ data Handover = Handover
 data HandoverReason = Context | User | Crash
     deriving stock (Eq, Show, Enum, Bounded)
 
+{- | Why a child run's agent is gone: the child ran @state handover@ for
+this reason, or the lead released it (@state record gone@), and why.
+-}
+data AgentGone
+    = HandoverBy HandoverReason
+    | Released OneLine
+    deriving stock (Eq, Show)
+
 -- | A harness session as its session-start hook saw it.
 data Session = Session
     { harness :: Harness
@@ -485,11 +486,15 @@ newtype Harness = Harness Text
 parseHarness :: Text -> Maybe Harness
 parseHarness raw = if Text.null raw then Nothing else Just (Harness raw)
 
-{- | A subagent as its spawn saw it: its role, its harness, its brief in
-full, the span of the agent that spawned it, and the model the spawn asked for.
+{- | A subagent as its spawn saw it: its role and that role's family, its
+harness, its brief in full, the span of the agent that spawned it, and the
+model the spawn asked for. The family is read at the spawn, so the fold
+matches the worker to its fan from the log alone.
 -}
 data SpanStart = SpanStart
     { role :: AgentRole
+    , family :: AgentRole
+    -- ^ The role whose fan it joins ("State.Table"'s 'State.Table.familyOf'): its own role, unless the list puts it in another's.
     , harness :: Harness
     , brief :: Text
     , parent :: Maybe SpanId
@@ -686,10 +691,10 @@ runLabelText (RunLabel text) = text
 labelsOf :: Event -> Set RunLabel
 labelsOf = \case
     Asked _ labels -> labels
-    ArtifactLogged _ _ _ labels -> labels
-    Noted _ _ labels -> labels
+    ArtifactLogged _ _ _ labels _ -> labels
+    Noted _ _ labels _ -> labels
+    Retiered {} -> mempty
     Started {} -> mempty
-    Targeted {} -> mempty
     Extended {} -> mempty
     Gapped {} -> mempty
     Took {} -> mempty
@@ -715,8 +720,7 @@ labelsOf = \case
     Restarted -> mempty
     WorkerHandedBack {} -> mempty
     AgentEnded {} -> mempty
-    Suspended {} -> mempty
-    Focused {} -> mempty
+    Gone {} -> mempty
     Voided {} -> mempty
     WorktreeMoved {} -> mempty
     HandedOver {} -> mempty
@@ -753,8 +757,8 @@ isObservation = \case
     Asked {} -> False
     ArtifactLogged {} -> False
     Noted {} -> False
+    Retiered {} -> False
     Started {} -> False
-    Targeted {} -> False
     Extended {} -> False
     Gapped {} -> False
     Took {} -> False
@@ -780,8 +784,7 @@ isObservation = \case
     Restarted -> False
     WorkerHandedBack {} -> False
     AgentEnded {} -> False
-    Suspended {} -> False
-    Focused {} -> False
+    Gone {} -> False
     Voided {} -> False
     WorktreeMoved {} -> False
     HandedOver {} -> False
@@ -829,7 +832,7 @@ artifactsOf :: (Foldable t) => t Envelope -> [(Natural, Artifact)]
 artifactsOf logged =
     [ (e.seq, artifact)
     | e <- toList logged
-    , ArtifactLogged artifact _ _ _ <- [e.event]
+    , ArtifactLogged artifact _ _ _ _ <- [e.event]
     ]
 
 -- | Where these lines leave the run: the worktree and repo it last moved to, else its start's.

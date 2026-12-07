@@ -122,6 +122,7 @@ import State.Run.Codec (
     watchdogWaitOf,
  )
 import State.Run.Event (
+    AgentGone (..),
     AgentId (..),
     AgentRole (..),
     AnyOutcome,
@@ -166,19 +167,16 @@ import State.Run.Event (
     StateName (..),
     Stop (..),
     TaskId (..),
-    TaskNo,
     TaskRef (..),
     TaskState (..),
     Url (..),
     parseHarness,
     parseRunId,
     parseRunLabel,
-    parseTaskNo,
     parseVerbatim,
     runFlowName,
     runIdText,
     runLabelText,
-    taskNoText,
     verbatimText,
  )
 import State.Run.Feedback (sentimentText)
@@ -224,6 +222,7 @@ import State.Run.SelfResume (
     spawnRefusalText,
  )
 import State.Run.Stopgap (StopgapAt (..), parseStopgapKey, stopgapKeyText)
+import State.Run.Tier (Tier (..), tierText)
 import State.Run.Trigger (parseTrigger, triggerText)
 import State.Step.Artifact (
     named,
@@ -235,8 +234,6 @@ import State.Step.Artifact (
     shapeOf,
     tag,
     tagged,
-    targetData,
-    targetOf,
     taskEncoding,
     taskIdText,
     unknownCase,
@@ -393,7 +390,6 @@ eventData = \case
             <> reviewsData start.flow
             <> pair "principal" (principalEncoding start.principal)
             <> "interface" .= map opText (Set.toList start.interface)
-    Targeted target -> targetData target
     Extended why -> "reason" .= why
     Gapped gap ->
         "gap_kind" .= gapKindText gap.kind
@@ -430,6 +426,7 @@ eventData = \case
     Spawned child -> spawnedData child
     Spawning ref -> taskRefData ref
     Resumed child ref -> "child" .= runIdText child <> foldMap taskRefData ref
+    Gone child cause -> "child" .= runIdText child <> goneData cause
     HandedBack child ref said -> "child" .= runIdText child <> foldMap taskRefData ref <> saidData said
     TaskMoved ref moved -> taskRefData ref <> pair "state" (taskStateEncoding moved)
     Held ref url -> taskRefData ref <> urlData url
@@ -440,16 +437,18 @@ eventData = \case
     Restarted -> mempty
     WorkerHandedBack (AgentRole role) line -> "role" .= role <> "line" .= oneLineText line
     AgentEnded agent -> "agent" .= agent.agentIdText
-    Suspended task summary -> "request" .= taskNoText task <> "summary" .= oneLineText summary
-    Focused task -> "request" .= taskNoText task
     Voided n why -> "seq" .= n <> "reason" .= why
     WorktreeMoved worktree repo -> "worktree" .= absPathText worktree <> repoData repo
-    ArtifactLogged artifact from by labels ->
+    ArtifactLogged artifact from by labels tier ->
         artifactData artifact
             <> foldMap ("derived_from" .=) from
             <> foldMap (("span" .=) . (.spanSeq)) by
             <> labelsData labels
-    Noted topic text labels -> "topic" .= topic <> "text" .= text <> labelsData labels
+            <> tierData tier
+    Noted topic text labels tier ->
+        "topic" .= topic <> "text" .= text <> labelsData labels <> tierData tier
+    -- The target is its line's seq in this run, as a void names its line.
+    Retiered n tier -> "target" .= n <> tierData tier
     HandedOver handover ->
         "reason" .= handoverReasonText handover.reason
             <> "summary" .= verbatimText handover.summary
@@ -466,8 +465,13 @@ eventData = \case
             Propose pr -> "pr_url" .= uriText pr
             Close (Fixed pr) -> "pr_url" .= uriText pr
             Close (WontFix why) -> "reason" .= oneLineText why
+    -- The family only when it is not the role itself, as a line without it reads.
     SpanStarted start ->
-        "agent_role" .= (\(AgentRole role) -> role) start.role
+        "agent_role" .= roleText start.role
+            <> ( if start.family == start.role
+                    then mempty
+                    else "agent_family" .= roleText start.family
+               )
             <> "harness" .= (\(Harness name) -> name) start.harness
             <> "brief" .= start.brief
             <> foldMap (("parent_span" .=) . (.spanSeq)) start.parent
@@ -531,7 +535,6 @@ eventData = \case
 eventOf :: Text -> Object -> Parser Event
 eventOf kind obj = case kind of
     "started" -> Started <$> startOf obj
-    "target" -> Targeted <$> targetOf obj
     "extend" -> Extended <$> obj .: "reason"
     "gap" -> Gapped <$> gapOf obj
     "stop" -> Stopped <$> stopOf obj
@@ -565,6 +568,7 @@ eventOf kind obj = case kind of
     "spawned" -> Spawned <$> spawnedOf obj
     "spawning" -> Spawning <$> taskRefOf obj
     "resumed" -> Resumed <$> childOf obj <*> childTaskRefOf obj
+    "gone" -> Gone <$> childOf obj <*> goneOf obj
     "handed_back" -> HandedBack <$> childOf obj <*> childTaskRefOf obj <*> saidOf obj
     "task" -> TaskMoved <$> taskRefOf obj <*> (obj .: "state" >>= taskStateOf)
     "held" -> Held <$> taskRefOf obj <*> urlOf obj
@@ -575,8 +579,6 @@ eventOf kind obj = case kind of
     "restarted" -> pure Restarted
     "worker_handed_back" -> WorkerHandedBack . AgentRole <$> obj .: "role" <*> oneLineAt "line" obj
     "agent_ended" -> AgentEnded . AgentId <$> obj .: "agent"
-    "suspended" -> Suspended <$> requestOf obj <*> oneLineAt "summary" obj
-    "focused" -> Focused <$> requestOf obj
     "voided" -> Voided <$> (obj .: "seq" >>= ijsonNatural) <*> obj .: "reason"
     "worktree_moved" -> WorktreeMoved <$> (obj .: "worktree" >>= pathOf) <*> repoOf obj
     "artifact" ->
@@ -585,7 +587,12 @@ eventOf kind obj = case kind of
             <*> (obj .:? "derived_from" >>= traverse ijsonNatural)
             <*> (obj .:? "span" >>= traverse spanIdOf)
             <*> labelsOf obj
-    "note" -> Noted <$> obj .: "topic" <*> obj .: "text" <*> labelsOf obj
+            <*> tierOf obj
+    "note" -> Noted <$> obj .: "topic" <*> obj .: "text" <*> labelsOf obj <*> tierOf obj
+    "retiered" ->
+        Retiered
+            <$> (obj .: "target" >>= ijsonNatural)
+            <*> (obj .: "tier" >>= tierNamed)
     "handover" ->
         HandedOver
             <$> ( Handover
@@ -605,11 +612,13 @@ eventOf kind obj = case kind of
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
     "gap_wont_fix" -> GapMoved <$> gapSeq <*> (Close . WontFix <$> oneLineAt "reason" obj)
-    "span_started" ->
+    -- A line without a family, as every line before families, is its role's own.
+    "span_started" -> do
+        role <- AgentRole <$> obj .: "agent_role"
+        family <- maybe role AgentRole <$> obj .:? "agent_family"
         SpanStarted
-            <$> ( SpanStart . AgentRole
-                    <$> obj .: "agent_role"
-                    <*> (obj .: "harness" >>= named "harness" parseHarness)
+            <$> ( SpanStart role family
+                    <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> obj .: "brief"
                     <*> (obj .:? "parent_span" >>= traverse spanIdOf)
                     <*> obj .:? "request_model"
@@ -736,6 +745,13 @@ eventOf kind obj = case kind of
                         other -> unknownCase "wake decision" other
                     )
                 <*> (Quiet <$> (obj .: "quiet_seconds" >>= ijsonNatural))
+    "handover_context" -> Observed . HandoverContext <$> inputTokensAt
+    "resume_context" -> Observed . ResumeContext <$> inputTokensAt
+    "item_loaded" ->
+        fmap Observed $
+            ItemLoaded
+                <$> (obj .: "seq" >>= ijsonNatural)
+                <*> tokensAt
     "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
     "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
     "spawn_refused" ->
@@ -768,6 +784,7 @@ eventOf kind obj = case kind of
     nonBlankAt key = obj .: key >>= named "non-blank line" Artifact.parseNonBlank
     prUri = obj .: "pr_url" >>= named "absolute URI" parseUri
     tokensAt = Tokens <$> (obj .: "tokens" >>= ijsonNatural)
+    inputTokensAt = Tokens <$> (obj .: "input_tokens" >>= ijsonNatural)
 
 {- | Keyed by the event names the layers give each outcome, so a renamed
 outcome changes the wire with it. A step inside a scope logs its outcome
@@ -848,6 +865,9 @@ observationData = \case
         "decision" .= decisionText decision
             <> "reason" .= decisionReasonText decision
             <> "quiet_seconds" .= quiet.quietSeconds
+    HandoverContext tokens -> "input_tokens" .= tokens.tokenCount
+    ResumeContext tokens -> "input_tokens" .= tokens.tokenCount
+    ItemLoaded item tokens -> "seq" .= item <> "tokens" .= tokens.tokenCount
   where
     agentData = \case
         Main -> mempty
@@ -882,10 +902,6 @@ stopOf obj =
 
 childOf :: Object -> Parser RunId
 childOf obj = obj .: "child" >>= runIdOf
-
-requestOf :: Object -> Parser TaskNo
-requestOf obj =
-    obj .: "request" >>= \raw -> maybe (fail (show raw <> " is no request, r<n>")) pure (parseTaskNo raw)
 
 epicOf :: Object -> Parser EpicName
 epicOf obj = obj .: "epic" >>= named "epic name" Artifact.parseEpicName
@@ -938,6 +954,8 @@ reviewerData reviewer =
         Locked (Blockers depth) -> "depth" .= depthText depth
         Locked Regressions -> mempty
         Locked HouseRules -> mempty
+        Locked DataModel -> mempty
+        Locked Scream -> mempty
         Locked Tests -> mempty
         Grouped _ requirements ->
             "requirements" .= Artifact.requirementGroupData requirements
@@ -948,6 +966,8 @@ reviewerOf obj =
         LaneId BlockersLane -> Locked . Blockers <$> (obj .: "depth" >>= depthNamed)
         LaneId RegressionsLane -> pure (Locked Regressions)
         LaneId HouseRulesLane -> pure (Locked HouseRules)
+        LaneId DataModelLane -> pure (Locked DataModel)
+        LaneId ScreamLane -> pure (Locked Scream)
         LaneId TestsLane -> pure (Locked Tests)
         GroupId n ->
             Grouped n <$> (obj .: "requirements" >>= Artifact.requirementGroupOf)
@@ -1007,6 +1027,21 @@ spawnedOf obj =
                 other -> unknownCase "spawned kind" other
             )
         <*> obj .: "worktree"
+
+-- | The event is the union, by what ended the child's agent: each kind its own key.
+goneData :: AgentGone -> Series
+goneData = \case
+    HandoverBy reason -> tag "handed_over" <> "handover" .= handoverReasonText reason
+    Released why -> tag "released" <> "why" .= oneLineText why
+
+goneOf :: Object -> Parser AgentGone
+goneOf obj =
+    obj .: "kind" >>= \case
+        "handed_over" ->
+            HandoverBy
+                <$> (obj .: "handover" >>= named "handover reason" (parseByName handoverReasonText))
+        "released" -> Released <$> oneLineAt "why" obj
+        other -> unknownCase "gone kind" other
 
 -- | The event is the union, by how the child's hand-back ended its work.
 saidData :: Said -> Series
@@ -1245,6 +1280,18 @@ labelsOf :: Object -> Parser (Set RunLabel)
 labelsOf obj =
     Set.fromList . fromMaybe []
         <$> (obj .:? "labels" >>= traverse (traverse (named "label" parseRunLabel)))
+
+tierData :: Tier -> Series
+tierData tier = "tier" .= tierText tier
+
+{- | A note's or an artifact's tier, written always: a log written before
+tiers has no key, and its items read as 'Useful' (#651).
+-}
+tierOf :: Object -> Parser Tier
+tierOf obj = fromMaybe Useful <$> (obj .:? "tier" >>= traverse tierNamed)
+
+tierNamed :: Text -> Parser Tier
+tierNamed = named "tier" (parseByName tierText)
 
 qidOf :: Object -> Parser QId
 qidOf obj = obj .: "qid" >>= named "question id" parseQId

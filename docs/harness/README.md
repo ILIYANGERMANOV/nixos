@@ -117,11 +117,10 @@ them:
 | You want | Run |
 |---|---|
 | One task to a ready PR, or an existing PR finished. **Start here.** | `/engineer <task>` |
-| Many requests in one session, a discussion, a direct fix | `/chief <prompt>` |
 | An epic: many PRs, built in parallel | `/10x-engineer` (factory only) |
 | A design talk on abstraction levels, ending in an issue, a doc or a child engineer | `/architect` |
 | The app driven in a headless browser, the proof posted on the PR | `/qa <PR>` |
-| A branch or PR cleaned up or reviewed | `/refactor`, `/pragmatic-review` |
+| A branch or PR reviewed | a `review-lead` subagent on it |
 
 When a top-level lead's context passes its warn limit
 ([the limits](GUARDRAILS.md#guards)), the context guard tells it to hand
@@ -157,5 +156,7 @@ steps, never these.
 | [RUN-LOOP](RUN-LOOP.md) | reference | how a run moves, what `state next` prints, the run store, resume |
 | [FLOWS](FLOWS.md) | reference | each flow as a diagram drawn by the kernel, who runs each step, the caps |
 | [GUARDRAILS](GUARDRAILS.md) | reference | Fuel and caps, the stuck rule, the authority table, hooks and guards |
+| [CONTEXT-BASELINE](CONTEXT-BASELINE.md) | reference | each job's first-turn context before the prose cuts, to measure them by, and the static sizes before and after |
+| [PROSE-GAPS-612](PROSE-GAPS-612.md) | reference | what happened to each prose-rooted gap the prose epic set out to fix |
 
 Only CATEGORY-THEORY assumes category theory. The rest are engineering docs.

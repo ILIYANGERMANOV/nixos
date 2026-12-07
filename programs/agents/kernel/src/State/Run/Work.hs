@@ -43,6 +43,7 @@ module State.Run.Work (
     Breakdown (..),
     Replaced (..),
     ChildRun (..),
+    Standing (..),
     ChildAgent (..),
     Heard (..),
     Stamp (..),
@@ -93,6 +94,7 @@ module State.Run.Work (
     triaged,
     weighed,
     handedBack,
+    gone,
     restarted,
     release,
     idle,
@@ -106,7 +108,9 @@ module State.Run.Work (
     latestChildOf,
     lookupChild,
     running,
+    runningOn,
     waiting,
+    standing,
     untriaged,
     stoppedChildren,
     latest,
@@ -148,6 +152,7 @@ import State.Category.Flow (AgentRole)
 import State.Category.Fuel (Fuel, PerFuel, atFuel)
 import State.Run.Ask (QId, Weight (Routine))
 import State.Run.Event (
+    AgentGone,
     Child (..),
     ChildTask (..),
     RunId,
@@ -205,7 +210,7 @@ data AsSpan = AsSpan
 perPlanAtMax :: Natural
 perPlanAtMax = 100
 
-{- | A kind's caps per Fuel, each named as the Fuel table's row: its
+{- | A kind's caps per Fuel, each named as its row in a role's Fuel rows: its
 retries. A span kind has more ('spanCaps').
 -}
 caps :: Kind w i a s -> [(Text, PerFuel Natural)]
@@ -292,10 +297,11 @@ data ChildRun = ChildRun {child :: Child, said :: [Heard], ruled :: Weight, agen
     deriving stock (Eq, Show)
 
 {- | A child's agent is a subagent of the lead's session: it lives, at work
-or idle after a hand-back, until that session ends. A message reaches it
-only while it lives; once lost, a fresh agent rejoins the child's run.
+or idle after a hand-back, until that session ends or the agent itself
+goes. A message reaches it only while it lives; once lost or gone, a fresh
+agent rejoins the child's run.
 -}
-data ChildAgent = InSession | LostAtRestart
+data ChildAgent = InSession | LostAtRestart | Gone AgentGone
     deriving stock (Eq, Show)
 
 {- | A hand-back as the graph keeps it: a stop, once the lead put it as a
@@ -318,6 +324,16 @@ newtype Revision = Revision Natural
 key is (node, version, its place among that version's attempts).
 -}
 data Attempt = Attempt {briefed :: Revision, life :: Life}
+    deriving stock (Eq, Show)
+
+-- | Where a child run stands, by 'standing'.
+data Standing
+    = -- | No hand-back yet: its agent at work, or its node settled.
+      Running
+    | -- | No hand-back, and no worker at its unsettled node: a fresh agent resumes it.
+      Orphaned
+    | -- | What it said last.
+      HandedBack Said
     deriving stock (Eq, Show)
 
 -- | An attempt runs until its hand-back or its stop is recorded.
@@ -367,11 +383,16 @@ data ChildRefusal i
     | -- | The node's child is still running: a second one is not spawned.
       StillRunning i RunId
     | SpawnedTwice RunId
-    | UnknownChild RunId
+    | -- | No child of that run was spawned: the runs of the children running.
+      UnknownChild RunId [RunId]
     | -- | The child finished or stopped: it hands back nothing more.
       ChildOver RunId
-    | -- | A worker works on the node already: one worker per node.
+    | -- | A worker works on the node already, its child run not started: one worker per node.
       AtWork i
+    | -- | This child run's agent works on the node already: one worker per node.
+      ChildAtWork i RunId
+    | -- | The child run took no node: no worker is ever at work for it, so none goes.
+      NotTasked RunId
     | -- | The child stopped and its stop is not triaged yet: no retry before it.
       StopUntriaged RunId
     | -- | The child's question is open with the user: no retry before its answer.
@@ -828,9 +849,12 @@ spawning kind stamp asking node work = do
 vacant ::
     (Ord i) =>
     Kind w i a s -> [RunId] -> i -> Work i a s n -> Either (ChildRefusal i) ()
-vacant kind asking node work = case Set.member node work.atWork || spanning work node of
-    True -> Left (AtWork node)
-    False -> free kind asking node work
+vacant kind asking node work = case ( Set.member node work.atWork || spanning work node
+                                    , runningOn kind node work
+                                    ) of
+    (True, Just child) -> Left (ChildAtWork node child.child.run)
+    (True, Nothing) -> Left (AtWork node)
+    (False, _) -> free kind asking node work
 
 {- | The child's @init@: its node has a worker at work, sent by the lead or
 not, and runs again if it was set aside. A child of no node takes none: it
@@ -914,10 +938,10 @@ resumed ::
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
 resumed kind fuel stamp run work = case lookupChild work run of
-    Nothing -> Left (UnknownChild run)
+    Nothing -> Left (unknownChild run work)
     Just found -> case (live found, kind.childNode found.child) of
         (True, Tasked node)
-            | Set.member node work.atWork -> Left (AtWork node)
+            | Set.member node work.atWork -> Left (ChildAtWork node run)
             | otherwise -> Right (rejoined (takenUp kind stamp node work))
         (True, Untasked) -> Right (rejoined work)
         (False, Tasked node) -> reopen node (reverse found.said)
@@ -929,6 +953,7 @@ resumed kind fuel stamp run work = case lookupChild work run of
                 && retryLeft kind fuel work node ->
                 Right
                     ( onChild
+                        run
                         (\childRun -> childRun {said = childRun.said <> [ReopenedFrom]})
                         work
                     )
@@ -936,14 +961,17 @@ resumed kind fuel stamp run work = case lookupChild work run of
         Heard _ : _ -> Left (ChildOver run)
         ReopenedFrom : _ -> Left (ChildOver run)
         [] -> Left (ChildOver run)
-    rejoined = onChild (\childRun -> childRun {agent = InSession})
-    onChild change after =
-        after
-            { children =
-                map
-                    (\childRun -> if childRun.child.run == run then change childRun else childRun)
-                    after.children
-            }
+    rejoined = onChild run (\childRun -> childRun {agent = InSession})
+
+-- | The child of this run changed so, every other as it was.
+onChild :: RunId -> (ChildRun -> ChildRun) -> Work i a s n -> Work i a s n
+onChild run change work =
+    work
+        { children =
+            map
+                (\childRun -> if childRun.child.run == run then change childRun else childRun)
+                work.children
+        }
 
 -- | A question the lead asked from this child: after the child stopped, it triages the stop.
 triaged :: RunId -> Work i a s n -> Work i a s n
@@ -972,7 +1000,7 @@ handedBack ::
     Work i a s n ->
     Either (ChildRefusal i) (Work i a s n)
 handedBack kind run said work = case lookupChild work run of
-    Nothing -> Left (UnknownChild run)
+    Nothing -> Left (unknownChild run work)
     Just found
         | live found ->
             Right
@@ -985,6 +1013,30 @@ handedBack kind run said work = case lookupChild work run of
     add childRun
         | childRun.child.run == run = childRun {said = childRun.said <> [Heard said]}
         | otherwise = childRun
+
+{- | A live tasked child's agent is gone, so its node has no worker at work:
+the child reads orphaned, and a fresh agent resumes it. Its run goes on,
+and no try is spent. Gone again is the same: its latest cause stands.
+-}
+gone ::
+    (Ord i) =>
+    Kind AsChildRun i a s ->
+    RunId ->
+    AgentGone ->
+    Work i a s n ->
+    Either (ChildRefusal i) (Work i a s n)
+gone kind run cause work = case lookupChild work run of
+    Nothing -> Left (unknownChild run work)
+    Just found -> case (live found, kind.childNode found.child) of
+        (True, Tasked node) ->
+            Right
+                (release node (onChild run (\childRun -> childRun {agent = Gone cause}) work))
+        (True, Untasked) -> Left (NotTasked run)
+        (False, _) -> Left (ChildOver run)
+
+-- | No child of that run was spawned: the refusal names the children running.
+unknownChild :: RunId -> Work i a s n -> ChildRefusal i
+unknownChild run work = UnknownChild run (map (.child.run) (running work))
 
 {- | Every worker at work died with the lead's session: their children wait
 on the lead, and each span worker, of that session, ends as if stopped.
@@ -1059,6 +1111,20 @@ waiting kind work =
     , Tasked node <- [kind.childNode childRun.child]
     , Set.notMember node work.atWork
     ]
+
+{- | Where a child stands: what it said last, else whether a restart lost
+its agent. A child that never handed back lost it when its node is
+unsettled and no worker is at work for it. At a settled node it reads
+'Running', since no one resumes it there.
+-}
+standing :: (Ord i) => Kind w i a s -> Work i a s n -> ChildRun -> Standing
+standing kind work childRun = case (latest childRun, kind.childNode childRun.child) of
+    (Just said, _) -> HandedBack said
+    (Nothing, Tasked node)
+        | Set.notMember node work.atWork && not (settledAt kind work node) ->
+            Orphaned
+        | otherwise -> Running
+    (Nothing, Untasked) -> Running
 
 -- | The stopped children whose stop the lead has yet to triage, oldest first: each its node's latest child.
 untriaged :: (Ord i) => Kind w i a s -> Work i a s n -> [(Child, Stop)]
@@ -1248,14 +1314,14 @@ retryLeft :: (Eq i) => Kind w i a s -> Fuel -> Work i a s n -> i -> Bool
 retryLeft kind fuel work node =
     toInteger (tries kind work node) <= toInteger (atFuel fuel kind.retries)
 
-{- | The node a worker of this role works, by its brief's first line that
-opens with the prefix and names one: only the kind's worker works one, so
-another role's prompt quoting the line names none.
+{- | The node a worker of this family works, by its brief's first line that
+opens with the prefix and names one: only the kind's worker's family works
+one, so another role's prompt quoting the line names none.
 -}
 briefNode ::
     Kind w i a s -> Text -> (Text -> Maybe i) -> AgentRole -> Text -> Maybe i
-briefNode kind prefix parse role brief
-    | role == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
+briefNode kind prefix parse family brief
+    | family == kind.worker = listToMaybe (mapMaybe parse (linesAfter prefix brief))
     | otherwise = Nothing
 
 -- | What follows the prefix on each line that opens with it, stripped.

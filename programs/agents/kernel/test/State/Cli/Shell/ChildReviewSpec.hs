@@ -7,7 +7,7 @@ child or by the parent's fallback, settles the await on to pick.
 module State.Cli.Shell.ChildReviewSpec (spec) where
 
 import Control.Monad ((<=<))
-import Data.IORef (IORef, readIORef)
+import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -15,6 +15,7 @@ import Data.Text qualified as Text
 import Doubles.FileSystem (Disk (..))
 import State.Cli.Shell qualified as Shell
 import State.Cli.Shell.World
+import State.Protocol.Advice (Readiness (..))
 import State.Requirement (Version (..))
 import State.Run.Event (
     Envelope (..),
@@ -134,7 +135,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                 recorded picked `shouldBe` ["pick.final -> describe"]
                 lastEvent world
                     `shouldReturn` stepTook (PickFinal (Picks Set.empty (verdicts Met Met)))
-                take 1 described `shouldBe` ["SPAWN fixer background: yes"]
+                take 1 described `shouldBe` ["SPAWN pr-describer background: yes"]
 
         it "takes the child's rows and verdicts into a pick that types none" $ \world -> do
             engineer <- engineerAtReview world
@@ -234,7 +235,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: pick.final - a Re-review is left and the pick judges R2 not met: a Not met requirement is fixed and reviewed again"
-                                   , "fix: state record pick.loop with the same --row and --verdict: a fixer fixes R2, then a re_review checks the fix"
+                                   , "fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix"
                                    ]
                                )
 
@@ -379,8 +380,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             again
                 `shouldBe` [ "resumed " <> child
                            , "run " <> child
-                           , "cd " <> Text.pack (ownWorktreeOf child)
-                           , "next: state next"
+                           , nextIn (ownWorktreeOf child)
                            ]
             w.others `shouldBe` [ownWorktreeOf child]
 
@@ -390,7 +390,10 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             cdInto world "/work"
             resumed <- succeeded =<< state world ["init", "--resume", child]
             take 3 resumed
-                `shouldBe` ["resumed " <> child, "run " <> child, "cd " <> Text.pack (ownWorktreeOf child)]
+                `shouldBe` [ "resumed " <> child
+                           , "run " <> child
+                           , nextIn (ownWorktreeOf child)
+                           ]
 
         it "is told how to add its worktree back when it was removed by hand" $ \world -> do
             engineer <- engineerAtReview world
@@ -452,6 +455,16 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
             w <- readIORef world
             ownWorktreeGone w child
+
+        it "syncs the PR it reviews by its URL on its detached HEAD" $ \world -> do
+            engineer <- engineerAtReview world
+            modifyIORef' world (\w -> w {branch = Nothing, pr = draftPr IsDraft})
+            _ <- reviewHere world engineer
+
+            advice <- succeeded =<< state world ["next"]
+
+            filter (Text.isPrefixOf "  PR") advice
+                `shouldBe` ["  PR: " <> prUrl <> " (draft)"]
 
         it "is not started again by a retried init once it stopped" $ \world -> do
             engineer <- engineerAtReview world
@@ -521,12 +534,12 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
         it
             "is refused under a parent that does not hold the worktree, told where to start"
             $ \world -> do
-                addWorktree world "/chief-work"
-                cdInto world "/chief-work"
-                chief <- delegating world
+                addWorktree world "/architect-work"
+                cdInto world "/architect-work"
+                architect <- delegating world
                 cdInto world "/work"
                 user <- startedIn world ["--notes", "/user"]
-                refused <- state world ["init", "--notes", "/child", "--parent", chief]
+                refused <- state world ["init", "--notes", "/child", "--parent", architect]
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
@@ -534,7 +547,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
                                         <> user
                                         <> " in /user"
                                    , "fix: run this init from run "
-                                        <> chief
+                                        <> architect
                                         <> "'s worktree, where its child gets a worktree of its own, or from a worktree no run holds"
                                    ]
                                )

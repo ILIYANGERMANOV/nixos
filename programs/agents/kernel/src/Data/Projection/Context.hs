@@ -27,6 +27,7 @@ import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Projection (
     Insert,
     Projection (..),
@@ -74,13 +75,14 @@ import State.Run.Fold (RunState (..))
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (SpanId (..))
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
+import State.Run.Tier (Tier, tierText)
 import State.Step.Artifact (nonBlankText, taskIdText)
 
 projection :: Projection
 projection =
     Projection
         { name = "context"
-        , version = 3
+        , version = 4
         , tables = notes :| [artifacts, handovers, handoverNextSteps, stopgaps, labels]
         }
 
@@ -95,8 +97,8 @@ rows trace =
     lines' = toList (fmap fst trace)
     final = snd (NonEmpty.last trace)
     lineRows e = case e.event of
-        Noted topic text _ -> [noteInsert (NoteRow e.run e.seq topic text)]
-        ArtifactLogged artifact source span' _ ->
+        Noted topic text _ logged -> [noteInsert (NoteRow e.run e.seq topic text (tierAt e.seq logged))]
+        ArtifactLogged artifact source span' _ logged ->
             [ artifactInsert
                 ( ArtifactRow
                     e.run
@@ -104,6 +106,7 @@ rows trace =
                     artifact
                     (mfilter (`Set.member` registered) source)
                     (mfilter ((`Set.member` started) . (.spanSeq)) span')
+                    (tierAt e.seq logged)
                 )
             ]
         HandedOver handover -> handoverInserts (HandoverRow e.run e.seq handover)
@@ -112,16 +115,20 @@ rows trace =
         [ labelInsert (LabelRow e.run e.seq label)
         | label <- Set.toList (labelsOf e.event)
         ]
+    -- The line's latest tier in the final state, else the one it was logged at.
+    tierAt n logged = fromMaybe logged (Map.lookup n final.tiers)
     -- A void drops the line an artifact names as its source or span: the row names none.
     registered = Set.fromList [e.seq | e <- lines', ArtifactLogged {} <- [e.event]]
     started = Set.fromList [e.seq | e <- lines', SpanStarted _ <- [e.event]]
 
--- | A note, by the seq of its line.
-data NoteRow = NoteRow {runId :: RunId, id :: Natural, topic :: Text, text :: Text}
+-- | A note, by the seq of its line, at its latest tier.
+data NoteRow = NoteRow
+    {runId :: RunId, id :: Natural, topic :: Text, text :: Text, tier :: Tier}
     deriving stock (Eq, Show)
 
 {- | A file or URL the run registered, by the seq of its line: the artifact
-of this run it was made from, and the span of the agent that made it.
+of this run it was made from, the span of the agent that made it, and its
+latest tier.
 -}
 data ArtifactRow = ArtifactRow
     { runId :: RunId
@@ -129,6 +136,7 @@ data ArtifactRow = ArtifactRow
     , artifact :: Artifact
     , derivedFrom :: Maybe Natural
     , span :: Maybe SpanId
+    , tier :: Tier
     }
     deriving stock (Eq, Show)
 
@@ -160,6 +168,7 @@ noteInsert row =
             :| [ ("id", integer row.id)
                , ("topic", SqlText row.topic)
                , ("text", SqlText row.text)
+               , ("tier", SqlText (tierText row.tier))
                ]
         )
 
@@ -177,6 +186,7 @@ artifactInsert row =
                , ("url", nullable (SqlText . uriText) url)
                , ("span_id", nullable (integer . (.spanSeq)) row.span)
                , ("source_artifact_id", nullable integer row.derivedFrom)
+               , ("tier", SqlText (tierText row.tier))
                ]
         )
   where
@@ -245,6 +255,11 @@ notes =
             , "  topic  TEXT    NOT NULL,"
             , "  -- The note itself."
             , "  text   TEXT    NOT NULL,"
+            , "  -- How much it matters to a fresh agent, its latest retiered. One written before tiers reads useful."
+            , "  tier   TEXT    NOT NULL"
+            , "         CONSTRAINT notes_tier_enum CHECK (tier IN "
+                <> spellings tierText
+                <> "),"
             , "  PRIMARY KEY (run_id, id),"
             , "  FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq)"
             ]
@@ -282,6 +297,11 @@ artifacts =
             , "  span_id            INTEGER,"
             , "  -- The artifact this one was made from. prov:wasDerivedFrom. Optional: most have no source."
             , "  source_artifact_id INTEGER,"
+            , "  -- How much it matters to a fresh agent, its latest retiered. One written before tiers reads useful."
+            , "  tier               TEXT    NOT NULL"
+            , "                     CONSTRAINT artifacts_tier_enum CHECK (tier IN "
+                <> spellings tierText
+                <> "),"
             , "  PRIMARY KEY (run_id, id),"
             , "  FOREIGN KEY (run_id, id) REFERENCES events (run_id, seq),"
             , "  FOREIGN KEY (run_id, span_id) REFERENCES spans (run_id, id),"

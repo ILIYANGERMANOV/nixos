@@ -8,14 +8,14 @@ module State.Cli.Shell.SelfResumeSpec (spec) where
 import Control.Monad ((<=<))
 import Data.Aeson (Value (..), object, (.=))
 import Data.ByteString.Lazy qualified as LBS
-import Data.IORef (IORef, modifyIORef')
-import Data.Map.Strict qualified as Map
+import Data.IORef (IORef)
 import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Numeric.Natural (Natural)
 import State.Cli.Shell.World
-import State.Run.RunGen (breakdownArgs, plainTask)
+import State.Run.RunGen (breakdownArgs, plainTask, resumeTail)
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
@@ -83,6 +83,88 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         events <- loggedEvents world
         (said.code, filter selfResume events) `shouldBe` (0, [])
 
+    it "shows a lead its context under a state call, and nothing under another call" $ \world -> do
+        _ <- drive world atResearch
+        limitedAt world 100000 200000
+
+        underState <-
+            hook world "context" (stateCalledAt "cd /work && state next" 1000 50000)
+        underRead <- hook world "context" (contextAt 1000 50000)
+
+        (contextOf underState, contextOf underRead)
+            `shouldBe` (Just "context 50k · stop 200k · room 150k\n", Nothing)
+
+    it "shows a lead no context under a shell call that runs no state" $ \world -> do
+        _ <- drive world atResearch
+        limitedAt world 100000 200000
+
+        underLs <- hook world "context" (stateCalledAt "ls" 1000 50000)
+
+        contextOf underLs `shouldBe` Nothing
+
+    it
+        "shows a lead its context before the notice of a limit it crossed, and under a state call past it"
+        $ \world -> do
+            _ <- drive world atResearch
+            limitedAt world 100000 200000
+
+            crossed <- hook world "context" (contextAt 90000 150000)
+            past <- hook world "context" (stateCalledAt "state next" 150000 160000)
+
+            fmap firstLine (contextOf crossed)
+                `shouldSatisfy` maybe
+                    False
+                    ( \(line, rest) ->
+                        line == "context 150k · stop 200k · room 50k"
+                            && "state: context past its warn limit" `Text.isInfixOf` rest
+                    )
+            contextOf past `shouldBe` Just "context 160k · stop 200k · room 40k\n"
+
+    it "shows a lead its context before the refusal to log a limit it crossed" $ \world -> do
+        _ <- drive world atResearch
+        limitedAt world 100000 200000
+        editLog world appendUnread
+
+        refused <- hook world "context" (contextAt 90000 150000)
+
+        fmap firstLine (contextOf refused)
+            `shouldSatisfy` maybe
+                False
+                ( \(line, rest) ->
+                    line == "context 150k · stop 200k · room 50k"
+                        && "cannot read" `Text.isInfixOf` rest
+                )
+
+    it
+        "shows no context under a state call with no size, no limits, or by a flow's worker"
+        $ \world -> do
+            _ <- drive world atResearch
+            unlimited <- hook world "context" (stateCalledAt "state next" 1000 50000)
+            limitedAt world 100000 200000
+
+            sizeless <-
+                hook world "context" $
+                    hookEvent
+                        Null
+                        [ "event" .= String "afterTool"
+                        , "tool" .= String "shell"
+                        , "call" .= Null
+                        , "input" .= object ["command" .= String "state next"]
+                        , "output" .= object []
+                        , "context" .= Null
+                        ]
+            worker <-
+                hook world "context" $
+                    calledAt
+                        (object ["id" .= String "a1", "role" .= String "implementer"])
+                        "shell"
+                        (object ["command" .= String "state next"])
+                        1000
+                        50000
+
+            map (\said -> (said.code, contextOf said)) [unlimited, sizeless, worker]
+                `shouldBe` replicate 3 (0, Nothing)
+
     it "allows a researcher and refuses new work in handover mode" $ \world -> do
         _ <- boundLead world
         drained world
@@ -122,7 +204,25 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             paid <- succeeded =<< state world ["next"]
 
             (take 1 owed, take 1 paid)
-                `shouldBe` (["SPAWN engineer --task t1 background: yes"], ["AWAIT children t1"])
+                `shouldBe` ( ["SPAWN engineer --task t1 background: yes"]
+                           , ["AWAIT children: tasks t1 - end your turn; each hand-back wakes you"]
+                           )
+
+    it
+        "tells a drain that owes a spawn to make it, in its advice and its handover refusal, forbidding it nowhere"
+        $ \world -> do
+            _ <- boundTenX world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            limited world
+            warned <- hook world "context" (contextAt 90 150)
+
+            owed <- succeeded =<< state world ["next"]
+            _ <- succeeded =<< state world goal
+            refused <- state world handover
+
+            let said = maybe [] Text.lines (contextOf warned) <> owed <> refused.err
+            filter (owedSpawn `Text.isInfixOf`) said `shouldSatisfy` ((== 3) . length)
+            filter ("no new work" `Text.isInfixOf`) said `shouldBe` []
 
     it
         "refuses to record a task spawning once the drain started, naming the handover"
@@ -169,7 +269,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                     ( \said ->
                         all
                             (`Text.isInfixOf` said)
-                            ["unless it is recorded", "what `state next` prints"]
+                            [owedSpawn, "unless it is recorded", "what `state next` prints"]
                     )
 
     it
@@ -349,6 +449,148 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
 
+    it "hands over before the new work it keeps while no agent is at work" $ \world -> do
+        _ <- drive world (Record ["fuel.set", "balanced"] : toSliceStep)
+        leading <- succeeded =<< state world ["next"]
+        drained world
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+        filter ("state slice add" `Text.isInfixOf`) advised `shouldSatisfy` (not . null)
+        take 1 leading `shouldSatisfy` all ("RUN state slice add" `Text.isPrefixOf`)
+
+    it "hands over before a recorded hand-back's triage while no agent is at work" $ \world -> do
+        _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+        _ <-
+            succeeded
+                =<< stateIn world "BLOCKED no access\n" ["handback", "implementer", "--slice", "s1"]
+        leading <- succeeded =<< state world ["next"]
+        drained world
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+        filter ("triage: BLOCKED no access" `Text.isInfixOf`) advised
+            `shouldSatisfy` (not . null)
+        take 1 leading
+            `shouldSatisfy` all ("triage: BLOCKED no access" `Text.isInfixOf`)
+
+    it
+        "drains past a child lead whose agent ended without a hand-back once the lead records it gone, spending no try"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            atWorktree world "/work"
+            drained world
+            _ <- succeeded =<< state world goal
+
+            blocked <- state world handover
+            _ <-
+                succeeded =<< state world ["record", "gone", child, "its", "session", "closed"]
+            shown <- succeeded =<< state world ["show"]
+            passed <- state world handover
+
+            (blocked.code, passed.code) `shouldBe` (2, 0)
+            blocked.err `shouldSatisfy` any ("agents are at work" `Text.isInfixOf`)
+            shown
+                `shouldSatisfy` any
+                    ( ("task t1: child " <> child <> " released: its session closed, tries 1")
+                        `Text.isInfixOf`
+                    )
+
+    it
+        "resumes a tasked child that handed its run over as a fresh agent, and drains past it, spending no try"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            _ <- succeeded =<< state world userHandover
+            atWorktree world "/work"
+
+            advised <- succeeded =<< state world ["next"]
+            shown <- succeeded =<< state world ["show"]
+            drained world
+            _ <- succeeded =<< state world goal
+            passed <- state world handover
+
+            take 1 advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (user): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+            shown
+                `shouldSatisfy` any
+                    (("task t1: child " <> child <> " handed over (user), tries 1") `Text.isInfixOf`)
+            passed.code `shouldBe` 0
+
+    it
+        "prints a tasked child's hand-back after its handover, which its parent takes as held, still resuming it"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            said <- succeeded =<< state world userHandover
+            atWorktree world "/work"
+            let handback =
+                    take 2 (drop 1 (dropWhile (not . Text.isPrefixOf "hand back these lines") said))
+
+            piped <-
+                stateIn world (encodeUtf8 (Text.unlines handback)) ["handback", "engineer"]
+            advised <- succeeded =<< state world ["next"]
+
+            handback `shouldBe` ["AWAIT handover user", "Run: " <> child]
+            piped.code `shouldBe` 0
+            take 1 advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (user): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+
+    it
+        "records a child's repeated handover in its parent as its latest, resuming it once"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            _ <- succeeded =<< state world userHandover
+            _ <- succeeded =<< state world (Text.replace "user" "crash" <$> userHandover)
+            atWorktree world "/work"
+
+            advised <- succeeded =<< state world ["next"]
+            shown <- succeeded =<< state world ["show"]
+
+            filter (Text.isPrefixOf "RESUME ") advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (crash): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+            shown
+                `shouldSatisfy` any
+                    (("task t1: child " <> child <> " handed over (crash), tries 1") `Text.isInfixOf`)
+
+    it "hands a child over whose parent refuses it, printing its lead's release" $ \world -> do
+        parent <- tenXAtFanOut world
+        _ <- succeeded =<< state world ["record", "spawning", "t1"]
+        child <- childRun world parent "/child" "t1"
+        atWorktree world "/work"
+        _ <- succeeded =<< state world ["stop", "failed", "the", "plan", "is", "wrong"]
+        atWorktree world childWorktree
+
+        said <- succeeded =<< state world userHandover
+
+        said
+            `shouldSatisfy` any
+                ( ( "fix: hand back the lines above, with this line for your lead to run: state record gone "
+                        <> child
+                  )
+                    `Text.isPrefixOf`
+                )
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")
@@ -432,6 +674,10 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         , "predecessor_ended"
         ]
 
+-- | What every drain text says of a spawn recorded before the drain (#669): make it.
+owedSpawn :: Text
+owedSpawn = "spawn what is already recorded as owed"
+
 -- | The roles that do new work: handover mode refuses each.
 bigWork :: [Text]
 bigWork =
@@ -463,46 +709,19 @@ boundTenX world = do
         (breakdownArgs [plainTask "t1" [], plainTask "t2" []])
     runOf world
 
--- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
-limited :: IORef World -> IO ()
-limited world = do
-    putFile
-        world
-        limitsFile
-        "{\"main\":{\"warn\":100,\"stop\":200},\"roles\":{},\"other\":{\"warn\":100,\"stop\":200}}"
-    exported world "AGENT_CONTEXT_LIMITS" limitsFile
-  where
-    limitsFile = "/etc/context.json"
+-- | A hook's output split at its first line's end, the newline dropped.
+firstLine :: Text -> (Text, Text)
+firstLine = fmap (Text.drop 1) . Text.breakOn "\n"
 
--- | An environment variable the commands and hooks the test runs next see.
-exported :: IORef World -> String -> String -> IO ()
-exported world name value = modifyIORef' world (\w -> w {env = Map.insert name value w.env})
-
--- | The lead's context past its warn limit alone: the run drains.
-drained :: IORef World -> IO ()
-drained world = do
-    limited world
-    _ <- succeeded =<< hook world "context" (contextAt 90 150)
-    pure ()
-
--- | The lead's tool call done, its context grown from these tokens to these.
-contextAt :: Natural -> Natural -> LBS.ByteString
-contextAt previous tokens =
-    hookEvent
-        Null
-        [ "event" .= String "afterTool"
-        , "tool" .= String "read"
-        , "call" .= Null
-        , "input" .= object ["file_path" .= String "/work/a.hs"]
-        , "output" .= object []
-        , "context" .= object ["tokens" .= tokens, "previous" .= previous]
-        ]
+-- | The lead's shell call of this command done, its context grown from these tokens to these.
+stateCalledAt :: Text -> Natural -> Natural -> LBS.ByteString
+stateCalledAt command = calledAt Null "shell" (object ["command" .= command])
 
 goal :: [Text]
 goal = ["record", "instructed", "goal", "build it"]
 
 handover :: [Text]
-handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+handover = reviewedHandover "s"
 
 -- | The run moved to the engineer's fork of its child review run.
 spawnReview :: [Text]

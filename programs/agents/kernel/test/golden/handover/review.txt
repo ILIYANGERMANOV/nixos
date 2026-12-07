@@ -1,0 +1,28 @@
+state handover: not handed over yet: review the index below, which your successor loads, then run the fix line, with --reviewed - promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over
+
+core [1.0]: printed below, ~262k tok
+goal: ship the packet
+handover 00010203:13 (context):
+  it's half
+  done
+next:
+  1. go on
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+note "design" 00010203:3: pick zod
+dump.bin  BIG  ~262k  read /work/dump.bin
+plan 00010203:12 /work/plan.md ~7 tok:
+  the plan
+  step two, revised
+core is over its soft budget of ~10k tok. Demote what you do not need now:
+  dump.bin  ~262k  state retier 7 --tier useful
+
+useful [0.5]: load on demand
+  note "traps"         ~5    state sql "select text from notes where run_id = '00010203' and id = 4"
+  research-ci.md  BIG  ~12k  state artifact show 00010203:8
+
+archive [0.0]: 3 items and 13 events, ~1.0k tok
+  state dump 00010203
+fix: state handover --reviewed --reason context --summary $'it\'s half\ndone' --next 'go on'

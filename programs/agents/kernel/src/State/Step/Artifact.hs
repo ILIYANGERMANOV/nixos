@@ -36,7 +36,6 @@ module State.Step.Artifact (
     nonBlankText,
     breaksLine,
     Shape (..),
-    Target (..),
     ReviewTarget (..),
     RunFlow (..),
     runFlowName,
@@ -80,7 +79,6 @@ module State.Step.Artifact (
     taskEncoding,
     baseData,
     shapeData,
-    targetData,
     planData,
     headOf,
     urlOf,
@@ -93,7 +91,6 @@ module State.Step.Artifact (
     taskOf,
     baseOf,
     shapeOf,
-    targetOf,
     planOf,
     distinct,
     keyed,
@@ -103,7 +100,6 @@ module State.Step.Artifact (
     tagged,
 ) where
 
-import Control.Applicative ((<|>))
 import Control.Monad (foldM)
 import Data.Aeson (
     Object,
@@ -429,23 +425,26 @@ slugChar :: Char -> Bool
 slugChar c = isAsciiLower c || isAsciiUpper c || isDigit c || c `elem` ("._-" :: String)
 
 {- | Text as one shell word: as it is when all 'slugChar's, else single-quoted
-with each @'@ written @'\\''@, so a printed line runs as it reads.
+with each @'@ written @'\\''@ (POSIX XCU 2.2.2), so a printed line runs as it
+reads. A word with a line break is @$'...'@ (XCU 2.2.4, bash), its break
+written @\\n@, so the line it is printed on stays one line.
 -}
 shellWord :: Text -> Text
 shellWord text
     | not (Text.null text), Text.all slugChar text = text
+    | Text.elem '\n' text = "$'" <> Text.concatMap escaped text <> "'"
     | otherwise = "'" <> Text.replace "'" "'\\''" text <> "'"
+  where
+    escaped = \case
+        '\\' -> "\\\\"
+        '\'' -> "\\'"
+        '\n' -> "\\n"
+        c -> Text.singleton c
 
 {- | What the task's engineer does to its PR. A round on a PR that already
 exists leaves it open: its run skips @ready@, and the task settles kept.
 -}
 data Shape = OwnPr | RoundOn Url
-    deriving stock (Eq, Show)
-
-{- | The existing work a request applies feedback to: a PR, a branch or a
-ticket. A request that names none opens new work.
--}
-data Target = OnPr Url | OnBranch Branch | OnTicket Url
     deriving stock (Eq, Show)
 
 {- | What a review run reviews: a PR, or the worktree's diff from a base
@@ -648,13 +647,6 @@ shapeData shape = pair "shape" . pairs $ case shape of
     OwnPr -> tag "own_pr"
     RoundOn url -> tag "round_on" <> "pr_url" .= urlText url
 
--- | One key, the target's kind, holding its url or branch.
-targetData :: Target -> Series
-targetData = \case
-    OnPr url -> "pr" .= urlText url
-    OnBranch branch -> "branch" .= branchText branch
-    OnTicket url -> "ticket" .= urlText url
-
 headOf :: Object -> Parser Sha
 headOf obj = Sha <$> obj .: "head_sha"
 
@@ -828,12 +820,6 @@ shapeOf obj =
         "own_pr" -> pure OwnPr
         "round_on" -> RoundOn . Url <$> shape .: "pr_url"
         other -> unknownCase "shape" other
-
-targetOf :: Object -> Parser Target
-targetOf obj =
-    OnPr . Url <$> obj .: "pr"
-        <|> OnBranch . Branch <$> obj .: "branch"
-        <|> OnTicket . Url <$> obj .: "ticket"
 
 planOf :: Object -> Parser PlanCall
 planOf obj = obj .: "plan" >>= named "plan" (parseByName planName)

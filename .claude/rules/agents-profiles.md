@@ -11,21 +11,28 @@ profile is the vendor-free part of one setup: `skills`, `instructions`, `mcp`
 secret name) and `hooks` (hook module files, `agents-frontend.md`). Profiles are deltas and never import each other; a backend's
 flavor lists the ones it gets. `mkProfile` and `append` are in `agents-lib.md`.
 
-- `base` - every flavor: the shared skills, `agent.md`, `lead.md`,
-  `fuel.md`, `fuel-lead.md`, `runtime` (`programs/playwright`'s `qa`, `ctx`
-  and `state`), `secretFiles` and the state hooks (`kernel/hooks.nix`).
+- `base` - every flavor: the shared skills, `agent.md`, `roles/shared/common.md`
+  in `forRole` for every subagent role, `lead.md`, `fuel.md`, `fuel-lead.md`,
+  `glossary.md`, `state-lead.md`, `runtime` (listed in `base/profile.nix`),
+  `secretFiles` and the state hooks
+  (`kernel/hooks.nix`).
 - `web-ui` - figma.
-- `pm` - `self-improve`, amplitude, linear.
+- `pm` - amplitude, linear.
 - `local` - `10x-engineer` and its `lead.md` for the lead only: every
   non-factory flavor.
-- `factory` - `10x-engineer`, `self-improve`, `android`, its `agent.md` in
+- `factory` - `10x-engineer`, `android`, its `agent.md` in
   `forAll` and its `lead.md` for the lead only.
 - `headless` - its `lead.md` for the lead only: no user is present, so the
   lead answers every question itself and never ends its turn while work
   remains. A CI flavor adds it on top of `local`; no Claude flavor lists it.
 
-Every flavor gets every shared skill, `ui-coding` included: a model-invoked
-skill costs only its description.
+Every flavor gets every shared skill. An optional skill (`agents-skills.md`)
+stays installed in every profile whose prose names its path; one with no
+reader yet, a user command, in every profile its user types it in.
+`checks.agents` (`lib/passes/skill-reads.nix`) fails on a
+`~/.claude/skills/<name>/` read of a skill not installed where the reader
+runs. A read in prose form ("the grilling skill's SKILL.md") it does not
+parse: keep its skill installed by hand.
 
 `secretFiles` maps a variable to a secret **name**, for a program that reads
 the file itself: the backend exports the decrypted file's **path**, never its

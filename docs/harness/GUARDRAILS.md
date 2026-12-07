@@ -41,14 +41,14 @@ A cap is a **meter** on one step: what that step's outcomes spend (each
 ([`Limit`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Category/Meter.hs#L54)).
 The kernel only counts a `one per group` limit; it refuses nothing there.
 
-The twelve meters, and one cap of the whole run:
+The eleven meters, and one cap of the whole run:
 
 | Meter | Step that spends it | Flow | Low | Balanced | Max | At the cap |
 |---|---|---|---|---|---|---|
 | Researchers | `research` (gather) | engineer, 10x | 1 | 10 | one per fact group | Extend |
-| Researchers | `research` (design) | architect, chief discussion | 10 | 60 | 200 | Extend |
+| Researchers | `research` (design) | architect | 10 | 60 | 200 | Extend |
 | Interview questions | `interview` | engineer, 10x | 15 | 60 | 200 | Extend |
-| Discussion questions | `discuss` | architect, chief discussion | 50 | 200 | 500 | Extend |
+| Discussion questions | `discuss` | architect | 50 | 200 | 500 | Extend |
 | Reviewers | `review_code` | architect | 2 | 10 | 30 | Extend |
 | Engineers | `brief.confirmed` | architect | 1 | 1 | 1 | Extend: one child engineer, another at the user's yes |
 | Questions | `confirm.questions` | engineer, 10x | 10 | 20 | 50 | Extend |
@@ -56,23 +56,23 @@ The twelve meters, and one cap of the whole run:
 | Re-reviews | `pick.loop` | engineer | 1 | 6 | 8 | Refuse: only `pick.final` is left |
 | CI fixes | `fix_pr.done` | engineer | 5 | 5 | 5 | Stop |
 | Rounds | `merge.next_round` | 10x | 9 | 15 | 50 | Stop: one more round in all than the cap |
-| Requests | `next.request` | chief | 50 | 200 | 1000 | Extend |
 
 The limits sit in the flow terms: [`Block.hs`](../../programs/agents/kernel/src/State/Flow/Block.hs),
 [`TenX.hs`](../../programs/agents/kernel/src/State/Flow/Role/TenX.hs) and
-[`Chief.hs`](../../programs/agents/kernel/src/State/Flow/Role/Chief.hs).
-A chief request runs the caps of its own path; the request cap guards
-against a runaway loop, it is not a budget.
+[`Architect.hs`](../../programs/agents/kernel/src/State/Flow/Role/Architect.hs).
 
 The work graph has caps of its own, per plan and per slice or reviewer, not
-per step. `state render fuel` prints them after the meters:
+per step. `state render fuel --role <role>` prints a role's Fuel rows,
+caps included: the engineer's per slice, the review-lead's per reviewer.
+
+The caps by Fuel:
 
 | Cap | Low | Balanced | Max | Past it |
 |---|---|---|---|---|
 | Slices per plan | 8 | 20 | 100 | one more add is refused |
 | Retries per slice | 1 | 2 | 5 | a new spawn after a failed or stopped worker is refused |
 | Successors per slice | 3 | 6 | 20 | a new spawn after an unfinished hand-back is refused |
-| Reviewers per plan | 5 | 8 | 100 | one more add is refused |
+| Reviewers per plan | 7 | 10 | 100 | one more add is refused |
 | Retries per reviewer | 1 | 1 | 2 | as for a slice |
 | Successors per reviewer | 1 | 2 | 3 | as for a slice |
 | Requirement groups | 1 | 4 | all | a `group.done` with more groups is refused |
@@ -91,7 +91,7 @@ only picks what the advice offers at the used-up step
 |---|---|---|---|
 | Refuse | the loop's exits | re-reviews | a review loop has a safe exit: `pick.final` |
 | Stop | the exits, or `state stop rounds <why>` | plan rounds, CI fixes, 10x rounds | going on without a person would waste work. The stop freezes the run; `state init --resume <run> --reopen "<why>"` takes it on where it stopped |
-| Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions, chief requests | more may be fine, but the user decides |
+| Extend | `state record extend <why>`, after a `Stuck` question "go on?" | researchers, questions | more may be fine, but the user decides |
 
 An `extend` grants again every extendable meter that holds the run
 ([`extended`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Fold.hs#L1266)).
@@ -106,16 +106,26 @@ A higher Fuel never allows less than a lower one
 - The kernel is the one source: each cap and skip is a `PerFuel` value in
   the flow term
   ([`Fuel.hs`](../../programs/agents/kernel/src/State/Category/Fuel.hs)).
-- `state render fuel --flow <flow>` prints the rows that vary by Fuel. A cap
-  equal at every Fuel, such as CI fixes, is not in it.
-- The agents read the table in
-  [`fuel.md`](../../programs/agents/instructions/topics/fuel.md). A Nix
-  check fails when a rendered row is not a whole line of it
-  ([`rendered.nix`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/rendered.nix#L54)).
-- Four rows of `fuel.md` are prose only, not kernel: Skill dry run, Review
-  agents, Large fix widens on, DEEP security.
+- `state render fuel --role <role>` prints one role's rows that vary by
+  Fuel. A cap equal at every Fuel, such as CI fixes, is not in it.
+- Each role reads only its own rows, pasted into the skill it preloads. A Nix
+  check fails when a pasted block differs from the render
+  ([`rendered.nix`](../../programs/agents/kernel/rendered.nix)).
 - No skill, role or instruction may repeat a Fuel row: the
   [`modes`](../../programs/agents/lib/passes/modes.nix) pass fails the build.
+
+### One owner per rule
+
+- Each rule lives in one file, found by its fingerprint phrases: the
+  [`owned`](../../programs/agents/lib/passes/owned.nix) pass fails the build
+  when a phrase shows up in another skill, role, instruction or profile file.
+- A rule with no owner bans its phrases, kernel code included: `delegated`
+  (#360's law Principal-blind).
+- Restatements a later task rewrites sit on an allowlist with that task's id.
+  An entry whose phrase left its file fails too, so each task drops its own.
+- The harness's terms live in one
+  [`glossary`](../../programs/agents/instructions/topics/glossary.md); its
+  pass fails when a seed term has no entry.
 
 ## The stuck rule
 
@@ -151,12 +161,9 @@ progress. It is kernel code, not a hook
 | Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |
 
 A question's **kind**, and the rung of the asking run, decide who may answer
-it. The rungs: workers (subagents), leads (engineer, architect, chief), the
+it. The rungs: workers (subagents), leads (engineer, architect), the
 orchestrator (10x), the user
 ([`Rung`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Role.hs#L85)).
-The rung is per state: a chief asks as the orchestrator inside its `10x`
-route, and as the architect inside its `discussion`
-([`rungAt`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Role.hs#L157)).
 The table is
 [`authority`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Run/Ask.hs#L131).
 The rule test: the answer is lower-impact, mostly obvious and reversible
@@ -213,7 +220,7 @@ Seven state hooks, each `state-hook <name>`
 | `state-route` | before a shell, edit, write or spawn | **denies** the calls listed below | `parentlessInit`, `route`, `gate` | deny |
 | `state-begin-*` | an agent starts, a skill is typed or called | tells the agent how its work begins | `beginText` | best effort |
 | `state-stop`, `state-stop-call` | an agent stops, or a lead stops one | records a child run whose agent ended with no hand-back, and a slice's implementer that stopped | `agentsEnded` | best effort |
-| `state-context` | after every tool | records a lead's context crossing its warn limit and its hard stop (`AGENT_CONTEXT_LIMITS`): from the warn limit its run drains for a self-resume; at the hard stop the lead is told again to hand over and relay | `crossings` | best effort |
+| `state-context` | after every tool | records a lead's context crossing its warn limit and its hard stop (`AGENT_CONTEXT_LIMITS`): from the warn limit its run drains for a self-resume; at the hard stop the lead is told again to hand over and relay. Under a `state` call, and at a crossing before its notice, the lead sees `context 189k · stop 400k · room 211k` | `crossings` | best effort |
 
 `state-route` is the only state hook that denies
 ([`Route.hs`](../../programs/agents/kernel/src/State/Cli/Route.hs)). It denies:
@@ -221,7 +228,7 @@ Seven state hooks, each `state-hook <name>`
 - a subagent's `state init` with no `--parent`;
 - a `state` call aimed at another run than the agent's own or its child's;
 - a `state` call of a session whose run another session's `state init` took
-  over since, with `fix: stop`;
+  over since, with a `fix:` line that says to stop;
 - a lead's edit, write, spawn, `git commit`, `git push`, `gh pr create` or
   `gh pr merge` before its `state init`.
 - a lead's spawn but a researcher's in handover mode, from its context
@@ -247,13 +254,19 @@ command that writes the same event, and hook plus lead append it once:
 | Guard | When | Denies |
 |---|---|---|
 | [secret](../../programs/agents/hooks/guards/secret-guard/secret-guard.py) | before a shell call, on a host with secret files | a command that names a secret file or its directory, expands a secret variable, or runs `printenv`/`env` inside a substitution |
-| [read](../../programs/agents/hooks/guards/read-guard/read-guard.py) | before a shell call or a read | `cat` or `git show` of over 16 KiB to the screen, or an unlimited read of a text file over 16 KiB; skills and instruction files are exempt |
+| [read](../../programs/agents/hooks/guards/read-guard/read-guard.py) | before a shell call or a read | `cat` or `git show` over the read limit to the screen, or an unlimited read of a text file over it; skills and instruction files are exempt. Also a `sed -n`, `head` or `tail` of a git-tracked file to the screen: the hint gives the Read call, since Edit needs a Read |
 | [wait](../../programs/agents/hooks/guards/wait-guard/wait-guard.py) | before a shell or delegate call | a foreground sleep of 10 s or more, a sleep loop, `tail -f`; in a subagent also CI watches, repeated status reads and a background spawn |
 | [context](../../programs/agents/hooks/guards/context-guard/context-guard.py) | after every tool | nothing: it only tells the agent its context size |
 
 Guards stop common accidents before a tool runs
 ([`guards/hooks.nix`](../../programs/agents/hooks/guards/hooks.nix)).
 When several deny, each reason is told, in the order above.
+
+The limits (the read limit, the check hand-back size, the long-check
+minutes) live once in
+[`limits.nix`](../../programs/agents/hooks/guards/limits.nix). The scripts get
+them as placeholders, and the [`owned`](../../programs/agents/lib/passes/owned.nix)
+pass fails the build when `agent.md` or `engineering.md` stops naming them.
 
 The context guard speaks at the warn limit, at the stop limit, then every
 10k tokens past it. Its limits are
@@ -263,8 +276,9 @@ environment names another file of that shape for both, such as a
 test-sized one for a probe.
 
 A `state` lead (the top-level session or an `engineer`) enters handover
-mode at its warn limit: it spawns no new work, a researcher at most, lets
-the agents at work hand back, then runs `state note` and
+mode at its warn limit: it spawns what is already recorded as owed, then
+nothing new but a researcher, lets the agents at work hand back, then runs
+`state note --tier core|useful|archive` and
 `state handover --reason context`, and each `fix:` line a refused handover
 prints. Handover mode may run past the warn limit. The top-level lead then
 ends its session as `state next` says: its line starts a successor session
@@ -278,9 +292,9 @@ a lead's context by about 50k (2.4k tokens per wake), the gap is 300k. It
 is never a dead stop: past it the guard and `state-context` tell the lead
 again to hand over and run the launcher `state next` names.
 
-Everyone else is told at the warn limit to never run a check over about 4
-minutes itself, and the top-level session with no `state` run to note what
-remains. Past the stop, a subagent commits, pushes and hands back a short
+Everyone else is told at the warn limit to never run a long check itself,
+with the minutes from `limits.nix`, and the top-level session with no
+`state` run to note what remains. Past the stop, a subagent commits, pushes and hands back a short
 note, so a fresh agent continues from the log; a session with no run
 writes a short note to its notes dir and tells the user how to resume.
 

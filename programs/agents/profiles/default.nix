@@ -13,6 +13,9 @@
   qa,
   ctx,
   state,
+  vale-house,
+  pr-ci-wait,
+  ast-grep,
 }:
 
 lib.mapAttrs (
@@ -26,6 +29,9 @@ lib.mapAttrs (
         qa
         ctx
         state
+        vale-house
+        pr-ci-wait
+        ast-grep
         ;
     }
   )

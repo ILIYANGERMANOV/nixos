@@ -270,6 +270,8 @@ in
           pkgs.procps
           # harness-dry-run.sh serialises runs with it.
           pkgs.flock
+          # harness-dry-run.sh detaches a run with its setsid.
+          pkgs.util-linux
           state
         ];
       }

@@ -15,8 +15,8 @@ agent or forces a chain of commands: `docs/adr/0013-deterministic-programs-over-
 
 Nothing in `programs/agents` may reach `programs/claude-code`, `opencode` or
 `codex`, even through another program (Deslop `agents-name-no-vendor`).
-`adapters/agents.nix` is its only adapter: it injects `flake = false` inputs as
-`externalSrcs`, `playwright`'s `qa` and the host's `secrets`.
+`adapters/agents.nix` is its only adapter: it injects `playwright`'s `qa`, the
+host's `secrets` and any `flake = false` skill source as `externalSrcs`.
 
 ### Source
 
@@ -32,12 +32,20 @@ Each folder has its own rule, loaded when you work in it:
 | `hooks/` | hook declarations, the neutral contract and dispatcher | below |
 | `flows/` | `steps.nix`, the step table the kernel and the roles derive from | below |
 | `kernel/` | the Haskell `state` and `state-hook` | below, `tech-checks.md` |
+| `vale/` | `vale-house`: vale with the house prose style, its samples and check | `vale/default.nix` |
 
 `default.nix` is the surface: `profiles`, `fold`, `renderLead`, `renderRole`,
 `skills`, `ctx`, `state`, `kernel` (the `state` package), `guards`, `hooks`,
-`roles`, `budget` and `check`. `checks.agents` proves every law and every
-rejection, and holds the blocks the engineer skill and `fuel.md` paste equal
-to `state render` (`kernel/rendered.nix`).
+`roles`, `budget`, `homePathPattern` and `check`. `checks.agents` proves every law and every
+rejection, and holds the blocks the skills paste, each role's Fuel rows included, equal
+to `state render` (`kernel/rendered.nix`). Such a block is kernel output:
+change its kernel source behind `state render <name>`, never the pasted text.
+
+`homePathPattern` is the one grep pattern a path into the user's `~/.claude`
+hits. Each backend's `relocate.sh` takes it to prove its relocated files name
+none. Its hit and miss cases are the `home-paths` check, which also proves the
+kernel prints none: step text and kernel output never pass through
+`relocate.sh`.
 
 ### Kernel
 
@@ -59,19 +67,19 @@ A run appends its events to the kernel's run store: one SQLite database,
 `$XDG_STATE_HOME/state/kernel-v2.db`. Each event type has its own
 `schema_version`, stored beside its payload (`State/Run/Codec.hs`). `Data/`
 maps events to rows, and only `Effects/Store/` speaks SQL. `state dump <run>`
-prints the raw rows. The `self-improve` analyzer reads the events, so a
-format change updates `analyze.py` too. The step table is `flows/steps.nix`, handed
+prints the raw rows. The session analyzer `programs/agents/analyze/analyze.py`
+reads the events, so a format change updates it too. The step table is `flows/steps.nix`, handed
 to the kernel as JSON (`State/Table.hs`) and to the roles, whose capabilities
 and skills derive from it (`lib/derive.nix`). Why: the ADR table in
 `docs/harness/ARCHITECTURE.md#the-adrs`.
 
 A flow is a term of `Flow s i e o` (`State/Category/Flow.hs`), `s` its
-structure (`Shape`), built from a small core (`Do`, `Id`, `Into`, `:>`,
+structure (`Shape`), built from a small core (`Do`, `Id`, `:>`,
 `Case`, `Exit`, `Catch`, `Loop`, `Capped`, `Fork`, `Await`, `Each`,
 `Scope`, `Handle`), each word with a law in `LawsSpec`. A named flow
 composes the blocks of `State/Flow/Block.hs`, glued by the library in
 `State/Flow/Combinator.hs` (`choice`, `choiceLoop`, `skippable`,
-`parallel`, `upTo`). A flow effect (Pick, Ask, Focus, Await) is an `Eff`
+`parallel`, `upTo`). A flow effect (Pick, Ask, Await) is an `Eff`
 with its `Handler`, answered purely in `State/Run/Fold.hs`; an IO effect
 is `src/Effects/*`, run by `State/Cli/Shell.hs`. The words, their laws and
 the drawn flows: `docs/harness/FLOWS.md` and
@@ -147,7 +155,10 @@ dropped field can widen what an agent may do. Detail: `agents-lib.md`.
 
 **A role reads only its own folder and any `shared/` at or above it, never
 another role** (Deslop `roles-climb-the-ladder`). Prose moves to `shared/` at
-its second reader, never in anticipation, and back out when one is left.
+its second reader, never in anticipation, and back out when one is left. A
+role reaches `shared/` prose through a step row's `prose`, or, for
+`roles/shared/common.md` that every role reads, through the base profile's
+`forRole`.
 
 ### Size budget
 

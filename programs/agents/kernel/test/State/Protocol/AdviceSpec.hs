@@ -8,14 +8,13 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.Gh (printedPr)
-import Hedgehog (Gen, forAll, (===))
+import Hedgehog (Gen, assert, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import State.Category.Flow (scopePath)
 import State.Category.Fuel (Fuel (..))
-import State.Flow.Role.TenX (tenX)
 import State.Protocol.Advice
-import State.Protocol.Record (Option (..), commandOption)
+import State.Protocol.Handback (tokenWordText)
+import State.Protocol.Record (Option (..), commandOption, spawnChildOption)
 import State.Role (Rung (Lead))
 import State.Run.Ask (
     Above (..),
@@ -28,14 +27,20 @@ import State.Run.Ask (
     Route (..),
     Weight (..),
  )
+import State.Run.Ask qualified as Ask (deliver)
 import State.Run.Event hiding (Stopped)
 import State.Run.Event qualified as Event (Start (..))
 import State.Run.EventGen (
-    absolutePath,
     corrected,
     fuelSet,
+    genAction,
+    genAgentGone,
+    genRunFlow,
+    genSaid,
+    genShape,
     genStart,
     genStopgapEvent,
+    genTaskState,
     genText,
     logOf,
     oneLine,
@@ -53,7 +58,6 @@ import State.Run.Fold (
  )
 import State.Run.RunGen (
     architectGraph,
-    chiefGraph,
     childOf,
     commit,
     enoughIn,
@@ -65,10 +69,10 @@ import State.Run.RunGen (
     pickOf,
     plainTask,
     refTo,
+    resumeTail,
     runAt,
     runOf,
     runUnder,
-    scopedIn,
     securityGraph,
     securityScope,
     sha,
@@ -76,15 +80,15 @@ import State.Run.RunGen (
     spawnedIn,
     tenXAt,
     tenXGraph,
+    tenXReplay,
     ticketUrl,
     ticketWritten,
-    within,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
 import State.Step.Build (Outcome (..))
-import State.Step.Catalog (outcome)
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.Ship (Outcome (..))
 import Test.Hspec (
@@ -93,7 +97,6 @@ import Test.Hspec (
     it,
     runIO,
     shouldBe,
-    shouldNotSatisfy,
     shouldSatisfy,
  )
 import Test.Hspec.Hedgehog (hedgehog)
@@ -165,172 +168,30 @@ spec = describe "State.Protocol.Advice" $ do
                            , Left "gh pr view printed no PR: Error in $: unknown PR state LOCKED"
                            ]
 
+    describe "prRef" $ do
+        it "reads the PR a review reviews by its URL, whatever its shape" . hedgehog $ do
+            shape <- forAll genShape
+            url <- forAll (Url <$> genText)
+            cover 10 "a round" (shape /= OwnPr)
+            cover 10 "its own PR" (shape == OwnPr)
+            prRef (Reviews (ReviewsPr url)) shape === PrAt url
+
+        it "reads the branch's PR for any other run of its own PR" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            prRef flow OwnPr === BranchPr
+
+        it "reads a round's PR by its URL for any other run" . hedgehog $ do
+            flow <- forAll genFlowNamingNoPr
+            url <- forAll (Url <$> genText)
+            prRef flow (RoundOn url) === PrAt url
+
     describe "fuel" $ do
         it "advises a root's Fuel step first, the user asked only when no Fuel is given" $
             (\advice -> (commandsOnly advice.action, last (Text.lines advice.prompt)))
                 (advise steps g noFacts (runAt []))
-                `shouldBe` ( offering ["state record fuel.set <low|balanced|max>"]
-                           , "No Fuel given yet: take your brief's or the request's Fuel line; with none, ask the user once."
+                `shouldBe` ( offering ["state record fuel.set <fuel>"]
+                           , "No Fuel given yet: take your brief's or the request's Fuel line; with none, ask the user once: low, balanced, max."
                            )
-
-        it
-            "records a given Fuel at a whole flow's root as given, asking nothing: the chief's request gave it"
-            $ last
-                ( Text.lines
-                    ( advise
-                        steps
-                        chiefGraph
-                        noFacts
-                        ( either
-                            (error . show)
-                            id
-                            ( replay
-                                chiefGraph
-                                ( logOf
-                                    ( Started
-                                        ( Event.Start
-                                            (Leads Chief)
-                                            "notes"
-                                            (ByUser OwnPr)
-                                            Set.empty
-                                            (absolutePath "/work")
-                                            Nothing
-                                        )
-                                        :| [fuelSet Max, Took mempty (pickOf "route" "engineer")]
-                                    )
-                                )
-                            )
-                        )
-                    ).prompt
-                )
-                `shouldBe` "The Fuel given: max. Record it, unless the request names another."
-
-        it
-            "names no target at the Fuel of a flow run on its own: only a chief request names one"
-            $ (advise steps g noFacts (runAt [])).prompt
-                `shouldNotSatisfy` Text.isInfixOf "target"
-
-    describe "the chief" $ do
-        let chiefAt events =
-                either
-                    (error . show)
-                    id
-                    ( replay
-                        chiefGraph
-                        ( logOf
-                            ( Started
-                                ( Event.Start
-                                    (Leads Chief)
-                                    "notes"
-                                    (ByUser OwnPr)
-                                    Set.empty
-                                    (absolutePath "/work")
-                                    Nothing
-                                )
-                                :| events
-                            )
-                        )
-                    )
-            atChief events = advise steps chiefGraph noFacts (chiefAt events)
-            -- A request's Fuel, then its pick.
-            routed branch = [fuelSet Balanced, Took mempty (pickOf "route" branch)]
-            onPr = Targeted (OnPr prUrl)
-            designAsked =
-                Asked
-                    ( Asking
-                        (Question (QId run 1) Design (oneLine "which store?"))
-                        (StateName "engineer/gather")
-                        Itself
-                    )
-                    mempty
-            -- A whole flow's events in its scope, past its root's Fuel.
-            inScope scope events = within scope (fuelSet Balanced : events)
-            pickAsked =
-                [ Asked
-                    ( Asking
-                        (Question (QId run 1) Pick (oneLine "which branch?"))
-                        (StateName "route")
-                        Itself
-                    )
-                    mempty
-                , Forwarded (QId run 1) TheUser
-                , Answered (QId run 1) (Chose "engineer") TheUser
-                ]
-        it "sets each request's Fuel first, its target named before it" $
-            (\advice -> (commandsOnly advice.action, advice.at)) (atChief [])
-                `shouldBe` ( offering ["state record fuel.set <low|balanced|max>"]
-                           , "at fuel: a step you run - do the task below, run the option that fits its result, then state next"
-                                :| []
-                           )
-        it "names the target a request may record before its Fuel" $
-            (atChief []).prompt `shouldSatisfy` Text.isInfixOf "`target pr <url>`"
-        it "then offers one pick per branch" $
-            Set.fromList
-                [ option.command
-                | Run options <- [(atChief [fuelSet Balanced]).action]
-                , option <- toList options
-                ]
-                `shouldBe` Set.fromList
-                    [ "state record route." <> branch
-                    | branch <-
-                        ["architect", "engineer", "10x", "blocks", "discussion", "other", "delegate"]
-                    ]
-        it "names the pick a branch the agent picks" $
-            (atChief [fuelSet Balanced]).at
-                `shouldBe` ("at route: a branch you pick - take one option below, then state next" :| [])
-        it
-            "tells the agent at the pick to guess the branch and ask the user once only when the request is ambiguous"
-            $ (atChief [fuelSet Balanced]).prompt
-                `shouldSatisfy` Text.isPrefixOf "Guess the branch from the request"
-        it "asks no more once the user was asked the branch" $
-            (atChief (fuelSet Balanced : pickAsked)).prompt
-                `shouldBe` "The user was asked the branch once: record the branch the answer names."
-        it
-            "names the url the request recorded last at next, the PR an engineer request ended in"
-            $ (atChief (routed "engineer" <> inScope "engineer" happyPath)).prompt
-                `shouldSatisfy` Text.isSuffixOf "\nThe last result: u"
-        it "names no url at next after a request that recorded none" $
-            (atChief (routed "other" <> [stepTook (DirectDone "renamed a file")])).prompt
-                `shouldSatisfy` Text.isSuffixOf "\nThe last result: none recorded"
-        it
-            "settles a targeted request's plan itself: skips its refine passes, presents and confirms it"
-            $ map
-                ( \n ->
-                    due
-                        noFacts
-                        (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take n happyPath)))
-                )
-                [6, 10, 11]
-                `shouldBe` [ Just (Took (scopePath "engineer") (skipOf "refine"))
-                           , Just (Took (scopePath "engineer") (outcome PresentDone))
-                           , Just (Took (scopePath "engineer") (outcome ConfirmConfirmed))
-                           ]
-        it
-            "leaves a targeted request's plan to the user once a Design question was asked"
-            $ due
-                noFacts
-                ( chiefAt
-                    ( onPr
-                        : routed "engineer" <> [designAsked] <> inScope "engineer" (take 11 happyPath)
-                    )
-                )
-                `shouldBe` Nothing
-        it "asks the user to confirm a request's plan with no target, as before targets" $
-            next
-                noFacts
-                (chiefAt (routed "engineer" <> inScope "engineer" (take 11 happyPath)))
-                `shouldSatisfy` \case
-                    Ask Confirm _ -> True
-                    _ -> False
-        it "skips ready on a targeted PR, as GitHub reads it by its url" $
-            due
-                withPr
-                (chiefAt (onPr : routed "engineer" <> inScope "engineer" (take 25 happyPath)))
-                `shouldBe` Just (Took (scopePath "engineer") (outcome (ReadySkipped prUrl)))
-        it
-            "explains each discussion question before it is asked, as the architect's discussion does"
-            $ (atChief (routed "discussion")).prompt
-                `shouldSatisfy` Text.isInfixOf "First send the Explain message"
 
     describe "gather" $ do
         it
@@ -352,9 +213,11 @@ spec = describe "State.Protocol.Advice" $ do
                 explained
                     child
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
-                    `shouldBe` [ "at gather/research: a step a researcher subagent runs - spawn it with the task below; its spawn and hand-back are recorded by the hooks, best effort: after a spawn, if state next or state show does not count that worker as running, run state record gather/research.spawned once; after a worker's hand-back arrives, pipe it into state handback researcher if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next"
+                    `shouldBe` [ "at gather/research: a step a researcher subagent runs"
+                               , "next: spawn it with the task below, then state next"
+                               , "if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED \"<why>\" | state handback researcher if it died with none"
                                , "outcomes:"
-                               , "  gather/research.spawned - back to gather, the gather loop's next round"
+                               , "  spawned - back to gather, the gather loop's next round"
                                ]
                 deliver child (Spawn (AgentRole "researcher") Nothing)
                     `shouldBe` "SPAWN researcher background: no"
@@ -435,16 +298,27 @@ spec = describe "State.Protocol.Advice" $ do
                        ]
                 )
             )
-            `shouldBe` [ "at re_review: a step a review-lead subagent runs - spawn it with the task below; its hand-back is recorded by the hook, best effort: after a worker's hand-back arrives, pipe it into state handback review-lead if you recorded its spawn by hand, or if state next or state show still counts that worker as running (a SPAWN still advised, or an await still waiting on it); otherwise never; then state next"
+            `shouldBe` [ "at re_review: a step a review-lead subagent runs"
+                       , "next: spawn it with the task below, then state next"
+                       , "if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead, or echo FAILED \"<why>\" | state handback review-lead if it died with none"
                        , "outcomes:"
-                       , "  re_review.clean - on to describe"
-                       , "  re_review.rows - back to pick, the fix loop's next round"
+                       , "  clean - on to describe"
+                       , "  rows - back to pick, the fix loop's next round"
                        ]
 
     it
         "advises spawning the child review run at the review fork, its init moving the run on"
         $ next noFacts (runAt (knobs Balanced <> take 20 happyPath))
             `shouldSatisfy` offers (== ["state brief review-lead"])
+
+    it
+        "says the review fork's child spawns in the foreground where the interface has no background"
+        $ explainedAt (runAt (knobs Balanced <> take 20 happyPath))
+            `shouldSatisfy` any
+                ( \line ->
+                    "  state brief review-lead - " `Text.isPrefixOf` line
+                        && " a review-lead with it in the foreground" `Text.isSuffixOf` line
+                )
 
     describe "pick" $ do
         it "offers pick.loop while a re-review is left" $
@@ -471,7 +345,7 @@ spec = describe "State.Protocol.Advice" $ do
                 ]
                 `shouldBe` [ []
                            ,
-                               [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
+                               [ "  state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
                                ]
                            ]
 
@@ -485,7 +359,7 @@ spec = describe "State.Protocol.Advice" $ do
                         (stuckRounds ["A"] ["A"] <> ruledStuck "go on" <> [fixDone])
                     )
                 )
-                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]... - on to describe"
+                `shouldBe` [ "  state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]... - on to describe"
                            ]
 
         it "stuck_is_asked_once_a_round" . hedgehog $ do
@@ -611,28 +485,6 @@ spec = describe "State.Protocol.Advice" $ do
                     [adjusted, adjusted <> take 5 happyPath, adjusted <> take 6 happyPath]
                     `shouldBe` [[shownFewer], [shownFewer], []]
 
-        it "shows no correction of an earlier request at the next one's gather" $ do
-            let request =
-                    [ fuelSet Balanced
-                    , Took mempty (pickOf "route" "blocks")
-                    , Took mempty (pickOf "block" "agreeing")
-                    ]
-                adjusted =
-                    request
-                        <> within
-                            "agreeing"
-                            (take 11 happyPath <> [stepTook ConfirmAdjusted, stepTook (AdjustDone fewer)])
-                confirmed = within "agreeing" (take 11 happyPath <> [stepTook ConfirmConfirmed])
-                chiefAt =
-                    either (error . show) id
-                        . replay chiefGraph
-                        . logOf
-                        . (Started start {Event.flow = Leads Chief} :|)
-            map
-                (replanned' chiefGraph . chiefAt)
-                [adjusted, adjusted <> confirmed <> [stepTook NextRequest] <> request]
-                `shouldBe` [[shownFewer], []]
-
     describe "the architect" $ do
         let architectRun = architectOf . (knobs Balanced <>)
         it "asks the architect's Fuel first, as the engineer's" $
@@ -713,8 +565,8 @@ spec = describe "State.Protocol.Advice" $ do
                            ]
         commandsOnly (advise steps securityGraph noFacts atSecurityPick).action
             `shouldBe` offering
-                [ "state record security/pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
-                , "state record security/pick.loop [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                [ "state record security/pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
+                , "state record security/pick.loop [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                 ]
 
     describe "due" $ do
@@ -750,6 +602,10 @@ spec = describe "State.Protocol.Advice" $ do
             ]
                 `shouldBe` [Nothing, Nothing]
 
+        it "waits on CI on the engineer's own PR, by its url" $
+            next withPr (runAt (knobs Balanced <> take 24 happyPath))
+                `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [])))
+
         it "records ready once GitHub says the PR is ready" $
             due withPr {pr = Just (PullRequest draftPr IsReady)} atReady
                 `shouldBe` Just (stepTook (ReadyDone prUrl))
@@ -783,6 +639,13 @@ spec = describe "State.Protocol.Advice" $ do
         it "spawns the next free task" $
             next noFacts (tenXAt (t1 :| [t2]) [Spawned (childOf "c1" "t1")])
                 `shouldBe` Spawn (AgentRole "engineer") (Just (ForTask (TaskId "t2")))
+        it "offers a 10x child at its fork, where the architect's offers none" $
+            map
+                ( \lead ->
+                    "state brief 10x" `Text.isInfixOf` (spawnChildOption lead EngineerFlow).means
+                )
+                [TenXFlow, ArchitectFlow]
+                `shouldBe` [True, False]
         it
             "has a child that ended unrecorded handed back first, one it holds finished never"
             $ [ next
@@ -862,6 +725,22 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` [ Resume (runId "c1") "lost at a restart: a fresh engineer with its spawn prompt"
                            , AwaitChildren (TaskId "t1" :| [])
                            ]
+        it
+            "sends a child whose agent is gone a fresh agent, saying why, and waits on it once resumed"
+            $ do
+                let spawned = [Spawned (childOf "c1" "t1")]
+                map
+                    (next noFacts . tenXAt (t1 :| []))
+                    [ spawned <> [Gone (runId "c1") (HandoverBy User)]
+                    , spawned <> [Gone (runId "c1") (Released (oneLine "its session closed"))]
+                    , spawned <> [Gone (runId "c1") (HandoverBy User), Resumed (runId "c1") Nothing]
+                    ]
+                    `shouldBe` [ Resume (runId "c1") "handed over (user): a fresh engineer with its spawn prompt"
+                               , Resume
+                                    (runId "c1")
+                                    "released: its session closed: a fresh engineer with its spawn prompt"
+                               , AwaitChildren (TaskId "t1" :| [])
+                               ]
         it "spawns a task added mid-run" $
             next
                 noFacts
@@ -945,7 +824,7 @@ spec = describe "State.Protocol.Advice" $ do
                     (next noFacts . tenXAt (t1 :| []))
                     [inReview, inReview <> [TaskMoved (refTo "t1") (Merged prUrl)]]
                     `shouldBe` [ AwaitMerge ((TaskId "t1", Just prUrl) :| [])
-                               , offering ["state record merge.done <url>", "state record merge.next_round"]
+                               , offering ["state record merge.done <pr-url>", "state record merge.next_round"]
                                ]
         it
             "records and awaits the merge of a task ruled IMPORTANT, by its child or the run, like any other"
@@ -1056,6 +935,22 @@ spec = describe "State.Protocol.Advice" $ do
                         (runId "c1")
                         "lost at a restart: a fresh engineer with its spawn prompt and the answer to c1:1: confirmed"
                     )
+        it
+            "resumes a child that asked, was resumed, then handed over as a fresh agent, with the answer"
+            $ next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    ( fromChild
+                        <> [ RuledOn asks.qid ruling
+                           , Resumed (runId "c1") Nothing
+                           , Gone (runId "c1") (HandoverBy Context)
+                           ]
+                    )
+                )
+                `shouldBe` Resume
+                    (runId "c1")
+                    "handed over (context): a fresh engineer with its spawn prompt and the answer to c1:1: confirmed"
         it "resumes by message a child that asked again after its fresh agent started" $ do
             let asks2 = Question (QId (runId "c1") 2) Design (oneLine "which queue?")
             next
@@ -1094,7 +989,17 @@ spec = describe "State.Protocol.Advice" $ do
                 )
             | on <- [Ci, Merge]
             ]
-                `shouldBe` [AwaitOn Ci "https://pr/1", AwaitOn Merge "https://pr/1"]
+                `shouldBe` [AwaitOn (CiOn (PrsKnown (prUrl :| []))), AwaitOn (MergeOf "https://pr/1")]
+        it "waits on CI with no PR known when the child handed up none" $
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    [ Spawned (childOf "c1" "t1")
+                    , HandedBack (runId "c1") Nothing (Awaits Ci (oneLine "the PR"))
+                    ]
+                )
+                `shouldBe` AwaitOn (CiOn PrUnknown)
         it "waits on a finished task's CI, recording nothing" $ do
             let inCi =
                     [ Spawned (childOf "c1" "t1")
@@ -1102,7 +1007,21 @@ spec = describe "State.Protocol.Advice" $ do
                     , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
                     ]
             (next noFacts (tenXAt (t1 :| []) inCi), due noFacts (tenXAt (t1 :| []) inCi))
-                `shouldBe` (AwaitOn Ci "https://pr/1", Nothing)
+                `shouldBe` (AwaitOn (CiOn (PrsKnown (prUrl :| []))), Nothing)
+        it "waits on the CI of every finished task's PR at once" $
+            next
+                noFacts
+                ( tenXAt
+                    (t1 :| [t2])
+                    [ Spawned (childOf "c1" "t1")
+                    , Spawned (childOf "c2" "t2")
+                    , TaskMoved (refTo "t1") (InCi prUrl)
+                    , TaskMoved (refTo "t2") (InCi (Url "https://pr/2"))
+                    , HandedBack (runId "c1") Nothing (Finished (oneLine "PR #1") Routine)
+                    , HandedBack (runId "c2") Nothing (Finished (oneLine "PR #2") Routine)
+                    ]
+                )
+                `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [Url "https://pr/2"])))
         it "advises each other task's own action beside the most urgent, one per task" $ do
             let ruled = fromChild <> [RuledOn asks.qid ruling]
                 advice = advise steps tenXGraph noFacts (tenXAt (t1 :| [t2, plainTask "t3" []]) ruled)
@@ -1144,6 +1063,98 @@ spec = describe "State.Protocol.Advice" $ do
                     )
                 )
                 `shouldBe` ["task t1: child c1 running, agent at work, tries 1, held https://pr/1#c"]
+        it "states a child lost at a restart" $
+            filter
+                ("task " `Text.isPrefixOf`)
+                ( factLines
+                    tenXGraph
+                    noFacts
+                    (tenXAt (t1 :| []) [Spawned (childOf "c1" "t1"), Restarted])
+                )
+                `shouldBe` ["task t1: child c1 lost at a restart, tries 1"]
+        it "show_says_a_child_lost_at_a_restart_exactly_where_next_resumes_it"
+            . hedgehog
+            $ do
+                let tasks = t1 :| [t2]
+                events <- forAll (genFanOutEvents tasks)
+                let state = tenXAt tasks events
+                    advice = advise steps tenXGraph noFacts state
+                    shown =
+                        [ runId lost
+                        | "task" : _ : "child" : lost : rest <-
+                            map Text.words (factLines tenXGraph noFacts state)
+                        , "lost at a restart" `Text.isPrefixOf` Text.unwords rest
+                        ]
+                    resumed =
+                        [ resumedChild
+                        | Resume resumedChild why <- advice.action : advice.more
+                        , "lost at a restart" `Text.isPrefixOf` why
+                        ]
+                cover 10 "a child lost at a restart" (not (null shown))
+                Set.fromList shown === Set.fromList resumed
+        it
+            "gone_keeps_tries_frees_its_task_and_resumes_a_fresh_agent_until_resumed"
+            . hedgehog
+            $ do
+                -- The generator never names t3 nor c5: c5 is a live child that never
+                -- handed back, at an unsettled task, whatever ran before it.
+                let tasks = t1 :| [t2, plainTask "t3" []]
+                    gone = runId "c5"
+                    triesOf state =
+                        [ Work.tries Task.kind fan task
+                        | fan <- Map.elems state.fans
+                        , task <- map (.id) (toList tasks)
+                        ]
+                    freshFor run' state =
+                        [ why
+                        | Resume resumed why <-
+                            let advice = advise steps tenXGraph noFacts state in advice.action : advice.more
+                        , resumed == run'
+                        , "a fresh engineer" `Text.isInfixOf` why
+                        ]
+                events <- (<> [Spawned (childOf "c5" "t3")]) <$> forAll (genFanOutEvents tasks)
+                cause <- forAll genAgentGone
+                before <- evalEither (tenXReplay tasks events)
+                after <- evalEither (tenXReplay tasks (events <> [Gone gone cause]))
+                let standings =
+                        [ (Set.member ref.task fan.atWork, Work.standing Task.kind fan c)
+                        | fan <- Map.elems after.fans
+                        , Just c <- [Work.lookupChild fan gone]
+                        , Tasked ref <- [c.child.task]
+                        ]
+                triesOf after === triesOf before
+                standings === [(False, Work.Orphaned)]
+                assert (not (null (freshFor gone after)))
+                resumed <-
+                    evalEither
+                        (tenXReplay tasks (events <> [Gone gone cause, Resumed gone Nothing]))
+                freshFor gone resumed === []
+
+    describe "expected" $ do
+        it "never has a lead under a parent run or a caller ask the user" . hedgehog $ do
+            from <- forAll (Gen.filter ((/= TheUser) . Ask.deliver . (.principal)) genStart)
+            action <- forAll genAction
+            filter (== AsksUser) (toList (expected steps from action)) === []
+
+        it "hands back exactly where deliver hands back, and then expects nothing else"
+            . hedgehog
+            $ do
+                from <- forAll genStart
+                action <- forAll genAction
+                let calls = expected steps from action
+                cover 10 "hands back" (handsBack (deliver from action))
+                (all handingBack calls, any handingBack calls)
+                    === (handsBack (deliver from action), handsBack (deliver from action))
+
+        it "expects only calls of the kind deliver's line 1 names" . hedgehog $ do
+            from <- forAll genStart
+            action <- forAll genAction
+            let line = Text.words (deliver from action)
+            cover 5 "a spawn" (take 1 line == ["SPAWN"])
+            cover 5 "a run" (take 1 line == ["RUN"])
+            cover 5 "an ask" (take 1 line == ["ASK"])
+            cover 5 "an await" (take 1 line == ["AWAIT"])
+            filter (not . fits line) (toList (expected steps from action)) === []
 
     describe "deliver" $ do
         it "spawns in the background only where the interface can" $
@@ -1161,8 +1172,8 @@ spec = describe "State.Protocol.Advice" $ do
                 ( \kind -> deliver start (Triage (Question which.qid kind which.text) RulesOrForwards)
                 )
                 [Design, Security]
-                `shouldBe` [ "RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> | state forward r7f2:1 - Design r7f2:1: which store?"
-                           , "RUN state rule r7f2:1 --answer <a> --why <w> --cost <c> --basis <event-id>|obvious:<why> | state forward r7f2:1 - Security r7f2:1: which store?"
+                `shouldBe` [ "RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> | state forward r7f2:1 - Design r7f2:1: which store?"
+                           , "RUN state rule r7f2:1 --answer <answer> --why <why> --cost <cost> --basis <event-id>|obvious:<why> | state forward r7f2:1 - Security r7f2:1: which store?"
                            ]
 
         it "asks the user a forwarded question, or hands it back to a parent run" $
@@ -1184,9 +1195,9 @@ spec = describe "State.Protocol.Advice" $ do
                 , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
                 , AwaitMerge ((TaskId "t1", Just prUrl) :| [])
                 ]
-                `shouldBe` [ "RESUME c1 with the answer to c1:1: postgres"
-                           , "AWAIT children t1 t2"
-                           , "AWAIT merge t1"
+                `shouldBe` [ "RESUME c1 with the answer to c1:1: postgres" <> resumeTail "c1"
+                           , "AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you"
+                           , "AWAIT merge tasks t1 - run your skill's merge loop"
                            ]
 
         it
@@ -1201,16 +1212,40 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ deliver start (TriageStop (runId "c1") task (Stop Blocked "no access"))
               | task <- [Just (TaskId "t1"), Nothing]
               ]
-                `shouldBe` [ "RUN state retry t1 --why <w> | state retry t1 --reopen --why <w> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
+                `shouldBe` [ "RUN state retry t1 --why <why> | state retry t1 --reopen --why <why> | state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
                            , "RUN state ask --kind <kind> --from c1 <question> - triage: BLOCKED no access"
                            ]
 
         it "waits on CI or a merge itself only where the interface can" $
-            [ deliver from (AwaitOn on "u")
-            | on <- [Ci, Merge]
+            [ deliver from (AwaitOn awaited)
+            | awaited <- [CiOn (PrsKnown (prUrl :| [])), MergeOf "u"]
             , from <- [start {interface = Set.singleton Await}, start]
             ]
-                `shouldBe` ["AWAIT ci u", "HANDBACK AWAIT ci u", "AWAIT merge u", "HANDBACK AWAIT merge u"]
+                `shouldBe` [ "AWAIT ci https://pr/1 - run `pr-ci-wait https://pr/1` as a background shell task; its last line names the outcome"
+                           , "HANDBACK AWAIT ci https://pr/1"
+                           , "AWAIT merge u - run your skill's merge loop"
+                           , "HANDBACK AWAIT merge u"
+                           ]
+
+        it "names one CI wait per PR it waits on" $
+            deliver
+                start {interface = Set.singleton Await}
+                (AwaitOn (CiOn (PrsKnown (prUrl :| [Url "https://pr/2"]))))
+                `shouldBe` "AWAIT ci https://pr/1 https://pr/2 - run `pr-ci-wait https://pr/1`, `pr-ci-wait https://pr/2` as background shell tasks, one each; each last line names its PR's outcome"
+
+        it "names no CI wait command while the PR is unknown" $
+            [ deliver from (AwaitOn (CiOn PrUnknown))
+            | from <- [start {interface = Set.singleton Await}, start]
+            ]
+                `shouldBe` [ "AWAIT ci the PR - wait for CI as your instructions say, then record its result"
+                           , "HANDBACK AWAIT ci the PR"
+                           ]
+
+        it "expects a lead to start the CI wait, and a child to hand it up" $
+            [ expected steps from (AwaitOn (CiOn (PrsKnown (prUrl :| []))))
+            | from <- [start {interface = Set.singleton Await}, start]
+            ]
+                `shouldBe` [RunsShell "pr-ci-wait" :| [], HandsBack AwaitWord :| []]
 
         it "delivers the other tasks' actions under the first, never under a hand-back" $ do
             let beside first =
@@ -1246,10 +1281,12 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "stops for the user, or hands the stop back to a parent run" $
             map (`deliver` Stopped (Stop OutOfRounds "review")) [start, child]
-                `shouldBe` ["STOP rounds review", "HANDBACK BLOCKED out of rounds: review"]
+                `shouldBe` [ "STOP rounds review - the run is over: say why in one line"
+                           , "HANDBACK BLOCKED out of rounds: review"
+                           ]
 
     describe "heldBy" $ do
-        let fixer = [Worker (AgentRole "fixer") 7 OnNoNode]
+        let fixer = [Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode]
             finished =
                 Advice
                     (Done (OutputEnd (Just (Url "https://pr/1"))))
@@ -1263,10 +1300,10 @@ spec = describe "State.Protocol.Advice" $ do
             "holds a hand-back to a parent while a worker is at work, naming it in house format"
             $ heldBy child fixer finished
                 `shouldBe` finished
-                    { action = AwaitWorker (Worker (AgentRole "fixer") 7 OnNoNode)
+                    { action = AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode)
                     , leads = []
                     , facts =
-                        [ "state handback: fixer span 7 is still at work - its hand-back is not recorded"
+                        [ "state handback: fixer (spawned at event 7) is still at work - its hand-back is not recorded"
                         , "fix: wait for it, or state handback fixer for its report, or state void 7 \"<why>\" for a lost one"
                         , "fuel: balanced"
                         ]
@@ -1278,9 +1315,11 @@ spec = describe "State.Protocol.Advice" $ do
               , heldBy child fixer finished {action = Spawn (AgentRole "fixer") Nothing}
               ]
                 `shouldBe` [finished, finished, finished {action = Spawn (AgentRole "fixer") Nothing}]
-        it "awaits the worker by its role and span" $
-            deliver child (AwaitWorker (Worker (AgentRole "fixer") 7 OnNoNode))
-                `shouldBe` "AWAIT worker fixer span 7"
+        it "awaits the worker by its role and the event that spawned it" $
+            deliver
+                child
+                (AwaitWorker (Worker (AgentRole "fixer") (AgentRole "fixer") 7 OnNoNode))
+                `shouldBe` "AWAIT worker fixer (spawned at event 7) - end your turn; its hand-back wakes you"
 
     describe "ownAsk" $ do
         it "forwards a Design question to the user before the plan is confirmed" $
@@ -1317,14 +1356,6 @@ spec = describe "State.Protocol.Advice" $ do
             ]
                 `shouldBe` concat
                     (replicate 3 [askUser, "HANDBACK NEEDS_DECISION Confirm r7f2:1: the plan holds?"])
-
-        it
-            "answers a Design question itself inside a 10x scope, where the unscoped run forwards it"
-            $ [ line
-              | state <- [atConfirm, inTenXScope]
-              , let (_, _, line) = byRow state Design (oneLine "which store?")
-              ]
-                `shouldBe` [askUser, "ANSWER yourself"]
 
         it "leaves a Pick question to the run itself" $
             byRow atImplement Pick (oneLine "which rows?")
@@ -1366,7 +1397,7 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "refuses to send the user a question the run's row must answer itself" $
             ownAsk atImplement (QId run 1) ToUser Fact (oneLine "which file?") mempty
-                `shouldBe` Left (MustAnswer Lead Fact)
+                `shouldBe` Left (MustAnswer (QId run 1) Lead Fact)
   where
     -- The user reads the question as the turn's last text, so no tool call may follow it;
     -- the line names how to record the answer, under the question's id.
@@ -1396,9 +1427,6 @@ spec = describe "State.Protocol.Advice" $ do
     slicesAwait = StateName "implementers"
     confirmStep = StateName "confirm"
     atImplement = runAt (knobs Balanced <> take 15 happyPath)
-    -- An engineer run inlining 10x, at the scope's first state.
-    inTenXScope =
-        either (error . show) id (replay (scopedIn "10x" tenX) (logOf (started :| [])))
     atConfirm = runAt (knobs Balanced <> take 11 happyPath)
     fewer = corrected "fewer files, one module"
     shownFewer = "Re-plan for: fewer files, one module"
@@ -1423,6 +1451,7 @@ spec = describe "State.Protocol.Advice" $ do
         spawnedIn "gather"
             <> [ SpanStarted
                     ( SpanStart
+                        (AgentRole "researcher")
                         (AgentRole "researcher")
                         (Harness "claude-code")
                         "research"
@@ -1451,7 +1480,8 @@ spec = describe "State.Protocol.Advice" $ do
     goOn = Question (QId run 100) Stuck (oneLine "go on?")
     -- What @state next@ explains at the gather's pick.
     gatherPick =
-        [ "at gather: a branch you pick - take one option below, then state next"
+        [ "at gather: a branch you pick"
+        , "next: take one option below, then state next"
         , "options:"
         , "  state record gather.enough - on to gather/researchers"
         , "  state record gather.interview - on to interview"
@@ -1546,6 +1576,26 @@ genFacts =
         <*> pure []
         <*> pure Nothing
 
+{- | A fan-out's run over these tasks: children spawned, restarts, resumes,
+hand-backs and task moves on few ids, keeping those the fold accepts.
+-}
+genFanOutEvents :: NonEmpty Task -> Gen [Event]
+genFanOutEvents tasks = do
+    drawn <- Gen.list (Range.linear 0 30) event
+    pure (foldl accepted [] drawn)
+  where
+    child = Gen.element ["c1", "c2", "c3", "c4"]
+    task = Gen.element ["t1", "t2"]
+    event =
+        Gen.choice
+            [ Spawned <$> (childOf <$> child <*> task)
+            , pure Restarted
+            , Resumed . runId <$> child <*> pure Nothing
+            , HandedBack . runId <$> child <*> pure Nothing <*> genSaid
+            , TaskMoved . refTo <$> task <*> genTaskState
+            ]
+    accepted kept e = either (const kept) (const (kept <> [e])) (tenXReplay tasks (kept <> [e]))
+
 genPullRequest :: Gen PullRequest
 genPullRequest =
     PullRequest
@@ -1571,3 +1621,37 @@ confirming = \case
     ByRole parent shape _ -> ByRole parent shape ChildConfirms
     ByUser shape -> ByUser shape
     ByCaller shape -> ByCaller shape
+
+handingBack :: Expected -> Bool
+handingBack = \case
+    HandsBack _ -> True
+    Spawns _ -> False
+    RunsState _ -> False
+    RunsShell _ -> False
+    EndsTurn -> False
+    AsksUser -> False
+    Resumes _ -> False
+
+{- | Whether a call is of the kind a delivered line's words name by their
+token: a hand-back and a resume by their second word too.
+-}
+fits :: [Text] -> Expected -> Bool
+fits line = \case
+    Spawns _ -> token == ["SPAWN"]
+    RunsState sub -> token == ["RUN"] || (token == ["ASK"] && sub == "ask")
+    RunsShell _ -> token `elem` [["RUN"], ["AWAIT"]]
+    EndsTurn -> token `elem` map pure ["RUN", "PARKED", "AWAIT", "STOP", "DONE"]
+    AsksUser -> token == ["ASK"]
+    HandsBack word -> take 2 line == ["HANDBACK", tokenWordText word]
+    Resumes child -> take 2 line == ["RESUME", runIdText child]
+  where
+    token = take 1 line
+
+-- | A run's flow that names no PR: a lead, or a review of a base branch.
+genFlowNamingNoPr :: Gen RunFlow
+genFlowNamingNoPr = Gen.filter namesNoPr genRunFlow
+  where
+    namesNoPr = \case
+        Leads _ -> True
+        Reviews (ReviewsPr _) -> False
+        Reviews (ReviewsFrom _) -> True

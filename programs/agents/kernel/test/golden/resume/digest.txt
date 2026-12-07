@@ -1,0 +1,31 @@
+Your context size prints right below this packet.
+resume run 00010203 (engineer), active at fuel, fuel max
+take over: state init --resume 00010203   (takes run 00010203 over, binds this session)
+
+core [1.0]: printed below, ~95 tok
+goal: digest the logs
+handover 00010203:12 (context): half
+next:
+  1. go on
+where:
+  worktree: /work   repo: none
+  pr: none yet
+  notes dir: /notes
+labels: digest 5 (last 00010203:11)
+  load: state sql "select seq, type, data from events where run_id = '00010203' and seq in (select event_seq from labels where run_id = '00010203' and label = 'digest') order by seq"
+plan 00010203:3 /work/plan.md ~3 tok: the plan
+  digest  ~7  state artifact show 00010203:11
+  digest  ~7  state artifact show 00010203:6
+
+useful [0.5]: load on demand
+  ci-logs.txt  BIG  ~12k  state artifact show 00010203:10
+    digest  stale   ~7    state artifact show 00010203:8
+
+archive [0.0]: 2 items and 12 events, ~1.1k tok
+  state dump 00010203
+
+How to load:
+- Read every core item now: ~95 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.

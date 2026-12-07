@@ -11,6 +11,7 @@ import State.Protocol.Hook (Gate (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..))
 import State.Run.EventGen (genRunId, runId)
 import State.Run.RunGen (loadSteps)
+import State.Step.Artifact (shellWord)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -120,6 +121,25 @@ spec = describe "routing a shell command's state calls" $ do
                 (.dir)
                 (stateCalls steps "/" ("cd '/" <> Text.pack dir <> "' && state next"))
                 === ["/" <> dir]
+
+        it "a_shell_word_reads_back_whole_line_breaks_and_quotes_included" . hedgehog $ do
+            word <-
+                forAll
+                    ( Text.pack
+                        <$> Gen.string
+                            (Range.linear 0 20)
+                            (Gen.frequency [(3, Gen.element ("\n'\"\\$ " :: String)), (7, Gen.unicode)])
+                    )
+            fmap (map (.tokens)) (segments ("state " <> shellWord word))
+                === Just [["state", word]]
+
+    describe "whether a command calls state"
+        $ it
+            "finds a state call in any simple command, never as another command's argument"
+        $ map
+            callsState
+            ["state next", "cd /x && state next", "state nonsense", "ls", "echo state"]
+            `shouldBe` [True, True, True, False, False]
 
     describe "the verdict" $ do
         let bound = runId "0a1b2c3d"
@@ -242,7 +262,7 @@ initSpec = describe "a state init with a command after it" $ do
             "cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 && state record fuel.set max && state next"
             `shouldBe` Just
                 ( "state init: state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 is followed by another command - a later command can fail the call or cut the run line init prints\n"
-                    <> "fix: run state init alone: it binds you only when its call succeeds; then follow the lines it prints\n"
+                    <> "fix: cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7  # run state init alone: it binds you only when its call succeeds; then follow the lines it prints\n"
                 )
 
     it "denies a piped init, a listed one and a chained resume" $
@@ -283,7 +303,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         writes =
             [Edits (Just "/w/a.hs"), Writes (Just "/w/b.md"), Spawns Nothing Nothing]
                 <> map RunsShell recordedCommands
-        initFix = "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+        initFix = "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"\n"
     it "denies a typed /engineer's edit, naming the init that starts its run" $
         gate engineer Nothing (Edits (Just "/w/a.hs"))
             `shouldBe` Just
@@ -295,7 +315,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         gate engineer (Just (runId "0a1b2c3d")) (Edits (Just "/w/a.hs"))
             `shouldSatisfy` maybe
                 False
-                ( "fix: state init --resume 0a1b2c3d takes run 0a1b2c3d over and binds this session; run state init alone: it binds you only when its call succeeds, and a piped or filtered init binds none; a new run: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/\n"
+                ( "fix: state init --resume 0a1b2c3d  # takes run 0a1b2c3d over and binds this session; run state init alone: it binds you only when its call succeeds, and a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
                     `Text.isSuffixOf`
                 )
 
@@ -315,7 +335,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
             `shouldSatisfy` all
                 ( maybe
                     False
-                    ( "fix: state init --notes \"$PWD\" --flow 10x, in the run directory Intake or Resume names\n"
+                    ( "fix: state init --notes \"$PWD\" --flow 10x  # in the run directory Intake or Resume names\n"
                         `Text.isSuffixOf`
                     )
                 )
@@ -325,7 +345,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
             `shouldSatisfy` all
                 ( maybe
                     False
-                    ( "fix: state init --notes /tmp/architect-<owner>-<repo>-<slug>/ --flow architect\n"
+                    ( "fix: state init --notes \"/tmp/architect-<owner>-<repo>-<slug>/\" --flow architect\n"
                         `Text.isSuffixOf`
                     )
                 )

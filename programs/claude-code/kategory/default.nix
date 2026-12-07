@@ -26,6 +26,8 @@
   gh ? pkgs.gh,
   # flags -> claude-relay starting its sessions with them (../relay).
   mkRelay,
+  # The grep -E pattern a ~/.claude path hits: relocate.sh fails on one left.
+  homePathPattern,
 }:
 
 let
@@ -114,7 +116,7 @@ let
           ++ home.roles roleSources
         )
       )
-    } "$out" ${configDir}
+    } "$out" ${configDir} ${lib.escapeShellArg homePathPattern}
   '';
 in
 shellCheck.writeShellApplication {

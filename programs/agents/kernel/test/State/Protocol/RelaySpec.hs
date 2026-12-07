@@ -5,10 +5,13 @@ import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing)
-import Hedgehog (Gen, assert, cover, forAll, (===))
+import Data.Maybe (isJust, isNothing, mapMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen, annotateShow, assert, cover, failure, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
 import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Protocol.Relay
@@ -33,6 +36,7 @@ import State.Run.EventGen (
     genTaskRef,
     genText,
     genVerbatim,
+    genWorker,
     line,
  )
 import State.Run.Fold (Standing (..))
@@ -62,7 +66,8 @@ spec = describe "State.Protocol.Relay" $ do
         it "never relays while an agent is at work" . hedgehog $ do
             standing <- forAll genStanding
             events <- forAll genLog
-            assert (not (granted (relay standing Busy events)))
+            agents <- forAll genAtWork
+            assert (not (granted (relay standing (Busy agents) events)))
 
         it "never relays a run past its 50th handover" . hedgehog $ do
             standing <- forAll genStanding
@@ -107,10 +112,11 @@ spec = describe "State.Protocol.Relay" $ do
             events <- forAll genLog
             handover <- forAll genHandover
             successor <- forAll genSuccessor
+            agents <- forAll genAtWork
             let busy = events <> [handover]
-                first = relayLogged successor (relay RunActive Busy busy) busy
+                first = relayLogged successor (relay RunActive (Busy agents) busy) busy
                 again = busy <> map SelfResumed first
-            relayLogged successor (relay RunActive Busy again) again === []
+            relayLogged successor (relay RunActive (Busy agents) again) again === []
 
         it "relays nothing before any handover" $
             relay RunActive Drained [] `shouldBe` NothingToRelay
@@ -295,7 +301,33 @@ spec = describe "State.Protocol.Relay" $ do
                 , (Just (AgentRole "reviewer"), other)
                 ]
                 $ \(role, expected) -> limitsFor table role `shouldBe` expected
+    describe "contextLine" $ do
+        it "shows a context below the warn limit and its room" $
+            contextLine (Tokens 400000) (Tokens 189000)
+                `shouldBe` "context 189k · stop 400k · room 211k\n"
+        it "shows no room past the hard stop" $
+            contextLine (Tokens 300000) (Tokens 312400)
+                `shouldBe` "context 312k · stop 300k · room 0k\n"
+        it "floors each number to whole k, so the three add up" $
+            contextLine (Tokens 350999) (Tokens 189999)
+                `shouldBe` "context 189k · stop 350k · room 161k\n"
+        it
+            "shows each size within 1k below it, and room that fills the context up to the stop"
+            . hedgehog
+            $ do
+                stop <- forAll (Gen.integral (Range.linear 0 700000))
+                context <- forAll (Gen.integral (Range.linear 0 700000))
+                case shownK (contextLine (Tokens stop) (Tokens context)) of
+                    [contextK, stopK, room] -> do
+                        cover 10 "past the stop" (stopK <= contextK)
+                        assert (contextK * 1000 <= context && context < contextK * 1000 + 1000)
+                        assert (stopK * 1000 <= stop && stop < stopK * 1000 + 1000)
+                        contextK + room === max stopK contextK
+                    shown -> annotateShow shown >> failure
   where
+    -- The numbers a context line shows, in order, each in k.
+    shownK :: Text -> [Natural]
+    shownK = mapMaybe (fmap (read . Text.unpack) . Text.stripSuffix "k") . Text.words
     granted = \case
         Relay _ -> True
         Refuse _ -> False
@@ -343,6 +375,7 @@ leadSpawn role =
     SpanStarted
         SpanStart
             { role
+            , family = role
             , harness = Harness "claude-code"
             , brief = "Work."
             , parent = Nothing
@@ -359,7 +392,13 @@ genHandover =
             )
 
 genDrain :: Gen Drain
-genDrain = Gen.element [Drained, Busy]
+genDrain = Gen.choice [pure Drained, Busy <$> genAtWork]
+
+genAtWork :: Gen (NonEmpty AtWork)
+genAtWork =
+    Gen.nonEmpty
+        (Range.linear 1 3)
+        (Gen.choice [WorkerAtWork <$> genWorker, ChildLeadAtWork <$> genTaskId])
 
 genRole :: Gen AgentRole
 genRole =

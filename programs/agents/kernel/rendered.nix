@@ -5,8 +5,7 @@
 # would rebuild the installed `state` on every prose edit.
 #
 # A table or quoted block must stand alone: blank lines around it, so a row
-# added or dropped beside it fails too. The Fuel rows sit apart in their
-# table, so each must be a whole line of it. An init line sits inline in a
+# added or dropped beside it fails too. An init line sits inline in a
 # sentence, so it need only appear as a whole code span.
 {
   pkgs,
@@ -15,9 +14,11 @@
   engineer,
   tenX,
   architect,
-  chief,
-  review,
-  fuel,
+  # Each Fuel role's SKILL.md or role.md, by role: it pastes the role's rows,
+  # and the review-lead's role.md its flow's states and init line.
+  fuelSkills,
+  # The instructions every agent loads.
+  agent,
   # The harness docs' flow page, which embeds each flow's diagram.
   flows,
 }:
@@ -32,14 +33,6 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
     [[ $text == *"$want"* ]] || fail "$1" "$2" rendered
   }
 
-  # Each rendered line, as a whole line of the file.
-  lines() {
-    state render $2 > rendered
-    while IFS= read -r line; do
-      grep -Fxq -- "$line" "$1" || fail "$1" "$2" rendered
-    done < rendered
-  }
-
   # The rendered line as a whole code span, anywhere in the file.
   inline() {
     state render $2 > rendered
@@ -50,25 +43,24 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   block ${engineer}/SKILL.md hooks
   block ${tenX}/SKILL.md hooks
   block ${architect}/SKILL.md hooks
-  block ${chief}/SKILL.md hooks
   block ${engineer}/references/blockers.md stop-rule
   block ${engineer}/references/blockers.md plan-wrong
   block ${engineer}/references/blockers.md kinds
   block ${tenX}/SKILL.md "states --flow 10x"
   block ${tenX}/SKILL.md kinds
-  lines ${fuel} fuel
+  ${pkgs.lib.concatLines (
+    pkgs.lib.mapAttrsToList (role: skill: ''block ${skill} "fuel --role ${role}"'') fuelSkills
+  )}
+  block ${agent} gaps
   inline ${engineer}/SKILL.md "init --flow engineer"
   inline ${tenX}/SKILL.md "init --flow 10x"
   block ${architect}/SKILL.md "states --flow architect"
   inline ${architect}/SKILL.md "init --flow architect"
-  block ${chief}/SKILL.md "states --flow chief"
-  inline ${chief}/SKILL.md "init --flow chief"
-  block ${review}/SKILL.md "states --flow review"
-  inline ${review}/SKILL.md "init --flow review"
+  block ${fuelSkills.review-lead} "states --flow review"
+  inline ${fuelSkills.review-lead} "init --flow review"
   block ${flows} "mermaid --flow engineer"
   block ${flows} "mermaid --flow 10x"
   block ${flows} "mermaid --flow architect"
-  block ${flows} "mermaid --flow chief"
   block ${flows} "mermaid --flow review"
   touch "$out"
 ''

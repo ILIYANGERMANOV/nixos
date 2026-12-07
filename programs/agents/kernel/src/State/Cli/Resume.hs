@@ -1,15 +1,24 @@
-{- | @state resume@'s packet (#552's Appendix B section E): what a fresh
-agent needs to take a run up again, key facts inline and large content as a
-reference with the command that loads it. A pure function of the run's log,
-so the same log prints the same bytes, and the log cut at @--until k@ prints
-the packet as it was after line @k@.
+{- | @state resume@'s packet (#552's Appendix B section E, tiered by #651):
+what a fresh agent needs to take a run up again. Core is printed in full:
+every kernel fact, then the core notes and files. Every useful item is one
+line with its cost and the command that loads it; the archive is a count.
+A pure function of the run's log, so the same log prints the same bytes,
+and the log cut at @--until k@ prints the packet as it was after line @k@.
 
-Each section is one function of the 'Input', in the order 'sections' lists:
-a new section is one more entry there.
+Each kernel fact is one function of the 'Input', in the order 'kernelFacts'
+lists: a new one is one more entry there. The items and their costs are
+"State.Cli.Packet"'s index.
 -}
 module State.Cli.Resume (
     Input (..),
+    coreFiles,
+    ContextCall (..),
+    contextCalls,
+    contextObserved,
+    itemLoad,
+    loadedItems,
     packet,
+    tieredIndex,
     Missing (..),
     missingOf,
     missingFix,
@@ -23,19 +32,17 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
-import Data.Ord (Down (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
 import Numeric.Natural (Natural)
 import State.Artifact (
     Artifact (..),
+    Blob (..),
     FileArtifact (..),
-    FileKind,
     FileRef (..),
-    Size (..),
     absPathText,
     fileKindText,
-    newest,
     snapshotted,
     uriText,
     urlKindText,
@@ -44,7 +51,35 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (roleText)
 import State.Category.Fuel (fuelName)
 import State.Category.Step (SomeOutcome (..), stateNameText)
-import State.Cli.Command (pathWord, reopenInit, resumeInit)
+import State.Cli.Command (
+    Command (HandOver, InitResume, Resume, ShowArtifact, Sql),
+    pathWord,
+    reopenInit,
+    resumeInit,
+    sqlLoad,
+    sqlText,
+ )
+import State.Cli.Packet (
+    Cost (..),
+    Digest (..),
+    Freshness (..),
+    Item (..),
+    ItemRef (..),
+    Note (..),
+    Span (..),
+    big,
+    bigCutoff,
+    coreBudget,
+    coreTokens,
+    costTokens,
+    digestLabel,
+    itemSeq,
+    lastMaybe,
+    overBudget,
+    tokensText,
+ )
+import State.Cli.Packet qualified as Packet
+import State.Cli.Route qualified as Route
 import State.Cli.View (
     answerLine,
     epicRow,
@@ -53,6 +88,7 @@ import State.Cli.View (
     pendingLines,
     section,
  )
+import State.Protocol.Hook (Called (..), Claim (..), latestClaim)
 import State.Run.Ask (
     Principal (..),
     Question (..),
@@ -125,7 +161,10 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
+import State.Run.Observation (Observation (..), observationType)
+import State.Run.SelfResume (Tokens (..))
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
+import State.Run.Tier (Tier (..), tierFlag, tierPriority, tierText)
 import State.Run.Work (
     Breakdown (..),
     ChildRun (..),
@@ -140,6 +179,8 @@ import State.Show (jsonText, timeText, tshow)
 import State.Step.Artifact (baseText, epicNameText, nonBlankText)
 import State.Step.Catalog (AnyOutcome (..), Layer (..))
 import State.Step.Plan (Outcome (..))
+import State.Table (Steps)
+import System.FilePath (takeFileName)
 
 {- | A run's log as the packet reads it. The shell cuts the log at
 @--until@ before it replays it, so this one log feeds every section.
@@ -151,7 +192,131 @@ data Input = Input
     -- ^ The run's log, voids and the lines they name still in.
     , notesDirs :: Map RunId FilePath
     -- ^ Each child run's notes dir, from its own first line.
+    , bodies :: Map Natural Blob
+    -- ^ The stored bytes of each core file, by its seq: what core prints in full.
+    , logBytes :: Natural
+    -- ^ The bytes @state dump@ prints of the log: what the archive costs to load.
     }
+
+{- | The core files whose stored bytes the packet prints in full, by seq:
+the shell loads their bytes into 'bodies'.
+-}
+coreFiles :: RunState -> NonEmpty Envelope -> [(Natural, FileArtifact)]
+coreFiles state logged =
+    [ (n, file)
+    | item <- Packet.index state.tiers (fst (unvoided (toList logged)))
+    , item.tier == Core
+    , FileItem n file <- [item.ref]
+    , snapshotted file.kind file.ref.size
+    ]
+
+-- | What a lead's tool call may tell of its context, read off the call alone.
+data ContextCall = HandoverCall | ResumeCall | LoadCall
+    deriving stock (Eq, Show)
+
+{- | What this call may tell ('contextObserved'): none for most calls, so
+the hook reads no log for them.
+-}
+contextCalls :: Steps -> Called -> [ContextCall]
+contextCalls steps = \case
+    CalledRead _ -> [LoadCall]
+    CalledShell command ->
+        concat
+            [ [HandoverCall | HandOver {} <- [c]]
+                <> [ResumeCall | InitResume {} <- [c]]
+                <> [ResumeCall | Resume {} <- [c]]
+                <> [LoadCall | ShowArtifact _ <- [c]]
+                <> [LoadCall | Sql _ <- [c]]
+            | c <- stateCalls steps command
+            ]
+    CalledTool _ -> []
+
+{- | What a lead's tool call at this context size tells of its run, from the
+run's kept lines: the context it handed over at, its successor's when it
+took the run up, and the indexed items it loaded.
+
+Both are told only to the session whose claim of the run is the latest.
+The handover's is logged once after a @handed_over@ since that claim, so a
+refused handover logs nothing, nor a predecessor's handover read as the
+caller's. A resume's is logged once after the claim: the size at session
+start, before the packet lands, as the call that prints it was sent
+without it.
+-}
+contextObserved ::
+    Steps ->
+    Maybe SessionId ->
+    RunState ->
+    [Envelope] ->
+    Called ->
+    Tokens ->
+    [Observation]
+contextObserved steps session state logged called tokens =
+    [ HandoverContext tokens
+    | HandoverCall `elem` calls
+    , claim <- own
+    , Just handedOver <-
+        [ lastMaybe
+            [ line.seq
+            | line <- logged
+            , line.seq > claim.seq
+            , HandedOver _ <- [line.event]
+            ]
+        ]
+    , noneSince handedOver (HandoverContext tokens)
+    ]
+        <> [ ResumeContext tokens
+           | ResumeCall `elem` calls
+           , claim <- own
+           , noneSince claim.seq (ResumeContext tokens)
+           ]
+        <> [ ItemLoaded (itemSeq item.ref) cost
+           | LoadCall `elem` calls
+           , item <- loadedItems steps state.run (Packet.index state.tiers logged) called
+           , Sized cost <- [item.cost]
+           ]
+  where
+    calls = contextCalls steps called
+    own = [claim | Just claim <- [latestClaim logged], Just claim.session == session]
+    -- No observation of this one's type was logged after this seq.
+    noneSince from seen =
+        null
+            [ ()
+            | line <- logged
+            , line.seq > from
+            , Observed other <- [line.event]
+            , observationType other == observationType seen
+            ]
+
+{- | The indexed items a tool's call loaded, matched against the command the
+packet prints for each ('itemLoad'), both parsed as a shell runs them: a
+@state sql@ of the very query or a @state artifact show@ of the very seq. A
+read of a file item's path loads it too, its bytes stored or not. A core
+item is in the packet already and a URL has no cost: neither is a load. A
+query written any other way, or a path through @..@ or a symlink, misses.
+-}
+loadedItems :: Steps -> RunId -> [Item] -> Called -> [Item]
+loadedItems steps run items called =
+    [ item
+    | item <- items
+    , item.tier /= Core
+    , case called of
+        CalledRead path -> path `elem` [file.ref.path | FileItem _ file <- [item.ref]]
+        CalledShell command ->
+            let (queries, shown) = loads (itemLoad run item.ref)
+                (calledQueries, calledShown) = loads command
+             in any (`elem` calledQueries) queries || any (`elem` calledShown) shown
+        CalledTool _ -> False
+    , Sized _ <- [item.cost]
+    ]
+  where
+    -- The queries and the artifacts a command's @state@ calls load.
+    loads command =
+        let parsed = stateCalls steps command
+         in ([q | Sql q <- parsed], [ref | ShowArtifact ref <- parsed])
+
+-- | The @state@ calls of a shell command that parse, in order.
+stateCalls :: Steps -> Text -> [Command]
+stateCalls steps command = [c | (_, _, c, _) <- Route.stateCommands steps Nothing command]
 
 {- | What a handover's packet lacks for a fresh agent to go on, each filled
 by the command 'missingFix' names.
@@ -167,8 +332,7 @@ data Missing
 
 {- | What the run's packet lacks, goal first. A plan is due once the run took
 its plan step's outcome ('PlanDone'), which names the plan's path: a run
-before it has none yet, and one whose plan came another way (a chief's
-plan URL) has no plan file to register.
+before it has none yet.
 -}
 missingOf :: (Foldable t) => RunState -> t Envelope -> [Missing]
 missingOf state logged =
@@ -209,7 +373,6 @@ planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     ReviewRunLayer -> Nothing
     ShipLayer -> Nothing
     TicketLayer -> Nothing
-    RequestLayer -> Nothing
     FanLayer -> Nothing
     PickLayer -> Nothing
     FuelLayer -> Nothing
@@ -219,27 +382,62 @@ missingFix :: Missing -> Text
 missingFix = \case
     NoGoal -> "state record instructed goal '<the user's request, word for word>'"
     NoPlan path ->
-        "state artifact " <> pathWord path <> " --kind " <> fileKindText Artifact.Plan
+        "state artifact "
+            <> pathWord path
+            <> " --kind "
+            <> fileKindText Artifact.Plan
+            <> " "
+            <> tierFlag Core
 
--- | The packet's lines, as @state resume@ prints them.
-packet :: Input -> Text
-packet input = Text.unlines (concatMap ($ input) sections)
-
-{- | The packet's sections, what a fresh agent acts on first: who and where
-it is, what the user asked, what the last agent handed over and what
-happened since, then the decisions and what is still open, then the map of
-what to load on demand. An empty one prints nothing.
+{- | The packet's lines, as @state resume@ prints them: the line the context
+size prints under, who and where the run is, then each tier, most important
+first, then the rule for loading them.
 -}
-sections :: [Input -> [Text]]
-sections =
-    [ header
-    , takeOver
-    , goal
+packet :: Input -> Text
+packet input =
+    Text.unlines
+        ( "Your context size prints right below this packet."
+            : header input
+                <> takeOver input
+                <> tieredIndex input
+                <> loadingRule (coreTokens (factsTokens input) (itemsOf input))
+        )
+
+{- | The packet's tiers, most important first: core in full, each useful item
+a line, the archive a count. What a context handover shows before it is
+taken, so the leaving agent retiers what its successor would load.
+-}
+tieredIndex :: Input -> [Text]
+tieredIndex input =
+    coreTier input items (factsOf input) (factsTokens input)
+        <> usefulTier input items
+        <> archiveTier input items
+  where
+    items = itemsOf input
+
+-- | The run's items, tiered ("State.Cli.Packet").
+itemsOf :: Input -> [Item]
+itemsOf input = Packet.index input.state.tiers (kept input)
+
+-- | The kernel's facts, the first of core.
+factsOf :: Input -> [Text]
+factsOf input = concatMap ($ input) kernelFacts
+
+factsTokens :: Input -> Tokens
+factsTokens = Packet.textCost . Text.unlines . factsOf
+
+{- | The kernel's facts, core by kind, what a fresh agent acts on first:
+what the user asked, what the last agent handed over and what happened
+since, where the run works, then the decisions and what is still open. An
+empty one prints nothing.
+-}
+kernelFacts :: [Input -> [Text]]
+kernelFacts =
+    [ goal
     , instructions
     , handover
     , sinceHandover
     , place
-    , readFirst
     , owed
     , epics
     , tasks
@@ -249,18 +447,223 @@ sections =
     , openWorkers
     , openGaps
     , stopgaps
-    , notesByTopic
     , labels
-    , \input ->
-        ""
-            : "context map (load on demand, or in a subagent):"
-            : concatMap ($ input) contextMap
+    , childRuns
+    , sessions
     , liveState
     ]
 
--- | The context map's parts: each lists every item, uncapped.
-contextMap :: [Input -> [Text]]
-contextMap = [files, urls, childRuns, sessions, spans, rawLog]
+{- | Core, in full: the kernel facts, then each core item, then, past the
+soft budget, the items to demote, each with the command that does.
+-}
+coreTier :: Input -> [Item] -> [Text] -> Tokens -> [Text]
+coreTier input items facts factsCost =
+    [ ""
+    , tierTitle Core
+        <> ": printed below, "
+        <> tokensText (coreTokens factsCost items)
+        <> " tok"
+    ]
+        <> facts
+        <> concatMap (coreItem input) [item | item <- items, item.tier == Core]
+        <> case overBudget factsCost items of
+            [] -> []
+            demoted ->
+                ( "core is over its soft budget of "
+                    <> tokensText coreBudget
+                    <> " tok. Demote what you do not need now:"
+                )
+                    : map
+                        ("  " <>)
+                        ( table
+                            [ [ itemName item.ref
+                              , costText item.cost
+                              , "state retier "
+                                    <> tshow (itemSeq item.ref)
+                                    <> " "
+                                    <> tierFlag Useful
+                              ]
+                            | item <- demoted
+                            ]
+                        )
+
+{- | A core item in full: a note's text, a file's stored bytes, a URL. A file
+whose bytes the run never stored prints its line and the command that loads it.
+Its digests follow, a line each.
+-}
+coreItem :: Input -> Item -> [Text]
+coreItem input item = coreBody input item <> table (map (digestRow input) item.digests)
+
+coreBody :: Input -> Item -> [Text]
+coreBody input item = case item.ref of
+    NoteItem n note ->
+        block
+            ( "note "
+                <> quoted note.topic
+                <> bigMark item.cost
+                <> " "
+                <> here input n
+                <> ":"
+            )
+            note.text
+    FileItem n file -> case Map.lookup n input.bodies of
+        Just (Blob bytes) ->
+            block
+                ( Text.unwords
+                    [ fileKindText file.kind
+                    , here input n
+                    , Text.pack (absPathText file.ref.path) <> bigMark item.cost
+                    , costText item.cost
+                    , "tok:"
+                    ]
+                )
+                (decodeUtf8Lenient bytes)
+        Nothing -> table [itemRow input item]
+    UrlItem n kind uri -> [Text.unwords [urlKindText kind, here input n, uriText uri]]
+    SpanItem _ -> table [itemRow input item]
+
+{- | Each useful item, one line each, with its cost and the command that
+loads it, and its digests indented under it.
+-}
+usefulTier :: Input -> [Item] -> [Text]
+usefulTier input items = case concat
+    [ itemRow input item : map (digestRow input) item.digests
+    | item <- items
+    , item.tier == Useful
+    ] of
+    [] -> ["", tierTitle Useful <> ": none"]
+    rows -> "" : (tierTitle Useful <> ": load on demand") : map ("  " <>) (table rows)
+
+{- | The archive: how many items and log lines, what they cost and the one
+command that loads the log. Archived notes and spans are in the log; an
+archived file's bytes are not, so its cost adds to the log's. An archived
+item's digests count as items too.
+-}
+archiveTier :: Input -> [Item] -> [Text]
+archiveTier input items =
+    [ ""
+    , tierTitle Archive
+        <> ": "
+        <> tshow (length archived + length digests)
+        <> " items and "
+        <> tshow (length input.logged)
+        <> " events, "
+        <> tokensText
+            ( Tokens
+                ( logCost
+                    + sum [costTokens i.cost | i <- archived, FileItem {} <- [i.ref]]
+                    + sum [(Packet.fileCost d.file).tokenCount | d <- digests]
+                )
+            )
+        <> " tok"
+    , "  state dump " <> runIdText input.state.run
+    ]
+  where
+    archived = [item | item <- items, item.tier == Archive]
+    digests = concatMap (.digests) archived
+    logCost = (Packet.cost input.logBytes).tokenCount
+
+-- | How to load the tiers, with this run's core cost, budget and BIG cutoff.
+loadingRule :: Tokens -> [Text]
+loadingRule core =
+    [ ""
+    , "How to load:"
+    , "- Read every core item now: "
+        <> tokensText core
+        <> " tok, against a soft budget of "
+        <> tokensText coreBudget
+        <> " tok."
+    , "- Load a useful item when your task touches its topic."
+    , "- BIG = over "
+        <> tokensText bigCutoff
+        <> " tok: read its digest, or have a researcher make one"
+    , "  and register it with `state artifact <path> --kind "
+        <> fileKindText Artifact.Research
+        <> " --label "
+        <> runLabelText digestLabel
+        <> " --from <seq> "
+        <> tierFlag Useful
+        <> "`."
+    ]
+
+-- | A tier's section title, with its weight.
+tierTitle :: Tier -> Text
+tierTitle tier = tierText tier <> " [" <> tierPriority tier <> "]"
+
+-- | An item's line: its name, BIG when it is, its cost and the command that loads it.
+itemRow :: Input -> Item -> [Text]
+itemRow input item =
+    [ itemName item.ref <> bigMark item.cost
+    , costText item.cost
+    , itemLoad input.state.run item.ref
+    ]
+
+{- | A digest's line under its item: BIG when it is, stale when its source
+has a newer snapshot.
+-}
+digestRow :: Input -> Digest -> [Text]
+digestRow input d =
+    [ "  "
+        <> runLabelText digestLabel
+        <> bigMark (Sized tokens)
+        <> case d.freshness of
+            Fresh -> ""
+            Stale -> "  stale"
+    , tokensText tokens
+    , fileLoad input.state.run d.seq d.file
+    ]
+  where
+    tokens = Packet.fileCost d.file
+
+-- | The mark after a name that costs over 'bigCutoff', else nothing.
+bigMark :: Cost -> Text
+bigMark = \case
+    Sized tokens | big tokens -> "  BIG"
+    Sized _ -> ""
+    Unsized -> ""
+
+-- | What an item is, in a few words.
+itemName :: ItemRef -> Text
+itemName = \case
+    NoteItem _ note -> "note " <> quoted note.topic
+    FileItem _ file -> Text.pack (takeFileName (absPathText file.ref.path))
+    UrlItem _ kind _ -> urlKindText kind
+    SpanItem s -> "span " <> roleText s.role <> " " <> tshow s.spanId.spanSeq
+
+{- | The command that loads an item: a file whose bytes the run never stored
+is read at its path, a URL fetched.
+-}
+itemLoad :: RunId -> ItemRef -> Text
+itemLoad runId = \case
+    NoteItem n _ ->
+        sqlLoad
+            ("select text from notes where run_id = " <> run <> " and id = " <> tshow n)
+    FileItem n file -> fileLoad runId n file
+    UrlItem _ _ uri -> uriText uri
+    SpanItem s ->
+        sqlLoad
+            ( "select brief, handback from spans where run_id = "
+                <> run
+                <> " and id = "
+                <> tshow s.spanId.spanSeq
+            )
+  where
+    run = sqlText (runIdText runId)
+
+-- | The command that loads a file: its stored bytes, else its path.
+fileLoad :: RunId -> Natural -> FileArtifact -> Text
+fileLoad runId n file
+    | snapshotted file.kind file.ref.size =
+        "state artifact show " <> numberedText runId n
+    | otherwise = "read " <> pathWord (absPathText file.ref.path)
+
+costText :: Cost -> Text
+costText = \case
+    Sized tokens -> tokensText tokens
+    Unsized -> "-"
+
+quoted :: Text -> Text
+quoted = jsonText . String
 
 -- | The run, its role (the flow it leads), where it stands and its Fuel.
 header :: Input -> [Text]
@@ -405,43 +808,6 @@ sinceHandover input = case lastHandover input of
                    , asking.question.qid `elem` [p.asking.question.qid | p <- input.state.pending]
                    ]
             )
-
-{- | The plan and the notes, newest snapshot of each path, oldest first: what
-a fresh agent reads before it acts, each with the command that loads it.
--}
-readFirst :: Input -> [Text]
-readFirst input =
-    section
-        "read first:"
-        [ fileFacts input file <> foldMap ("   load: " <>) (fileLoad input file)
-        | file@(_, registered) <- newestFiles input
-        , ReadFirst <- [packetSection registered.kind]
-        ]
-
--- | Where the packet lists a file of a kind.
-data PacketSection
-    = -- | 'readFirst': what a fresh agent reads before anything else.
-      ReadFirst
-    | -- | 'files', under the one command that loads any of them.
-      OtherFiles
-    | -- | Its session's line, not a file's.
-      SessionLine
-
-packetSection :: FileKind -> PacketSection
-packetSection = \case
-    Artifact.Plan -> ReadFirst
-    Artifact.Notes -> ReadFirst
-    Artifact.Transcript -> SessionLine
-    Artifact.Requirements -> OtherFiles
-    Artifact.TaskList -> OtherFiles
-    Artifact.Intent -> OtherFiles
-    Artifact.Brief -> OtherFiles
-    Artifact.Report -> OtherFiles
-    Artifact.Research -> OtherFiles
-    Artifact.Review -> OtherFiles
-    Artifact.PrBody -> OtherFiles
-    Artifact.Download -> OtherFiles
-    Artifact.OtherFile -> OtherFiles
 
 -- | The items only a run the user started owes or lacks: none in any other run.
 userStarted :: Principal -> [a] -> [a]
@@ -671,40 +1037,6 @@ stopgaps input =
         | (at, stopgap) <- Map.toList input.state.stopgaps
         ]
 
--- | Each topic's count of notes and its newest, newest topic first, with the command that loads its texts.
-notesByTopic :: Input -> [Text]
-notesByTopic input = case topics of
-    [] -> []
-    _ ->
-        ( "notes by topic: "
-            <> Text.intercalate
-                ", "
-                [ topic <> " " <> tshow count <> " (last " <> here input n <> ")"
-                | (topic, count, n) <- topics
-                ]
-        )
-            : [ "  load: "
-                    <> sqlLoad
-                        ( "select text from notes where run_id = '"
-                            <> runIdText input.state.run
-                            <> "' and topic = "
-                            <> sqlText topic
-                        )
-              | (topic, _, _) <- topics
-              ]
-  where
-    topics =
-        sortOn
-            (\(_, _, n) -> Down n)
-            [ (topic, length ns, maximum ns)
-            | (topic, ns) <-
-                Map.toList
-                    ( Map.fromListWith
-                        (<>)
-                        [(topic, line.seq :| []) | line <- kept input, Noted topic _ _ <- [line.event]]
-                    )
-            ]
-
 -- | Each label's count of lines and its newest, by label, with the command that loads its lines.
 labels :: Input -> [Text]
 labels input = case Map.toList (labelled (kept input)) of
@@ -737,64 +1069,11 @@ labels input = case Map.toList (labelled (kept input)) of
   where
     run = sqlText (runIdText input.state.run)
 
-{- | The newest snapshot of each other file the run registered, oldest first,
-under the one command that loads any of them. The plan and the notes are
-'readFirst''s, and a transcript is its session's line.
--}
-files :: Input -> [Text]
-files input =
-    subsection
-        "files (load: state artifact show <run:seq>, unless path only):"
-        [ fileFacts input file
-        | file@(_, registered) <- newestFiles input
-        , OtherFiles <- [packetSection registered.kind]
-        ]
-
--- | The newest snapshot of each path the run registered, oldest first.
-newestFiles :: Input -> [(Natural, FileArtifact)]
-newestFiles input = sortOn fst (Map.elems (newest (artifactsOf (kept input))))
-
-{- | A file's kind, line, path and size, whether only its path is kept, and how
-many older snapshots of its path the run holds.
--}
-fileFacts :: Input -> (Natural, FileArtifact) -> Text
-fileFacts input (n, file) =
-    Text.unwords
-        ( [ fileKindText file.kind
-          , here input n
-          , Text.pack (absPathText file.ref.path)
-          , tshow file.ref.size.bytes
-          , "bytes"
-          ]
-            <> ["path only" | Nothing <- [fileLoad input (n, file)]]
-            <> [tshow older <> " older" | older > 0]
-        )
-  where
-    older =
-        length
-            [() | (_, File f) <- artifactsOf (kept input), f.ref.path == file.ref.path]
-            - 1
-
--- | The command that prints a file's snapshot, if the run kept its bytes.
-fileLoad :: Input -> (Natural, FileArtifact) -> Maybe Text
-fileLoad input (n, file)
-    | snapshotted file.kind file.ref.size =
-        Just ("state artifact show " <> here input n)
-    | otherwise = Nothing
-
-urls :: Input -> [Text]
-urls input =
-    subsection
-        "urls"
-        [ Text.unwords [urlKindText kind, here input n, uriText uri]
-        | (n, Url kind uri) <- artifactsOf (kept input)
-        ]
-
 -- | Every child run of the run's fan-outs, with its notes dir and the command that resumes it.
 childRuns :: Input -> [Text]
 childRuns input =
-    subsection
-        "child runs"
+    section
+        "child runs:"
         ( concat
             [ [ Text.unwords
                     [ runIdText childRun.child.run
@@ -819,14 +1098,14 @@ childRuns input =
         Just (Finished _ _) -> ("finished", word ReadyWord)
         Just (AsksUp _) -> ("active", word NeedsDecisionWord)
         Just (Awaits _ _) -> ("active", word AwaitWord)
-        Just (Ended stop) -> ("stopped", Text.toLower (fst (stopToken stop.reason)))
+        Just (Ended stop) -> ("stopped", word (fst (stopToken stop.reason)))
     word = tokenWordName
 
 -- | Each harness session, as @v_sessions@ has it: from its first line in the run to its last.
 sessions :: Input -> [Text]
 sessions input =
-    subsection
-        "sessions"
+    section
+        "sessions:"
         [ Text.unwords
             [ sid
             , maybe "-" (\s -> let Harness name = s.harness in name) started
@@ -840,30 +1119,12 @@ sessions input =
         , let started = lastMaybe [s | line <- toList lines', SessionStarted s <- [line.event]]
         ]
 
--- | How many spans the run started, and the SQL that loads their briefs and hand-backs: too long to print.
-spans :: Input -> [Text]
-spans input = case spansOf (kept input) of
-    [] -> []
-    started ->
-        [ "  spans: " <> tshow (length started) <> " (briefs and hand-backs)"
-        , "    load: "
-            <> sqlLoad
-                ( "select id, agent_role, handback_token, brief, handback from spans where run_id = '"
-                    <> runIdText input.state.run
-                    <> "'"
-                )
-        ]
-
-rawLog :: Input -> [Text]
-rawLog input = ["  raw log: state dump " <> runIdText input.state.run]
-
 -- | CI and mergeable state are live GitHub reads: the run's own PR's commands.
 liveState :: Input -> [Text]
 liveState input = case recordedPr input.state of
     Nothing -> []
     Just url ->
-        [ ""
-        , "live state (not in the log): gh pr checks "
+        [ "live state (not in the log): gh pr checks "
             <> urlText url
             <> "; gh pr view "
             <> urlText url
@@ -926,10 +1187,6 @@ capped load items = case drop cap items of
 cap :: Int
 cap = 10
 
--- | A part of the context map, its items under it; none when it has none.
-subsection :: Text -> [Text] -> [Text]
-subsection title = map ("  " <>) . section title
-
 {- | Columns padded to their widest cell, two spaces apart; a row's cells
 past the header's columns trail it unpadded.
 -}
@@ -946,20 +1203,3 @@ table rows =
         ]
     cell i row = fromMaybe "" (lookup i (zip [0 ..] row))
     pad width = Text.justifyLeft width ' '
-
-{- | @state sql "<query>"@, quoted for a POSIX shell's double quotes: the
-query's own quotes stay SQL's single ones.
--}
-sqlLoad :: Text -> Text
-sqlLoad query = "state sql \"" <> Text.concatMap escape query <> "\""
-  where
-    escape c
-        | c `elem` ['"', '\\', '$', '`'] = Text.pack ['\\', c]
-        | otherwise = Text.singleton c
-
--- | A SQL string literal: single quotes, one doubled inside.
-sqlText :: Text -> Text
-sqlText raw = "'" <> Text.replace "'" "''" raw <> "'"
-
-lastMaybe :: [a] -> Maybe a
-lastMaybe = listToMaybe . reverse

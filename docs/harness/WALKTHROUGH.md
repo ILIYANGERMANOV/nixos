@@ -2,7 +2,8 @@
 
 The run `9387cd01` wrote these very docs: the task was "update the harness
 docs", and it built [PR #553](https://github.com/ILIYANGERMANOV/nixos/pull/553).
-This page follows it step by step, from its log.
+This page follows it step by step, from its log, and flags what changed up
+to #625.
 
 ```text
 fuel            ask the user: Max
@@ -13,8 +14,8 @@ notes           merge the research into one notes file
   |
 plan            write plan.md
   |
-simplify        researcher
-standards       researcher
+simplify        simplify-plan
+standards       standards-plan
 align           reviewer
   |
 present         show the plan
@@ -134,8 +135,6 @@ state next:  ASK Scope 9387cd01:2: How should the harness ADRs (0011-0022) be co
 {"seq":32,"time":"12:30:53","type":"asked","data":{"qid":"9387cd01:2","question_kind":"scope","question":"How should the harness ADRs (0011-0022) be consolidated? A) Merge ... (Recommended) B) ... C) ...","step":"gather","from":{"kind":"subagent","role":"researcher"}}
 {"seq":33,"time":"12:30:56","type":"forwarded","data":{"qid":"9387cd01:2","to":{"kind":"user"}}}
 {"seq":34,"time":"12:31:47","type":"answered","data":{"qid":"9387cd01:2","reply":"chose","answer":"A) Merge into a few current ADRs, delete absorbed files, fix links","by":{"kind":"user"}}}
-{"seq":38,"time":"12:33:30","type":"asked","data":{"qid":"9387cd01:4","question_kind":"scope","question":"WALKTHROUGH.md replays a real /chief run. ... A) Rewrite it from this very /engineer run's log ...","step":"gather","from":{"kind":"self"}}}
-{"seq":40,"time":"12:34:21","type":"answered","data":{"qid":"9387cd01:4","reply":"chose","answer":"A) Rewrite from this /engineer run's log","by":{"kind":"user"}}}
 ```
 
 One record was refused. `state ask` does not move the run to `interview`,
@@ -173,14 +172,15 @@ Read: [FLOWS: engineer](FLOWS.md#engineer).
 ## 5 Refine: simplify, standards, align
 
 ```text
-state next:  SPAWN researcher background: yes     (simplify_plan, then standards_plan)
+state next:  SPAWN simplify-plan background: yes  (simplify_plan)
+state next:  SPAWN standards-plan background: yes (standards_plan)
 state next:  SPAWN reviewer background: yes       (align_plan)
 ```
 
 - At Max the refine block always runs. The kernel took `skip_refine.run`
   itself, half a second after `plan.done`.
-- Two researchers and one reviewer each read the plan once. The hand-back
-  hook recorded each `*.done`.
+- A simplify-plan, a standards-plan and a reviewer each read the plan
+  once. The hand-back hook recorded each `*.done`.
 - Each time the lead also recorded the same `*.done`. The run had moved on
   already, so the kernel refused it. Nothing changed: the hook's line
   stands.
@@ -304,6 +304,8 @@ state next:  ASK Scope 9387cd01:6: Refactorer proposals: ... - notify the user, 
 - That work is a refactor, but the run was past it. So the lead ran
   `state override refactor "<why>"` and spawned a second refactorer.
   Its `refactor.done` moved the run to `review` again.
+- Today `refactor.done` moves the run to `spawn_review`, not `review`.
+  That step starts the child review run described below.
 
 ```json
 {"seq":87,"time":"13:21:18","type":"skip_refactor.run","data":{}}
@@ -368,8 +370,9 @@ Read: [FLOWS: the caps](FLOWS.md#the-caps),
 Described from the flow. This page was written in this very step, by the
 `fixer` the lead spawned at 13:47:24 (`seq` 127).
 
-- A `fixer` runs three steps: `describe` writes the PR text, `visual` adds
-  its pictures, `simplify_pr` makes the text plainer.
+- Three roles run three steps: a `pr-describer` writes the PR text at
+  `describe`, a `pr-visualizer` adds its pictures at `visual`, and a
+  `pr-simplifier` makes the text plainer at `simplify_pr`.
 - No Fuel skips them.
 
 Read: [FLOWS: who runs each state](FLOWS.md#who-runs-each-state).
@@ -380,7 +383,7 @@ Described from the flow; this step had not run when this page was written.
 
 - At `await_ci` the lead waits for CI: `state next` prints
   `AWAIT ci <PR>`, and the lead ends its turn until CI reports.
-- Red: `await_ci.red` goes to `fix_pr`; a `fixer` fixes CI and the run
+- Red: `await_ci.red` goes to `fix_pr`; a `ci-fixer` fixes CI and the run
   waits again.
 - Green: `await_ci.green` goes to `ready`. The lead marks the PR ready, and
   `state next` prints `DONE <url>`.

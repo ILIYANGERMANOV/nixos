@@ -70,8 +70,6 @@ mid-deploy), observability, cost. `None` if none apply>
   where you find them.
 - **Acceptance criteria** are observable: a behaviour, a command's result, a
   screen. Never "the code is clean".
-- **Trade-offs & gaps** follow
-  `~/.claude/skills/engineer/references/present.md`'s format.
 - No section is dropped. An empty one says `None`.
 
 ## Issue

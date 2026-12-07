@@ -48,9 +48,10 @@ model-invocable skill listing and each rendered subagent's frontmatter.
 The factory's `skillOverrides` hides bundled and claude.ai-synced skills by
 explicit name, `user-invocable-only` so `/name` still works, and
 `disableClaudeAiConnectors` drops the Claude Docs connector. Both are measured
-choices: none was used. `claude-code-remote` is not a connector, so `add_repo`
-and `subscribe_pr_activity` stay. `checks.claude-config` fails if a catalog
-skill lands on the hidden list.
+choices: none was used. `claude-code-remote` is not a connector: Remote
+Control's bridge mounts it. Its tools, unused, are denied with
+`mcp__claude-code-remote__*`, appended to the base deny list. `checks.claude-config`
+fails if a catalog skill lands on the hidden list or that deny is missing.
 
 ### Subagents
 
@@ -63,9 +64,11 @@ the last refactor), so flows spawn roles freely.
   Skill listing, and `omitClaudeMd` is set. Never add `ToolSearch` to a deny
   list: that inlines every deferred tool. Path-scoped `.claude/rules` still load
   on a Read.
-- **Only `engineer` has the Skill tool** (the `skill` capability). Other roles
-  get `skills:` preloads for what they always need, and `agent.md` says
-  invoking a skill means reading its `SKILL.md`. A preload
+- **No role has the Skill tool**: `roles/golden.nix` shows none with the
+  `skill` capability. A role gets `skills:` preloads for what it always needs
+  and reads any other skill by path (`agent.md` "Skills and git"). The
+  capability stays for `kernel/hooks.nix`'s `state-begin-skill`, which matches
+  the leads' Skill tool. A preload
   expands `${CLAUDE_SKILL_DIR}`, but `$ARGUMENTS` becomes empty: a preloaded
   skill must not depend on it.
 - **A role has no root `CLAUDE.md`.** The brief names its checks, and
@@ -74,8 +77,9 @@ the last refactor), so flows spawn roles freely.
   with no MCP, every preload in `base`, the factory section in the factory's
   render alone, and each role under its ceiling. A new documented field goes in
   its list and in `programs/agents/lib/role.nix`.
-- `self-improve` names a role's loop step from its agent type, so a spawn site
-  that names a role needs no matching brief.
+- The session analyzer `programs/agents/analyze/analyze.py` names a role's
+  loop step from its agent type, so a spawn site that names a role needs no
+  matching brief.
 
 ### MCP wire format
 

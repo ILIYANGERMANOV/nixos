@@ -58,7 +58,7 @@ Paths below are under `programs/agents/kernel/src/`.
 | Layer | Holds | Start reading |
 |---|---|---|
 | `State/Category/`, `State/Step/` | the model: artifact types, typed steps, the `Flow` term, its graph, Fuel, meters; the concrete steps by layer (plan, build, review, ship, gather, fan-out) | [`Flow.hs`][flowhs], [`Catalog.hs`][catalog], [CATEGORY-THEORY](CATEGORY-THEORY.md) |
-| `State/Flow/`, `State/Role.hs`, `State/Table.hs` | the blocks every flow shares, the combinators that glue them, the named flows under `Role/` (engineer, 10x, architect, review, chief), the roles that lead them, the step table | [`Block.hs`][block], [`Combinator.hs`][combinator], [`Role/`][roles], [FLOWS](FLOWS.md) |
+| `State/Flow/`, `State/Role.hs`, `State/Table.hs` | the blocks every flow shares, the combinators that glue them, the named flows under `Role/` (engineer, 10x, architect, review), the roles that lead them, the step table | [`Block.hs`][block], [`Combinator.hs`][combinator], [`Role/`][roles], [FLOWS](FLOWS.md) |
 | `State/Run/` | the log's events, its codec, the fold that turns a log into state, the authority table, the work graph (`Work.hs`) and its kinds under `Work/` (10x tasks, slices, reviewers) | [`Fold.hs`][fold], [RUN-LOOP](RUN-LOOP.md) |
 | `State/Protocol/` | what a run says to its agents: the next action, the record grammar, hand-backs, hooks | [`Advice.hs`][advice] |
 | `State/Cli/` | the command line, the effect shell, the Mermaid render | [`Command.hs`][command] |
@@ -114,8 +114,8 @@ installs.
   vendor backend, even through another program; Deslop enforces it
   ([`agents-name-no-vendor`][novendor]). The kernel knows nothing of Claude
   Code either.
-- **Claude Code and OpenCode backends.** OpenCode runs without hooks yet.
-  Codex is planned ([COMPARISON](COMPARISON.md#planned-not-built)).
+- **Claude Code and OpenCode backends.** Codex is planned
+  ([COMPARISON](COMPARISON.md#planned-not-built)).
 - **Conflicts throw.** Two profiles that set one key to different values are
   an evaluation error, never last-writer-wins (ADR 0011).
 

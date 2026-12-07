@@ -1,6 +1,7 @@
 # `harness-dry-run <flow> <fuel>`: the checkout's harness on Haiku in a
 # throwaway world, with a fake gh and a bare local remote. `harness-dry-run
-# login` logs it in once. Linux only, like the factory that installs it.
+# login` logs it in once; `--detach` and `wait` run one past a tool call's
+# time limit. Linux only, like the factory that installs it.
 {
   pkgs,
   # The raw Claude Code: `login` runs it with no harness around it.
@@ -26,13 +27,15 @@ let
 
   # kategory's harness with the fake gh in place of the real one, so hooks and
   # the kernel find it first: kategory's runtime goes ahead of the caller's PATH.
-  # Its lead's sleeper sleeps two minutes, not past the stall threshold: under
+  # Its lead's sleeper sleeps 15 s, not past the stall threshold: under
   # `claude -p` a pending asyncRewake hook holds the session open, so the
   # driver's every wake would wait the whole sleep. The short sleep's check
   # finds no stall and exits 0, the session ends and the driver resumes it.
+  # In a dry run the sleeper never wakes anything, so a longer one only adds
+  # to every session's time.
   harness = kategory.override {
     inherit gh;
-    wakeSleep = 120;
+    wakeSleep = 15;
   };
 
   # The seconds the claude-wake a harness's settings run on Stop sleeps: its
@@ -78,6 +81,8 @@ rec {
       pkgs.git
       pkgs.flock
       pkgs.jq
+      # setsid, for a detached run.
+      pkgs.util-linux
       # On the world's PATH, which is this one.
       relay
       verify
@@ -90,11 +95,11 @@ rec {
   };
 
   # The gh that the harness's PATH finds first is the fake, its lead's sleeper
-  # sleeps 120 s where the real harness's sleeps 1860 s, and the cli builds:
+  # sleeps 15 s where the real harness's sleeps 1860 s, and the cli builds:
   # its shellcheck runs on drive.sh and harness-dry-run.sh joined.
   check = pkgs.runCommand "harness-dry-run-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
     [ "$(PATH=${harness.runtimePath} command -v gh)" = ${pkgs.lib.getExe gh} ]
-    [ ${wakeSleepOf harness} = 120 ]
+    [ ${wakeSleepOf harness} = 15 ]
     [ ${wakeSleepOf kategory} = 1860 ]
     [ -x ${pkgs.lib.getExe cli} ]
     touch "$out"

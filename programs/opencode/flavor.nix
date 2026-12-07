@@ -156,7 +156,7 @@ let
   # The config dir: the files relocated, every link resolved and every
   # ~/.claude path in their text pointed at this dir, then opencode.json.
   configDir = pkgs.runCommand "${name}-config" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    bash ${./relocate.sh} ${links} "$out"
+    bash ${./relocate.sh} ${links} "$out" ${lib.escapeShellArg agents.homePathPattern}
     jq --arg lead "$out/AGENTS.md" '.instructions = [$lead] + .instructions' ${config} >"$out/opencode.json"
   '';
 in

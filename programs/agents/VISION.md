@@ -121,9 +121,10 @@ Unranked, save the first: easy work through tools is the core principle, and the
   The user may check in and correct a decision; nobody has to watch.
   The goal: each decision is visible in the PR body and in `state`.
   A Fuel cap still applies (Every loop is bounded).
-- **House rules first** *(guide)*: in a foreign repo, its explicit rules win over ours on a conflict; on a contradiction the agent may ask.
+- **House rules first** *(guide)*: in a foreign repo, its written rules win over ours on each point they cover, and security and data safety never yield.
   Where the repo is silent, unclear or unset, our engineering rules apply, and the harness suggests the missing setup.
-  A consistent, well-thought existing pattern is followed; else ours.
+  A consistent, well-thought unwritten pattern fills only the gaps ours leave and never overrides ours; on such a clash an agent that can ask asks, else it follows ours and logs it.
+  The one statement of the rule: `instructions/agent.md`, Repo rules.
   Our PR format maps onto the repo's PR template.
   Success in a foreign repo: its reviewers like the PR, without it mimicking past PRs.
 - **Focused logs** *(guide)*: we store our own focused log of questions, answers and events.
@@ -189,7 +190,6 @@ First we make the harness really good and robust: context, replay, handover and 
 - Today: fixed flows, and that is good.
   `/engineer`, `/10x-engineer` and `/architect` do their jobs well (`State/Flow/Role/Engineer.hs`, `State/Flow/Role/TenX.hs`, `State/Flow/Role/Architect.hs`) and stay fixed.
 - `/engineer` is the recommended entry for one task.
-  The general-purpose chief flow (`State/Flow/Role/Chief.hs`) routes many requests: each to a flow, a block, a discussion or a direct fix.
 - Models today: frontier only, while the harness is made robust.
   Long flows make a frontier model slow and expensive; that is the cost of robustness now.
 - Next: one very large task runs unattended from A to B: graceful self-resume, no agent stuck over 30 min, its progress and decisions visible in `state`.

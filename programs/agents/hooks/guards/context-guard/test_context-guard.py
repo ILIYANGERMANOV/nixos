@@ -23,7 +23,7 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
     ("Context 300k", "the lead warns at 300k", (LEAD, WARNED)),
     ("past the 600k hard stop", "the lead's hard stop is 600k", (LEAD, STOPPED)),
     (
-        "enter handover mode: spawn no new work (a researcher at most)",
+        "enter handover mode: follow the drain line `state next` prints",
         "the lead's warning enters handover mode",
         (LEAD, WARNED),
     ),
@@ -38,7 +38,7 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
         (LEAD, WARNED),
     ),
     (
-        "run each `fix:` line and rerun it",
+        "run each `fix:` line, then rerun it if no fix line did",
         "the lead's warning fills what a refused handover lacks",
         (LEAD, WARNED),
     ),

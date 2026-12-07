@@ -27,7 +27,7 @@ import State.Run.Event (
  )
 import State.Run.EventGen (oneLine, runId)
 import State.Run.Id (TaskId (..), TaskRef (..))
-import State.Run.Work
+import State.Run.Work hiding (Standing (..))
 import Test.Hspec (Spec, describe, it, shouldBe)
 import Test.Hspec.Hedgehog (hedgehog)
 

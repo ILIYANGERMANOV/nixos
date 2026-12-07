@@ -2,7 +2,7 @@
 fills (#649), decided from the run's log alone:
 
 @
-context warn limit   drain_started       handover mode: the lead spawns researchers alone ('spawnRefusal')
+context warn limit   drain_started       handover mode: owed spawns, then researchers alone ('spawnRefusal')
 no agent at work     handover            drain_finished, then the handover (@state handover@)
 state relay          successor_launched, or relay_refused ('relay')
 successor started    session_started, then predecessor_ended
@@ -35,6 +35,7 @@ module State.Protocol.Relay (
     restarts,
     maxRestarts,
     Drain (..),
+    AtWork (..),
     draining,
     Mode (..),
     Handing (..),
@@ -44,10 +45,12 @@ module State.Protocol.Relay (
     spawnRefusal,
     spawnsInHandover,
     spawnHeldText,
+    drainRule,
     drainFix,
     handoverCommand,
     maxChildLeads,
     childLeadsAtWork,
+    childLeadTasks,
     childLeadRoom,
     Limits (..),
     ContextLimits (..),
@@ -57,20 +60,22 @@ module State.Protocol.Relay (
     reached,
     crossedStep,
     crossingText,
+    contextLine,
 ) where
 
 import Data.Aeson (FromJSON (..), withObject, (.:))
 import Data.Aeson.Types (Parser)
-import Data.List (find)
+import Data.List (find, genericLength)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Numeric.Natural (Natural)
+import Numeric.Natural (Natural, minusNaturalMaybe)
 import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
+import State.Protocol.Record (failedCommand, goneCommand)
 import State.Role (leads)
 import State.Run.Event (
     Envelope (..),
@@ -88,7 +93,7 @@ import State.Run.Event (
     TaskId,
     TaskRef (..),
  )
-import State.Run.Fold (RunState (..), Standing (..))
+import State.Run.Fold (RunState (..), Standing (..), Worker)
 import State.Run.SelfResume (
     Launch (..),
     RelayRefusal (..),
@@ -97,6 +102,7 @@ import State.Run.SelfResume (
     Successor,
     Tokens (..),
  )
+import State.Run.Tier (tierChoice)
 import State.Run.Work (Work (..))
 import State.Show (tshow)
 
@@ -104,10 +110,15 @@ import State.Show (tshow)
 data Relay = Relay Natural | Refuse RelayRefusal | NothingToRelay
     deriving stock (Eq, Show)
 
-{- | Whether an agent of the run is at work: the 10x's child leads, or a
-step's workers. A successor would lose them, so the lead waits for them.
+{- | Whether an agent of the run is at work, and which: the 10x's child
+leads, or a step's workers. A successor would lose them, so the lead waits
+for them.
 -}
-data Drain = Drained | Busy
+data Drain = Drained | Busy (NonEmpty AtWork)
+    deriving stock (Eq, Show)
+
+-- | An agent of the run at work: a step's worker, or a child lead on its task.
+data AtWork = WorkerAtWork Worker | ChildLeadAtWork TaskId
     deriving stock (Eq, Show)
 
 {- | How a session that handed its run over ends: a launcher (@AGENT_RELAY@)
@@ -137,7 +148,11 @@ maxChildLeads = 10
 
 -- | The child leads (the 10x's engineers) at work across the run's fan-outs.
 childLeadsAtWork :: RunState -> Natural
-childLeadsAtWork state = sum (fromIntegral . Set.size . (.atWork) <$> state.fans)
+childLeadsAtWork = genericLength . childLeadTasks
+
+-- | The tasks of the child leads at work across the run's fan-outs.
+childLeadTasks :: RunState -> [TaskId]
+childLeadTasks state = [task | fan <- Map.elems state.fans, task <- Set.toList fan.atWork]
 
 -- | How many more child leads may start now, under 'maxChildLeads'.
 childLeadRoom :: RunState -> Natural
@@ -154,7 +169,7 @@ relay standing drain events = case (standing, unrelayed, drain) of
     (RunFinished, _, _) -> Refuse FinishedRun
     (RunActive, False, _) -> NothingToRelay
     (RunActive, True, _) | count > maxRestarts -> Refuse RestartCap
-    (RunActive, True, Busy) -> Refuse AgentsAtWork
+    (RunActive, True, Busy _) -> Refuse AgentsAtWork
     (RunActive, True, Drained) -> Relay count
   where
     count = restarts events
@@ -369,15 +384,34 @@ spawnHeldText mode ending = \case
             <> " child leads are at work, the most at once\nfix: wait for one to hand back, then spawn"
   where
     drainingText =
-        "state: the lead hands its run over, its context past its warn limit: it spawns researchers alone, no new work\nfix: "
+        "state: the lead hands its run over, its context past its warn limit: "
+            <> drainRule
+            <> "\nfix: "
             <> drainFix
 
--- | How a lead in handover mode ends its drain: its successor session takes on the work it holds back.
+{- | What a lead that drains may spawn, as every drain text says it: the
+spawns its drain owes ('owing'), then a researcher alone. A text that only
+forbade new work read as forbidding the owed spawn too, so a lead never made
+it and the drain waited on it forever (#669). Once handed over, the lead
+spawns a researcher alone, so its texts keep their own words.
+-}
+drainRule :: Text
+drainRule =
+    "spawn what is already recorded as owed (each task recorded spawning), then nothing new but a researcher"
+
+{- | How a lead in handover mode ends its drain: its successor session takes
+on the work it holds back. An agent that ended with no hand-back no hook
+saw is released by hand, or the drain never ends.
+-}
 drainFix :: Text
 drainFix =
     "let the agents at work hand back, run "
         <> quotedHandover
-        <> " unless it is recorded, then run what `state next` prints: it ends this session"
+        <> " unless it is recorded, then run what `state next` prints: it ends this session. Release an agent that ended with no hand-back: a worker with `"
+        <> failedCommand "state handback <role>"
+        <> "`, a child lead with `"
+        <> goneCommand "<child run>"
+        <> "`"
 
 {- | The command that ends a session that handed its run over, and what
 running it means: the launch line, else @state show@ and who resumes.
@@ -481,13 +515,36 @@ crossingOf = \case
 crossingText :: Crossing -> Text
 crossingText = \case
     WarnCrossed ->
-        "state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note` what a fresh session needs, then run "
+        "state: context past its warn limit: handover mode, the run drains for its handover: "
+            <> drainRule
+            <> "; let the agents at work hand back and record them, `state note "
+            <> tierChoice
+            <> "` what a fresh session needs, then run "
             <> quotedHandover
             <> " and the line `state next` names: a successor session takes the run on\n"
     StopCrossed ->
         "state: context past its hard stop: hand over now, never stop dead. Once no agent is at work run "
             <> quotedHandover
             <> " unless it is recorded, then the line `state next` names: it starts the successor session and ends this one\n"
+
+{- | A lead's context against its hard stop, as it sees it under a @state@
+call: @context 189k · stop 400k · room 211k@. Each in whole k (1000 tokens),
+floored as the context guard shows it; room is the stop's k less the
+context's, none past the stop, so the three add up.
+-}
+contextLine :: Tokens -> Tokens -> Text
+contextLine stop context =
+    "context "
+        <> tshow contextK
+        <> "k · stop "
+        <> tshow stopK
+        <> "k · room "
+        <> tshow (fromMaybe 0 (minusNaturalMaybe stopK contextK))
+        <> "k\n"
+  where
+    contextK = kilo context
+    stopK = kilo stop
+    kilo (Tokens count) = count `div` 1000
 
 -- | The step a crossing at this size logs: the warn limit starts the drain.
 crossedStep :: Tokens -> Crossing -> SelfResume

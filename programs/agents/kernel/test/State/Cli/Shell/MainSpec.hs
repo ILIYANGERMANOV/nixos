@@ -48,11 +48,14 @@ import State.Run.RunGen (
     loadSteps,
     plainTask,
     refinedTranscript,
+    resumeTail,
     roundTask,
     taskAddArgs,
  )
 import State.Show (timeText, tshow)
-import State.Step.Artifact (shellPath)
+import State.Step.Artifact (Sha (..), shellPath)
+import State.Step.Ship (Sing (SimplifyPR))
+import State.Table qualified as Table
 import System.FilePath ((</>))
 import Test.Hspec (
     Spec,
@@ -105,42 +108,18 @@ spec = describe "state over the doubles" $ do
                                    [ "state init: --notes /other - the worktree holds unfinished run "
                                         <> run
                                         <> " in /notes"
-                                   , "fix: state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+                                   , "fix: state next goes on with it, or state stop <reason> <why> ends it"
                                    ]
                                )
                 take 1 shown `shouldBe` ["run: " <> run <> " (engineer)"]
 
             it
-                "prints the chief's next step to the init of the flow its branch runs, starting no run"
-                $ \_ ->
-                    for_
-                        [ ("engineer", [])
-                        , ("10x", ["--flow", "10x"])
-                        , ("architect", ["--flow", "architect"])
-                        ]
-                        $ \(branch, flag) -> do
-                            fresh <- newWorld
-                            chief <- startedIn fresh ["--flow", "chief"]
-                            _ <- succeeded =<< state fresh ["record", "fuel.set", "balanced"]
-                            _ <- succeeded =<< state fresh ["record", "route." <> branch]
-                            next <- succeeded =<< state fresh ["next"]
-                            before' <- loggedEvents fresh
-
-                            inner <- succeeded =<< state fresh (["init", "--notes", "/tmp/inner"] <> flag)
-
-                            after <- loggedEvents fresh
-                            shown <- succeeded =<< state fresh ["show"]
-                            (inner, after, take 1 shown)
-                                `shouldBe` (next, before', ["run: " <> chief <> " (chief)"])
-
-            it
-                "starts an engineer, 10x, architect or chief run in a free worktree, only the 10x past its Fuel at Balanced"
+                "starts an engineer, 10x or architect run in a free worktree, only the 10x past its Fuel at Balanced"
                 $ \_ ->
                     for_
                         [ ([], ["started"])
                         , (["--flow", "10x"], ["started", "fuel.set"])
                         , (["--flow", "architect"], ["started"])
-                        , (["--flow", "chief"], ["started"])
                         ]
                         $ \(flag, begun) -> do
                             fresh <- newWorld
@@ -156,30 +135,12 @@ spec = describe "state over the doubles" $ do
                                            )
 
             it
-                "refuses an engineer, 10x or architect init over a run no branch of which runs that flow, as before"
+                "refuses an engineer, 10x or architect init over a run"
                 $ \_ -> do
-                    let engineer = []
-                        tenX = ["--flow", "10x"]
-                        architect = ["--flow", "architect"]
-                        chief = ["--flow", "chief"]
-                        standalone =
-                            [ (held, [], flag)
-                            | held <- [engineer, tenX, architect]
-                            , flag <- [engineer, tenX, architect]
-                            ]
-                        atHub = [(chief, [], flag) | flag <- [engineer, tenX, architect]]
-                        requested pick = [["fuel.set", "balanced"], [pick]]
-                        otherBranch =
-                            [ (chief, requested "route.engineer", tenX)
-                            , (chief, requested "route.engineer", architect)
-                            , (chief, requested "route.10x", engineer)
-                            ]
-                        inBlocks =
-                            [(chief, requested "route.blocks", flag) | flag <- [engineer, tenX, architect]]
-                    for_ (standalone <> atHub <> otherBranch <> inBlocks) $ \(held, picks, flag) -> do
+                    let flags = [[], ["--flow", "10x"], ["--flow", "architect"]]
+                    for_ [(held, flag) | held <- flags, flag <- flags] $ \(held, flag) -> do
                         fresh <- newWorld
                         run <- startedIn fresh held
-                        for_ picks $ \argv -> succeeded =<< state fresh ("record" : argv)
 
                         refused <- state fresh (["init", "--notes", "/other"] <> flag)
 
@@ -190,7 +151,7 @@ spec = describe "state over the doubles" $ do
                                            [ "state init: --notes /other - the worktree holds unfinished run "
                                                 <> run
                                                 <> " in /notes"
-                                           , "fix: state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+                                           , "fix: state next goes on with it, or state stop <reason> <why> ends it"
                                            ]
                                        )
 
@@ -403,13 +364,13 @@ spec = describe "state over the doubles" $ do
                 editLog
                     world
                     (appendEventAfter 60 (Observed (AgentErrored Main RateLimited "limit")))
-                [limited] <- map (.ts) . take 1 . reverse <$> logged world
+                [stoppedAt] <- map (.ts) . take 1 . reverse <$> logged world
 
                 advice <- succeeded =<< state world ["next"]
 
                 filter ("usage limit" `Text.isInfixOf`) advice
                     `shouldBe` [ "  a usage limit stopped the lead at "
-                                    <> timeText limited
+                                    <> timeText stoppedAt
                                     <> "; go on with the step below"
                                ]
 
@@ -444,9 +405,57 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state next: no run in this worktree - no state init ran here"
-                                   , "fix: state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"
+                                   , "fix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\""
                                    ]
                                )
+
+            it "names the command run in the worktree of the run its session is bound to" $ \world -> do
+                _ <- boundRun world
+                addWorktree world "/elsewhere"
+                cdInto world "/elsewhere"
+
+                ran <- state world ["record", "fuel.set", "max"]
+
+                (ran.code, ran.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state record: no run in this worktree - no state init ran here"
+                                   , "fix: cd /work && state record fuel.set max"
+                                   ]
+                               )
+
+            it "names the init that takes over the session's run once its worktree is gone" $ \world -> do
+                addWorktree world "/wt"
+                cdInto world "/wt"
+                run <- boundRun world
+                cdInto world "/work"
+                removeWorktree world "/wt"
+
+                ran <- state world ["next"]
+
+                ran.err `shouldBe` noRunWith ("state init --resume " <> run)
+
+            for_
+                [ ("engineer", "state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"")
+                ,
+                    ( "10x-engineer"
+                    , "state init --notes \"$PWD\" --flow 10x  # in the run directory Intake or Resume names"
+                    )
+                ,
+                    ( "architect"
+                    , "state init --notes \"/tmp/architect-<owner>-<repo>-<slug>/\" --flow architect"
+                    )
+                ]
+                $ \(skill, fix) ->
+                    it
+                        ("names the init of the lead skill " <> Text.unpack skill <> " its session began")
+                        $ \world -> do
+                            _ <- succeeded =<< hook world "begin" (typedSkill skill Nothing)
+                            sessionExported world
+
+                            ran <- state world ["next"]
+
+                            ran.err `shouldBe` noRunWith fix
 
             it "names a hand-edited bad line and appends nothing after it" $ \world -> do
                 _ <- drive world []
@@ -498,17 +507,25 @@ spec = describe "state over the doubles" $ do
                                    , []
                                    ,
                                        [ "state record: ready.done - no such arrow out of gather"
-                                       , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                                       , "fix: state record gather.enough"
+                                       , "fix: state record gather.interview"
+                                       , "fix: state record gather.research"
                                        ]
                                    )
                     events <- loggedEvents world
                     last events `shouldBe` "refused"
                     warned <- succeeded =<< state world ["next"]
-                    take 3 warned
+                    take 5 warned
                         `shouldBe` [ "RUN one option below"
                                    , "refused: ready.done - no such arrow out of gather"
-                                   , "fix: state record gather.enough | state record gather.interview | state record gather.research"
+                                   , "fix: state record gather.enough"
+                                   , "fix: state record gather.interview"
+                                   , "fix: state record gather.research"
                                    ]
+                    shown <- succeeded =<< state world ["show"]
+                    -- Each fix its own line of show's, behind one fix:.
+                    filter (\line -> any (`Text.isPrefixOf` line) ["refused: ", "fix: "]) shown
+                        `shouldBe` drop 1 (take 5 warned)
 
             it
                 "fixes a refused event by the arrows this Fuel takes, never a skip it refuses"
@@ -557,13 +574,13 @@ spec = describe "state over the doubles" $ do
             it "records a role's hand-back from stdin" $ \world -> do
                 _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
 
-                ran <- stateIn world "READY\nDone.\n" ["handback", "researcher"]
+                ran <- stateIn world "READY\nDone.\n" ["handback", "simplify-plan"]
 
                 (ran.code, ran.err) `shouldBe` (0, [])
                 recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
 
             it
-                "records a researcher's simplify report from stdin, which opens with no token"
+                "records a simplify-plan's report from stdin, which opens with no token"
                 $ \world -> do
                     _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
 
@@ -571,7 +588,7 @@ spec = describe "state over the doubles" $ do
                         stateIn
                             world
                             "# Plan (simplify proposal)\n## Goals\n"
-                            ["handback", "researcher"]
+                            ["handback", "simplify-plan"]
 
                     (ran.code, ran.err) `shouldBe` (0, [])
                     recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
@@ -651,6 +668,31 @@ spec = describe "state over the doubles" $ do
                                    )
                     loggedEvents world `shouldReturn` untouched
 
+            it
+                "refuses a Simplify hand-back with Simplified: on line 1, its fix showing the trailer last with the head sha"
+                $ \world -> do
+                    _ <- drive world toSimplifyPr
+                    Sha sha <- headOf . (.commits) <$> readIORef world
+                    untouched <- loggedEvents world
+
+                    ran <-
+                        stateIn
+                            world
+                            (encodeUtf8 ("READY Simplified: " <> sha <> "\n"))
+                            ["handback", "pr-simplifier"]
+
+                    -- The shape comes from the simplify_pr task (flows/steps.nix), so the
+                    -- refusal and the task cannot drift apart.
+                    let asked = snd (Text.breakOnEnd "Hand back " (Table.row table SimplifyPR).task)
+                        shape =
+                            Text.replace
+                                "<head sha>"
+                                sha
+                                (Text.dropWhileEnd (== '.') (Text.filter (/= '`') asked))
+                    (ran.code, drop 1 ran.err)
+                        `shouldBe` (2, ["fix: state handback pr-simplifier < <the hand-back, " <> shape <> ">"])
+                    loggedEvents world `shouldReturn` untouched
+
             it "refuses a hand-back that is not UTF-8, with exit 2" $ \world -> do
                 _ <- startedRun world
 
@@ -702,7 +744,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override <fuel|gather|gather/researchers|gather/notes|gather/research|interview|plan|skip_refine|simplify_plan|standards_plan|align_plan|present|confirm|adjust|draft|slice|implement_slice|implementers|implement|skip_refactor|refactor|spawn_review|review|judged|pick|fix|re_review|describe|visual|simplify_pr|await_ci|fix_pr|ready> <why>"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready"
                                    ]
                                )
 
@@ -762,14 +804,14 @@ spec = describe "state over the doubles" $ do
                                        ( 2
                                        ,
                                            [ "state void: seq 9 - no line the run replays has it: none does, it is voided, or it is a void"
-                                           , "fix: state void <the seq of an event state dump prints> <why>"
+                                           , "fix: state void \"<seq>\" \"<why>\"  # the seq of a line state dump prints"
                                            ]
                                        )
                                    ,
                                        ( 2
                                        ,
-                                           [ "state void: the void of 1 - the log without it does not replay: the log - its first line is not started"
-                                           , "fix: state void <the later line that needs it> <why>, then this one"
+                                           [ "state void: the void of 1 - it is the run's started line: the log without it has no run"
+                                           , "fix: state next  # the run keeps its started line"
                                            ]
                                        )
                                    ]
@@ -893,7 +935,11 @@ spec = describe "state over the doubles" $ do
                 $ \world -> do
                     run <- startedRun world
                     putFile world "/notes/plan.md" "the plan\n"
-                    _ <- succeeded =<< state world ["artifact", "/notes/plan.md", "--kind", "notes"]
+                    _ <-
+                        succeeded
+                            =<< state
+                                world
+                                ["artifact", "/notes/plan.md", "--kind", "notes", "--tier", "useful"]
                     putFile world "/notes/plan.md" "a newer plan\n"
 
                     resumed <- succeeded =<< state world ["init", "--resume", run]
@@ -904,7 +950,9 @@ spec = describe "state over the doubles" $ do
             it "restores no file the run registered outside its notes dir" $ \world -> do
                 run <- startedRun world
                 putFile world "/work/plan.md" "the plan\n"
-                _ <- succeeded =<< state world ["artifact", "/work/plan.md", "--kind", "notes"]
+                _ <-
+                    succeeded
+                        =<< state world ["artifact", "/work/plan.md", "--kind", "notes", "--tier", "useful"]
                 removeFile world "/work/plan.md"
 
                 resumed <- succeeded =<< state world ["init", "--resume", run]
@@ -992,7 +1040,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the reopen - the run did not stop: it goes on as it is"
-                                   , "fix: state init --resume <run>"
+                                   , "fix: state init --resume " <> run
                                    ]
                                )
                 drop 1 <$> loggedEvents world `shouldReturn` ["refused"]
@@ -1008,7 +1056,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state init: the event - the run finished: it takes no more work"
-                                   , "fix: state init --notes <a new dir>"
+                                   , "fix: state init --notes \"<notes>\"  # a new run, in a new notes dir"
                                    ]
                                )
 
@@ -1044,7 +1092,7 @@ spec = describe "state over the doubles" $ do
 
                 (take 1 advice, filter ("  Re-reviews: " `Text.isPrefixOf`) advice)
                     `shouldBe` (
-                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   [ "RUN state record pick.final [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]..."
                                    ]
                                , ["  Re-reviews: 6 of 6 used, none left"]
                                )
@@ -1052,7 +1100,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state record: the spend at pick - Re-reviews allows 6 at this Fuel, all spent"
-                                   , "fix: state record pick.final [--row <label>]... [--verdict R<n>=<met|not-met|unverified>]..."
+                                   , "fix: state record pick.final  # with --row, --verdict as it needs"
                                    ]
                                )
                 recorded exited `shouldBe` ["pick.final -> describe"]
@@ -1309,9 +1357,9 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state rule: unknown_basis - the basis h:00000000deadbeef names no line this run logged"
-                                   , "fix: state dump, then state rule "
+                                   , "fix: state rule "
                                         <> qid
-                                        <> " --answer <a> --why <w> --cost <c> --basis <an event id it prints>|obvious:<why>"
+                                        <> " --answer \"<answer>\" --why \"<why>\" --cost \"<cost>\" --basis \"obvious:<why>\"  # or --basis with the id of the line that answered it"
                                    ]
                                )
                 filter (== "ruled") <$> loggedEvents world `shouldReturn` []
@@ -1358,7 +1406,7 @@ spec = describe "state over the doubles" $ do
                     for_ (zip [1 :: Int ..] writes) $ \(i, write) ->
                         let text = Text.pack (show i)
                          in case write of
-                                Note -> state world ["note", "--topic", "t", text]
+                                Note -> state world ["note", "--topic", "t", "--tier", "useful", text]
                                 OwnAsk -> state world ["ask", "--kind", "Pick", "q" <> text <> "?"]
                                 AskFrom ->
                                     state
@@ -1684,6 +1732,59 @@ spec = describe "state over the doubles" $ do
                             recorded (planned <> advised) `shouldBe` transcript
                             filter (== "asked") <$> loggedEvents world `shouldReturn` []
 
+            it
+                "resumes a child that asked, was resumed, then lost its agent as a fresh agent, with the answer"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                    child <- childRun world parent "/child" "t1"
+                    qid <- askedQId world ["--kind", "Design", "--to", "user", "which", "store?"]
+                    atWorktree world "/work"
+                    _ <- succeeded =<< state world ["answer", qid, "postgres"]
+                    _ <- succeeded =<< state world ["record", "resumed", child]
+                    _ <-
+                        succeeded =<< state world ["record", "gone", child, "its", "session", "closed"]
+
+                    advised <- succeeded =<< state world ["next"]
+
+                    take 1 advised
+                        `shouldBe` [ "RESUME "
+                                        <> child
+                                        <> " released: its session closed: a fresh engineer with its spawn prompt and the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail child
+                                   ]
+
+            it
+                "resumes a child that asked, was resumed, then handed its run over as a fresh agent, with the answer"
+                $ \world -> do
+                    parent <- tenXAtFanOut world
+                    _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                    child <- childRun world parent "/child" "t1"
+                    qid <- askedQId world ["--kind", "Design", "--to", "user", "which", "store?"]
+                    atWorktree world "/work"
+                    _ <- succeeded =<< state world ["answer", qid, "postgres"]
+                    _ <- succeeded =<< state world ["record", "resumed", child]
+                    atWorktree world childWorktree
+                    _ <-
+                        succeeded
+                            =<< state
+                                world
+                                ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]
+                    atWorktree world "/work"
+
+                    advised <- succeeded =<< state world ["next"]
+
+                    take 1 advised
+                        `shouldBe` [ "RESUME "
+                                        <> child
+                                        <> " handed over (user): a fresh engineer with its spawn prompt and the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail child
+                                   ]
+
             it "drops a parked task's forwarded question from pending and next" $ \world -> do
                 parent <- tenXAtFanOut world
                 _ <- childRun world parent "/child" "t1"
@@ -1716,9 +1817,21 @@ spec = describe "state over the doubles" $ do
 
                     answered `shouldBe` ["answered " <> qid]
                     take 1 topNext
-                        `shouldBe` ["RESUME " <> mid <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> mid
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail mid
+                                   ]
                     take 1 midNext
-                        `shouldBe` ["RESUME " <> grand <> " with the answer to " <> qid <> ": postgres"]
+                        `shouldBe` [ "RESUME "
+                                        <> grand
+                                        <> " with the answer to "
+                                        <> qid
+                                        <> ": postgres"
+                                        <> resumeTail grand
+                                   ]
                     grandShown
                         `shouldContain` ["answered:", "  " <> qid <> " Design: which store? - postgres"]
                     answersIn world `shouldReturn` [1, 1, 1]
@@ -1787,7 +1900,7 @@ spec = describe "state over the doubles" $ do
                                    [ "state answer: another answer to "
                                         <> qid
                                         <> " - it was answered already: postgres"
-                                   , "fix: state show"
+                                   , "fix: state next  # the first answer stands"
                                    ]
                                )
 
@@ -1871,7 +1984,8 @@ spec = describe "state over the doubles" $ do
 
                         parked `shouldBe` ["parked " <> qid]
                         take 1 topNext `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
-                        take 1 grandNext `shouldBe` ["PARKED " <> qid <> " after the release"]
+                        take 1 grandNext
+                            `shouldBe` ["PARKED " <> qid <> " after the release - end your turn"]
                         take 1 grandAnswered `shouldSatisfy` (not . any ("PARKED" `Text.isPrefixOf`))
                         answersIn world `shouldReturn` [1, 1, 1]
 
@@ -2006,7 +2120,7 @@ spec = describe "state over the doubles" $ do
                         `shouldBe` [ refusedWith
                                         "unknown_epic"
                                         "the run never opened epic limits"
-                                        "state epic open limits --repo <owner/name> --branch <branch>"
+                                        "state epic open limits --repo \"<owner>/<repo>\" --branch \"<branch>\""
                                    ,
                                        ( 0
                                        ,
@@ -2015,11 +2129,14 @@ spec = describe "state over the doubles" $ do
                                            ]
                                        , []
                                        )
-                                   , refusedWith "epic_exists" "the run opened epic limits already" "state resume"
+                                   , refusedWith
+                                        "epic_exists"
+                                        "the run opened epic limits already"
+                                        "state next  # the epic stays open"
                                    , refusedWith
                                         "epic_not_ready"
                                         "epic limits is not ready for review: it is open still"
-                                        "state epic ready limits --pr <url>, once its final PR is open"
+                                        "state epic ready limits --pr \"<pr-url>\"  # once its final PR is open"
                                    ,
                                        ( 0
                                        , [row <> "ready_for_review " <> prUrl, "tasks on it: none", "next: state next"]
@@ -2041,7 +2158,7 @@ spec = describe "state over the doubles" $ do
                                    , refusedWith
                                         "epic_not_open"
                                         "epic limits merged already: a merged epic takes no new final PR"
-                                        "state epic open <new name> --repo <owner/name> --branch <branch>, for a next epic"
+                                        "state epic open \"<id>\" --repo \"<owner>/<repo>\" --branch \"<branch>\"  # a next epic"
                                    ]
 
             it
@@ -2107,6 +2224,17 @@ spec = describe "state over the doubles" $ do
                                    , (2, ["state task: unknown_epic - the run never opened epic nope"])
                                    , (2, ["state task: unknown_task - task t9 is not in the breakdown"])
                                    ]
+
+            it "briefs a task built on an epic with the epic's branch as its base" $ \world -> do
+                _ <- tenXAtFanOut world
+                _ <-
+                    succeeded
+                        =<< state world ["epic", "open", "toy", "--repo", "o/r", "--branch", "epic/toy"]
+                _ <- succeeded =<< state world ["task", "change", "t1", "--base", "on_epic:toy"]
+
+                brief <- succeeded =<< state world ["brief", "engineer", "--task", "t1"]
+
+                filter ("Base: " `Text.isPrefixOf`) brief `shouldBe` ["Base: epic/toy"]
 
             it "records a task delivered, its PR left open, as its status" $ \world -> do
                 _ <- tenXAtFanOut world
@@ -2231,10 +2359,26 @@ spec = describe "state over the doubles" $ do
                 _ <- drive world []
 
                 stopRule <- succeeded =<< state world ["render", "stop-rule"]
-                brief <- succeeded =<< state world ["brief", "refactorer"]
+                brief <-
+                    succeeded =<< state world ["brief", "refactorer", "--section", "refactor"]
 
                 take 1 brief `shouldBe` ["## refactor"]
                 brief `shouldSatisfy` (stopRule `isSuffixOf`)
+
+            it "gives each PR-body writer and the ci-fixer the stop rule" $ \world -> do
+                _ <- drive world []
+
+                stopRule <- succeeded =<< state world ["render", "stop-rule"]
+                briefs <-
+                    traverse
+                        (\(role, step) -> succeeded =<< state world ["brief", role, "--section", step])
+                        [ ("pr-describer", "describe")
+                        , ("pr-visualizer", "visual")
+                        , ("pr-simplifier", "simplify_pr")
+                        , ("ci-fixer", "fix_pr")
+                        ]
+
+                briefs `shouldSatisfy` all (stopRule `isSuffixOf`)
 
             it
                 "gives a fixer only the step the run is at, and a worker no command of the lead's"
@@ -2244,33 +2388,74 @@ spec = describe "state over the doubles" $ do
                     fixer <- succeeded =<< state world ["brief", "fixer"]
                     workers <-
                         traverse
-                            (\role -> succeeded =<< state world ["brief", role])
-                            ["researcher", "implementer", "refactorer", "fixer"]
+                            (\(role, step) -> succeeded =<< state world ["brief", role, "--section", step])
+                            [ ("researcher", "research")
+                            , ("implementer", "implement_slice")
+                            , ("refactorer", "refactor")
+                            , ("fixer", "fix")
+                            ]
 
                     filter ("## " `Text.isPrefixOf`) fixer `shouldBe` ["## fix"]
                     concat workers
                         `shouldSatisfy` (not . any (\line -> any (`Text.isInfixOf` line) ["state record", "state brief"]))
+
+            it
+                "briefs an architect's engineer child to record its Fuel line after its init line"
+                $ \world -> do
+                    _ <- startedIn world ["--flow", "architect"]
+
+                    engineer <- succeeded =<< state world ["brief", "engineer"]
+
+                    afterInit engineer
+                        `shouldBe` ( False
+                                   ,
+                                       [ "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
+                                       ]
+                                   )
+
+            it "briefs an architect's 10x child that it runs at Max, after its init line" $ \world -> do
+                _ <- startedIn world ["--flow", "architect"]
+
+                tenX <- succeeded =<< state world ["brief", "10x"]
+
+                afterInit tenX
+                    `shouldBe` (False, ["Your run starts past fuel, at Max: record no fuel.set."])
 
             it "gives a review-lead the plan-wrong line, not the stop rule" $ \world -> do
                 _ <- drive world []
 
                 planWrong <- succeeded =<< state world ["render", "plan-wrong"]
                 stopRule <- succeeded =<< state world ["render", "stop-rule"]
-                brief <- succeeded =<< state world ["brief", "review-lead"]
+                brief <-
+                    succeeded =<< state world ["brief", "review-lead", "--section", "review_code"]
 
                 brief `shouldSatisfy` (planWrong `isSuffixOf`)
                 brief `shouldSatisfy` (not . any (`elem` stopRule))
 
-            it "refuses a section the role does not run, naming its sections" $ \world -> do
+            it "refuses a step runner at no step it runs, with a fix line per step it runs" $ \world -> do
                 _ <- drive world []
 
-                refused <- state world ["brief", "researcher", "--section", "implement"]
+                refused <- state world ["brief", "review-lead"]
 
                 (refused.code, refused.err)
                     `shouldBe` ( 2
                                ,
-                                   [ "state brief: section implement - the role's sections are research, simplify_plan, standards_plan"
-                                   , "fix: state brief researcher --section <step>"
+                                   [ "state brief: brief review-lead - the run is at no step the role runs: name the step its prompt works"
+                                   , "fix: state brief review-lead --section re_review"
+                                   , "fix: state brief review-lead --section review_code"
+                                   ]
+                               )
+
+            it "refuses a section the role does not run, naming its sections" $ \world -> do
+                _ <- drive world []
+
+                refused <- state world ["brief", "reviewer", "--section", "implement"]
+
+                (refused.code, refused.err)
+                    `shouldBe` ( 2
+                               ,
+                                   [ "state brief: section implement - the role's sections are review_group"
+                                   , "fix: state brief reviewer --section <step>"
                                    ]
                                )
 
@@ -2287,7 +2472,7 @@ spec = describe "state over the doubles" $ do
                         ["engineer", "10x"]
 
                 [(r.code, r.out) | r <- ran]
-                    `shouldBe` [ (0, ["state init --notes /tmp/engineer-<owner>-<repo>-<slug>/"])
+                    `shouldBe` [ (0, ["state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\""])
                                , (0, ["state init --notes \"$PWD\" --flow 10x"])
                                ]
 
@@ -2310,7 +2495,12 @@ spec = describe "state over the doubles" $ do
                             ]
 
                     [(r.code, r.out) | r <- ran]
-                        `shouldBe` [ (0, ["locked reviewers: blockers (deep), regressions, house-rules"])
+                        `shouldBe` [
+                                       ( 0
+                                       ,
+                                           [ "locked reviewers: blockers (deep), regressions, house-rules, data-model, scream"
+                                           ]
+                                       )
                                    , (0, ["locked reviewers: blockers"])
                                    , (0, ["locked reviewers: none - you sweep the diff alone"])
                                    ]
@@ -2480,9 +2670,9 @@ trivialPath =
             <> [ Record ["skip_refactor.skip"]
                , ChildReview [] []
                , Record ["pick.final"]
-               , Handback "fixer" ready
-               , Handback "fixer" ready
-               , Handback "fixer" simplified
+               , Handback "pr-describer" ready
+               , Handback "pr-visualizer" ready
+               , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrl]
                ]
@@ -2515,6 +2705,12 @@ lowSkips =
     , "  Low: skip it when the task is trivial: state record skip_refactor.skip"
     ]
 
+-- | Whether a brief line before its init line names fuel.set, and the lines after the init line.
+afterInit :: [Text] -> (Bool, [Text])
+afterInit brief = (any ("fuel.set" `Text.isInfixOf`) heading, drop 1 rest)
+  where
+    (heading, rest) = break ("state init" `Text.isPrefixOf`) brief
+
 -- | 'toImplement' with the proposal's run recorded by the agent, as at Low, where the kernel leaves it the skip.
 ranProposal :: [Act]
 ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
@@ -2534,3 +2730,8 @@ reviewRound label verdicts =
     , Handback "review-lead" reviewed
     , Record (["pick.loop", "--row", label] <> verdicts)
     ]
+
+-- | @state next@'s refusal with no run in the worktree, and its fix.
+noRunWith :: Text -> [Text]
+noRunWith fix =
+    ["state next: no run in this worktree - no state init ran here", "fix: " <> fix]

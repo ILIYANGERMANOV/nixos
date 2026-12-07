@@ -94,7 +94,7 @@ kind. Each kind is a case of [`Action`][action], printed by
 the options or outcomes, the Fuel, the meters and the step's task.
 
 A run that has a caller cannot talk to the user: a child run of a 10x or
-a chief, an engineer's child review run, or a run a spawning agent started. Wherever a top-level run would
+an architect, an engineer's child review run, or a run a spawning agent started. Wherever a top-level run would
 print `ASK`, `AWAIT`, `STOP` or `DONE`, such a run prints `HANDBACK` and
 the hand-back token its caller reads: `READY`, `NEEDS_DECISION <Kind>`,
 `AWAIT`, `BLOCKED` or `FAILED` ([`TokenWord`][tokenword], [`upTo`][upto]).
@@ -148,7 +148,7 @@ indexes each run's first event. `blobs` holds file content by sha256
 | No two events share a number | each write is `BEGIN IMMEDIATE`: read, decide, append under one lock; a misnumbered batch throws | [`Events.hs`][events] |
 | Append-only | triggers abort every UPDATE and DELETE on the three tables. A line logged in error gets a `Voided` reversal line; replay drops both | [`appendOnly`][appendonly], [`unvoided`][unvoided] |
 | Hook records are idempotent | a hook can fire twice; its record is keyed on a hash of the run, agent and message (`hook_digest`), and a second copy is a no-op | [`Source`][source], [`append`][append] |
-| Parent and child runs | the first event of a run adds its `runs` row with its parent, in the same transaction; a 10x's engineers, a chief's or an architect's delegates and an engineer's review run are children | [`Events.hs`][events] |
+| Parent and child runs | the first event of a run adds its `runs` row with its parent, in the same transaction; a 10x's engineers, an architect's delegates and an engineer's review run are children | [`Events.hs`][events] |
 | The envelope is columns | `seq`, `time` (UTC, 3 fraction digits), `session_id`, `head_sha` and `hook_digest` are columns; `data` is the payload, one JSON object | [`Codec.hs`][codec] |
 | Every line stays readable | each event type has its own `schema_version`. A line this binary cannot read decodes to `Unknown`: dump reads it, while append refuses, naming its seq and type | [`Codec.hs`][codec] |
 | Schema migrations | `PRAGMA user_version` counts the migrations applied | [`Migration.hs`][migration] |
@@ -165,10 +165,11 @@ To look inside a run, or keep what a fresh agent needs:
 | `state init --goal "<goal>"` | logs `started` with the git top as `worktree` and `origin`'s GitHub `owner/name` as `repo`, then the goal word for word as an `instructed` goal |
 | `state init --resume <run> [--reopen "<why>"]` | takes the run over from any worktree. While the worktree the run is placed at still is one, the run stays there and the output prints `cd <it>`: only `state move` moves it. A run whose worktree was removed moves to this one and logs `worktree_moved`; a child whose own worktree was removed is refused, naming the `git worktree add` that brings it back. It restores the registered files its notes dir lost, binds the session and prints the resume packet. A stopped run is refused unless `--reopen` names why: then `reopened` is logged first, in the same transaction, and the run goes on where it stopped. A live run given `--reopen`, or a finished run, is refused |
 | `state move <dir>` | logs `worktree_moved`: the run now lives in that worktree |
-| `state artifact <path\|url> --kind <k> [--span <seq>]` | logs `artifact`, made by that span when `--span` names one. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
+| `state artifact <path\|url> --kind <k> --tier core\|useful\|archive [--span <seq>]` | logs `artifact` at that tier, made by that span when `--span` names one. With no `--tier` it exits 2, logs nothing and prints one `fix:` line per tier. The kernel tiers its own: a plan `core`, a transcript `archive`, a snapshot its source's. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
 | `state artifact show <run:seq>` | prints an artifact's stored bytes or its URL; exit 3 when its bytes were not stored, 4 when the line is no artifact |
-| `state note --topic <t> "<text>"` | logs `note`, context for a fresh agent |
-| `state handover --reason context\|user\|crash --summary "<s>" --next "<step>"...` | logs `handover`, after a fresh snapshot of each changed file; names each file it could not read, then prints `resume with: state init --resume <run>`. A run the user started with no goal, or a written plan not registered, is refused with one `fix:` line per missing item, and nothing is logged |
+| `state note --topic <t> --tier core\|useful\|archive "<text>"` | logs `note`, context for a fresh agent, at that tier: `core` a fresh agent must read, `useful` it reads when it helps, `archive` kept for the record only. With no `--tier` it exits 2, logs nothing and prints one `fix:` line per tier |
+| `state retier <seq> --tier core\|useful\|archive` | logs `retiered`: the note or artifact at that seq moves to that tier, and the latest retier wins. A seq that is no live note or artifact is refused. A log with no tier on a note or artifact reads it as `useful` |
+| `state handover --reason context\|user\|crash --summary "<s>" --next "<step>"... [--reviewed]` | logs `handover`, after a fresh snapshot of each changed file; names each file it could not read, then prints `resume with: state init --resume <run>`. A run the user started with no goal, or a written plan not registered, is refused with one `fix:` line per missing item, and nothing is logged. A context handover without `--reviewed` is refused last, exit 2, nothing logged: it prints the tiered index the successor will load, so the agent can `state retier` first, and its one `fix:` line is the same command with `--reviewed`. A user or crash handover ignores `--reviewed` |
 | `state epic open <name> --repo <owner/name> --branch <b>`, `state epic ready <name> --pr <url>`, `state epic merged <name>` | logs `epic_opened`, `epic_ready`, `epic_merged`: an epic opens, its final PR opens, it merges. `ready` again names a replacement final PR; `merged` again succeeds, as the goal holds. Every other move is refused |
 | `state task add <id> <title> --base <base> --branch <b> --fuel <f> [...]` | logs `task_added`: at the breakdown step it drafts the plan, past it the task joins the plan. An id the run ever used, dropped included, is refused, and so is an unknown dep or a cycle (`task_cycle`). `state task add --help` lists the flags |
 | `state task change <id> [--base <base>] [--after <task>,...\|none] [...]` | logs `task_changed`: each flag given replaces its field, at any step; a cycle is refused `task_cycle` |
@@ -178,7 +179,7 @@ To look inside a run, or keep what a fresh agent needs:
 | `state slice merged <id> <sha>` | the slice's branch merged into the PR branch at that commit. Slices that wait on it can start. The merge that settles the last live slice ends the `implementers` await |
 | `state slice spawned\|stopped <id>`, `state reviewer spawned <id>` | the lead's record of a worker's spawn or stop, when the hook missed it |
 | `state requirement add --source <source> <text>`, `state requirement change <id> <text>`, `state requirement drop <id>` | a requirement `R<n>`, edited at any step. A change makes its next version; a dropped id is never used again |
-| `state requirements` | prints the requirements file `pragmatic-review` reads |
+| `state requirements` | prints the run's requirements; a review child's are its parent's |
 | `state reviewer drop <id>` | drops a requirement group's reviewer `G<n>`: its id is never used again |
 | `state reviewers --fuel <f> --tier <t> [...]` | prints the locked reviewers a review spawns, by the rule a review run seeds them with |
 | `state init --flow review --pr <url>\|--base <ref> [--parent <run>]` | starts a review run of a PR or of the diff from a base: standalone, or as a child of `--parent` |
@@ -186,7 +187,7 @@ To look inside a run, or keep what a fresh agent needs:
 | `state record instructed <goal\|scope\|rule\|permission> '<words>' [--replaces <seq>]` | logs `instructed`: the user's instruction word for word; `--replaces` retires an earlier one. `goal` only when the user changes the goal. `state record --help` glosses each kind and says which row holds which fact |
 | `state record user_needed '<text>' [--blocks t3,t4] [--url <u>]`, `state record user_needed <run:seq> --done [--note <n>]` | logs `user_needed` the moment the user must do something by hand, and `user_needed_done` in the need's own run once it is done. It tells no one: still ask or hand back |
 | `state record stopgap <key> <json>\|--unset [--task <id>] --reason <r>` | logs `stopgap_set` or `stopgap_unset`: a keyed value read back later, `--unset` when it ends. Last resort: only when no typed command fits; prose context is a `note`. Never a secret. The value is I-JSON (RFC 7493), at most 1024 bytes; the kernel never reads it |
-| `state resume [<run>] [--until <seq>]` | prints the packet a fresh agent resumes from: the take-over command (with `--reopen` for a stopped run), the goal (a spawned lead's is its brief), the user's instructions, the last handover's summary and next steps, what moved since it, where the run works, the plan and notes to read first, owed work (with what the user must do by hand), epics, tasks with their base, PR and head (a replaced breakdown's too, as they stood), questions, every decision oldest first, open workers, blocker gaps, stopgaps, notes, then a context map of every other file, URL, child run and session with the command that loads it. With no run named, the run `STATE_SESSION` is bound to, else the live run the run store places at this worktree. The harness's adapter sets `STATE_SESSION` for each shell. `--until <seq>` prints it as it was after that line. A line it cannot read refuses it |
+| `state resume [<run>] [--until <seq>]` | prints the packet a fresh agent resumes from, by tier. Its first line says the context size prints right below it; then the take-over command (with `--reopen` for a stopped run). `core [1.0]` prints in full with its cost in tokens (bytes / 4): the goal (a spawned lead's is its brief), the user's instructions, the last handover's summary and next steps, what moved since it, where the run works, owed work (with what the user must do by hand), epics, tasks with their base, PR and head (a replaced breakdown's too, as they stood), questions, every decision oldest first, open workers, blocker gaps, stopgaps, labels, child runs and sessions, then each core note's text and core file's stored bytes. Past core's soft budget (~10k tokens) it names the notes and files to demote, largest first, each with its `state retier <seq> --tier useful`. `useful [0.5]` lists each note, file, URL and span (one that ended after the last handover, all of them before one) on a line with its cost and the command that loads it. `archive [0.0]` is a count with its cost and `state dump <run>`. An item over 10k tokens is marked BIG. It ends with the loading rule. With no run named, the run `STATE_SESSION` is bound to, else the live run the run store places at this worktree. The harness's adapter sets `STATE_SESSION` for each shell. `--until <seq>` prints it as it was after that line. A line it cannot read refuses it |
 
 To read every run at once, and never to decide (`state next`, `show`,
 `tasks` and `resume` read the fold):
@@ -265,13 +266,13 @@ from the same state.
   to hand over ([what it says](GUARDRAILS.md#guards)). A `state` lead
   enters handover mode there, and may run past the limit while its agents
   hand back. A top-level lead's hard stop lies far beyond, and is no dead
-  stop: it is told again to hand over and relay. A `state` lead runs `state note`
-  and `state handover`, which refuses while a run the user started has no
+  stop: it is told again to hand over and relay. A `state` lead runs
+  `state note --tier core|useful|archive` and `state handover`, which refuses while a run the user started has no
   goal, or a written plan is not registered. A subagent's caller then spawns a fresh one; for a top-level
   lead, a successor session takes the run on, or with none the user runs
   `/<role> resume <run>` in a fresh session, whose first command is
   `state init --resume <run>`.
-- **A child run.** A 10x or chief wakes a child that waits with `RESUME
+- **A child run.** A 10x or an architect wakes a child that waits with `RESUME
   <child>`; the parent's log records `Resumed`. A stopped child takes no
   `Resumed` this way: `state record resumed <child>` is refused, and its
   `fix:` names the reopen (A stopped child, below).

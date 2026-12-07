@@ -12,19 +12,28 @@ Check ladder, fastest first. Stop at the rung that covers the edit:
 | Rung | What it does |
 |---|---|
 | `nix run .#kernel-quick-typecheck` | Reloads a warm per-worktree ghcid session: under 2s warm, ~30s cold. Exit 0 green, 1 GHC errors, 2 no verdict |
-| `nix run .#kernel-quick-test -- <match>` | Runs the hspec examples `--match` selects in that session. Fails when none match. No match given: `kernel-test` |
-| `nix run .#kernel-test [-- <match>]` | `cabal test` of the suite, fixed seed |
+| `nix run .#kernel-quick-test -- <pattern>` | Runs the hspec examples the pattern selects in that session. Fails when none match. No pattern given: `kernel-test` |
+| `nix run .#kernel-test [-- <pattern>]` | `cabal test` of the suite, fixed seed |
 | `nix run .#kernel-lint` | hlint, `fourmolu --mode check`, `cabal-fmt --check` (`kernel-format` fixes the last two) |
 | `nix develop -c just tech haskell` | The Nix build that runs the suite, the lint check, cabal's offline build plan and the runners' shellcheck |
-| `just check` | Once, at the end |
+| `nix develop -c just check` | Once, at the end |
 
 `kernel-build` is `cabal build all`. `just kernel <runner> <args>` is the same
 as `nix run .#kernel-<runner> -- <args>`.
 
 Caveats:
 
+- Both test runners take the pattern bare, with no `--match` in front:
+  `nix run .#kernel-test -- State.Run.Event`. All words join into one hspec
+  pattern, a substring of the spec path. `kernel-test` reads `--match X` as
+  the text "--match X".
+- For a shell with ghc, cabal and ghcid, run `nix develop .#kernel`. The
+  default shell has none, and `nix develop` in the kernel dir opens the
+  default shell, since the kernel has no flake of its own. The
+  `nix run .#kernel-*` runners carry their own toolchain.
 - An E2E spec in `quick-test` runs the executable from the last cabal build.
-  After an `app/` edit, run `kernel-build` (or `kernel-test`) first.
+  After an `app/` edit, or in a fresh worktree, run `kernel-build` (or
+  `kernel-test`) first.
 - fourmolu formats at 80 columns, and a multi-line operand before
   `>>= \case` takes two `kernel-format` passes to settle. When `kernel-lint`
   fails right after `kernel-format`, run `kernel-format` once more.

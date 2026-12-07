@@ -1,17 +1,16 @@
 {- | The architect flow: a talk with the user about a design, at the level
 each answer needs. One discussion, the agent's choice each round: explain,
 ask a design question, spawn a researcher on a fact gap or a review-lead on
-code, both in the background, write the issue or a doc, or brief one child
-engineer, which starts once the user confirms the brief. @enough@ waits for
-every researcher and merges their notes; the run then waits for every
-review-lead and the child engineer, and its end names the notes, the issue's
-url and the child's PR, each if there is one.
+code, write the issue or a doc, or brief one child engineer, which starts
+once the user confirms the brief. @enough@ waits for every researcher and
+merges their notes; the run then waits for every review-lead and the child
+engineer, and its end names the notes, the issue's url and the child's PR,
+each if there is one.
 -}
 module State.Flow.Role.Architect (architect, ArchitectS) where
 
 import State.Category.Effect (Eff (PickE), Handler (PickHandler))
 import State.Category.Flow (
-    AgentRole (..),
     Branch (..),
     Branches (..),
     CapTarget (..),
@@ -25,6 +24,7 @@ import State.Category.Ty (TyOf (..))
 import State.Flow.Block (DiscussS, delegates, discuss)
 import State.Flow.Combinator (upTo, upToByFuel)
 import State.Flow.Role.Engineer (EngineerS, engineer)
+import State.Step.Fan qualified as Fan
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
 import State.Step.Ticket (Sing (..), TicketStep (..))
 
@@ -58,7 +58,7 @@ architect =
     reviewerLimit = upToByFuel 2 10 30
     -- Run by @flows/steps.nix@'s runner of @review_code@, which "State.Table" checks.
     reviewers :: Group 'Ctx
-    reviewers = Group "reviewers" (Agents (AgentRole "review-lead"))
+    reviewers = Group "reviewers" (Agents Fan.reviewLead)
 
 type ArchitectS =
     DoS Fuel

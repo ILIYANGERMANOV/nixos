@@ -21,6 +21,8 @@ module State.Step.Fan (
     implementer,
     reviewAgents,
     reviewer,
+    reviewLead,
+    researcher,
     awaitedNamed,
 ) where
 
@@ -165,6 +167,14 @@ reviewAgents = "review_agents"
 -- | The role of each of 'reviewAgents': the worker of a reviewer.
 reviewer :: AgentRole
 reviewer = AgentRole "reviewer"
+
+-- | The lead of a review run, and the role of each of the architect's group of reviewers.
+reviewLead :: AgentRole
+reviewLead = AgentRole "review-lead"
+
+-- | The role of each of a research loop's researchers ("State.Flow.Block").
+researcher :: AgentRole
+researcher = AgentRole "researcher"
 
 -- | The work the 'State.Category.Flow.Await' state, named by its group, waits on: none for another group.
 awaitedNamed :: StateName -> Maybe Awaited

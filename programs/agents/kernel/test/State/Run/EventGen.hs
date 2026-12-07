@@ -2,7 +2,9 @@
 module State.Run.EventGen (
     genEnvelope,
     genEvent,
+    genAgentGone,
     genStop,
+    genAction,
     genStanding,
     genTier,
     genFacts,
@@ -31,11 +33,14 @@ module State.Run.EventGen (
     genRunLabels,
     runLabels,
     unlabelled,
+    untiered,
+    genItem,
     genOneLine,
     bareGap,
     genTasks,
     genTaskAt,
     genTaskId,
+    genWorker,
     genTaskRef,
     genSliceId,
     genSlice,
@@ -71,6 +76,7 @@ module State.Run.EventGen (
     genStart,
     genPrincipal,
     genShape,
+    genRunFlow,
     genArtifact,
     genSpanEnding,
     genUsage,
@@ -125,6 +131,9 @@ import State.Artifact qualified as Registry (Artifact (Url))
 import State.Category.FlowGen (genScopePath)
 import State.Category.Fuel (Fuel (..))
 import State.Category.Step (EventName, Outcome, SomeOutcome (..))
+import State.Protocol.Advice (Action, Assignment (..), End (..))
+import State.Protocol.Advice qualified as Advice
+import State.Protocol.Record (Option, commandOption)
 import State.Requirement (Version (..))
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (LockedReviewer (..), Reviewer (..), reviewerId)
@@ -148,6 +157,7 @@ import State.Run.Ask (
     parseOneLine,
  )
 import State.Run.Event
+import State.Run.Fold (Triaging (..), Worker (..), WorkerNode (OnNoNode))
 import State.Run.Gap (
     Closure (..),
     Evidence (..),
@@ -184,6 +194,7 @@ import State.Run.SelfResume (
     Tokens (..),
  )
 import State.Run.Stopgap (StopgapAt (..), StopgapKey, parseStopgapKey)
+import State.Run.Tier qualified as RunTier
 import State.Run.Trigger (Trigger (..))
 import State.Step.Artifact (
     ShellPath,
@@ -199,7 +210,6 @@ import State.Step.Fuel (Outcome (..))
 import State.Step.Gather (Outcome (..))
 import State.Step.Pick qualified as Pick
 import State.Step.Plan (Correction, Outcome (..), parseCorrection)
-import State.Step.Request (Outcome (..))
 import State.Step.Review (Outcome (..))
 import State.Step.ReviewRun (Outcome (..))
 import State.Step.Ship (Outcome (..))
@@ -220,7 +230,6 @@ genEvent :: Gen Event
 genEvent =
     Gen.choice
         [ Started <$> genStart
-        , Targeted <$> genTarget
         , Extended <$> genText
         , Gapped <$> genGap
         , Took <$> genScopePath <*> (Gen.element templates >>= like)
@@ -244,6 +253,7 @@ genEvent =
                     <*> genPath
                 )
         , Resumed <$> genRunId <*> Gen.maybe genTaskRef
+        , Gone <$> genRunId <*> genAgentGone
         , HandedBack <$> genRunId <*> Gen.maybe genTaskRef <*> genSaid
         , TaskMoved <$> genTaskRef <*> genTaskState
         , Held <$> genTaskRef <*> (Url <$> genText)
@@ -253,16 +263,10 @@ genEvent =
         , pure Restarted
         , WorkerHandedBack . AgentRole <$> genText <*> genOneLine
         , AgentEnded . AgentId <$> genText
-        , Suspended <$> genTaskNo <*> genOneLine
-        , Focused <$> genTaskNo
         , Voided <$> genIJsonNatural <*> genText
         , WorktreeMoved <$> genAbsPath <*> Gen.maybe genRepo
-        , ArtifactLogged
-            <$> genArtifact
-            <*> Gen.maybe genIJsonNatural
-            <*> Gen.maybe (SpanId <$> genIJsonNatural)
-            <*> genRunLabels
-        , Noted <$> genText <*> genText <*> genRunLabels
+        , genItem
+        , Retiered <$> genIJsonNatural <*> Gen.enumBounded
         , HandedOver
             <$> ( Handover
                     <$> Gen.enumBounded
@@ -278,14 +282,17 @@ genEvent =
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
-        , SpanStarted
-            <$> ( SpanStart . AgentRole
-                    <$> genText
-                    <*> Gen.mapMaybe parseHarness genText
-                    <*> genText
-                    <*> Gen.maybe (SpanId <$> genIJsonNatural)
-                    <*> Gen.maybe genText
-                )
+        , do
+            role <- AgentRole <$> genText
+            -- Its own family, which the line leaves out, or another's.
+            family <- Gen.choice [pure role, AgentRole <$> genText]
+            SpanStarted
+                <$> ( SpanStart role family
+                        <$> Gen.mapMaybe parseHarness genText
+                        <*> genText
+                        <*> Gen.maybe (SpanId <$> genIJsonNatural)
+                        <*> Gen.maybe genText
+                    )
         , SpanEnded . SpanId <$> genIJsonNatural <*> genSpanEnding <*> genUsage
         , EpicMoved <$> genEpicName <*> genEpicMove
         , TaskHead <$> genTaskRef <*> genSha
@@ -328,6 +335,19 @@ genEvent =
         , SelfResumed <$> genSelfResume
         ]
 
+-- | A note or an artifact: a line a tier ranks.
+genItem :: Gen Event
+genItem =
+    Gen.choice
+        [ ArtifactLogged
+            <$> genArtifact
+            <*> Gen.maybe genIJsonNatural
+            <*> Gen.maybe (SpanId <$> genIJsonNatural)
+            <*> genRunLabels
+            <*> Gen.enumBounded
+        , Noted <$> genText <*> genText <*> genRunLabels <*> Gen.enumBounded
+        ]
+
 -- | Any observation, of every case.
 genObservation :: Gen Observation
 genObservation =
@@ -340,6 +360,9 @@ genObservation =
         , WatchdogWaited <$> genWatchdogWait
         , WakeArmed <$> genQuiet
         , WakeChecked <$> genWakeDecision <*> genQuiet
+        , HandoverContext <$> genTokens
+        , ResumeContext <$> genTokens
+        , ItemLoaded <$> genIJsonNatural <*> genTokens
         ]
 
 -- | Any wake decision, of every case.
@@ -365,8 +388,10 @@ genSelfResume =
         , RelayRefused <$> Gen.enumBounded
         , pure PredecessorEnded
         ]
-  where
-    genTokens = Tokens <$> Gen.integral (Range.linear 0 2000000)
+
+-- | Any context size, up to two million tokens.
+genTokens :: Gen Tokens
+genTokens = Tokens <$> Gen.integral (Range.linear 0 2000000)
 
 {- | A wait from and to these times, of this many failed attempts, the last
 with this HTTP status: a test's own, so a bad one is the test's bug.
@@ -602,12 +627,21 @@ genTaskState =
         , Delivered . Url <$> genText
         ]
 
--- | Few ids, so tasks, children and moves name the same ones often.
-genTaskNo :: Gen TaskNo
-genTaskNo = TaskNo <$> Gen.integral (Range.linear 1 50)
-
 genTaskId :: Gen TaskId
 genTaskId = TaskId <$> Gen.element ["t1", "t2", "t3", "t4", "t5"]
+
+genAgentRole :: Gen AgentRole
+genAgentRole =
+    AgentRole
+        <$> Gen.element ["implementer", "researcher", "fixer", "engineer", "reviewer"]
+
+genWorker :: Gen Worker
+genWorker =
+    Worker
+        <$> genAgentRole
+        <*> genAgentRole
+        <*> Gen.integral (Range.linear 1 99)
+        <*> pure OnNoNode
 
 genSliceId :: Gen SliceId
 genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
@@ -634,7 +668,13 @@ genReviewer =
     Gen.choice
         [ Locked
             <$> Gen.choice
-                [Blockers <$> Gen.enumBounded, pure Regressions, pure HouseRules, pure Tests]
+                [ Blockers <$> Gen.enumBounded
+                , pure Regressions
+                , pure HouseRules
+                , pure DataModel
+                , pure Scream
+                , pure Tests
+                ]
         , Grouped
             <$> Gen.integral (Range.linear 1 20)
             <*> Gen.nonEmpty (Range.linear 1 3) genRequirementId
@@ -693,8 +733,15 @@ epicNamed = fromMaybe (error "a test's epic name is a slug") . parseEpicName
 unlabelled :: Event -> Event
 unlabelled = \case
     Asked asking' _ -> Asked asking' mempty
-    ArtifactLogged artifact from by _ -> ArtifactLogged artifact from by mempty
-    Noted topic text _ -> Noted topic text mempty
+    ArtifactLogged artifact from by _ tier -> ArtifactLogged artifact from by mempty tier
+    Noted topic text _ tier -> Noted topic text mempty tier
+    other -> other
+
+-- | The event at the tier a log written before tiers reads it at.
+untiered :: Event -> Event
+untiered = \case
+    ArtifactLogged artifact from by labels _ -> ArtifactLogged artifact from by labels RunTier.Useful
+    Noted topic text labels _ -> Noted topic text labels RunTier.Useful
     other -> other
 
 -- | Labels for a test, each a valid one.
@@ -762,14 +809,6 @@ genWorktree =
 
 genShape :: Gen Shape
 genShape = Gen.choice [pure OwnPr, RoundOn . Url <$> genText]
-
-genTarget :: Gen Target
-genTarget =
-    Gen.choice
-        [ OnPr . Url <$> genText
-        , OnBranch . Branch <$> genText
-        , OnTicket . Url <$> genText
-        ]
 
 -- | A breakdown the test spells, which must be one 'breakdown' accepts.
 tasksOf :: NonEmpty Task -> Tasks
@@ -907,12 +946,6 @@ templates =
     , outcome BriefAdjusted
     , outcome ReviewCodeSpawned
     , outcome ReviewCodeHandedBack
-    , outcome (OpenPlanDone (Url ""))
-    , outcome (OpenBranchDone (Branch ""))
-    , outcome (OpenPrDone (Url ""))
-    , outcome (DirectDone "")
-    , outcome NextDone
-    , outcome NextRequest
     ]
         <> concat
             [ [ outcome
@@ -1017,13 +1050,6 @@ likeIn = \case
         BriefAdjusted -> pure BriefAdjusted
         ReviewCodeSpawned -> pure ReviewCodeSpawned
         ReviewCodeHandedBack -> pure ReviewCodeHandedBack
-    RequestLayer -> \case
-        OpenPlanDone _ -> OpenPlanDone . Url <$> genText
-        OpenBranchDone _ -> OpenBranchDone . Branch <$> genText
-        OpenPrDone _ -> OpenPrDone . Url <$> genText
-        DirectDone _ -> DirectDone <$> genText
-        NextDone -> pure NextDone
-        NextRequest -> pure NextRequest
     FanLayer -> \case
         BreakdownDone fan _ -> BreakdownDone fan <$> Gen.choice [pure TasksAdded, TasksListed <$> genTasks]
         MergeDone fan _ -> MergeDone fan . Url <$> genText
@@ -1070,8 +1096,64 @@ genDigest = Digest <$> genHex 16
 genHex :: Int -> Gen Text
 genHex n = Gen.text (Range.singleton n) (Gen.element ("0123456789abcdef" :: String))
 
+-- | Why a child's agent is gone: its own handover, or the lead's release.
+genAgentGone :: Gen AgentGone
+genAgentGone = Gen.choice [HandoverBy <$> Gen.enumBounded, Released <$> genOneLine]
+
 genStop :: Gen Stop
 genStop = Stop <$> Gen.enumBounded <*> genText
+
+-- | An action of any arm 'State.Protocol.Advice.deliver' prints.
+genAction :: Gen Action
+genAction =
+    Gen.choice
+        [ Advice.Spawn <$> genAgentRole <*> Gen.maybe genAssignment
+        , Advice.Ask <$> Gen.enumBounded <*> genText
+        , Advice.Triage
+            <$> genQuestion
+            <*> Gen.element [RulesOrForwards, RulesOnly, ForwardsOnly]
+        , Advice.AwaitAnswer <$> genQuestion
+        , Advice.OnHold <$> genQuestion <*> genOneLine
+        , Advice.AwaitOn
+            <$> Gen.choice
+                [ Advice.CiOn . Advice.PrsKnown <$> Gen.nonEmpty (Range.linear 1 3) genUrl
+                , pure (Advice.CiOn Advice.PrUnknown)
+                , Advice.MergeOf <$> genText
+                ]
+        , Advice.Resume <$> genRunId <*> genText
+        , Advice.TriageStop <$> genRunId <*> Gen.maybe genTaskId <*> genStop
+        , Advice.TriageHandback <$> genAgentRole <*> genOneLine
+        , Advice.AwaitWorker <$> genWorker
+        , Advice.AwaitChildren <$> Gen.nonEmpty (Range.linear 1 3) genTaskId
+        , Advice.AwaitMerge
+            <$> Gen.nonEmpty (Range.linear 1 3) ((,) <$> genTaskId <*> Gen.maybe genUrl)
+        , Advice.Run <$> Gen.nonEmpty (Range.linear 1 3) genOption
+        , Advice.Stopped <$> genStop
+        , Advice.Done
+            <$> Gen.choice
+                [ OutputEnd <$> Gen.maybe genUrl
+                , ArchitectEnd "/notes.md"
+                    <$> Gen.maybe genUrl
+                    <*> Gen.list (Range.linear 0 2) genUrl
+                , pure (ReviewEnd Nothing)
+                ]
+        ]
+  where
+    genAssignment =
+        Gen.choice [ForTask <$> genTaskId, ForSlice <$> genSliceId]
+    genUrl = Url <$> Gen.element ["https://pr/1", "https://pr/2"]
+    -- The kinds of command the kernel offers: a @state@ call, a wait, a shell command.
+    genOption :: Gen Option
+    genOption =
+        commandOption
+            <$> Gen.element
+                [ "state record plan.done"
+                , "state slice drop <id>"
+                , "end your turn"
+                , "wait for each reviewer"
+                , "gh pr checks <n>"
+                ]
+            <*> genText
 
 genStanding :: Gen Standing
 genStanding = Gen.choice [pure RunActive, pure RunFinished, RunStopped <$> genStop]

@@ -126,22 +126,29 @@ The kernel's (`kernel/hooks.nix`, ADR 0016); what Claude gives them:
   agent's job. A command the simple reader cannot follow passes. Once
   another session's `state init` bound the run (its latest `session_started`
   with trigger `init`), the old session's `state` calls are denied with
-  `was taken over by session <s> at seq <n>` and `fix: stop`, no `cd`.
+  `was taken over by session <s> at seq <n>` and a `fix:` line that says to
+  stop, no `cd`.
 - **Guard.** Part of `route`, which also runs `PreToolUse` on `Edit`,
   `Write` and `Agent`. A lead bound to no run (a role that leads a flow, or
   an agent that began a lead skill, marked by **Begin** in its slot's
   `lead-<agent_id>`) is denied `Edit`, `Write`, `Agent` and a `Bash`
   `git commit`, `git push`, `gh pr create` or `gh pr merge` (any command of a
-  compound, `git -C <dir>` too), with `fix: state init ...`; in a worktree
-  whose live run binds no session, `fix: state init --resume <run>` first. A
-  spawned lead's fix is its prompt's `state init` line. Reads, research, `state` and a
+  compound, `git -C <dir>` too), with its lead skill's `state init` line as
+  the fix (`initFixes`); in a worktree whose live run binds no session, a
+  `fix: state init --resume <run>` line comes first and the new-run line
+  second. A spawned lead's fix is its prompt's `state init` line. Reads, research, `state` and a
   command the reader cannot follow pass; other agents are never guarded.
   `NotebookEdit` is not guarded: naming it would grant it to every editing
   role.
-- **Begin.** `SubagentStart` tells a lead role its run starts at the
-  `state init` line in its prompt, and a worker role its `state brief`.
+- **Begin.** `SubagentStart` tells a lead role, and a review-lead at a
+  review fork, its run starts at the `state init` line in its prompt. A
+  worker in a run gets one job's brief: the one open span of its role no
+  other agent holds, which it binds. With
+  none or several, or a reply over the 10,000-unit context cap, it gets one
+  line naming `state brief --self`. An agent already bound keeps its job.
+  With no run in its cwd, a worker gets nothing: its prompt is its brief.
   `UserPromptExpansion` of a typed lead skill (`/engineer`,
-  `/10x-engineer`, `/architect` or `/chief`), and `PreToolUse` on `Skill`
+  `/10x-engineer` or `/architect`), and `PreToolUse` on `Skill`
   naming one, tell it to begin with `state` and mark it a lead. The typed
   expansion's `command_args` are stashed as the run's goal, logged when its
   `state init` binds; `resume <run>` never is.

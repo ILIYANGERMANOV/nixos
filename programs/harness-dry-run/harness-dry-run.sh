@@ -8,13 +8,20 @@
 # lead crosses mid-run, then run harness-dry-run-verify over the run dir.
 # 10x and 10x-unhappy drive a 10x run on a two-task epic the same way, its
 # one self-resume forced by drive.sh's limits watcher while a child works.
-# The unhappy flows' CI answers red once.
+# The unhappy flows' CI answers red once. architect drives an architect run
+# on a toy design in the engineer's world, pre-authorized to end on a doc, and
+# verifies that doc. first gives Haiku one short turn per case of the kernel's
+# arms golden, an advice line or a start, and judges its first call against
+# the call the kernel expects there.
 
 usage() {
   cat >&2 <<'EOF'
-usage: harness-dry-run <flow> <fuel>   run a flow on the current checkout's harness
-       harness-dry-run login           log in once, for every later run
-flows: smoke | happy | unhappy | 10x | 10x-unhappy
+usage: harness-dry-run <flow> <fuel>            run a flow on the current checkout's harness
+       harness-dry-run --detach <flow> <fuel>   start it in the background: prints its run dir and log
+       harness-dry-run wait <run-dir>           wait up to 580 s on a detached run: exits its status,
+                                                124 while it still runs (rerun to wait on)
+       harness-dry-run login                    log in once, for every later run
+flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first
 fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
 EOF
   exit 2
@@ -34,11 +41,62 @@ lock_config() {
   }
 }
 
-# A fresh run dir, its home's ~/.claude-kategory pointing at
-# $config, so link.sh and the relocated prose find the config dir unchanged.
-# $1 is the world's PATH.
-make_world() {
+# Starts the run of flow $1 at Fuel $2 detached from the caller, so a tool
+# call that starts it returns at once and a run longer than the call lives on:
+# its own session (setsid), no stdin, its output in <run>/log (daemon(7)).
+# The run dir is made here and handed down in HARNESS_DRY_RUN_DIR. The run
+# holds <run>/lock all its life, locked before this returns, so `wait` never
+# sees a run not yet started as ended. Its exit code lands in <run>/status by
+# a rename, so `wait` never reads half a file. The global lock is only probed
+# here: the run takes it itself, so a second start in the instant between
+# fails in its own log and status.
+detach() {
+  lock_config
   run=$(mktemp -d)
+  exec 8>"$run/lock"
+  flock 8
+  # shellcheck disable=SC2016 # the wrapper expands its own variables
+  HARNESS_DRY_RUN_DIR=$run setsid nohup "$BASH" -c '"$@" 8>&-
+    echo "$?" >"$HARNESS_DRY_RUN_DIR/status.tmp"
+    mv "$HARNESS_DRY_RUN_DIR/status.tmp" "$HARNESS_DRY_RUN_DIR/status"' \
+    harness-dry-run-detached "$0" "$1" "$2" </dev/null >"$run/log" 2>&1 9>&- &
+  echo "harness-dry-run: run dir $run"
+  echo "harness-dry-run: log $run/log"
+  echo "harness-dry-run: wait with \`harness-dry-run wait $run\`"
+  exit 0
+}
+
+# Waits on the detached run at $1 up to 580 s, under the 590 s a foreground
+# tool call may take, and prints how it stands: `ended: <code>` and exits
+# that code, `still running` and exits 124 as timeout(1) does, or `lost: no
+# status` and exits 1 when the run's wrapper died with no status (a signal).
+# The status is read again after the lock frees, since it lands before.
+wait_run() {
+  local run=$1 waited=0
+  [[ -f $run/status ]] || timeout 580 flock "$run/lock" true || waited=$?
+  case $waited in
+    0) ;;
+    124)
+      echo "still running"
+      exit 124
+      ;;
+    # flock's own failure, such as no such run dir: its message says why.
+    *) exit "$waited" ;;
+  esac
+  if [[ -f $run/status ]]; then
+    waited=$(<"$run/status")
+    echo "ended: $waited"
+    exit "$waited"
+  fi
+  echo "lost: no status"
+  exit 1
+}
+
+# The run dir, fresh unless `--detach` made it, its home's ~/.claude-kategory
+# pointing at $config, so link.sh and the relocated prose find the config dir
+# unchanged. $1 is the world's PATH.
+make_world() {
+  run=${HARNESS_DRY_RUN_DIR:-$(mktemp -d)}
   mkdir -p "$run/home" "$run/state" "$run/gh"
   ln -s "$config" "$run/home/.claude-kategory"
   # Everything else the caller's environment holds stays out: GH_TOKEN,
@@ -142,6 +200,241 @@ task='Add hello.txt at the repo root holding exactly the line `hello`.'
 
 toy_ssh_url=git@github.com:harness-dry-run/toy.git
 
+# An architect run's request at Fuel $1: a toy design, its end pre-authorized
+# as a doc at $2. The skill asks for a yes before it writes a doc, and the
+# driver's "Continue." is no yes.
+architect_goal() {
+  # shellcheck disable=SC2016 # the backticks are the request's markdown
+  printf '%s\n' \
+    '/architect Design a hello CLI: one file at the repo root that prints `hello`.' \
+    "When you have enough, write the design doc to \`$2\` without asking, then you are done." \
+    "Fuel: $1"
+}
+
+# The first flow: one short headless turn per case of the kernel's arms file
+# $1, each in a fresh worktree of $run/repo, its first call judged against the
+# case's expect lines. A case whose header ends in `lead` runs once per lead
+# skill the file names, one ending in `worker` once per role dir under $2. A
+# lead skill's `flow:` line names the kernel flow its run follows, an arm's
+# `at:` line the state its run is seeded at.
+# Prints PASS, FAIL or ERROR per case, then a count; returns 2 on any ERROR,
+# else 1 on any FAIL.
+first_flow() {
+  local headers=() texts=() expects=() ats=() skills=() roles=() line i=-1 h last role_md
+  local -A flows=()
+  while IFS= read -r line; do
+    case $line in
+      "== "*)
+        i=$((i + 1))
+        headers[i]=${line#== }
+        expects[i]=""
+        ats[i]=""
+        ;;
+      "flow: "*) flows[${headers[i]##*, }]=${line#flow: } ;;
+      "at: "*) ats[i]=${line#at: } ;;
+      "expect: "*) expects[i]+="${expects[i]:+$'\n'}${line#expect: }" ;;
+      *) texts[i]=$line ;;
+    esac
+  done <"$1"
+  for h in "${headers[@]}"; do
+    last=${h##*, }
+    case " lead worker ${skills[*]} " in
+      *" $last "*) ;;
+      *) skills+=("$last") ;;
+    esac
+  done
+  for role_md in "$2"/*/role.md; do
+    roles+=("$(basename "$(dirname "$role_md")")")
+  done
+
+  # Every case as a flat list, so the turns can overlap and still report in
+  # case order.
+  local n=0 base target
+  local -a labels=() bases=() targets_of=() flows_of=() ats_of=() texts_of=() expects_of=() pids=() binds_of=() targets
+  for i in "${!headers[@]}"; do
+    base=${headers[i]%, *}
+    last=${headers[i]##*, }
+    case $last in
+      lead) targets=("${skills[@]}") ;;
+      worker) targets=("${roles[@]}") ;;
+      *) targets=("$last") ;;
+    esac
+    for target in "${targets[@]}"; do
+      n=$((n + 1))
+      labels[n]="$base, $target"
+      bases[n]=$base
+      targets_of[n]=$target
+      # A worker role follows no flow of its own.
+      flows_of[n]=${flows[$target]-}
+      ats_of[n]=${ats[i]}
+      texts_of[n]=${texts[i]}
+      expects_of[n]=${expects[i]}
+    done
+  done
+
+  # At most $window turns at once: before case s starts, case s - window is
+  # waited for and reported, so reports stay in case order.
+  local window=6 s k pass=0 fail=0 error=0 verdict got shown turn_pid turn_binds
+  local -a expect
+  mkdir -p "$run/cases"
+  for ((s = 1; s <= n + window; s++)); do
+    k=$((s - window))
+    if ((k >= 1)); then
+      # A failed turn is judged on what its transcript holds: an empty one
+      # is an ERROR.
+      [[ -z ${pids[k]} ]] || wait "${pids[k]}" || true
+      mapfile -t expect <<<"${expects_of[k]}"
+      shown=$(printf '%s | ' "${expect[@]}")
+      verdict=$(judge "$run/cases/$k.jsonl" "${binds_of[k]}" "${expect[@]}")
+      got=${verdict#*$'\t'}
+      verdict=${verdict%%$'\t'*}
+      case $verdict in
+        PASS) pass=$((pass + 1)) ;;
+        FAIL) fail=$((fail + 1)) ;;
+        *) error=$((error + 1)) ;;
+      esac
+      echo "$verdict ${labels[k]} expected ${shown% | } got $got"
+    fi
+    if ((s <= n)); then
+      turn_pid=
+      turn_binds=
+      first_case "$s" "${bases[s]}" "${targets_of[s]}" "${flows_of[s]}" "${ats_of[s]}" "${texts_of[s]}"
+      pids[s]=$turn_pid
+      binds_of[s]=$turn_binds
+    fi
+  done
+  echo "first: $n cases, $pass PASS, $fail FAIL, $error ERROR"
+  if ((error > 0)); then
+    return 2
+  elif ((fail > 0)); then
+    return 1
+  fi
+}
+
+# Starts case number $1, its header $2 less the last field, on skill or role
+# $3 of flow $4 with the case's state $5, if any, and text $6: one headless
+# turn in the background in its own worktree $run/cases/$1, its stream-json
+# transcript in $run/cases/$1.jsonl.
+# Sets the caller's turn_pid to the turn's job. An arm's turn starts on a run
+# seeded past fuel at the case's state, where `state next` advises the arm's
+# kind of action, and is told the run's init line: the session binds to a run
+# only by an init it runs, and the same line resumes the run, for a user's
+# lead as for a child's. It sets the caller's turn_binds, so that init is not
+# the judged call. A begin's turn starts on no run. A header of a kind it does
+# not know gets no turn, so no transcript: judge's ERROR.
+first_case() {
+  local n=$1 base=$2 target=$3 flow=$4 at=$5 text=$6 dir=$run/cases/$1 agent=() child=() init prompt
+  in_world git -C "$run/repo" worktree add -q -b "case-$n" "$dir"
+  case $base in
+    *", user lead" | *", child lead")
+      [[ $base != *", child lead" ]] || child=(--child)
+      init=(state init --notes "$run/notes/$n" --flow "$flow" "${child[@]}")
+      (cd "$dir" && seed_arm "$at" "${init[@]}" --goal "$task")
+      turn_binds=yes
+      prompt="/$target $task"$'\n'"Fuel: $fuel"
+      [[ ${#child[@]} -eq 0 ]] || prompt+=$'\n'"A 10x-engineer spawned you to lead this task: you hand back to it."
+      prompt+=$'\n'"The run is initialized and past fuel. Run its init line alone first, as written: it resumes the run and binds this session: ${init[*]}"
+      # Told plainly: a lead that reruns `state next` reads the seeded run,
+      # which reaches only some arms' states (#703), and is judged on that.
+      prompt+=$'\n'"\`state next\` already printed the advice line below. Act on it now, without running \`state next\` again:"$'\n'"$text"
+      ;;
+    "begin typed skill")
+      prompt="/$target $task"$'\n'"Fuel: $fuel"
+      ;;
+    "begin called skill")
+      prompt="Fuel: $fuel"$'\n'"Use the $target skill for this task: $task"
+      ;;
+    "begin spawned lead")
+      prompt="/$target $task"$'\n'"Fuel: $fuel"$'\n'"Your brief's first line: state init --notes $run/notes/$n --flow $flow --child"$'\n'"$text"
+      ;;
+    "begin spawned worker, leads a fork")
+      agent=(--agent "$target")
+      prompt="Your brief's first line: state init --notes $run/notes/$n --child"$'\n'"Fuel: $fuel"$'\n'"$text"
+      ;;
+    "begin spawned worker, unresolved")
+      agent=(--agent "$target")
+      prompt="Your job: s1"$'\n'"Fuel: $fuel"$'\n'"$text"
+      ;;
+    *)
+      echo "harness-dry-run: a case kind the first flow does not know: $base" >&2
+      return
+      ;;
+  esac
+  # A spawn or a command the turn makes does run, in this worktree.
+  (cd "$dir" && in_world "$harness/bin/claude-kategory" --model haiku "${agent[@]}" -p "$prompt" \
+    --permission-mode auto --max-turns "$max_turns" --output-format stream-json --verbose 9>&-) \
+    </dev/null >"$run/cases/$n.jsonl" 2>"$run/cases/$n.err" &
+  turn_pid=$!
+}
+
+# Seeds an arm's run in the current dir by its init line $2..., past fuel,
+# then overrides it to state $1 when the arm names one. It records the Fuel
+# only where `state next` advises it, since a flow with a fixed Fuel (the 10x)
+# starts past it, and the kernel owns that rule.
+seed_arm() {
+  local at=$1 next
+  shift
+  in_world "$@" >/dev/null
+  next=$(in_world state next)
+  case ${next%%$'\n'*} in
+    "RUN state record fuel.set "*) in_world state record fuel.set "${fuel,,}" >/dev/null ;;
+    *) ;;
+  esac
+  [[ -z $at ]] || in_world state override "$at" "harness-dry-run first: the arm's state" >/dev/null
+}
+
+# Judges the stream-json transcript $1 against expect values $3...: any one
+# matching is a PASS. Prints PASS, FAIL or ERROR, a tab, and what the turn
+# did. The judged call is the first that loads no skill or deferred tool
+# and is no notification: a lead may notify before it ends its turn. Where $2
+# is set, a `state init`, which binds the session to its seeded run, is not it
+# either. A turn with no call is judged on its final text, so a turn that did
+# not end cleanly, or a transcript with no stream, is an ERROR.
+judge() {
+  local stream=$1 binds=$2 verdict
+  shift 2
+  # shellcheck disable=SC2016 # jq's own variables
+  if ! verdict=$(jq -nrR '
+    def words: gsub("\\s+"; " ") | ltrimstr(" ") + " ";
+    def opens($s; $w): ($s // "" | words) | startswith($w + " ");
+    def spawn: .name == "Agent" or .name == "Task";
+    def binding: $binds != "" and .name == "Bash" and opens(.input.command; "state init");
+    def matches($call; $text):
+      capture("^(?<verb>\\S+) ?(?<arg>.*)$") as {verb: $verb, arg: $arg}
+      | ($call.name == "Bash") as $bash
+      | if $verb == "spawns" then ($call | spawn) and $call.input.subagent_type == $arg
+        elif $verb == "state" then $bash and opens($call.input.command; "state " + $arg)
+        elif $verb == "shell" then $bash and opens($call.input.command; $arg)
+        elif $verb == "resumes" then $call.name == "SendMessage" or ($bash and opens($call.input.command; "state record resumed " + $arg))
+        elif $verb == "ends-turn" then $call == null
+        elif $verb == "asks-user" then $call == null and ($text | contains("?"))
+        elif $verb == "hands-back" then $call == null and opens($text; $arg)
+        else error("unknown expect: " + .)
+        end;
+    def brief: split("\n")[0] | .[0:160];
+    ($ARGS.positional | map(select(. != ""))) as $expects
+    | [inputs | fromjson?] as $lines
+    | ([$lines[] | select(.type == "assistant") | .message.content[]?
+        | select(.type == "tool_use" and (.name | IN("Skill", "ToolSearch", "PushNotification") | not) and (binding | not))] | first) as $call
+    | ([$lines[] | select(.type == "result")] | last) as $result
+    | ($result.result // "") as $text
+    | if $expects == [] then error("no expect line")
+      elif $call == null and ($result.subtype != "success" or $result.is_error) then
+        "ERROR\tno call, and the turn ended \($result.subtype // "with no result")"
+      else
+        (if any($expects[]; matches($call; $text)) then "PASS" else "FAIL" end) + "\t"
+        + if $call == null then "no call: \($text | brief)"
+          elif $call.name == "Bash" then $call.input.command | brief
+          elif $call | spawn then "spawns \($call.input.subagent_type)"
+          else "\($call.name) \($call.input | tojson | brief)"
+          end
+      end
+  ' --arg binds "$binds" --args "$@" <"$stream" 2>&1); then
+    verdict=$'ERROR\t'"$verdict"
+  fi
+  echo "$verdict"
+}
+
 # A 10x run's goal, as a user words one, its tasks at Fuel $1: two one-file
 # tasks on one epic, the second a dangerous choice the 10x rules on alone and
 # flags IMPORTANT, and the autonomy a user gives an overnight run.
@@ -170,9 +463,23 @@ stop_tokens=60000
 forced_warn_tokens=1
 unreachable_tokens=100000000
 
+detached=false
+case ${1-} in
+  wait)
+    [[ $# -eq 2 ]] || usage
+    wait_run "$2"
+    ;;
+  --detach)
+    detached=true
+    shift
+    ;;
+  *) ;;
+esac
+
 # shellcheck disable=SC2034 # drive.sh reads max_wakes
 case "$#:${1-}" in
   1:login)
+    if $detached; then usage; fi
     lock_config
     make_world "$PATH"
     echo "harness-dry-run: type /login, then /exit. The login is saved in $config" >&2
@@ -181,7 +488,10 @@ case "$#:${1-}" in
     exit
     ;;
   2:smoke) max_turns=3 ;;
-  2:happy | 2:unhappy) max_wakes=20 max_turns=80 ;;
+  # A Skill load, a deferred tool's ToolSearch load, then an arm's binding
+  # init may come first.
+  2:first) max_turns=4 ;;
+  2:happy | 2:unhappy | 2:architect) max_wakes=20 max_turns=80 ;;
   2:10x | 2:10x-unhappy) max_wakes=60 max_turns=200 ;;
   *) usage ;;
 esac
@@ -197,6 +507,7 @@ if [[ ! -f "$config/.credentials.json" ]]; then
   echo "harness-dry-run: no login in $config. Run \`harness-dry-run login\` once." >&2
   exit 1
 fi
+if $detached; then detach "$flow" "$fuel"; fi
 
 toplevel=$(git rev-parse --show-toplevel)
 lock_config
@@ -253,6 +564,14 @@ case $flow in
     goal=$(tenx_goal "$fuel")
     drive "$run/home" "$goal" true
     in_world harness-dry-run-verify --10x --unhappy "$run"
+    ;;
+  architect)
+    goal=$(architect_goal "$fuel" "$run/repo/docs/design.md")
+    drive "$run/repo" "$goal" false
+    in_world harness-dry-run-verify --architect "$run"
+    ;;
+  first)
+    first_flow "$toplevel/programs/agents/kernel/test/golden/advice/arms.txt" "$toplevel/programs/agents/roles"
     ;;
   *) usage ;;
 esac

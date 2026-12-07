@@ -212,6 +212,7 @@ import State.Run.Gap qualified as Gap
 import State.Run.Id (Digest (..), EventId (..), EventRef (..), SpanId (..))
 import State.Run.RunGen (g, genAccepted, happyPath, plainTask, sha, toSlice)
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..))
+import State.Run.Tier (Tier (..))
 import State.Step.Fan (Outcome (BreakdownDone), engineers)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (
@@ -349,7 +350,9 @@ spec = describe "Effects.Store.Projection" $ do
                     execute_ conn "DELETE FROM gap_evidence"
                     execute_ conn "DELETE FROM gaps"
                     traverse_ written (gapInsert row : evidenceInserts row)
-                written (noteInsert (NoteRow run 1 "traps" "cold cache"))
+                for_ [minBound .. maxBound] $ \tier ->
+                    execute_ conn "DELETE FROM notes"
+                        >> written (noteInsert (NoteRow run 1 "traps" "cold cache" tier))
                 for_ spanRows $ \row ->
                     execute_ conn "DELETE FROM spans WHERE id = 3" >> written (spanInsert row)
                 for_ artifactRows $ \row ->
@@ -554,6 +557,15 @@ spec = describe "Effects.Store.Projection" $ do
                 `shouldBe` [ [Just (SqlInteger 5), Just SqlNull, Just (SqlInteger 3)]
                            , [Just (SqlInteger 6), Just (SqlInteger 5), Just (SqlInteger 4)]
                            ]
+
+        it "keeps each note's and artifact's latest tier: a retier after the stop wins" $
+            (columnsOf "artifacts" ["id", "tier"], columnsOf "notes" ["id", "tier"])
+                `shouldBe` (
+                               [ [Just (SqlInteger 5), Just (SqlText "archive")]
+                               , [Just (SqlInteger 6), Just (SqlText "useful")]
+                               ]
+                           , [[Just (SqlInteger 10), Just (SqlText "useful")]]
+                           )
 
         it
             "times a span from its start and end lines, its harness's agent and provider unknown (D7)"
@@ -928,6 +940,8 @@ refusals =
         )
     , ("gap_evidence_url_iff_url", with "url" "https://example.com/e" eventEvidence)
     , ("artifacts_kind_enum", with "kind" "poem" (artifactInsert urlArtifact))
+    , ("artifacts_tier_enum", with "tier" "vital" (artifactInsert urlArtifact))
+    , ("notes_tier_enum", with "tier" "vital" (noteInsert aNote))
     ,
         ( "artifacts_location_kind_enum"
         , with "location_kind" "cloud" (artifactInsert urlArtifact)
@@ -990,7 +1004,16 @@ refusals =
             (Artifact.Url Artifact.Doc (uri "https://example.com/d"))
             Nothing
             Nothing
-    fileArtifact = ArtifactRow run 1 (File (FileArtifact Artifact.Plan fileRef)) Nothing Nothing
+            Useful
+    fileArtifact =
+        ArtifactRow
+            run
+            1
+            (File (FileArtifact Artifact.Plan fileRef))
+            Nothing
+            Nothing
+            Core
+    aNote = NoteRow run 1 "traps" "cold cache" Archive
     handover1 reason = case handoverInserts
         (HandoverRow run 1 (Handover reason (verbatim "s") (verbatim "a" :| []))) of
         row : _ -> row
@@ -1183,6 +1206,7 @@ spanRow n parent =
         n
         ( SpanStart
             (AgentRole "researcher")
+            (AgentRole "researcher")
             (Harness "claude-code")
             "a brief"
             parent
@@ -1190,14 +1214,28 @@ spanRow n parent =
         )
         epoch
 
-{- | A file of each kind and a URL of each, at seq 2: the file made from
-seq 1's artifact by span 1, the URL by neither. Span 1 is 'spanRows''.
+{- | A file of each kind at each tier and a URL of each kind, at seq 2:
+the file made from seq 1's artifact by span 1, the URL by neither. Span 1 is
+'spanRows''.
 -}
 artifactRows :: [ArtifactRow]
 artifactRows =
-    ArtifactRow run 1 (File (FileArtifact Artifact.Plan fileRef)) Nothing Nothing
-        : [ ArtifactRow run 2 (File (FileArtifact kind fileRef)) (Just 1) (Just (SpanId 1))
+    ArtifactRow
+        run
+        1
+        (File (FileArtifact Artifact.Plan fileRef))
+        Nothing
+        Nothing
+        Core
+        : [ ArtifactRow
+                run
+                2
+                (File (FileArtifact kind fileRef))
+                (Just 1)
+                (Just (SpanId 1))
+                tier
           | kind <- [minBound .. maxBound]
+          , tier <- [minBound .. maxBound]
           ]
             <> [ ArtifactRow
                     run
@@ -1205,6 +1243,7 @@ artifactRows =
                     (Artifact.Url kind (uri "https://example.com/d"))
                     Nothing
                     Nothing
+                    Useful
                | kind <- [minBound .. maxBound]
                ]
 

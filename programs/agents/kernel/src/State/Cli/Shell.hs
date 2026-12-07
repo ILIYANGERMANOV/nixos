@@ -29,8 +29,9 @@ import Data.Functor (($>), (<&>))
 import Data.List (find, genericLength)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe, maybeToList)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, maybeToList)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -78,10 +79,12 @@ import State.Artifact (
     FileArtifact (..),
     FileKind (Transcript),
     FileRef (..),
+    Sha256,
     Size (..),
     Snapshot (..),
     absPath,
     absPathText,
+    blobsByKey,
     blobsOf,
     digestText,
     fileKindText,
@@ -94,8 +97,7 @@ import State.Artifact (
     uriText,
     urlKindText,
  )
-import State.Category.Flow (Name)
-import State.Category.Fuel (Fuel, PerFuel, SkipWhen, unrecorded)
+import State.Category.Fuel (Fuel, unrecorded)
 import State.Category.Graph (Node (..), OpenGraph (..))
 import State.Category.Step (StateName, stateNameText)
 import State.Cli.Command (
@@ -110,6 +112,7 @@ import State.Cli.Command (
     Origin (..),
     Raise (..),
     Retrying (..),
+    Review (..),
     RunCommand (..),
     Until (..),
     Usage (..),
@@ -119,7 +122,6 @@ import State.Cli.Command (
     anyEvent,
     architectInitFix,
     argvText,
-    chiefInitFix,
     explain,
     explainRefusal,
     failureText,
@@ -127,6 +129,7 @@ import State.Cli.Command (
     initFix,
     notOpenYet,
     notStarted,
+    noteLines,
     openQid,
     optparseText,
     outsideRunTree,
@@ -137,14 +140,17 @@ import State.Cli.Command (
     refusedNote,
     reopenInit,
     reopenedAlready,
+    rerunWith,
     resumeInit,
     retryOf,
     reviewInitFix,
+    roleFamilies,
     sqlRefused,
     tenXInitFix,
     unknownEvent,
     untargetedReview,
  )
+import State.Cli.Packet qualified as Packet
 import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
 import State.Cli.Resume (Missing (..), missingFix, missingOf)
@@ -160,22 +166,28 @@ import State.Cli.Route (
  )
 import State.Cli.Route qualified as Route
 import State.Cli.View (
+    BriefRefusal (..),
+    Holding (..),
+    WorkerBegin (..),
     beginText,
-    brief,
-    briefSection,
+    briefCommand,
+    briefPart,
     epicRow,
+    jobsAt,
     pendingLines,
     rejoinBrief,
     showRun,
-    sliceBrief,
     taskBrief,
+    workerBegin,
  )
 import State.Cli.View qualified as View
 import State.FlowName (defaultLed, fixedFuel, ledOf)
 import State.Protocol.Advice (
     Action (AwaitAnswer, AwaitOn, Triage),
     Advice (..),
+    Awaited (CiOn),
     Facts (..),
+    PrRef (BranchPr),
     PullRequest (..),
     advise,
     changedLinesOf,
@@ -187,6 +199,7 @@ import State.Protocol.Advice (
     handsBack,
     nothingRead,
     ownAsk,
+    prRef,
     pullRequestOf,
     skippable,
  )
@@ -231,12 +244,13 @@ import State.Protocol.Handback qualified as Handback
 import State.Protocol.Hook (
     Bind (..),
     Call (..),
+    Called (..),
     Delivery (..),
     End (..),
     Gate (..),
     HookName (..),
     Job (..),
-    LeadSkill,
+    LeadSkill (..),
     Reply (..),
     Spawn (..),
     StartSource (..),
@@ -258,6 +272,7 @@ import State.Protocol.Hook (
     leadSkill,
     leadSkillName,
     loggedAlready,
+    observedSource,
     offAdvice,
     parseHookEvent,
     replyOf,
@@ -277,14 +292,20 @@ import State.Protocol.Hook (
     wants,
  )
 import State.Protocol.Hook qualified as Hook
-import State.Protocol.Record (Option (..), Recording (..))
+import State.Protocol.Record (
+    Option (..),
+    Recording (..),
+    commented,
+    failedHandback,
+    recordGone,
+ )
 import State.Protocol.Relay (ContextLimits)
 import State.Protocol.Relay qualified as Relay
 import State.Requirement (Requirements)
 import State.Requirement qualified as Requirement
 import State.Review.Reviewer (ReviewerId, reviewerIdText)
 import State.Review.Seed (Tiered (..), lockedNames, lockedReviewers)
-import State.Role (RoleDef (..), SomeFlow (..), graphOf)
+import State.Role (RoleDef (..), graphOf)
 import State.Role qualified as Role
 import State.Run.Ask (
     Above (ParentRun),
@@ -301,7 +322,6 @@ import State.Run.Ask (
     qidText,
  )
 import State.Run.Ask qualified as Ask
-import State.Run.Card qualified as Card
 import State.Run.Codec (
     eventType,
     stopText,
@@ -325,7 +345,6 @@ import State.Run.Event (
     InstructionKind (GoalInstruction),
     Label (..),
     NonBlank,
-    Note (..),
     Picks (..),
     RefusalCode (..),
     Repo,
@@ -344,9 +363,7 @@ import State.Run.Event (
     Start (..),
     Task (..),
     TaskId,
-    TaskNo,
     Verbatim,
-    Waiting (Ci),
     artifactsOf,
     parseRunId,
     parseSessionId,
@@ -356,8 +373,6 @@ import State.Run.Event (
     runFlowName,
     runIdText,
     spansOf,
-    stepTook,
-    taskNoText,
     verbatimText,
  )
 import State.Run.Event qualified as Event
@@ -375,6 +390,8 @@ import State.Run.Fold qualified as Fold
 import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
+import State.Run.Job (Found (..))
+import State.Run.Job qualified as Job
 import State.Run.Observation qualified as Observation
 import State.Run.Place (
     Relocation (Moves, Stays),
@@ -394,6 +411,7 @@ import State.Run.Stall (
     stallAfter,
     stalls,
  )
+import State.Run.Tier (Tier (..), tierChoice)
 import State.Run.Wake qualified as Wake
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
@@ -407,10 +425,9 @@ import State.Step.Artifact (
     shellPathText,
     shellWord,
  )
-import State.Step.Catalog (outcome, termSkips)
+import State.Step.Catalog (outcome)
 import State.Step.Fuel (Outcome (LevelSet))
-import State.Step.Request (Outcome (NextRequest))
-import State.Table (Steps, parseSteps)
+import State.Table (Steps, familyOf, parseRoles, parseSteps)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (equalFilePath, takeDirectory)
 import System.IO (hSetEncoding, mkTextEncoding, stderr, stdout)
@@ -520,11 +537,15 @@ main argv =
         Right steps -> case parseCommand steps argv of
             Left said -> usageOut "state" said
             Right (sub, parsed) ->
-                either (pure . Left) (outageAware . refusalAware . execute steps) parsed >>= \case
-                    Right (Said out) -> Console.out out $> ExitSuccess
-                    Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
-                    Right (Unwatched why) -> Console.err why $> ExitFailure 1
-                    Left failure -> failed sub failure
+                either
+                    (pure . Left)
+                    (noRunAware argv . outageAware . refusalAware . execute steps)
+                    parsed
+                    >>= \case
+                        Right (Said out) -> Console.out out $> ExitSuccess
+                        Right (Woken reminder) -> Console.err reminder $> ExitFailure 2
+                        Right (Unwatched why) -> Console.err why $> ExitFailure 1
+                        Left failure -> failed sub failure
   where
     failed sub failure = Console.err (failureText sub failure) $> exitOf failure.exit
 
@@ -603,7 +624,7 @@ jobReply steps name input call job = case job of
                 (,Nothing) <$> ((<>) <$> markLead call skill <*> stashGoal call typed)
             Hook.CalledSkill skill -> (,Nothing) <$> markLead call skill
             Hook.SpawnedLead -> pure ("", Nothing)
-            Hook.SpawnedWorker _ -> ("",) <$> workedRun
+            Hook.SpawnedWorker role -> ("",) <$> workerStarted steps call role
         pure (replyOf job (beginText steps run begin <> marked))
     -- A subagent's parentless init is told first: its fix is a new init line.
     Routes (RunsShell command)
@@ -649,17 +670,20 @@ none for an agent that leads nothing.
 -}
 unboundGate :: (Shell es) => Call -> Maybe Slot -> Gate -> Eff es (Maybe Text)
 unboundGate call slot gate = do
-    began <-
-        maybe
-            (pure Nothing)
-            (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
-            slot
+    began <- skillBegun slot
     let lead = leadOf ((.role) =<< call.agent) began
     resumable <- case lead of
         SkillLead _ -> liveHere call.cwd
         RoleLead -> pure Nothing
         NotLead -> pure Nothing
     pure (Route.gate lead resumable gate)
+
+-- | The lead skill the slot's agent began, if any ('markLead').
+skillBegun :: (RoFileSystem :> es) => Maybe Slot -> Eff es (Maybe LeadSkill)
+skillBegun =
+    maybe
+        (pure Nothing)
+        (fmap (leadSkill . Text.strip =<<) . FileSystem.readText . leadFile)
 
 {- | The context limits @AGENT_CONTEXT_LIMITS@ names (@hooks/context.json@):
 none when it names no file, so the hook records nothing. A file that does not
@@ -886,7 +910,7 @@ wantAt steps name call want bound linked = case want of
                         Just _ -> pure ""
                         Nothing -> atRun steps name call want bound
     StartsSpan _ -> atRun steps name call want bound
-    ContextGrew _ _ -> atRun steps name call want bound
+    ContextGrew {} -> atRun steps name call want bound
 
 -- | How a hand-back of this text ends its agent's span: by the token its line 1 opens with, if any.
 endingOf :: Text -> SpanEnding
@@ -1042,8 +1066,7 @@ slot; nothing when the call started none. Its failure to read is told.
 linkSpan :: (Shell es) => RunId -> Slot -> ToolCallId -> Eff es Text
 linkSpan run at toolCall =
     onLog (\_ loaded -> ([], Right (spanOfCall run toolCall loaded.logged))) run >>= \case
-        Right (Just started) ->
-            "" <$ writeWhole (spanFile at) (renderSpanLink (SpanLink run started) <> "\n")
+        Right (Just started) -> "" <$ linkTo (SpanLink run started) at
         Right Nothing -> pure ""
         Left failure -> pure (aboutRun run (failureText "bind" failure))
 
@@ -1410,17 +1433,65 @@ writeWhole path text = do
 liveHere :: (Shell es) => FilePath -> Eff es (Maybe RunId)
 liveHere dir = maybe (pure Nothing) liveAt =<< toplevelAt dir
 
-{- | The worktree's run a spawned worker works for, if one reads: without
-one, its brief is the whole of it, as with no run.
+{- | A spawned worker's start at its run ('workerBegin'), if one reads. One
+linked already reads its span's run and is never moved. An unlinked one
+reads the worktree's run under its lock and is linked to the job it takes
+and bound to that run, as its spawner's bind would ('BindSpawned'), which
+later links it by the spawn's own call and so wins. The spans other agents
+hold are read before the lock: two agents of one role starting at once
+with one open span between them could both take it, as no file is written
+under the lock.
 -}
-workedRun ::
-    (Clock :> es, Environment :> es, Git :> es, Log :> es, RoFileSystem :> es) =>
-    Eff es (Maybe (OpenGraph, RunState))
-workedRun =
-    onRun (\_ run -> ([], Right (run.g, run.state))) <&> \case
-        Ran (Right found) -> Just found
-        Ran (Left _) -> Nothing
-        NoRun -> Nothing
+workerStarted ::
+    (Shell es) =>
+    Steps ->
+    Call ->
+    AgentRole ->
+    Eff es (Maybe (OpenGraph, RunState, AbsPath, WorkerBegin))
+workerStarted steps call role = do
+    slot <- slotFor call.session (keyOf call.agent)
+    slotSpan slot >>= \case
+        Just link ->
+            either (const Nothing) Just
+                <$> onLog (\_ run -> ([], Right (begun run (Linked link.spanId)))) link.run
+        Nothing -> do
+            others <- otherLinks call
+            onRun
+                (\_ run -> ([], Right (begun run (Unlinked (spansIn run.state.run others)))))
+                >>= \case
+                    Ran (Right found@(_, state, _, Takes job)) ->
+                        Just found <$ traverse_ (bindTo (SpanLink state.run job.spanId)) slot
+                    Ran (Right found) -> pure (Just found)
+                    Ran (Left _) -> pure Nothing
+                    NoRun -> pure Nothing
+  where
+    begun run holding =
+        ( run.g
+        , run.state
+        , worktreeOf run.state.start (keptLines run)
+        , workerBegin steps run.g run.state role holding
+        )
+    spansIn run links = Set.fromList [link.spanId | link <- links, link.run == run]
+
+-- | The spans the session's other subagents are linked to.
+otherLinks ::
+    (Environment :> es, RoFileSystem :> es) => Call -> Eff es [SpanLink]
+otherLinks call = do
+    agents <- sessionAgents call.session
+    catMaybes
+        <$> traverse
+            (\agent -> slotSpan =<< slotFor call.session (AgentKey agent))
+            [agent | agent <- agents, AgentKey agent /= keyOf call.agent]
+
+-- | The slot's agent linked to the span and bound to its run, so its hooks act there.
+bindTo :: (WrFileSystem :> es) => SpanLink -> Slot -> Eff es ()
+bindTo link at = do
+    linkTo link at
+    writeBinding (bindingFile at) link.run
+
+-- | The slot's agent linked to the span: its hand-back and stop end it.
+linkTo :: (WrFileSystem :> es) => SpanLink -> Slot -> Eff es ()
+linkTo link at = writeWhole (spanFile at) (renderSpanLink link <> "\n")
 
 {- | What the worktree's run says to a hook's want, naming it, a disk or git
 error too. A log holding a row this state cannot read, as a newer one wrote
@@ -1587,7 +1658,7 @@ runAnswer steps call found want = case want of
                             message
                         )
              in case ( loggedAlready run.logged sources || pipedFirst
-                     , Fold.childRunsAwaited run.g run.state role
+                     , Fold.childRunsAwaited run.g run.state (familyOf steps role)
                      , followedAt steps run.g run.state role
                      , -- A worker beside the advice returns whatever its report says: one with no token reads as ready.
                        Fold.returnOf run.state role agent.agentId Nothing (endingOf message)
@@ -1602,30 +1673,69 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
-    -- The log is read only once the context reached a limit: the hook runs after every tool.
-    ContextGrew toolCall tokens ->
+    {- The log is read only for a call that may tell of the context
+    ('Resume.contextCalls'), or once the context reached a limit: the hook
+    runs after every tool. What a call tells is logged with no limits set.
+    The lead sees its context under a @state@ call, and at each crossing
+    before its notice. That line comes first, before any failure to log what
+    the call told.
+    -}
+    ContextGrew toolCall called tokens ->
         contextLimits >>= \case
-            Left why -> pure why
-            Right Nothing -> pure ""
+            Left why -> (why <>) <$> grownAt toolCall called tokens Nothing
+            Right Nothing -> grownAt toolCall called tokens Nothing
             Right (Just limits) ->
                 let own = Relay.limitsFor limits ((.role) =<< call.agent)
+                    line = Relay.contextLine own.stop tokens
+                    shown = if calledState called then line else ""
                  in case Relay.reached own tokens of
-                        [] -> pure ""
-                        _ -> onHook Nothing $ \stamp run ->
-                            case Relay.crossings own tokens call.session (keptLines run) of
-                                [] -> ([], "")
-                                crossed ->
-                                    let logged =
-                                            [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
-                                            | step <- Relay.crossedStep tokens <$> crossed
-                                            ]
-                                     in case commit stamp run logged of
-                                            Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                                            Right (written, _) ->
-                                                ( map (.envelope) written
-                                                , recordedLines written <> foldMap Relay.crossingText crossed
-                                                )
+                        [] -> (shown <>) <$> grownAt toolCall called tokens Nothing
+                        -- The run says something only at a crossing: its notice or refusal follows the line.
+                        _ ->
+                            (\said -> (if Text.null said then shown else line) <> said)
+                                <$> grownAt toolCall called tokens (Just own)
   where
+    -- One write, so one failure to read the log is told once.
+    grownAt toolCall called tokens reached = case (Resume.contextCalls steps called, reached) of
+        ([], Nothing) -> pure ""
+        _ -> onHook Nothing (contextAt toolCall called tokens reached)
+    {- What the lead's call told of its context, then the limits it crossed,
+    each logged once in its own run (a seq is per run), and what the
+    crossings tell it.
+    -}
+    contextAt toolCall called tokens reached stamp run =
+        let seen =
+                [ (observedSource run.state.run toolCall o, Observed o)
+                | o <-
+                    Resume.contextObserved
+                        steps
+                        call.session
+                        run.state
+                        (keptLines run)
+                        called
+                        tokens
+                ]
+            crossed =
+                foldMap
+                    (\own -> Relay.crossings own tokens call.session (keptLines run))
+                    reached
+            logged =
+                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                | step <- Relay.crossedStep tokens <$> crossed
+                ]
+            written = do
+                (observed, after) <- commit stamp run seen
+                (\(selfResumed, _) -> (observed, selfResumed)) <$> commit stamp after logged
+         in case written of
+                Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                Right (observed, selfResumed) ->
+                    ( map (.envelope) (observed <> selfResumed)
+                    , recordedLines selfResumed <> foldMap Relay.crossingText crossed
+                    )
+    calledState = \case
+        CalledShell command -> Route.callsState command
+        CalledRead _ -> False
+        CalledTool _ -> False
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead
     recorded too holds already ('Slice.holds'), so it logs once.
@@ -1633,7 +1743,7 @@ runAnswer steps call found want = case want of
     sliceSent run spawn =
         [ (sliceSentSource run.state.run started.toolCall, SliceMoved slice sent)
         | Just started <- [spawn]
-        , Just slice <- [Slice.briefSlice started.role started.brief]
+        , Just slice <- [Slice.briefSlice (familyOf steps started.role) started.brief]
         , let sent =
                 WorkerSent
                     ( fromMaybe
@@ -1645,7 +1755,7 @@ runAnswer steps call found want = case want of
     -- The caller's own span is the parent only in this run: a span names none of another.
     spanStarted run parent spawn =
         [ ( spanStartedSource run.state.run started.toolCall
-          , SpanStarted (spanStartOf call.harness parentIn started)
+          , SpanStarted (spanStartOf steps call.harness parentIn started)
           )
         | Just started <- [spawn]
         ]
@@ -1665,7 +1775,7 @@ runAnswer steps call found want = case want of
                         <$> act (Stamp stamp.ts stamp.head call.session) run
         pure (either (aboutKnown (Just found) . failureText "hook") id result)
     -- GitHub unread is no PR: the hook speaks.
-    runPr = fromRight Nothing . pullRequestOf <$> (Gh.prView =<< runShape)
+    runPr = fromRight Nothing . pullRequestOf <$> (Gh.prView =<< runPrRef)
 
 -- | A store that is not this kernel's, or a newer kernel's, is bad input: the user moves or upgrades.
 refusalAware ::
@@ -1687,7 +1797,7 @@ refusalAware act = catchError act (\_ refusal -> pure (Left (refused refusal)))
                     <> tshow applicationId
                     <> ")"
                 )
-                "move the file aside: state makes a fresh store in its place"
+                (pure "move the file aside: state makes a fresh store in its place")
         NewerSchema path found known ->
             Failure
                 BadInput
@@ -1698,7 +1808,7 @@ refusalAware act = catchError act (\_ refusal -> pure (Left (refused refusal)))
                     <> tshow known
                     <> ")"
                 )
-                "upgrade state"
+                (pure "upgrade state")
 
 -- | A disk or process error is the outage exit, never a crash.
 outageAware :: Eff es (Either Failure a) -> Eff es (Either Failure a)
@@ -1712,37 +1822,50 @@ outageAware act =
                         Outage
                         "a disk or git failure"
                         (tshow e)
-                        "retry once the disk and git work"
+                        (pure "retry once the disk and git work")
                     )
                 )
 
--- | The flows' step table, which the installed @state@ names in @STATE_STEPS@.
+{- | The flows' step table and the roles' families, which the installed
+@state@ names in @STATE_STEPS@ and @STATE_ROLES@: its wrapper sets both, so
+a hook, a sandbox or a bare @env -i@ call reads them as any other.
+-}
 loadSteps ::
     (Environment :> es, RoFileSystem :> es) => Eff es (Either Failure Steps)
-loadSteps =
-    lookupEnv "STATE_STEPS" >>= \case
-        Nothing ->
-            pure
-                ( Left
-                    ( Failure
-                        Outage
-                        "STATE_STEPS is not set"
-                        "it names the flows' step table"
-                        "run the installed state, which sets it"
-                    )
-                )
-        Just path -> do
-            table <- FileSystem.readBytes path
-            pure $ case parseSteps (LBS.fromStrict table) of
-                Right steps -> Right steps
-                Left whys ->
-                    Left
+loadSteps = do
+    roles <- table "STATE_ROLES" "the roles' families" parseRoles
+    either
+        (pure . Left)
+        (table "STATE_STEPS" "the flows' step table" . parseSteps)
+        roles
+  where
+    table ::
+        (Environment :> es, RoFileSystem :> es) =>
+        Text -> Text -> (LBS.ByteString -> Either [Text] a) -> Eff es (Either Failure a)
+    table name what parse =
+        lookupEnv (Text.unpack name) >>= \case
+            Nothing ->
+                pure
+                    ( Left
                         ( Failure
                             Outage
-                            ("the step table " <> Text.pack path)
-                            (Text.intercalate "; " whys)
-                            "rebuild the installed state"
+                            (name <> " is not set")
+                            ("it names " <> what)
+                            (pure "run the installed state, which sets it")
                         )
+                    )
+            Just path -> do
+                raw <- FileSystem.readBytes path
+                pure $ case parse (LBS.fromStrict raw) of
+                    Right parsed -> Right parsed
+                    Left whys ->
+                        Left
+                            ( Failure
+                                Outage
+                                (what <> " " <> Text.pack path)
+                                (Text.intercalate "; " whys)
+                                (pure "rebuild the installed state")
+                            )
 
 execute :: (Shell es) => Steps -> Command -> Eff es (Either Failure Told)
 execute steps = \case
@@ -1751,32 +1874,25 @@ execute steps = \case
         Right . either (Unwatched . failureText "wake") id
             <$> outageAware (refusalAware (wake step))
     Help -> saying $ pure (Right (help steps))
+    ListRoles -> saying $ pure (Right (roleFamilies steps))
     Render block flow -> saying $ pure (Right (rendered steps block flow))
+    RenderFuel fuelRole -> saying $ pure (Right (Render.fuel fuelRole))
     Reviewers fuel tiered groups ->
         saying . pure . Right $
             "locked reviewers: "
                 <> lockedNames (lockedReviewers fuel tiered.tier tiered.facts groups)
     Init args ->
-        inWorktree $ \top ->
-            scopeRuns top args >>= \case
-                True -> execute steps Next
-                False -> saying (initRun top args)
+        saying $ inWorktree (`initRun` args)
     InitResume run reopen -> saying $ inWorktree (takeOverRun run reopen)
     Move target -> saying $ inWorktree (`moveRun` target)
-    Focus target summary ->
-        saying $
-            fmap (.text) . orNoRun
-                <$> onRun
-                    ( \stamp run -> record stamp run (repeat Cli) (unlogged (focusPlan run target summary))
-                    )
     Tasks -> saying tasks
-    HandOver handover -> saying $ handOver steps handover
+    HandOver handover review -> saying $ handOver steps handover review
     RelaySuccessor successor -> saying $ relaySuccessor steps successor
     RelayEnded -> saying relayEnded
     ShowArtifact ref -> saying $ showArtifact ref
     MoveGap ref move -> saying $ moveGap ref move
     OnRun (Record (NeedDone ref note)) -> saying $ closeNeed ref note
-    Register location from by labels -> saying $ registerArtifact location from by labels
+    Register location from by labels tier -> saying $ registerArtifact location from by labels tier
     Dump run -> saying $ dump run
     Report kind window -> saying $ Right <$> Log.report kind window
     Sql statement -> saying $ Bifunctor.first sqlRefused <$> Log.sql statement
@@ -1799,7 +1915,8 @@ execute steps = \case
         input <- Console.readStdin
         case decodeUtf8' input of
             Left _ ->
-                pure (Left (Failure BadInput "the hand-back" "stdin is not UTF-8" "state help"))
+                pure
+                    (Left (Failure BadInput "the hand-back" "stdin is not UTF-8" (pure "state help")))
             Right message -> do
                 again <- rereadable
                 appendingOn
@@ -1904,6 +2021,7 @@ execute steps = \case
             Picking {} -> Nothing
         RecordUnknown _ -> Nothing
         Brief _ _ -> Nothing
+        BriefSelf -> Nothing
         ShowRun -> Nothing
         Override _ _ -> Nothing
         Void _ _ -> Nothing
@@ -2020,8 +2138,8 @@ moveGap ref move =
     inRunOf
         ref
         (GapMoved ref.seq move)
-        (Fold.UnknownGap ref.seq)
-        "state resume names the open gaps as <run:seq>"
+        (Fold.UnknownGap ref.seq move [])
+        ("state resume" `commented` "it names the open gaps, each as run:seq")
 
 {- | @state record user_needed <run:seq> --done@: the need's close,
 appended to the need's own run as a gap move is ('inRunOf'), when that run
@@ -2037,13 +2155,15 @@ closeNeed ref note =
         Right Nothing -> pure (Left noRun)
         Right (Just caller) ->
             ((==) <$> rootRun caller <*> rootRun ref.run) >>= \case
-                False -> pure (Left (outsideRunTree ref caller))
+                False ->
+                    replayedRun caller
+                        <&> Left . either id (outsideRunTree ref caller . Fold.openNeeds)
                 True ->
                     inRunOf
                         ref
                         (UserNeededDone ref.seq note)
-                        (Fold.NoOpenNeed ref.seq)
-                        "state resume lists what is owed to the user as <run:seq>"
+                        (Fold.NoOpenNeed ref.seq [])
+                        ("state resume" `commented` "it lists what is owed to the user, each as run:seq")
 
 {- | The run a run's tree grows from: its parent's root, else itself. A run
 the store lacks, or whose first line this state cannot read, is its own root.
@@ -2078,7 +2198,7 @@ inRunOf ref event unknown fix =
                         BadInput
                         ((refusalCode (FoldRefused unknown)).codeText <> " " <> eventRefText ref)
                         "no such run in the run store"
-                        fix
+                        (pure fix)
                     )
             Ran result -> (.text) <$> result
 
@@ -2095,7 +2215,7 @@ pathText :: AbsPath -> Text
 pathText = Text.pack . absPathText
 
 {- | @state artifact <path|url> --kind <k> [--from <seq>] [--span <seq>]
-[--label <l>]...@: the worktree's run registers a file or a URL. A file is read once, before
+[--label <l>]... --tier <tier>@: the worktree's run registers a file or a URL. A file is read once, before
 the lock, and its digest and blob come from those bytes, in the append that
 logs it; a file that may not be read logs a refusal.
 -}
@@ -2105,8 +2225,9 @@ registerArtifact ::
     Maybe Natural ->
     Maybe SpanId ->
     Set RunLabel ->
+    Tier ->
     Eff es (Either Failure Text)
-registerArtifact location from by labels = do
+registerArtifact location from by labels tier = do
     named <- traverse readAt location
     fmap (.text) . orNoRun
         <$> appendingOn
@@ -2117,13 +2238,13 @@ registerArtifact location from by labels = do
                         stamp
                         run
                         (repeat Cli)
-                        ( traverse readable named >>= \found -> unlogged (registerPlan run found from by labels)
+                        ( traverse readable named >>= \found -> unlogged (registerPlan run found from by labels tier)
                         )
                     )
             )
 
 {- | The artifact a location read gives, derived from the run's artifact of
-this seq and made by the agent of this span, if any, under these labels. A span is any the run
+this seq and made by the agent of this span, if any, under these labels, at this tier. A span is any the run
 started, open or ended: a lead often registers a report after its hand-back.
 -}
 registerPlan ::
@@ -2132,13 +2253,14 @@ registerPlan ::
     Maybe Natural ->
     Maybe SpanId ->
     Set RunLabel ->
+    Tier ->
     Either Failure Plan
-registerPlan run found from by labels = do
+registerPlan run found from by labels tier = do
     for_ from derivable
     for_ by spanned
     Right
         ( Plan
-            [ArtifactLogged artifact from by labels]
+            [ArtifactLogged artifact from by labels tier]
             ( \_ written ->
                 printed
                     ( foldMap
@@ -2164,7 +2286,12 @@ registerPlan run found from by labels = do
                     BadInput
                     ("--from " <> tshow n)
                     ("line " <> tshow n <> " of run " <> runIdText run.state.run <> " is no artifact")
-                    "state artifact <path|url> --kind <k> --from <the seq state artifact printed>"
+                    ( pure
+                        ( "state artifact <path|url> --kind <k> "
+                            <> tierChoice
+                            <> " --from <the seq state artifact printed>"
+                        )
+                    )
                 )
     spanned span'
         | span' `elem` map fst (spansOf run.logged) = Right ()
@@ -2179,7 +2306,12 @@ registerPlan run found from by labels = do
                         <> runIdText run.state.run
                         <> " starts no span"
                     )
-                    "state artifact <path|url> --kind <k> --span <the seq of the agent's span_started>"
+                    ( pure
+                        ( "state artifact <path|url> --kind <k> "
+                            <> tierChoice
+                            <> " --span <the seq of the agent's span_started>"
+                        )
+                    )
                 )
 
 {- | @artifact 7f3a:14 plan sha256:3b9c... 14212 bytes, content stored@, or
@@ -2275,15 +2407,21 @@ not yet readable is no skip: it waits for the next one.
 -}
 resnapshotOf :: Loaded -> Reread -> ([Event], [AbsPath])
 resnapshotOf run again =
-    ( [ ArtifactLogged (File fresh.file) from Nothing (foldMap labelsAt from)
+    ( [ ArtifactLogged
+            (File fresh.file)
+            (Just from)
+            Nothing
+            (labelsAt from)
+            (tierAt from)
       | fresh <- snapshots
-      , let from = fst <$> Map.lookup fresh.file.ref.path latest
+      , Just (from, _) <- [Map.lookup fresh.file.ref.path latest]
       ]
         <> [ ArtifactLogged
                 (File (register Transcript path bytes).file)
                 Nothing
                 Nothing
                 mempty
+                Archive
            | (path, Readable bytes) <- again.transcripts
            , path `elem` unregistered run
            ]
@@ -2291,11 +2429,18 @@ resnapshotOf run again =
     )
   where
     latest = newest (artifactsOf run.logged)
+    source n = filter ((== n) . (.seq)) (toList run.logged)
     -- A snapshot keeps the labels of the one it derives from.
-    labelsAt n =
-        foldMap
-            (Event.labelsOf . (.event))
-            (filter ((== n) . (.seq)) (toList run.logged))
+    labelsAt n = foldMap (Event.labelsOf . (.event)) (source n)
+    {- And its tier: the latest the run gave it, else, as a voided source
+    has none in the run's state, the one it was logged at. -}
+    tierAt n =
+        fromMaybe
+            Useful
+            ( Map.lookup n run.state.tiers
+                <|> listToMaybe
+                    [tier | line <- source n, ArtifactLogged _ _ _ _ tier <- [line.event]]
+            )
     (snapshots, skipped) =
         resnapshot
             [ (file, contents)
@@ -2318,13 +2463,29 @@ ending ::
     Either Unplanned Plan ->
     (Appending, Either Failure Output)
 ending again bytesRead stamp run plan =
-    withBlobs
-        (bytesRead <> readBytes again.files)
-        (record stamp run (repeat Cli) (resnapshotted <$> plan))
-  where
-    resnapshotted planned =
-        let (events, skipped) = resnapshotting stamp again run planned.events
-         in Plan events (\after written -> printed skipped <> planned.say after written)
+    recordedWithBlobs
+        again
+        bytesRead
+        stamp
+        run
+        (resnapshotted stamp again run <$> plan)
+
+-- | 'record' with the blobs of the files it registers, from the files read before the lock.
+recordedWithBlobs ::
+    Reread ->
+    [ByteString] ->
+    Stamp ->
+    Loaded ->
+    Either Unplanned Plan ->
+    (Appending, Either Failure Output)
+recordedWithBlobs again bytesRead stamp run =
+    withBlobs (bytesRead <> readBytes again.files) . record stamp run (repeat Cli)
+
+-- | The plan, its events 'resnapshotting' first, saying the files skipped first.
+resnapshotted :: Stamp -> Reread -> Loaded -> Plan -> Plan
+resnapshotted stamp again run planned =
+    let (events, skipped) = resnapshotting stamp again run planned.events
+     in Plan events (\after written -> printed skipped <> planned.say after written)
 
 {- | The events a command writes, the run's changed files registered again,
 and its sessions' new transcripts registered, ahead of them when they hand the run over or end it, as it leaves its flow
@@ -2352,15 +2513,18 @@ resnapshotting stamp again run events
 registered file whose bytes changed is registered again first, in the same
 append; one gone or unreadable is skipped and named, and never refuses the
 handover (R7). A packet that lacks what a fresh agent needs ('missingOf') is
-refused first, one fix line per item.
+refused first, one fix line per item. A context handover not yet reviewed is
+refused last, showing the index its successor would load ('unreviewed').
 -}
-handOver :: (Shell es) => Steps -> Handover -> Eff es (Either Failure Text)
-handOver steps handover = do
+handOver ::
+    (Shell es) => Steps -> Handover -> Review -> Eff es (Either Failure Text)
+handOver steps handover review = do
     again <- rereadable
+    (beside, rows) <- besideHere
     launcher <- relayLauncher
-    fmap (.text) . orNoRun
-        <$> appendingOn
-            ( \stamp run ->
+    appendingOn
+        ( \stamp run ->
+            goneAlong run handover.reason $
                 let said after written =
                         foldMap (uncurry (artifactLine run.state.run)) (artifactsWritten written)
                             <> foldMap
@@ -2376,31 +2540,149 @@ handOver steps handover = do
                                 )
                                 handover.reason
                     drain = drainOf steps run.state
+                    draining = Relay.draining (keptEvents run)
                     -- The drain finished only once no agent is at work, whatever the reason.
                     drained =
                         [ SelfResumed DrainFinished
-                        | Relay.draining (keptEvents run)
-                        , drain == Relay.Drained
+                        | draining
+                        , Relay.Drained <- [drain]
                         ]
-                 in case (missingOf run.state run.logged, handover.reason, drain) of
+                    -- Computed once: the review shows the log these events make, and the accept appends them.
+                    plan =
+                        resnapshotted
+                            stamp
+                            again
+                            run
+                            ( Plan
+                                (drained <> [HandedOver handover])
+                                (\after written -> printed (said after written))
+                            )
+                 in case (missingOf run.state run.logged, handover.reason, drain, draining, review) of
                         -- A fresh session would lose the agents at work: the run drains first (#649).
-                        ([], Event.Context, Relay.Busy) -> (eventsOnly [], Left stillAtWork)
-                        ([], _, _) ->
-                            ending
-                                again
-                                []
-                                stamp
-                                run
-                                ( Right
-                                    ( Plan
-                                        (drained <> [HandedOver handover])
-                                        (\after written -> printed (said after written))
+                        ([], Event.Context, Relay.Busy agents, True, _) ->
+                            (eventsOnly [], Left (drainsWhileAtWork run.state agents))
+                        -- Called before the warn limit: no drain to finish, the lead leads on.
+                        ([], Event.Context, Relay.Busy agents, False, _) ->
+                            (eventsOnly [], Left (leadsWhileAtWork agents))
+                        -- No Refused event, as for 'incomplete'. A handover the fold
+                        -- refuses is refused as the accept does, logged.
+                        ([], Event.Context, _, _, Unreviewed fix)
+                            | Right (written, after) <- commit stamp run (map (Cli,) plan.events) ->
+                                ( eventsOnly []
+                                , Left
+                                    ( unreviewed
+                                        (reviewIndex beside rows (readBytes again.files) written after)
+                                        fix
                                     )
                                 )
+                        ([], _, _, _, _) -> recordedWithBlobs again [] stamp run (Right plan)
                         -- No Refused event: the check guards no edge of the run's flow,
                         -- so the log has nothing to warn of; the agent fills and reruns.
-                        (missing : more, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
+                        (missing : more, _, _, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
+        )
+        >>= \case
+            NoRun -> pure (Left noRun)
+            Ran (Left failure) -> pure (Left failure)
+            Ran (Right (text, gone)) -> Right . (text <>) <$> maybe (pure "") goneUp gone
+
+{- | A handover's output, and the parent it tells the run's agent is gone:
+only a tasked child's parent counts its agent at work, and no child's
+handover starts a successor, so its parent resumes it whatever the reason.
+-}
+goneAlong ::
+    Loaded ->
+    Event.HandoverReason ->
+    (Appending, Either Failure Output) ->
+    (Appending, Either Failure (Text, Maybe GoneUp))
+goneAlong run reason (new, result) =
+    (new, (\out -> (out.text, goneUpOf =<< handoverSeq)) <$> result)
+  where
+    handoverSeq = listToMaybe [e.seq | e <- new.events, HandedOver _ <- [e.event]]
+    goneUpOf at = case run.state.start.principal of
+        ByRole parent _ _ -> case parent.link of
+            InFan (Tasked _) -> Just (GoneUp parent.run run.state.run at reason)
+            InFan Untasked -> Nothing
+            Direct -> Nothing
+        ByUser _ -> Nothing
+        ByCaller _ -> Nothing
+
+-- | A tasked child's handover on its way up: its parent, the child, its handover's line and reason.
+data GoneUp = GoneUp
+    { parent :: RunId
+    , child :: RunId
+    , at :: Natural
+    , reason :: Event.HandoverReason
+    }
+
+{- | The child's agent gone, appended to its parent's log under the parent's
+lock by an id hashed from the child's run and its handover's line: the same
+handover is appended once. A refusal or an outage does not fail the
+handover; the child prints the lead's fix, as nothing in the parent would
+notice the agent gone.
+-}
+goneUp :: (Shell es) => GoneUp -> Eff es Text
+goneUp up =
+    try (onLog append up.parent) <&> \case
+        Right (Right ()) -> handback
+        Right (Left failure) -> handback <> told (failure.what <> " - " <> failure.why)
+        Left (e :: IOException) -> handback <> told (tshow e)
+  where
+    handback =
+        "hand back these lines as written: your parent resumes the task with a fresh agent\n"
+            <> Handback.handoverHandback up.child up.reason
+    source = Hook (digestOf [runIdText up.child, tshow up.at, "gone"])
+    append stamp run
+        | loggedAlready run.logged [source] = ([], Right ())
+        | otherwise =
+            case record
+                stamp
+                run
+                [source]
+                (Right (Plan [Gone up.child (Event.HandoverBy up.reason)] mempty)) of
+                -- The child tells its refusal; the parent's log does not keep it.
+                (_, Left failure) -> ([], Left failure)
+                (written, Right _) -> (written, Right ())
+    told why =
+        "parent: "
+            <> why
+            <> "\nfix: hand back the lines above, with this line for your lead to run: "
+            <> recordGone up.child
+            <> "\n"
+
+{- | The index a context handover shows before it is taken: the packet's
+tiers over the log with the handover's own events written, from what was
+read before the lock, so it is what the successor loads. A file registered
+again prints the bytes just read.
+-}
+reviewIndex :: Beside -> [Text] -> [ByteString] -> [Written] -> Loaded -> Text
+reviewIndex beside rows bytesRead written after =
+    Text.unlines
+        ( Resume.tieredIndex
+            ( packetInput
+                (Beside beside.notesDirs (beside.blobs <> blobsByKey bytesRead))
+                (rows <> map (Log.dumpedRow . (.envelope)) written)
+                after.state
+                after.logged
             )
+        )
+
+{- | A context handover refused until its caller saw the index its successor
+loads, shown above the fix: exit 2. The fix is its own command line, with
+@--reviewed@. The first line says the run is not handed over yet: the index
+holds a @handover <ref>@ line, which a lead that read no further took for
+the handover itself.
+-}
+unreviewed :: Text -> Text -> Failure
+unreviewed index fix =
+    Showing
+        { exit = BadInput
+        , what =
+            "not handed over yet: review the index below, which your successor loads, then run the fix line, with --reviewed"
+        , why =
+            "promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over"
+        , shown = index
+        , fixes = pure fix
+        }
 
 {- | What a handover says to run next. A context handover whose launcher
 starts the successor ends with the launch line @state next@ prints, so the
@@ -2421,16 +2703,54 @@ handedOverAdvice run start ending' = \case
   where
     resumeLine = "resume with: " <> resumeInit run <> "\n"
 
--- | A context handover refused while agents are at work: exit 2.
-stillAtWork :: Failure
-stillAtWork =
-    Failure
+{- | A context handover refused in handover mode while agents are at work:
+exit 2. The lead spawns only what its drain owes ('Relay.drainRule') and
+hands over once they hand back, or releases each agent that ended without a
+hand-back: a worker's no hook recorded, a child's.
+-}
+drainsWhileAtWork :: RunState -> NonEmpty Relay.AtWork -> Failure
+drainsWhileAtWork state agents =
+    stillAtWork
+        "a fresh session would lose them, so the run drains first"
+        ( "you are in handover mode: "
+            <> Relay.drainRule
+            <> "; rerun state handover once these agents hand back: "
+            <> agentsNamed agents
+        )
+        (concatMap released agents)
+  where
+    released = \case
+        Relay.WorkerAtWork worker -> [failedHandback (Advice.workerHandback worker)]
+        Relay.ChildLeadAtWork task ->
+            [ recordGone child.child.run
+            | Just child <- [Work.runningOn Task.kind task (Fold.taskFan state task)]
+            ]
+
+{- | A context handover refused before the context guard's warning, while
+agents are at work: exit 2. Nothing drains yet, so the lead leads on.
+-}
+leadsWhileAtWork :: NonEmpty Relay.AtWork -> Failure
+leadsWhileAtWork agents =
+    stillAtWork
+        "a fresh session would lose them, and the context is under its warn limit"
+        ( "hand over only at the context guard's warning; keep leading. At work: "
+            <> agentsNamed agents
+        )
+        []
+
+-- | A context handover refused while agents are at work, why so, the @state next@ its fix runs first, then these.
+stillAtWork :: Text -> Text -> [Text] -> Failure
+stillAtWork why prose more =
+    Showing
         { exit = BadInput
         , what = "agents are at work"
-        , why = "a fresh session would lose them, so the run drains first"
-        , fix =
-            "wait for their hand-backs and record them, as state next tells, then rerun this handover"
+        , why = why
+        , shown = ""
+        , fixes = ("state next" `commented` prose) :| more
         }
+
+agentsNamed :: NonEmpty Relay.AtWork -> Text
+agentsNamed = Text.intercalate ", " . map Advice.atWorkName . toList
 
 {- | @state relay successor@: whether a successor session may take the
 worktree's run on ("State.Protocol.Relay"), and the launch or refusal
@@ -2492,7 +2812,9 @@ relayOutcome run = \case
                 BadInput
                 ("no handover to relay in run " <> runIdText run)
                 "a successor starts once per handover"
-                "state handover --reason context --summary \"<s>\" --next \"<step>\", then rerun"
+                ( pure
+                    "state handover --reason context --summary \"<s>\" --next \"<step>\", then rerun"
+                )
             )
     Relay.Refuse why ->
         Left
@@ -2504,16 +2826,16 @@ relayOutcome run = \case
     refusalOf = \case
         StoppedRun ->
             ( "the run is stopped (state stop)"
-            , "the user resumes it by hand, if at all: " <> reopenInit run "\"<why>\""
+            , pure ("the user resumes it by hand, if at all: " <> reopenInit run "\"<why>\"")
             )
-        FinishedRun -> ("the run finished", "nothing to resume")
+        FinishedRun -> ("the run finished", pure "nothing to resume")
         AgentsAtWork ->
             ( "agents are at work: a fresh session would lose them"
-            , "wait for their hand-backs, record them, then rerun"
+            , pure "wait for their hand-backs, record them, then rerun"
             )
         RestartCap ->
             ( "the run restarted " <> tshow Relay.maxRestarts <> " times, the most it relays"
-            , "ask the user: they resume it by hand with " <> resumeInit run
+            , pure ("ask the user: they resume it by hand with " <> resumeInit run)
             )
 
 -- | @state relay ended@: the predecessor session ended, logged once per successor launched.
@@ -2601,13 +2923,14 @@ wake step =
 -- | A handover refused for what its packet lacks: exit 2, a fix line per item.
 incomplete :: NonEmpty Missing -> Failure
 incomplete missing =
-    Failure
+    Showing
         { exit = BadInput
         , what =
             "the packet lacks "
                 <> Text.intercalate " and " (toList (missingName <$> missing))
         , why = "a fresh agent resumes from the packet alone"
-        , fix = Text.intercalate "\nfix: " (toList (missingFix <$> missing))
+        , shown = ""
+        , fixes = missingFix <$> missing
         }
   where
     missingName = \case
@@ -2626,7 +2949,7 @@ showArtifact ref =
             Left unread -> pure (Left (unreadRefusal ref.run unread))
             Right NoSuchRun -> pure (Left (noArtifact "no such run in the run store"))
             Right NoSuchLine -> pure (Left (noArtifact "the run has no such line"))
-            Right (StoredLine line) -> case [artifact | ArtifactLogged artifact _ _ _ <- [line.event]] of
+            Right (StoredLine line) -> case [artifact | ArtifactLogged artifact _ _ _ _ <- [line.event]] of
                 [] -> pure (Left (noArtifact ("it is a " <> eventType line.event <> " line")))
                 artifact : _ -> case artifact of
                     Url _ uri -> pure (Right (uriText uri <> "\n"))
@@ -2642,69 +2965,36 @@ showArtifact ref =
                                             ( digestText file.ref.sha256
                                                 <> ", its bytes not stored: a transcript, or over the cap"
                                             )
-                                            ("read the file at " <> pathText file.ref.path)
+                                            (pure ("read the file at " <> pathText file.ref.path))
                                         )
                                     )
   where
-    noArtifact why = Failure NotAnArtifact ("artifact " <> eventRefText ref) why "state resume"
+    noArtifact why =
+        Failure
+            NotAnArtifact
+            ("artifact " <> eventRefText ref)
+            why
+            (pure "state resume")
 
-{- | @state focus [rK] --summary <line>@: the chief's request in focus
-waits, unless it recorded nothing, which is dropped, or it is finished, at
-@next@, which a turn back drops and a turn away ends by taking the next
-request; the waiting request named takes the focus, else a new one. A turn
-back is no new request, so it spends none of the Requests cap. A turn back prints its card, and
-the advice from the two logged times, so a replay prints the same.
--}
-focusPlan :: Loaded -> Maybe TaskNo -> Maybe OneLine -> Either Failure Plan
-focusPlan run target summary = do
-    Bifunctor.first refusal (Fold.focusable run.state)
-    -- The request in focus waits on nothing: turning to it is no turn.
-    for_
-        target
-        ( \task ->
-            if task == run.state.focus
-                then Left (refusal (Fold.NotSuspended task))
-                else Right ()
-        )
-    waits <- case (Fold.stage run.g run.state, summary, target) of
-        (Fold.Untouched, _, _) -> Right []
-        (Fold.Finished, _, Just _) -> Right []
-        (Fold.Finished, _, Nothing) -> Right [stepTook NextRequest]
-        (Fold.Underway, Just line, _) -> Right [Suspended run.state.focus line]
-        (Fold.Underway, Nothing, _) -> Left (refusal (Fold.FocusRecorded run.state.focus))
-    before <- cardsOf run
-    Right $ Plan (waits <> map Focused (toList target)) $ \after written ->
-        let card = target >>= \task -> find ((== task) . (.task)) before
-            focusedAt = (.envelope.ts) <$> listToMaybe (reverse written)
-         in printed
-                . (recordedLines written <>)
-                . Text.unlines
-                . fromMaybe [focusLine after]
-                $ View.cardLines <$> focusedAt <*> card
-  where
-    refusal = explainIn run.g run.state
-    focusLine after = taskNoText after.focus <> " in focus at " <> stateNameText (askedAt after)
-
-{- | @state tasks@: the card of each request of the worktree's run, by the
-clock, then a line per child run in the store, with how long ago it last
-logged an event. Only a child whose agent ended with no hand-back gets
-resume advice: the store links no other's agent to its run.
+{- | @state tasks@: the worktree's run's reviewers, then a line per child
+run in the store, with how long ago it last logged an event. Only a child
+whose agent ended with no hand-back gets resume advice: the store links no
+other's agent to its run.
 -}
 tasks :: (Shell es) => Eff es (Either Failure Text)
 tasks = do
     time <- Clock.now
-    onRun (\_ run -> ([], (run.state,) <$> cardsOf run)) >>= \case
+    onRun (\_ run -> ([], Right run.state)) >>= \case
         NoRun -> pure (Left noRun)
         Ran (Left failure) -> pure (Left failure)
-        Ran (Right (state, requests)) -> do
+        Ran (Right state) -> do
             children <- Log.children state.run
             lines' <- traverse (childLine time state.start) children
             pure
                 ( Right
                     ( Text.unlines
                         ( ("notes " <> Text.pack state.start.notes)
-                            : concatMap (View.cardLines time) requests
-                                <> map ("reviewer " <>) (View.reviewerLines state)
+                            : map ("reviewer " <>) (View.reviewerLines state)
                                 <> lines'
                         )
                     )
@@ -2744,13 +3034,6 @@ tasks = do
                                 ("from its notes " <> Text.pack child.start.notes)
                             )
 
--- | The cards of the run's requests, or why its log does not replay.
-cardsOf :: Loaded -> Either Failure [Card.Card]
-cardsOf run =
-    Bifunctor.first
-        (explainIn run.g run.state)
-        (Card.cards <$> Fold.trace run.g run.logged)
-
 {- | @state dump <run>@: the run's rows as stored, one JSON Lines line each in
 seq order, read in one statement without the lock. A row of any type or
 version prints, so dump never fails on a row.
@@ -2759,7 +3042,11 @@ dump :: (Log :> es) => RunId -> Eff es (Either Failure Text)
 dump run =
     Log.rows run <&> \case
         [] -> Left (noSuchRun run)
-        lines' -> Right (foldMap (<> "\n") lines')
+        lines' -> Right (dumpText lines')
+
+-- | The rows as @state dump@ prints them: one line each.
+dumpText :: [Text] -> Text
+dumpText = foldMap (<> "\n")
 
 noSuchRun :: RunId -> Failure
 noSuchRun run =
@@ -2767,7 +3054,7 @@ noSuchRun run =
         BadInput
         ("run " <> runIdText run)
         "no such run in the run store"
-        "state show names the worktree's run"
+        (pure "state show names the worktree's run")
 
 {- | @state resume [<run>] [--until <seq>]@: the packet a fresh agent takes
 the run up from ("State.Cli.Resume"), of the run named, else the run the
@@ -2789,17 +3076,59 @@ resumePacket named k =
                 Right Log.Logged {events = []} -> pure (Left (noSuchRun run))
                 Right Log.Logged {events = first : rest} -> case replayed run (first :| rest) of
                     Left failure -> pure (Left failure)
-                    Right (_, state) ->
-                        Right
-                            . Resume.packet
-                            . Resume.Input state (first :| rest)
-                            . Map.fromList
-                            . catMaybes
-                            <$> traverse
-                                notesDirOf
-                                [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
+                    Right (_, state) -> do
+                        let logged = first :| rest
+                        beside <- besideOf state logged
+                        dumped <- maybe id (take . fromIntegral . (.seq)) k <$> Log.rows run
+                        pure (Right (Resume.packet (packetInput beside dumped state logged)))
+
+{- | What a packet reads beside its log: each child run's notes dir, from its
+first line, and the stored bytes of the core files, under their keys.
+-}
+data Beside = Beside {notesDirs :: Map RunId FilePath, blobs :: Map Sha256 Blob}
+
+besideOf :: (Shell es) => RunState -> NonEmpty Envelope -> Eff es Beside
+besideOf state logged = do
+    notesDirs <-
+        found
+            (\child -> fmap ((child,) . (.notes)) <$> startedAs child)
+            [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
+    blobs <-
+        found
+            (\(_, file) -> fmap (file.ref.sha256,) <$> Log.blob file.ref.sha256)
+            (Resume.coreFiles state logged)
+    pure Beside {notesDirs, blobs}
   where
-    notesDirOf child = fmap ((child,) . (.notes)) <$> startedAs child
+    found read' = fmap (Map.fromList . catMaybes) . traverse read'
+
+{- | 'besideOf' the worktree's run, and its rows as @state dump@ prints them,
+read before the lock: none with no run, whose handover the lock refuses.
+-}
+besideHere :: (Shell es) => Eff es (Beside, [Text])
+besideHere =
+    onRun (\_ run -> ([], Right run)) >>= \case
+        Ran (Right run) ->
+            (,) <$> besideOf run.state run.logged <*> Log.rows run.state.run
+        Ran (Left _) -> pure (Beside mempty mempty, [])
+        NoRun -> pure (Beside mempty mempty, [])
+
+{- | The packet's input over this log and these rows: each core file prints
+the bytes stored under its key, if read.
+-}
+packetInput :: Beside -> [Text] -> RunState -> NonEmpty Envelope -> Resume.Input
+packetInput beside rows state logged =
+    Resume.Input
+        { state
+        , logged
+        , notesDirs = beside.notesDirs
+        , bodies =
+            Map.fromList
+                [ (n, blob)
+                | (n, file) <- Resume.coreFiles state logged
+                , Just blob <- [Map.lookup file.ref.sha256 beside.blobs]
+                ]
+        , logBytes = Packet.utf8Bytes (dumpText rows)
+        }
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))
@@ -3044,10 +3373,10 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
                 )
                 (\after written -> printed unread <> recordedAs after recording written)
             )
-    NoteOn topic text labels ->
+    NoteOn topic text labels tier ->
         Right
             ( Plan
-                [Noted topic text labels]
+                [Noted topic text labels tier]
                 ( \_ written ->
                     printed
                         ( foldMap
@@ -3132,33 +3461,22 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
     ShowRun -> Right (Plan [] (\_ _ -> printed (showRun steps g state kept)))
     Pending -> Right (Plan [] (\_ _ -> printed (Text.unlines (pendingLines state))))
     ListRequirements -> Right (Plan [] (\_ _ -> printed (Requirement.markdown reviewed)))
-    Brief role (Whole task) -> case brief steps g state (fst (placeOf state.start kept)) role task of
-        Left unknown ->
+    Brief role part -> briefPrinted role part
+    BriefSelf -> case Job.briefed (jobsAt steps g state) of
+        OneJob (role, part) -> briefPrinted role part
+        NoJob -> Left (Told noJob)
+        Jobs first second rest ->
             Left
                 ( Told
                     ( Failure
                         BadInput
-                        ("task " <> taskIdText unknown)
-                        "the breakdown has no such task"
-                        "state show"
+                        "brief --self"
+                        ( tshow (2 + length rest)
+                            <> " workers of this run are open: the id your prompt names picks yours"
+                        )
+                        (fmap (uncurry briefCommand) (first :| second : rest))
                     )
                 )
-        Right text -> Right (Plan [] (\_ _ -> printed text))
-    Brief role (OfSlice slice) -> case sliceBrief steps g state role slice of
-        Left refusal -> Left (Told (explainIn g state refusal))
-        Right text -> Right (Plan [] (\_ _ -> printed text))
-    Brief role (Section name) -> case briefSection steps role name of
-        Left names ->
-            Left
-                ( Told
-                    ( Failure
-                        BadInput
-                        ("section " <> stateNameText name)
-                        (sectionsText names)
-                        ("state brief " <> roleText role <> " --section <step>")
-                    )
-                )
-        Right text -> Right (Plan [] (\_ _ -> printed text))
   where
     reviewed = reviewRequirements reviewing state
     parentsRequirements =
@@ -3166,11 +3484,46 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             BadInput
             "a requirement's edit"
             "a review run under a parent run reviews the parent's requirements: it keeps none of its own"
-            "state requirement add|change|drop in the parent run's worktree"
+            (pure "state requirement add|change|drop in the parent run's worktree")
     sectionsText = \case
         [] -> "the role runs no step"
         names ->
             "the role's sections are " <> Text.intercalate ", " (map stateNameText names)
+    briefPrinted role part = case briefPart steps g state (worktreeOf state.start kept) role part of
+        Right text -> Right (Plan [] (\_ _ -> printed text))
+        Left refusal -> Left (Told (briefRefused role refusal))
+    briefRefused role = \case
+        NoTask unknown ->
+            Failure
+                BadInput
+                ("task " <> taskIdText unknown)
+                "the breakdown has no such task"
+                (pure "state show")
+        NoNode refusal -> explainIn g state refusal
+        NoSuchSection name names ->
+            Failure
+                BadInput
+                ("section " <> stateNameText name)
+                (sectionsText names)
+                (pure ("state brief " <> roleText role <> " --section <step>"))
+        NoStepHere [] ->
+            Failure
+                BadInput
+                ("brief " <> roleText role)
+                "the role runs no step: its spawner's prompt is its brief"
+                (pure "state show")
+        NoStepHere (name : names) ->
+            Failure
+                BadInput
+                ("brief " <> roleText role)
+                "the run is at no step the role runs: name the step its prompt works"
+                (fmap (briefCommand role . Section) (name :| names))
+    noJob =
+        Failure
+            BadInput
+            "brief --self"
+            "no open worker in this run has a brief to print: your prompt holds your brief"
+            (pure "follow your prompt")
     open = unlogged . openQid state
     raised raise qid = case raise of
         AsAsked -> []
@@ -3187,9 +3540,11 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
             BadInput
             ("--to user on a " <> kindName kind <> " question")
             (explainIn g state (Fold.NotAllowed refusal)).why
-            ( "state ask --kind "
-                <> kindName kind
-                <> " <question>, without --to: the run answers it"
+            ( pure
+                ( "state ask --kind "
+                    <> kindName kind
+                    <> " <question>, without --to: the run answers it"
+                )
             )
 
 {- | A retry triages the task's stopped child as Stuck and rules it, then
@@ -3210,7 +3565,7 @@ retryPlan state next task retrying why = case (retrying, retryOf retrying state 
                 found
             )
     (Reopen, Left failure) -> case reopenedAlready state task of
-        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief found child)))
+        Just (found, child) -> Right (Plan [] (\_ _ -> printed (rejoinBrief state.epics found child)))
         Nothing -> Left failure
   where
     ruled answer cost after (found, child, stop) =
@@ -3260,8 +3615,16 @@ fileRead recording file = case recording of
                 <> pathText path
                 <> ": gone or unreadable, no artifact logged\n"
             )
+        -- Only @plan.done@ names a file, and a fresh agent must read its plan: core.
         Just (path, Readable bytes) ->
-            ( [ArtifactLogged (File (register kind path bytes).file) Nothing Nothing mempty]
+            (
+                [ ArtifactLogged
+                    (File (register kind path bytes).file)
+                    Nothing
+                    Nothing
+                    mempty
+                    Core
+                ]
             , ""
             )
         Nothing -> ([], "")
@@ -3307,7 +3670,9 @@ answeredBy principal qid = \case
                     BadInput
                     ("the answer to " <> qidText qid)
                     ("the parent run " <> runIdText parent <> " answers it")
-                    "hand it back as state next prints; the parent's answer comes down to this run"
+                    ( pure
+                        "hand it back as state next prints; the parent's answer comes down to this run"
+                    )
                 )
 
 {- | A question still in triage is forwarded first, to whoever answers it,
@@ -3380,7 +3745,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
                     BadInput
                     "no commit"
                     "the event records HEAD and the worktree has none"
-                    "git commit"
+                    (pure "git commit")
                 )
     NamesFile _ _ event -> Right event
     OnTask task event -> onTask task event
@@ -3394,7 +3759,7 @@ namedEvent g state reviewed judged worktreeHead n = \case
                         BadInput
                         ("resuming child " <> runIdText child)
                         "it stopped: only a reopen resumes it, and writes its own log too"
-                        (Advice.reopenRetry ref.task)
+                        (pure (Advice.reopenRetry ref.task))
                     )
         ref -> Right (event ref)
     AddsTask task -> Right (TaskAdded (Fold.addedTo state n) task)
@@ -3455,13 +3820,13 @@ namedEvent g state reviewed judged worktreeHead n = \case
             ([], []) ->
                 Picks (if Set.null rows then found.rows else rows)
                     <$> keyed (Map.toList found.verdicts)
-    childRefusal = Failure BadInput "the child review's judgement"
+    childRefusal why fix = Failure BadInput "the child review's judgement" why (pure fix)
     unjudgedBy unjudged =
         childRefusal
             ( "it has no verdict on "
                 <> Text.intercalate ", " (map Requirement.requirementIdText (toList unjudged))
             )
-            "state requirement drop R<n> for each"
+            "state requirement drop R<number> for each"
     overrules (rid, typed, theirs) =
         childRefusal
             ( "it judged "
@@ -3505,6 +3870,12 @@ handbackPlan ::
     Maybe SliceId ->
     Text ->
     Either Failure Plan
+-- A tasked child's AWAIT of its own handover, which already told this run its agent is gone.
+handbackPlan _ _ _ state _ _ _ child _ message
+    | Right parsed <- parseHandback message
+    , Just (Handback.AwaitHandover _) <- parsed.token
+    , Just gone <- find (Handback.childGone state) (parsed.run <|> child) =
+        Right (heldAlready ("child " <> runIdText gone <> "'s agent gone"))
 handbackPlan steps worktreeHead g state next role agent child slice message = do
     parsed <- Bifunctor.first refused (parseHandback message)
     let run = parsed.run <|> child
@@ -3562,11 +3933,26 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
                 )
   where
     unread :: Text -> Text -> Failure
-    unread fix why = Failure BadInput "the hand-back" why fix
+    unread fix why = Failure BadInput "the hand-back" why (pure fix)
     refused refusal = unread (fixOf refusal) (refusalText refusal)
     fixOf = \case
         NoToken -> again "a token added as line 1"
         NoArea _ -> again ("its Touches: line bare names only, comma-separated: " <> areaNames)
+        -- The shape the simplify_pr row's task asks for (flows/steps.nix), the sha
+        -- filled in. A Shell MainSpec test fails when the two differ.
+        NoSimplified head' ->
+            again
+                ( "READY on line 1, then a blank line, then Simplified: "
+                    <> maybe "<head sha>" Codec.shaText head'
+                    <> " as the last line"
+                )
+        {- A tasked child awaits only CI or a merge: an AWAIT of anything else
+        (its own handover) reads as its agent gone. An untasked child's hand-back ends it. -}
+        NotAwaitable _ named ->
+            maybe
+                "state help"
+                recordGone
+                (find (isJust . Fold.childRefIn state) (named <|> child))
         Why _ -> "state help"
     again what =
         "state handback "
@@ -3600,9 +3986,7 @@ adviceOf steps facts told top stamp run = (map (.envelope) new, advice.action, o
             <> printed
                 ( parentRuns top settled.state.start advice
                     <> foldMap (<> "\n") (deliverMore settled.state.start advice)
-                    <> foldMap
-                        (\note -> "refused: " <> note.message <> "\nfix: " <> note.fix <> "\n")
-                        settled.state.refused
+                    <> foldMap (foldMap (<> "\n") . noteLines) settled.state.refused
                     <> Text.concat
                         [ "  " <> line <> "\n"
                         | line <-
@@ -3653,7 +4037,7 @@ parentRuns top start advice =
         [ "Parent runs: " <> cdThen at option.command <> "\n"
         | Just at <- [top]
         , ByRole {} <- [start.principal]
-        , AwaitOn Ci _ <- [advice.action]
+        , AwaitOn (CiOn _) <- [advice.action]
         , option <- advice.leads
         ]
 
@@ -3673,7 +4057,7 @@ settledAdvice steps facts stamp run =
             settled.state.start
             -- A child run's lead holds the run by its child run alone: its span is telemetry.
             ( filter
-                (not . Fold.leadsChildRuns settled.g . (.role))
+                (not . Fold.leadsChildRuns settled.g . (.family))
                 (Hook.atWork steps settled.state)
             )
             (advise steps settled.g facts settled.state)
@@ -3868,7 +4252,7 @@ heldInHandover mode event = case (mode, event) of
                 BadInput
                 ("spawning " <> taskIdText ref.task)
                 "the lead hands its run over, its context past its warn limit: it spawns no new task"
-                Relay.drainFix
+                (pure Relay.drainFix)
             )
     (Relay.HandsOver _, _) -> Right ()
     (Relay.Leads, _) -> Right ()
@@ -3882,6 +4266,7 @@ heldFor command stamp run = case command of
     Record _ -> untaken stamp run
     RecordUnknown _ -> Nothing
     Brief _ _ -> Nothing
+    BriefSelf -> Nothing
     ShowRun -> Nothing
     Override _ _ -> Nothing
     Void _ _ -> Nothing
@@ -3913,8 +4298,10 @@ untaken stamp run =
                     BadInput
                     ("run " <> runIdText run.state.run <> " waits for this session to take it over")
                     "its lead handed the run over, and only the session that takes it over leads it"
-                    ( resumeInit run.state.run
-                        <> ", run alone, takes the run over and binds this session; then `state next`"
+                    ( pure
+                        ( resumeInit run.state.run
+                            <> ", run alone, takes the run over and binds this session; then `state next`"
+                        )
                     )
                 )
         else Nothing
@@ -4047,6 +4434,7 @@ upOf run new text = case run.state.start.principal of
         Handback.NeedsDecision (Handback.Untyped _) -> Nothing
         Handback.Ready _ -> Nothing
         Handback.Await _ _ -> Nothing
+        Handback.AwaitHandover _ -> Nothing
         Handback.Blocked _ -> Nothing
         Handback.Failed _ -> Nothing
 
@@ -4100,7 +4488,7 @@ directPlan state child message = do
             (typeDirectHandback state child =<< parseHandback message)
     Right (Plan typed.events (\_ new -> recorded new))
   where
-    unread refusal = Failure BadInput "the hand-back" (refusalText refusal) "state help"
+    unread refusal = Failure BadInput "the hand-back" (refusalText refusal) (pure "state help")
 
 {- | An answer on its way down: the run that holds it, the child that asked
 it of that run, the question and its answer.
@@ -4300,7 +4688,34 @@ orNoRun = \case
     Ran result -> result
 
 noRun :: Failure
-noRun = Failure BadInput "no run in this worktree" "no state init ran here" initFix
+noRun =
+    Failure
+        BadInput
+        "no run in this worktree"
+        "no state init ran here"
+        (pure initFix)
+
+{- | A command that found no run here ('noRun') fixed by what the session
+@STATE_SESSION@ names: its bound run's worktree, else the init its lead skill
+begins. Only @main@ knows the command line, so the fix is named there.
+-}
+noRunAware ::
+    (Shell es) => [Text] -> Eff es (Either Failure a) -> Eff es (Either Failure a)
+noRunAware argv act =
+    act >>= \case
+        Left failure
+            | failure == noRun ->
+                Left . (\unbound -> failure {fixes = Route.initFixes unbound})
+                    <$> unboundHere (rerunWith [] argv)
+        result -> pure result
+
+-- | What the session knows with no run here, for this command ('Route.Unbound').
+unboundHere :: (Shell es) => Text -> Eff es Route.Unbound
+unboundHere command = do
+    slot <- stateSession >>= (`slotFor` Main)
+    slotBinding slot >>= \case
+        Just run -> maybe (Route.BoundGone run) (`Route.BoundAt` command) <$> standingRun run
+        Nothing -> Route.NewRun . fromMaybe EngineerSkill <$> skillBegun slot
 
 {- | A log replayed under the flow its first line starts, with the graph
 that replays it, which its appends then walk: the flow's current graph. A log
@@ -4384,7 +4799,7 @@ initRun here args = do
                                 Outage
                                 ("run id " <> runIdText fresh)
                                 "another run in the store has it"
-                                "retry the same state init"
+                                (pure "retry the same state init")
                             )
                         )
                 either
@@ -4394,14 +4809,14 @@ initRun here args = do
   where
     -- Its own worktree added before the parent takes the child, as the parent's spawned names it.
     opened home principal verb run at sha = do
-        cd <-
+        next <-
             if Just at == ownWorktree home run
                 then fmap (const (cdLine at)) <$> ownWorktreeAdded at sha
-                else pure (Right "")
-        case cd of
+                else pure (Right nextLine)
+        case next of
             Left failure -> pure (Left failure)
             Right line ->
-                fmap (const (runLines verb run <> line <> nextLine))
+                fmap (const (runLines verb run <> line))
                     <$> takenBy principal run at
     -- The run line only once the parent took the child: a refused child binds nothing.
     takenBy principal run at = case principal of
@@ -4443,7 +4858,7 @@ initRun here args = do
                         BadInput
                         ("--notes " <> Text.pack notes)
                         ("unfinished run " <> runIdText state.run <> " keeps them in " <> pathText at)
-                        (resumeInit state.run)
+                        (pure (resumeInit state.run))
                     )
             -- One that ended leaves its notes to no other start here: a 10x's next round gives its engineer a fresh dir.
             ([], [], (state, refusal) : _) ->
@@ -4474,11 +4889,14 @@ noStateHome =
         Outage
         "the child's own worktree"
         "neither XDG_STATE_HOME nor HOME is an absolute path, so it has no place"
-        "export HOME, then retry the same state init"
+        (pure "export HOME, then retry the same state init")
 
--- | The line that names where a run in a worktree of its own runs its commands.
+{- | The next line of a run in a worktree of its own, its @cd@ in the
+command: a lead that chains its next calls behind init in the parent's
+directory would hit the parent run with a bare @cd@ line.
+-}
 cdLine :: AbsPath -> Text
-cdLine at = "cd " <> pathWord (absPathText at) <> "\n"
+cdLine at = "next: cd " <> pathWord (absPathText at) <> " && state next\n"
 
 {- | A child run's own worktree at its path, detached at HEAD, where git
 has none: a retry finds the one it added. A worktree removed by hand, which
@@ -4496,7 +4914,7 @@ ownWorktreeAdded at sha =
                     ( Left
                         ( refused
                             "HEAD names no commit to start it at"
-                            "commit, then retry the same state init"
+                            (pure "commit, then retry the same state init")
                         )
                     )
             Just commit' ->
@@ -4504,7 +4922,7 @@ ownWorktreeAdded at sha =
                     Left why -> pure (Left (gitRefused why))
                     Right () -> Bifunctor.first gitRefused <$> Git.worktreeAdd (absPathText at) commit'
   where
-    gitRefused why = refused why "retry the same state init"
+    gitRefused why = refused why (pure "retry the same state init")
     refused = Failure Outage ("the child's own worktree " <> pathText at)
 
 {- | The run's own worktree removed once it is over, its changes with it:
@@ -4552,9 +4970,11 @@ initRefused principal what held = case principal of
             BadInput
             what
             (holds held)
-            ( "run this init from run "
-                <> runIdText parent.run
-                <> "'s worktree, where its child gets a worktree of its own, or from a worktree no run holds"
+            ( pure
+                ( "run this init from run "
+                    <> runIdText parent.run
+                    <> "'s worktree, where its child gets a worktree of its own, or from a worktree no run holds"
+                )
             )
     ByUser _ -> placeRefused what (Place.HeldBy held)
     ByCaller _ -> placeRefused what (Place.HeldBy held)
@@ -4579,19 +4999,19 @@ placeRefused what = \case
             BadInput
             what
             ("it stopped: " <> stopText stop <> ", so it works in no worktree")
-            (reopenInit run "\"<why>\"" <> " takes it over where it stopped")
+            (pure (reopenInit run "\"<why>\"" <> " takes it over where it stopped"))
     Place.Finished ->
         Failure
             BadInput
             what
             "it finished, so it works in no worktree"
-            "state init --notes <a new dir> starts a new run"
+            (pure "state init --notes <a new dir> starts a new run")
     Place.HeldBy held ->
         Failure
             BadInput
             what
             (holds held)
-            "state next goes on with it, a branch inline in it, or state stop <reason> <why> ends it"
+            (pure "state next goes on with it, or state stop <reason> <why> ends it")
 
 -- | Why a worktree is held: by the live run, whose notes are named.
 holds :: Place.Held -> Text
@@ -4646,10 +5066,12 @@ takeOverRun run reopen here = do
             ("run " <> runIdText run)
             ("its own worktree " <> pathText path <> " is gone")
             -- Git still records a worktree whose directory was deleted, and refuses its path until pruned.
-            ( "git worktree prune && git worktree add --detach "
-                <> pathWord (absPathText path)
-                <> ", then "
-                <> maybe (resumeInit run) (reopenInit run . shellWord) reopen
+            ( pure
+                ( "git worktree prune && git worktree add --detach "
+                    <> pathWord (absPathText path)
+                    <> ", then "
+                    <> maybe (resumeInit run) (reopenInit run . shellWord) reopen
+                )
             )
 
 -- | What init prints of its run: the verb and the run, then the binding line a hook parses ('Hook.bindOf').
@@ -4717,28 +5139,6 @@ restored loaded = do
                     True -> "restored " <> pathText file.ref.path <> "\n"
                     False -> ""
 
-{- | Whether the user's init is the flow a scope of the worktree's live run
-runs where it is, as when the chief, inside its @engineer@ branch, loads
-the engineer's skill: that init prints the run's next step instead, so the
-branch stays inline and the session bound to the run. A child's init, or one
-naming the run's own flow or a flow no scope there runs, starts as ever.
--}
-scopeRuns :: (Shell es) => FilePath -> InitArgs -> Eff es Bool
-scopeRuns here args = case args.origin of
-    FromParent _ -> pure False
-    FromCaller _ -> pure False
-    FromUser _ ->
-        liveAt here >>= \case
-            Nothing -> pure False
-            Just run ->
-                either (const False) inScope
-                    <$> onLog (\_ loaded -> ([], Right loaded.state)) run
-  where
-    wanted = runFlowName (namedOrDefault args.flow)
-    inScope state =
-        let current = runFlowName state.start.flow
-         in wanted /= current && Role.flowAt current (askedAt state) == wanted
-
 {- | @state move@: the worktree's run moves to the worktree the directory is
 in, as a run started in the wrong worktree must. Its notes stay, so the
 parent's and the children's logs still name them; the parent's record of the
@@ -4768,12 +5168,12 @@ moveRun here target = do
                     BadInput
                     (Text.pack target)
                     "it is this worktree, which holds the run already"
-                    "state next"
+                    (pure "state next")
                 )
         | otherwise = Right toTop
 
 -- | The worktree the run's log last names: the last it moved to, else its start's.
-worktreeOf :: Start -> NonEmpty Envelope -> AbsPath
+worktreeOf :: (Foldable t) => Start -> t Envelope -> AbsPath
 worktreeOf start logged = fst (placeOf start logged)
 
 {- | The worktree's top as the log keeps it. Git names its top absolute and
@@ -4787,7 +5187,7 @@ topPath top =
                 Outage
                 ("git's worktree top " <> Text.pack top)
                 "it is not an absolute, normalised path"
-                "run state from a worktree git names by its absolute path"
+                (pure "run state from a worktree git names by its absolute path")
             )
         )
         Right
@@ -4811,7 +5211,7 @@ worktreeAt dir =
             BadInput
             (Text.pack dir <> " is in no git worktree")
             "git finds none there"
-            "git worktree add <dir> <branch>, then state move <dir>"
+            (pure "git worktree add <dir> <branch>, then state move <dir>")
 
 {- | The child's @spawned@, appended to its parent's log under the parent's
 lock, by an id hashed from both runs: a retried init appends it once. Its
@@ -4880,7 +5280,7 @@ reopenedFirst task why =
             <&> (() <$)
     lastStop logged = listToMaybe (reverse [line.seq | line <- logged, Stopped _ <- [line.event]])
 
--- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run, the chief's each request too, takes one at its Fuel step.
+-- | Who starts a run, its flow, and the Fuel given it: a child's task gives one, the 10x's is fixed, a user's other run takes one at its Fuel step.
 data Begin = Begin
     { principal :: Principal
     , flow :: RunFlow
@@ -4921,7 +5321,7 @@ parentStarts parent =
                     BadInput
                     ("--parent " <> runIdText parent.run)
                     "no such run in the run store"
-                    initLineFix
+                    (pure initLineFix)
                 )
 
 {- | The child's principal, its flow and its Fuel. A fan-out's child takes
@@ -4951,7 +5351,7 @@ childStart parent named g state = case parent.link of
                     BadInput
                     ("--parent " <> runIdText parent.run)
                     "its run is at a fan-out: a child takes one of its tasks"
-                    initLineFix
+                    (pure initLineFix)
                 )
         (Nothing, Nothing) -> untasked Direct ChildConfirms
     untasked link plan =
@@ -4961,9 +5361,7 @@ childStart parent named g state = case parent.link of
                 (namedOrDefault named)
             )
 
-{- | The parent's task the child runs: one of the parent's requests, in focus
-or waiting, must have it in its breakdown.
--}
+-- | The parent's task the child runs: the parent must have it in a breakdown.
 childTask :: OpenGraph -> TaskId -> RunState -> Either Failure Task
 childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolder state taskId)
   where
@@ -4976,7 +5374,7 @@ childTask g taskId state = maybe (Left notOne) (Right . (.held)) (Fold.taskHolde
                 state
                 (Fold.FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Unknown taskId))))
             ).why
-            initLineFix
+            (pure initLineFix)
 
 {- | The task's flow; a @--flow@ named must be that one, and a review
 task's names what it reviews.
@@ -4997,11 +5395,13 @@ childFlow named task = case named of
                         <> Codec.flowText task.flow
                         <> " flow"
                     )
-                    ( "state brief "
-                        <> Codec.flowText task.flow
-                        <> " --task "
-                        <> taskIdText task.id
-                        <> ", in the parent's worktree, prints the init line"
+                    ( pure
+                        ( "state brief "
+                            <> Codec.flowText task.flow
+                            <> " --task "
+                            <> taskIdText task.id
+                            <> ", in the parent's worktree, prints the init line"
+                        )
                     )
                 )
 
@@ -5045,7 +5445,7 @@ unreadRefusal run unread =
         BadInput
         ("run " <> runIdText run <> " has an event this state cannot read")
         (unreadText unread)
-        "upgrade state"
+        (pure "upgrade state")
 
 unreadText :: Log.Unread -> Text
 unreadText unread =
@@ -5064,33 +5464,29 @@ unreplayed run refusal =
         BadInput
         ("run " <> runIdText run <> " does not replay")
         (refusal.what <> " - " <> refusal.why)
-        ( "state dump "
-            <> runIdText run
-            <> " prints its events; state init --notes <a new dir> starts afresh"
+        ( pure
+            ( "state dump "
+                <> runIdText run
+                <> " prints its events; state init --notes <a new dir> starts afresh"
+            )
         )
 
 rendered :: Steps -> Block -> FlowName -> Text
 rendered steps block flow = case block of
     States -> Render.states g steps
-    FuelRows -> Render.fuel (flowSkips flow) g
     Mermaid -> mermaid g
     Kinds -> Render.kinds
     StopRule -> Render.stopRule
     PlanWrong -> Render.planWrong
     HooksRule -> Render.hooksRule
+    Gaps -> Render.gaps
     InitLine -> case flow of
         EngineerFlow -> initFix <> "\n"
         TenXFlow -> tenXInitFix <> "\n"
         ArchitectFlow -> architectInitFix <> "\n"
-        ChiefFlow -> chiefInitFix <> "\n"
         ReviewFlow -> reviewInitFix <> "\n"
   where
     g = graphOf flow
-
--- | The optional blocks of the flow, with the levels that skip each.
-flowSkips :: FlowName -> [(Name, PerFuel SkipWhen)]
-flowSkips flowName = case (Role.role flowName).flow of
-    SomeFlow flow -> termSkips flow
 
 -- | The top of the worktree the current directory is in, where the store places its run.
 worktreeHere :: (Git :> es) => Eff es (Either Failure FilePath)
@@ -5101,27 +5497,29 @@ worktreeHere =
                 BadInput
                 "not inside a git work tree"
                 why
-                "cd <worktree>; state keeps one run per worktree"
+                (pure "cd <worktree>; state keeps one run per worktree")
         )
         <$> Git.toplevel
 
-{- | What the worktree's run does to its PR now, by its start or its
-request's target: a round reads its PR by URL. No run, or a log that does
-not replay, is a PR of its own, as before rounds.
+{- | The PR the worktree's run reads, by its start ('prRef'): a round or a
+review of a PR reads it by URL. No run, or a log that does not replay, reads
+the branch's PR, as before rounds.
 -}
-runShape :: (Shell es) => Eff es Shape
-runShape =
-    onRun (\_ run -> ([], Right (Fold.shape run.state))) <&> \case
-        Ran (Right shape) -> shape
-        Ran (Left _) -> OwnPr
-        NoRun -> OwnPr
+runPrRef :: (Shell es) => Eff es PrRef
+runPrRef =
+    onRun
+        (\_ run -> ([], Right (prRef run.state.start.flow (Fold.shape run.state))))
+        <&> \case
+            Ran (Right ref) -> ref
+            Ran (Left _) -> BranchPr
+            NoRun -> BranchPr
 
 {- | The run's PR on GitHub and the lines it changes, each 'Nothing' when
 it cannot be read, with a line saying why, and its running children's logs.
 -}
 readFacts :: (Shell es) => Eff es (Facts, [Text])
 readFacts = do
-    reply <- Gh.prView =<< runShape
+    reply <- Gh.prView =<< runPrRef
     (ended, lastLogged) <- partitionEithers <$> childLogs
     launcher <- relayLauncher
     let facts changed pr = Facts changed pr ended lastLogged launcher

@@ -39,6 +39,8 @@ UNQUOTED_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 DOUBLE_QUOTED_ESCAPE = re.compile(r'\\([$`"\\])')
 
 PIPES = {"|", "|&"}
+# GNU tail: `-f` or `-F`, alone or after flags that take no value.
+TAIL_FOLLOW = re.compile(r"-[\dqvz]*[fF]\w*|--follow(=.*)?")
 
 
 class Sink(Enum):
@@ -95,6 +97,13 @@ def parse(command: str) -> Script:
         return read_script(command)
     except Exception as failure:  # noqa: BLE001 - a guard gets a Script, whatever shfmt does
         return Unparsable(repr(failure))
+
+
+def is_tail_follow(words: list[str]) -> bool:
+    """Whether these words run a `tail` that follows its file and never ends."""
+    return words[:1] == ["tail"] and any(
+        TAIL_FOLLOW.fullmatch(arg) for arg in words[1:]
+    )
 
 
 def read_script(command: str) -> Script:
