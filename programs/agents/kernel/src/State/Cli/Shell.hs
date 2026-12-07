@@ -4689,14 +4689,14 @@ initRun here args = do
   where
     -- Its own worktree added before the parent takes the child, as the parent's spawned names it.
     opened home principal verb run at sha = do
-        cd <-
+        next <-
             if Just at == ownWorktree home run
                 then fmap (const (cdLine at)) <$> ownWorktreeAdded at sha
-                else pure (Right "")
-        case cd of
+                else pure (Right nextLine)
+        case next of
             Left failure -> pure (Left failure)
             Right line ->
-                fmap (const (runLines verb run <> line <> nextLine))
+                fmap (const (runLines verb run <> line))
                     <$> takenBy principal run at
     -- The run line only once the parent took the child: a refused child binds nothing.
     takenBy principal run at = case principal of
@@ -4771,9 +4771,12 @@ noStateHome =
         "neither XDG_STATE_HOME nor HOME is an absolute path, so it has no place"
         (pure "export HOME, then retry the same state init")
 
--- | The line that names where a run in a worktree of its own runs its commands.
+{- | The next line of a run in a worktree of its own, its @cd@ in the
+command: a lead that chains its next calls behind init in the parent's
+directory would hit the parent run with a bare @cd@ line.
+-}
 cdLine :: AbsPath -> Text
-cdLine at = "cd " <> pathWord (absPathText at) <> "\n"
+cdLine at = "next: cd " <> pathWord (absPathText at) <> " && state next\n"
 
 {- | A child run's own worktree at its path, detached at HEAD, where git
 has none: a retry finds the one it added. A worktree removed by hand, which

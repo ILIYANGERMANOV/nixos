@@ -2997,7 +2997,7 @@ spec = describe "the state binary" $ do
                         parentHead <- gitOut repo ["rev-parse", "HEAD"]
                         gitOut own ["rev-parse", "HEAD"] `shouldReturn` parentHead
                         resumed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
-                        resumed `shouldContain` ["cd " <> Text.pack own.work]
+                        resumed `shouldContain` ["next: cd " <> Text.pack own.work <> " && state next"]
                         _ <- succeeded =<< state bin own ["stop", "failed", "the", "test", "ends", "it"]
                         doesDirectoryExist own.work `shouldReturn` False
 
@@ -5076,9 +5076,10 @@ briefedChild ::
     FilePath -> Repo -> [String] -> Repo -> FilePath -> IO (Text, Repo)
 briefedChild bin parent briefArgs from notes =
     briefedInit bin parent briefArgs from notes >>= \case
-        [line, _, cd, "next: state next"]
+        [line, _, next]
             | Just run <- Text.stripPrefix "started " line
-            , Just top <- Text.stripPrefix "cd " cd ->
+            , Just top <-
+                Text.stripPrefix "next: cd " next >>= Text.stripSuffix " && state next" ->
                 pure (run, parent {work = Text.unpack top, notes})
         other -> fail ("not started in a worktree of its own: " <> show other)
 
