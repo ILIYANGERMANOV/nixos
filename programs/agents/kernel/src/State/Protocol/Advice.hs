@@ -38,6 +38,7 @@ module State.Protocol.Advice (
     deliverMore,
     handsBack,
     atWorkName,
+    workerHandback,
     resumeFresh,
     deliverPrompt,
     ownAsk,
@@ -1917,6 +1918,14 @@ atWorkName :: Relay.AtWork -> Text
 atWorkName = \case
     Relay.WorkerAtWork worker -> workerNamed worker
     Relay.ChildLeadAtWork task -> "task " <> taskIdText task
+
+-- | The command that pipes a worker's hand-back in by hand: its role, and the node its brief names.
+workerHandback :: Worker -> Text
+workerHandback worker =
+    "state handback " <> roleText worker.role <> case worker.node of
+        OnSlice slice -> " --slice " <> sliceIdText slice
+        OnReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        OnNoNode -> ""
 
 -- | A worker as the advice names it: its role, then 'workerName'.
 workerNamed :: Worker -> Text

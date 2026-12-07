@@ -13,6 +13,7 @@ module State.Protocol.Record (
     recordCommand,
     recordFix,
     recordGone,
+    failedHandback,
     commented,
     Option (..),
     Starts (..),
@@ -410,6 +411,18 @@ recordGone child =
         <> " "
         <> slot WhySlot
             `commented` "if its agent ended without a hand-back"
+
+{- | The fix that records a hook-tracked worker whose agent ended with no
+hand-back while no hook saw it end: this hand-back command, fed a FAILED
+line, its why the agent's to fill.
+-}
+failedHandback :: Text -> Text
+failedHandback handback =
+    "echo FAILED "
+        <> slot WhySlot
+        <> " | "
+        <> handback
+            `commented` "if its agent ended with no hand-back and state next still counts it"
 
 {- | The slot as one argument of a fix line: double-quoted, so the value the
 agent puts in stays one word, and a bare @<why>@ is no redirection.

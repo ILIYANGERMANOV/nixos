@@ -296,6 +296,7 @@ import State.Protocol.Record (
     Option (..),
     Recording (..),
     commented,
+    failedHandback,
     recordGone,
  )
 import State.Protocol.Relay (ContextLimits)
@@ -2521,9 +2522,9 @@ handOver steps handover review = do
     again <- rereadable
     (beside, rows) <- besideHere
     launcher <- relayLauncher
-    fmap (.text) . orNoRun
-        <$> appendingOn
-            ( \stamp run ->
+    appendingOn
+        ( \stamp run ->
+            goneAlong run handover.reason $
                 let said after written =
                         foldMap (uncurry (artifactLine run.state.run)) (artifactsWritten written)
                             <> foldMap
@@ -2578,7 +2579,72 @@ handOver steps handover review = do
                         -- No Refused event: the check guards no edge of the run's flow,
                         -- so the log has nothing to warn of; the agent fills and reruns.
                         (missing : more, _, _, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
-            )
+        )
+        >>= \case
+            NoRun -> pure (Left noRun)
+            Ran (Left failure) -> pure (Left failure)
+            Ran (Right (text, gone)) -> Right . (text <>) <$> maybe (pure "") goneUp gone
+
+{- | A handover's output, and the parent it tells the run's agent is gone:
+only a tasked child's parent counts its agent at work, and no child's
+handover starts a successor, so its parent resumes it whatever the reason.
+-}
+goneAlong ::
+    Loaded ->
+    Event.HandoverReason ->
+    (Appending, Either Failure Output) ->
+    (Appending, Either Failure (Text, Maybe GoneUp))
+goneAlong run reason (new, result) =
+    (new, (\out -> (out.text, goneUpOf =<< handoverSeq)) <$> result)
+  where
+    handoverSeq = listToMaybe [e.seq | e <- new.events, HandedOver _ <- [e.event]]
+    goneUpOf at = case run.state.start.principal of
+        ByRole parent _ _ -> case parent.link of
+            InFan (Tasked _) -> Just (GoneUp parent.run run.state.run at reason)
+            InFan Untasked -> Nothing
+            Direct -> Nothing
+        ByUser _ -> Nothing
+        ByCaller _ -> Nothing
+
+-- | A tasked child's handover on its way up: its parent, the child, its handover's line and reason.
+data GoneUp = GoneUp
+    { parent :: RunId
+    , child :: RunId
+    , at :: Natural
+    , reason :: Event.HandoverReason
+    }
+
+{- | The child's agent gone, appended to its parent's log under the parent's
+lock by an id hashed from the child's run and its handover's line: the same
+handover is appended once. A refusal or an outage does not fail the
+handover; the child prints the lead's fix, as nothing in the parent would
+notice the agent gone.
+-}
+goneUp :: (Shell es) => GoneUp -> Eff es Text
+goneUp up =
+    try (onLog append up.parent) <&> \case
+        Right (Right ()) -> ""
+        Right (Left failure) -> told (failure.what <> " - " <> failure.why)
+        Left (e :: IOException) -> told (tshow e)
+  where
+    source = Hook (digestOf [runIdText up.child, tshow up.at, "gone"])
+    append stamp run
+        | loggedAlready run.logged [source] = ([], Right ())
+        | otherwise =
+            case record
+                stamp
+                run
+                [source]
+                (Right (Plan [Gone up.child (Event.HandoverBy up.reason)] mempty)) of
+                -- The child tells its refusal; the parent's log does not keep it.
+                (_, Left failure) -> ([], Left failure)
+                (written, Right _) -> (written, Right ())
+    told why =
+        "parent: "
+            <> why
+            <> "\nfix: hand back as printed, with this line for your lead to run: "
+            <> recordGone up.child
+            <> "\n"
 
 {- | The index a context handover shows before it is taken: the packet's
 tiers over the log with the handover's own events written, from what was
@@ -2633,7 +2699,8 @@ handedOverAdvice run start ending' = \case
 
 {- | A context handover refused in handover mode while agents are at work:
 exit 2. The lead spawns no new work (a researcher at most) and hands over once
-they hand back, or releases each child whose agent ended without a hand-back.
+they hand back, or releases each agent that ended without a hand-back: a
+worker's no hook recorded, a child's.
 -}
 drainsWhileAtWork :: RunState -> NonEmpty Relay.AtWork -> Failure
 drainsWhileAtWork state agents =
@@ -2642,10 +2709,14 @@ drainsWhileAtWork state agents =
         ( "you are in handover mode: spawn no new work (a researcher at most); rerun state handover once these agents hand back: "
             <> agentsNamed agents
         )
-        [ recordGone child.child.run
-        | Relay.ChildLeadAtWork task <- toList agents
-        , Just child <- [Work.runningOn Task.kind task (Fold.taskFan state task)]
-        ]
+        (concatMap released agents)
+  where
+    released = \case
+        Relay.WorkerAtWork worker -> [failedHandback (Advice.workerHandback worker)]
+        Relay.ChildLeadAtWork task ->
+            [ recordGone child.child.run
+            | Just child <- [Work.runningOn Task.kind task (Fold.taskFan state task)]
+            ]
 
 {- | A context handover refused before the context guard's warning, while
 agents are at work: exit 2. Nothing drains yet, so the lead leads on.

@@ -364,16 +364,14 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 for_ fixes (ranAsWritten world)
 
         it
-            "a context handover while the run drains, an agent at work: one state command, naming handover mode and the agent"
+            "a context handover while the run drains, an agent at work: state next naming handover mode and the agent, then its FAILED hand-back"
             $ \world -> do
                 _ <- drive world atResearch
                 _ <- succeeded =<< hook world "spawn" (spawned "researcher")
                 _ <- hook world "bind" (spawnResult "researcher")
                 drained world
                 _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
-                fixes <-
-                    fixesOf
-                        world
+                let handover =
                         [ "handover"
                         , "--reason"
                         , "context"
@@ -383,15 +381,18 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                         , "go on"
                         , "--reviewed"
                         ]
+                fixes <- fixesOf world handover
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "researcher"])
-                [ ()
+                [ take 3 segment.tokens
                   | Just found <- map segments fixes
                   , segment <- found
                   , take 1 segment.tokens == ["state"]
                   ]
-                    `shouldBe` [()]
+                    `shouldBe` [["state", "next"], ["state", "handback", "researcher"]]
                 for_ fixes (ranAsWritten world)
+                -- Its worker's hand-back piped in, the handover drains past it.
+                void (succeeded =<< state world handover)
 
         it
             "a context handover while the run drains, a child lead at work: naming handover mode and its task"
