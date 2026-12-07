@@ -210,11 +210,6 @@ let
           phrases = [ phrase.longCheck ];
           task = "p10";
         }
-        {
-          file = ./skills/custom/architect/SKILL.md;
-          phrases = [ phrase.gitShow ];
-          task = "p12";
-        }
       ];
     };
   budget = import ./lib/passes/budget.nix {

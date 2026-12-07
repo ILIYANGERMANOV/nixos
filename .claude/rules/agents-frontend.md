@@ -38,7 +38,8 @@ Each folder has its own rule, loaded when you work in it:
 `skills`, `ctx`, `state`, `kernel` (the `state` package), `guards`, `hooks`,
 `roles`, `budget`, `homePathPattern` and `check`. `checks.agents` proves every law and every
 rejection, and holds the blocks the skills paste, each role's Fuel rows included, equal
-to `state render` (`kernel/rendered.nix`).
+to `state render` (`kernel/rendered.nix`). Such a block is kernel output:
+change its kernel source behind `state render <name>`, never the pasted text.
 
 `homePathPattern` is the one grep pattern a path into the user's `~/.claude`
 hits. Each backend's `relocate.sh` takes it to prove its relocated files name
