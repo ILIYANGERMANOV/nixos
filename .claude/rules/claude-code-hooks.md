@@ -57,7 +57,8 @@ go on.
 | `StopFailure` (no matcher) | `agentError`: `error` mapped to a neutral `error_type` (`CLAUDE_ERRORS`, an unseen one `unknown`), `detail` the `last_assistant_message`, else `error_details`, else "" | nothing: Claude ignores it |
 | `SessionEnd` (no matcher, `timeout` 5 s) | `sessionEnded`, no agent; `reason` mapped to a neutral one, an unseen one `other` | nothing: Claude ignores it |
 
-Every event names the session's `transcript_path`. A `PreToolUse` or
+Every event names the session's `transcript_path`, and its `launch_dir`:
+`CLAUDE_PROJECT_DIR` from the hook's env, which a `cd` leaves put. A `PreToolUse` or
 `PostToolUse` names its `tool_use_id` as `call`. A `SubagentHandback` call
 and a `SubagentStop` carry the subagent's `usage`: the sum over its whole
 transcript (`subagents/agent-<id>.jsonl`), each request once by message id,

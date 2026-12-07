@@ -605,7 +605,7 @@ takenOverOf call run calls = case call.session of
 
 {- | A hook's reply to its job: how work begins needs no run, a lead skill
 marking its agent a lead; a route denies a @state@ call at another run than
-the caller's and an unbound lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
+the caller's, a @state init@ with a command after it and an unbound lead's write; the rest is what the caller's run says. A disk or git error is context naming the run once one is
 known: the bound one, then the one found. One before either, such as reading
 the caller's binding, names none, as no run is known yet.
 -}
@@ -620,9 +620,11 @@ jobReply steps name input call job = case job of
             Hook.SpawnedLead -> pure ("", Nothing)
             Hook.SpawnedWorker role -> ("",) <$> workerStarted steps call role
         pure (replyOf job (beginText steps run begin <> marked))
+    -- A subagent's parentless init is told first: its fix is a new init line.
     Routes (RunsShell command)
-        | Just _ <- call.agent
-        , Just why <- Route.parentlessInit steps command ->
+        | Just why <-
+            (call.agent *> Route.parentlessInit steps command)
+                <|> Route.initNotLast command ->
             pure (Deny why)
     Routes gate ->
         callerBinding call >>= \(slot, bound) -> case bound of
@@ -2664,12 +2666,13 @@ agentsNamed = Text.intercalate ", " . map Advice.atWorkName . toList
 {- | @state relay successor@: whether a successor session may take the
 worktree's run on ("State.Protocol.Relay"), and the launch or refusal
 logged. A refusal exits 2, as does a run with no handover left to relay.
+A launch names the directory the successor starts in ('successorDir').
 -}
 relaySuccessor ::
     (Shell es) => Steps -> Successor -> Eff es (Either Failure Text)
-relaySuccessor steps successor =
-    orNoRun
-        <$> onRun
+relaySuccessor steps successor = do
+    ran <-
+        onRun
             ( \stamp run ->
                 let events = keptEvents run
                     decided = Relay.relay (Fold.standingOf run.state) (drainOf steps run.state) events
@@ -2679,8 +2682,27 @@ relaySuccessor steps successor =
                         [(Cli, SelfResumed step) | step <- Relay.relayLogged successor decided events] of
                         Left refusal -> ([], Left (explainIn run.g run.state refusal))
                         Right (written, _) ->
-                            (map (.envelope) written, relayOutcome run.state.run decided)
+                            ( map (.envelope) written
+                            , (,) (Relay.origin events, worktreeOf run.state.start run.logged)
+                                <$> relayOutcome run.state.run decided
+                            )
             )
+    case orNoRun ran of
+        Left failure -> pure (Left failure)
+        Right ((origin, worktree), text) ->
+            Right . (text <>) . successorDirLine <$> successorDir origin worktree
+  where
+    successorDirLine dir = "successor dir: " <> pathText dir <> "\n"
+
+{- | The directory a successor starts in: the run's origin, where its lead
+was launched, while it is a worktree; else the run's worktree, as for a run
+that names no origin or one whose origin was removed.
+-}
+successorDir ::
+    (Git :> es, RoFileSystem :> es) => Maybe AbsPath -> AbsPath -> Eff es AbsPath
+successorDir origin worktree = case origin of
+    Nothing -> pure worktree
+    Just dir -> isWorktree dir <&> \standing -> if standing then dir else worktree
 
 -- | What @state relay successor@ prints, or why it refuses.
 relayOutcome :: RunId -> Relay.Relay -> Either Failure Text
@@ -4726,7 +4748,7 @@ initRun here args = do
                ]
              ) of
             ((state, at) : _, _, _) -> Right (Just (state.run, at))
-            -- After a move, or once its worktree is gone: init --resume takes it over here.
+            -- Live elsewhere: init --resume takes it over, in its worktree while that is one, else here.
             ([], (state, at) : _, _) ->
                 Left
                     ( Failure
@@ -4893,14 +4915,16 @@ holds held =
         <> " in "
         <> Text.pack held.notes
 
-{- | @state init --resume <run>@: the run taken over at this worktree, from
-any other, even one removed: a stopped one reopened when @--reopen@ says
-why, moved here ('relocated'), its registered files
-the notes dir lost restored ('restored'), its run line printed, which binds
-the caller ('Hook.bindOf'), then its resume packet and the run line again:
-the bind survives a @head@ or a @tail@ of the long output. A child the log places
-in a worktree of its own resumes there, which the @cd@ line names; one whose
-worktree is gone is told how to add it back.
+{- | @state init --resume <run>@: the run taken over, a stopped one reopened
+when @--reopen@ says why ('relocated'). It stays at the worktree its log
+places it in while that still is one, which the @cd@ line names, whichever
+worktree the caller is in: only @state move@ moves a run whose worktree
+stands. A run whose worktree is gone moves to this one, but a child's own
+worktree under the state home is told how to add it back. Then its
+registered files the notes dir lost are restored ('restored'), its run line
+printed, which binds the caller ('Hook.bindOf'), then its resume packet and
+the run line again: the bind survives a @head@ or a @tail@ of the long
+output.
 -}
 takeOverRun ::
     (Shell es) => RunId -> Maybe Text -> FilePath -> Eff es (Either Failure Text)
@@ -4910,12 +4934,15 @@ takeOverRun run reopen here = do
         onLog
             (\_ loaded -> ([], Right (worktreeOf loaded.state.start loaded.logged)))
             run
-    standing <- traverse isWorktree own
-    case (at, own, standing) of
-        (Right placed, Just path, Just True) | placed == path -> takenOver (Right path) (cdLine path)
-        (Right placed, Just path, Just False) | placed == path -> pure (Left (ownGone path))
-        _ -> takenOver (topPath here) ""
+    case at of
+        Right placed ->
+            isWorktree placed >>= \case
+                True -> takenOver (Right placed) (cdLine placed)
+                False | Just placed == own -> pure (Left (ownGone placed))
+                False -> takenOverHere
+        Left _ -> takenOverHere
   where
+    takenOverHere = takenOver (topPath here) ""
     takenOver top cd =
         either (pure . Left) (relocated ("run " <> runIdText run) run reopen) top >>= \case
             Left failure -> pure (Left failure)

@@ -89,6 +89,8 @@ module State.Cli.Shell.World (
     agentStarted,
     agentStartedAs,
     stateCall,
+    stateCallFrom,
+    subagentOf,
     editCall,
     spawnResult,
     spawnResultOf,
@@ -784,7 +786,8 @@ fileBytes :: IORef World -> FilePath -> IO (Maybe ByteString)
 fileBytes world path = Map.lookup path . (.disk.files) <$> readIORef world
 
 {- | The neutral hook event of the lead's (a @Null@ agent) or a subagent's
-Claude Code session in the worktree, its transcript 'transcriptFile'.
+Claude Code session in the worktree, its transcript 'transcriptFile',
+launched where the hook fires.
 -}
 hookEvent :: Value -> [Pair] -> LBS.ByteString
 hookEvent = hookEventIn "/work"
@@ -798,6 +801,7 @@ hookEventIn cwd agent fields =
               , "agent" .= agent
               , "harness" .= String "claude-code"
               , "transcript_path" .= transcriptFile
+              , "launch_dir" .= cwd
               ]
                 <> fields
             )
@@ -908,7 +912,7 @@ handedBack role = handedBackBy role "a1" "READY\nDone.\n"
 handedBackBy :: Text -> Text -> Text -> LBS.ByteString
 handedBackBy role agent report =
     hookEvent
-        (object ["id" .= agent, "role" .= role])
+        (subagentOf role agent)
         [ "event" .= String "beforeTool"
         , "tool" .= String "handback"
         , "call" .= Null
@@ -968,8 +972,12 @@ agentStarted role = agentStartedAs role "a1"
 agentStartedAs :: Text -> Text -> LBS.ByteString
 agentStartedAs role agent =
     hookEvent
-        (object ["id" .= agent, "role" .= role])
+        (subagentOf role agent)
         ["event" .= String "agentStart"]
+
+-- | A subagent of this role and id, as a hook event names its agent.
+subagentOf :: Text -> Text -> Value
+subagentOf role agent = object ["id" .= agent, "role" .= role]
 
 -- | The lead about to edit a file in the worktree.
 editCall :: LBS.ByteString
@@ -986,9 +994,13 @@ editCall =
 
 -- | The lead about to run this shell command in the worktree.
 stateCall :: Text -> LBS.ByteString
-stateCall command =
+stateCall = stateCallFrom Null
+
+-- | This agent (the lead: 'Null') about to run this shell command in the worktree.
+stateCallFrom :: Value -> Text -> LBS.ByteString
+stateCallFrom agent command =
     hookEvent
-        Null
+        agent
         [ "event" .= String "beforeTool"
         , "tool" .= String "shell"
         , "call" .= Null
@@ -1007,7 +1019,7 @@ spawnResultOf = spawnResultFrom Null
 
 -- | A subagent of this role and id spawning one of that role and id, done.
 spawnResultBy :: Text -> Text -> Text -> Text -> LBS.ByteString
-spawnResultBy spawnerRole spawner = spawnResultFrom (object ["id" .= spawner, "role" .= spawnerRole])
+spawnResultBy spawnerRole spawner = spawnResultFrom (subagentOf spawnerRole spawner)
 
 spawnResultFrom :: Value -> Text -> Text -> LBS.ByteString
 spawnResultFrom spawner role agent =
@@ -1025,7 +1037,7 @@ spawnResultFrom spawner role agent =
 
 -- | A subagent of this role and id ran @state init@, which printed this.
 initRan :: Text -> Text -> Text -> LBS.ByteString
-initRan role agent = initRanBy (object ["id" .= agent, "role" .= role])
+initRan role agent = initRanBy (subagentOf role agent)
 
 -- | The lead ran @state init@, which printed this.
 leadInitRan :: Text -> LBS.ByteString
@@ -1056,11 +1068,11 @@ agentStop role agent = agentStopUsing role agent Null
 
 -- | 'agentStop', having used these tokens (@Null@: unknown).
 agentStopUsing :: Text -> Text -> Value -> [Text] -> LBS.ByteString
-agentStopUsing role agent usage = stopOf (object ["id" .= agent, "role" .= role]) usage Null
+agentStopUsing role agent usage = stopOf (subagentOf role agent) usage Null
 
 -- | 'agentStop', none running, its agent leaving this closing message.
 agentStopSaying :: Text -> Text -> Text -> LBS.ByteString
-agentStopSaying role agent message = stopOf (object ["id" .= agent, "role" .= role]) Null (String message) []
+agentStopSaying role agent message = stopOf (subagentOf role agent) Null (String message) []
 
 -- | The lead stops, these agents running in the session.
 leadStop :: [Text] -> LBS.ByteString

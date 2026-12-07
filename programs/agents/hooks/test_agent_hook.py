@@ -98,6 +98,7 @@ COMMON: dict[str, Json] = {
     "cwd": "/work/repo",
     "harness": "claude-code",
     "transcript_path": None,
+    "launch_dir": None,
 }
 
 texts = st.text(min_size=1)
@@ -108,8 +109,8 @@ agents = st.none() | subagents
 counts = st.integers(min_value=0)
 context_sizes = st.none() | st.builds(ContextSize, counts, st.none() | counts)
 paths = st.text(alphabet="abc/", min_size=1).map(lambda p: Path("/" + p))
-# A transcript path as the kernel takes it: absolute and normalised.
-transcripts = st.lists(st.text(alphabet="abc", min_size=1)).map(
+# A path as the kernel takes it: absolute and normalised.
+abs_paths = st.lists(st.text(alphabet="abc", min_size=1)).map(
     lambda parts: Path("/" + "/".join(parts))
 )
 sessions = st.text().map(SessionId)
@@ -144,8 +145,9 @@ events: st.SearchStrategy[Event] = st.one_of(
         agents,
         st.sampled_from(Source),
         harnesses,
-        st.none() | transcripts,
+        st.none() | abs_paths,
         st.none() | texts,
+        launch_dir=st.none() | abs_paths,
     ),
     st.builds(
         BeforeTool,
@@ -156,7 +158,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         json_objects,
         st.lists(st.text()).map(tuple),
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
         call=calls,
         usage=usages,
     ),
@@ -170,7 +173,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         json_values,
         context_sizes,
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
         call=calls,
     ),
     st.builds(
@@ -179,7 +183,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         paths,
         subagents,
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
     ),
     st.builds(
         PromptExpansion,
@@ -189,7 +194,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         st.text().map(SkillName),
         st.none() | st.text(),
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
     ),
     st.builds(
         AgentStop,
@@ -198,7 +204,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         agents,
         st.lists(st.text().map(AgentId)).map(tuple),
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
         usage=usages,
         final_message=st.none() | st.text(),
         waits=st.lists(waits).map(tuple),
@@ -211,7 +218,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         st.sampled_from(ErrorKind),
         st.text(),
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
     ),
     st.builds(
         SessionEnded,
@@ -219,7 +227,8 @@ events: st.SearchStrategy[Event] = st.one_of(
         paths,
         st.sampled_from(EndReason),
         harness=harnesses,
-        transcript=st.none() | transcripts,
+        transcript=st.none() | abs_paths,
+        launch_dir=st.none() | abs_paths,
         context_peak=st.none() | counts,
     ),
 )
@@ -270,6 +279,7 @@ ANY: dict[str, Json] = {
     "agent": None,
     "harness": "claude-code",
     "transcript_path": None,
+    "launch_dir": None,
 }
 BEFORE_SHELL: dict[str, Json] = ANY | {
     "event": "beforeTool",
@@ -344,6 +354,12 @@ def without(wire: dict[str, Json], key: str) -> Json:
         pytest.param(
             without(AGENT_STOP, "transcript_path"),
             id="agent stop with no transcript key",
+        ),
+        pytest.param(
+            SESSION_START | {"launch_dir": "work/repo"}, id="relative launch dir"
+        ),
+        pytest.param(
+            without(AGENT_STOP, "launch_dir"), id="agent stop with no launch dir key"
         ),
         pytest.param(BEFORE_SHELL | {"agent": {"id": "a"}}, id="agent without a role"),
         pytest.param(ANY | {"event": "agentStart"}, id="agent start with no agent"),
@@ -523,6 +539,12 @@ def test_a_session_start_refuses_a_transcript_path_the_kernel_refuses(
 ) -> None:
     with pytest.raises(ValueError):
         _ = parse_event(json.dumps(session_start_at(path)))
+
+
+def test_a_tool_call_reads_the_directory_its_session_was_launched_in() -> None:
+    wire = BEFORE_SHELL | {"cwd": "/work/repo/sub", "launch_dir": "/work/repo"}
+
+    assert parse_event(json.dumps(wire)).launch_dir == Path("/work/repo")
 
 
 def test_a_session_start_with_no_transcript_or_model_reads_none() -> None:

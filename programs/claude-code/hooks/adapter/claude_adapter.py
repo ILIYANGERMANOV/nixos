@@ -22,6 +22,8 @@ A StopFailure is the neutral `agentError`, Claude's `error` mapped to a
 neutral kind, and a SessionEnd `sessionEnded`: Claude ignores what either
 prints.
 
+Every event names the session's launch dir, Claude's CLAUDE_PROJECT_DIR.
+
 A session's start appends `export STATE_SESSION=<session id>` to the file
 Claude names in CLAUDE_ENV_FILE, which Claude sources before each shell
 command: so an agent's own `state` calls name their session.
@@ -35,7 +37,7 @@ import os
 import shlex
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -77,6 +79,7 @@ from agent_hook import (
     dispatch_verdict,
     hooks_for,
     parse_json,
+    parse_launch_dir,
     parse_manifest,
     parse_transcript,
     run_note_hook,
@@ -116,10 +119,13 @@ def main() -> None:
         tools_path, manifest_path = sys.argv[1:]
         tools = parse_tools(Path(tools_path).read_text())
         manifest = parse_manifest(Path(manifest_path).read_text())
-        event = parse_claude(
-            parse_json(sys.stdin.read()),
-            tools,
-            Reads(tail_lines, whole_lines, lines_backwards),
+        event = launched_in(
+            parse_claude(
+                parse_json(sys.stdin.read()),
+                tools,
+                Reads(tail_lines, whole_lines, lines_backwards),
+            ),
+            os.environ.get("CLAUDE_PROJECT_DIR"),
         )
     except ValueError as error:
         sys.exit(f"agent-hook-claude: {error}")
@@ -130,6 +136,20 @@ def main() -> None:
         case _:
             pass
     print(json.dumps(answer(manifest, event)))
+
+
+def launched_in(event: Event, project_dir: str | None) -> Event:
+    """The event with the directory its session was launched in: Claude's
+    CLAUDE_PROJECT_DIR, which a hook's env carries and a `cd` leaves put.
+    Unset or empty, it names none. Claude promises no normalised path, which
+    the contract takes, so it is normalised here."""
+    match project_dir:
+        case None | "":
+            return event
+        case str():
+            return replace(
+                event, launch_dir=parse_launch_dir(os.path.normpath(project_dir))
+            )
 
 
 def session_export(session: SessionId) -> str:

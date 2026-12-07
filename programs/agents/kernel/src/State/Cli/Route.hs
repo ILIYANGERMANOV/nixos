@@ -2,7 +2,8 @@
 to (#402). An agent's hooks fire in its spawner's directory, and so may its
 shell: a child engineer's @state next@ from its parent's checkout would read
 the parent's run. @state-hook route@ denies such a call, naming the fix, as it
-does a subagent's @state init@ that would start a user's run ('parentlessInit').
+does a subagent's @state init@ that would start a user's run ('parentlessInit')
+and a @state init@ some later command follows ('initNotLast').
 
 The command is read as a shell would only as far as is simple: simple
 commands split at @&&@, @||@, @;@, @|@, @&@ and newlines, quotes and
@@ -15,7 +16,6 @@ its run ('gate'), so its record starts before its work does.
 -}
 module State.Cli.Route (
     StateCall (..),
-    Reach (..),
     Target (..),
     stateCalls,
     Segment (..),
@@ -23,6 +23,7 @@ module State.Cli.Route (
     stateCommands,
     callsState,
     parentlessInit,
+    initNotLast,
     route,
     takenOver,
     cdThen,
@@ -35,7 +36,7 @@ module State.Cli.Route (
 
 import Control.Monad (guard)
 import Data.Char (isDigit, isSpace)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, tails)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
@@ -62,15 +63,8 @@ import State.Run.Event (AgentRole, RunId, SessionId (..), runIdText)
 import State.Table (Steps)
 import System.FilePath ((</>))
 
--- | A @state@ call that reads a run: the directory it runs in, its subcommand, its text as written, and whose run it may reach.
-data StateCall = StateCall {dir :: FilePath, sub :: Text, written :: Text, reach :: Reach}
-    deriving stock (Eq, Show)
-
-{- | The runs a bound agent's call may act in: its own run's only, or a
-child run's too, as a parent records its child's awaited CI, answers its
-question or stops its dead run there (#479).
--}
-data Reach = OwnRun | OwnOrChildRun
+-- | A @state@ call that reads a run: the directory it runs in, its subcommand and its text as written.
+data StateCall = StateCall {dir :: FilePath, sub :: Text, written :: Text}
     deriving stock (Eq, Show)
 
 {- | The worktree a call's directory is in: its top, and the parent of the
@@ -85,7 +79,7 @@ refuses never route.
 -}
 stateCalls :: Steps -> FilePath -> Text -> [StateCall]
 stateCalls steps cwd command =
-    [ StateCall at sub written (reachOf parsed)
+    [ StateCall at sub written
     | (Just at, sub, parsed, written) <- stateCommands steps (Just cwd) command
     , readsOne parsed
     ]
@@ -124,56 +118,6 @@ stateCalls steps cwd command =
         Report _ _ -> False
         Sql _ -> False
 
-{- | Whose run a command may act in. A parent records in its child's run and
-answers its question there, as the child's hand-back prints, and stops it
-there when the child died without one; every other command acts in the
-agent's own run only.
--}
-reachOf :: Command -> Reach
-reachOf = \case
-    OnRun on -> case on of
-        Record _ -> OwnOrChildRun
-        Answer {} -> OwnOrChildRun
-        RecordUnknown _ -> OwnRun
-        Brief _ _ -> OwnRun
-        BriefSelf -> OwnRun
-        ShowRun -> OwnRun
-        Override _ _ -> OwnRun
-        Void _ _ -> OwnRun
-        AskOwn {} -> OwnRun
-        AskFrom {} -> OwnRun
-        RuleOn {} -> OwnRun
-        Forward _ _ -> OwnRun
-        Retry {} -> OwnRun
-        Park _ _ -> OwnRun
-        StopRun _ -> OwnOrChildRun
-        Pending -> OwnRun
-        ListRequirements -> OwnRun
-        NoteOn {} -> OwnRun
-        MoveEpic _ _ -> OwnRun
-    Init _ -> OwnRun
-    InitResume {} -> OwnRun
-    HandbackOf {} -> OwnRun
-    Next -> OwnRun
-    Render _ _ -> OwnRun
-    RenderFuel _ -> OwnRun
-    Reviewers {} -> OwnRun
-    Help -> OwnRun
-    ListRoles -> OwnRun
-    Move _ -> OwnRun
-    Dump _ -> OwnRun
-    Tasks -> OwnRun
-    HandOver _ _ -> OwnRun
-    RelaySuccessor _ -> OwnRun
-    RelayEnded -> OwnRun
-    Wake _ -> OwnRun
-    ShowArtifact _ -> OwnRun
-    MoveGap _ _ -> OwnRun
-    Register {} -> OwnRun
-    Resume _ _ -> OwnRun
-    Report _ _ -> OwnRun
-    Sql _ -> OwnRun
-
 {- | Why a subagent's command is denied: a @state init@ in it starts a user's
 run, which may spawn in the background and ask the user, neither of which a
 subagent can (#459). Its run is a child: of its fan-out's run, or, spawned
@@ -200,6 +144,34 @@ parentlessInit steps command =
                     pure
                         "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
                 }
+
+{- | Why a command is denied when a @state init@, new or @--resume@, is not
+its last command: the bind hook fires only once the whole call succeeds, and
+reads the run line init prints, so a command after it, listed or piped, can
+leave the agent bound elsewhere. A @cd@ before it goes on. Read by its
+words, not parsed: an init line a typo breaks is still told to run alone.
+-}
+initNotLast :: Text -> Maybe Text
+initNotLast command =
+    listToMaybe
+        [ denial segment.written
+        | segment : _ : _ <- tails (fromMaybe [] (segments command))
+        , "state" : "init" : _ <- [segment.tokens]
+        ]
+  where
+    denial written =
+        failureText
+            "init"
+            Failure
+                { exit = BadInput
+                , what = written <> " is followed by another command"
+                , why = "a later command can fail the call or cut the run line init prints"
+                , fix = runInitAlone <> "; then follow the lines it prints"
+                }
+
+-- | How a @state init@ binds its agent, as a denial's fix names it.
+runInitAlone :: Text
+runInitAlone = "run state init alone: it binds you only when its call succeeds"
 
 {- | Every @state@ call of a command that parses, in order: the directory it
 runs in ('Nothing': unknown, as a @cd@ this reader leaves be moved it, or
@@ -236,23 +208,21 @@ stateArgv segment = case segment.tokens of
 
 {- | Why the first call aimed at another worktree than the bound run's is
 denied, by the worktree each call's directory is in ('Nothing': none). A
-call that may reach a child run goes on in a worktree whose run is the
-bound run's child. Tops are compared whole, never as a prefix: a worktree
-may sit inside another. The bound run's worktree is the one the run store
-places it at.
+call goes on in the bound run's worktree or a direct child run's: a parent
+records its child's awaited CI, answers its question, stops its dead run
+(#479) and drives its child review run there (#625). Tops are compared
+whole, never as a prefix: a worktree may sit inside another. The bound run's
+worktree is the one the run store places it at.
 -}
 route :: RunId -> FilePath -> [(StateCall, Maybe Target)] -> Maybe Text
 route bound at calls =
     listToMaybe
         [ denial call ((.top) <$> target)
         | (call, target) <- calls
-        , not (maybe False (reaches call.reach) target)
+        , not (maybe False reaches target)
         ]
   where
-    reaches reach target =
-        target.top == at || case reach of
-            OwnRun -> False
-            OwnOrChildRun -> target.parent == Just bound
+    reaches target = target.top == at || target.parent == Just bound
     denial call top =
         failureText
             call.sub
@@ -380,7 +350,9 @@ initFixes = \case
             -- The hook binds from the init's printed run line, which a pipe can cut.
             `commented` ( "takes run "
                             <> runIdText run
-                            <> " over and binds this session; run it alone, as a piped or filtered init binds none"
+                            <> " over and binds this session; "
+                            <> runInitAlone
+                            <> ", and a piped or filtered init binds none"
                         )
         )
             :| [skillInit ["a new run"] skill]

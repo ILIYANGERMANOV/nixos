@@ -52,6 +52,7 @@ import State.Cli.Shell.World (
     prUrl,
     putFile,
     removeFile,
+    removeWorktree,
     runOf,
     sessionStart,
     spawnResultOf,
@@ -468,7 +469,7 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
                             <> run
                             <> "   (takes run "
                             <> run
-                            <> " over in this worktree, binds this session)"
+                            <> " over, binds this session)"
                        ]
 
     it "names the reopen, not the take-over, for a stopped run" $ \world -> do
@@ -604,6 +605,7 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
             atWorktree world "/work"
             _ <- startedRun world
             _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
+            removeWorktree world "/other"
             _ <- succeeded =<< state world ["init", "--resume", moved]
             _ <- succeeded =<< state world ["stop", "failed", "no", "access"]
 
