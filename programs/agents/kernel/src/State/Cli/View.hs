@@ -147,6 +147,7 @@ import State.Run.Gap (
     Tracked (..),
     gapAreaText,
     gapKindText,
+    gapSourceText,
     gapTextText,
     severityText,
  )
@@ -179,6 +180,7 @@ import State.Table (
     Steps,
     agentRoles,
     ciFixer,
+    cleaner,
     familyOf,
     fixer,
     prDescriber,
@@ -288,11 +290,12 @@ gapShown n tracked =
         OfEvent ref -> eventRefText ref
         OfUrl uri -> uriText uri
 
--- | A gap's kind, severity and quoted text: how @show@ and @resume@ list it.
+-- | A gap's source, kind, severity and quoted text: how @show@ and @resume@ list it.
 gapHeadline :: Gap -> Text
 gapHeadline gap =
     Text.unwords
-        [ gapKindText gap.kind
+        [ gapSourceText gap.source
+        , gapKindText gap.kind
         , severityText gap.severity
         , "\"" <> gapTextText gap.text <> "\""
         ]
@@ -780,7 +783,14 @@ rulesOf steps agent = Render.handbackRule <> "\n" <> ruleOf (familyOf steps agen
 ruleOf :: AgentRole -> Text
 ruleOf family
     | family
-        `elem` [Fan.implementer, refactorer, prDescriber, prVisualizer, prSimplifier, ciFixer] =
+        `elem` [ Fan.implementer
+               , cleaner
+               , refactorer
+               , prDescriber
+               , prVisualizer
+               , prSimplifier
+               , ciFixer
+               ] =
         Render.stopRule
     | family == fixer = Render.stopRule <> Render.touchesRule
     | family == Fan.reviewLead = Render.planWrong

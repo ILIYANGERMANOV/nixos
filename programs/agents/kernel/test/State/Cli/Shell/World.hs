@@ -120,10 +120,11 @@ module State.Cli.Shell.World (
     atReview,
     toSliceStep,
     atImplement,
+    built,
     oneSlice,
     oneSliceTranscript,
     refinePasses,
-    gathered,
+    throughDerisk,
     atResearch,
     hookEvent,
     nextIn,
@@ -1220,9 +1221,9 @@ simplified sha = "READY\nSimplified: " <> sha <> "\n"
 atReview :: [Act]
 atReview = [Record ["fuel.set", "balanced"], Override "spawn_review"]
 
--- | From the start through the draft PR, a first commit on it and one slice built and merged.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
 toImplement :: [Act]
-toImplement = atImplement <> built
+toImplement = atImplement <> built <> cleaned
 
 -- | A Balanced run to its first Simplify of the PR.
 toSimplifyPr :: [Act]
@@ -1241,13 +1242,14 @@ balancedPath =
         <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrl]
+           , Record ["gaps.done"]
            ]
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built
+oneSlice = drawn <> built <> cleaned
 
--- | 'oneSlice''s path, from the draft PR's done, the merge leaving the slices' await and its join by itself.
+-- | 'oneSlice''s path, from the draft PR's done, the merge leaving the slices' await and its join by itself, then the cleanup.
 oneSliceTranscript :: [Text]
 oneSliceTranscript =
     [ "draft.done -> slice"
@@ -1255,7 +1257,8 @@ oneSliceTranscript =
     , "slice.done -> implementers"
     , "slice_spawned -> implementers"
     , "slice_handed_back -> implementers"
-    , "slice_merged -> skip_refactor"
+    , "slice_merged -> cleanup"
+    , "cleanup.done -> skip_refactor"
     ]
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
@@ -1270,6 +1273,10 @@ drawn =
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
 
+-- | The cleaner's hand-back: the diff cut to what the plan asks.
+cleaned :: [Act]
+cleaned = [Handback "cleaner" ready]
+
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
 atImplement = toSliceStep <> drawn
@@ -1281,7 +1288,7 @@ toSliceStep =
     , Record ["gather/research.spawned"]
     , Handback "researcher" ready
     ]
-        <> gathered
+        <> throughDerisk
         <> [Planned]
         <> refinePasses
         <> [Record ["confirm.confirmed"], OpenPr, Commit]
@@ -1290,6 +1297,7 @@ toSliceStep =
 refinePasses :: [Act]
 refinePasses =
     [ Handback "simplify-plan" ready
+    , Handback "generalizer" ready
     , Handback "standards-plan" ready
     , Handback "align-plan" ready
     , Record ["present.done"]
@@ -1299,6 +1307,11 @@ refinePasses =
 atResearch :: [Act]
 atResearch = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 
--- | The gather ended with no researcher open: its await goes on by itself to the notes.
-gathered :: [Act]
-gathered = [Record ["gather.enough"], Record ["gather/notes.done"]]
+-- | The gather, then derisk, ended with no researcher open: each await goes on by itself to its notes, then on to @plan@.
+throughDerisk :: [Act]
+throughDerisk =
+    [ Record ["gather.enough"]
+    , Record ["gather/notes.done"]
+    , Record ["derisk.enough"]
+    , Record ["derisk/notes.done"]
+    ]

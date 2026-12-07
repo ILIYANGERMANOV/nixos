@@ -163,6 +163,7 @@ spec = describe "the store's read side" $ do
             withFixture (cellsOf <$> Log.report GapsReport everything)
                 `shouldReturn` [
                                    [ "gap"
+                                   , "source"
                                    , "kind"
                                    , "severity"
                                    , "area"
@@ -174,6 +175,7 @@ spec = describe "the store's read side" $ do
                                    ]
                                ,
                                    [ "g1ap:3"
+                                   , "harness"
                                    , "other"
                                    , "slowdown"
                                    , "plan"
@@ -185,6 +187,7 @@ spec = describe "the store's read side" $ do
                                    ]
                                ,
                                    [ "g1ap:4"
+                                   , "harness"
                                    , "other"
                                    , "slowdown"
                                    , "plan"

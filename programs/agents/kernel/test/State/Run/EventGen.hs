@@ -85,6 +85,7 @@ module State.Run.EventGen (
     aWait,
     genSelfResume,
     genGap,
+    genGapLine,
     genGapMove,
     genNonBlank,
     genFileArtifact,
@@ -161,12 +162,14 @@ import State.Run.Fold (Triaging (..), Worker (..), WorkerNode (OnNoNode))
 import State.Run.Gap (
     Closure (..),
     Evidence (..),
-    Gap (..),
+    Gap (Gap),
     GapArea (..),
+    GapLine (..),
     GapMove (..),
     GapText,
     draft,
     filed,
+    gapTextText,
     parseGapText,
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
@@ -282,6 +285,7 @@ genEvent =
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
+        , GapSourced <$> genIJsonNatural <*> Gen.enumBounded
         , do
             role <- AgentRole <$> genText
             -- Its own family, which the line leaves out, or another's.
@@ -499,10 +503,30 @@ genGap =
     Gap
         <$> Gen.enumBounded
         <*> Gen.enumBounded
+        <*> Gen.enumBounded
         <*> (GapArea <$> genOneLine)
         <*> Gen.mapMaybe parseGapText genText
         <*> (AgentRole <$> genText)
         <*> Gen.list (Range.linear 0 3) genEvidence
+
+{- | A @Gap:@ line of either form: a malformed one's first word is no gap
+source or kind; a well-formed one's text holds no blank word, as a line
+reads it back.
+-}
+genGapLine :: Gen GapLine
+genGapLine =
+    Gen.choice
+        [ WellFormed
+            <$> Gen.enumBounded
+            <*> Gen.enumBounded
+            <*> Gen.enumBounded
+            <*> words'
+        , Malformed . gapText . ("about " <>) . gapTextText <$> words'
+        ]
+  where
+    words' =
+        gapText . Text.unwords
+            <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
 
 genEvidence :: Gen Evidence
 genEvidence =
@@ -902,10 +926,14 @@ templates =
     , outcome ResearchSpawned
     , outcome ResearchHandedBack
     , outcome InterviewAsked
+    , outcome DeriskResearchSpawned
+    , outcome DeriskResearchHandedBack
+    , outcome DeriskInterviewAsked
     , outcome DiscussAsked
     , outcome NotesDone
     , outcome (PlanDone "")
     , outcome SimplifyPlanDone
+    , outcome GeneralizePlanDone
     , outcome StandardsPlanDone
     , outcome AlignPlanDone
     , outcome PresentDone
@@ -917,6 +945,7 @@ templates =
     , outcome SliceDone
     , outcome ImplementSliceDone
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
+    , outcome (CleanupDone (Sha ""))
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
     , outcome (ReviewRows (Sha ""))
@@ -939,6 +968,7 @@ templates =
     , outcome (FixPrDone (Sha ""))
     , outcome (ReadyDone (Url ""))
     , outcome (ReadySkipped (Url ""))
+    , outcome GapsDone
     , outcome (TicketWritten (Url ""))
     , outcome ExplainDone
     , outcome (DocWritten "")
@@ -989,11 +1019,15 @@ likeIn = \case
         ResearchSpawned -> pure ResearchSpawned
         ResearchHandedBack -> pure ResearchHandedBack
         InterviewAsked -> pure InterviewAsked
+        DeriskResearchSpawned -> pure DeriskResearchSpawned
+        DeriskResearchHandedBack -> pure DeriskResearchHandedBack
+        DeriskInterviewAsked -> pure DeriskInterviewAsked
         DiscussAsked -> pure DiscussAsked
         NotesDone -> pure NotesDone
     PlanLayer -> \case
         PlanDone _ -> PlanDone <$> Gen.string (Range.linear 1 30) Gen.unicode
         SimplifyPlanDone -> pure SimplifyPlanDone
+        GeneralizePlanDone -> pure GeneralizePlanDone
         StandardsPlanDone -> pure StandardsPlanDone
         AlignPlanDone -> pure AlignPlanDone
         PresentDone -> pure PresentDone
@@ -1008,6 +1042,7 @@ likeIn = \case
         SliceDone -> pure SliceDone
         ImplementSliceDone -> pure ImplementSliceDone
         ImplementDone _ -> ImplementDone <$> genCommit
+        CleanupDone _ -> CleanupDone <$> genSha
         RefactorDone _ -> RefactorDone <$> genSha
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha
@@ -1042,6 +1077,7 @@ likeIn = \case
         FixPrDone _ -> FixPrDone <$> genSha
         ReadyDone _ -> ReadyDone . Url <$> genText
         ReadySkipped _ -> ReadySkipped . Url <$> genText
+        GapsDone -> pure GapsDone
     TicketLayer -> \case
         TicketWritten _ -> TicketWritten . Url <$> genText
         ExplainDone -> pure ExplainDone

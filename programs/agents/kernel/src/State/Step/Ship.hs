@@ -1,7 +1,7 @@
 {-# LANGUAGE TypeData #-}
 
 {- | The steps that ship the diff as a PR: describe it, add its visuals,
-simplify it, wait on CI, ready it.
+simplify it, wait on CI, ready it, then triage the run's gaps.
 -}
 module State.Step.Ship (
     ShipStep (..),
@@ -26,7 +26,7 @@ import State.Step.Artifact (
     urlOf,
  )
 
-type data ShipStep = Describe | Visual | SimplifyPR | AwaitCi | FixPR | Ready
+type data ShipStep = Describe | Visual | SimplifyPR | AwaitCi | FixPR | Ready | Gaps
 
 instance StepSet ShipStep where
     type Raises Describe = '[]
@@ -35,6 +35,7 @@ instance StepSet ShipStep where
     type Raises AwaitCi = '[ 'Awaits 'Ci]
     type Raises FixPR = '[]
     type Raises Ready = '[]
+    type Raises Gaps = '[]
 
     type Sig Describe = '( 'Diff, 'Nothing, 'PR)
     type Sig Visual = '( 'PR, 'Nothing, 'PR)
@@ -42,6 +43,7 @@ instance StepSet ShipStep where
     type Sig AwaitCi = '( 'PR, 'Just 'PR, 'PR)
     type Sig FixPR = '( 'PR, 'Nothing, 'PR)
     type Sig Ready = '( 'PR, 'Nothing, 'Sum '[ '("done", 'PR), '("skipped", 'PR)])
+    type Sig Gaps = '( 'PR, 'Nothing, 'PR)
 
     data Sing s where
         Describe :: Sing Describe
@@ -50,6 +52,7 @@ instance StepSet ShipStep where
         AwaitCi :: Sing AwaitCi
         FixPR :: Sing FixPR
         Ready :: Sing Ready
+        Gaps :: Sing Gaps
 
     data Outcome s l where
         DescribeDone :: Sha -> Outcome Describe 'Continued
@@ -62,6 +65,7 @@ instance StepSet ShipStep where
         ReadyDone :: Url -> Outcome Ready ('Took "done")
         -- \| The PR left as it is: a round on an existing PR keeps it so.
         ReadySkipped :: Url -> Outcome Ready ('Took "skipped")
+        GapsDone :: Outcome Gaps 'Continued
 
     layerSteps =
         [ SomeStep Describe
@@ -70,6 +74,7 @@ instance StepSet ShipStep where
         , SomeStep AwaitCi
         , SomeStep FixPR
         , SomeStep Ready
+        , SomeStep Gaps
         ]
       where
         _listsEvery :: Sing (s :: ShipStep) -> ()
@@ -80,6 +85,7 @@ instance StepSet ShipStep where
             AwaitCi -> ()
             FixPR -> ()
             Ready -> ()
+            Gaps -> ()
 
     stepName =
         StateName . \case
@@ -89,6 +95,7 @@ instance StepSet ShipStep where
             AwaitCi -> "await_ci"
             FixPR -> "fix_pr"
             Ready -> "ready"
+            Gaps -> "gaps"
 
     outcomes = \case
         Describe -> Continues (OutcomeName "done")
@@ -97,6 +104,7 @@ instance StepSet ShipStep where
         AwaitCi -> ExitsOr (OutcomeName "green") (OutcomeName "red")
         FixPR -> Continues (OutcomeName "done")
         Ready -> Branches
+        Gaps -> Continues (OutcomeName "done")
 
     pack = \case
         o@(DescribeDone _) -> packed Describe o
@@ -107,6 +115,7 @@ instance StepSet ShipStep where
         o@(FixPrDone _) -> packed FixPR o
         o@(ReadyDone _) -> packed Ready o
         o@(ReadySkipped _) -> packed Ready o
+        o@GapsDone -> packed Gaps o
 
     encodeOutcome = \case
         DescribeDone sha -> headData sha
@@ -119,6 +128,7 @@ instance StepSet ShipStep where
         FixPrDone sha -> headData sha
         ReadyDone url -> urlData url
         ReadySkipped url -> urlData url
+        GapsDone -> mempty
 
     decoders =
         [ Decoder Describe (fmap DescribeDone . headOf)
@@ -131,6 +141,7 @@ instance StepSet ShipStep where
         , Decoder FixPR (fmap FixPrDone . headOf)
         , Decoder Ready (fmap ReadyDone . urlOf)
         , Decoder Ready (fmap ReadySkipped . urlOf)
+        , Decoder Gaps (const (pure GapsDone))
         ]
 
 deriving stock instance Show (Sing (s :: ShipStep))

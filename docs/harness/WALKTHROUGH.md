@@ -3,7 +3,7 @@
 The run `9387cd01` wrote these very docs: the task was "update the harness
 docs", and it built [PR #553](https://github.com/ILIYANGERMANOV/nixos/pull/553).
 This page follows it step by step, from its log, and flags what changed up
-to #625.
+to #625, and the steps #622 added.
 
 ```text
 fuel            ask the user: Max
@@ -161,6 +161,10 @@ state next:  RUN state record plan.done <path>
   `gather/researchers` at once.
 - The lead merged the five research notes into one `notes.md`, then wrote
   `plan.md`: goals, decisions, five slices, tests, acceptance criteria.
+- This run predates derisk (#622). Now `gather/notes.done` goes to
+  `derisk`, a second research loop. A skeptic runs a pre-mortem on the
+  notes and researchers answer what it opens. A short interview follows.
+  `plan.done` comes after `derisk/notes.done`.
 
 ```json
 {"seq":43,"time":"12:34:48","type":"gather/notes.done","data":{}}
@@ -184,6 +188,8 @@ state next:  SPAWN reviewer background: yes       (align_plan)
 - Each time the lead also recorded the same `*.done`. The run had moved on
   already, so the kernel refused it. Nothing changed: the hook's line
   stands.
+- This run predates `generalize_plan` (#622). Now a generalizer runs after
+  simplify-plan: it looks for special cases one clean concept could cover.
 
 ```json
 {"seq":45,"time":"12:35:18","type":"skip_refine.run","data":{}}
@@ -261,6 +267,9 @@ SPAWN implementer background: yes
   implementer per ready slice, and the `implementers` await ends by itself
   at the last `state slice merged`. `implement` is then a join that passes
   at once. The lead records no `implement.done` and needs no override.
+- This run predates `cleanup` (#622). Now `implement` goes to `cleanup` at
+  every Fuel: a cleaner cuts the diff to what the plan asks. Then
+  `skip_refactor` decides as before.
 
 ```json
 {"seq":64,"time":"12:49:48","type":"span_started","data":{"agent_role":"implementer","harness":"claude-code","brief":"..."}}
@@ -385,8 +394,10 @@ Described from the flow; this step had not run when this page was written.
   `AWAIT ci <PR>`, and the lead ends its turn until CI reports.
 - Red: `await_ci.red` goes to `fix_pr`; a `ci-fixer` fixes CI and the run
   waits again.
-- Green: `await_ci.green` goes to `ready`. The lead marks the PR ready, and
-  `state next` prints `DONE <url>`.
+- Green: `await_ci.green` goes to `ready`. The lead marks the PR ready.
+- Since #622, `ready.done` goes to `gaps`. The lead logs each gap the run
+  hit but never logged, and fixes each gap's source. Then `gaps.done` ends
+  the run, and `state next` prints `DONE <url>`.
 
 Read: [RUN-LOOP: what `state next` prints](RUN-LOOP.md#what-state-next-prints),
 [GUARDRAILS: CI on top](GUARDRAILS.md#ci-on-top).

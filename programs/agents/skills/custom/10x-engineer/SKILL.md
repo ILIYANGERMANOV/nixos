@@ -32,7 +32,7 @@ the user, not merged), or parked with a reason.
 ```text
 Intake -> Gather -> Propose the breakdown -> user confirms
   -> an engineer per task, each Gather to Ship -> queue -> user approves
-  -> merge loop -> audit -> report, or the next round
+  -> merge loop -> audit -> report, or the next round -> gaps
 ```
 
 ## Rules
@@ -111,6 +111,8 @@ which steps a trivial task skips, by your run's Fuel.
 |---|---|---|---|
 | Researchers | 1 for all | up to 10 | one per group |
 | Interview questions | up to 15 | up to 60 | up to 200 |
+| Derisk researchers | the skeptic alone | up to 5 | half the open groups |
+| Derisk questions | up to 5 | up to 10 | up to 25 |
 | Questions | up to 10 | up to 20 | up to 50 |
 | Plan rounds | up to 5 | up to 10 | up to 30 |
 | Rounds | up to 9 | up to 15 | up to 50 |
@@ -123,12 +125,18 @@ which steps a trivial task skips, by your run's Fuel.
 | fuel | you | set: gather |
 | gather | you | enough: gather/researchers; interview: interview; research: gather/research |
 | gather/researchers | await | done: gather/notes; handed_back: gather/researchers |
-| gather/notes | you | done: plan |
+| gather/notes | you | done: derisk |
 | gather/research | researcher | spawned: gather |
 | interview | you | asked: gather |
+| derisk | you | enough: derisk/researchers; interview: derisk_interview; research: derisk/derisk_research |
+| derisk/researchers | await | done: derisk/notes; handed_back: derisk/researchers |
+| derisk/notes | you | done: plan |
+| derisk/derisk_research | researcher | spawned: derisk |
+| derisk_interview | you | asked: derisk |
 | plan | you | done: skip_refine |
 | skip_refine | you | run: simplify_plan; skip: present |
-| simplify_plan | simplify-plan | done: standards_plan |
+| simplify_plan | simplify-plan | done: generalize_plan |
+| generalize_plan | generalizer | done: standards_plan |
 | standards_plan | standards-plan | done: align_plan |
 | align_plan | align-plan | done: present |
 | present | you | done: confirm |
@@ -137,7 +145,8 @@ which steps a trivial task skips, by your run's Fuel.
 | breakdown | you | done: spawn_engineers |
 | spawn_engineers | fan-out | each_done: engineers; spawned: spawn_engineers |
 | engineers | await | done: merge; handed_back: engineers |
-| merge | you | done: end; next_round: gather |
+| merge | you | done: gaps; next_round: gather |
+| gaps | you | done: end |
 
 `engineers` moves on to `merge` by itself, with no record; `merge` gets the
 PRs in the breakdown's task order.
@@ -163,7 +172,7 @@ gave, else the one the run's other repos share, else ask: `gh repo view` alone
 resolves it to the bot. A clone there of another owner's repo is a blocker:
 leave that repo out and tell the user.
 
-### Gather: research, interview
+### Gather: research, interview, derisk
 
 Research the standards that apply too. Give each researcher each repo's
 clone path.
@@ -185,6 +194,9 @@ questions`), from the user or `/architect`,
 has settled its Decisions: interview only its Open questions and new gaps,
 and carry its Decisions, Trade-offs & gaps and Acceptance criteria into the
 task's brief as they stand.
+
+Derisk runs after the notes, as the engineer's does: the skeptic's
+pre-mortem first, then researchers for what it opens.
 
 ### Propose: plan, refine, present, confirm
 
@@ -212,10 +224,11 @@ starts once its dependency is merged.
 Use an epic when children depend on each other or must ship together;
 otherwise independent PRs.
 
-The refine passes run, each handing back findings, never a plan. You alone
-edit `plan.md`: apply a row where the Rule test holds, as a ruling; a real
-open choice is the user's. Log every row, taken or not and why, in the plan's
-`## Considered options` table, `| Pass | Finding | Taken? | Why |`.
+The refine passes (simplify, generalize, standards, align) run, each
+handing back findings, never a plan. You alone edit `plan.md`: apply a row
+where the Rule test holds, as a ruling; a real open choice is the user's.
+Log every row, taken or not and why, in the plan's `## Considered options`
+table, `| Pass | Finding | Taken? | Why |`.
 
 `present` uses the breakdown layout of
 `~/.claude/skills/engineer/references/present.md`. No engineer starts before
@@ -365,7 +378,7 @@ to paste. Only the user runs it. Never offer to run the app. Run it only
 when the user asks, on a port in 3000-3099, and give the URL. A QA
 Fail the user reports is a comment from the user.
 
-### Merge: review queue, merge loop, finish
+### Merge: review queue, merge loop, finish, gaps
 
 These run from the first `review` task on, during `engineers` too; the
 `merge` step is what is left once every task settled.
@@ -400,6 +413,11 @@ then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,
 yours and the children's, IMPORTANT ones first, each in bold.
+
+**Gaps.** `merge.done` leads to `gaps`, over the whole run: every child
+engineer run's gaps are in `state report gaps --run <run>`. Each child ran
+its own `gaps` step. Log a gap only the children together show, such as one
+friction three of them hit, and fix each wrong source. Fix or close none.
 
 ## Epics
 

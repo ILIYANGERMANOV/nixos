@@ -95,9 +95,9 @@ spec = describe "a 10x run inline under a Scope" $ do
             `shouldBe` Right
                 ["state record 10x/merge.done <pr-url>", "state record 10x/merge.next_round"]
 
-    it "ends the run through a bare merge, every outcome in its scope" $
+    it "ends the run through a bare merge and gaps, every outcome in its scope" $
         (\state -> (state.at, Map.keys state.fans))
-            <$> walked (merged <> [bare ["merge.done", pr]])
+            <$> walked (merged <> [bare ["merge.done", pr], bare ["gaps.done"]])
             `shouldBe` Right (Out, [ScopedFan tenXScope engineers])
   where
     t1 = TaskId "t1"

@@ -253,13 +253,26 @@ spec = describe "State.Cli.Command" $ do
             ]
                 `shouldBe` []
 
-        it "records a gap with its text, words joined back" $
-            drafted ["gap", "no", "hook", "fact"]
+        it "records a gap with its source and text, words joined back" $
+            drafted ["gap", "--source", "harness", "no", "hook", "fact"]
                 `shouldBe` Right (Gap.draft (gapText "no hook fact"))
+
+        it "refuses a gap with no source, its fix line naming the sources" $
+            case parseCommand steps ["record", "gap", "no", "hook", "fact"] of
+                Right (_, Left failure) ->
+                    (failure.why, toList failure.fixes)
+                        `shouldBe` ( "who owns the fix, as --source <harness|code|setup>"
+                                   ,
+                                       [ "state record gap <text> --source <harness|code|setup> [--kind <kernel|prose|tool|permission|ci|process|other>] [--severity <blocker|slowdown|papercut>] [--area <area>] [--evidence <run:seq|url>]..."
+                                       ]
+                                   )
+                _ -> expectationFailure "not a refusal"
 
         it "records a gap's kind, severity, area and evidence, the evidence in order" $
             drafted
                 [ "gap"
+                , "--source"
+                , "setup"
                 , "--kind"
                 , "kernel"
                 , "--severity"
@@ -275,6 +288,7 @@ spec = describe "State.Cli.Command" $ do
                 ]
                 `shouldBe` Right
                     ( Gap.GapDraft
+                        Gap.Setup
                         Gap.Kernel
                         Gap.Blocker
                         (Just (Gap.GapArea (oneLine "fold")))
@@ -284,19 +298,20 @@ spec = describe "State.Cli.Command" $ do
                         ]
                     )
 
-        it "refuses an unknown gap kind or severity" $
-            ( drafted ["gap", "--kind", "nope", "a"]
-            , drafted ["gap", "--severity", "nope", "a"]
+        it "refuses an unknown gap source, kind or severity" $
+            ( drafted ["gap", "--source", "nope", "a"]
+            , drafted ["gap", "--source", "code", "--kind", "nope", "a"]
+            , drafted ["gap", "--source", "code", "--severity", "nope", "a"]
             )
-                `shouldBe` (Left "record gap", Left "record gap")
+                `shouldBe` (Left "record gap", Left "record gap", Left "record gap")
 
         it "refuses a gap whose --area is more than one line" $
-            drafted ["gap", "--area", "fold\ntasks: done", "a", "gap"]
+            drafted ["gap", "--source", "code", "--area", "fold\ntasks: done", "a", "gap"]
                 `shouldBe` Left "record gap"
 
         it "refuses a gap whose --area is blank" $
-            ( drafted ["gap", "--area", "", "a", "gap"]
-            , drafted ["gap", "--area", "  ", "a", "gap"]
+            ( drafted ["gap", "--source", "code", "--area", "", "a", "gap"]
+            , drafted ["gap", "--source", "code", "--area", "  ", "a", "gap"]
             )
                 `shouldBe` (Left "record gap", Left "record gap")
 
@@ -527,9 +542,9 @@ spec = describe "State.Cli.Command" $ do
                                    )
                 _ -> expectationFailure "not a task's stopgap"
 
-        it "refuses a stopgap with no --reason as a usage error, before any write" $
+        it "refuses a stopgap with no --reason, before any write" $
             recorded ["stopgap", "deploy.window", "1"]
-                `shouldBe` Left "Missing: --reason <why>"
+                `shouldBe` Left "record stopgap"
 
         it "refuses each bad key and value, saying how to fix it" $
             map
@@ -1000,19 +1015,26 @@ spec = describe "State.Cli.Command" $ do
                            , Left "--until 0"
                            ]
 
-        it "takes gap proposed, fixed and wontfix to their moves on the gap named" $
-            map
-                (fmap moved . parse)
+        it
+            "takes gap proposed, fixed, wontfix and source to their changes on the gap named"
+            $ map
+                (fmap changed . parse)
                 [ ["gap", "proposed", "r1:4", "--pr", "https://github.com/o/r/pull/8"]
                 , ["gap", "fixed", "r1:4", "--pr", "https://github.com/o/r/pull/8"]
                 , ["gap", "wontfix", "r1:4", "out", "of", "scope"]
+                , ["gap", "source", "r1:4", "code"]
                 ]
                 `shouldBe` map
                     (Right . Just . (EventRef (runId "r1") 4,))
-                    [ Gap.Propose (uri "https://github.com/o/r/pull/8")
-                    , Gap.Close (Gap.Fixed (uri "https://github.com/o/r/pull/8"))
-                    , Gap.Close (Gap.WontFix (oneLine "out of scope"))
+                    [ Gap.Moves (Gap.Propose (uri "https://github.com/o/r/pull/8"))
+                    , Gap.Moves (Gap.Close (Gap.Fixed (uri "https://github.com/o/r/pull/8")))
+                    , Gap.Moves (Gap.Close (Gap.WontFix (oneLine "out of scope")))
+                    , Gap.Sources Gap.Code
                     ]
+
+        it "refuses a gap source it does not know, naming the ones it takes" $
+            failureWhat (parse ["gap", "source", "r1:4", "project"])
+                `shouldBe` Just "gap source project"
 
         it "refuses a notes dir that is relative or holds what a shell reads" $
             map
@@ -1365,10 +1387,10 @@ spec = describe "State.Cli.Command" $ do
     researched = fueled <> take 2 happyPath
     researching = fueled <> [Took mempty (pickOf "gather" "research")]
     interviewing = fueled <> [Took mempty (pickOf "gather" "interview")]
-    skipping = fueled <> take 6 happyPath
-    simplifying = fueled <> take 7 happyPath
-    planned = fueled <> take 11 happyPath
-    picking = fueled <> take 20 happyPath <> [stepTook (ReviewRows sha)]
+    skipping = fueled <> take 8 happyPath
+    simplifying = fueled <> take 9 happyPath
+    planned = fueled <> take 14 happyPath
+    picking = fueled <> take 24 happyPath <> [stepTook (ReviewRows sha)]
     -- The engineer's cap of this meter.
     capOf :: Text -> Cap
     capOf meter = case [cap | cap <- Map.elems g.caps, someMeterName cap.meter == meter] of
@@ -1404,9 +1426,9 @@ spec = describe "State.Cli.Command" $ do
     dumped = \case
         Dump run -> Just run
         _ -> Nothing
-    moved :: Command -> Maybe (EventRef, Gap.GapMove)
-    moved = \case
-        MoveGap ref move -> Just (ref, move)
+    changed :: Command -> Maybe (EventRef, Gap.GapChange)
+    changed = \case
+        ChangeGap ref change -> Just (ref, change)
         _ -> Nothing
     resumed :: Command -> Maybe (Maybe RunId, Maybe Natural)
     resumed = \case

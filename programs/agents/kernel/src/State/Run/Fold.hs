@@ -11,6 +11,7 @@ run's own row of 'State.Run.Ask.authority', the row of the role its flow runs.
 module State.Run.Fold (
     RunState (..),
     trace,
+    traceLenient,
     Worker (..),
     WorkerNode (..),
     ChildId (..),
@@ -58,6 +59,7 @@ module State.Run.Fold (
     Answering (..),
     handle,
     replay,
+    replayLenient,
     unvoided,
     runStart,
     fold,
@@ -254,7 +256,7 @@ import State.Run.Event (
     unreported,
  )
 import State.Run.Event qualified as Event
-import State.Run.Gap (Closure, GapMove, Tracked (..))
+import State.Run.Gap (Closure, GapMove, GapSource, Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..))
 import State.Run.Lifecycle (
@@ -574,12 +576,14 @@ data Refusal
       NotVoidable Natural
     | -- | A void of this seq leaves a log that does not replay, so.
       VoidBreaks Natural Break
-    | {- | A gap's status event naming a seq whose line is no gap of the run:
-      the seq, the move, and the run's open gaps.
+    | {- | A gap's status or source event naming a seq whose line is no gap
+      of the run: the seq, the change, and the run's open gaps.
       -}
-      UnknownGap Natural GapMove [EventRef]
-    | -- | A status event for the gap of this seq, which closed already so.
-      GapClosed EventRef Closure
+      UnknownGap Natural Gap.GapChange [EventRef]
+    | {- | A status event for the gap of this seq, which closed already so:
+      its source, which a gap that came back keeps.
+      -}
+      GapClosed EventRef GapSource Closure
     | -- | The end of a span that is not open: never started, ended already, or lost to a restart.
       SpanNotOpen SpanId
     | EpicRefused Epic.Refusal
@@ -621,11 +625,20 @@ replay g = Bifunctor.first breakRefusal . replayTo g
 
 -- | 'replay', telling the line that refuses.
 replayTo :: OpenGraph -> NonEmpty Envelope -> Either Break RunState
-replayTo g logged = do
-    lines' <- traceTo g logged
+replayTo g logged = lastOf logged <$> traceTo g logged
+
+{- | 'replay' of a log the flow's graph has changed under since: each line
+'traceLenient' drops is left out. Only what needs no edge may be read from
+the run it reaches, and only a line that needs none may be appended to it.
+-}
+replayLenient :: OpenGraph -> NonEmpty Envelope -> Either Refusal RunState
+replayLenient g logged = lastOf logged <$> traceLenient g logged
+
+-- | The run after a trace of the log, each line of the log seen, a void and the line it names too.
+lastOf :: NonEmpty Envelope -> NonEmpty (Envelope, RunState) -> RunState
+lastOf logged lines' =
     let after = snd (NonEmpty.last lines')
-    Right
-        after
+     in after
             { seen =
                 after.seen
                     <> Set.fromList (map eventId (snd (unvoided (NonEmpty.toList logged))))
@@ -647,14 +660,37 @@ breakRefusal = \case
 -- | 'trace', telling the line that refuses.
 traceTo ::
     OpenGraph -> NonEmpty Envelope -> Either Break (NonEmpty (Envelope, RunState))
-traceTo g logged = case fst (unvoided (NonEmpty.toList logged)) of
+traceTo g = traceBy g (append g)
+
+{- | 'trace' of a log the flow's graph has changed under since: a line the
+graph has no edge for where the run is ('NoEdge') is dropped, the run left as
+it was. A gap, a span, feedback or a question needs no edge, so each folds as
+in 'trace'; where the run is, and all a step decides, may be wrong. A log
+'trace' takes it traces the same: it meets no 'NoEdge'. Any other refusal
+still refuses.
+-}
+traceLenient ::
+    OpenGraph -> NonEmpty Envelope -> Either Refusal (NonEmpty (Envelope, RunState))
+traceLenient g = Bifunctor.first breakRefusal . traceBy g lenient
+  where
+    lenient state envelope = case append g state envelope of
+        Left (NoEdge _ _) -> Right AlreadyLogged
+        appended -> appended
+
+-- | The trace of the log, each line after the first taken so.
+traceBy ::
+    OpenGraph ->
+    (RunState -> Envelope -> Either Refusal Append) ->
+    NonEmpty Envelope ->
+    Either Break (NonEmpty (Envelope, RunState))
+traceBy g taking logged = case fst (unvoided (NonEmpty.toList logged)) of
     [] -> Left StartGone
     first : rest -> do
         state <- Bifunctor.first (const StartGone) (begin g first)
         NonEmpty.reverse <$> foldM next ((first, state) :| []) rest
   where
     next done@((_, state) :| _) envelope =
-        Bifunctor.first (BreaksAt envelope.seq) (append g state envelope) <&> \case
+        Bifunctor.first (BreaksAt envelope.seq) (taking state envelope) <&> \case
             Appended after -> NonEmpty.cons (envelope, after) done
             AlreadyLogged -> done
 
@@ -798,6 +834,7 @@ runStart = \case
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
+    GapSourced _ _ -> Nothing
     SpanStarted _ -> Nothing
     SpanEnded {} -> Nothing
     EpicMoved _ _ -> Nothing
@@ -861,6 +898,7 @@ outcomeOf = \case
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
+    GapSourced _ _ -> Nothing
     SpanStarted _ -> Nothing
     SpanEnded {} -> Nothing
     EpicMoved _ _ -> Nothing
@@ -1078,6 +1116,7 @@ applyArm g state n = \case
     SessionStarted _ -> going (Right state)
     -- A gap's fix may land after its run stopped or finished: taken in any state.
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
+    GapSourced target source -> (\after -> after {refused = Nothing}) <$> gapSourced state target source
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
         let worker = Worker start.role start.family n (briefedNode start.family start.brief)
@@ -1228,18 +1267,29 @@ is no line at all ('append'), so it never reaches here; met, it changes nothing.
 -}
 gapMoved :: RunState -> Natural -> GapMove -> Either Refusal RunState
 gapMoved state target move = case lookup target state.gaps of
-    Nothing -> Left (UnknownGap target move (openGaps state))
+    Nothing -> Left (UnknownGap target (Gap.Moves move) (openGaps state))
     Just tracked -> case Gap.transition tracked.status move of
-        Gap.To status ->
-            Right
-                state
-                    { gaps =
-                        [ (n, if n == target then Tracked tracked.gap status else other)
-                        | (n, other) <- state.gaps
-                        ]
-                    }
+        Gap.To status -> Right (trackedAs state target (Tracked tracked.gap status))
         Gap.Again -> Right state
-        Gap.Shut closure -> Left (GapClosed (EventRef state.run target) closure)
+        Gap.Shut closure -> Left (GapClosed (EventRef state.run target) tracked.gap.source closure)
+
+-- | Who owns the fix of the gap of this seq, from here on: the newest wins, whatever its status.
+gapSourced :: RunState -> Natural -> GapSource -> Either Refusal RunState
+gapSourced state target source = case lookup target state.gaps of
+    Nothing -> Left (UnknownGap target (Gap.Sources source) (openGaps state))
+    Just tracked ->
+        Right (trackedAs state target (Tracked (sourced tracked.gap) tracked.status))
+  where
+    -- Built whole: an update of @source@ is ambiguous with GapDraft's.
+    sourced gap =
+        Gap.Gap source gap.kind gap.severity gap.area gap.text gap.reporter gap.evidence
+
+-- | The run with the gap of this seq tracked so.
+trackedAs :: RunState -> Natural -> Tracked -> RunState
+trackedAs state target tracked =
+    state
+        { gaps = [(n, if n == target then tracked else other) | (n, other) <- state.gaps]
+        }
 
 {- | What the parent records when the agent leading its child run ended with
 no hand-back: an untasked child's stop, which closes it in the 'ledger'.
@@ -1875,6 +1925,7 @@ correctedBy = \case
     AdjustDone c -> Just c
     PlanDone _ -> Nothing
     SimplifyPlanDone -> Nothing
+    GeneralizePlanDone -> Nothing
     StandardsPlanDone -> Nothing
     AlignPlanDone -> Nothing
     PresentDone -> Nothing
@@ -1888,6 +1939,7 @@ stagedBy = \case
     ConfirmConfirmed -> Just PlanAgreed
     PlanDone _ -> Nothing
     SimplifyPlanDone -> Nothing
+    GeneralizePlanDone -> Nothing
     StandardsPlanDone -> Nothing
     AlignPlanDone -> Nothing
     PresentDone -> Nothing
@@ -1920,6 +1972,7 @@ keeps = \case
     AwaitCiGreen _ -> Nothing
     AwaitCiRed _ _ -> Nothing
     FixPrDone _ -> Nothing
+    GapsDone -> Nothing
 
 -- | A @brief.confirmed@ confirms the architect's brief to its child.
 briefed :: Outcome (s :: TicketStep) l -> Maybe Agreed
@@ -1950,6 +2003,7 @@ slicingOf = \case
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
     DraftDone _ -> Nothing
+    CleanupDone _ -> Nothing
     RefactorDone _ -> Nothing
 
 -- | The slices hold what the outcome needs, or why not.
@@ -2005,6 +2059,7 @@ built = \case
     SliceDone -> Nothing
     ImplementSliceDone -> Nothing
     ImplementDone _ -> Nothing
+    CleanupDone _ -> Nothing
     RefactorDone _ -> Nothing
 
 {- | A breakdown, logged at seq @n@, closes its fan-out's drafted plan; a
@@ -2818,6 +2873,7 @@ shipped = \case
     SimplifyPrDone _ -> (Set.empty, Nothing)
     AwaitCiGreen _ -> (Set.empty, Nothing)
     FixPrDone _ -> (Set.empty, Nothing)
+    GapsDone -> (Set.empty, Nothing)
 
 fuelOf :: RunState -> Fuel
 fuelOf state = fromMaybe unrecorded state.fuel

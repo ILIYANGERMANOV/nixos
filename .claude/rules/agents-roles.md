@@ -7,7 +7,7 @@ paths:
 
 `roles/<name>/` is one role: `role.nix`, its record, and `role.md`, its prose.
 `shared/` is not a role. The ladder: `agents-frontend.md`;
-`shared/building.md` serves `implementer`, `refactorer` and the five
+`shared/building.md` serves `implementer`, `cleaner`, `refactorer` and the five
 fixer roles: `fixer`, `ci-fixer`, `pr-describer`, `pr-visualizer`, `pr-simplifier`.
 The review texts serve the review-lead and its reviewers, through
 `reviewerProse` and `reviewLeadProse` in `flows/steps.nix`: `shared/bar.md`
@@ -43,10 +43,11 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `roles/golden.nix` pins every derived record; changing it is a reviewed
   change to what a role may do.
 - Every spawn site in a skill or shared instruction names a role, never
-  `general-purpose`: research and probes `researcher`; the 10x spike
-  `spike`; the simplify, standards and align refine passes `simplify-plan`,
-  `standards-plan` and `align-plan`; slices `implementer`; `refactor`
-  `refactorer`; a delegated `engineer` `engineer`; review passes,
+  `general-purpose`: research and probes `researcher`; derisk's pre-mortem
+  `skeptic`; the 10x spike
+  `spike`; the simplify, generalize, standards and align refine passes
+  `simplify-plan`, `generalizer`, `standards-plan` and `align-plan`; slices `implementer`; cleanup
+  `cleaner`; `refactor` `refactorer`; a delegated `engineer` `engineer`; review passes,
   a re-review included, `review-lead`; a locked
   review lane its `<lane>-reviewer` and a requirement group
   `requirement-reviewer` (each a `roles/*-reviewer` folder, whose `offFlow`

@@ -155,6 +155,7 @@ import State.Run.Event (
 import State.Run.EventGen (
     aWait,
     absolutePath,
+    bareGap,
     corrected,
     epicNamed,
     gapText,
@@ -190,6 +191,7 @@ import State.Run.Gap (
     GapMove (..),
     Severity (..),
     gapKindText,
+    gapSourceText,
     severityText,
  )
 import State.Run.Gap qualified as Gap
@@ -507,6 +509,19 @@ spec = describe "Data.Payload.Event" $ do
                             }
                     )
                 `shouldBe` Right tiered.event
+
+    it "reads a gap logged before gaps named their source as the harness's" $
+        let gap = Gapped (bareGap "slow")
+         in (.event)
+                <$> known
+                    ( decodeRow
+                        shipped
+                        (eventRow (line 1 gap))
+                            { Row.payload =
+                                "{\"gap_kind\":\"other\",\"severity\":\"slowdown\",\"area\":\"plan\",\"text\":\"slow\",\"reporter\":\"engineer\",\"evidence\":[]}"
+                            }
+                    )
+                `shouldBe` Right gap
 
     it "reads a row whose type it does not know as unknown" $
         decodeRow shipped (eventRow refused) {Row.eventType = "no_such_event"}
@@ -878,6 +893,7 @@ enumSpellings =
         , map urlKindText [minBound ..]
         , map handoverReasonText [minBound ..]
         , map gapKindText [minBound ..]
+        , map gapSourceText [minBound ..]
         , map severityText [minBound ..]
         , map tokenWordName [minBound ..]
         , map errorKindText [minBound ..]
@@ -978,6 +994,7 @@ eventGoldens =
            ]
     , Gapped
         ( Gap
+            Gap.Harness
             Kernel
             Blocker
             (GapArea (oneLine "implement"))
@@ -987,6 +1004,7 @@ eventGoldens =
         )
         :| [ Gapped
                 ( Gap
+                    Gap.Code
                     Gap.Other
                     Slowdown
                     (GapArea (oneLine "plan"))
@@ -998,6 +1016,7 @@ eventGoldens =
     , GapMoved 3 (Propose (uri "https://github.com/o/r/pull/8")) :| []
     , GapMoved 3 (Close (Fixed (uri "https://github.com/o/r/pull/8"))) :| []
     , GapMoved 3 (Close (WontFix (oneLine "out of scope"))) :| []
+    , GapSourced 3 Gap.Code :| [GapSourced 3 Gap.Setup, GapSourced 3 Gap.Harness]
     , Stopped (Stop Blocked "no access to the repo") :| []
     , Overridden (StateName "review") "the user said so" :| []
     , Refused (Note (RefusalCode "no_edge") "no such step" "run state next") :| []

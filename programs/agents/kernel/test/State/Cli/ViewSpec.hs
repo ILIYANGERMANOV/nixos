@@ -102,7 +102,7 @@ spec = describe "the texts that need no run" $ do
                         Left _ -> False
 
         it "names every hand-back token for line 1 at a step the role runs" $ do
-            let atImplement = runAt (fuelSet Balanced : take 15 happyPath)
+            let atImplement = runAt (fuelSet Balanced : take 18 happyPath)
             briefAt steps g atImplement (AgentRole "implementer") Nothing `shouldSatisfy` \case
                 Right text ->
                     take 1 (Text.lines text) == ["## implement_slice"]
@@ -177,7 +177,7 @@ spec = describe "the texts that need no run" $ do
         it "lists the run's gaps, oldest first, each after its seq" $
             showRun steps g (runAt [Gapped (bareGap "one"), Gapped (bareGap "two")]) []
                 `shouldSatisfy` Text.isInfixOf
-                    "gaps:\n  1 other slowdown \"one\" (area plan, by engineer): open\n  2 other slowdown \"two\" (area plan, by engineer): open\n"
+                    "gaps:\n  1 harness other slowdown \"one\" (area plan, by engineer): open\n  2 harness other slowdown \"two\" (area plan, by engineer): open\n"
 
         it "lists the lines each label is on, oldest first, by label" $ do
             let events =
@@ -413,8 +413,8 @@ spec = describe "the texts that need no run" $ do
     -- The brief of a run that works where it started.
     briefAt steps graph run = brief steps graph run run.start.worktree
     -- The plan done and refined to align_plan; the run past refactor, at review.
-    atAlignPlanEvents = fuelSet Balanced : take 9 happyPath
-    atReviewEvents = fuelSet Balanced : take 20 happyPath
+    atAlignPlanEvents = fuelSet Balanced : take 12 happyPath
+    atReviewEvents = fuelSet Balanced : take 24 happyPath
     -- Two slices drawn, s1 and s2, their implementers spawned in that order.
     twoSlices =
         sliced

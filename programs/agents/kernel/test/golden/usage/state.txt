@@ -50,7 +50,8 @@ Available commands:
   wake                     Arm a sleeper as the lead's turn ends, poll for a
                            child's end, or check whether it wakes the lead
   resume                   Print the packet a fresh agent resumes the run from
-  gap                      Move a gap on: a fix proposed, fixed, or won't fix
+  gap                      Move a gap on: a fix proposed, fixed, or won't fix;
+                           or name who owns its fix
   retier                   Move a note or artifact, by its seq, to another tier
   report                   Print a fixed report over every run, as TSV
   sql                      Run one read-only SELECT on the run store, as TSV
@@ -59,7 +60,7 @@ Available commands:
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck
 stop reasons: blocked|failed|replan|rounds
-roles: researcher simplify-plan standards-plan align-plan implementer refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
+roles: researcher simplify-plan generalizer standards-plan align-plan implementer cleaner refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
 areas (--touches): interface|data-model|auth
 
 Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure.

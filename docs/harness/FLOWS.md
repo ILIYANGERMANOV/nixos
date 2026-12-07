@@ -26,19 +26,26 @@ Three kinds of state stand out. Every other state keeps the plain look.
 The recommended flow for one task. From a task to a ready pull request:
 
 1. Set the Fuel.
-2. **Agree** on a plan: gather facts, interview the user, plan, refine,
-   present, confirm.
-3. **Build**: draft PR, slice, implement, refactor. At `slice` the lead
+2. **Agree** on a plan: gather facts, interview the user, derisk, plan,
+   refine, present, confirm. Derisk is a second research loop: a skeptic
+   runs a pre-mortem on the notes, researchers answer what it opens, then
+   a short interview. Refine runs simplify, generalize, standards and
+   align passes on the plan.
+3. **Build**: draft PR, slice, implement, cleanup, refactor. At `slice` the lead
    draws the plan as a graph of slices (`state slice add|change|drop`, at
    any step). One implementer starts per ready slice, in its own worktree,
    once the slices it waits on are merged. `implement` passes by itself
-   once every live slice is merged or dropped.
+   once every live slice is merged or dropped. A cleaner then cuts the
+   diff to what the plan asks, before refactor polishes it.
 4. **Review**: one child review run, led by a review-lead. It judges each
    requirement (`R1`, `R2`, ...) the lead recorded at confirm. If it finds
    rows: pick, fix, re-review, in a loop. `pick.final` is refused while a
    requirement is not met and a re-review is left.
 5. **Describe** the PR: describe, add visuals, simplify the text.
 6. **Ship**: wait for CI, fix it, mark the PR ready.
+7. **Gaps**: the lead logs the gaps the run hit but never logged, and
+   fixes each gap's source (`harness`, `code` or `setup`). It fixes and
+   closes none.
 
 Source: [`Engineer.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Flow/Role/Engineer.hs#L21),
 built from the blocks in [`Block.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Flow/Block.hs#L64).
@@ -50,6 +57,9 @@ stateDiagram-v2
   state "gather/researchers" as gather__researchers
   state "gather/notes" as gather__notes
   state "gather/research" as gather__research
+  state "derisk/researchers" as derisk__researchers
+  state "derisk/notes" as derisk__notes
+  state "derisk/derisk_research" as derisk__derisk_research
   [*] --> fuel
   fuel --> gather: set
   gather --> gather__researchers: enough
@@ -57,13 +67,22 @@ stateDiagram-v2
   gather --> gather__research: research
   gather__researchers --> gather__notes: done
   gather__researchers --> gather__researchers: handed_back
-  gather__notes --> plan: done
+  gather__notes --> derisk: done
   gather__research --> gather: spawned
   interview --> gather: asked
+  derisk --> derisk__researchers: enough
+  derisk --> derisk_interview: interview
+  derisk --> derisk__derisk_research: research
+  derisk__researchers --> derisk__notes: done
+  derisk__researchers --> derisk__researchers: handed_back
+  derisk__notes --> plan: done
+  derisk__derisk_research --> derisk: spawned
+  derisk_interview --> derisk: asked
   plan --> skip_refine: done
   skip_refine --> simplify_plan: run
   skip_refine --> present: skip
-  simplify_plan --> standards_plan: done
+  simplify_plan --> generalize_plan: done
+  generalize_plan --> standards_plan: done
   standards_plan --> align_plan: done
   align_plan --> present: done
   present --> confirm: done
@@ -77,7 +96,8 @@ stateDiagram-v2
   implement_slice --> implement_slice: spawned
   implementers --> implement: done
   implementers --> implementers: handed_back
-  implement --> skip_refactor: done
+  implement --> cleanup: done
+  cleanup --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> spawn_review: skip
   refactor --> spawn_review: done
@@ -96,8 +116,9 @@ stateDiagram-v2
   await_ci --> ready: green
   await_ci --> fix_pr: red
   fix_pr --> await_ci: done
-  ready --> [*]: done
-  ready --> [*]: skipped
+  ready --> gaps: done
+  ready --> gaps: skipped
+  gaps --> [*]: done
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
@@ -132,6 +153,9 @@ Many engineers in parallel:
    are merged. The `engineers` await ends by itself once every live task
    is settled; then merge their PRs.
 4. `merge.next_round` loops back to plan the next round in the same run.
+5. `merge.done` leads to `gaps`: the lead triages the gaps of the whole
+   run, every child engineer run's included. Each child ran its own
+   `gaps` step first.
 
 Source: [`TenX.hs`](https://github.com/ILIYANGERMANOV/nixos/blob/1d114af7f556b904900b6aea70b733cabfd3ab32/programs/agents/kernel/src/State/Flow/Role/TenX.hs#L29).
 
@@ -142,6 +166,9 @@ stateDiagram-v2
   state "gather/researchers" as gather__researchers
   state "gather/notes" as gather__notes
   state "gather/research" as gather__research
+  state "derisk/researchers" as derisk__researchers
+  state "derisk/notes" as derisk__notes
+  state "derisk/derisk_research" as derisk__derisk_research
   [*] --> fuel
   fuel --> gather: set
   gather --> gather__researchers: enough
@@ -149,13 +176,22 @@ stateDiagram-v2
   gather --> gather__research: research
   gather__researchers --> gather__notes: done
   gather__researchers --> gather__researchers: handed_back
-  gather__notes --> plan: done
+  gather__notes --> derisk: done
   gather__research --> gather: spawned
   interview --> gather: asked
+  derisk --> derisk__researchers: enough
+  derisk --> derisk_interview: interview
+  derisk --> derisk__derisk_research: research
+  derisk__researchers --> derisk__notes: done
+  derisk__researchers --> derisk__researchers: handed_back
+  derisk__notes --> plan: done
+  derisk__derisk_research --> derisk: spawned
+  derisk_interview --> derisk: asked
   plan --> skip_refine: done
   skip_refine --> simplify_plan: run
   skip_refine --> present: skip
-  simplify_plan --> standards_plan: done
+  simplify_plan --> generalize_plan: done
+  generalize_plan --> standards_plan: done
   standards_plan --> align_plan: done
   align_plan --> present: done
   present --> confirm: done
@@ -168,8 +204,9 @@ stateDiagram-v2
   spawn_engineers --> spawn_engineers: spawned
   engineers --> merge: done
   engineers --> engineers: handed_back
-  merge --> [*]: done
+  merge --> gaps: done
   merge --> gather: next_round
+  gaps --> [*]: done
   classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   class spawn_engineers,engineers schedsub
 
@@ -287,13 +324,16 @@ stateDiagram-v2
 
 | Runner | States | What it does |
 |---|---|---|
-| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
-| `researcher` | `research` | finds facts |
+| lead (`you` in `state render states`) | `fuel`, `gather`, `interview`, `plan`, `present`, `confirm`, `draft`, `slice`, `pick`, `await_ci`, `ready`, `gaps`, `breakdown`, `merge`, `tier`, `group`, `judge`, `handback`, ... | decides, asks the user, records outcomes |
+| `researcher` | `research`, `derisk_research` | finds facts |
+| `skeptic` (researcher family) | `derisk_research` | runs a pre-mortem on the gather's notes: how could the plan fail? |
 | `simplify-plan` | `simplify_plan` | reports where a plan could be simpler |
+| `generalizer` | `generalize_plan` | reports special cases one clean concept could cover |
 | `standards-plan` | `standards_plan` | reports where a plan could follow a standard |
 | `align-plan` | `align_plan` | reports where a plan breaks the engineering instructions |
 | `reviewer` family | `review_group` | reviews one locked lane, as `<lane>-reviewer`, or one requirement group, as `requirement-reviewer` |
 | `implementer` | `implement_slice` | builds one slice of the plan |
+| `cleaner` | `cleanup` | cuts the diff to what the plan asks |
 | `refactorer` | `refactor` | one refactor pass |
 | `review-lead` | `re_review` | one review pass of the fix; round 1 is a child review run, which a review-lead leads |
 | `fixer` | `fix` | fixes the review rows a pick chose |
@@ -318,9 +358,9 @@ see [ARCHITECTURE](ARCHITECTURE.md)).
 
 | Step | Low | Balanced | Max | Also skipped when |
 |---|---|---|---|---|
-| `refine` (`simplify_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | the plan is settled without the user (`present` is skipped too): a parent run decided it, or it is feedback with no Design or Scope question open |
+| `refine` (`simplify_plan`, `generalize_plan`, `standards_plan`, `align_plan`) | agent's call, on a trivial task | runs | runs | the plan is settled without the user (`present` is skipped too): a parent run decided it, or it is feedback with no Design or Scope question open |
 | `refactor` | agent's call, on a trivial task | skipped at 100 changed lines or fewer | runs | - |
-| `describe`, `visual`, `simplify_pr`, `ready` | never skipped | never skipped | never skipped | - |
+| `derisk`, `cleanup`, `describe`, `visual`, `simplify_pr`, `ready`, `gaps` | never skipped | never skipped | never skipped | - |
 
 Fuel, the run's effort level ([GUARDRAILS](GUARDRAILS.md#fuel-and-caps)),
 sizes every cap ([The caps](#the-caps)) and decides two skips. At a `skip_*` state

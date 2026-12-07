@@ -10,11 +10,13 @@ pending:
   00010203:4 Scope forwarded from this run: Does the slice cover the docs too?
   00010203:6 Design parked (waits on the store research) from this run: One table or two?
 gaps:
-  9 kernel blocker "The take-over cannot bind its session" (area gather, by engineer): fixed https://github.com/o/r/pull/2
-  10 kernel slowdown "The old flow graph cannot replay" (area gather, by engineer): won't fix: the flow graph is unversioned by design
+  9 harness kernel blocker "The take-over cannot bind its session" (area gather, by engineer): fixed https://github.com/o/r/pull/2
+  10 harness kernel slowdown "The old flow graph cannot replay" (area gather, by engineer): won't fix: the flow graph is unversioned by design
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
+  derisk/derisk_research.spawned: the spawn hook, as the lead spawns a researcher
+  derisk/derisk_research.handed_back: the handback hook, at its hand-back
   if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next

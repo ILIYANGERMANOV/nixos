@@ -146,7 +146,7 @@ import State.Run.Ask (
  )
 import State.Run.Epic (EpicMove (..))
 import State.Run.Feedback (Sentiment)
-import State.Run.Gap (Gap, GapMove)
+import State.Run.Gap (Gap, GapMove, GapSource)
 import State.Run.IJson (IJson)
 import State.Run.Id (
     AgentId (..),
@@ -346,6 +346,10 @@ data Event
       closed. Taken whatever state the run is in, a finished one too.
       -}
       GapMoved Natural GapMove
+    | {- | Who owns the fix of the gap logged at this seq of the run, from here
+      on: the newest wins. Taken whatever state the run is in, a finished one too.
+      -}
+      GapSourced Natural GapSource
     | {- | The run's lead spawned a subagent: a span, named by this line's
       seq, open until a 'SpanEnded' names it (written by the spawn hook).
       -}
@@ -726,6 +730,7 @@ labelsOf = \case
     HandedOver {} -> mempty
     SessionStarted {} -> mempty
     GapMoved {} -> mempty
+    GapSourced {} -> mempty
     SpanStarted {} -> mempty
     SpanEnded {} -> mempty
     EpicMoved {} -> mempty
@@ -790,6 +795,7 @@ isObservation = \case
     HandedOver {} -> False
     SessionStarted {} -> False
     GapMoved {} -> False
+    GapSourced {} -> False
     SpanStarted {} -> False
     SpanEnded {} -> False
     EpicMoved {} -> False

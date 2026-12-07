@@ -34,7 +34,15 @@ import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
-import State.Cli.Shell.World (nextIn, ownWorktreeNamed, reviewerRole)
+import State.Cli.Shell.World (
+    nextIn,
+    oneSliceTranscript,
+    ownWorktreeNamed,
+    ready,
+    reviewed,
+    reviewerRole,
+    simplified,
+ )
 import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
@@ -92,7 +100,7 @@ spec = describe "the state binary" $ do
     -- runner outside the Nix build may have none, and the C one is ASCII.
     runIO (setLocaleEncoding utf8 *> setFileSystemEncoding utf8)
     around withRepo $ do
-        it "runs the engineer flow at Balanced from init to ready" $ \repo -> do
+        it "runs the engineer flow at Balanced from init to its end" $ \repo -> do
             transcript <- drive bin repo balancedPath
             transcript `shouldBe` balancedTranscript
             done <- succeeded =<< state bin repo ["next"]
@@ -107,7 +115,8 @@ spec = describe "the state binary" $ do
         it
             "takes questions on the plan, then an adjust that gathers again, then a confirm on to draft"
             $ \repo -> do
-                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                let proposed =
+                        throughDerisk <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                 adjusted <-
                     drive
                         bin
@@ -126,7 +135,9 @@ spec = describe "the state binary" $ do
                     `shouldBe` (
                                    [ "fuel.set -> gather"
                                    , "gather.enough -> gather/notes"
-                                   , "gather/notes.done -> plan"
+                                   , "gather/notes.done -> derisk"
+                                   , "derisk.enough -> derisk/notes"
+                                   , "derisk/notes.done -> plan"
                                    , "artifact -> plan"
                                    , "plan.done -> skip_refine"
                                    , "skip_refine.skip -> present"
@@ -139,7 +150,9 @@ spec = describe "the state binary" $ do
                                , ["  Re-plan for: one module, not two"]
                                ,
                                    [ "gather.enough -> gather/notes"
-                                   , "gather/notes.done -> plan"
+                                   , "gather/notes.done -> derisk"
+                                   , "derisk.enough -> derisk/notes"
+                                   , "derisk/notes.done -> plan"
                                    , "artifact -> plan"
                                    , "plan.done -> skip_refine"
                                    , "skip_refine.skip -> present"
@@ -154,7 +167,7 @@ spec = describe "the state binary" $ do
                     bin
                     repo
                     ( Record ["fuel.set", "low"]
-                        : gathered
+                        : throughDerisk
                             <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                             <> concat (replicate 10 [Record ["confirm.questions"], Record ["present.done"]])
                     )
@@ -181,7 +194,9 @@ spec = describe "the state binary" $ do
             $ \repo -> do
                 _ <- startedIn bin repo ["--notes", repo.notes, "--pr", roundUrlString]
                 transcript <- driveOn bin repo roundPath
-                transcript `shouldBe` init trivialTranscript <> ["ready.skipped -> out"]
+                transcript
+                    `shouldBe` take (length trivialTranscript - 2) trivialTranscript
+                        <> ["ready.skipped -> gaps", "gaps.done -> out"]
                 done <- succeeded =<< state bin repo ["next"]
                 take 1 done `shouldBe` ["DONE " <> Text.pack roundUrlString]
 
@@ -341,7 +356,7 @@ spec = describe "the state binary" $ do
                                ]
                            )
 
-        it "exits a clean review on to describe, and runs on to ready" $ \repo -> do
+        it "exits a clean review on to describe, and runs on to its end" $ \repo -> do
             transcript <- drive bin repo cleanPath
             transcript `shouldBe` cleanTranscript
             done <- succeeded =<< state bin repo ["next"]
@@ -471,7 +486,8 @@ spec = describe "the state binary" $ do
         it
             "asks the user a Design question before the plan is confirmed, and rules on one after"
             $ \repo -> do
-                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                let proposed =
+                        throughDerisk <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                     askDesign what = succeeded =<< state bin repo ["ask", "--kind", "Design", "which", what]
                 _ <- drive bin repo (Record ["fuel.set", "low"] : proposed)
                 _ : planning <- askDesign "store?"
@@ -611,7 +627,7 @@ spec = describe "the state binary" $ do
                 let command = "state init --resume " <> Text.unpack run
                 _ <- succeeded =<< hook hookBin new "bind" (ranShell new Null command printed)
                 routed <- succeeded =<< hook hookBin new "route" (edited new Null)
-                gap <- state bin new ["record", "gap", "a gap"]
+                gap <- state bin new ["record", "gap", "--source", "harness", "a gap"]
                 restored <- readFile plan
 
                 ( take 2 printed
@@ -780,7 +796,7 @@ spec = describe "the state binary" $ do
         it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
             $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : gathered)
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : throughDerisk)
                 let plan = repo.work </> "plan.md"
                 writeFile plan "the plan"
                 setPermissions plan emptyPermissions
@@ -791,7 +807,7 @@ spec = describe "the state binary" $ do
                                         <> Text.pack plan
                                         <> ": gone or unreadable, no artifact logged"
                                    ]
-                               , ["recorded 5 plan.done -> skip_refine"]
+                               , ["recorded 7 plan.done -> skip_refine"]
                                )
 
         it
@@ -819,7 +835,7 @@ spec = describe "the state binary" $ do
                     _ -> False
 
         it "prints each record it advises with its arguments" $ \repo -> do
-            _ <- drive bin repo (Record ["fuel.set", "balanced"] : gathered)
+            _ <- drive bin repo (Record ["fuel.set", "balanced"] : throughDerisk)
             advice <- succeeded =<< state bin repo ["next"]
             take 1 advice `shouldBe` ["RUN state record plan.done <path>"]
 
@@ -911,7 +927,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement cleanup skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -1093,7 +1109,8 @@ spec = describe "the state binary" $ do
             createDirectoryIfMissing True (takeDirectory old)
             LBS8.writeFile old bytes
             _ <- drive bin repo []
-            _ <- succeeded =<< state bin repo ["record", "gap", "a gap"]
+            _ <-
+                succeeded =<< state bin repo ["record", "gap", "--source", "harness", "a gap"]
             _ <- succeeded =<< state bin repo ["void", "2", "logged", "in", "error"]
             types <- loggedTypes bin repo
             stored <- doesFileExist (storeOf repo)
@@ -1121,7 +1138,7 @@ spec = describe "the state binary" $ do
                                 repo
                                 "researcher"
                                 ( researched
-                                    <> "Gap: tool papercut slow grep\nGap: kernel blocker the fold drops a line\nGap: odd words\n"
+                                    <> "Gap: setup tool papercut slow grep\nGap: kernel blocker the fold drops a line\nGap: odd words\n"
                                 )
                             )
                 shown <- Text.unlines <$> (succeeded =<< state bin repo ["show"])
@@ -1129,15 +1146,15 @@ spec = describe "the state binary" $ do
                 ( any ("gap -> " `Text.isInfixOf`) back
                     , any
                         ( Text.isInfixOf
-                            ( "gap logged as other slowdown, its words not Gap: <kind> <severity> <text>, "
-                                <> "kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut"
+                            ( "gap logged as harness other slowdown, its words not Gap: <source> <kind> <severity> <text>, "
+                                <> "source harness|code|setup, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut"
                             )
                         )
                         back
                     , all
                         (`Text.isInfixOf` shown)
-                        [ "tool papercut \"slow grep\""
-                        , "kernel blocker \"the fold drops a line\""
+                        [ "setup tool papercut \"slow grep\""
+                        , "harness kernel blocker \"the fold drops a line\""
                         , "by researcher"
                         ]
                     , drop
@@ -1294,7 +1311,8 @@ spec = describe "the state binary" $ do
 
         it "fixes a gap in a run that stopped, and refuses a closed gap gap_closed" $ \repo -> do
             _ <- drive bin repo []
-            _ <- succeeded =<< state bin repo ["record", "gap", "a gap"]
+            _ <-
+                succeeded =<< state bin repo ["record", "gap", "--source", "harness", "a gap"]
             _ <- succeeded =<< state bin repo ["stop", "failed", "no", "access"]
             run <- runOf bin repo
             let gap = Text.unpack run <> ":2"
@@ -1315,7 +1333,8 @@ spec = describe "the state binary" $ do
             "fixes a gap of another run from this worktree, logging the move in that run only"
             $ \repo -> do
                 _ <- drive bin repo []
-                _ <- succeeded =<< state bin repo ["record", "gap", "a gap"]
+                _ <-
+                    succeeded =<< state bin repo ["record", "gap", "--source", "harness", "a gap"]
                 filer <- runOf bin repo
                 w1 <- worktree repo "w1"
                 mover <- startedIn bin w1 ["--notes", repo.root </> "w1-notes"]
@@ -1353,7 +1372,11 @@ spec = describe "the state binary" $ do
 
         it "refuses a gap whose evidence names no stored line unknown_event" $ \repo -> do
             _ <- drive bin repo []
-            refused <- state bin repo ["record", "gap", "--evidence", "nope:9", "a", "gap"]
+            refused <-
+                state
+                    bin
+                    repo
+                    ["record", "gap", "--source", "harness", "--evidence", "nope:9", "a", "gap"]
             rows <- dumped bin repo
             (refused.code, any ("\"code\":\"unknown_event\"" `Text.isInfixOf`) rows)
                 `shouldBe` (2, True)
@@ -1363,7 +1386,10 @@ spec = describe "the state binary" $ do
                 _ <- drive bin repo []
                 _ <-
                     succeeded
-                        =<< state bin (cLocale repo) ["record", "gap", "--severity", "blocker", "café ✓ 日本"]
+                        =<< state
+                            bin
+                            (cLocale repo)
+                            ["record", "gap", "--source", "harness", "--severity", "blocker", "café ✓ 日本"]
                 shown <- succeeded =<< state bin (cLocale repo) ["show"]
                 resumed <- succeeded =<< state bin (cLocale repo) ["resume"]
                 ( any ("\"café ✓ 日本\"" `Text.isInfixOf`) shown
@@ -1382,7 +1408,7 @@ spec = describe "the state binary" $ do
                         readCreateProcessWithExitCode
                             ( proc
                                 sh
-                                ["-c", "exec \"$0\" record gap \"$(printf 'a\\377b')\"", bin]
+                                ["-c", "exec \"$0\" record gap \"$(printf 'a\\377b')\" --source harness", bin]
                             )
                                 { cwd = Just repo.work
                                 , env = Just (cLocale repo).env
@@ -1460,7 +1486,10 @@ spec = describe "the state binary" $ do
             before <- logLines bin repo
             let perProcess = 10
                 -- Each call appends one event: a gap never moves the run.
-                appending = replicateM_ perProcess (void (state bin repo ["record", "gap", "a gap"]))
+                appending =
+                    replicateM_
+                        perProcess
+                        (void (state bin repo ["record", "gap", "--source", "harness", "a gap"]))
             bothAtOnce appending appending
             seqs <- mapMaybe (column "seq") <$> dumped bin repo
             seqs `shouldBe` map (Number . fromIntegral) [1 .. before + 2 * perProcess]
@@ -1581,7 +1610,12 @@ spec = describe "the state binary" $ do
             it "prints each report of a scripted run, a fixed header first" $ \repo -> do
                 transcript <- drive bin repo balancedPath
                 transcript `shouldBe` balancedTranscript
-                _ <- succeeded =<< state bin repo ["record", "gap", "the plan step was slow"]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            repo
+                            ["record", "gap", "--source", "harness", "the plan step was slow"]
                 heads <-
                     traverse
                         (\name -> take 1 <$> (succeeded =<< state bin repo ["report", name]))
@@ -1616,6 +1650,7 @@ spec = describe "the state binary" $ do
                         , ["run_id", "seq", "time", "session_id", "signal", "code", "detail"]
                         ,
                             [ "gap"
+                            , "source"
                             , "kind"
                             , "severity"
                             , "area"
@@ -1643,6 +1678,95 @@ spec = describe "the state binary" $ do
                     succeeded
                         =<< state bin repo ["report", "runs", "--since", "2999-01-01T00:00:00Z"]
                 length runs `shouldBe` 1
+
+            it
+                "reports a run's tree by --run: its gaps and its child's, each with the source the newest event names"
+                $ \repo -> do
+                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                    w1 <- worktree repo "w1"
+                    child <- directChild bin w1 parent "n1"
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["record", "gap", "--source", "setup", "no", "ci", "cache"]
+                    _ <-
+                        succeeded
+                            =<< state bin w1 ["record", "gap", "--source", "harness", "a", "flaky", "test"]
+                    childGap <-
+                        (succeeded =<< state bin repo ["report", "gaps", "--run", Text.unpack child]) >>= \case
+                            [_, row] -> pure (Text.takeWhile (/= '\t') row)
+                            other -> fail ("not one gap: " <> show other)
+                    -- From the parent's worktree: the correction lands in the gap's own run.
+                    _ <-
+                        succeeded =<< state bin repo ["gap", "source", Text.unpack childGap, "code"]
+                    tree <-
+                        succeeded =<< state bin repo ["report", "gaps", "--run", Text.unpack parent]
+                    runs <-
+                        succeeded =<< state bin repo ["report", "runs", "--run", Text.unpack parent]
+                    alone <-
+                        succeeded =<< state bin repo ["report", "runs", "--run", Text.unpack child]
+                    ( sort
+                            [ (source, text)
+                            | _ : source : rest <- map (Text.splitOn "\t") (drop 1 tree)
+                            , text <- take 1 (reverse rest)
+                            ]
+                        , sort (map (Text.takeWhile (/= '\t')) (drop 1 runs))
+                        , map (Text.takeWhile (/= '\t')) (drop 1 alone)
+                        )
+                        `shouldBe` ( [("code", "a flaky test"), ("setup", "no ci cache")]
+                                   , sort [parent, child]
+                                   , [child]
+                                   )
+
+            it
+                "reports the gaps of a run the flow's graph refuses, rebuilt, and takes a gap's fix and source on it"
+                $ \repo -> do
+                    _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
+                    old <-
+                        Text.readFile "test/golden/replay/engineer-finished-before-derisk-gaps.jsonl"
+                    SQLite.withConnection (storeOf repo) $ \c -> do
+                        SQLite.execute_
+                            c
+                            "INSERT INTO runs (id, flow, notes_dir, created_at) VALUES ('00010203', 'engineer', '/notes', '2026-11-13T00:00:00.000Z')"
+                        -- Rebuild every projection from the log, as a newer kernel's first read does.
+                        SQLite.execute_ c "DELETE FROM projection_versions"
+                    for_ (Text.lines old) $ \line -> case Aeson.decodeStrictText line of
+                        Just row
+                            | Just (Number n) <- field "seq" row
+                            , Just (String kind) <- field "type" row
+                            , Just payload <- field "data" row ->
+                                appendByHand
+                                    repo
+                                    "00010203"
+                                    (truncate n)
+                                    (OlderEvent 1 kind (decodeUtf8 (LBS8.toStrict (encode payload))))
+                        _ -> expectationFailure ("not a dump line: " <> show line)
+                    let gaps =
+                            sort . mapMaybe (columns . Text.splitOn "\t") . drop 1
+                                <$> (succeeded =<< state bin repo ["report", "gaps", "--run", "00010203"])
+                        columns = \case
+                            gap : source : _ : _ : _ : status : pr : _ -> Just [gap, source, status, pr]
+                            _ -> Nothing
+                    before <- gaps
+                    _ <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["gap", "fixed", "00010203:23", "--pr", "https://github.com/o/r/pull/2"]
+                    _ <- succeeded =<< state bin repo ["gap", "source", "00010203:9", "code"]
+                    after <- gaps
+                    (before, after)
+                        `shouldBe` (
+                                       [ ["00010203:23", "harness", "open", "\\N"]
+                                       , ["00010203:27", "code", "open", "\\N"]
+                                       , ["00010203:9", "harness", "open", "\\N"]
+                                       ]
+                                   ,
+                                       [ ["00010203:23", "harness", "fixed", "https://github.com/o/r/pull/2"]
+                                       , ["00010203:27", "code", "open", "\\N"]
+                                       , ["00010203:9", "code", "open", "\\N"]
+                                       ]
+                                   )
 
             it "prints a SELECT as TSV, the schema with its comments" $ \repo -> do
                 _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
@@ -1800,7 +1924,7 @@ spec = describe "the state binary" $ do
                 "logs a plan.done's plan as core, and a handover's re-snapshot of it at its tier, with no --tier"
                 $ \repo -> do
                     _ <- goalRun bin repo
-                    _ <- driveOn bin repo (Record ["fuel.set", "balanced"] : gathered)
+                    _ <- driveOn bin repo (Record ["fuel.set", "balanced"] : throughDerisk)
                     plan <- writtenPlan repo
                     _ <- succeeded =<< state bin repo ["record", "plan.done", plan]
                     writeFile plan "a newer plan"
@@ -2238,6 +2362,7 @@ spec = describe "the state binary" $ do
                         [ ["override", "await_ci", "the", "test", "starts", "here"]
                         , ["record", "await_ci.green"]
                         , ["record", "ready.done", prUrlString]
+                        , ["record", "gaps.done"]
                         ]
                         (succeeded <=< state bin w1)
                     _ <- succeeded =<< state bin w1 ["next"]
@@ -2261,6 +2386,7 @@ spec = describe "the state binary" $ do
                         [ ["override", "await_ci", "the", "test", "starts", "here"]
                         , ["record", "await_ci.green"]
                         , ["record", "ready.done", prUrlString]
+                        , ["record", "gaps.done"]
                         ]
                         (succeeded <=< state bin w1)
                     _ <-
@@ -2528,7 +2654,8 @@ spec = describe "the state binary" $ do
                     awaiting <- succeeded =<< state bin repo ["next"]
                     take 1 awaiting
                         `shouldBe` [ciAwaited]
-                    for_ [["await_ci.green"], ["ready.done", prUrlString]] $ \argv -> succeeded =<< state bin w1 ("record" : argv)
+                    for_ [["await_ci.green"], ["ready.done", prUrlString], ["gaps.done"]] $ \argv ->
+                        succeeded =<< state bin w1 ("record" : argv)
                     _ <- succeeded =<< state bin w1 ["next"]
                     left <- succeeded =<< state bin repo ["next"]
                     recorded left `shouldBe` []
@@ -2544,7 +2671,7 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["RUN one option below"]
                     done
                         `shouldContain` [ "  options:"
-                                        , "    state record merge.done " <> prUrl <> " - the flow ends"
+                                        , "    state record merge.done " <> prUrl <> " - on to gaps"
                                         , "    state record merge.next_round - back to gather, the round loop's next round"
                                         ]
 
@@ -2616,9 +2743,12 @@ spec = describe "the state binary" $ do
                 for_
                     [ ["gather.enough"]
                     , ["gather/notes.done"]
+                    , ["derisk.enough"]
+                    , ["derisk/notes.done"]
                     , ["plan.done", plan]
                     , ["skip_refine.run"]
                     , ["simplify_plan.done"]
+                    , ["generalize_plan.done"]
                     , ["standards_plan.done"]
                     , ["align_plan.done"]
                     , ["present.done"]
@@ -2638,7 +2768,10 @@ spec = describe "the state binary" $ do
                 merging <- succeeded =<< state bin repo ["next"]
                 recorded merging `shouldBe` []
                 for_
-                    [["task", "t1", "merged", prUrlString], ["merge.done", prUrlString]]
+                    [ ["task", "t1", "merged", prUrlString]
+                    , ["merge.done", prUrlString]
+                    , ["gaps.done"]
+                    ]
                     (succeeded <=< state bin repo . ("record" :))
                 done <- succeeded =<< state bin repo ["next"]
                 take 1 done `shouldBe` ["DONE " <> prUrl]
@@ -2654,9 +2787,12 @@ spec = describe "the state binary" $ do
                         questioned =
                             [ ["gather.enough"]
                             , ["gather/notes.done"]
+                            , ["derisk.enough"]
+                            , ["derisk/notes.done"]
                             , ["plan.done", plan]
                             , ["skip_refine.run"]
                             , ["simplify_plan.done"]
+                            , ["generalize_plan.done"]
                             , ["standards_plan.done"]
                             , ["align_plan.done"]
                             , ["present.done"]
@@ -2675,7 +2811,8 @@ spec = describe "the state binary" $ do
                         [["override", "ready", "the", "test", "starts", "here"]]
                         (succeeded <=< state bin w1)
                     skipped <- succeeded =<< state bin w1 ["next"]
-                    recorded skipped `shouldBe` ["ready.skipped -> out"]
+                    recorded skipped `shouldBe` ["ready.skipped -> gaps"]
+                    for_ [["record", "gaps.done"], ["next"]] (succeeded <=< state bin w1)
                     merging <- succeeded =<< state bin repo ["next"]
                     recorded merging `shouldBe` []
                     merging
@@ -2704,6 +2841,7 @@ spec = describe "the state binary" $ do
                     for_
                         [ ["override", "ready", "the", "test", "starts", "here"]
                         , ["record", "ready.done", prUrlString]
+                        , ["record", "gaps.done"]
                         ]
                         (succeeded <=< state bin w1)
                     _ <- succeeded =<< state bin w1 ["next"]
@@ -2729,7 +2867,8 @@ spec = describe "the state binary" $ do
                         [["override", "ready", "the", "test", "starts", "here"]]
                         (succeeded <=< state bin w2)
                     skipped <- succeeded =<< state bin w2 ["next"]
-                    recorded skipped `shouldBe` ["ready.skipped -> out"]
+                    recorded skipped `shouldBe` ["ready.skipped -> gaps"]
+                    for_ [["record", "gaps.done"], ["next"]] (succeeded <=< state bin w2)
                     kept <- succeeded =<< state bin repo ["next"]
                     recorded kept `shouldBe` []
                     shown <- succeeded =<< state bin repo ["show"]
@@ -5051,7 +5190,13 @@ lawRuns =
                     bin
                     repo
                     (Record ["stopgap", "a.b", "\"x\"", "--reason", "r"] : balancedPath)
-            void (succeeded =<< state bin repo ["record", "gap", "the plan step was slow"])
+            void
+                ( succeeded
+                    =<< state
+                        bin
+                        repo
+                        ["record", "gap", "--source", "harness", "the plan step was slow"]
+                )
         )
     , ("a 10x run at its fan-out", \bin repo -> void (tenXAtFanOut bin repo))
     ]
@@ -5549,31 +5694,13 @@ recorded = concatMap $ \line -> case Text.words line of
 researched :: Text
 researched = "The Index, ranked\n1. src/State.hs:12 - the fold\n"
 
-ready, reviewed, simplified :: Text -> Text
-ready _ = "READY\nDone.\n"
-reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
-simplified sha = "READY\nSimplified: " <> sha <> "\n"
-
--- | From the start through the draft PR, a first commit on it and one slice built and merged.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
 toImplement :: [Act]
-toImplement = atImplement <> built
+toImplement = atImplement <> built <> cleaned
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built
-
-{- | 'oneSlice''s path from the draft PR's done, the merge leaving the
-slices' await and its join by itself.
--}
-oneSliceTranscript :: [Text]
-oneSliceTranscript =
-    [ "draft.done -> slice"
-    , "slice_added -> slice"
-    , "slice.done -> implementers"
-    , "slice_spawned -> implementers"
-    , "slice_handed_back -> implementers"
-    , "slice_merged -> skip_refactor"
-    ]
+oneSlice = drawn <> built <> cleaned
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
 drawn :: [Act]
@@ -5586,6 +5713,10 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | The cleaner's hand-back: the diff cut to what the plan asks.
+cleaned :: [Act]
+cleaned = [Handback "cleaner" ready]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]
@@ -5601,7 +5732,7 @@ toSliceStep =
     , Record ["interview.asked"]
     , HandsBack "researcher" researched
     ]
-        <> gathered
+        <> throughDerisk
         <> [Planned]
         <> refinePasses
         <> [Record ["confirm.confirmed"], OpenPr, Commit]
@@ -5610,14 +5741,20 @@ toSliceStep =
 refinePasses :: [Act]
 refinePasses =
     [ Handback "simplify-plan" ready
+    , Handback "generalizer" ready
     , Handback "standards-plan" ready
     , Handback "align-plan" ready
     , Record ["present.done"]
     ]
 
--- | The gather ended with no researcher open: its await goes on by itself to the notes.
-gathered :: [Act]
-gathered = [Record ["gather.enough"], Record ["gather/notes.done"]]
+-- | The gather, then derisk, ended with no researcher open: each await goes on by itself to its notes, then on to @plan@.
+throughDerisk :: [Act]
+throughDerisk =
+    [ Record ["gather.enough"]
+    , Record ["gather/notes.done"]
+    , Record ["derisk.enough"]
+    , Record ["derisk/notes.done"]
+    ]
 
 -- | A Balanced run to its first Simplify of the PR.
 toSimplifyPr :: [Act]
@@ -5636,6 +5773,7 @@ balancedPath =
         <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrlString]
+           , Record ["gaps.done"]
            ]
 
 balancedTranscript :: [Text]
@@ -5648,7 +5786,9 @@ balancedTranscript =
     , "gather/research.handed_back -> gather"
     , "span_ended -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
@@ -5659,7 +5799,8 @@ balancedTranscript =
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
-           , "ready.done -> out"
+           , "ready.done -> gaps"
+           , "gaps.done -> out"
            ]
 
 -- | Balanced, its child review clean: the pick takes final, so no fix loop.
@@ -5674,6 +5815,7 @@ cleanPath =
                , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrlString]
+               , Record ["gaps.done"]
                ]
 
 cleanTranscript :: [Text]
@@ -5686,7 +5828,9 @@ cleanTranscript =
     , "gather/research.handed_back -> gather"
     , "span_ended -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
@@ -5697,14 +5841,15 @@ cleanTranscript =
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
-           , "ready.done -> out"
+           , "ready.done -> gaps"
+           , "gaps.done -> out"
            ]
 
 -- | Low, a trivial task: the agent gathers nothing, skips the proposal and the refactor, so no hand-back of theirs.
 trivialPath :: [Act]
 trivialPath =
     Record ["fuel.set", "low"]
-        : gathered
+        : throughDerisk
             <> [ Planned
                , Record ["skip_refine.skip"]
                , Record ["present.done"]
@@ -5721,13 +5866,16 @@ trivialPath =
                , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrlString]
+               , Record ["gaps.done"]
                ]
 
 trivialTranscript :: [Text]
 trivialTranscript =
     [ "fuel.set -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     , "artifact -> plan"
     , "plan.done -> skip_refine"
     , "skip_refine.skip -> present"
@@ -5741,14 +5889,18 @@ trivialTranscript =
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
-           , "ready.done -> out"
+           , "ready.done -> gaps"
+           , "gaps.done -> out"
            ]
 
 {- | 'trivialPath' as a round on 'roundUrlString': no draft PR opened, as
-GitHub has the round's, and no ready, which the round skips.
+GitHub has the round's, and no ready, which the round skips, then its gaps.
 -}
 roundPath :: [Act]
-roundPath = take 7 trivialPath <> drop 8 (init trivialPath)
+roundPath =
+    take 9 trivialPath
+        <> drop 10 (take (length trivialPath - 2) trivialPath)
+        <> [Record ["gaps.done"]]
 
 -- | The PR a user's round names, which the scripted @gh@ reports by URL alone.
 roundUrlString :: String

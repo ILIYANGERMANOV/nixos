@@ -27,7 +27,7 @@ spec = describe "State.Cli.Render" $ do
             (length rows, take 1 rows, take 1 (reverse rows))
                 `shouldBe` ( Set.size (places g)
                            , ["| fuel | you | set: gather |"]
-                           , ["| ready | you | done: end; skipped: end |"]
+                           , ["| gaps | you | done: end |"]
                            )
 
         it "names who runs each state and where each outcome goes" $
@@ -38,7 +38,8 @@ spec = describe "State.Cli.Render" $ do
                                 , "| slice | you | done: implement_slice |"
                                 , "| implement_slice | implementer | each_done: implementers; spawned: implement_slice |"
                                 , "| implementers | await | done: implement; handed_back: implementers |"
-                                , "| implement | join | done: skip_refactor |"
+                                , "| implement | join | done: cleanup |"
+                                , "| cleanup | cleaner | done: skip_refactor |"
                                 ]
 
         it "names a route's hub as the lead's own, each pick going into its branch" $
@@ -54,6 +55,8 @@ spec = describe "State.Cli.Render" $ do
                                ,
                                    [ "Researchers"
                                    , "Interview questions"
+                                   , "Derisk researchers"
+                                   , "Derisk questions"
                                    , "Questions"
                                    , "Plan rounds"
                                    , "Re-reviews"
@@ -71,6 +74,8 @@ spec = describe "State.Cli.Render" $ do
                                ,
                                    [ "Researchers"
                                    , "Interview questions"
+                                   , "Derisk researchers"
+                                   , "Derisk questions"
                                    , "Questions"
                                    , "Plan rounds"
                                    , "Rounds"
@@ -102,6 +107,8 @@ spec = describe "State.Cli.Render" $ do
                     , "|---|---|---|---|"
                     , "| Researchers | 1 for all | up to 10 | one per group |"
                     , "| Interview questions | up to 15 | up to 60 | up to 200 |"
+                    , "| Derisk researchers | the skeptic alone | up to 5 | half the open groups |"
+                    , "| Derisk questions | up to 5 | up to 10 | up to 25 |"
                     , "| Questions | up to 10 | up to 20 | up to 50 |"
                     , "| Plan rounds | up to 5 | up to 10 | up to 30 |"
                     , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 8 |"
@@ -165,10 +172,15 @@ spec = describe "State.Cli.Render" $ do
                 , "| Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |"
                 ]
 
-    it "renders the Gap: line's words, then when each severity fits" $
-        gaps
+    it
+        "renders the Gap: line's words, then whose fix each source names, then when each severity fits"
+        $ gaps
             `shouldBe` Text.unlines
-                [ "`Gap: <kind> <severity> <text>, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`"
+                [ "`Gap: <source> <kind> <severity> <text>, source harness|code|setup, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`"
+                , ""
+                , "- `harness`: the agent harness: its flow, prose, tools and hooks."
+                , "- `code`: the project's own code."
+                , "- `setup`: the project's tooling, CI and environment."
                 , ""
                 , "- `blocker`: the run could not go on."
                 , "- `slowdown`: it cost time or tokens."

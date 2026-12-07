@@ -291,7 +291,7 @@ spec = describe "State.Protocol.Advice" $ do
         explainedAt
             ( runAt
                 ( knobs Balanced
-                    <> take 20 happyPath
+                    <> take 24 happyPath
                     <> [ stepTook (ReviewRows sha)
                        , stepTook (PickLoop (Picks Set.empty Map.empty))
                        , stepTook (FixDone commit)
@@ -308,12 +308,12 @@ spec = describe "State.Protocol.Advice" $ do
 
     it
         "advises spawning the child review run at the review fork, its init moving the run on"
-        $ next noFacts (runAt (knobs Balanced <> take 20 happyPath))
+        $ next noFacts (runAt (knobs Balanced <> take 24 happyPath))
             `shouldSatisfy` offers (== ["state brief review-lead"])
 
     it
         "says the review fork's child spawns in the foreground where the interface has no background"
-        $ explainedAt (runAt (knobs Balanced <> take 20 happyPath))
+        $ explainedAt (runAt (knobs Balanced <> take 24 happyPath))
             `shouldSatisfy` any
                 ( \line ->
                     "  state brief review-lead - " `Text.isPrefixOf` line
@@ -390,7 +390,7 @@ spec = describe "State.Protocol.Advice" $ do
                 answered =
                     runAt
                         ( knobs Balanced
-                            <> take 11 happyPath
+                            <> take 14 happyPath
                             <> asked
                             <> [Answered question.qid (Chose "confirmed") TheUser]
                         )
@@ -406,7 +406,7 @@ spec = describe "State.Protocol.Advice" $ do
                 again =
                     runAt
                         ( knobs Balanced
-                            <> take 11 happyPath
+                            <> take 14 happyPath
                             <> asked
                             <> [ Answered question.qid (Chose "questions") TheUser
                                , stepTook ConfirmQuestions
@@ -418,13 +418,13 @@ spec = describe "State.Protocol.Advice" $ do
                 _ -> False
 
         it "still asks Confirm past the 20th question, and extend grants 20 more" $ do
-            let atQuestion n = runAt (knobs Balanced <> take 11 happyPath <> questioned n)
+            let atQuestion n = runAt (knobs Balanced <> take 14 happyPath <> questioned n)
                 extended = questioned 20 <> [Extended "the user goes on"]
             ( next noFacts (atQuestion 19)
                 , next noFacts (atQuestion 20)
                 , concatMap
                     (spentOf "Questions")
-                    [atQuestion 20, runAt (knobs Balanced <> take 11 happyPath <> extended)]
+                    [atQuestion 20, runAt (knobs Balanced <> take 14 happyPath <> extended)]
                 )
                 `shouldBe` ( Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
                            , Ask Confirm "the presented plan: confirmed, or adjusted, or questions?"
@@ -434,12 +434,12 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "offers extend before the exits once Confirm is answered at the questions' cap"
             $ do
-                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 20)
+                let atCap = runAt (knobs Balanced <> take 14 happyPath <> questioned 20)
                     (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
                     answered =
                         runAt
                             ( knobs Balanced
-                                <> take 11 happyPath
+                                <> take 14 happyPath
                                 <> questioned 20
                                 <> asked
                                 <> [Answered question.qid (Chose "questions") TheUser]
@@ -454,12 +454,12 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "asks Confirm no second time once extend follows its answer at the questions' cap"
             $ do
-                let atCap = runAt (knobs Balanced <> take 11 happyPath <> questioned 20)
+                let atCap = runAt (knobs Balanced <> take 14 happyPath <> questioned 20)
                     (question, asked, _) = byRow atCap Confirm (oneLine "the plan holds?")
                     extended =
                         runAt
                             ( knobs Balanced
-                                <> take 11 happyPath
+                                <> take 14 happyPath
                                 <> questioned 20
                                 <> asked
                                 <> [ Answered question.qid (Chose "questions") TheUser
@@ -478,11 +478,11 @@ spec = describe "State.Protocol.Advice" $ do
             $ do
                 let adjusted =
                         knobs Balanced
-                            <> take 11 happyPath
+                            <> take 14 happyPath
                             <> [stepTook ConfirmAdjusted, stepTook (AdjustDone fewer)]
                 map
                     (replanned . runAt)
-                    [adjusted, adjusted <> take 5 happyPath, adjusted <> take 6 happyPath]
+                    [adjusted, adjusted <> take 7 happyPath, adjusted <> take 8 happyPath]
                     `shouldBe` [[shownFewer], [shownFewer], []]
 
     describe "the architect" $ do
@@ -552,7 +552,7 @@ spec = describe "State.Protocol.Advice" $ do
     it "names a subagent's role with its article" $
         map
             (Text.isPrefixOf "at refactor: a step a refactorer subagent runs")
-            (take 1 (explainedAt (runAt (knobs Balanced <> take 19 happyPath))))
+            (take 1 (explainedAt (runAt (knobs Balanced <> take 23 happyPath))))
             `shouldBe` [True]
 
     it "advises a scoped step's outcomes under their qualified names" $ do
@@ -591,19 +591,19 @@ spec = describe "State.Protocol.Advice" $ do
         it "records the draft PR GitHub already has" $
             due
                 withPr {pr = Just (PullRequest draftPr IsDraft)}
-                (runAt (knobs Balanced <> take 12 happyPath))
+                (runAt (knobs Balanced <> take 15 happyPath))
                 `shouldBe` Just (stepTook (DraftDone draftPr))
 
         it "takes a merged or closed PR on the branch for an old one, not the draft" $
             [ due
                 withPr {pr = Just (PullRequest draftPr over)}
-                (runAt (knobs Balanced <> take 12 happyPath))
+                (runAt (knobs Balanced <> take 15 happyPath))
             | over <- [IsMerged, IsClosed]
             ]
                 `shouldBe` [Nothing, Nothing]
 
         it "waits on CI on the engineer's own PR, by its url" $
-            next withPr (runAt (knobs Balanced <> take 24 happyPath))
+            next withPr (runAt (knobs Balanced <> take 28 happyPath))
                 `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [])))
 
         it "records ready once GitHub says the PR is ready" $
@@ -611,7 +611,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` Just (stepTook (ReadyDone prUrl))
 
         it "asks the user to confirm a user's round's plan, as before targets" $ do
-            let roundAtConfirm = runUnder userRound (knobs Balanced <> take 11 happyPath)
+            let roundAtConfirm = runUnder userRound (knobs Balanced <> take 14 happyPath)
             (due withPr roundAtConfirm, next withPr roundAtConfirm)
                 `shouldSatisfy` \case
                     (Nothing, Ask Confirm _) -> True
@@ -622,7 +622,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ due
                     withPr {pr = Just (PullRequest draftPr IsReady)}
                     (runUnder userRound (knobs Balanced <> take n happyPath))
-              | n <- [12, 25]
+              | n <- [15, 29]
               ]
                 `shouldBe` [Just (stepTook (DraftDone draftPr)), Just (stepTook (ReadySkipped prUrl))]
 
@@ -1336,7 +1336,7 @@ spec = describe "State.Protocol.Advice" $ do
 
         it "hands a Design question back to a parent run" $
             byRow
-                (runUnder child (knobs Balanced <> take 15 happyPath))
+                (runUnder child (knobs Balanced <> take 18 happyPath))
                 Design
                 (oneLine "which store?")
                 `shouldBe` askedUp
@@ -1350,7 +1350,7 @@ spec = describe "State.Protocol.Advice" $ do
             , from <- [start, child]
             , let (_, _, line) =
                     byRow
-                        (runUnder from (knobs fuel <> take 11 happyPath))
+                        (runUnder from (knobs fuel <> take 14 happyPath))
                         Confirm
                         (oneLine "the plan holds?")
             ]
@@ -1371,7 +1371,7 @@ spec = describe "State.Protocol.Advice" $ do
         it
             "sends a question its row answers to the user at once, asked and forwarded: up to a parent from a child"
             $ [ ownAsk state (QId state.run 1) ToUser Pick (oneLine "which rows?") mempty
-              | state <- [atConfirm, runUnder child (knobs Balanced <> take 15 happyPath)]
+              | state <- [atConfirm, runUnder child (knobs Balanced <> take 18 happyPath)]
               ]
                 `shouldBe` [ Right (askedPick confirmStep askUser TheUser)
                            , Right
@@ -1426,8 +1426,8 @@ spec = describe "State.Protocol.Advice" $ do
             Routine
     slicesAwait = StateName "implementers"
     confirmStep = StateName "confirm"
-    atImplement = runAt (knobs Balanced <> take 15 happyPath)
-    atConfirm = runAt (knobs Balanced <> take 11 happyPath)
+    atImplement = runAt (knobs Balanced <> take 18 happyPath)
+    atConfirm = runAt (knobs Balanced <> take 14 happyPath)
     fewer = corrected "fewer files, one module"
     shownFewer = "Re-plan for: fewer files, one module"
     replanned = replanned' g
@@ -1435,7 +1435,7 @@ spec = describe "State.Protocol.Advice" $ do
     spentOf meter state =
         [ line | line <- factLines g noFacts state, (meter <> ": ") `Text.isPrefixOf` line
         ]
-    atRefactor = runAt (knobs Balanced <> take 18 happyPath)
+    atRefactor = runAt (knobs Balanced <> take 22 happyPath)
     -- This many question rounds on the presented plan, each back through present.
     questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
     tenXRun events =
@@ -1493,7 +1493,7 @@ spec = describe "State.Protocol.Advice" $ do
             , "state record gather.interview"
             , "state record gather.research"
             ]
-    atReady = runAt (knobs Balanced <> take 25 happyPath)
+    atReady = runAt (knobs Balanced <> take 29 happyPath)
     -- One review round with a row, fixed, and the next round's rows.
     looped =
         [ stepTook (PickLoop (Picks (Set.singleton (Label "A")) Map.empty))
@@ -1501,7 +1501,7 @@ spec = describe "State.Protocol.Advice" $ do
         , stepTook (ReReviewRows sha)
         ]
     atPick fuel rest =
-        runAt (knobs fuel <> take 20 happyPath <> [stepTook (ReviewRows sha)] <> rest)
+        runAt (knobs fuel <> take 24 happyPath <> [stepTook (ReviewRows sha)] <> rest)
     picked rows = stepTook (PickLoop (Picks (Set.fromList (map Label rows)) Map.empty))
     fixDone = stepTook (FixDone commit)
     fixed = [fixDone, stepTook (ReReviewRows sha)]

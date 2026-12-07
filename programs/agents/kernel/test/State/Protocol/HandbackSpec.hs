@@ -46,6 +46,7 @@ import State.Run.Event qualified as Event
 import State.Run.EventGen (
     fuelSet,
     gapText,
+    genGapLine,
     genOneLine,
     genQuestion,
     genRunId,
@@ -61,9 +62,10 @@ import State.Run.Gap (
     GapArea (..),
     GapKind (Process, Tool),
     GapLine (..),
+    GapSource (Code),
     Severity (Blocker, Papercut),
-    gapTextText,
  )
+import State.Run.Gap qualified as Gap
 import State.Run.RunGen (
     childOf,
     g,
@@ -130,10 +132,10 @@ spec = describe "State.Protocol.Handback" $ do
     it "reads every Gap: line below line 1, list items and indented ones too" $
         (.gaps)
             <$> parseHandback
-                "READY done\nGap: tool papercut slow grep\n- Gap: process blocker no runner\n  * Gap: odd words\n"
+                "READY done\nGap: code tool papercut slow grep\n- Gap: process blocker no runner\n  * Gap: odd words\n"
             `shouldBe` Right
-                [ WellFormed Tool Papercut (gapText "slow grep")
-                , WellFormed Process Blocker (gapText "no runner")
+                [ WellFormed Code Tool Papercut (gapText "slow grep")
+                , WellFormed Gap.Harness Process Blocker (gapText "no runner")
                 , Malformed (gapText "odd words")
                 ]
 
@@ -308,16 +310,22 @@ typing = describe "typeHandback" $ do
     it
         "records each refine pass done on its runner's findings, which open with no token"
         $ [ typed (runAt (fuelSet Balanced : take n happyPath)) role findings
-          | (n, role) <- [(7, "simplify-plan"), (8, "standards-plan"), (9, "align-plan")]
+          | (n, role) <-
+                [ (9, "simplify-plan")
+                , (10, "generalizer")
+                , (11, "standards-plan")
+                , (12, "align-plan")
+                ]
           ]
             `shouldBe` [ Right (Typed [stepTook SimplifyPlanDone] Nothing)
+                       , Right (Typed [stepTook GeneralizePlanDone] Nothing)
                        , Right (Typed [stepTook StandardsPlanDone] Nothing)
                        , Right (Typed [stepTook AlignPlanDone] Nothing)
                        ]
 
     it "records a refine pass done on a NEEDS_DECISION, then triages its decision" $
         typed
-            (runAt (fuelSet Balanced : take 8 happyPath))
+            (runAt (fuelSet Balanced : take 11 happyPath))
             "standards-plan"
             "NEEDS_DECISION keep both?"
             `shouldBe` Right
@@ -343,7 +351,7 @@ typing = describe "typeHandback" $ do
 
     it "leaves a refine pass's BLOCKED to triage alone" $
         typed
-            (runAt (fuelSet Balanced : take 8 happyPath))
+            (runAt (fuelSet Balanced : take 11 happyPath))
             "standards-plan"
             "BLOCKED no access"
             `shouldBe` Right
@@ -356,7 +364,7 @@ typing = describe "typeHandback" $ do
                 )
 
     it "refuses a refine pass's findings from a role that does not run it" $
-        typed (runAt (fuelSet Balanced : take 9 happyPath)) "researcher" findings
+        typed (runAt (fuelSet Balanced : take 12 happyPath)) "researcher" findings
             `shouldSatisfy` isLeft
 
     it "asks a stuck question under the id of the line that asks it" $
@@ -545,18 +553,18 @@ typing = describe "typeHandback" $ do
     atGather = runAt (fuelSet Balanced : take 2 happyPath)
     findings = "| Concern | Finding | Change | Source | Confidence |"
     -- At the slices' await, slice s1's implementer at work.
-    atImplement = runAt (fuelSet Balanced : take 16 happyPath)
+    atImplement = runAt (fuelSet Balanced : take 19 happyPath)
     -- At the slices' await, s1's brief changed while its implementer works on version 1.
     atImplementV2 =
         runAt
             ( fuelSet Balanced
-                : take 16 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
+                : take 19 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
             )
     -- At the slices' await, two implementers at work, one per slice of the plan.
     twoImplementing =
         runAt
             ( fuelSet Balanced
-                : take 13 happyPath
+                : take 16 happyPath
                     <> [ SliceAdded (sliceOf "s1" [])
                        , SliceAdded (sliceOf "s2" [])
                        , stepTook SliceDone
@@ -587,7 +595,7 @@ typing = describe "typeHandback" $ do
             )
     fixEvents =
         fuelSet Balanced
-            : take 20 happyPath
+            : take 24 happyPath
                 <> map
                     (Took mempty)
                     [outcome (ReviewRows sha), outcome (PickLoop (Picks Set.empty Map.empty))]
@@ -653,18 +661,6 @@ genHandback =
             ( Text.unwords
                 <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
             )
-
--- | A @Gap:@ line of either form: a malformed one's first word is no gap kind.
-genGapLine :: Gen GapLine
-genGapLine =
-    Gen.choice
-        [ WellFormed <$> Gen.enumBounded <*> Gen.enumBounded <*> words'
-        , Malformed . gapText . ("about " <>) . gapTextText <$> words'
-        ]
-  where
-    words' =
-        gapText . Text.unwords
-            <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
 
 genToken :: Gen Token
 genToken =

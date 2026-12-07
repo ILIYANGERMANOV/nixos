@@ -1,7 +1,7 @@
 module State.Run.FoldSpec (spec) where
 
 import Control.Monad (foldM, void)
-import Data.Either (isRight)
+import Data.Either (isLeft, isRight)
 import Data.Foldable (for_, toList)
 import Data.List (inits, intercalate)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
@@ -167,6 +167,7 @@ import State.Run.RunGen (
     tenXGraph,
     ticketUrl,
     ticketWritten,
+    toPlan,
     toSlice,
  )
 import State.Run.Tier (Tier (..))
@@ -219,6 +220,7 @@ spec = describe "State.Run.Fold" $ do
                 outcomeEvent
                 -- The engineer's own first review is historical: no flow draws it.
                 [ outcome ResearchHandedBack
+                , outcome DeriskResearchHandedBack
                 , outcome ReviewCodeHandedBack
                 , outcome (ReviewClean sha)
                 , outcome (ReviewRows sha)
@@ -480,7 +482,7 @@ spec = describe "State.Run.Fold" $ do
         -- Drafted, two slices drawn, each implementer sent and handed back done.
         let toImplement =
                 fuelSet Balanced
-                    : take 13 happyPath
+                    : take 16 happyPath
                         <> [ SliceAdded (sliceOf "s1" [])
                            , SliceAdded (sliceOf "s2" [])
                            , stepTook SliceDone
@@ -494,15 +496,26 @@ spec = describe "State.Run.Fold" $ do
             s2 = sliceId "s2"
         it "leaves the await and joins at the merge that settles the last live slice" $
             at (toImplement <> [merged s1, merged s2])
-                `shouldBe` Right (Just (StateName "skip_refactor"))
+                `shouldBe` Right (Just (StateName "cleanup"))
         it "leaves the await at the drop that settles the last live slice" $
             at (toImplement <> [merged s1, SliceDropped s2])
-                `shouldBe` Right (Just (StateName "skip_refactor"))
+                `shouldBe` Right (Just (StateName "cleanup"))
+        it
+            "goes from the slices' join to cleanup at every Fuel, and on to the refactor's choice"
+            $ [ atName <$> replay g (logOf (started :| fuelSet level : take n happyPath))
+              | level <- [minBound .. maxBound]
+              , n <- [21, 22]
+              ]
+                `shouldBe` concat
+                    ( replicate
+                        3
+                        [Right (Just (StateName "cleanup")), Right (Just (StateName "skip_refactor"))]
+                    )
         it "stays at the await while another live slice is unmerged" $
             at (toImplement <> [merged s1])
                 `shouldBe` Right (Just (StateName "implementers"))
         it "stays at slice for a merge before the slices are drawn" $
-            at (take 15 toImplement <> handedBack s1 <> [merged s1])
+            at (take 18 toImplement <> handedBack s1 <> [merged s1])
                 `shouldBe` Right (Just (StateName "slice"))
         it "replays an old log's implement.done after the last merge as a no-op" $
             unseen
@@ -921,6 +934,21 @@ spec = describe "State.Run.Fold" $ do
         event <- forAll (Gen.element (events <> happyPath))
         inScope flow state event === event
 
+    it "a_log_that_traces_traces_the_same_leniently" . hedgehog $ do
+        flow <- forAll (Gen.element [g, tenXGraph])
+        events <- forAll (genAcceptedOn [] flow)
+        let logged = logOf (started :| events)
+        traced <- evalEither (trace flow logged)
+        traceLenient flow logged === Right traced
+
+    -- A step from anywhere in a walk: where it has no edge, the lenient trace drops it.
+    it "a_lenient_trace_never_refuses_for_want_of_an_edge" . hedgehog $ do
+        events <- forAll genCandidate
+        cover 10 "refused" (isLeft (trace g (logOf (started :| events))))
+        case traceLenient g (logOf (started :| events)) of
+            Left (NoEdge at name) -> annotateShow (at, name) >> failure
+            _ -> success
+
     it "every_accepted_log_of_a_scoped_flow_is_a_path" . hedgehog $ do
         AnyFlow f <- forAll (Gen.filter builds genFlow)
         flow <- evalEither (graph f)
@@ -1137,7 +1165,7 @@ spec = describe "State.Run.Fold" $ do
             let gather = spawnedIn "gather" <> [stepTook ResearchHandedBack]
                 gathered =
                     concat (replicate 4 gather)
-                        <> enoughIn "gather"
+                        <> toPlan
                         <> map
                             (Took mempty)
                             ( [outcome (PlanDone "p")]
@@ -1606,12 +1634,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 20 happyPath
+toReview = take 24 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 20 happyPath
+    take 24 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)
@@ -1749,7 +1777,7 @@ gatherBudgets = describe "the gather's choice" $ do
             g
             ( logged
                 Balanced
-                (enoughIn "gather" <> [askAt i Fact | i <- [1 .. 61]])
+                (toPlan <> [askAt i Fact | i <- [1 .. 61]])
             )
             `shouldSatisfy` isRight
 
@@ -1783,7 +1811,7 @@ gatherBudgets = describe "the gather's choice" $ do
                         <> spawns 1
                         <> asks 3 1
                         <> [handedBack, handedBack]
-                        <> enoughIn "gather"
+                        <> toPlan
                     )
                 )
             `shouldBe` Right (Just (StateName "plan"))
@@ -1806,7 +1834,7 @@ gatherBudgets = describe "the gather's choice" $ do
             map
                 (fmap atName . replay g . logged Balanced)
                 [waiting, waiting <> [handedBack], waiting <> [handedBack, notesDone]]
-                `shouldBe` map (Right . Just . StateName) ["gather/researchers", "gather/notes", "plan"]
+                `shouldBe` map (Right . Just . StateName) ["gather/researchers", "gather/notes", "derisk"]
 
     it "refuses the notes while a researcher is open" $
         replay
@@ -1914,9 +1942,43 @@ gatherBudgets = describe "the gather's choice" $ do
                     g
                     ( logged
                         Balanced
-                        (extended <> replicate 20 handedBack <> enoughIn "gather")
+                        (extended <> replicate 20 handedBack <> toPlan)
                     )
                 `shouldBe` Right (Just (StateName "plan"))
+
+    describe "at derisk, after the gather spent all of Balanced's" $ do
+        let derisked events =
+                logged
+                    Balanced
+                    (spent <> replicate 10 handedBack <> enoughIn "gather" <> events)
+            deriskSpawns n =
+                concat
+                    ( replicate
+                        n
+                        [ Took mempty (pickOf "derisk" "research")
+                        , tookIn (scopePath "derisk") DeriskResearchSpawned
+                        , bind
+                        ]
+                    )
+            deriskAsks n =
+                Took mempty (pickOf "derisk" "interview")
+                    : [ Asked
+                            ( Asking
+                                (Question (QId run i) Fact (oneLine "a question"))
+                                (StateName "derisk_interview")
+                                Itself
+                            )
+                            mempty
+                      | i <- [61 .. 60 + n]
+                      ]
+        it
+            "spawns half the gather's 10 researchers and asks half the plan's 20 questions, counted from zero"
+            $ replay g (derisked (deriskSpawns 5 <> deriskAsks 10)) `shouldSatisfy` isRight
+        it "refuses the 6th researcher" $
+            replay g (derisked (deriskSpawns 6))
+                `shouldSatisfy` outOf "Derisk researchers" 5
+        it "refuses the 11th question" $
+            replay g (derisked (deriskAsks 11)) `shouldSatisfy` outOf "Derisk questions" 10
 
     it
         "starts both budgets afresh when the run gathers again after an adjusted plan"
@@ -1924,7 +1986,7 @@ gatherBudgets = describe "the gather's choice" $ do
             let adjusted =
                     spent
                         <> replicate 10 handedBack
-                        <> enoughIn "gather"
+                        <> toPlan
                         <> [stepTook (PlanDone "p")]
                         <> map (Took mempty) refined
                         <> [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
@@ -1936,7 +1998,7 @@ gatherBudgets = describe "the gather's choice" $ do
     it
         "keeps each gap recorded with its line's seq, oldest first, and stays where it is"
         $ do
-            let at = fuelSet Balanced : take 7 happyPath
+            let at = fuelSet Balanced : take 9 happyPath
             fmap
                 (\state -> (state.at, state.gaps))
                 ( replay
@@ -1946,7 +2008,7 @@ gatherBudgets = describe "the gather's choice" $ do
                 `shouldBe` fmap
                     ( \state ->
                         ( state.at
-                        , [(9, Tracked (bareGap "one") Gap.Open), (10, Tracked (bareGap "two") Gap.Open)]
+                        , [(11, Tracked (bareGap "one") Gap.Open), (12, Tracked (bareGap "two") Gap.Open)]
                         )
                     )
                     (replay g (logOf (started :| at)))
@@ -1954,7 +2016,7 @@ gatherBudgets = describe "the gather's choice" $ do
     it "refuses extend outside the gather" $
         replay
             g
-            (logged Balanced (take 13 happyPath <> [Extended "why"]))
+            (logged Balanced (take 16 happyPath <> [Extended "why"]))
             `shouldBe` Left NothingToExtend
   where
     -- Each spawn starts its span next, as the spawn hook logs it: its entry in the ledger.
@@ -2200,7 +2262,7 @@ proposeWalk = describe "the propose block" $ do
             $ atName <$> planned settled fuel [skipOf "refine"]
                 `shouldBe` Right (Just (StateName "present"))
   where
-    toConfirm = take 11 happyPath
+    toConfirm = take 14 happyPath
     -- The engineer's run at its 11th confirm, ten plans adjusted, then these events.
     afterTenAdjusts events =
         replay
@@ -2220,7 +2282,7 @@ proposeWalk = describe "the propose block" $ do
             g
             ( logOf
                 ( Started (startOf Engineer principal) :| fuelSet fuel
-                    : take 6 happyPath <> map (Took mempty) outcomes
+                    : take 8 happyPath <> map (Took mempty) outcomes
                 )
             )
 
@@ -2258,15 +2320,24 @@ tenXRounds = describe "the 10x's rounds" $ do
             engineerRun (ByRole parent OwnPr ChildConfirms) fuel
                 `shouldBe` Left (NotSkippable "ready")
 
-    it "ends a run whose tasks merged by merge done" $
-        (.at)
+    it "triages the run's gaps once its tasks merged by merge done" $
+        atName
             <$> tenXRun
                 (settled (plainTask "t1" []) (Merged pr) <> [stepTook (MergeDone engineers pr)])
+            `shouldBe` Right (Just (StateName "gaps"))
+
+    it "ends a run whose tasks merged by merge done, then gaps done" $
+        (.at)
+            <$> tenXRun
+                ( settled (plainTask "t1" []) (Merged pr)
+                    <> [stepTook (MergeDone engineers pr), stepTook GapsDone]
+                )
             `shouldBe` Right Out
 
-    it "ends a run whose tasks are only kept by merge done" $
+    it "ends a run whose tasks are only kept by merge done, then gaps done" $
         (.at)
-            <$> tenXRun (settled onPr (Kept pr) <> [stepTook (MergeDone engineers pr)])
+            <$> tenXRun
+                (settled onPr (Kept pr) <> [stepTook (MergeDone engineers pr), stepTook GapsDone])
             `shouldBe` Right Out
 
     it "goes back to gather at a fresh round by next_round" $
@@ -2322,7 +2393,7 @@ tenXRounds = describe "the 10x's rounds" $ do
 
     it "refuses the next round's task under the id of the round before's" $
         tenXRun (round1 <> agreedOn "t1")
-            `shouldBe` Left (FanRefused (Task.Taken t1 103))
+            `shouldBe` Left (FanRefused (Task.Taken t1 106))
 
     it "refuses to keep an ordinary task's PR" $
         tenXRun (toEngineers (plainTask "t1" []) <> [TaskMoved (refTo "t1") (Kept pr)])
@@ -2357,7 +2428,8 @@ tenXRounds = describe "the 10x's rounds" $ do
             g
             ( logOf
                 ( Started (startOf Engineer principal) :| fuelSet fuel
-                    : init happyPath <> [stepTook (ReadySkipped pr)]
+                    : take (length happyPath - 2) happyPath
+                        <> [stepTook (ReadySkipped pr), stepTook GapsDone]
                 )
             )
     tenXRun events =
@@ -2374,7 +2446,7 @@ tenXRounds = describe "the 10x's rounds" $ do
                ]
     planned = confirmed <> [stepTook (BreakdownDone engineers (listedOf (onPr :| [])))]
     confirmed =
-        enoughIn "gather"
+        toPlan
             <> [stepTook (PlanDone "p")]
             <> map (Took mempty) refined
             <> [stepTook ConfirmConfirmed]

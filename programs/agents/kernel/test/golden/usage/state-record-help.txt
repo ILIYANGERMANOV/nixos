@@ -6,7 +6,7 @@ Available options:
   -h,--help                Show this help text
 
 Available commands:
-  gap                      <text> [--kind
+  gap                      <text> --source <harness|code|setup> [--kind
                            <kernel|prose|tool|permission|ci|process|other>]
                            [--severity <blocker|slowdown|papercut>] [--area
                            <area>] [--evidence <run:seq|url>]...
@@ -17,12 +17,17 @@ Available commands:
   research.spawned         no arguments
   research.handed_back     no arguments
   interview.asked          no arguments
+  derisk_research.spawned  no arguments
+  derisk_research.handed_back
+                           no arguments
+  derisk_interview.asked   no arguments
   discuss.asked            no arguments
   notes.done               no arguments
   fuel.set                 <fuel>
   extend                   <why>
   plan.done                <path>
   simplify_plan.done       no arguments
+  generalize_plan.done     no arguments
   standards_plan.done      no arguments
   align_plan.done          no arguments
   present.done             no arguments
@@ -32,6 +37,7 @@ Available commands:
   adjust.done              <correction>
   draft.done               <pr-url> <base> <branch>
   slice.done               no arguments
+  cleanup.done             no arguments
   refactor.done            no arguments
   pick.final               [--row <label>]... [--verdict
                            R<number>=<met|not-met|unverified>]...
@@ -54,6 +60,7 @@ Available commands:
   fix_pr.done              no arguments
   ready.done               <pr-url>
   ready.skipped            <pr-url>
+  gaps.done                no arguments
   ticket.written           <url>
   explain.done             no arguments
   doc.written              <path>
@@ -74,6 +81,9 @@ Available commands:
   gather.enough            no arguments
   gather.research          no arguments
   gather.interview         no arguments
+  derisk.enough            no arguments
+  derisk.research          no arguments
+  derisk.interview         no arguments
   skip_refine.skip         no arguments
   skip_refine.run          no arguments
   skip_refactor.skip       no arguments

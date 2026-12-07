@@ -54,7 +54,9 @@
       "spawn:align-plan"
       "spawn:checker"
       "spawn:ci-fixer"
+      "spawn:cleaner"
       "spawn:fixer"
+      "spawn:generalizer"
       "spawn:implementer"
       "spawn:pr-describer"
       "spawn:pr-simplifier"
@@ -168,6 +170,20 @@
     skills = [ ];
     operations = [ ];
     prose = [ "topics/engineering.md" ];
+  };
+  cleaner = {
+    capabilities = [
+      "read"
+      "edit"
+      "shell"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/building.md"
+      "topics/engineering.md"
+      "topics/glossary.md"
+    ];
   };
   refactorer = {
     capabilities = [
@@ -386,6 +402,21 @@
       "topics/glossary.md"
     ];
   };
+  skeptic = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   spike = {
     capabilities = [
       "read"
@@ -403,6 +434,21 @@
     ];
   };
   standards-plan = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  generalizer = {
     capabilities = [
       "read"
       "shell"

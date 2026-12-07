@@ -16,28 +16,42 @@ import Data.Projection.Tasks qualified as Tasks
 import Data.Projection.Views (views)
 import State.Role (graphOf)
 import State.Run.Event (Envelope (..), Start (..), runFlowName)
-import State.Run.Fold (RunState, runStart, trace)
+import State.Run.Fold (RunState, runStart, trace, traceLenient)
 
-groups :: [(Projection, NonEmpty (Envelope, RunState) -> [Insert])]
+groups :: [(Projection, Reads, NonEmpty (Envelope, RunState) -> [Insert])]
 groups =
-    [ (Runs.projection, Runs.rows)
-    , (Tasks.projection, Tasks.rows)
-    , (Questions.projection, Questions.rows)
-    , (Gaps.projection, Gaps.rows)
-    , (Context.projection, Context.rows)
-    , (Spans.projection, Spans.rows)
-    , (Feedback.projection, Feedback.rows)
+    [ (Runs.projection, StepsToo, Runs.rows)
+    , (Tasks.projection, StepsToo, Tasks.rows)
+    , (Questions.projection, GraphFree, Questions.rows)
+    , (Gaps.projection, GraphFree, Gaps.rows)
+    , (Context.projection, StepsToo, Context.rows)
+    , (Spans.projection, GraphFree, Spans.rows)
+    , (Feedback.projection, GraphFree, Feedback.rows)
     ]
 
+{- | What a group's rows read of a trace: lines that need no edge of the
+flow's graph alone, which a log the graph has changed under since still
+tells ('traceLenient'), or where the run is and what its steps decided too.
+-}
+data Reads = GraphFree | StepsToo
+
 projections :: [Projection]
-projections = map fst groups
+projections = [projection | (projection, _, _) <- groups]
 
 {- | A run's rows in every projection, from its log as the fold reads it,
-under the flow its first line starts: none for a log the fold refuses.
+under the flow its first line starts. A log the fold refuses has rows in
+the 'GraphFree' groups alone, from its lenient trace: none if that refuses too.
 -}
 rows :: NonEmpty Envelope -> [Insert]
 rows logged@(first :| _) = case runStart first.event of
     Nothing -> []
-    Just start -> case trace (graphOf (runFlowName start.flow)) logged of
-        Left _ -> []
-        Right lines' -> concatMap (\(_, rowsOf) -> rowsOf lines') groups
+    Just start ->
+        let g = graphOf (runFlowName start.flow)
+         in case trace g logged of
+                Right lines' -> concat [rowsOf lines' | (_, _, rowsOf) <- groups]
+                Left _ -> either (const []) graphFreeRows (traceLenient g logged)
+  where
+    graphFreeRows lines' = concat [rowsOf lines' | (_, needs, rowsOf) <- groups, graphFree needs]
+    graphFree = \case
+        GraphFree -> True
+        StepsToo -> False

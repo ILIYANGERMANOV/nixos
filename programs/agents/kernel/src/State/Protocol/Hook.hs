@@ -986,6 +986,8 @@ opening scope l s = case l of
     GatherLayer -> case s of
         Gather.Research -> Just (tookIn scope Gather.ResearchSpawned)
         Gather.Interview -> Nothing
+        Gather.DeriskResearch -> Just (tookIn scope Gather.DeriskResearchSpawned)
+        Gather.DeriskInterview -> Nothing
         Gather.Discuss -> Nothing
         Gather.Notes -> Nothing
     PlanLayer -> Nothing
@@ -1047,15 +1049,16 @@ boundBranch envelopes = case [ draft.branch
 
 {- | The warning on a spawn off the advice: a flow role whose family is
 neither the advised role's nor one spawned beside it. Implementer slices run one after
-another, so at the slices' await or the refactor a slice's implementer
-spawns while the advice names another slice's merge or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
+another, so at the slices' await, the cleanup or the refactor a slice's implementer
+spawns while the advice names another slice's merge, the cleaner or the refactorer. A role outside the flows (Explore, Plan) is no step of the run.
 -}
 offAdvice :: Steps -> Node -> AgentRole -> AgentRole -> Maybe Text
 offAdvice steps at advised spawned
     | not (inFlows steps spawned) = Nothing
     | family == familyOf steps advised || spawnedBeside steps spawned = Nothing
     | family == Fan.implementer
-        && atStep [namedState Fan.implementers, stepName Build.Refactor] =
+        && atStep
+            [namedState Fan.implementers, stepName Build.Cleanup, stepName Build.Refactor] =
         Nothing
     | otherwise =
         Just

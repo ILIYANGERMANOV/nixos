@@ -536,7 +536,11 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
                 ]
                 $ \words' ->
                     void . succeeded
-                        =<< state world (["record", "gap", "--kind", "kernel", "--severity"] <> words')
+                        =<< state
+                            world
+                            ( ["record", "gap", "--source", "harness", "--kind", "kernel", "--severity"]
+                                <> words'
+                            )
             for_
                 [ ["gap", "fixed", gapAt 1, "--pr", pr]
                 , ["gap", "proposed", gapAt 2, "--pr", pr]
@@ -546,8 +550,8 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
             out <- succeeded =<< state world ["resume"]
             takeWhile (/= "") (dropWhile (not . ("open gaps" `Text.isPrefixOf`)) out)
                 `shouldBe` [ "open gaps (4, 2 blocker):"
-                           , "  " <> gapAt 2 <> " kernel blocker \"b proposed\""
-                           , "  " <> gapAt 4 <> " kernel blocker \"b open\""
+                           , "  " <> gapAt 2 <> " harness kernel blocker \"b proposed\""
+                           , "  " <> gapAt 4 <> " harness kernel blocker \"b open\""
                            , "  ... 2 more, none a blocker: state show"
                            ]
 
@@ -787,7 +791,7 @@ loggedRun ops = do
                 state
                     world
                     (reviewedHandover "s")
-            Gap -> state world ["record", "gap", "a", "gap"]
+            Gap -> state world ["record", "gap", "--source", "harness", "a", "gap"]
             Later -> do
                 modifyIORef' world (\w -> w {clock = addUTCTime 61 w.clock})
                 state world ["note", "--tier", "useful", "--topic", "live", "later"]

@@ -45,6 +45,8 @@ import State.Run.Gap (
     Tracked (..),
     gapAreaText,
     gapKindText,
+    gapSourceMeaning,
+    gapSourceText,
     gapTextText,
     openCase,
     severityMeaning,
@@ -57,7 +59,7 @@ projection :: Projection
 projection =
     Projection
         { name = "gaps"
-        , version = 1
+        , version = 2
         , tables = gaps :| [gapEvidence]
         }
 
@@ -101,6 +103,7 @@ gapInsert row =
         "gaps"
         ( ("run_id", runIdValue row.runId)
             :| [ ("id", integer row.id)
+               , ("source", SqlText (gapSourceText gap.source))
                , ("kind", SqlText (gapKindText gap.kind))
                , ("severity", SqlText (severityText gap.severity))
                , ("area", SqlText (gapAreaText gap.area))
@@ -149,6 +152,15 @@ gaps =
         , "  run_id          TEXT    NOT NULL REFERENCES runs (id),"
         , "  -- The seq of the gap event."
         , "  id              INTEGER NOT NULL,"
+        , "  -- Who owns the fix: the newest source the run named. "
+            <> Text.unwords
+                [ gapSourceText s <> ": " <> gapSourceMeaning s <> "."
+                | s <- [minBound .. maxBound]
+                ]
+        , "  source          TEXT    NOT NULL"
+        , "                  CONSTRAINT gaps_source_enum CHECK (source IN "
+            <> spellings gapSourceText
+            <> "),"
         , "  -- Which part of the harness the gap is in."
         , "  kind            TEXT    NOT NULL"
         , "                  CONSTRAINT gaps_kind_enum CHECK ("

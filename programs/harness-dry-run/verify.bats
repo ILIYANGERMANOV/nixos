@@ -34,6 +34,7 @@ handed_over_and_relayed() {
 finished() {
   state override ready "the test skips the flow" >/dev/null
   state record ready.done https://github.com/harness-dry-run/toy/pull/1 >/dev/null
+  state record gaps.done >/dev/null
 }
 
 # A branch on the origin whose hello.txt holds $1.
@@ -223,6 +224,7 @@ the_rest_merged() {
   state epic ready toy --pr https://github.com/harness-dry-run/toy/pull/3 >/dev/null
   state epic merged toy >/dev/null
   state record merge.done https://github.com/harness-dry-run/toy/pull/3 >/dev/null
+  state record gaps.done >/dev/null
   toy_pushed_to epic/toy main
   pr 1 MERGED "Adds hello.txt."
   pr 2 MERGED $'Adds bye.txt.\n\n## Decided without you\n\n- **IMPORTANT: bye.txt - the goal flags it**'

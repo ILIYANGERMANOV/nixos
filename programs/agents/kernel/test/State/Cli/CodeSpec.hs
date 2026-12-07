@@ -346,6 +346,7 @@ samplesWith :: Ids -> [CommandRefusal]
 samplesWith given =
     constructorSamples given
         <> childVariants given
+        <> sourceVariants given
         <> reviewerVariants given
         <> noneOpen given
 
@@ -355,6 +356,10 @@ childVariants given =
     [ FoldRefused
         (FanRefused (Task.WorkRefused (Work.ChildAtWork given.task given.run)))
     ]
+
+-- | The refusals that share a code with a constructor sample: a gap's source on a seq that is no gap is @unknown_gap@.
+sourceVariants :: Ids -> [CommandRefusal]
+sourceVariants given = [FoldRefused (UnknownGap 5 (Gap.Sources Gap.Code) [EventRef given.run 4])]
 
 {- | One refusal per constructor, in declaration order, but a fan-out's in
 the order the golden first listed them, each new one after them. A constructor added
@@ -464,9 +469,9 @@ constructorSamples given =
         , VoidBreaks 4 (BreaksAt 5 StartedTwice)
         , UnknownGap
             5
-            (Gap.Close (Gap.WontFix (oneLine "it's out of scope")))
+            (Gap.Moves (Gap.Close (Gap.WontFix (oneLine "it's out of scope"))))
             [EventRef run 4]
-        , GapClosed (EventRef run 5) (Gap.WontFix (oneLine "out of scope"))
+        , GapClosed (EventRef run 5) Gap.Code (Gap.WontFix (oneLine "out of scope"))
         , SpanNotOpen (SpanId 6)
         , EpicRefused (Epic.EpicExists epic)
         , EpicRefused (Epic.EpicNotOpen epic)
@@ -501,7 +506,7 @@ reviewerVariants given =
 noneOpen :: Ids -> [CommandRefusal]
 noneOpen given =
     [ FoldRefused
-        (UnknownGap 5 (Gap.Propose (uri "https://github.com/o/r/pull/7")) [])
+        (UnknownGap 5 (Gap.Moves (Gap.Propose (uri "https://github.com/o/r/pull/7"))) [])
     , FoldRefused (NoActiveInstruction 7 GoalInstruction [])
     , FoldRefused (NoOpenNeed 8 [])
     , OutsideRunTree (EventRef given.run 10) (runId "a1b2") []

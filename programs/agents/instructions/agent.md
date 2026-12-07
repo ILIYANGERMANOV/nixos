@@ -23,12 +23,16 @@ gets its Fuel rows.
 
 ## Gaps
 
-A gap is a flaw you hit in the flow, its prose or its tools. Hand back each
-one as its own line after line 1, so the run logs it and the next agent does
-not hit it. The kind names the part at fault. The severity says how much it
-hurt.
+A gap is a flaw you hit in the harness, the project's code or its setup.
+Hand back each one as its own line after line 1, so the run logs it and the
+next agent does not hit it. The source names who owns the fix. The kind
+names the part at fault. The severity says how much it hurt.
 
-`Gap: <kind> <severity> <text>, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`
+`Gap: <source> <kind> <severity> <text>, source harness|code|setup, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`
+
+- `harness`: the agent harness: its flow, prose, tools and hooks.
+- `code`: the project's own code.
+- `setup`: the project's tooling, CI and environment.
 
 - `blocker`: the run could not go on.
 - `slowdown`: it cost time or tokens.

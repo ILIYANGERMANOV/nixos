@@ -720,10 +720,13 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         GatherLayer -> case s of
             Gather.Research -> tokened (took Gather.ResearchHandedBack)
             Gather.Interview -> inline s
+            Gather.DeriskResearch -> tokened (took Gather.DeriskResearchHandedBack)
+            Gather.DeriskInterview -> inline s
             Gather.Discuss -> inline s
             Gather.Notes -> inline s
         PlanLayer -> case s of
             Plan.SimplifyP -> reported (took SimplifyPlanDone)
+            Plan.GeneralizeP -> reported (took GeneralizePlanDone)
             Plan.StandardsP -> reported (took StandardsPlanDone)
             Plan.AlignP -> reported (took AlignPlanDone)
             Plan.PlanS -> inline s
@@ -734,6 +737,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             -- A forked child: a hand-back ends its slice's worker alone ('sliceEnded'), and the slices' await moves on by itself.
             Build.ImplementSlice -> tokened (Right [])
             Build.Implement -> inline s
+            Build.Cleanup -> tokened (took . CleanupDone =<< atHead)
             Build.Refactor -> tokened (took . RefactorDone =<< atHead)
             Build.Draft -> inline s
             Build.SliceS -> inline s
@@ -766,6 +770,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Ship.FixPR -> tokened (took . FixPrDone =<< atHead)
             Ship.AwaitCi -> inline s
             Ship.Ready -> inline s
+            Ship.Gaps -> inline s
         TicketLayer -> case s of
             Ticket.WriteTicket -> inline s
             Ticket.Explain -> inline s

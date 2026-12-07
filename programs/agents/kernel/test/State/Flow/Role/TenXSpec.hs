@@ -29,10 +29,11 @@ spec = describe "State.Flow.Role.TenX" $ do
 
     {- The steps #351's Keep law names run inside each engineer, whose own spec
     holds them: here no level may skip the await of the engineers, nor
-    the merge their PRs end in.
+    the merge their PRs end in, nor the run's closing @gaps@ (#622).
     -}
     it "no_mode_skips_kept_steps" $
-        skipsKept (graph tenX) (map StateName ["engineers", "merge"]) `shouldBe` []
+        skipsKept (graph tenX) (map StateName ["engineers", "merge", "gaps"])
+            `shouldBe` []
 
     {- The term holds the fork's body as a task's default flow; each child runs its own task's.
     The registry roots it under its principal; forked, its questions go up to the 10x.
