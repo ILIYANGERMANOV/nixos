@@ -2,10 +2,6 @@
 
 One merge at a time. A wake only says where to look: re-read everything live.
 
-Under a parent, `state next` at merge hands back `AWAIT merge <PR>...`. The
-top merges each by this loop, then resumes that child with "Merged `<PR>`.":
-the child runs `state record task <id> merged <PR>`, then `state next`.
-
 ## Read
 
 ```sh
@@ -77,11 +73,10 @@ GitHub sends no webhook when a base advance makes a PR conflict, so check it
 yourself:
 
 1. Confirm `state` is `MERGED`. `state record task <id> merged <url>`, notify;
-   a PR from a child's `AWAIT merge`: resume that child, as above. A task
-   based on the merged one now builds on that one's base:
-   `state task change <id> --base <base>`, `<base>` as
-   `on_default`, `on_epic:<name>` or `on_task:<task>`, `<task>` any task; a
-   cycle is refused `task_cycle`. Its open PR still targets the merged branch: retarget it,
+   a PR from a child's `AWAIT merge`: resume that child with "Merged
+   `<PR>`.", and it runs `state record task <id> merged <PR>`, then
+   `state next`. A task based on the merged one now builds on that one's
+   base: `state task change <id> --base <base>`. Its open PR still targets the merged branch: retarget it,
    `gh pr edit <n> --base <branch>`, `<branch>` the new base's branch.
 2. `git -C <clone> worktree remove <path>`, then
    `git -C <clone> branch -D <branch>`, with `<clone>` as `references/brief.md`
