@@ -77,6 +77,34 @@ let
       }
     ];
   };
+  # Each profile's readers may read base's skills and its own. The shared
+  # prose runs in every flavor, so it is base's reader: its fragments,
+  # topics.engineering's source included, live under these folders.
+  skillReadsLib = import ./lib/passes/skill-reads.nix {
+    inherit pkgs lib;
+    profiles = lib.mapAttrsToList (
+      name: profile:
+      let
+        dirs = map (skill: skills.all.${skill});
+        own = lib.subtractLists profiles.base.skills profile.skills;
+        inherit (profile.instructions) forAll forLead forRole;
+      in
+      {
+        profile = name;
+        installed = profiles.base.skills ++ own;
+        readers =
+          if name == "base" then
+            [
+              ./instructions
+              ./roles
+              ./flows
+            ]
+            ++ dirs profile.skills
+          else
+            map (fragment: fragment.file) (forAll ++ forLead ++ forRole) ++ dirs own;
+      }
+    ) profiles;
+  };
   glossaryLib = import ./lib/passes/glossary.nix {
     inherit pkgs lib;
     file = ./instructions/topics/glossary.md;
@@ -460,6 +488,10 @@ in
     {
       name = "sections";
       path = sectionsLib.check;
+    }
+    {
+      name = "skill-reads";
+      path = skillReadsLib.check;
     }
     {
       name = "glossary";
