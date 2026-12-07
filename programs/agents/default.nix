@@ -202,8 +202,6 @@ let
           phrases = [ phrase.delegated ];
         }
       ];
-      # Empty: no file restates an owned phrase. A change that cannot remove a
-      # restatement yet parks it here with the task that will.
       allowed = [ ];
     };
   budget = import ./lib/passes/budget.nix {

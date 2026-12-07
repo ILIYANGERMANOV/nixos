@@ -13,7 +13,7 @@ task PR's body, and the code at that rev where a body was silent.
 |---|---|---|
 | `fixed` | the cause is gone: code, kernel output or the contradicting prose changed | task, PR |
 | `fixed_in_prose` | the code that showed it is unchanged; the prose now steers agents around it | task, PR, note |
-| `partial` | part fixed, part open | task, PR, note (what is open), issue |
+| `partial` | part fixed, part open | task, PR, note (what is open and why) |
 | `wont_fix` | left as is on purpose | note (why) |
 | `open` | not fixed | note (why), issue |
 
@@ -40,7 +40,7 @@ Totals: 50 `fixed`, 4 `fixed_in_prose`, 1 `partial`, 1 `wont_fix`, 7
 |--:|---|---|---|---|---|---|---|
 | 21 | A, D | the R0 brief asked for local check results that pr-description drops | `wont_fix` | p8 | [#707][707] | marked wont_fix before the epic; p8 keeps check results out of the PR body by design: CI and review show them | - |
 | 55 | A | spawn_delegates advice offers `state brief 10x` to the architect | `fixed` | k3 | [#646][646] | - | - |
-| 77 | A | fixer hand-back unrecorded; the fixer brief never names the Touches vocabulary | `partial` | k6 | [#712][712] | fixed: the fixer rule names the Touches line. Open: the "hand-back unrecorded" half has no repro ([#712][712] Known gaps) | none: no repro |
+| 77 | A | fixer hand-back unrecorded; the fixer brief never names the Touches vocabulary | `partial` | k6 | [#712][712] | fixed: the fixer rule names the Touches line. Open: the "hand-back unrecorded" half has no repro ([#712][712] Known gaps) | - |
 | 1938 | A | architect advice spawns review-lead `background: no` while the task says background | `fixed` | k4 | [#628][628] | - | - |
 | 1939 | A | `HANDBACK AWAIT ci` listed under "a step you run" | `fixed` | k3 | [#646][646] | - | - |
 | 1940 | A | init refusal names the wrong flow's notes path | `fixed` | k3 | [#646][646] | - | - |
