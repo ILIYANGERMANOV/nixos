@@ -23,7 +23,7 @@ included). Wait in the foreground instead.
 Ending your turn ends the run. So never end it while work remains.
 
 - Wait for workers and children in the foreground, not by ending the turn.
-- Wait on CI with `gh pr checks <n> --watch` in the foreground. The wait
+- Wait on CI as lead.md's CI wait rule says, in the foreground. The wait
   guard lets the lead do this, but denies a loop around `sleep`.
 - A step you cannot finish: record why with `state`, then go on.
 

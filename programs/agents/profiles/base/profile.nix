@@ -9,6 +9,7 @@
   ctx,
   state,
   vale-house,
+  pr-ci-wait,
   ast-grep,
 }:
 {
@@ -55,12 +56,14 @@
   # Chromium, viem and the qa-wallet helper) and `qa-mp4` (ffmpeg), `ctx`, the
   # review diff in a cached folder, `state`, the engineer flow's event log,
   # `vale-house`, vale with the house style for prose (programs/agents/vale),
-  # and `ast-grep`, structural code search and rewrite.
+  # `pr-ci-wait`, the lead's CI wait on a PR, and `ast-grep`, structural code
+  # search and rewrite.
   runtime = [
     qa
     ctx
     state
     vale-house
+    pr-ci-wait
     ast-grep
   ];
   # /qa's wallet key, handed out as the decrypted file's PATH for qa-wallet to

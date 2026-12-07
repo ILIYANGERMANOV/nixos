@@ -48,9 +48,10 @@ model-invocable skill listing and each rendered subagent's frontmatter.
 The factory's `skillOverrides` hides bundled and claude.ai-synced skills by
 explicit name, `user-invocable-only` so `/name` still works, and
 `disableClaudeAiConnectors` drops the Claude Docs connector. Both are measured
-choices: none was used. `claude-code-remote` is not a connector, so `add_repo`
-and `subscribe_pr_activity` stay. `checks.claude-config` fails if a catalog
-skill lands on the hidden list.
+choices: none was used. `claude-code-remote` is not a connector: Remote
+Control's bridge mounts it. Its tools, unused, are denied with
+`mcp__claude-code-remote__*`, appended to the base deny list. `checks.claude-config`
+fails if a catalog skill lands on the hidden list or that deny is missing.
 
 ### Subagents
 

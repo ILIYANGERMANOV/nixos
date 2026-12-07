@@ -169,6 +169,9 @@ pkgs.runCommand "claude-config-check"
         check_hooks ${name} ${file}
       '') flavorSettings
     )}
+    # The factory runs under Remote Control: its bridge's MCP tools are denied.
+    jq -e '.permissions.deny | index("mcp__claude-code-remote__*")' ${flavorSettings.claude-factory} >/dev/null ||
+      { echo "claude-factory settings: claude-code-remote is not denied" >&2; exit 1; }
     ${lib.concatStrings (
       lib.mapAttrsToList (name: file: ''
         grep -q '^# Engineering$' ${file} ||
