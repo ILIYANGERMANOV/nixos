@@ -140,6 +140,7 @@ import State.Cli.Command (
     refusedNote,
     reopenInit,
     reopenedAlready,
+    rerunWith,
     resumeInit,
     retryOf,
     reviewInitFix,
@@ -4524,7 +4525,7 @@ noRunAware argv act =
         Left failure
             | failure == noRun ->
                 Left . (\unbound -> failure {fixes = Route.initFixes unbound})
-                    <$> unboundHere ("state " <> Text.unwords (map shellWord argv))
+                    <$> unboundHere (rerunWith [] argv)
         result -> pure result
 
 -- | What the session knows with no run here, for this command ('Route.Unbound').

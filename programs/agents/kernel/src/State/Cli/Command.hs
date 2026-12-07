@@ -35,6 +35,7 @@ module State.Cli.Command (
     sqlText,
     resumeInit,
     reopenInit,
+    rerunWith,
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
