@@ -59,6 +59,7 @@ module State.Run.Work.Task (
     pullRequest,
     statePr,
     saidPr,
+    prWord,
     finishedPrs,
     mergesAwaited,
     ciAwaited,
@@ -70,7 +71,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
@@ -492,9 +493,13 @@ statePr = \case
 
 -- | The PR a child's READY names, when its summary opens on one.
 saidPr :: OneLine -> Maybe Url
-saidPr summary = case Text.words (oneLineText summary) of
-    pr : _ | "https://" `Text.isPrefixOf` pr -> Just (Url pr)
-    _ -> Nothing
+saidPr summary = prWord =<< listToMaybe (Text.words (oneLineText summary))
+
+-- | A word of a child's hand-back that names a PR: its url.
+prWord :: Text -> Maybe Url
+prWord word
+    | "https://" `Text.isPrefixOf` word = Just (Url word)
+    | otherwise = Nothing
 
 -- | The PR each child that finished last named, oldest child first.
 finishedPrs :: TaskWork -> [Url]

@@ -15,7 +15,6 @@ import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import State.Category.Effect (Waiting (..))
 import State.Category.Fuel (Fuel (..))
 import State.Category.Graph (Node (..), OpenGraph, placeName, places)
 import State.Category.Path (forkPasses, joinPasses)
@@ -27,9 +26,11 @@ import State.Protocol.Advice (
     Action (..),
     Advice,
     Assignment (..),
+    Awaited (..),
     End (..),
     Expected,
     Facts (..),
+    Prs (..),
     advise,
     deliver,
     expected,
@@ -362,7 +363,7 @@ arms =
     , Triage question ForwardsOnly
     , AwaitAnswer question
     , OnHold question (oneLine "the plan waits on it")
-    , AwaitOn Ci "https://pr/1"
+    , AwaitOn (CiOn (PrsKnown (Url "https://pr/1" :| [])))
     , Resume (runId "c1") "with the answer to c1:1: postgres"
     , TriageStop (runId "c1") (Just (TaskId "t1")) (Stop Blocked "no access")
     , TriageHandback (AgentRole "implementer") (oneLine "FAILED tests red")

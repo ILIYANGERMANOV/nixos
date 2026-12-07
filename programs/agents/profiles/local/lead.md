@@ -1,6 +1,6 @@
 # 10x-engineer on this machine
 
-- This machine has no `add_repo` or `PushNotification`: skip them.
+- This machine has no `PushNotification`: skip it.
 - Never run `gh pr merge` and never push to `epic/*`. The user merges. Their
   message "merged #n" is merge.md's "PR merged by hand" wake.
 - No epics. A task that depends on another is stacked: its base branch, in the

@@ -51,7 +51,7 @@ facts inline, large content as the command that loads it.
 
 **Wake**:
 An event that resumes a lead after it ended its turn: a hand-back, a CI
-result or PR activity.
+result or the user's message.
 
 **Child run**:
 A run that a step of another run starts, such as each task's engineer run

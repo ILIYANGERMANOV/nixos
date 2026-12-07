@@ -54,11 +54,8 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   confirm. Under a parent, questions still go up.
 - **You never implement.** Research, spikes, engineers, fixers and audits are
   subagents. You plan, triage, ask and merge.
-- **Only you own wakes.** A subagent cannot receive one. `add_repo`,
-  `subscribe_pr_activity`, CI waits, user questions, `PushNotification` and
-  `gh pr merge` stay here. A session without `add_repo` or
-  `subscribe_pr_activity` skips `add_repo` and waits on CI by your
-  instructions' fallback. It never asks the user about either.
+- **Only you own wakes.** A subagent cannot receive one. CI waits, user
+  questions, `PushNotification` and `gh pr merge` stay here.
 - **Under a parent**, your brief's `state init` line naming a `--parent`, or
   `--child` as a subagent: no wakes, no merges, no user questions, Confirm's
   included (`state next` hands it up), no READY notify, no review queue. Spawn
@@ -105,7 +102,7 @@ Intake -> Gather -> Propose the breakdown -> user confirms
   | `RESUME <child> with the answer to <qid>: <answer>`, or a fresh agent | Engineers: Resume |
   | `AWAIT ci <PR>...` | Engineers: CI |
   | `AWAIT children: tasks <task>...` | end the turn: a hand-back wakes you |
-  | `AWAIT merge tasks <task>...`, `AWAIT merge <PR>...` | Merge: the merge loop, now for an epic child, else on each approval wake; a PR is a child's |
+  | `AWAIT merge tasks <task>...`, `AWAIT merge <PR>...` | Merge: the merge loop, now for an epic child, else at each wake; a PR is a child's |
   | `triage: <status>`, `RUN state ask ... - triage:` | Failures |
 
   A child's `state` records its hand-back in your run; `state next` names
@@ -174,8 +171,7 @@ at `gather`, past `fuel`: record no `fuel.set`. Under a parent, run your brief's
 `state init` line as written, in its worktree, instead; your Fuel is the task's.
 Spawned with no such line, add `--child` to yours.
 
-Once per repo, before anything reads it: `add_repo` with `access: "read"` as
-your instructions say, then, as this run's own step, `git clone` its SSH URL
+Once per repo, before anything reads it, as this run's own step: `git clone` its SSH URL
 into `~/repos/<repo>` if missing. A bare repo name takes the owner the user
 gave, else the one the run's other repos share, else ask: `gh repo view` alone
 resolves it to the bot. A clone there of another owner's repo is a blocker:
@@ -368,23 +364,19 @@ take fresh ids: an id the run ever used, dropped included, is refused.
 `state brief engineer --task <id>` and spawn as `state next` says. Its READY
 keeps the PR.
 
-**CI.** A child's `AWAIT ci <PR>`: `subscribe_pr_activity`, then
-`gh pr checks <n> --repo <owner>/<repo>` once, since events before the
-subscription never arrive. Pending: end the turn. On the CI wake, `state next`
+**CI.** A child's `AWAIT ci <PR>`: wait on each PR as your instructions'
+CI wait says, then end the turn. On the CI wake, `state next`
 prints no `RESUME`: resume the child as Resume does, `state record resumed`
 first: "CI finished on `<PR>`." It records green or red, fixes red itself
 and, green, runs `gh pr ready`. Resumed with "CI finished" under a parent, do
 the same for the child that awaits it, in the foreground: unrecorded,
-`state next` hands back `AWAIT ci` again. A refused subscription, or one saying another
-agent already watches the PR, delivers no events: follow your instructions'
-fallback, and tell the user now and in the queue that this PR gives no
-approval wake. A check also red on the head of the default branch: Base.
+`state next` hands back `AWAIT ci` again. A check also red on the head of the default branch: Base.
 
 A fixer's push after the child is done: `state record task <id> ci <url>`,
 the same wait. Red: a fresh ci-fixer per `references/brief.md`, and the same
-check red 2 rounds in a row is stuck (Failures). No check at all is neither:
-a `CONFLICTING` PR gets no CI, so rebase it; else a recorded answer or ruling
-on going without CI stands, or `state ask --kind <K>` it. Green: `state record task <id> review <url>`,
+check red 2 rounds in a row is stuck (Failures). `conflicting` takes Rebase
+in `${CLAUDE_SKILL_DIR}/references/merge.md`; `no-checks` follows
+your instructions' rule; its ask is `state ask --kind <K>`. Green: `state record task <id> review <url>`,
 then the merge loop's gates.
 
 **READY.** The child is done. `state handback engineer` records the PR its
@@ -415,9 +407,10 @@ Merge order, safest first:
    Rulings: <each, IMPORTANT first, or none>
 ```
 
-The user approves on GitHub. Push one line saying how many PRs wait.
+The user approves on GitHub and tells you here. Push one line saying how
+many PRs wait.
 
-**Merge loop.** On an approval wake, or at once for an epic child, follow
+**Merge loop.** At each wake, or at once for an epic child, follow
 `${CLAUDE_SKILL_DIR}/references/merge.md`.
 
 **Next round.** The user wants another round on a task's PR: Round on a PR.
@@ -535,7 +528,7 @@ starts, and before every question.
 `/10x-engineer resume [run]` is no new task. No run named: the newest
 unfinished one under `~/.10x/` (`state resume` in its directory names it);
 several candidates: ask. `state` refusing an older `state`'s log fixes it
-with a new run in a new run directory. Subagents and subscriptions die
+with a new run in a new run directory. Subagents and CI waits die
 with the session, so:
 
 1. In the run directory, `state init --resume <run>`: it takes the run
@@ -543,9 +536,8 @@ with the session, so:
    read each task's PR and issues on
    GitHub. GitHub wins: a PR merged or closed meanwhile goes through Wakes in
    `${CLAUDE_SKILL_DIR}/references/merge.md`.
-2. `add_repo` and `subscribe_pr_activity` again for every repo and open PR,
-   handling a failed subscribe as CI does. Then read each PR's
-   `gh pr checks` and reviews once. A change request or comment on a task
+2. Read each open PR's `gh pr checks` and reviews once, and wait again on
+   each PR whose CI is pending, as CI does. A change request or comment on a task
    with a running child: `state record held`.
 3. With `restarted` logged, `state next` prints `RESUME` for each child that
    lost its agent: `state record resumed <child>`, then a fresh agent of the

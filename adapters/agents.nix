@@ -12,4 +12,5 @@ import "${root}/programs/agents" {
   inherit pkgs lib secrets;
   inherit (import "${root}/programs/playwright" { inherit pkgs; }) qa;
   haskell = import "${root}/programs/haskell" { inherit pkgs; };
+  shellCheck = import "${root}/programs/shell-check" { inherit pkgs; };
 }
