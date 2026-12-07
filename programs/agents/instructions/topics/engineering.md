@@ -10,7 +10,8 @@ meet the objective correctly and sanely.
 
 - Solve the stated problem. Keep sound architecture and reuse what exists, but
   add no flags, options, hooks, layers or generality for needs nobody has named
-  (see Seams).
+  (see Seams). When the case is an instance of a concept you already have, or
+  of one small new one, generalize - never into the wrong abstraction.
 - Edge-case ROI: make the common cases correct and reliable. When a rare edge
   case needs a complex, fragile or flaky fix, skip it and say so in the code,
   the PR or the hand-back - never drop one silently. Still fix it when the fix
@@ -161,6 +162,8 @@ a test - it is the detailed statement of every rule below, with examples.
   supports - unit, property-based, differential and end-to-end. Never add a
   test dependency or a test harness on your own; when a layer is impossible
   for that reason, say so in one line when reporting the change.
+- No legacy oracle: never keep old code alive only to diff new code against
+  it. Freeze its outputs as golden fixtures instead.
 - Properties first: they are the main line of defense and the spec of the
   feature. Before implementing logic whose correctness is not obvious
   (parsers, codecs, calculations, state machines), state the properties that
