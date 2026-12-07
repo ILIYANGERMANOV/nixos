@@ -109,7 +109,7 @@ in prose. Each maps to merged [#612][612] task PRs.
 
 | item | ask | met by |
 |---|---|---|
-| bullet 1 | remove built-in skills | skills hidden by `skillOverrides`, before the epic and in P0 [#682][682]; p10 [#641][641] hides optional skills from the listing; a1 [#721][721] deletes self-improve and lists every installed skill |
+| bullet 1 | remove built-in skills | skills hidden by `skillOverrides`, before the epic; p10 [#641][641] hides optional skills from the listing; a1 [#721][721] deletes self-improve and lists every installed skill |
 | bullet 2 | remove built-in tools and MCP the job does not use | t1 [#629][629] (Workflow tool off, about 8.3k tokens, typescript-lsp off); p10 [#641][641] (engineer without web and Skill); rc [#727][727] (Claude Code remote MCP tools denied) |
 | bullet 3 | load context on demand | p1 [#634][634] (lazy references); p10 [#641][641] (skills read by path); t3 [#639][639] (ast-grep and vale on PATH); k5 [#635][635] (one brief at SubagentStart); k8 [#648][648] (only the agent's own Fuel rows); L1-L5 [#725][725] [#730][730] [#736][736] [#710][710] [#735][735] (tiered resume packet) |
 | bullet 4 | small SKILL changes, fix contradictions | k4 [#628][628]; p2 [#640][640] (one source per rule, glossary); h1 [#734][734]; p12 [#739][739]; p13 [#738][738]; p14 [#740][740]; p15 [#729][729]; d2 [#742][742] |
