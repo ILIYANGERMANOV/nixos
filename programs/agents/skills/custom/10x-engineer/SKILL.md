@@ -223,7 +223,9 @@ open choice is the user's. Log every row, taken or not and why, in the plan's
 
 Add each task, in the plan's order, with `state task add`, its flags as
 `state task add --help` lists them. The title is one line naming the task.
-Pass `--repo` and `--worktree <absolute path>` (`~` expanded).
+Pass `--repo` and `--worktree <absolute path>` (`~` expanded): the path
+`references/brief.md`'s Worktree creates on the task's branch before its
+spawn. Never a `--detach` placeholder, and never removed before its PR merges.
 `--shape round_on:<url>` makes a round task on that PR: its child skips
 `ready`, and its READY settles it `kept`. `--plan parent_decided` marks a
 task whose plan is already settled: its child skips the refine passes and
