@@ -2,8 +2,8 @@
 
 The Review flow and Ship's CI fix. You drive the loop: a fresh review-lead
 per round, a fixer between rounds. Round 1 is a child review run. Each
-`pick.loop` spends one of the Re-reviews your Fuel rows allow; the stuck guard ends the loop early. Never load
-`pragmatic-review` yourself.
+`pick.loop` spends one of the Re-reviews your Fuel rows allow; the stuck guard ends the loop early. Never review
+the code yourself.
 
 ## Requirements
 
@@ -40,10 +40,9 @@ Its hand-back settles your `review` await. With no hook, the lead's last
 its return into `state handback review-lead --child <run>`. `<run>` is the
 child's run id: its `state init` prints it, and its return names it.
 
-A `re_review` is a worker pass, no run: its prompt is
-"invoke `pragmatic-review` with: `--requirements <path> <PR> --fixes <sha>
-Fuel: <level>`", `<sha>` the last return's `Reviewed head`. Write
-`<path>` fresh each pass: `state requirements`, a line naming the plan's
+A `re_review` is a review-lead with no run: its prompt is "`<PR> --fixes
+<sha>`, `Fuel: <level>`, requirements file `<path>`", `<sha>` the last
+return's `Reviewed head`. Write `<path>` fresh each pass: `state requirements`, a line naming the plan's
 path for assumptions, then a "finding N is fixed: <What and Impact>" line
 per fixed row. A diff that
 changes a skill gets a dry run in round 1, as your Skill dry run row says: one fresh

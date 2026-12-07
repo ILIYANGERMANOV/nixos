@@ -9,6 +9,11 @@ paths:
 `shared/` is not a role. The ladder: `agents-frontend.md`;
 `shared/building.md` serves `implementer`, `refactorer` and the five
 fixer roles: `fixer`, `ci-fixer`, `pr-describer`, `pr-visualizer`, `pr-simplifier`.
+The review texts serve the review-lead and its reviewers, through
+`reviewerProse` and `reviewLeadProse` in `flows/steps.nix`: `shared/bar.md`
+all of them, `shared/blockers.md` and `shared/data-model.md` the review-lead
+and that lane's reviewer, `shared/regressions.md` `regressions-reviewer` and
+`requirement-reviewer`.
 
 `shared/common.md` is what every worker needs: asking its caller, the
 hand-back, its checks. No step row names it: the base profile lists it in
@@ -41,8 +46,8 @@ hand-back, its checks. No step row names it: the base profile lists it in
   `general-purpose`: research and probes `researcher`; the 10x spike
   `spike`; the simplify, standards and align refine passes `simplify-plan`,
   `standards-plan` and `align-plan`; slices `implementer`; `refactor`
-  `refactorer`; a delegated `engineer` `engineer`; review passes
-  `review-lead`; a locked
+  `refactorer`; a delegated `engineer` `engineer`; review passes,
+  a re-review included, `review-lead`; a locked
   review lane its `<lane>-reviewer` and a requirement group
   `requirement-reviewer` (each a `roles/*-reviewer` folder, whose `offFlow`
   row `reviewerRoles` in `flows/steps.nix` derives from it); a large-fixes
@@ -69,7 +74,7 @@ place. `checks.agents` fails a role that breaks it.
   and taken from the role's real work. Two or more sit inside one
   `<examples>`, and each shows a different case (Anthropic prompting
   guidance: relevant, diverse, tagged).
-- A role that wraps a preloaded skill (`engineer`, `review-lead`) gives
+- A role that wraps a preloaded skill (`engineer`) gives
   one-line Steps and Output that point at that skill.
 - Preloads are never restated in a `role.md`: they are the derived record.
 - Optional, last: `## Read when needed`, for files loaded lazily, one level

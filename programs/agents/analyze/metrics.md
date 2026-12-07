@@ -62,7 +62,7 @@ and pass the copy as `--root DIR`.
   its context after a gap longer than the cache life (5 min for a subagent,
   1 h for the main agent), costed at the write alone, by what it waited on.
 - `review-yield`, `review-agents`: findings per review pass and per inner
-  review agent, parsed from `pragmatic-review`'s format; `unparsed` counts
+  review agent, parsed from the review-lead's report format; `unparsed` counts
   reports without the `N raised, M survived` line. Counts are before the
   orchestrator judged them. `run by main` is review text in the main agent.
 - `after-handback`: human prompts after a session's first `gh pr ready`.

@@ -126,7 +126,7 @@ fullReview = \case
     Max -> Set.fromList [Interface, DataModel, Auth]
 
 {- | What makes a re-review of large fixes widen to the whole branch at this
-level, as pragmatic-review's fixes reference reads it: rewritten history
+level, as the review-lead's re-review reads it: rewritten history
 always, the size and file count only at the top level, like 'fullReview'.
 -}
 largeFixWidens :: PerFuel Text

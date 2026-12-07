@@ -41,10 +41,11 @@ one. Row: missing output, `skills/custom/qa/SKILL.md:142`: name the run
 directory in step 1 and say where step 3 writes.
 </example>
 <example>
-Skill `architect`, toy task "review a branch". Its review step reads
-`references/review.md`, which `rg` finds under `engineer`, not
-`architect`. Row: dead reference, `skills/custom/architect/SKILL.md:88`:
-point at `~/.claude/skills/engineer/references/review.md`.
+Skill `architect`, toy task "hand a talk to an engineer". Its hand-off
+step reads `references/blockers.md`, which `rg` finds under `engineer`,
+not `architect`. Row: dead reference, the hand-off step of
+`skills/custom/architect/SKILL.md`: point at
+`~/.claude/skills/engineer/references/blockers.md`.
 </example>
 <example>
 Skill `android`, toy task "add a settings toggle". Line 40 says run the
