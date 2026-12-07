@@ -12,6 +12,10 @@ lists: a new one is one more entry there. The items and their costs are
 module State.Cli.Resume (
     Input (..),
     coreFiles,
+    contextCalls,
+    contextObserved,
+    itemLoad,
+    loadedItems,
     packet,
     Missing (..),
     missingOf,
@@ -45,7 +49,14 @@ import State.Artifact qualified as Artifact
 import State.Category.Flow (roleText)
 import State.Category.Fuel (fuelName)
 import State.Category.Step (SomeOutcome (..), stateNameText)
-import State.Cli.Command (pathWord, reopenInit, resumeInit, sqlLoad, sqlText)
+import State.Cli.Command (
+    Command (HandOver, InitResume, Resume, ShowArtifact, Sql),
+    pathWord,
+    reopenInit,
+    resumeInit,
+    sqlLoad,
+    sqlText,
+ )
 import State.Cli.Packet (
     Cost (..),
     Digest (..),
@@ -66,6 +77,7 @@ import State.Cli.Packet (
     tokensText,
  )
 import State.Cli.Packet qualified as Packet
+import State.Cli.Route qualified as Route
 import State.Cli.View (
     answerLine,
     epicRow,
@@ -74,6 +86,7 @@ import State.Cli.View (
     pendingLines,
     section,
  )
+import State.Protocol.Hook (Called (..), Claim (..), latestClaim)
 import State.Run.Ask (
     Principal (..),
     Question (..),
@@ -146,6 +159,7 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
+import State.Run.Observation (Observation (..))
 import State.Run.SelfResume (Tokens (..))
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
 import State.Run.Tier (Tier (..), tierFlag, tierPriority, tierText)
@@ -163,6 +177,7 @@ import State.Show (jsonText, timeText, tshow)
 import State.Step.Artifact (baseText, epicNameText, nonBlankText)
 import State.Step.Catalog (AnyOutcome (..), Layer (..))
 import State.Step.Plan (Outcome (..))
+import State.Table (Steps)
 import System.FilePath (takeFileName)
 
 {- | A run's log as the packet reads it. The shell cuts the log at
@@ -192,6 +207,106 @@ coreFiles state logged =
     , FileItem n file <- [item.ref]
     , snapshotted file.kind file.ref.size
     ]
+
+-- | What a lead's tool call may tell of its context, read off the call alone.
+data ContextCall = HandoverCall | ResumeCall | LoadCall
+    deriving stock (Eq, Show)
+
+{- | What this call may tell ('contextObserved'): none for most calls, so
+the hook reads no log for them.
+-}
+contextCalls :: Steps -> Called -> [ContextCall]
+contextCalls steps = \case
+    CalledRead _ -> [LoadCall]
+    CalledShell command ->
+        concat
+            [ [HandoverCall | HandOver _ <- [c]]
+                <> [ResumeCall | InitResume {} <- [c]]
+                <> [ResumeCall | Resume {} <- [c]]
+                <> [LoadCall | ShowArtifact _ <- [c]]
+                <> [LoadCall | Sql _ <- [c]]
+            | c <- stateCalls steps command
+            ]
+    CalledTool _ -> []
+
+{- | What a lead's tool call at this context size tells of its run, from the
+run's kept lines: the context it handed over at, its successor's when it
+took the run up, and the indexed items it loaded.
+
+The handover's is logged once after a @handed_over@, so a refused handover
+logs nothing. A resume's is logged once after the session's own claim of
+the run: the size at session start, before the packet lands, as the call
+that prints it was sent without it.
+-}
+contextObserved ::
+    Steps ->
+    Maybe SessionId ->
+    RunState ->
+    [Envelope] ->
+    Called ->
+    Tokens ->
+    [Observation]
+contextObserved steps session state logged called (Tokens tokens) =
+    [ HandoverContext tokens
+    | HandoverCall `elem` calls
+    , Just handedOver <-
+        [lastMaybe [line.seq | line <- logged, HandedOver _ <- [line.event]]]
+    , null
+        [ ()
+        | line <- logged
+        , line.seq > handedOver
+        , Observed (HandoverContext _) <- [line.event]
+        ]
+    ]
+        <> [ ResumeContext tokens
+           | ResumeCall `elem` calls
+           , Just claim <- [latestClaim logged]
+           , Just claim.session == session
+           , null
+                [ ()
+                | line <- logged
+                , line.seq > claim.seq
+                , Observed (ResumeContext _) <- [line.event]
+                ]
+           ]
+        <> [ ItemLoaded (itemSeq item.ref) cost.tokenCount
+           | LoadCall `elem` calls
+           , item <- loadedItems steps state.run (Packet.index state.tiers logged) called
+           , Sized cost <- [item.cost]
+           ]
+  where
+    calls = contextCalls steps called
+
+{- | The indexed items a tool's call loaded, matched against the command the
+packet prints for each ('itemLoad'), both parsed as a shell runs them: a
+@state sql@ of the very query or a @state artifact show@ of the very seq. A
+read of a file item's path loads it too, its bytes stored or not. A core
+item is in the packet already and a URL has no cost: neither is a load. A
+query written any other way, or a path through @..@ or a symlink, misses.
+-}
+loadedItems :: Steps -> RunId -> [Item] -> Called -> [Item]
+loadedItems steps run items called =
+    [ item
+    | item <- items
+    , item.tier /= Core
+    , case called of
+        CalledRead path -> path `elem` [file.ref.path | FileItem _ file <- [item.ref]]
+        CalledShell command ->
+            let (queries, shown) = loads (itemLoad run item.ref)
+                (calledQueries, calledShown) = loads command
+             in any (`elem` calledQueries) queries || any (`elem` calledShown) shown
+        CalledTool _ -> False
+    , Sized _ <- [item.cost]
+    ]
+  where
+    -- The queries and the artifacts a command's @state@ calls load.
+    loads command =
+        let parsed = stateCalls steps command
+         in ([q | Sql q <- parsed], [ref | ShowArtifact ref <- parsed])
+
+-- | The @state@ calls of a shell command that parse, in order.
+stateCalls :: Steps -> Text -> [Command]
+stateCalls steps command = [c | (_, _, c, _) <- Route.stateCommands steps Nothing command]
 
 {- | What a handover's packet lacks for a fresh agent to go on, each filled
 by the command 'missingFix' names.
@@ -453,7 +568,7 @@ itemRow :: Input -> Item -> [Text]
 itemRow input item =
     [ itemName item.ref <> bigMark item.cost
     , costText item.cost
-    , itemLoad input item.ref
+    , itemLoad input.state.run item.ref
     ]
 
 {- | A digest's line under its item: BIG when it is, stale when its source
@@ -468,7 +583,7 @@ digestRow input d =
             Fresh -> ""
             Stale -> "  stale"
     , tokensText tokens
-    , fileLoad input d.seq d.file
+    , fileLoad input.state.run d.seq d.file
     ]
   where
     tokens = Packet.fileCost d.file
@@ -491,12 +606,12 @@ itemName = \case
 {- | The command that loads an item: a file whose bytes the run never stored
 is read at its path, a URL fetched.
 -}
-itemLoad :: Input -> ItemRef -> Text
-itemLoad input = \case
+itemLoad :: RunId -> ItemRef -> Text
+itemLoad runId = \case
     NoteItem n _ ->
         sqlLoad
             ("select text from notes where run_id = " <> run <> " and id = " <> tshow n)
-    FileItem n file -> fileLoad input n file
+    FileItem n file -> fileLoad runId n file
     UrlItem _ _ uri -> uriText uri
     SpanItem s ->
         sqlLoad
@@ -506,12 +621,13 @@ itemLoad input = \case
                 <> tshow s.spanId.spanSeq
             )
   where
-    run = sqlText (runIdText input.state.run)
+    run = sqlText (runIdText runId)
 
 -- | The command that loads a file: its stored bytes, else its path.
-fileLoad :: Input -> Natural -> FileArtifact -> Text
-fileLoad input n file
-    | snapshotted file.kind file.ref.size = "state artifact show " <> here input n
+fileLoad :: RunId -> Natural -> FileArtifact -> Text
+fileLoad runId n file
+    | snapshotted file.kind file.ref.size =
+        "state artifact show " <> numberedText runId n
     | otherwise = "read " <> pathWord (absPathText file.ref.path)
 
 costText :: Cost -> Text

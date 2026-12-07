@@ -17,6 +17,19 @@ import Data.Traversable (for)
 import Hedgehog (Gen, annotateShow, evalIO, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Numeric.Natural (Natural)
+import State.Artifact (
+    FileArtifact (..),
+    FileKind (..),
+    FileRef (..),
+    UrlKind (..),
+    sha256Of,
+    sizeOf,
+ )
+import State.Category.Flow (AgentRole (..))
+import State.Cli.Packet (Cost (..), Item (..), ItemRef (..), Span (..))
+import State.Cli.Packet qualified as Packet
+import State.Cli.Resume (itemLoad, loadedItems)
 import State.Cli.Shell.World (
     Act (..),
     Ran (..),
@@ -52,6 +65,7 @@ import State.Cli.Shell.World (
     unknownType,
  )
 import State.Golden (golden)
+import State.Protocol.Hook (Called (..))
 import State.Run.Event (
     Event (SpanEnded),
     SpanEnding (..),
@@ -59,13 +73,17 @@ import State.Run.Event (
     TokenWord (..),
     unreported,
  )
-import State.Run.RunGen (plainTask)
+import State.Run.EventGen (absolutePath, uri)
+import State.Run.EventGen qualified as EventGen
+import State.Run.RunGen (loadSteps, plainTask)
+import State.Run.SelfResume (Tokens (..))
 import State.Run.Tier (Tier (..), tierText)
 import Test.Hspec (
     Spec,
     before,
     describe,
     it,
+    runIO,
     shouldBe,
     shouldContain,
     shouldSatisfy,
@@ -73,7 +91,100 @@ import Test.Hspec (
 import Test.Hspec.Hedgehog (hedgehog)
 
 spec :: Spec
-spec = describe "state resume over the doubles" . before newWorld $ do
+spec = do
+    loadedSpec
+    doubles
+
+-- | Which indexed item a lead's call loads, by the command the packet printed for it.
+loadedSpec :: Spec
+loadedSpec = describe "loadedItems" $ do
+    steps <- runIO loadSteps
+    let loaded = loadedItems steps EventGen.run indexed
+    it "maps a read of an indexed file's path to its item" $
+        loaded (CalledRead (absolutePath "/w/plan.md")) `shouldBe` [planItem]
+    it "maps a read of a file no item indexes to nothing" $
+        loaded (CalledRead (absolutePath "/w/other.md")) `shouldBe` []
+    it "maps the artifact show of a stored file's seq to its item" $
+        loaded (CalledShell "cd /w && state artifact show r7f2:3 | head")
+            `shouldBe` [planItem]
+    it "maps the very query the packet printed for a note to its note" $
+        loaded (CalledShell (itemLoad EventGen.run noteItem.ref)) `shouldBe` [noteItem]
+    it "maps a query written any other way to nothing" $
+        loaded (CalledShell "state sql \"select text from notes where id = 2\"")
+            `shouldBe` []
+    it "maps a load of a core item to nothing: the packet holds it already" $
+        loaded (CalledRead (absolutePath "/w/core.md")) `shouldBe` []
+    it
+        "maps every sized useful or archive item's own load back to it, and no other item's"
+        $ hedgehog
+        $ do
+            items <- forAll genItems
+            [loadedItems steps EventGen.run items (loadCall item) | item <- items]
+                === [[item | item.tier /= Core, sized item] | item <- items]
+  where
+    indexed = [noteItem, planItem, coreItem]
+    noteItem = Item (NoteItem 2 (Packet.Note "traps" "t")) Useful (Sized (Tokens 1)) []
+    planItem = fileItem 3 "/w/plan.md" Plan Useful
+    coreItem = fileItem 4 "/w/core.md" Plan Core
+    sized item = case item.cost of
+        Sized _ -> True
+        Unsized -> False
+
+{- | The call a lead makes to load an item as the packet prints it: a read
+of a file whose bytes the EventGen.run never stored, else the printed command.
+-}
+loadCall :: Item -> Called
+loadCall item = case (item.ref, Text.isPrefixOf "state " printed) of
+    (FileItem _ file, False) -> CalledRead file.ref.path
+    _ -> CalledShell printed
+  where
+    printed = itemLoad EventGen.run item.ref
+
+-- | Items of every kind at distinct seqs and paths, each at any tier.
+genItems :: Gen [Item]
+genItems = do
+    kinds <-
+        Gen.list
+            (Range.linear 1 12)
+            (Gen.element [note, stored, unstored, url, spanned])
+    for (zip [1 ..] kinds) $ \(n, kind) -> do
+        tier <- Gen.enumBounded
+        tokens <- Gen.integral (Range.linear 0 50000)
+        pure (kind n tier tokens)
+  where
+    note n tier tokens =
+        Item
+            (NoteItem n (Packet.Note "a \"topic\"" "$text`"))
+            tier
+            (Sized (Tokens tokens))
+            []
+    stored n tier _ = fileItem n ("/w/" <> show n <> " it's.md") Plan tier
+    unstored n tier _ = fileItem n ("/w/" <> show n <> ".jsonl") Transcript tier
+    url n tier _ =
+        Item (UrlItem n Issue (uri "https://github.com/o/r/issues/7")) tier Unsized []
+    spanned n tier tokens =
+        Item
+            (SpanItem (Span (SpanId n) (AgentRole "researcher") Nothing (tokens * 4)))
+            tier
+            (Sized (Tokens tokens))
+            []
+
+-- | A file item of 4 bytes at this path, of this kind.
+fileItem :: Natural -> FilePath -> FileKind -> Tier -> Item
+fileItem n path kind tier =
+    Item
+        ( FileItem
+            n
+            (FileArtifact kind (FileRef (absolutePath path) (sha256Of bytes) (sizeOf bytes)))
+        )
+        tier
+        (Sized (Tokens 1))
+        []
+  where
+    bytes = encodeUtf8 "xxxx"
+
+doubles :: Spec
+doubles = describe "state resume over the doubles" . before newWorld $ do
     it
         "prints the packet: goal, instructions in force, handover, moved worktree, plan to read first, a need open and one done, questions, decisions, open workers, stopgaps, notes, other files, URL, a child run, a session, spans"
         $ \world -> do

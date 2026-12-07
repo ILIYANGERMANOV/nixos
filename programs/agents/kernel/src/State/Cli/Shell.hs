@@ -268,6 +268,7 @@ import State.Protocol.Hook (
     leadSkill,
     leadSkillName,
     loggedAlready,
+    observedSource,
     offAdvice,
     parseHookEvent,
     replyOf,
@@ -1660,11 +1661,19 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
-    {- The log is read only once the context reached a limit: the hook runs
-    after every tool. The lead sees its context under a @state@ call, and at
-    each crossing before its notice.
+    {- The log is read only for a call that may tell of the context
+    ('Resume.contextCalls'), or once the context reached a limit: the hook
+    runs after every tool. What a call tells is logged with no limits set.
+    The lead sees its context under a @state@ call, and at each crossing
+    before its notice: first, before what logging the call told says.
     -}
-    ContextGrew toolCall called tokens ->
+    ContextGrew toolCall called tokens -> do
+        observed <- case Resume.contextCalls steps called of
+            [] -> pure ""
+            _ -> onHook Nothing (contextAt toolCall called tokens)
+        (<> observed) <$> limitedAt toolCall called tokens
+  where
+    limitedAt toolCall called tokens =
         contextLimits >>= \case
             Left why -> pure why
             Right Nothing -> pure ""
@@ -1678,7 +1687,22 @@ runAnswer steps call found want = case want of
                         _ ->
                             (\said -> (if Text.null said then shown else line) <> said)
                                 <$> onHook Nothing (crossedAt toolCall own tokens)
-  where
+    -- What the lead's call told of its context, logged once each in its own run: a seq is per run.
+    contextAt toolCall called tokens stamp run =
+        let seen =
+                [ (observedSource run.state.run toolCall o, Observed o)
+                | o <-
+                    Resume.contextObserved
+                        steps
+                        call.session
+                        run.state
+                        (keptLines run)
+                        called
+                        tokens
+                ]
+         in case commit stamp run seen of
+                Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                Right (written, _) -> (map (.envelope) written, "")
     -- The limits a lead's context crossed, logged once each, and what they tell it.
     crossedAt toolCall own tokens stamp run =
         case Relay.crossings own tokens call.session (keptLines run) of
@@ -1696,6 +1720,7 @@ runAnswer steps call found want = case want of
                             )
     calledState = \case
         CalledShell command -> Route.callsState command
+        CalledRead _ -> False
         CalledTool _ -> False
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead
