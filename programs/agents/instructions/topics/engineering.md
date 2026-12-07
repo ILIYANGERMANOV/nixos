@@ -188,8 +188,8 @@ a test - it is the detailed statement of every rule below, with examples.
 - Test placement: the code placement rule above applies to tests. Follow the
   layout the project already uses for test files.
 - Reviewing tests: judge tests against the reference and against what the
-  change is meant to do. How severe each problem is belongs to the
-  `pragmatic-review` skill.
+  change is meant to do. How severe each problem is belongs to the review
+  bar, `roles/shared/bar.md`, which every reviewer carries.
 
 ## Ask, do not guess
 

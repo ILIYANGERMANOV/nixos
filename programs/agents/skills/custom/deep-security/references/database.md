@@ -1,16 +1,18 @@
 # Databases - the DEEP blockers checklist
 
-Read by the blockers agent at DEEP depth when its prompt names this file,
-after the step-1 sweep of `blockers.md`. Run the greps at the bottom on
+Read at DEEP depth when the routing table names this file, after the
+Blockers step 1 sweep in your instructions. Run the greps at the bottom on
 `$D/diff` first, then walk the checklist against every query, model, schema,
 policy and migration the diff touches. A hit you cannot refute is a blocker:
-name the attacker, the entry point and the gain, as `blockers.md` says.
+name the attacker, the entry point and the gain, as Blockers says.
+
+Contents: Trigger; Checklist (Injection, Mass assignment, Tenant and row isolation, Migrations that lock, Data exposure); Grep, on the diff; Sources.
 
 ## Trigger
 
-The `database.md` row of the routing table in `first-pass.md` Phase 1.
+The `database.md` row of the routing table in the review-lead's role.
 Destructive statements, unbounded writes and missing down paths are the
-irreversible-damage section of `blockers.md`: apply it to every migration, and
+Irreversible damage list of Blockers: apply it to every migration, and
 do not repeat it here.
 
 ## Checklist
@@ -83,7 +85,7 @@ noted, and a queued lock blocks every later read.
   deploy [errors until the new code is out]. Expect expand, migrate, contract
   across deploys.
 - A backfill as one `UPDATE` over the whole table in the migration [long lock,
-  WAL spike]; see `blockers.md` for the filter.
+  WAL spike]; see Blockers for the filter.
 
 ### Data exposure
 

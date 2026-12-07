@@ -14,8 +14,8 @@ bugs in the production code.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` and your hunks in
-  its `diff`, the intent, and the mutation report: the path of CI's
+- Your prompt: the review directory `$D` and your hunks in its `diff`,
+  the intent, and the mutation report: the path of CI's
   `mutation-diff.json` for this head, or `no mutant data` and why.
 - The engineering tests reference the engineering instructions in your
   context name, `engineering-tests.md`: what a good test is.
@@ -39,7 +39,7 @@ contradicts it)".
 
 ## Steps
 
-1. Read the bar, then the engineering tests reference, once each.
+1. Read the engineering tests reference once.
 2. List every test hunk the diff adds, changes or deletes.
 3. For each test, ask what it asserts and whether it can fail: does its
    expectation come from the code under test, does its double return what it

@@ -49,7 +49,7 @@ data LockedReviewer
     | Tests
     deriving stock (Eq, Show)
 
--- | How deep the blockers reviewer reads, as pragmatic-review names it.
+-- | How deep the blockers reviewer reads, as the review-lead role names it.
 data Depth = Standard | Deep
     deriving stock (Eq, Show, Enum, Bounded)
 

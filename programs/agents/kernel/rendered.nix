@@ -14,8 +14,8 @@
   engineer,
   tenX,
   architect,
-  review,
-  # Each Fuel role's SKILL.md, by role: it pastes the role's rows.
+  # Each Fuel role's SKILL.md or role.md, by role: it pastes the role's rows,
+  # and the review-lead's role.md its flow's states and init line.
   fuelSkills,
   # The instructions every agent loads.
   agent,
@@ -56,8 +56,8 @@ pkgs.runCommand "agents-rendered" { nativeBuildInputs = [ state ]; } ''
   inline ${tenX}/SKILL.md "init --flow 10x"
   block ${architect}/SKILL.md "states --flow architect"
   inline ${architect}/SKILL.md "init --flow architect"
-  block ${review}/SKILL.md "states --flow review"
-  inline ${review}/SKILL.md "init --flow review"
+  block ${fuelSkills.review-lead} "states --flow review"
+  inline ${fuelSkills.review-lead} "init --flow review"
   block ${flows} "mermaid --flow engineer"
   block ${flows} "mermaid --flow 10x"
   block ${flows} "mermaid --flow architect"

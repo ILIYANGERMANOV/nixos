@@ -1,11 +1,13 @@
 # Common attacks - the DEEP blockers checklist
 
-Read by the blockers agent at DEEP depth, after the step-1 sweep of
-`blockers.md` and before any topic reference its prompt names. It condenses the OWASP Top 10:2025 and the 2025 CWE Top
+Read at DEEP depth, after the Blockers step 1 sweep in your instructions
+and before any topic reference the routing table names. It condenses the OWASP Top 10:2025 and the 2025 CWE Top
 25 to what a diff can show. Run the greps at the bottom on `$D/diff` first,
 then walk the checklist against every place the diff takes input from outside
 the process. A hit you cannot refute is a blocker: name the attacker, the entry
-point and the gain, as `blockers.md` says.
+point and the gain, as Blockers says.
+
+Contents: Trigger; Checklist (Injection and code execution, Browser-side, Server-side requests and files, Supply chain, Crypto and randomness, Abuse, races and errors); Grep, on the diff; Sources.
 
 ## Trigger
 

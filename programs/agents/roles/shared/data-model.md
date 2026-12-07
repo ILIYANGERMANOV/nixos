@@ -1,10 +1,10 @@
-# Data model
+## Data model
 
 Check every table, column, field, type, enum and piece of state the diff adds
 or changes against the bar's **data-model violation**. A stored shape is the
 most expensive thing to fix later, so read schemas and migrations first.
 
-## Steps
+### Steps
 
 1. **List the shapes.** Name every table, column, field, type, enum and piece
    of state the diff adds or changes: schemas and migrations first, then
@@ -22,7 +22,7 @@ most expensive thing to fix later, so read schemas and migrations first.
 6. **Check each candidate** against the list below, then refute it as the bar
    says.
 
-## Not a violation
+### Not a violation
 
 - A copy under a named performance need.
 - A value that must survive a rule change.
@@ -32,7 +32,7 @@ most expensive thing to fix later, so read schemas and migrations first.
   out the other combinations. `status`, a nullable `shipped_at` and `tracking`
   with no such constraint admit `pending` with a `shipped_at`: a violation.
 
-## Severity and evidence
+### Severity and evidence
 
 A finding needs a written rule the diff plainly contradicts: the engineering
 instructions, `ui-coding` or the repository's own `CLAUDE.md` or `AGENTS.md`.

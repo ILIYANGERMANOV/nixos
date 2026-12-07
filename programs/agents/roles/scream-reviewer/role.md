@@ -23,8 +23,8 @@ format, are written rules: the house-rules reviewer quotes them.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D`, its `stat` and your
-  hunks in its `diff`.
+- Your prompt: the review directory `$D`, its `stat` and your hunks in its
+  `diff`.
 
 ## Example
 
@@ -44,7 +44,7 @@ today: major, citing CWE-488.
 
 ## Steps
 
-1. Read the bar once. Read `stat` and your hunks once, and state in one line
+1. Read `stat` and your hunks once, and state in one line
    what the approach is.
 2. Hold it against each anchor.
 3. For each hit, run one `rg` to confirm it: is the data unbounded, is the
@@ -52,8 +52,6 @@ today: major, citing CWE-488.
 4. Ask whether a competent engineer would defend it. If you would argue,
    drop it.
 5. Name the consequence: what breaks, for whom, when.
-
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
 
 ## Output
 

@@ -59,7 +59,7 @@ let
     engineer = ./skills/custom/engineer/SKILL.md;
     "10x" = ./skills/custom/10x-engineer/SKILL.md;
     architect = ./skills/custom/architect/SKILL.md;
-    review-lead = ./skills/custom/pragmatic-review/SKILL.md;
+    review-lead = ./roles/review-lead/role.md;
     researcher = ./roles/researcher/role.md;
     refactorer = ./roles/refactorer/role.md;
   };
@@ -189,7 +189,7 @@ let
           phrases = [ phrase.ciWait ];
         }
         {
-          owner = ./skills/custom/pragmatic-review/references/bar.md;
+          owner = ./roles/shared/bar.md;
           phrases = [
             phrase.blocksMerge
             phrase.fakeProof
@@ -223,16 +223,6 @@ let
           file = ./skills/custom/architect/SKILL.md;
           phrases = [ phrase.gitShow ];
           task = "p12";
-        }
-        {
-          file = ./skills/custom/pragmatic-review/SKILL.md;
-          phrases = [ phrase.delegated ];
-          task = "p7";
-        }
-        {
-          file = ./skills/custom/pragmatic-review/references/first-pass.md;
-          phrases = [ phrase.delegated ];
-          task = "p7";
         }
       ];
     };
@@ -283,6 +273,22 @@ let
   };
   # The instruction fragments a step's `prose` names (flows/steps.nix).
   prose = {
+    "shared/bar.md" = mkFragment {
+      layer = "role";
+      file = ./roles/shared/bar.md;
+    };
+    "shared/blockers.md" = mkFragment {
+      layer = "role";
+      file = ./roles/shared/blockers.md;
+    };
+    "shared/data-model.md" = mkFragment {
+      layer = "role";
+      file = ./roles/shared/data-model.md;
+    };
+    "shared/regressions.md" = mkFragment {
+      layer = "role";
+      file = ./roles/shared/regressions.md;
+    };
     "shared/building.md" = mkFragment {
       layer = "role";
       file = ./roles/shared/building.md;
@@ -529,7 +535,6 @@ in
         engineer = ./skills/custom/engineer;
         tenX = ./skills/custom/10x-engineer;
         architect = ./skills/custom/architect;
-        review = ./skills/custom/pragmatic-review;
         agent = ./instructions/agent.md;
         flows = ../../docs/harness/FLOWS.md;
       };
