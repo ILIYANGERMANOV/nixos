@@ -58,7 +58,7 @@ HANDOVER = (
     "agents at work hand back and record them, "
     '`state note --topic <t> --tier core|useful|archive "<text>"` for what '
     'matters, then `state handover --reason context --summary "<s>" '
-    '--next "<step>"`; refused, run each `fix:` line and rerun it'
+    '--next "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did'
 )
 # The engineer role leads a child `state` run: its caller resumes it. Its
 # handover mode starts at its warn limit, as the kernel's does.

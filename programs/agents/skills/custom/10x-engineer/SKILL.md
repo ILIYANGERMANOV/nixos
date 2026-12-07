@@ -70,14 +70,14 @@ Intake -> Gather -> Propose the breakdown -> user confirms
 - **Protect your context.** On each wake run `state next` and read `gh` for
   what woke you, keep only conclusions, and end the turn when it needs nothing.
   Briefs and notes are files: pass paths, never paste them. Register each
-  once with `state artifact <path> --kind <kind>`: the kernel snapshots a
+  once with `state artifact <path> --kind <kind> --tier core|useful|archive`: the kernel snapshots a
   changed one at handover and at the run's end. Run it again only to
   snapshot sooner. Before the user ends the session or at the context
-  budget, run `state note --topic <t> "<text>"` for what matters, then
+  budget, run `state note --topic <t> --tier core|useful|archive "<text>"` for what matters, then
   `state handover --reason <r> --summary "<s>" --next "<step>"`: `<r>` is
   `user` when the user ends the session, `context` when context runs low.
   The kernel re-snapshots the registered files. Refused, run each `fix:`
-  line and rerun it. Then run the whole `RUN` line the handover ends with
+  line, then rerun it if no fix line did. Then run the whole `RUN` line the handover ends with
   in Bash, as written: it launches the successor. Only when it ends with
   no launch line, tell the user `/10x-engineer resume <run>`, or under a
   parent hand back.

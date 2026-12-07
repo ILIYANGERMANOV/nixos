@@ -38,7 +38,7 @@ NOTICE_CASES: list[Case[tuple[Agent | None, ContextSize], str]] = [
         (LEAD, WARNED),
     ),
     (
-        "run each `fix:` line and rerun it",
+        "run each `fix:` line, then rerun it if no fix line did",
         "the lead's warning fills what a refused handover lacks",
         (LEAD, WARNED),
     ),

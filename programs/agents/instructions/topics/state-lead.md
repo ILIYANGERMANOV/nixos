@@ -13,3 +13,9 @@ lead's part of that log.
   yourself only when that hand-back was not recorded.
 - Refusals, overrides, voids and stuck questions are logged as events, not as
   gaps.
+
+## Handover
+
+At handover, `state handover` first prints the index your successor loads.
+Promote what it must read and demote what went stale:
+`state retier <seq> --tier <t>`. Then run its fix line.

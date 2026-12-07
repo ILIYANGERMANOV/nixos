@@ -592,5 +592,17 @@ in
           touch "$out"
         '';
     }
+    {
+      # Every `state note ...` or `state artifact ...` example in a code span
+      # passes --tier, so an agent copying it never logs an untiered item. A
+      # bare name (`state artifact`, `state note|ask`) has no argument and
+      # misses. rg exits 1 on no line and 2 on an error, which must not pass.
+      name = "tier-examples";
+      path = pkgs.runCommand "tier-examples" { nativeBuildInputs = [ pkgs.ripgrep ]; } ''
+        rg -nP '`state (note|artifact) (?!show)((?!--tier)[^`])*`' ${./skills} ${./instructions} ${./roles} ${./flows} \
+          && { echo "tier-examples: add --tier to the examples above" >&2; exit 1; }
+        [ $? -eq 1 ] || exit 2; touch "$out"
+      '';
+    }
   ];
 }
