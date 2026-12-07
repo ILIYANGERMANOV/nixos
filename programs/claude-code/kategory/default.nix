@@ -58,6 +58,23 @@ let
     inherit name profile;
     settings = lib.recursiveUpdate (removeAttrs settings userKeys) {
       permissions.deny = settings.permissions.deny ++ deny ++ denyHere;
+      # The harness's own files: what link.sh writes in the config dir, and
+      # the store its skills and roles link into and its instructions name.
+      # Only these: the rest of the config dir holds secrets (.claude.json
+      # keeps MCP env and headers in plain text) and transcripts, so reading
+      # it keeps prompting. Claude Code allows a read through a symlink only
+      # when both the link and its target match. Read only. `//` is an
+      # absolute path: a single `/` would anchor at this settings file's own
+      # store dir. `or [ ]` keeps an allow list added upstream:
+      # recursiveUpdate replaces whole lists.
+      permissions.allow =
+        (settings.permissions.allow or [ ])
+        ++ lib.map (path: "Read(~/${configDir}/${path})") [
+          "skills/**"
+          "agents/**"
+          "CLAUDE.md"
+        ]
+        ++ [ "Read(/${builtins.storeDir}/**)" ];
     };
   };
 
@@ -105,7 +122,8 @@ in
 shellCheck.writeShellApplication {
   inherit name;
   passthru = {
-    # For the check that both credential deny rules reach `--settings`.
+    # For the check that both credential deny rules and the read-only allow
+    # rules reach `--settings`.
     inherit (target) settingsFile;
     # For the check that a swapped-in gh is the one hooks and the kernel find.
     inherit runtimePath;
