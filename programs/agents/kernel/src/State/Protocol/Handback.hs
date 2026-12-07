@@ -177,6 +177,11 @@ data Token
     | NeedsDecision Need
     | -- | What the sender cannot wait on itself, and its ref: the parent waits.
       Await Waiting OneLine
+    | {- | A tasked child's handover, its run named on the @Run:@ line: its
+      parent waits on nothing, it resumes the child with a fresh agent
+      ('childGone'). Any other run refuses it as 'NotAwaitable'.
+      -}
+      AwaitHandover Event.HandoverReason
     | Blocked OneLine
     | Failed OneLine
     deriving stock (Eq, Show)
@@ -286,9 +291,10 @@ parseToken :: Maybe RunId -> Text -> Either Refusal (Maybe Token)
 parseToken run line = case parseByName tokenWordText word of
     Just ReadyWord -> Just . Ready <$> line1 payload
     Just NeedsDecisionWord -> Just . NeedsDecision <$> Bifunctor.first Why (parseNeed payload)
-    Just AwaitWord -> case parseByName waitingText what of
-        Just waiting -> Just . Await waiting <$> line1 refs
-        Nothing -> Left (NotAwaitable what run)
+    Just AwaitWord -> case (parseByName waitingText what, handover) of
+        (Just waiting, _) -> Just . Await waiting <$> line1 refs
+        (Nothing, Just reason) -> Right (Just (AwaitHandover reason))
+        (Nothing, Nothing) -> Left (NotAwaitable what run)
     Just BlockedWord -> Just . Blocked <$> line1 payload
     Just FailedWord -> Just . Failed <$> line1 payload
     Nothing -> Right Nothing
@@ -297,6 +303,9 @@ parseToken run line = case parseByName tokenWordText word of
     -- "READY: done" reads as "READY done": agents often colon the token.
     word = fromMaybe written (Text.stripSuffix ":" written)
     (what, refs) = Text.drop 1 <$> Text.breakOn " " payload
+    handover
+        | what == handoverWord = parseByName handoverReasonText refs
+        | otherwise = Nothing
     line1 = Bifunctor.first Why . oneLine
 
 parseNeed :: Text -> Either Text Need
@@ -358,6 +367,8 @@ tokenLine = \case
         Untyped question -> needing (oneLineText question)
     Await waiting ref ->
         spaced (tokenWordText AwaitWord <> " " <> waitingText waiting) (oneLineText ref)
+    AwaitHandover reason ->
+        Text.unwords [tokenWordText AwaitWord, handoverWord, handoverReasonText reason]
     Blocked why -> spaced (tokenWordText BlockedWord) (oneLineText why)
     Failed why -> spaced (tokenWordText FailedWord) (oneLineText why)
   where
@@ -369,6 +380,10 @@ stopLine = uncurry spaced . stopWire
 
 planWrong :: Text -> Text
 planWrong finding = snd (stopToken Replan) <> finding
+
+-- | What an @AWAIT@ of a handover names: no 'Waiting', as no parent waits on it.
+handoverWord :: Text
+handoverWord = "handover"
 
 -- | The token, and its payload when it has one.
 spaced :: Text -> Text -> Text
@@ -391,6 +406,7 @@ handbackWord = maybe ReadyWord wordOf
         Ready _ -> ReadyWord
         NeedsDecision _ -> NeedsDecisionWord
         Await _ _ -> AwaitWord
+        AwaitHandover _ -> AwaitWord
         Blocked _ -> BlockedWord
         Failed _ -> FailedWord
 
@@ -496,6 +512,7 @@ sliceEnded state family agent slice handback = case (family == Slice.kind.worker
         (Nothing, Just (Blocked _)) -> Right BriefFailed
         (Nothing, Just (NeedsDecision _)) -> Right BriefHandedOver
         (Nothing, Just (Await _ _)) -> Right BriefHandedOver
+        (Nothing, Just (AwaitHandover _)) -> Right BriefHandedOver
         (Nothing, Nothing) -> Left NoToken
 
 {- | A direct child's hand-back, wherever this run is: only a question is
@@ -513,6 +530,7 @@ typeDirectHandback state child handback = case handback.token of
         PlanWrong _ -> Right (Typed [] Nothing)
     Just (Ready _) -> Right (Typed [] Nothing)
     Just (Await _ _) -> Right (Typed [] Nothing)
+    Just (AwaitHandover _) -> Left (NotAwaitable handoverWord handback.run)
     Just (Blocked _) -> Right (Typed [] Nothing)
     Just (Failed _) -> Right (Typed [] Nothing)
 
@@ -548,6 +566,8 @@ fromChild state fan handback = case handback.run of
             StuckOn _ -> Left unaskedByChild
             Untyped _ -> Left unaskedByChild
         Just (Await waiting ref) -> Right (Typed [said (Awaits waiting ref)] Nothing)
+        -- Its parent records nothing once the child's agent is gone ('childGone'), which its caller decides.
+        Just (AwaitHandover _) -> Left (NotAwaitable handoverWord (Just child))
         Just token@(Blocked _) -> ended token
         Just token@(Failed _) -> ended token
       where
@@ -644,6 +664,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Untyped _ -> triage token
     -- The parent waits: nothing changes in this run.
     Just (Await _ _) -> Right (recorded [])
+    Just (AwaitHandover _) -> Left (NotAwaitable handoverWord handback.run)
     Just token@(Blocked _) -> closing <$> triage token
     Just token@(Failed _) -> closing <$> triage token
   where
@@ -786,13 +807,18 @@ childGone state child =
         Work.InSession -> False
         Work.LostAtRestart -> False
 
-{- | A tasked child's hand-back once it handed its run over: an @AWAIT@ of
-its handover, which no parent waits on, so its parent records nothing
-('childGone') and resumes it with a fresh agent.
--}
+-- | A tasked child's hand-back once it handed its run over ('AwaitHandover').
 handoverHandback :: RunId -> Event.HandoverReason -> Text
 handoverHandback child reason =
-    Text.unlines
-        [ tokenWordText AwaitWord <> " handover " <> handoverReasonText reason
-        , "Run: " <> runIdText child
-        ]
+    renderHandback
+        Handback
+            { token = Just (AwaitHandover reason)
+            , run = Just child
+            , reviewedHead = Nothing
+            , simplified = Nothing
+            , touches = Nothing
+            , brief = Nothing
+            , remaining = Nothing
+            , gaps = []
+            , important = []
+            }

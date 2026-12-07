@@ -622,6 +622,7 @@ tokens =
         ( "AWAIT merge https://pr/1 https://pr/2"
         , Just (Await Merge (oneLine "https://pr/1 https://pr/2"))
         )
+    , ("AWAIT handover crash", Just (AwaitHandover Event.Crash))
     , ("BLOCKED no access", Just (Blocked (oneLine "no access")))
     , ("FAILED tests red", Just (Failed (oneLine "tests red")))
     , ("| # | Severity | What |", Nothing)
@@ -671,6 +672,7 @@ genToken =
         [ Ready <$> genOneLine
         , NeedsDecision <$> genNeed
         , Await <$> Gen.enumBounded <*> genOneLine
+        , AwaitHandover <$> Gen.enumBounded
         , Blocked <$> genOneLine
         , Failed <$> genOneLine
         ]

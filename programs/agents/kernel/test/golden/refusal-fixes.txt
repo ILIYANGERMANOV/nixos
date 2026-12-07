@@ -198,7 +198,7 @@ re_review_left
   fix: state record pick.loop --verdict R2=not-met  # with the same --row flags: a fixer fixes them, then a re_review checks the fix
 at_work
   fix: state next  # until its child hands back
-  fix: state record gone r7f2 "<why>"  # if its agent ended without a hand-back
+  fix: state record gone r7f2 "<why>"  # if its agent is gone
   fix: state retry t1 --why "<why>"  # if its child's run cannot go on: once its stop is recorded in the child's worktree
 unsettled
   fix: state next

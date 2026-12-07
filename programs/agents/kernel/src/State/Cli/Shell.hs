@@ -3867,8 +3867,9 @@ handbackPlan ::
     Either Failure Plan
 -- A tasked child's AWAIT of its own handover, which already told this run its agent is gone.
 handbackPlan _ _ _ state _ _ _ child _ message
-    | Left (NotAwaitable _ named) <- parseHandback message
-    , Just gone <- find (Handback.childGone state) (named <|> child) =
+    | Right parsed <- parseHandback message
+    , Just (Handback.AwaitHandover _) <- parsed.token
+    , Just gone <- find (Handback.childGone state) (parsed.run <|> child) =
         Right (heldAlready ("child " <> runIdText gone <> "'s agent gone"))
 handbackPlan steps worktreeHead g state next role agent child slice message = do
     parsed <- Bifunctor.first refused (parseHandback message)
@@ -4428,6 +4429,7 @@ upOf run new text = case run.state.start.principal of
         Handback.NeedsDecision (Handback.Untyped _) -> Nothing
         Handback.Ready _ -> Nothing
         Handback.Await _ _ -> Nothing
+        Handback.AwaitHandover _ -> Nothing
         Handback.Blocked _ -> Nothing
         Handback.Failed _ -> Nothing
 

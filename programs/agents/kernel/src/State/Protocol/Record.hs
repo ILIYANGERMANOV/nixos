@@ -403,13 +403,15 @@ fillWith value line =
         line
         [minBound .. maxBound]
 
-{- | The fix that releases a child run whose agent ended without a
-hand-back: the lead's @state record gone@, its why the agent's to fill.
+{- | The fix that releases a child run whose agent is gone while its run
+does not say so: it ended without a hand-back, or its handover never
+reached the parent. The lead's @state record gone@, its why the agent's to
+fill.
 -}
 recordGone :: RunId -> Text
 recordGone child =
     goneCommand (runIdText child)
-        `commented` "if its agent ended without a hand-back"
+        `commented` "if its agent is gone"
 
 -- | @state record gone@ for this child run, its why a slot.
 goneCommand :: Text -> Text

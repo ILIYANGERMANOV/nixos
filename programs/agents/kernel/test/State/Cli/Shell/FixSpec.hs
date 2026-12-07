@@ -409,14 +409,20 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 _ <- succeeded =<< state world ["record", "spawning", "t1"]
                 child <- childRun world parent "/child" "t1"
                 atWorktree world "/work"
-                (said, fixes) <-
-                    refusal
-                        world
-                        (encodeUtf8 (Text.unlines ["AWAIT handover context full", "Run: " <> child]))
-                        ["handback", "engineer"]
-                said `shouldSatisfy` Text.isInfixOf "only ci or merge is awaited"
-                fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
-                for_ fixes (ranAsWritten world)
+                -- Its own handover, not yet heard here, and an AWAIT of nothing known.
+                refused <-
+                    traverse
+                        ( \line1 ->
+                            refusal
+                                world
+                                (encodeUtf8 (Text.unlines [line1, "Run: " <> child]))
+                                ["handback", "engineer"]
+                        )
+                        ["AWAIT handover context", "AWAIT handover context full"]
+                for_ refused $ \(said, fixes) -> do
+                    said `shouldSatisfy` Text.isInfixOf "only ci or merge is awaited"
+                    fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
+                for_ (take 1 refused) $ \(_, fixes) -> for_ fixes (ranAsWritten world)
 
         it
             "a spent retry: the stopped child's Stuck question, forwarded to the user, then a new spawn"

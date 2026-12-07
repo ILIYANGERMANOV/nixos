@@ -456,7 +456,7 @@ child does. Follow these steps in order:
    <child>`, then a fresh engineer with that brief head (Resume). Its init
    line rejoins the child in its worktree.
 
-A child whose agent ended without a hand-back, its run live: `state record
+A child whose agent is gone with no `RESUME` for it, its run live: `state record
 gone <child run> "<why>"`, then Resume. It costs no try, nor does a lost
 session: the child keeps its run. A child whose run cannot go on: `state
 stop failed <why>` in its worktree records its stop here, then `state
