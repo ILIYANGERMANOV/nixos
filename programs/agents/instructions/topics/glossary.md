@@ -46,8 +46,11 @@ fits, then rerun what was refused. A refused handover instead prints one per
 missing item: run each.
 
 **Packet**:
-The text `state resume` prints so a fresh agent can take a run over: key
-facts inline, large content as the command that loads it.
+The text `state resume` prints so a fresh agent can take a run over, by
+tier: core in full, each useful item one line with its cost in tokens and
+the command that loads it, the archive a count. A BIG item (over 10k tokens)
+may have a digest: a summary registered `--from` it with the label `digest`,
+not a hash.
 
 **Wake**:
 An event that resumes a lead after it ended its turn: a hand-back, a CI

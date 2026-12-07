@@ -66,7 +66,6 @@ import Test.Hspec (
     describe,
     it,
     shouldBe,
-    shouldContain,
     shouldReturn,
  )
 import Test.Hspec.Hedgehog (hedgehog)
@@ -512,12 +511,13 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
                 artifactTiers world `shouldReturn` [Archive, Archive]
 
     describe "resume" $
-        it "counts the spans the run keeps, a voided one dropped" $ \world -> do
+        it "lists the spans the run keeps, a voided one dropped" $ \world -> do
             _ <- startedRun world
             editLog world (appendSpan "reviewer" . appendSpan "engineer")
             _ <- succeeded =<< state world ["void", "2", "spawned", "in", "error"]
             resumed <- succeeded =<< state world ["resume"]
-            resumed `shouldContain` ["  spans: 1 (briefs and hand-backs)"]
+            map (take 3 . Text.words) (filter (Text.isPrefixOf "  span ") resumed)
+                `shouldBe` [["span", "reviewer", "3"]]
 
     describe "the run's end (R8)" $ do
         it "registers a changed file again before stop" $ \world -> do

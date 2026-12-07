@@ -1,10 +1,21 @@
+Your context size prints right below this packet.
 resume run 00010203 (engineer), active at fuel, fuel max
 take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+
+core [1.0]: printed below, ~41 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none
   pr: none yet
   notes dir: /notes
 
-context map (load on demand, or in a subagent):
-  raw log: state dump 00010203
+useful [0.5]: none
+
+archive [0.0]: 0 items and 1 events, ~94 tok
+  state dump 00010203
+
+How to load:
+- Read every core item now: ~41 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.

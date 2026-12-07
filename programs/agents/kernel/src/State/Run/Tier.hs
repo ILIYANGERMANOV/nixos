@@ -7,7 +7,9 @@ module State.Run.Tier (
     Tier (..),
     tierText,
     tierMeaning,
+    tierPriority,
     tierChoice,
+    tierFlag,
 ) where
 
 import Data.Text (Text)
@@ -28,7 +30,23 @@ tierText = \case
 it, its choice spelled out: no @<tier>@ slot, which is the review's tier.
 -}
 tierChoice :: Text
-tierChoice = "--tier " <> choices tierText
+tierChoice = tierOption (choices tierText)
+
+-- | The @--tier@ option naming one tier, as a command an agent runs spells it.
+tierFlag :: Tier -> Text
+tierFlag = tierOption . tierText
+
+tierOption :: Text -> Text
+tierOption value = "--tier " <> value
+
+{- | A tier's weight as the resume packet's header shows it, as MCP's
+@annotations.priority@ spells one: 1.0 required, 0.0 optional.
+-}
+tierPriority :: Tier -> Text
+tierPriority = \case
+    Core -> "1.0"
+    Useful -> "0.5"
+    Archive -> "0.0"
 
 -- | What a tier tells the agent choosing one: the comment on each of its fixes.
 tierMeaning :: Tier -> Text
