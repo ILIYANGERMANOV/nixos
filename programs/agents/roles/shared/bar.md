@@ -10,8 +10,8 @@ obviously right, or would we argue? An argument means drop it. Two overrides:
 a **blocker** (security, irreversible damage) is reported even when unsure, and
 a plain contradiction of a written **house rule** is a finding, quoted verbatim -
 the house settled that argument. The house rules are the engineering
-instructions, the `ui-coding` skill and the repo's root `CLAUDE.md` or
-`AGENTS.md`.
+instructions, the `ui-coding` skill and the repo's written rules your
+instructions' Repo rules list.
 
 **Severity**, exactly one per finding:
 

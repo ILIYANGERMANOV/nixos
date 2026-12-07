@@ -149,6 +149,7 @@ let
         blocksMerge = "blocks the merge";
         fakeProof = "fake proof";
         delegated = "delegated";
+        repoRules = "ours fill the gaps";
       };
     in
     import ./lib/passes/owned.nix {
@@ -187,6 +188,10 @@ let
         {
           owner = ./instructions/lead.md;
           phrases = [ phrase.ciWait ];
+        }
+        {
+          owner = ./instructions/agent.md;
+          phrases = [ phrase.repoRules ];
         }
         {
           owner = ./roles/shared/bar.md;
