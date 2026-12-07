@@ -101,9 +101,18 @@ spec = describe "State.Protocol.Handback" $ do
         for_ tokens $ \(first, token) ->
             (.token) <$> parseHandback first `shouldBe` Right token
 
-    it "refuses an AWAIT on anything but CI or a merge" $
-        parseHandback "AWAIT deploy prod"
-            `shouldBe` Left (Why "AWAIT deploy: only ci or merge is awaited")
+    it
+        "refuses an AWAIT on anything but CI or a merge, naming the run its Run: line names"
+        $ map
+            (fmap (.token) . parseHandback)
+            ["AWAIT deploy prod", "AWAIT handover context full\nRun: c1"]
+            `shouldBe` [ Left (NotAwaitable "deploy" Nothing)
+                       , Left (NotAwaitable "handover" (Just (runId "c1")))
+                       ]
+
+    it "says what an AWAIT may await" $
+        refusalText (NotAwaitable "deploy" Nothing)
+            `shouldBe` "AWAIT deploy: only ci or merge is awaited"
 
     it "reads line 1 pasted with the HANDBACK delivery prefix as the bare token" $
         for_ tokens $ \(first, token) ->

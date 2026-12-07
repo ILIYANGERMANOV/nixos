@@ -12,6 +12,7 @@ module State.Protocol.Record (
     depsOf,
     recordCommand,
     recordFix,
+    recordGone,
     commented,
     Option (..),
     Starts (..),
@@ -81,6 +82,7 @@ import State.Run.Ask (flattened)
 import State.Run.Codec (judgementText)
 import State.Run.Codec qualified as Codec
 import State.Run.Event (
+    AgentGone (..),
     Branch (..),
     BreakdownTasks (..),
     Check (..),
@@ -105,6 +107,7 @@ import State.Run.Event (
     VerdictKey,
     parseRunId,
     parseVerbatim,
+    runIdText,
     tookIn,
  )
 import State.Run.Gap (
@@ -396,6 +399,17 @@ fillWith value line =
         (\s filled -> maybe filled (\v -> Text.replace (slotName s) v filled) (value s))
         line
         [minBound .. maxBound]
+
+{- | The fix that releases a child run whose agent ended without a
+hand-back: the lead's @state record gone@, its why the agent's to fill.
+-}
+recordGone :: RunId -> Text
+recordGone child =
+    "state record gone "
+        <> runIdText child
+        <> " "
+        <> slot WhySlot
+            `commented` "if its agent ended without a hand-back"
 
 {- | The slot as one argument of a fix line: double-quoted, so the value the
 agent puts in stays one word, and a bare @<why>@ is no redirection.
@@ -690,6 +704,13 @@ recordables =
                         (\run -> Right (OnChild run (Resumed run)))
                         (parseRunId child)
                 _ -> Left "the child run you resume"
+           , named "gone" "<child run> <why>" $ \case
+                child : why@(_ : _) -> case parseRunId child of
+                    Just run ->
+                        Plain . Gone run . Released . flattened . nonBlankText
+                            <$> oneLine "why its agent is gone" (Text.unwords why)
+                    Nothing -> Left (child <> " is no run id")
+                _ -> Left "the child run whose agent is gone, and why"
            ]
         <> concat
             [ [ url "the PR's url" PrSlot (Merge fan) (MergeDone fan)

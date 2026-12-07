@@ -180,10 +180,16 @@ data Token
 
 {- | Why a hand-back records nothing: line 1 opens with no 'TokenWord', a
 @Touches:@ name is no 'Area', a Simplify's hand-back has no @Simplified:@
-line below line 1 (with the worktree's head, if known, for its fix), or
-another reason.
+line below line 1 (with the worktree's head, if known, for its fix), an
+@AWAIT@ names what no parent waits on (with the run its @Run:@ line names,
+if any), or another reason.
 -}
-data Refusal = NoToken | NoArea Text | NoSimplified (Maybe Sha) | Why Text
+data Refusal
+    = NoToken
+    | NoArea Text
+    | NoSimplified (Maybe Sha)
+    | NotAwaitable Text (Maybe RunId)
+    | Why Text
     deriving stock (Eq, Show)
 
 refusalText :: Refusal -> Text
@@ -191,6 +197,13 @@ refusalText = \case
     NoToken -> "line 1 is no token: one of " <> Text.intercalate ", " tokenWords
     NoArea name -> "Touches: names " <> name <> ", not one of " <> areaNames
     NoSimplified _ -> "no Simplified: <sha> line below line 1"
+    NotAwaitable what _ ->
+        tokenWordText AwaitWord
+            <> " "
+            <> what
+            <> ": only "
+            <> Text.intercalate " or " (map waitingText [minBound .. maxBound])
+            <> " is awaited"
     Why why -> why
 
 -- | Every area a @Touches:@ line may name, and none.
@@ -212,13 +225,13 @@ data Need
 
 parseHandback :: Text -> Either Refusal Handback
 parseHandback message = do
-    token <- parseToken first
     run <-
         traverse
             ( \raw ->
                 maybe (Left (Why ("Run: " <> raw <> " is no run id"))) Right (parseRunId raw)
             )
             (trailer "Run: ")
+    token <- parseToken run first
     reviewedHead <- traverse (sha "Reviewed head:") (trailer "Reviewed head:")
     simplified <- traverse (sha "Simplified:") (trailer "Simplified:")
     touches <- traverse parseTouches (trailer "Touches:")
@@ -265,23 +278,14 @@ parseBrief raw = case Slice.parseVersion raw of
                 )
             )
 
-parseToken :: Text -> Either Refusal (Maybe Token)
-parseToken line = case parseByName tokenWordText word of
+-- | Line 1's token, of the hand-back whose @Run:@ line names this run, if any.
+parseToken :: Maybe RunId -> Text -> Either Refusal (Maybe Token)
+parseToken run line = case parseByName tokenWordText word of
     Just ReadyWord -> Just . Ready <$> line1 payload
     Just NeedsDecisionWord -> Just . NeedsDecision <$> Bifunctor.first Why (parseNeed payload)
     Just AwaitWord -> case parseByName waitingText what of
         Just waiting -> Just . Await waiting <$> line1 refs
-        Nothing ->
-            Left
-                ( Why
-                    ( tokenWordText AwaitWord
-                        <> " "
-                        <> what
-                        <> ": only "
-                        <> Text.intercalate " or " (map waitingText [minBound .. maxBound])
-                        <> " is awaited"
-                    )
-                )
+        Nothing -> Left (NotAwaitable what run)
     Just BlockedWord -> Just . Blocked <$> line1 payload
     Just FailedWord -> Just . Failed <$> line1 payload
     Nothing -> Right Nothing

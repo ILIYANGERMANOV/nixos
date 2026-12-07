@@ -432,6 +432,30 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
 
+    it
+        "drains past a child lead whose agent ended without a hand-back once the lead records it gone, spending no try"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            atWorktree world "/work"
+            drained world
+            _ <- succeeded =<< state world goal
+
+            blocked <- state world handover
+            _ <-
+                succeeded =<< state world ["record", "gone", child, "its", "session", "closed"]
+            shown <- succeeded =<< state world ["show"]
+            passed <- state world handover
+
+            (blocked.code, passed.code) `shouldBe` (2, 0)
+            blocked.err `shouldSatisfy` any ("agents are at work" `Text.isInfixOf`)
+            shown
+                `shouldSatisfy` any
+                    ( ("task t1: child " <> child <> " released: its session closed, tries 1")
+                        `Text.isInfixOf`
+                    )
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")

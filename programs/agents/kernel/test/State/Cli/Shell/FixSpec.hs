@@ -223,20 +223,21 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
 
     describe "at a 10x's fan-out, the 10x's own refusals" $ do
         it
-            "at_work: its child running, the run goes on; its child stopped, its task retried"
+            "at_work: its child running, the run goes on; its agent gone, released; its child stopped, its task retried"
             $ \world -> do
                 parent <- tenXAtFanOut world
                 _ <- succeeded =<< state world ["record", "spawning", "t1"]
-                _ <- childRun world parent "/child" "t1"
+                child <- childRun world parent "/child" "t1"
                 atWorktree world "/work"
                 fixes <- refusedWith world "at_work" ["record", "spawning", "t1"]
-                length fixes `shouldBe` 2
-                for_ (take 1 fixes) (ranAsWritten world)
+                length fixes `shouldBe` 3
+                fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
+                for_ (take 2 fixes) (ranAsWritten world)
                 -- Its condition: the child's stop, recorded in the child's worktree.
                 atWorktree world childWorktree
                 _ <- succeeded =<< state world ["stop", "failed", "the", "agent", "died"]
                 atWorktree world "/work"
-                for_ (drop 1 fixes) (ranAsWritten world)
+                for_ (drop 2 fixes) (ranAsWritten world)
 
         it "busy: back to engineers, then the breakdown edited in place" $ \world -> do
             _ <- tenXAtFanOut world
@@ -397,7 +398,7 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
             $ \world -> do
                 parent <- tenXAtFanOut world
                 _ <- succeeded =<< state world ["record", "spawning", "t1"]
-                _ <- childRun world parent "/child" "t1"
+                child <- childRun world parent "/child" "t1"
                 atWorktree world "/work"
                 drained world
                 _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
@@ -415,6 +416,38 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                         ]
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "task t1"])
+                fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
+                for_ fixes (ranAsWritten world)
+                -- Its child released, the handover drains past it.
+                void
+                    ( succeeded
+                        =<< state
+                            world
+                            [ "handover"
+                            , "--reason"
+                            , "context"
+                            , "--summary"
+                            , "s"
+                            , "--next"
+                            , "go on"
+                            , "--reviewed"
+                            ]
+                    )
+
+        it
+            "an AWAIT of what no parent waits on, from a tasked child: its agent released"
+            $ \world -> do
+                parent <- tenXAtFanOut world
+                _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                child <- childRun world parent "/child" "t1"
+                atWorktree world "/work"
+                (said, fixes) <-
+                    refusal
+                        world
+                        (encodeUtf8 (Text.unlines ["AWAIT handover context full", "Run: " <> child]))
+                        ["handback", "engineer"]
+                said `shouldSatisfy` Text.isInfixOf "only ci or merge is awaited"
+                fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
                 for_ fixes (ranAsWritten world)
 
         it
@@ -567,6 +600,14 @@ goingOn =
         , \code world -> do
             _ <- tenXAtFanOut world
             fixedAfter world code ["record", "resumed", "deadbeef"]
+        )
+    ,
+        ( "untasked_child"
+        , \code world -> do
+            parent <- delegating world
+            child <- untaskedChild world parent
+            atWorktree world "/work"
+            fixedAfter world code ["record", "gone", child, "it", "ended"]
         )
     ,
         ( "child_over"

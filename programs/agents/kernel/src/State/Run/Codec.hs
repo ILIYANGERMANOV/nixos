@@ -106,6 +106,7 @@ eventType = \case
     Spawning _ -> "spawning"
     Spawned _ -> "spawned"
     Resumed _ _ -> "resumed"
+    Gone _ _ -> "gone"
     HandedBack {} -> "handed_back"
     TaskMoved _ _ -> "task"
     Held _ _ -> "held"

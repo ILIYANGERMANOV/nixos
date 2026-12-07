@@ -150,6 +150,7 @@ import State.Protocol.Record (
     groupDone,
     recordCommand,
     recordFix,
+    recordGone,
     recordables,
     slot,
     slotName,
@@ -2392,18 +2393,13 @@ explain g fuel at = \case
                     ("the hand-back of " <> runIdText child)
                     "the child finished or stopped already"
                     goOn
-            Work.AtWork task ->
-                choose
-                    ("an agent for task " <> Codec.taskIdText task)
-                    "one works on it already, until its child hands back"
-                    ( (goOn `commented` "until its child hands back")
-                        :| [ "state retry "
-                                <> Codec.taskIdText task
-                                <> " --why "
-                                <> slot WhySlot
-                                    `commented` "if its child died: once its stop is recorded in the child's worktree"
-                           ]
-                    )
+            Work.AtWork task -> atWork task []
+            Work.ChildAtWork task child -> atWork task [recordGone child]
+            Work.NotTasked child ->
+                refused
+                    ("child " <> runIdText child <> "'s agent gone")
+                    "it took no task, so no agent of it is counted at work: its hand-back ends it"
+                    goOn
             Work.StopUntriaged child ->
                 refused
                     ("a retry of child " <> runIdText child)
@@ -2692,6 +2688,20 @@ explain g fuel at = \case
     namesState name state = state == name || ("/" <> name) `Text.isSuffixOf` state
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
     override state = "state override " <> state <> " " <> slot WhySlot
+    -- Likeliest first: its child hands back, its agent ended without one, its child died.
+    atWork task gone =
+        choose
+            ("an agent for task " <> Codec.taskIdText task)
+            "one works on it already, until its child hands back"
+            ( (goOn `commented` "until its child hands back")
+                :| gone
+                <> [ "state retry "
+                        <> Codec.taskIdText task
+                        <> " --why "
+                        <> slot WhySlot
+                            `commented` "if its child died: once its stop is recorded in the child's worktree"
+                   ]
+            )
     answer qid = "state answer " <> qidText qid <> " " <> slot AnswerSlot
     rule qid =
         Text.unwords
@@ -3088,6 +3098,8 @@ childCode noun = \case
     Work.UnknownChild {} -> "unknown_child"
     Work.ChildOver {} -> "child_over"
     Work.AtWork {} -> "at_work"
+    Work.ChildAtWork {} -> "at_work"
+    Work.NotTasked {} -> "untasked_child"
     Work.StopUntriaged {} -> "stop_untriaged"
     Work.AwaitsUser {} -> "awaits_user"
     Work.Busy {} -> "busy"
