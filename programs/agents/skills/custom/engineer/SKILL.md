@@ -97,7 +97,7 @@ who owns each decision.
   blocker resume. A ci-fixer that hands back `READY` while the check stays red
   counts as a round. A re-plan's new run starts it afresh.
 - **You act on the review-lead's report.** Which findings survive and what
-  to do are yours: you pick rows, as `review` says. Its open questions are
+  to do are yours: you pick rows, as `references/review.md` says. Its open questions are
   `Pick` questions; a product, scope or design answer among them is its own
   kind.
 - **Simplicity over completeness**, as the engineering instructions say. A

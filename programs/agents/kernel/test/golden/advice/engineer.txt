@@ -253,7 +253,7 @@ SPAWN review-lead background: no
     rows - back to pick, the fix loop's next round
   fuel: low
   Re-reviews: 0 of 1 used, 1 left
-Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
+Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file.
 
 == describe
 SPAWN pr-describer background: no
@@ -570,7 +570,7 @@ SPAWN review-lead background: no
     rows - back to pick, the fix loop's next round
   fuel: balanced
   Re-reviews: 0 of 6 used, 6 left
-Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
+Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file.
 
 == describe
 SPAWN pr-describer background: no
@@ -885,7 +885,7 @@ SPAWN review-lead background: no
     rows - back to pick, the fix loop's next round
   fuel: max
   Re-reviews: 0 of 8 used, 8 left
-Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.
+Review: one review-lead for the fix. Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file.
 
 == describe
 SPAWN pr-describer background: no

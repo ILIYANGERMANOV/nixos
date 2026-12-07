@@ -485,7 +485,7 @@ in
     re_review = {
       runner = "review-lead";
       lead = "Review: one review-lead for the fix.";
-      task = "Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file; a fix that touches what your Full review of a fix to Fuel row names gets the whole branch.";
+      task = "Re-review with `--fixes <sha>`, the last review's head, on the fix against the requirements file.";
       # Its Low sweep reads the trivial rule in `topics/fuel.md`; it spawns the `reviewer`s.
       tools = [
         "read"

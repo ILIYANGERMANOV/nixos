@@ -260,9 +260,9 @@ bar's always-check list over `$D/diff` yourself, rows in the report, as the
 Low sweep does.
 
 Each locked lane runs as its `<lane>-reviewer`, a requirement group as a
-`requirement-reviewer`. The blockers agent runs at DEEP when `state
-reviewers` names it so, every other agent at STANDARD. The lane agents
-never carry a requirement.
+`requirement-reviewer`. The blockers agent runs at DEEP when its SPAWN
+line or `state reviewers` marks it deep, every other agent at STANDARD. The lane
+agents never carry a requirement.
 
 At `code` and `sensitive`, with no regressions agent while a group exists,
 the first group's prompt asks it to run the Regressions steps in its
@@ -348,7 +348,7 @@ are answers and do not count. Do not list what was dropped.
 With `--fixes <prev-head>`, earlier rounds covered the branch: this pass
 covers only what changed since. You are the one reviewing agent and spawn
 none, unless the fixes are large. You work as the bar's How you work says,
-its budgets included.
+its budgets included; a sensitive re-review runs on the DEEP budget.
 
 1. **Write the fix diff.**
 
@@ -397,9 +397,9 @@ its budgets included.
 
 ### Fuel
 
-Your Fuel rows: how many review agents you spawn and which fix gets a full
-review, by the Fuel in your prompt. The three per-plan and per-reviewer
-rows cap the `state reviewers` agents of one review: how many, and how
+Your Fuel rows: how many review agents you spawn, by the Fuel in your
+prompt. Your caller applies the Full review row: it sends no `--fixes`.
+The three per-plan and per-reviewer rows cap the `state reviewers` agents of one review: how many, and how
 often each one is respawned.
 
 | Step | Low | Balanced | Max |
@@ -419,8 +419,9 @@ a verdict read first anchors the reader. The order is fixed - open
 intent-unclear test questions, the table, the requirement verdicts, the
 security line, the verdict line, then "Act on the table yourself: this
 agent takes no action." and last `Reviewed head: <full sha>`, the sha a
-re-review takes as `--fixes <sha>`. The whole return aims for 350 words and
-never passes 400. Be specific or be quiet: a long table means the bar
+re-review takes as `--fixes <sha>`. Line 1 is the `plan wrong` line when
+it applies, else `READY` under `--parent`, then the report. The whole
+return aims for 350 words and never passes 400. Be specific or be quiet: a long table means the bar
 slipped. If part of the diff was too large or unfamiliar to judge honestly,
 say which.
 
