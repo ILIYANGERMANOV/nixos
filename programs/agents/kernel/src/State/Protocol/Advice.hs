@@ -1780,8 +1780,8 @@ handedOn = Run . uncurry one . Relay.endingCommand
 no new work, a researcher alone. While the lead drains, a spawn of any other
 role, a resume or an option that starts work (a spawn, a child run's brief)
 is held: the run waits on a worker or the child leads at work, and once none
-is, hands over. Its other lines stand; with no agent at work, new work among
-them follows the handover, and a hand-back to pipe in comes before it. The
+is, hands over. Its other lines stand; with no agent at work, they follow
+the handover, but a hand-back to pipe in and the run's end come before it. The
 spawn the drain owes ('Relay.owing') comes first: its task waits on it, as
 the drain waits on the task. Once handed over, the successor takes the run
 on: every line but the run's end gives way to that wait, then the
@@ -1891,21 +1891,22 @@ drained end handing owing workers fans advice =
         SpawnsAgent -> False
         BriefsChild -> False
     -- What stands before an idle drain's handover: a hand-back only this
-    -- session holds, a wait, a question, the run's end. New work never does.
+    -- session holds, an agent at work, the run's end. A step, a question, a
+    -- triage or a wait on CI or a merge is in the log: the successor takes it.
     outranksHandover = \case
         Run options -> any ((== PipesHandback) . (.starts)) options
         Spawn _ _ -> False
         Ask _ _ -> False
         Resume _ _ -> False
-        Triage _ _ -> True
-        AwaitAnswer _ -> True
-        OnHold _ _ -> True
-        AwaitOn _ -> True
-        TriageStop {} -> True
-        TriageHandback _ _ -> True
+        Triage _ _ -> False
+        AwaitAnswer _ -> False
+        OnHold _ _ -> False
+        AwaitOn _ -> False
+        TriageStop {} -> False
+        TriageHandback _ _ -> False
+        AwaitMerge _ -> False
         AwaitWorker _ -> True
         AwaitChildren _ -> True
-        AwaitMerge _ -> True
         Stopped _ -> True
         Done _ -> True
 

@@ -459,6 +459,22 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         filter ("state slice add" `Text.isInfixOf`) advised `shouldSatisfy` (not . null)
         take 1 leading `shouldSatisfy` all ("RUN state slice add" `Text.isPrefixOf`)
 
+    it "hands over before a recorded hand-back's triage while no agent is at work" $ \world -> do
+        _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+        _ <-
+            succeeded
+                =<< stateIn world "BLOCKED no access\n" ["handback", "implementer", "--slice", "s1"]
+        leading <- succeeded =<< state world ["next"]
+        drained world
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+        filter ("triage: BLOCKED no access" `Text.isInfixOf`) advised
+            `shouldSatisfy` (not . null)
+        take 1 leading
+            `shouldSatisfy` all ("triage: BLOCKED no access" `Text.isInfixOf`)
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")
