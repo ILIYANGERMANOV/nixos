@@ -362,7 +362,9 @@ Fail the user reports is a comment from the user.
 These run from the first `review` task on, during `engineers` too; the
 `merge` step is what is left once every task settled.
 
-**Review queue.** Send it when no engineer runs, or when no task can start.
+**Review queue.** Only PRs to the default branch join it: an epic child's PR
+merges into its epic without the user's approval.
+Send it when no engineer runs, or when no task can start.
 Merge order, safest first:
 
 ```text
