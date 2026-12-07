@@ -275,6 +275,7 @@ genEvent =
             <$> ( Session
                     <$> Gen.mapMaybe parseHarness genText
                     <*> Gen.maybe genAbsPath
+                    <*> Gen.maybe genAbsPath
                     <*> Gen.choice [pure ByInit, ByHarness <$> Gen.enumBounded]
                     <*> Gen.maybe genText
                 )

@@ -152,7 +152,7 @@ Create `~/.10x/<yyyy-mm-dd>-<slug>/`, `git init -q` it, and in it run
 Write the user's words verbatim to `intent.md` there, never edited. The run's own Fuel is Max: it sets the
 run's own research and proposals. `state init` records it, so the run starts
 at `gather`, past `fuel`: record no `fuel.set`. Under a parent, run your brief's
-`state init` line as written, in its worktree, instead; your Fuel is the task's.
+`state init` line alone, as written, in its worktree, instead; your Fuel is the task's.
 Spawned with no such line, add `--child` to yours.
 
 Once per repo, before anything reads it, as this run's own step: `git clone` its SSH URL

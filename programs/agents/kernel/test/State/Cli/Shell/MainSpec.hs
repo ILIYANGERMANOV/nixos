@@ -2344,7 +2344,9 @@ spec = describe "state over the doubles" $ do
 
                     afterInit engineer
                         `shouldBe` ( False
-                                   , ["Then record the Fuel line: state record fuel.set <level>."]
+                                   ,
+                                       [ "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
+                                       ]
                                    )
 
             it "briefs an architect's 10x child that it runs at Max, after its init line" $ \world -> do

@@ -14,7 +14,8 @@ current, as the Current code rule says; with no repo, skip it. Then loop
 `state next` until `DONE`.
 
 `resume <run>` is no topic: your first command is
-`state init --resume <run>`, which takes the run over here. With no run,
+`state init --resume <run>`, which takes the run over and prints
+`cd <its worktree>`: run that `cd`, then loop `state next`. With no run,
 ask the user which first. The goal hook is best effort: on
 `goal: none`, run its fix with the user's original request, or ask the
 user; never `resume <run>`.

@@ -130,26 +130,48 @@ spec = describe "the hooks" $ do
             parseHookEvent (withField "session" "" (sessionStart "startup"))
                 `shouldBe` Right
                     ( SessionStart
-                        (Call Nothing "/w" Nothing (Harness "claude-code") (absPath transcriptFile))
+                        ( Call
+                            Nothing
+                            "/w"
+                            Nothing
+                            (Harness "claude-code")
+                            (absPath transcriptFile)
+                            (absPath "/w")
+                        )
                         (claudeOpened Startup)
                     )
 
-        it "reads a session start that names no transcript or model" $
+        it "reads a session start that names no transcript, launch dir or model" $
             parseHookEvent
                 ( withNull "request_model"
                     . withNull "transcript_path"
+                    . withNull "launch_dir"
                     . withField "harness" "opencode"
                     $ sessionStart "resume"
                 )
                 `shouldBe` Right
                     ( SessionStart
-                        (Call (Just (SessionId "s")) "/w" Nothing (Harness "opencode") Nothing)
+                        (Call (Just (SessionId "s")) "/w" Nothing (Harness "opencode") Nothing Nothing)
                         (Opened Resumed Nothing)
                     )
 
         it "refuses a session start whose transcript path is not absolute" $
             parseHookEvent
                 (withField "transcript_path" "p/s.jsonl" (sessionStart "startup"))
+                `shouldSatisfy` isLeft
+
+        it "reads the directory the session was launched in, not the caller's" $
+            ( (.launchDir) . callOf
+                <$> parseHookEvent (withField "cwd" "/w/sub" (sessionStart "startup"))
+            )
+                `shouldBe` Right (absPath "/w")
+
+        it "refuses a session start whose launch dir is not absolute" $
+            parseHookEvent (withField "launch_dir" "w" (sessionStart "startup"))
+                `shouldSatisfy` isLeft
+
+        it "refuses a session start that names no launch dir key" $
+            parseHookEvent (without "launch_dir" (sessionStart "startup"))
                 `shouldSatisfy` isLeft
 
         it "refuses a session start that names no harness" $
@@ -165,6 +187,7 @@ spec = describe "the hooks" $ do
                 `shouldBe` Session
                     { harness = Harness "claude-code"
                     , transcript = absPath transcriptFile
+                    , launchDir = absPath "/w"
                     , trigger = ByHarness Resumed
                     , model = Just "claude-opus-5-5"
                     }
@@ -1010,6 +1033,7 @@ called agent =
         , agent = agent
         , harness = Harness "claude-code"
         , transcript = absPath transcriptFile
+        , launchDir = absPath "/w"
         }
 
 spawnCall :: ToolCallId
@@ -1193,6 +1217,7 @@ common agent =
         , ("agent", agent)
         , ("harness", "claude-code")
         , ("transcript_path", String (Text.pack transcriptFile))
+        , ("launch_dir", "/w")
         ]
 
 withField :: Text -> Text -> LBS.ByteString -> LBS.ByteString

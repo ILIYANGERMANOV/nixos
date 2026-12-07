@@ -85,6 +85,24 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 fixes `shouldBe` ["cd /work && state record fuel.set max"]
                 for_ fixes (ranAsWritten world)
 
+        it "a chained init: the init alone, after its cd" $ \world -> do
+            addWorktree world "/elsewhere"
+            said <-
+                hook
+                    world
+                    "route"
+                    ( stateCall
+                        ( "cd /elsewhere && state init --notes "
+                            <> Text.pack notes
+                            <> " && state next"
+                        )
+                    )
+            let fixes = fixLines (maybe [] Text.lines (denialOf said))
+            fixes
+                `shouldBe` [ "cd /elsewhere && state init --notes /notes  # run state init alone: it binds you only when its call succeeds; then follow the lines it prints"
+                           ]
+            for_ fixes (ranAsWritten world)
+
     describe "the requirement groups no partition: regrouped at group" $ do
         let judged = ["record", "judge.done", "--verdict", "R1=met", "--verdict", "R2=met"]
         it "requirement_ungrouped: a requirement added after the groups" $ \world -> do

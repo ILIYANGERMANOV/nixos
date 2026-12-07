@@ -67,7 +67,7 @@ the blockers sweep on it, and hand back the report with `Reviewed head:`.
 
 ## Steps
 
-A `state init` line in your prompt starts a review run. Run it as written:
+A `state init` line in your prompt starts a review run. Run it alone, as written:
 it reads like `state init --notes "/tmp/review-<owner>-<repo>-<slug>/" --flow review --pr "<pr-url>"`,
 or `--base <ref>` for a branch. `<slug>` is the PR number or the branch,
 `/` as `-`, then `-` and the head's short sha, so a new head starts fresh.

@@ -22,7 +22,7 @@ RESUME 57eb3f34 reopened: a fresh engineer with its spawn prompt - run state rec
 == state resume
 Your context size prints right below this packet.
 resume run f2b1968b (10x), active at engineers, fuel max
-take over: state init --resume f2b1968b   (takes run f2b1968b over in this worktree, binds this session)
+take over: state init --resume f2b1968b   (takes run f2b1968b over, binds this session)
 
 core [1.0]: printed below, ~186 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'

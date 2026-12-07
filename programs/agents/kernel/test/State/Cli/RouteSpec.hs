@@ -1,13 +1,15 @@
 module State.Cli.RouteSpec (spec) where
 
+import Data.Maybe (isJust, isNothing)
+import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (Gen, forAll, (===))
+import Hedgehog (Gen, assert, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Cli.Route
 import State.Protocol.Hook (Gate (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..))
-import State.Run.EventGen (runId)
+import State.Run.EventGen (genRunId, runId)
 import State.Run.RunGen (loadSteps)
 import State.Step.Artifact (shellWord)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
@@ -17,7 +19,7 @@ spec :: Spec
 spec = describe "routing a shell command's state calls" $ do
     steps <- runIO loadSteps
     let calls = stateCalls steps "/work"
-        at dir sub written = StateCall dir sub written OwnRun
+        at = StateCall
 
     describe "the state calls of a command" $ do
         it "finds a call in the hook's directory" $
@@ -55,8 +57,9 @@ spec = describe "routing a shell command's state calls" $ do
             calls "state next 2>&1 | tail -3"
                 `shouldBe` [at "/work" "next" "state next 2>&1"]
 
-        it "routes no call that reads no run: init, help, render, or argv state refuses" $
-            map
+        it
+            "routes no call that reads no run: init, help, render, or argv state refuses (#468)"
+            $ map
                 calls
                 [ "state init --notes /n"
                 , "state help"
@@ -66,8 +69,9 @@ spec = describe "routing a shell command's state calls" $ do
                 ]
                 `shouldBe` replicate 5 []
 
-        it "routes no show, which names its run, but routes next, pending and a write" $
-            map
+        it
+            "routes no show, which names its run, but routes next, pending and a write (#468)"
+            $ map
                 (map (.sub) . calls)
                 ["state show", "state next", "state pending", "state void 3 --why typo"]
                 `shouldBe` [[], ["next"], ["pending"], ["void"]]
@@ -110,14 +114,6 @@ spec = describe "routing a shell command's state calls" $ do
             stateCalls steps "/work" ("cd " <> Text.pack dir <> " && state " <> sub)
                 === [at dir sub ("state " <> sub)]
 
-        it "lets a record, an answer and a stop reach a child run, no other call" $
-            map
-                (.reach)
-                ( calls
-                    "state record await_ci.green; state answer q1 postgres; state stop failed why; state next; state ask --kind Design which"
-                )
-                `shouldBe` [OwnOrChildRun, OwnOrChildRun, OwnOrChildRun, OwnRun, OwnRun]
-
         it "a_single_quoted_directory_reads_back_whole" . hedgehog $ do
             dir <-
                 forAll (Gen.string (Range.linear 1 20) (Gen.filter (/= '\'') Gen.unicode))
@@ -146,28 +142,31 @@ spec = describe "routing a shell command's state calls" $ do
             `shouldBe` [True, True, True, False, False]
 
     describe "the verdict" $ do
-        let routed = route (runId "0a1b2c3d") "/repo/.claude/worktrees/child"
+        let bound = runId "0a1b2c3d"
+            routed = route bound "/repo/.claude/worktrees/child"
             next = at "/repo" "next" "state next"
             own = Just (Target "/repo/.claude/worktrees/child" Nothing)
             other = Just (Target "/repo" Nothing)
             childOf parent = Just (Target "/repo/.claude/worktrees/grandchild" (Just (runId parent)))
-            parentMay dir sub written = StateCall dir sub written OwnOrChildRun
-            green =
-                parentMay
-                    "/repo/.claude/worktrees/grandchild"
-                    "record"
-                    "state record await_ci.green"
-            answer =
-                parentMay
-                    "/repo/.claude/worktrees/grandchild"
-                    "answer"
-                    "state answer 0e0e0e0e:1 postgres"
+            inChild = at "/repo/.claude/worktrees/grandchild"
+            green = inChild "record" "state record await_ci.green"
+            answer = inChild "answer" "state answer 0e0e0e0e:1 postgres"
+            nextInChild = inChild "next" "state next"
         it "allows a call in the bound worktree" $
             routed [(next, own)] `shouldBe` Nothing
 
-        it "allows a record and an answer in the worktree of the bound run's child" $
-            routed [(green, childOf "0a1b2c3d"), (answer, childOf "0a1b2c3d")]
+        it
+            "allows a record and an answer in the worktree of the bound run's child (#489)"
+            $ routed [(green, childOf "0a1b2c3d"), (answer, childOf "0a1b2c3d")]
                 `shouldBe` Nothing
+
+        it "allows a stop in the worktree of the bound run's child (#588)" $
+            routed [(inChild "stop" "state stop failed died", childOf "0a1b2c3d")]
+                `shouldBe` Nothing
+
+        it
+            "allows a next in the worktree of the bound run's child, as a review-lead drives its review run (#660)"
+            $ routed [(nextInChild, childOf "0a1b2c3d")] `shouldBe` Nothing
 
         it "denies a record in the worktree of another run's child, naming the fix" $
             routed [(green, childOf "0f0f0f0f")]
@@ -176,27 +175,50 @@ spec = describe "routing a shell command's state calls" $ do
                         <> "fix: cd /repo/.claude/worktrees/child && state record await_ci.green\n"
                     )
 
+        it
+            "denies a next in the worktree of another run's child, as of a grandchild or a sibling's child"
+            $ routed [(nextInChild, childOf "0f0f0f0f")]
+                `shouldSatisfy` maybe
+                    False
+                    ("fix: cd /repo/.claude/worktrees/child && state next\n" `Text.isSuffixOf`)
+
         it "denies a record in a worktree whose run is no child" $
             routed
                 [(green, Just (Target "/repo/.claude/worktrees/grandchild" Nothing))]
                 `shouldSatisfy` maybe False ("state record:" `Text.isPrefixOf`)
 
-        it "denies any other call in the worktree of the bound run's child" $
-            routed
-                [
-                    ( at "/repo/.claude/worktrees/grandchild" "next" "state next"
-                    , childOf "0a1b2c3d"
+        it "denies a child's call in its parent's worktree" $
+            route
+                (runId "0e0e0e0e")
+                "/repo/.claude/worktrees/grandchild"
+                [(next, Just (Target "/repo/.claude/worktrees/child" Nothing))]
+                `shouldSatisfy` maybe
+                    False
+                    ( "state next: the run at /repo/.claude/worktrees/child is not this agent's"
+                        `Text.isPrefixOf`
                     )
-                ]
-                `shouldSatisfy` maybe False ("state next:" `Text.isPrefixOf`)
 
         it
-            "denies a call in another worktree, even the one the bound worktree sits in, naming the fix"
+            "denies a call in another worktree, even the one the bound worktree sits in, naming the fix (#411)"
             $ routed [(next, other)]
                 `shouldBe` Just
                     ( "state next: the run at /repo is not this agent's - this agent is bound to run 0a1b2c3d at /repo/.claude/worktrees/child\n"
                         <> "fix: cd /repo/.claude/worktrees/child && state next\n"
                     )
+
+        it
+            "compares a call to the worktree the run store places the bound run at (#608)"
+            $ map
+                ( \target ->
+                    route bound "/state/worktrees/0a1b2c3d" [(next, Just (Target target Nothing))]
+                )
+                ["/state/worktrees/0a1b2c3d", "/repo/.claude/worktrees/child"]
+                `shouldBe` [ Nothing
+                           , Just
+                                ( "state next: the run at /repo/.claude/worktrees/child is not this agent's - this agent is bound to run 0a1b2c3d at /state/worktrees/0a1b2c3d\n"
+                                    <> "fix: cd /state/worktrees/0a1b2c3d && state next\n"
+                                )
+                           ]
 
         it "denies a call in no worktree" $
             routed [(at "/tmp" "pending" "state pending", Nothing)]
@@ -210,7 +232,70 @@ spec = describe "routing a shell command's state calls" $ do
             route (runId "0a1b2c3d") "/home/me/my repo" [(next, other)]
                 `shouldSatisfy` maybe False ("fix: cd '/home/me/my repo' && state next\n" `Text.isSuffixOf`)
 
+        it "a_call_in_the_bound_or_a_direct_child_worktree_goes_on" . hedgehog $ do
+            run <- forAll genRunId
+            target <-
+                forAll
+                    ( Gen.element
+                        [ Target "/bound" Nothing
+                        , Target "/bound" (Just run)
+                        , Target "/child" (Just run)
+                        ]
+                    )
+            call <- forAll genRoutedCall
+            route run "/bound" [(call, Just target)] === Nothing
+
+        it "a_call_in_any_other_worktree_is_denied" . hedgehog $ do
+            run <- forAll genRunId
+            parent <- forAll (Gen.maybe (Gen.filter (/= run) genRunId))
+            call <- forAll genRoutedCall
+            assert (isJust (route run "/bound" [(call, Just (Target "/other" parent))]))
+
+    initSpec
+
     gateSpec
+
+initSpec :: Spec
+initSpec = describe "a state init with a command after it" $ do
+    it "denies the review-lead's chained init, naming the fix" $
+        initNotLast
+            "cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 && state record fuel.set max && state next"
+            `shouldBe` Just
+                ( "state init: state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 is followed by another command - a later command can fail the call or cut the run line init prints\n"
+                    <> "fix: cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7  # run state init alone: it binds you only when its call succeeds; then follow the lines it prints\n"
+                )
+
+    it "denies a piped init, a listed one and a chained resume" $
+        map
+            initNotLast
+            [ "state init --notes /n | tail -3"
+            , "state init --notes /n; state next"
+            , "state init --resume 0a1b2c3d && state next"
+            ]
+            `shouldSatisfy` all isJust
+
+    it "allows an init alone, after a cd, or with its output redirected" $
+        map
+            initNotLast
+            [ "state init --notes /n"
+            , "cd /wt && state init --notes /n"
+            , "state init --resume 0a1b2c3d 2>&1"
+            ]
+            `shouldBe` replicate 3 Nothing
+
+    it "an_init_followed_by_any_command_is_denied" . hedgehog $ do
+        initLine <- forAll genInit
+        operator <- forAll (Gen.element ["&&", "||", ";", "&", "|", "\n"])
+        later <-
+            forAll
+                (Gen.element ["state next", "state record fuel.set max", "tail -5", "echo done"])
+        assert (isJust (initNotLast (initLine <> " " <> operator <> " " <> later)))
+
+    it "an_init_last_is_never_denied" . hedgehog $ do
+        before <-
+            forAll (Gen.element ["", "cd /wt && ", "git status; ", "state pending || "])
+        initLine <- forAll genInit
+        assert (isNothing (initNotLast (before <> initLine)))
 
 gateSpec :: Spec
 gateSpec = describe "the gate of an agent bound to no run" $ do
@@ -230,7 +315,7 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         gate engineer (Just (runId "0a1b2c3d")) (Edits (Just "/w/a.hs"))
             `shouldSatisfy` maybe
                 False
-                ( "fix: state init --resume 0a1b2c3d  # takes run 0a1b2c3d over and binds this session; run it alone, as a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
+                ( "fix: state init --resume 0a1b2c3d  # takes run 0a1b2c3d over and binds this session; run state init alone: it binds you only when its call succeeds, and a piped or filtered init binds none\nfix: state init --notes \"/tmp/engineer-<owner>-<repo>-<slug>/\"  # a new run\n"
                     `Text.isSuffixOf`
                 )
 
@@ -321,6 +406,25 @@ gateSpec = describe "the gate of an agent bound to no run" $ do
         , "state next"
         , "state init --notes /tmp/n --task t"
         , "echo git commit"
+        ]
+
+-- | A new or resumed init line.
+genInit :: Gen Text
+genInit =
+    Gen.element
+        [ "state init --notes /n"
+        , "state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7"
+        , "state init --resume 0a1b2c3d"
+        ]
+
+-- | A routed call, some reaching a child run before #660 and some not.
+genRoutedCall :: Gen StateCall
+genRoutedCall =
+    Gen.element
+        [ StateCall "/d" "next" "state next"
+        , StateCall "/d" "record" "state record await_ci.green"
+        , StateCall "/d" "stop" "state stop failed why"
+        , StateCall "/d" "pending" "state pending"
         ]
 
 -- | An absolute directory of plain path words, which a shell reads as written.

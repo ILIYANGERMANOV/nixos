@@ -31,6 +31,7 @@ module State.Protocol.Relay (
     endingCommand,
     relayLogged,
     predecessorEnded,
+    origin,
     restarts,
     maxRestarts,
     Drain (..),
@@ -71,11 +72,20 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Numeric.Natural (Natural, minusNaturalMaybe)
+import State.Artifact (AbsPath)
 import State.Category.Flow (AgentRole (..))
 import State.Role (leads)
 import State.Run.Event (
     Envelope (..),
-    Event (HandedOver, Restarted, SelfResumed, SpanStarted, Spawning),
+    Event (
+        HandedOver,
+        Restarted,
+        SelfResumed,
+        SessionStarted,
+        SpanStarted,
+        Spawning
+    ),
+    Session (..),
     SessionId,
     SpanStart (..),
     TaskId,
@@ -185,6 +195,19 @@ predecessorEnded events =
     | find (`elem` [Launched, Ended]) (marksOf events)
         == Just Launched
     ]
+
+{- | Where the run's lead was launched, its successor's directory: the
+launch dir of the run's first @session_started@ that names one. Every
+session's row names its own launch dir, and only the first counts, so a
+resumed run keeps it: @origin (a <> b) = origin a <|> origin b@. That first
+row is the bind at @state init@, a best-effort hook: when it is missed, a
+later session's launch dir is the origin. A run whose harness names none has
+no origin.
+-}
+origin :: [Event] -> Maybe AbsPath
+origin events =
+    listToMaybe
+        [dir | SessionStarted session <- events, Just dir <- [session.launchDir]]
 
 -- | The run's restarts: its handovers, one successor each.
 restarts :: [Event] -> Natural

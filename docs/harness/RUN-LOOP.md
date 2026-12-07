@@ -163,7 +163,7 @@ To look inside a run, or keep what a fresh agent needs:
 | `state tasks` | prints each request's card, then each child run, with resume advice for a stopped one |
 | `state render mermaid --flow <f>` | prints the flow's graph (the flow, not one run's walk through it) |
 | `state init --goal "<goal>"` | logs `started` with the git top as `worktree` and `origin`'s GitHub `owner/name` as `repo`, then the goal word for word as an `instructed` goal |
-| `state init --resume <run> [--reopen "<why>"]` | takes the run over in this worktree, from any other, even a removed one: logs `worktree_moved` when it moves, restores the registered files its notes dir lost, binds the session and prints the resume packet. A stopped run is refused unless `--reopen` names why: then `reopened` is logged first, in the same transaction, and the run goes on where it stopped. A live run given `--reopen`, or a finished run, is refused |
+| `state init --resume <run> [--reopen "<why>"]` | takes the run over from any worktree. While the worktree the run is placed at still is one, the run stays there and the output prints `cd <it>`: only `state move` moves it. A run whose worktree was removed moves to this one and logs `worktree_moved`; a child whose own worktree was removed is refused, naming the `git worktree add` that brings it back. It restores the registered files its notes dir lost, binds the session and prints the resume packet. A stopped run is refused unless `--reopen` names why: then `reopened` is logged first, in the same transaction, and the run goes on where it stopped. A live run given `--reopen`, or a finished run, is refused |
 | `state move <dir>` | logs `worktree_moved`: the run now lives in that worktree |
 | `state artifact <path\|url> --kind <k> --tier core\|useful\|archive [--span <seq>]` | logs `artifact` at that tier, made by that span when `--span` names one. With no `--tier` it exits 2, logs nothing and prints one `fix:` line per tier. The kernel tiers its own: a plan `core`, a transcript `archive`, a snapshot its source's. A file's bytes are a snapshot in `blobs` (up to 1 MiB, never a transcript's); a handover and the run's end snapshot each registered file that changed |
 | `state artifact show <run:seq>` | prints an artifact's stored bytes or its URL; exit 3 when its bytes were not stored, 4 when the line is no artifact |
@@ -254,8 +254,9 @@ from the same state.
   ([`restartOf`][restartof]). With no binding yet, the hook takes the live
   run the run store places at the session's worktree. No pointer file holds
   it: the store places each run at its start's worktree, then its last
-  `worktree_moved`. `state init --resume <run>` records the same when it
-  binds a new session to the run, from any worktree. Its bind logs
+  `worktree_moved`. `state init --resume <run>` binds a new session to
+  the run from any worktree, and leaves the run where it is while that
+  worktree exists. Its bind logs
   `session_started` (trigger `init`), so the take-over is in the log. The
   old session's next `state` call is denied: it stops.
 - **The user's request.** A typed `/<role> <request>` is logged as the
