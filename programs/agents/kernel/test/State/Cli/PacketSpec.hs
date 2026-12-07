@@ -182,12 +182,12 @@ spec = do
                             (Range.linear 1 20)
                             ((,) <$> Gen.element ["/w/a.md", "/w/b.md", "/w/c.md"] <*> Gen.bool)
                         )
-                froms <-
+                sources <-
                     forAll
                         (Gen.list (Range.singleton (length steps)) (Gen.integral (Range.linear 1 20)))
                 let lines' =
                         [ if digest && from < n then digested n path from else filed n path 4
-                        | (n, (path, digest), from) <- zip3 [1 ..] steps froms
+                        | (n, (path, digest), from) <- zip3 [1 ..] steps sources
                         ]
                     listed =
                         concat
