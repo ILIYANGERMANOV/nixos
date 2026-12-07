@@ -36,7 +36,7 @@ module State.Cli.Route (
 
 import Control.Monad (guard)
 import Data.Char (isDigit, isSpace)
-import Data.List (isInfixOf, tails)
+import Data.List (inits, isInfixOf, tails)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
@@ -150,24 +150,32 @@ its last command: the bind hook fires only once the whole call succeeds, and
 reads the run line init prints, so a command after it, listed or piped, can
 leave the agent bound elsewhere. A @cd@ before it goes on. Read by its
 words, not parsed: an init line a typo breaks is still told to run alone.
+Its fix is the init as written, after the @cd@s before it, so it runs where
+the agent aimed it.
 -}
 initNotLast :: Text -> Maybe Text
 initNotLast command =
     listToMaybe
-        [ denial segment.written
-        | segment : _ : _ <- tails (fromMaybe [] (segments command))
+        [ denial segment.written (map (.written) (filter isCd before <> [segment]))
+        | (before, segment : _ : _) <- zip (inits found) (tails found)
         , "state" : "init" : _ <- [segment.tokens]
         ]
   where
-    denial written =
+    found = fromMaybe [] (segments command)
+    isCd segment = take 1 segment.tokens == ["cd"]
+    denial written alone =
         failureText
             "init"
-            Failure
-                { exit = BadInput
-                , what = written <> " is followed by another command"
-                , why = "a later command can fail the call or cut the run line init prints"
-                , fix = runInitAlone <> "; then follow the lines it prints"
-                }
+            ( Failure
+                BadInput
+                (written <> " is followed by another command")
+                "a later command can fail the call or cut the run line init prints"
+                ( pure
+                    ( Text.intercalate " && " alone
+                        `commented` (runInitAlone <> "; then follow the lines it prints")
+                    )
+                )
+            )
 
 -- | How a @state init@ binds its agent, as a denial's fix names it.
 runInitAlone :: Text

@@ -534,9 +534,10 @@ notesInit role =
         <> Text.intercalate "-" (role : map slotName [OwnerSlot, RepoSlot, SlugSlot])
         <> "/\""
 
-{- | The init that takes the run over in the worktree it runs in, from any
-worktree, and binds the session that runs it: only init's output binds (the
-@bind@ hook).
+{- | The init that takes the run over from any worktree and binds the session
+that runs it: only init's output binds (the @bind@ hook). The run goes on in
+its own worktree while that stands, and init prints the @cd@ there; one
+whose worktree is gone moves to the caller's (#719).
 -}
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run

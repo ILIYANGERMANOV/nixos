@@ -262,7 +262,7 @@ initSpec = describe "a state init with a command after it" $ do
             "cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 && state record fuel.set max && state next"
             `shouldBe` Just
                 ( "state init: state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7 is followed by another command - a later command can fail the call or cut the run line init prints\n"
-                    <> "fix: run state init alone: it binds you only when its call succeeds; then follow the lines it prints\n"
+                    <> "fix: cd /p && state init --flow review --parent 0a1b2c3d --pr https://github.com/o/r/pull/7  # run state init alone: it binds you only when its call succeeds; then follow the lines it prints\n"
                 )
 
     it "denies a piped init, a listed one and a chained resume" $

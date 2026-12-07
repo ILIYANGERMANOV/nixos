@@ -4973,10 +4973,6 @@ succeeded ran
 startedRun :: FilePath -> Repo -> IO Text
 startedRun bin repo = startedIn bin repo ["--notes", repo.notes]
 
--- | A handover as a lead whose context filled makes it.
-contextHandover :: [String]
-contextHandover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
-
 -- | What a launcher asks before it starts a successor.
 relaySuccessor :: [String]
 relaySuccessor =
