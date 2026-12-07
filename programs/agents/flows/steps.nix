@@ -153,7 +153,7 @@ let
     in
     {
       discuss = architectStep {
-        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
+        task = "Discuss: this round's design questions one at a time, each through `state ask` and answered before the next, never two at once. First send the Explain message: the context, and pseudo-code or a diagram; then the question as text, your recommendation first, in the same turn, for each question. Once the round's last question is answered, run `state record discuss.asked`, back to the discussion's pick. There `research` spawns a researcher for any fact an answer opens, and `enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At any Fuel budget's end, asked whether to go on: yes is `extend <why>`, no is `enough`.";
         tools = [
           "read"
           "web"
