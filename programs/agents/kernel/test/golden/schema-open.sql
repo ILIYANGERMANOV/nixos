@@ -470,6 +470,9 @@ CREATE TABLE gaps (
   run_id          TEXT    NOT NULL REFERENCES runs (id),
   -- The seq of the gap event.
   id              INTEGER NOT NULL,
+  -- Who owns the fix: the newest source the run named. harness: the agent harness: its flow, prose, tools and hooks. code: the project's own code. setup: the project's tooling, CI and environment.
+  source          TEXT    NOT NULL
+                  CONSTRAINT gaps_source_enum CHECK (source IN ('harness', 'code', 'setup')),
   -- Which part of the harness the gap is in.
   kind            TEXT    NOT NULL
                   CONSTRAINT gaps_kind_enum CHECK (

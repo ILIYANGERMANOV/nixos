@@ -1,11 +1,16 @@
-{- | The one part of @state report@ that is not SQL (#552 s9, D12, D24): a
-step's rest time, the time of its visits with no span open. The store reads
-back the visits and spans ('Visit', 'SpanTime'); 'rests' takes the union of
-the spans open inside each visit, so two agents at once count once, and
-sums what is left per run and step. The waits report prints it beside the
-SQL columns.
+{- | The parts of @state report@ that are not SQL (#552 s9, D12, D24).
+
+A step's rest time, the time of its visits with no span open. The store
+reads back the visits and spans ('Visit', 'SpanTime'); 'rests' takes the
+union of the spans open inside each visit, so two agents at once count
+once, and sums what is left per run and step. The waits report prints it
+beside the SQL columns.
+
+A run's tree, the runs @--run@ keeps ('runTree'): the read-only connection
+refuses a recursive CTE (D16), so the store reads back each run's parent.
 -}
 module Data.Report (
+    runTree,
     Visit (..),
     SpanTime (..),
     Rest (..),
@@ -35,6 +40,14 @@ data SpanTime = SpanTime {runId :: Text, started :: Int64, ended :: Maybe Int64}
 -- | The time a run spent at a step with no span open, summed over its visits.
 data Rest = Rest {runId :: Text, step :: Text, millis :: Int64}
     deriving stock (Eq, Show)
+
+{- | The run and every run below it, by each run's parent. A run's parent
+is written before it and never changes, so the links hold no cycle.
+-}
+runTree :: Text -> [(Text, Maybe Text)] -> [Text]
+runTree root links =
+    root
+        : concatMap (`runTree` links) [run | (run, Just parent) <- links, parent == root]
 
 -- | Each run and step's rest over these visits, in run and step order.
 rests :: [Visit] -> [SpanTime] -> [Rest]

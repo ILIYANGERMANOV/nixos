@@ -46,6 +46,7 @@ import State.Run.Event qualified as Event
 import State.Run.EventGen (
     fuelSet,
     gapText,
+    genGapLine,
     genOneLine,
     genQuestion,
     genRunId,
@@ -61,9 +62,10 @@ import State.Run.Gap (
     GapArea (..),
     GapKind (Process, Tool),
     GapLine (..),
+    GapSource (Code),
     Severity (Blocker, Papercut),
-    gapTextText,
  )
+import State.Run.Gap qualified as Gap
 import State.Run.RunGen (
     childOf,
     g,
@@ -130,10 +132,10 @@ spec = describe "State.Protocol.Handback" $ do
     it "reads every Gap: line below line 1, list items and indented ones too" $
         (.gaps)
             <$> parseHandback
-                "READY done\nGap: tool papercut slow grep\n- Gap: process blocker no runner\n  * Gap: odd words\n"
+                "READY done\nGap: code tool papercut slow grep\n- Gap: process blocker no runner\n  * Gap: odd words\n"
             `shouldBe` Right
-                [ WellFormed Tool Papercut (gapText "slow grep")
-                , WellFormed Process Blocker (gapText "no runner")
+                [ WellFormed Code Tool Papercut (gapText "slow grep")
+                , WellFormed Gap.Harness Process Blocker (gapText "no runner")
                 , Malformed (gapText "odd words")
                 ]
 
@@ -653,18 +655,6 @@ genHandback =
             ( Text.unwords
                 <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
             )
-
--- | A @Gap:@ line of either form: a malformed one's first word is no gap kind.
-genGapLine :: Gen GapLine
-genGapLine =
-    Gen.choice
-        [ WellFormed <$> Gen.enumBounded <*> Gen.enumBounded <*> words'
-        , Malformed . gapText . ("about " <>) . gapTextText <$> words'
-        ]
-  where
-    words' =
-        gapText . Text.unwords
-            <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
 
 genToken :: Gen Token
 genToken =

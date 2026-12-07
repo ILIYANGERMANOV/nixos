@@ -58,6 +58,7 @@ effectOf = \case
     SelfResumed _ -> Logs
     Gapped _ -> Logs
     GapMoved _ _ -> Logs
+    GapSourced _ _ -> Logs
     UserNeededDone _ _ -> Logs
     Voided _ _ -> Logs
     Answered {} -> Logs

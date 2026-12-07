@@ -775,8 +775,8 @@ spec = describe "state over the doubles" $ do
                     -- The quoted text after the seq, kind and severity.
                     textOf = Text.takeWhile (/= '"') . Text.drop 1 . Text.dropWhile (/= '"')
                 _ <- drive world []
-                _ <- succeeded =<< state world ["record", "gap", "one"]
-                _ <- succeeded =<< state world ["record", "gap", "two"]
+                _ <- succeeded =<< state world ["record", "gap", "--source", "harness", "one"]
+                _ <- succeeded =<< state world ["record", "gap", "--source", "harness", "two"]
                 listed <- gapsOf <$> (succeeded =<< state world ["show"])
 
                 _ <-

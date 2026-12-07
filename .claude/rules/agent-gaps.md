@@ -11,10 +11,12 @@ A **gap** is friction an agent actually hit with a flow, a skill or
 refactors, DRY and large files do not.
 
 - Record only a gap you are certain of. Record it with
-  `state record gap --kind <k> --severity <s> "<text>"`, never in a loose
-  file; `state show` lists a run's, `state report gaps` every run's.
+  `state record gap --source <source> --kind <k> --severity <s> "<text>"`,
+  never in a loose file; `state show` lists a run's, `state report gaps`
+  every run's.
 - A worker writes a hand-back line per gap instead, on its own line after
-  line 1: `Gap: <kind> <severity> <text>`.
+  line 1: `Gap: <source> <kind> <severity> <text>`. The source says who
+  owns the fix: `harness`, `code` or `setup`.
 - Severity: `blocker` you cannot go on, `slowdown` it cost time,
   `papercut` minor friction.
 - `state resume` lists the open gaps by `<run:seq>`. Run

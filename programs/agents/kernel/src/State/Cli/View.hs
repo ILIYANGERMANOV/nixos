@@ -147,6 +147,7 @@ import State.Run.Gap (
     Tracked (..),
     gapAreaText,
     gapKindText,
+    gapSourceText,
     gapTextText,
     severityText,
  )
@@ -287,11 +288,12 @@ gapShown n tracked =
         OfEvent ref -> eventRefText ref
         OfUrl uri -> uriText uri
 
--- | A gap's kind, severity and quoted text: how @show@ and @resume@ list it.
+-- | A gap's source, kind, severity and quoted text: how @show@ and @resume@ list it.
 gapHeadline :: Gap -> Text
 gapHeadline gap =
     Text.unwords
-        [ gapKindText gap.kind
+        [ gapSourceText gap.source
+        , gapKindText gap.kind
         , severityText gap.severity
         , "\"" <> gapTextText gap.text <> "\""
         ]

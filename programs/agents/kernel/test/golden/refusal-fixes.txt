@@ -163,7 +163,7 @@ void_breaks
 unknown_gap
   fix: state gap wontfix r7f2:4 'it'\''s out of scope'
 gap_closed
-  fix: state record gap "<text>" --evidence r7f2:5  # only if it came back
+  fix: state record gap "<text>" --source code --evidence r7f2:5  # only if it came back
 span_not_open
   fix: state next
 epic_exists
@@ -200,6 +200,8 @@ at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent is gone
   fix: state retry t1 --why "<why>"  # if its child's run cannot go on: once its stop is recorded in the child's worktree
+unknown_gap
+  fix: state gap source r7f2:4 code
 unsettled
   fix: state next
 plan_full
