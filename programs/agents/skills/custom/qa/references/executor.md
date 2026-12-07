@@ -156,5 +156,4 @@ verdict, artifact paths with timestamps, its contact sheet and the repro for
 each Fail. Write the knowledge this run discovered that a `QA.md` lacks
 (setup steps, selectors, quirks) to `<run>/qa-md-notes.md`, as proposed lines
 sorted by the repo whose code each is about: "for <repo> QA.md: ...". Hand
-back in about 250 words, never over 300: the shas, one verdict line per item,
-and both paths.
+back the shas, one verdict line per item, and both paths.

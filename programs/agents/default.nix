@@ -234,23 +234,6 @@ let
           phrases = [ phrase.delegated ];
           task = "p7";
         }
-        {
-          file = ./skills/custom/qa/SKILL.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-            phrase.delegated
-          ];
-          task = "p15";
-        }
-        {
-          file = ./skills/custom/qa/references/executor.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-          ];
-          task = "p15";
-        }
       ];
     };
   budget = import ./lib/passes/budget.nix {
