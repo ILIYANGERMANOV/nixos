@@ -1,9 +1,11 @@
 # claude-kategory builds, so its relocated files name no ~/.claude path
 # (relocate.sh) and its wrapper passes shellcheck, and its `--settings` denies
 # reading the login in both ~/.claude and ~/.claude-kategory, and the picker
-# every flavor denies, and allows reading ~/.claude-kategory and the store
-# without a prompt, in exactly the rendered form Claude Code matches: a
-# malformed pattern silently approves nothing.
+# every flavor denies, and allows reading the harness files Nix writes in
+# ~/.claude-kategory and the store without a prompt, in exactly the rendered
+# form Claude Code matches: a malformed pattern silently approves nothing. The
+# rest of ~/.claude-kategory holds secrets and transcripts, so no rule opens
+# the whole dir.
 { pkgs, claude-kategory }:
 
 pkgs.runCommand "kategory-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
@@ -14,8 +16,11 @@ pkgs.runCommand "kategory-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
       and index("AskUserQuestion")' \
     ${claude-kategory.settingsFile}
   jq -e '.permissions.allow
-    | index("Read(~/.claude-kategory/**)")
-      and index("Read(//nix/store/**)")' \
+    | index("Read(~/.claude-kategory/skills/**)")
+      and index("Read(~/.claude-kategory/agents/**)")
+      and index("Read(~/.claude-kategory/CLAUDE.md)")
+      and index("Read(//nix/store/**)")
+      and index("Read(~/.claude-kategory/**)") == null' \
     ${claude-kategory.settingsFile}
   touch "$out"
 ''
