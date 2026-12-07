@@ -356,6 +356,9 @@ genObservation =
         , WatchdogWaited <$> genWatchdogWait
         , WakeArmed <$> genQuiet
         , WakeChecked <$> genWakeDecision <*> genQuiet
+        , HandoverContext <$> genIJsonNatural
+        , ResumeContext <$> genIJsonNatural
+        , ItemLoaded <$> genIJsonNatural <*> genIJsonNatural
         ]
 
 -- | Any wake decision, of every case.

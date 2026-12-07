@@ -65,6 +65,23 @@ data Observation
       WakeArmed Quiet
     | -- | A sleeper checked the run, and decided this, the run quiet this long.
       WakeChecked WakeDecision Quiet
+    | {- | The lead's context when it ran @state handover@: the input tokens of
+      the model call that issued it (OpenTelemetry's
+      @gen_ai.usage.input_tokens@).
+      -}
+      HandoverContext Natural
+    | {- | A successor lead's context at session start: the input tokens of the
+      model call that issued @state init --resume@ or @state resume@, before
+      the packet landed (OpenTelemetry's @gen_ai.usage.input_tokens@).
+      -}
+      ResumeContext Natural
+    | {- | The lead loaded the item the resume packet indexed at this seq of
+      the run, at this many tokens: the item's index cost, ceil(bytes / 4),
+      the same estimate the packet printed. Stored, not derived: @state sql@
+      cannot rebuild the index the cost came from. The item's name is not
+      stored; it joins on the seq.
+      -}
+      ItemLoaded Natural Natural
     deriving stock (Eq, Show)
 
 -- | An observation's event type, as the log and @state sql@'s @events.type@ spell it.
@@ -75,6 +92,9 @@ observationType = \case
     WatchdogWaited _ -> "watchdog_wait"
     WakeArmed _ -> "wake_armed"
     WakeChecked _ _ -> "wake_checked"
+    HandoverContext _ -> "handover_context"
+    ResumeContext _ -> "resume_context"
+    ItemLoaded _ _ -> "item_loaded"
 
 -- | An observation as @state show@ lists it: one line.
 observationLine :: Observation -> Text
@@ -106,7 +126,13 @@ observationLine = \case
             <> decisionReasonText decision
             <> "), quiet "
             <> quietText quiet
+    HandoverContext tokens -> "context at handover: " <> tshow tokens <> " tokens"
+    ResumeContext tokens -> "context at resume: " <> tshow tokens <> " tokens"
+    ItemLoaded item tokens ->
+        "loaded the item at seq " <> tshow item <> ", ~" <> tshow tokens <> " tokens"
   where
+    tshow :: Natural -> Text
+    tshow = Text.pack . show
     agentKeyText = \case
         Main -> "main agent"
         AgentKey agent -> "subagent " <> agent.agentIdText

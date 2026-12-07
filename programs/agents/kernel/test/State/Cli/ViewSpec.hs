@@ -199,6 +199,17 @@ spec = describe "the texts that need no run" $ do
                 `shouldSatisfy` Text.isInfixOf
                     "observed:\n  2 agent error rate_limited (subagent a1b2): You've hit your limit\n  3 session ended: exited\n"
 
+        it "lists the context sizes and the loaded items it observed" $ do
+            let events =
+                    [ fuelSet Balanced
+                    , Observed (HandoverContext 312480)
+                    , Observed (ResumeContext 41210)
+                    , Observed (ItemLoaded 2 2304)
+                    ]
+            showRun steps g (runAt events) (toList (logOf (started :| events)))
+                `shouldSatisfy` Text.isInfixOf
+                    "observed:\n  2 context at handover: 312480 tokens\n  3 context at resume: 41210 tokens\n  4 loaded the item at seq 2, ~2304 tokens\n"
+
         it "lists no labels when no line carries one" $
             showRun
                 steps

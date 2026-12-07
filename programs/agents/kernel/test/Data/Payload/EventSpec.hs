@@ -1218,6 +1218,9 @@ eventGoldens =
     , Observed (WakeChecked (Woke Silent) (Quiet 1925))
         :| [Observed (WakeChecked (Woke UsageLimit) (Quiet 1860))]
         <> [Observed (WakeChecked (Slept reason) (Quiet 300)) | reason <- [minBound ..]]
+    , Observed (HandoverContext 312480) :| []
+    , Observed (ResumeContext 41210) :| []
+    , Observed (ItemLoaded 17 2304) :| []
     , SelfResumed (HardStopCrossed (Tokens 300000)) :| []
     , SelfResumed (DrainStarted (Tokens 400123)) :| []
     , SelfResumed (SpawnRefused (Just (AgentRole "engineer")) Draining)
