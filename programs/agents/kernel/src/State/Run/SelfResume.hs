@@ -49,7 +49,9 @@ data SelfResume
       PredecessorEnded
     deriving stock (Eq, Show)
 
--- | Tokens of context a model call sent.
+{- | Tokens of context: what a model call sent, or an estimate of what a
+text costs to load ("State.Cli.Packet").
+-}
 newtype Tokens = Tokens {tokenCount :: Natural}
     deriving stock (Eq, Ord, Show)
 

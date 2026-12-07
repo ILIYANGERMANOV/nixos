@@ -1,5 +1,8 @@
+Your context size prints right below this packet.
 resume run 00010203 (engineer), active at plan, fuel balanced
 take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+
+core [1.0]: printed below, ~139 tok
 goal: fix the build
 handover 00010203:4 (context):
   researched
@@ -21,5 +24,13 @@ open questions (1):
 decisions (1, oldest first):
   Ruling 00010203:9 Pick: zod - already used - none
 
-context map (load on demand, or in a subagent):
-  raw log: state dump 00010203
+useful [0.5]: none
+
+archive [0.0]: 0 items and 10 events, ~688 tok
+  state dump 00010203
+
+How to load:
+- Read every core item now: ~139 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.

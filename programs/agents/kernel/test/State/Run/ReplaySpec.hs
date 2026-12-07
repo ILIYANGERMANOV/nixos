@@ -21,6 +21,7 @@ import Data.Text.Encoding (decodeUtf8)
 import Data.Text.IO qualified as Text
 import Effects.Log (Logged (..), loggedUntil, shipped)
 import State.Category.Graph (OpenGraph)
+import State.Cli.Packet (utf8Bytes)
 import State.Cli.Resume qualified as Resume
 import State.Cli.View (showRun)
 import State.Golden (golden)
@@ -107,58 +108,58 @@ spec = describe "an in-flight log, as stored" $ do
         "replays a lead that reopened its stopped child: the child runs again, waiting on the lead to rejoin it"
         ( golden
             "replay/10x-child-reopened.txt"
-            (views steps tenXGraph (replayed tenXGraph childReopenedLead))
+            (views steps tenXGraph childReopenedLead)
         )
     it
         "replays a child its lead reopened to the live run where it stopped"
         ( golden
             "replay/engineer-child-reopened.txt"
-            (views steps g (replayed g childReopened))
+            (views steps g childReopened)
         )
     it
         "replays a finished run's answer, note and artifact logged after out, still at out"
         ( golden
             "replay/architect-logged-after-out.txt"
-            (views steps architectGraph (replayed architectGraph afterOut))
+            (views steps architectGraph afterOut)
         )
     it
         "replays gap moves logged after a stop, the run still stopped where it stopped"
         ( golden
             "replay/engineer-stopped-gaps-moved.txt"
-            (views steps g (replayed g (rowsUpTo 14 reopened)))
+            (views steps g (rowsUpTo 14 reopened))
         )
     it
         "replays a stop then a reopen to the live run at the stopping step, its pending, forwarded and parked questions back"
         ( golden
             "replay/engineer-stopped-reopened.txt"
-            (views steps g (replayed g reopened))
+            (views steps g reopened)
         )
     it
         "replays a 10x to the run it was: its tasks, held wakes, children and the advice at its await"
         ( golden
             "replay/10x-inflight.txt"
-            (views steps tenXGraph (replayed tenXGraph tenXLog))
+            (views steps tenXGraph tenXLog)
         )
     it
         "replays an engineer run mid-review, its verdicts by text read as legacy ones, to the stuck ask they repeat in"
-        (golden "replay/engineer-mid-review.txt" (views steps g (replayed g midReview)))
+        (golden "replay/engineer-mid-review.txt" (views steps g midReview))
     it
         "replays an old engineer run's implement.done after its last merge as a no-op, to skip_refactor"
         ( golden
             "replay/engineer-implemented.txt"
-            (views steps g (replayed g implemented))
+            (views steps g implemented)
         )
     it
         "replays an old review run's await_reviewers.done, a retired row, as a no-op, to judge"
         ( golden
             "replay/review-awaited.txt"
-            (views steps reviewGraph (replayed reviewGraph awaited))
+            (views steps reviewGraph awaited)
         )
     it
         "replays an old review run cut while its reviewers run at their await: group.done came before their plants"
         ( golden
             "replay/review-spawned.txt"
-            (views steps reviewGraph (replayed reviewGraph (rowsUpTo 10 awaited)))
+            (views steps reviewGraph (rowsUpTo 10 awaited))
         )
     it
         "holds an old review run at its await after group.done, before the reviewers it plants"
@@ -180,7 +181,7 @@ spec = describe "an in-flight log, as stored" $ do
         "replays an engineer run past its review by text verdicts to describe"
         ( golden
             "replay/engineer-text-verdicts.txt"
-            (views steps g (replayed g textVerdicts))
+            (views steps g textVerdicts)
         )
     it
         "takes a new pick with no verdict at that run's third review: it holds no requirement"
@@ -210,17 +211,28 @@ replayed graph rows = case loggedUntil shipped Nothing (map rowOf (Text.lines ro
     Right Logged {events = first : rest} ->
         (first :| rest, either (error . show) id (replay graph (first :| rest)))
 
--- | What @state show@, @state next@ and @state resume@ print of the run.
-views :: Steps -> OpenGraph -> (NonEmpty Envelope, RunState) -> Text
-views steps graph (logged, state) =
+{- | What @state show@, @state next@ and @state resume@ print of the run its
+rows replay to.
+-}
+views :: Steps -> OpenGraph -> Text -> Text
+views steps graph rows =
     Text.unlines
         [ "== state show"
         , showRun steps graph state (fst (unvoided (toList logged)))
         , "== state next"
         , printed state (advise steps graph nothingRead state)
         , "== state resume"
-        , Resume.packet (Resume.Input state logged Map.empty)
+        , Resume.packet
+            Resume.Input
+                { state
+                , logged
+                , notesDirs = Map.empty
+                , bodies = Map.empty
+                , logBytes = utf8Bytes rows
+                }
         ]
+  where
+    (logged, state) = replayed graph rows
 
 {- | A row from its @state dump@ line. Its @data@ object is printed again by
 aeson, which keeps every key and value: the event decoder reads the JSON, not

@@ -268,14 +268,13 @@ spec = describe "state resume over the doubles" . before newWorld $ do
         _ <- drive world (Record ["fuel.set", "balanced"] : toImplement)
         out <- succeeded =<< state world ["resume"]
         out `shouldContain` ["  pr: " <> prUrl, "  notes dir: /notes"]
-        drop (length out - 2) out
-            `shouldBe` [ ""
-                       , "live state (not in the log): gh pr checks "
-                            <> prUrl
-                            <> "; gh pr view "
-                            <> prUrl
-                            <> " --json mergeable"
-                       ]
+        out
+            `shouldContain` [ "live state (not in the log): gh pr checks "
+                                <> prUrl
+                                <> "; gh pr view "
+                                <> prUrl
+                                <> " --json mergeable"
+                            ]
 
     it "refuses a run with a line it cannot read, naming the line's seq and type" $ \world -> do
         run <- startedRun world
@@ -364,7 +363,13 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             voided <- succeeded =<< state world ["resume"]
             cut <- succeeded =<< state world ["resume", "--until", "2"]
             (noteLines voided, noteLines cut)
-                `shouldBe` ([], ["notes by topic: traps 1 (last " <> run <> ":2)"])
+                `shouldBe` ( []
+                           ,
+                               [ "  note \"traps\"  ~3  state sql \"select text from notes where run_id = '"
+                                    <> run
+                                    <> "' and id = 2\""
+                               ]
+                           )
 
         it
             "equals resume over a store of the log's first k lines, a line it cannot read after k refusing nothing"
@@ -410,8 +415,8 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 state other ["resume", run]
             (first.code, again.stdout) === (0, first.stdout)
   where
-    runOfHeader = map (Text.takeWhile (/= ',')) . take 1
-    noteLines = filter ("notes by topic" `Text.isPrefixOf`)
+    runOfHeader = map (Text.takeWhile (/= ',')) . take 1 . drop 1
+    noteLines = filter ("note \"traps\"" `Text.isInfixOf`)
     handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
     sinceLines =
         takeWhile

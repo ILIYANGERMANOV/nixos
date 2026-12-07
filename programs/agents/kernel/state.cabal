@@ -79,6 +79,7 @@ library
     State.Category.Step
     State.Category.Ty
     State.Cli.Command
+    State.Cli.Packet
     State.Cli.Query
     State.Cli.Render
     State.Cli.Render.Mermaid
@@ -222,6 +223,7 @@ test-suite state-test
     State.Cli.QuerySpec
     State.Cli.Render.MermaidSpec
     State.Cli.RenderSpec
+    State.Cli.PacketSpec
     State.Cli.ResumeSpec
     State.Cli.RouteSpec
     State.Cli.Shell.ChildReviewSpec
