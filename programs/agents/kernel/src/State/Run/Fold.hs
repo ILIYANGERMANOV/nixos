@@ -1879,6 +1879,7 @@ correctedBy = \case
     AdjustDone c -> Just c
     PlanDone _ -> Nothing
     SimplifyPlanDone -> Nothing
+    GeneralizePlanDone -> Nothing
     StandardsPlanDone -> Nothing
     AlignPlanDone -> Nothing
     PresentDone -> Nothing
@@ -1892,6 +1893,7 @@ stagedBy = \case
     ConfirmConfirmed -> Just PlanAgreed
     PlanDone _ -> Nothing
     SimplifyPlanDone -> Nothing
+    GeneralizePlanDone -> Nothing
     StandardsPlanDone -> Nothing
     AlignPlanDone -> Nothing
     PresentDone -> Nothing

@@ -33,7 +33,7 @@ live state (not in the log): gh pr checks https://github.com/o/r/pull/1; gh pr v
 useful [0.5]: load on demand
   plan.md  ~2  state artifact show 00010203:8
 
-archive [0.0]: 0 items and 31 events, ~1.9k tok
+archive [0.0]: 0 items and 32 events, ~2.0k tok
   state dump 00010203
 
 How to load:

@@ -55,6 +55,7 @@
       "spawn:checker"
       "spawn:ci-fixer"
       "spawn:fixer"
+      "spawn:generalizer"
       "spawn:implementer"
       "spawn:pr-describer"
       "spawn:pr-simplifier"
@@ -403,6 +404,21 @@
     ];
   };
   standards-plan = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
+  generalizer = {
     capabilities = [
       "read"
       "shell"

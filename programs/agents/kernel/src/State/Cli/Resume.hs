@@ -360,6 +360,7 @@ planPath (AnyOutcome l (SomeOutcome _ _ o)) = case l of
     PlanLayer -> case o of
         PlanDone path -> Just path
         SimplifyPlanDone -> Nothing
+        GeneralizePlanDone -> Nothing
         StandardsPlanDone -> Nothing
         AlignPlanDone -> Nothing
         PresentDone -> Nothing

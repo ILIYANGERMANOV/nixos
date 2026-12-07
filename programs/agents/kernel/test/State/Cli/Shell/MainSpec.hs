@@ -577,7 +577,7 @@ spec = describe "state over the doubles" $ do
                 ran <- stateIn world "READY\nDone.\n" ["handback", "simplify-plan"]
 
                 (ran.code, ran.err) `shouldBe` (0, [])
-                recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
+                recorded ran.out `shouldBe` ["simplify_plan.done -> generalize_plan"]
 
             it
                 "records a simplify-plan's report from stdin, which opens with no token"
@@ -591,7 +591,7 @@ spec = describe "state over the doubles" $ do
                             ["handback", "simplify-plan"]
 
                     (ran.code, ran.err) `shouldBe` (0, [])
-                    recorded ran.out `shouldBe` ["simplify_plan.done -> standards_plan"]
+                    recorded ran.out `shouldBe` ["simplify_plan.done -> generalize_plan"]
 
             it "advises a worker's BLOCKED for triage until the run asks it as its own" $ \world -> do
                 _ <- drive world ([Record ["fuel.set", "balanced"]] <> atImplement)
@@ -745,7 +745,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                    ]
                                )
 

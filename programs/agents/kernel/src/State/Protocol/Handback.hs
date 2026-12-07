@@ -724,6 +724,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Gather.Notes -> inline s
         PlanLayer -> case s of
             Plan.SimplifyP -> reported (took SimplifyPlanDone)
+            Plan.GeneralizeP -> reported (took GeneralizePlanDone)
             Plan.StandardsP -> reported (took StandardsPlanDone)
             Plan.AlignP -> reported (took AlignPlanDone)
             Plan.PlanS -> inline s

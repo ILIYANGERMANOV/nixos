@@ -480,7 +480,7 @@ spec = describe "State.Run.Fold" $ do
         -- Drafted, two slices drawn, each implementer sent and handed back done.
         let toImplement =
                 fuelSet Balanced
-                    : take 13 happyPath
+                    : take 14 happyPath
                         <> [ SliceAdded (sliceOf "s1" [])
                            , SliceAdded (sliceOf "s2" [])
                            , stepTook SliceDone
@@ -502,7 +502,7 @@ spec = describe "State.Run.Fold" $ do
             at (toImplement <> [merged s1])
                 `shouldBe` Right (Just (StateName "implementers"))
         it "stays at slice for a merge before the slices are drawn" $
-            at (take 15 toImplement <> handedBack s1 <> [merged s1])
+            at (take 16 toImplement <> handedBack s1 <> [merged s1])
                 `shouldBe` Right (Just (StateName "slice"))
         it "replays an old log's implement.done after the last merge as a no-op" $
             unseen
@@ -1606,12 +1606,12 @@ ofRun other (Envelope source n ts _ sha' session event) = Envelope source n ts o
 
 -- | From the start to the first review.
 toReview :: [Event]
-toReview = take 20 happyPath
+toReview = take 21 happyPath
 
 -- | From the start to the first CI result.
 toCi :: [Event]
 toCi =
-    take 20 happyPath
+    take 21 happyPath
         <> map
             (Took mempty)
             [ outcome (ReviewClean sha)
@@ -1954,7 +1954,7 @@ gatherBudgets = describe "the gather's choice" $ do
     it "refuses extend outside the gather" $
         replay
             g
-            (logged Balanced (take 13 happyPath <> [Extended "why"]))
+            (logged Balanced (take 14 happyPath <> [Extended "why"]))
             `shouldBe` Left NothingToExtend
   where
     -- Each spawn starts its span next, as the spawn hook logs it: its entry in the ledger.
@@ -2200,7 +2200,7 @@ proposeWalk = describe "the propose block" $ do
             $ atName <$> planned settled fuel [skipOf "refine"]
                 `shouldBe` Right (Just (StateName "present"))
   where
-    toConfirm = take 11 happyPath
+    toConfirm = take 12 happyPath
     -- The engineer's run at its 11th confirm, ten plans adjusted, then these events.
     afterTenAdjusts events =
         replay
@@ -2331,7 +2331,7 @@ tenXRounds = describe "the 10x's rounds" $ do
 
     it "refuses the next round's task under the id of the round before's" $
         tenXRun (round1 <> agreedOn "t1")
-            `shouldBe` Left (FanRefused (Task.Taken t1 103))
+            `shouldBe` Left (FanRefused (Task.Taken t1 104))
 
     it "refuses to keep an ordinary task's PR" $
         tenXRun (toEngineers (plainTask "t1" []) <> [TaskMoved (refTo "t1") (Kept pr)])

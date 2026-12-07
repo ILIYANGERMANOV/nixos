@@ -914,7 +914,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -2682,6 +2682,7 @@ spec = describe "the state binary" $ do
                     , ["plan.done", plan]
                     , ["skip_refine.run"]
                     , ["simplify_plan.done"]
+                    , ["generalize_plan.done"]
                     , ["standards_plan.done"]
                     , ["align_plan.done"]
                     , ["present.done"]
@@ -2723,6 +2724,7 @@ spec = describe "the state binary" $ do
                             , ["plan.done", plan]
                             , ["skip_refine.run"]
                             , ["simplify_plan.done"]
+                            , ["generalize_plan.done"]
                             , ["standards_plan.done"]
                             , ["align_plan.done"]
                             , ["present.done"]
@@ -5685,6 +5687,7 @@ toSliceStep =
 refinePasses :: [Act]
 refinePasses =
     [ Handback "simplify-plan" ready
+    , Handback "generalizer" ready
     , Handback "standards-plan" ready
     , Handback "align-plan" ready
     , Record ["present.done"]

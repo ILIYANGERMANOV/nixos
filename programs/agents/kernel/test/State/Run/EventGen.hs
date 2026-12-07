@@ -930,6 +930,7 @@ templates =
     , outcome NotesDone
     , outcome (PlanDone "")
     , outcome SimplifyPlanDone
+    , outcome GeneralizePlanDone
     , outcome StandardsPlanDone
     , outcome AlignPlanDone
     , outcome PresentDone
@@ -1019,6 +1020,7 @@ likeIn = \case
     PlanLayer -> \case
         PlanDone _ -> PlanDone <$> Gen.string (Range.linear 1 30) Gen.unicode
         SimplifyPlanDone -> pure SimplifyPlanDone
+        GeneralizePlanDone -> pure GeneralizePlanDone
         StandardsPlanDone -> pure StandardsPlanDone
         AlignPlanDone -> pure AlignPlanDone
         PresentDone -> pure PresentDone

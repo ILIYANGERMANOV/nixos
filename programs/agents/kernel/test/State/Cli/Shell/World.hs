@@ -1281,6 +1281,7 @@ toSliceStep =
 refinePasses :: [Act]
 refinePasses =
     [ Handback "simplify-plan" ready
+    , Handback "generalizer" ready
     , Handback "standards-plan" ready
     , Handback "align-plan" ready
     , Record ["present.done"]

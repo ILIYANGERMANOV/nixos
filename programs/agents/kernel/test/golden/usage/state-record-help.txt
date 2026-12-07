@@ -23,6 +23,7 @@ Available commands:
   extend                   <why>
   plan.done                <path>
   simplify_plan.done       no arguments
+  generalize_plan.done     no arguments
   standards_plan.done      no arguments
   align_plan.done          no arguments
   present.done             no arguments

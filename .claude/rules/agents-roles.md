@@ -44,8 +44,8 @@ hand-back, its checks. No step row names it: the base profile lists it in
   change to what a role may do.
 - Every spawn site in a skill or shared instruction names a role, never
   `general-purpose`: research and probes `researcher`; the 10x spike
-  `spike`; the simplify, standards and align refine passes `simplify-plan`,
-  `standards-plan` and `align-plan`; slices `implementer`; `refactor`
+  `spike`; the simplify, generalize, standards and align refine passes
+  `simplify-plan`, `generalizer`, `standards-plan` and `align-plan`; slices `implementer`; `refactor`
   `refactorer`; a delegated `engineer` `engineer`; review passes,
   a re-review included, `review-lead`; a locked
   review lane its `<lane>-reviewer` and a requirement group

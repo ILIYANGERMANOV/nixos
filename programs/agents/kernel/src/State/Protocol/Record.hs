@@ -622,6 +622,7 @@ recordables =
                         )
                 _ -> Left "the plan's path"
            , nothing SimplifyPlanDone
+           , nothing GeneralizePlanDone
            , nothing StandardsPlanDone
            , nothing AlignPlanDone
            , nothing PresentDone
