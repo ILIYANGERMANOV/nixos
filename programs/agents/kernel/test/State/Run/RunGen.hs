@@ -336,7 +336,7 @@ mergeSha = Sha (Text.replicate 4 "0123456789")
 commit :: Commit
 commit = Commit sha Set.empty
 
--- | An engineer run from its gather to its PR ready: one researcher, the plan confirmed, a clean review.
+-- | An engineer run from its gather to its end: one researcher, the plan confirmed, a clean review, the PR ready, its gaps triaged.
 happyPath :: [Event]
 happyPath =
     toSlice
@@ -352,6 +352,7 @@ happyPath =
                    , outcome (SimplifyPrDone sha)
                    , outcome (AwaitCiGreen sha)
                    , outcome (ReadyDone (Url "u"))
+                   , outcome GapsDone
                    ]
             )
 

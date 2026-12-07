@@ -158,6 +158,7 @@ agentSupplied =
         , -- A ticket's url, and a task's PR its child opened.
           "url"
         , "docs-only|code|sensitive"
+        , "harness|code|setup"
         , "met|not-met|unverified"
         , "Design|Scope"
         ]

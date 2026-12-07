@@ -312,9 +312,18 @@ RUN state record ready.done <pr-url>
   at ready: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record ready.done <pr-url> - the flow ends
+    state record ready.done <pr-url> - on to gaps
   fuel: low
 Ship: the skill's gates, then mark the PR ready.
+
+== gaps
+RUN state record gaps.done
+  at gaps: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record gaps.done - the flow ends
+  fuel: low
+Gaps: read this run's gaps, its child runs' included: `state report gaps --run r7f2`. Log each gap the run hit but never logged: `state record gap --source <harness|code|setup> ...`. Fix each wrong source, the old default `harness` included: `state gap source <run:seq> <harness|code|setup>`. A 10x lead also logs a gap only its children together show, such as one friction three children hit. Never fix, close, wont-fix or merge a gap: `close-gaps` does that. Then run its `done` option.
 
 
 == fuel
@@ -629,9 +638,18 @@ RUN state record ready.done <pr-url>
   at ready: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record ready.done <pr-url> - the flow ends
+    state record ready.done <pr-url> - on to gaps
   fuel: balanced
 Ship: the skill's gates, then mark the PR ready.
+
+== gaps
+RUN state record gaps.done
+  at gaps: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record gaps.done - the flow ends
+  fuel: balanced
+Gaps: read this run's gaps, its child runs' included: `state report gaps --run r7f2`. Log each gap the run hit but never logged: `state record gap --source <harness|code|setup> ...`. Fix each wrong source, the old default `harness` included: `state gap source <run:seq> <harness|code|setup>`. A 10x lead also logs a gap only its children together show, such as one friction three children hit. Never fix, close, wont-fix or merge a gap: `close-gaps` does that. Then run its `done` option.
 
 
 == fuel
@@ -944,8 +962,17 @@ RUN state record ready.done <pr-url>
   at ready: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record ready.done <pr-url> - the flow ends
+    state record ready.done <pr-url> - on to gaps
   fuel: max
 Ship: the skill's gates, then mark the PR ready.
+
+== gaps
+RUN state record gaps.done
+  at gaps: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record gaps.done - the flow ends
+  fuel: max
+Gaps: read this run's gaps, its child runs' included: `state report gaps --run r7f2`. Log each gap the run hit but never logged: `state record gap --source <harness|code|setup> ...`. Fix each wrong source, the old default `harness` included: `state gap source <run:seq> <harness|code|setup>`. A 10x lead also logs a gap only its children together show, such as one friction three children hit. Never fix, close, wont-fix or merge a gap: `close-gaps` does that. Then run its `done` option.
 
 

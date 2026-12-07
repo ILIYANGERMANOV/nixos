@@ -576,6 +576,20 @@ in
       ];
       flows = [ "engineer" ];
     };
+    # The run's last step: every gap logged, each naming who owns its fix.
+    # A 10x lead runs it after its last round, so it covers every child.
+    gaps = {
+      runner = "inline";
+      task = "Gaps: read this run's gaps, its child runs' included: `state report gaps --run <run>`. Log each gap the run hit but never logged: `state record gap --source <harness|code|setup> ...`. Fix each wrong source, the old default `harness` included: `state gap source <run:seq> <harness|code|setup>`. A 10x lead also logs a gap only its children together show, such as one friction three children hit. Never fix, close, wont-fix or merge a gap: `close-gaps` does that. Then run its `done` option.";
+      tools = [ "shell" ];
+      skills = [ ];
+      prose = leadProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+      ];
+    };
     # Every role's root: Fuel is an input, recorded as given. The lead runs it.
     fuel = {
       runner = "inline";

@@ -2258,15 +2258,24 @@ tenXRounds = describe "the 10x's rounds" $ do
             engineerRun (ByRole parent OwnPr ChildConfirms) fuel
                 `shouldBe` Left (NotSkippable "ready")
 
-    it "ends a run whose tasks merged by merge done" $
-        (.at)
+    it "triages the run's gaps once its tasks merged by merge done" $
+        atName
             <$> tenXRun
                 (settled (plainTask "t1" []) (Merged pr) <> [stepTook (MergeDone engineers pr)])
+            `shouldBe` Right (Just (StateName "gaps"))
+
+    it "ends a run whose tasks merged by merge done, then gaps done" $
+        (.at)
+            <$> tenXRun
+                ( settled (plainTask "t1" []) (Merged pr)
+                    <> [stepTook (MergeDone engineers pr), stepTook GapsDone]
+                )
             `shouldBe` Right Out
 
-    it "ends a run whose tasks are only kept by merge done" $
+    it "ends a run whose tasks are only kept by merge done, then gaps done" $
         (.at)
-            <$> tenXRun (settled onPr (Kept pr) <> [stepTook (MergeDone engineers pr)])
+            <$> tenXRun
+                (settled onPr (Kept pr) <> [stepTook (MergeDone engineers pr), stepTook GapsDone])
             `shouldBe` Right Out
 
     it "goes back to gather at a fresh round by next_round" $
@@ -2357,7 +2366,8 @@ tenXRounds = describe "the 10x's rounds" $ do
             g
             ( logOf
                 ( Started (startOf Engineer principal) :| fuelSet fuel
-                    : init happyPath <> [stepTook (ReadySkipped pr)]
+                    : take (length happyPath - 2) happyPath
+                        <> [stepTook (ReadySkipped pr), stepTook GapsDone]
                 )
             )
     tenXRun events =

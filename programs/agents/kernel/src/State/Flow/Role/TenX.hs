@@ -24,8 +24,12 @@ import State.Step.Fan (
     engineers,
  )
 import State.Step.Fuel (FuelStep (Fuel), Sing (Fuel))
+import State.Step.Ship (ShipStep (Gaps), Sing (Gaps))
 
--- | Each @next_round@ spends a round, so a stuck loop ends: Max's cap only guards a runaway loop.
+{- | Each @next_round@ spends a round, so a stuck loop ends: Max's cap only
+guards a runaway loop. @gaps@ runs once, after the last round, over the
+whole run: its own gaps and every child engineer's.
+-}
 tenX :: Flow (HandleS PickE TenXS) 'Ctx 'Nothing 'PR
 tenX =
     Handle
@@ -38,6 +42,7 @@ tenX =
                     :> parallel (Group engineers (ChildRuns EngineerFlow)) engineer
                     :> Capped (upToByFuel 9 15 50) Stop (Step (Merge engineers))
                 )
+            :> Do Gaps
         )
 
 type TenXS =
@@ -48,3 +53,4 @@ type TenXS =
                     :>> ParallelS (HandleS PickE EngineerS)
                     :>> CappedS (DoS Merge)
                 )
+        :>> DoS Gaps

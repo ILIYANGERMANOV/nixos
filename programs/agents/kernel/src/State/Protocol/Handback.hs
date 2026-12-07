@@ -766,6 +766,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             Ship.FixPR -> tokened (took . FixPrDone =<< atHead)
             Ship.AwaitCi -> inline s
             Ship.Ready -> inline s
+            Ship.Gaps -> inline s
         TicketLayer -> case s of
             Ticket.WriteTicket -> inline s
             Ticket.Explain -> inline s

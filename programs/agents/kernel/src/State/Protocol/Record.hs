@@ -349,6 +349,8 @@ data Slot
     | -- | The seq of a line of the run, as @state dump@ prints it.
       SeqSlot
     | NotesSlot
+    | -- | The run's own id, as @state report --run@ takes it.
+      RunSlot
     | OwnerSlot
     | RepoSlot
     | SlugSlot
@@ -384,6 +386,7 @@ slotName = \case
     PrSlot -> "<pr-url>"
     SeqSlot -> "<seq>"
     NotesSlot -> "<notes>"
+    RunSlot -> "<run>"
     OwnerSlot -> "<owner>"
     RepoSlot -> "<repo>"
     SlugSlot -> "<slug>"
@@ -669,6 +672,7 @@ recordables =
            , atHead FixPR FixPrDone
            , url "the PR's url" PrSlot Ready ReadyDone
            , url "the PR's url" PrSlot Ready ReadySkipped
+           , nothing GapsDone
            , url "the issue's url" UrlSlot WriteTicket TicketWritten
            , nothing ExplainDone
            , outcome (builtEvent Doc DocWritten) (slotName PathSlot) [PathSlot] [] $ \a -> case a.positional of

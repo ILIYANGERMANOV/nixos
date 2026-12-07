@@ -96,8 +96,9 @@ stateDiagram-v2
   await_ci --> ready: green
   await_ci --> fix_pr: red
   fix_pr --> await_ci: done
-  ready --> [*]: done
-  ready --> [*]: skipped
+  ready --> gaps: done
+  ready --> gaps: skipped
+  gaps --> [*]: done
   classDef scheduler fill:#dbeafe,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
   classDef subflow stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   classDef join fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#451a03
@@ -168,8 +169,9 @@ stateDiagram-v2
   spawn_engineers --> spawn_engineers: spawned
   engineers --> merge: done
   engineers --> engineers: handed_back
-  merge --> [*]: done
+  merge --> gaps: done
   merge --> gather: next_round
+  gaps --> [*]: done
   classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   class spawn_engineers,engineers schedsub
 

@@ -359,6 +359,7 @@ spec = describe "state-hook over the doubles" $ do
                             , Handback "pr-simplifier" simplified
                             , Record ["await_ci.green"]
                             , Record ["ready.done", prUrl]
+                            , Record ["gaps.done"]
                             ]
 
                     done <- succeeded =<< state world ["next"]
@@ -380,6 +381,7 @@ spec = describe "state-hook over the doubles" $ do
                             , Handback "pr-simplifier" simplified
                             , Record ["await_ci.green"]
                             , Record ["ready.done", prUrl]
+                            , Record ["gaps.done"]
                             ]
                     finished <- logged world
 

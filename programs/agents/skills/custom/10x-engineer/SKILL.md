@@ -137,7 +137,8 @@ which steps a trivial task skips, by your run's Fuel.
 | breakdown | you | done: spawn_engineers |
 | spawn_engineers | fan-out | each_done: engineers; spawned: spawn_engineers |
 | engineers | await | done: merge; handed_back: engineers |
-| merge | you | done: end; next_round: gather |
+| merge | you | done: gaps; next_round: gather |
+| gaps | you | done: end |
 
 `engineers` moves on to `merge` by itself, with no record; `merge` gets the
 PRs in the breakdown's task order.

@@ -29,7 +29,8 @@ stateDiagram-v2
   spawn_engineers --> spawn_engineers: spawned
   engineers --> merge: done
   engineers --> engineers: handed_back
-  merge --> [*]: done
+  merge --> gaps: done
   merge --> gather: next_round
+  gaps --> [*]: done
   classDef schedsub fill:#dbeafe,color:#1e3a8a,stroke:#9333ea,stroke-width:3px,stroke-dasharray:6 4
   class spawn_engineers,engineers schedsub

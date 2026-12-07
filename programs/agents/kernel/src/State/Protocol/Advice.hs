@@ -343,6 +343,7 @@ until the draft names them.
 known :: Facts -> RunState -> Slot -> Maybe Text
 known facts state = \case
     NotesSlot -> Just (Text.pack state.start.notes)
+    RunSlot -> Just (runIdText state.run)
     FuelSlot -> fuelName <$> state.fuel
     PrSlot -> urlText <$> prUrl facts state
     BaseSlot -> (\(Branch base) -> base) . (.base) <$> draft

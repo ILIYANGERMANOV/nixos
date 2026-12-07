@@ -1924,6 +1924,7 @@ keeps = \case
     AwaitCiGreen _ -> Nothing
     AwaitCiRed _ _ -> Nothing
     FixPrDone _ -> Nothing
+    GapsDone -> Nothing
 
 -- | A @brief.confirmed@ confirms the architect's brief to its child.
 briefed :: Outcome (s :: TicketStep) l -> Maybe Agreed
@@ -2813,6 +2814,7 @@ shipped = \case
     SimplifyPrDone _ -> (Set.empty, Nothing)
     AwaitCiGreen _ -> (Set.empty, Nothing)
     FixPrDone _ -> (Set.empty, Nothing)
+    GapsDone -> (Set.empty, Nothing)
 
 fuelOf :: RunState -> Fuel
 fuelOf state = fromMaybe unrecorded state.fuel

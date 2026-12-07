@@ -260,16 +260,21 @@ describe = Do Describe :> Do Visual :> Do SimplifyPR
 type DescribeS = DoS Describe :>> DoS Visual :>> DoS SimplifyPR
 
 {- | No level skips @ready@: a round on an existing PR leaves its PR as it
-is, by its task's shape, and records the url it keeps.
+is, by its task's shape, and records the url it keeps. @gaps@ runs last, so
+it sees every gap the run hit, and delays nothing the user waits on.
 -}
 ship :: Flow ShipS 'PR 'Nothing 'PR
 ship =
     Loop "ci" (Do AwaitCi :> upTo 5 Stop (Step FixPR))
         :> Do Ready
         :> Case (#done :-> Id :& #skipped :-> Id :& End)
+        :> Do Gaps
 
 type ShipS =
-    LoopS (DoS AwaitCi :>> CappedS (DoS FixPR)) :>> DoS Ready :>> CaseS '[IdS, IdS]
+    LoopS (DoS AwaitCi :>> CappedS (DoS FixPR))
+        :>> DoS Ready
+        :>> CaseS '[IdS, IdS]
+        :>> DoS Gaps
 
 {- | The child engineer runs a lead hands a request to whole, each beside it:
 its init (@state init --parent@) at the fork is its spawn. An engineer's, or a

@@ -54,6 +54,7 @@ Available commands:
   fix_pr.done              no arguments
   ready.done               <pr-url>
   ready.skipped            <pr-url>
+  gaps.done                no arguments
   ticket.written           <url>
   explain.done             no arguments
   doc.written              <path>

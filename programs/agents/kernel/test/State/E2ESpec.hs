@@ -92,7 +92,7 @@ spec = describe "the state binary" $ do
     -- runner outside the Nix build may have none, and the C one is ASCII.
     runIO (setLocaleEncoding utf8 *> setFileSystemEncoding utf8)
     around withRepo $ do
-        it "runs the engineer flow at Balanced from init to ready" $ \repo -> do
+        it "runs the engineer flow at Balanced from init to its end" $ \repo -> do
             transcript <- drive bin repo balancedPath
             transcript `shouldBe` balancedTranscript
             done <- succeeded =<< state bin repo ["next"]
@@ -181,7 +181,9 @@ spec = describe "the state binary" $ do
             $ \repo -> do
                 _ <- startedIn bin repo ["--notes", repo.notes, "--pr", roundUrlString]
                 transcript <- driveOn bin repo roundPath
-                transcript `shouldBe` init trivialTranscript <> ["ready.skipped -> out"]
+                transcript
+                    `shouldBe` take (length trivialTranscript - 2) trivialTranscript
+                        <> ["ready.skipped -> gaps", "gaps.done -> out"]
                 done <- succeeded =<< state bin repo ["next"]
                 take 1 done `shouldBe` ["DONE " <> Text.pack roundUrlString]
 
@@ -341,7 +343,7 @@ spec = describe "the state binary" $ do
                                ]
                            )
 
-        it "exits a clean review on to describe, and runs on to ready" $ \repo -> do
+        it "exits a clean review on to describe, and runs on to its end" $ \repo -> do
             transcript <- drive bin repo cleanPath
             transcript `shouldBe` cleanTranscript
             done <- succeeded =<< state bin repo ["next"]
@@ -912,7 +914,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -2296,6 +2298,7 @@ spec = describe "the state binary" $ do
                         [ ["override", "await_ci", "the", "test", "starts", "here"]
                         , ["record", "await_ci.green"]
                         , ["record", "ready.done", prUrlString]
+                        , ["record", "gaps.done"]
                         ]
                         (succeeded <=< state bin w1)
                     _ <- succeeded =<< state bin w1 ["next"]
@@ -2319,6 +2322,7 @@ spec = describe "the state binary" $ do
                         [ ["override", "await_ci", "the", "test", "starts", "here"]
                         , ["record", "await_ci.green"]
                         , ["record", "ready.done", prUrlString]
+                        , ["record", "gaps.done"]
                         ]
                         (succeeded <=< state bin w1)
                     _ <-
@@ -2586,7 +2590,8 @@ spec = describe "the state binary" $ do
                     awaiting <- succeeded =<< state bin repo ["next"]
                     take 1 awaiting
                         `shouldBe` [ciAwaited]
-                    for_ [["await_ci.green"], ["ready.done", prUrlString]] $ \argv -> succeeded =<< state bin w1 ("record" : argv)
+                    for_ [["await_ci.green"], ["ready.done", prUrlString], ["gaps.done"]] $ \argv ->
+                        succeeded =<< state bin w1 ("record" : argv)
                     _ <- succeeded =<< state bin w1 ["next"]
                     left <- succeeded =<< state bin repo ["next"]
                     recorded left `shouldBe` []
@@ -2602,7 +2607,7 @@ spec = describe "the state binary" $ do
                     take 1 done `shouldBe` ["RUN one option below"]
                     done
                         `shouldContain` [ "  options:"
-                                        , "    state record merge.done " <> prUrl <> " - the flow ends"
+                                        , "    state record merge.done " <> prUrl <> " - on to gaps"
                                         , "    state record merge.next_round - back to gather, the round loop's next round"
                                         ]
 
@@ -2696,7 +2701,10 @@ spec = describe "the state binary" $ do
                 merging <- succeeded =<< state bin repo ["next"]
                 recorded merging `shouldBe` []
                 for_
-                    [["task", "t1", "merged", prUrlString], ["merge.done", prUrlString]]
+                    [ ["task", "t1", "merged", prUrlString]
+                    , ["merge.done", prUrlString]
+                    , ["gaps.done"]
+                    ]
                     (succeeded <=< state bin repo . ("record" :))
                 done <- succeeded =<< state bin repo ["next"]
                 take 1 done `shouldBe` ["DONE " <> prUrl]
@@ -2733,7 +2741,8 @@ spec = describe "the state binary" $ do
                         [["override", "ready", "the", "test", "starts", "here"]]
                         (succeeded <=< state bin w1)
                     skipped <- succeeded =<< state bin w1 ["next"]
-                    recorded skipped `shouldBe` ["ready.skipped -> out"]
+                    recorded skipped `shouldBe` ["ready.skipped -> gaps"]
+                    for_ [["record", "gaps.done"], ["next"]] (succeeded <=< state bin w1)
                     merging <- succeeded =<< state bin repo ["next"]
                     recorded merging `shouldBe` []
                     merging
@@ -2762,6 +2771,7 @@ spec = describe "the state binary" $ do
                     for_
                         [ ["override", "ready", "the", "test", "starts", "here"]
                         , ["record", "ready.done", prUrlString]
+                        , ["record", "gaps.done"]
                         ]
                         (succeeded <=< state bin w1)
                     _ <- succeeded =<< state bin w1 ["next"]
@@ -2787,7 +2797,8 @@ spec = describe "the state binary" $ do
                         [["override", "ready", "the", "test", "starts", "here"]]
                         (succeeded <=< state bin w2)
                     skipped <- succeeded =<< state bin w2 ["next"]
-                    recorded skipped `shouldBe` ["ready.skipped -> out"]
+                    recorded skipped `shouldBe` ["ready.skipped -> gaps"]
+                    for_ [["record", "gaps.done"], ["next"]] (succeeded <=< state bin w2)
                     kept <- succeeded =<< state bin repo ["next"]
                     recorded kept `shouldBe` []
                     shown <- succeeded =<< state bin repo ["show"]
@@ -5700,6 +5711,7 @@ balancedPath =
         <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrlString]
+           , Record ["gaps.done"]
            ]
 
 balancedTranscript :: [Text]
@@ -5723,7 +5735,8 @@ balancedTranscript =
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
-           , "ready.done -> out"
+           , "ready.done -> gaps"
+           , "gaps.done -> out"
            ]
 
 -- | Balanced, its child review clean: the pick takes final, so no fix loop.
@@ -5738,6 +5751,7 @@ cleanPath =
                , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrlString]
+               , Record ["gaps.done"]
                ]
 
 cleanTranscript :: [Text]
@@ -5761,7 +5775,8 @@ cleanTranscript =
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
-           , "ready.done -> out"
+           , "ready.done -> gaps"
+           , "gaps.done -> out"
            ]
 
 -- | Low, a trivial task: the agent gathers nothing, skips the proposal and the refactor, so no hand-back of theirs.
@@ -5785,6 +5800,7 @@ trivialPath =
                , Handback "pr-simplifier" simplified
                , Record ["await_ci.green"]
                , Record ["ready.done", prUrlString]
+               , Record ["gaps.done"]
                ]
 
 trivialTranscript :: [Text]
@@ -5805,14 +5821,18 @@ trivialTranscript =
            , "visual.done -> simplify_pr"
            , "simplify_pr.done -> await_ci"
            , "await_ci.green -> ready"
-           , "ready.done -> out"
+           , "ready.done -> gaps"
+           , "gaps.done -> out"
            ]
 
 {- | 'trivialPath' as a round on 'roundUrlString': no draft PR opened, as
-GitHub has the round's, and no ready, which the round skips.
+GitHub has the round's, and no ready, which the round skips, then its gaps.
 -}
 roundPath :: [Act]
-roundPath = take 7 trivialPath <> drop 8 (init trivialPath)
+roundPath =
+    take 7 trivialPath
+        <> drop 8 (take (length trivialPath - 2) trivialPath)
+        <> [Record ["gaps.done"]]
 
 -- | The PR a user's round names, which the scripted @gh@ reports by URL alone.
 roundUrlString :: String

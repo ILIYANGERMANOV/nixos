@@ -27,7 +27,7 @@ spec = describe "State.Cli.Render" $ do
             (length rows, take 1 rows, take 1 (reverse rows))
                 `shouldBe` ( Set.size (places g)
                            , ["| fuel | you | set: gather |"]
-                           , ["| ready | you | done: end; skipped: end |"]
+                           , ["| gaps | you | done: end |"]
                            )
 
         it "names who runs each state and where each outcome goes" $

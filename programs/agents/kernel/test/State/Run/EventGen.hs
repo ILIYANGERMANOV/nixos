@@ -963,6 +963,7 @@ templates =
     , outcome (FixPrDone (Sha ""))
     , outcome (ReadyDone (Url ""))
     , outcome (ReadySkipped (Url ""))
+    , outcome GapsDone
     , outcome (TicketWritten (Url ""))
     , outcome ExplainDone
     , outcome (DocWritten "")
@@ -1066,6 +1067,7 @@ likeIn = \case
         FixPrDone _ -> FixPrDone <$> genSha
         ReadyDone _ -> ReadyDone . Url <$> genText
         ReadySkipped _ -> ReadySkipped . Url <$> genText
+        GapsDone -> pure GapsDone
     TicketLayer -> \case
         TicketWritten _ -> TicketWritten . Url <$> genText
         ExplainDone -> pure ExplainDone

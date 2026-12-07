@@ -1231,6 +1231,7 @@ balancedPath =
         <> [ Handback "pr-simplifier" simplified
            , Record ["await_ci.green"]
            , Record ["ready.done", prUrl]
+           , Record ["gaps.done"]
            ]
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.

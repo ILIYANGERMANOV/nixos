@@ -188,3 +188,12 @@ HANDBACK AWAIT merge t1 t2
   task t2: not started, tries 0
 Merge: the review queue, the merge loop and the final audit, or a next round, as the 10x skill's Merge says. An epic child merges once reviewed and green, with no approval wait; a PR to main waits for the user's approval.
 
+== gaps
+RUN state record gaps.done
+  at gaps: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record gaps.done - the flow ends
+  fuel: balanced
+Gaps: read this run's gaps, its child runs' included: `state report gaps --run r7f2`. Log each gap the run hit but never logged: `state record gap --source <harness|code|setup> ...`. Fix each wrong source, the old default `harness` included: `state gap source <run:seq> <harness|code|setup>`. A 10x lead also logs a gap only its children together show, such as one friction three children hit. Never fix, close, wont-fix or merge a gap: `close-gaps` does that. Then run its `done` option.
+

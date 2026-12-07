@@ -14,7 +14,9 @@ spec = describe "State.Flow.Role.Engineer" $ do
 
     {- The steps #351's Keep law names that this flow runs: @review@ holds the
     security review and the blockers, @describe@ fixes the final rows. Fact
-    research is an answer to an ask, not a state (PR 3).
+    research is an answer to an ask, not a state (PR 3). @gaps@ runs at every
+    level too, so each run ends with its gaps triaged (#622).
     -}
     it "no_mode_skips_kept_steps" $
-        skipsKept (graph engineer) (map StateName ["review", "describe"]) `shouldBe` []
+        skipsKept (graph engineer) (map StateName ["review", "describe", "gaps"])
+            `shouldBe` []
