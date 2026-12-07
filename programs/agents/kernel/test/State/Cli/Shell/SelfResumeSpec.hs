@@ -6,15 +6,13 @@ the launcher: it runs @state relay@ and starts the successor's session.
 module State.Cli.Shell.SelfResumeSpec (spec) where
 
 import Control.Monad ((<=<))
-import Data.Aeson (Value (..), encode, object, (.=))
+import Data.Aeson (Value (..), object, (.=))
 import Data.ByteString.Lazy qualified as LBS
-import Data.IORef (IORef, modifyIORef')
-import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.IORef (IORef)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
-import State.Cli.Route (Segment (..), segments)
 import State.Cli.Shell.World
 import State.Run.RunGen (breakdownArgs, plainTask)
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
@@ -434,31 +432,6 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
 
-    it
-        "refuses a context handover while it drains, its fix naming handover mode and the agent at work"
-        $ \world -> do
-            _ <- drive world atResearch
-            _ <- succeeded =<< hook world "spawn" (spawned "researcher")
-            _ <- hook world "bind" (spawnResult "researcher")
-            drained world
-            _ <- succeeded =<< state world goal
-
-            refused <- state world handover
-            let fixes = mapMaybe (Text.stripPrefix "fix: ") refused.err
-            ran <-
-                traverse
-                    (state world)
-                    [ argv
-                    | fix <- fixes
-                    , segment <- fromMaybe [] (segments fix)
-                    , "state" : argv <- [segment.tokens]
-                    ]
-
-            refused.code `shouldBe` 2
-            fixes
-                `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "researcher"])
-            map (.code) ran `shouldBe` [0]
-
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")
@@ -573,59 +546,13 @@ boundTenX world = do
         (breakdownArgs [plainTask "t1" [], plainTask "t2" []])
     runOf world
 
--- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
-limited :: IORef World -> IO ()
-limited world = limitedAt world 100 200
-
--- | These limits for every caller: hand over from the first, the hard stop at the second.
-limitedAt :: IORef World -> Natural -> Natural -> IO ()
-limitedAt world warn stop = do
-    putBytes
-        world
-        limitsFile
-        ( LBS.toStrict
-            (encode (object ["main" .= own, "roles" .= object [], "other" .= own]))
-        )
-    exported world "AGENT_CONTEXT_LIMITS" limitsFile
-  where
-    own = object ["warn" .= warn, "stop" .= stop]
-    limitsFile = "/etc/context.json"
-
--- | An environment variable the commands and hooks the test runs next see.
-exported :: IORef World -> String -> String -> IO ()
-exported world name value = modifyIORef' world (\w -> w {env = Map.insert name value w.env})
-
--- | The lead's context past its warn limit alone: the run drains.
-drained :: IORef World -> IO ()
-drained world = do
-    limited world
-    _ <- succeeded =<< hook world "context" (contextAt 90 150)
-    pure ()
-
 -- | A hook's output split at its first line's end, the newline dropped.
 firstLine :: Text -> (Text, Text)
 firstLine = fmap (Text.drop 1) . Text.breakOn "\n"
 
--- | The lead's tool call done, its context grown from these tokens to these.
-contextAt :: Natural -> Natural -> LBS.ByteString
-contextAt = calledAt Null "read" (object ["file_path" .= String "/work/a.hs"])
-
 -- | The lead's shell call of this command done, its context grown from these tokens to these.
 stateCalledAt :: Text -> Natural -> Natural -> LBS.ByteString
 stateCalledAt command = calledAt Null "shell" (object ["command" .= command])
-
--- | This agent's call of this tool with this input done, its context grown from these tokens to these.
-calledAt :: Value -> Text -> Value -> Natural -> Natural -> LBS.ByteString
-calledAt agent tool input previous tokens =
-    hookEvent
-        agent
-        [ "event" .= String "afterTool"
-        , "tool" .= tool
-        , "call" .= Null
-        , "input" .= input
-        , "output" .= object []
-        , "context" .= object ["tokens" .= tokens, "previous" .= previous]
-        ]
 
 goal :: [Text]
 goal = ["record", "instructed", "goal", "build it"]

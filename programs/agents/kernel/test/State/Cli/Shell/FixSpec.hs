@@ -23,7 +23,7 @@ import Data.Text.Encoding (encodeUtf8)
 import State.Cli.CodeSpec (continues)
 import State.Cli.Route (Segment (..), segments)
 import State.Cli.Shell.World
-import State.Protocol.Record (Slot (..), fillWith)
+import State.Protocol.Record (Slot (..))
 import State.Protocol.SlotFill (filler)
 import State.Run.RunGen (plainTask, taskAddArgs)
 import Test.Hspec (
@@ -342,6 +342,36 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                         ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["keep leading", "researcher"])
+                for_ fixes (ranAsWritten world)
+
+        it
+            "a context handover while the run drains, an agent at work: one state command, naming handover mode and the agent"
+            $ \world -> do
+                _ <- drive world atResearch
+                _ <- succeeded =<< hook world "spawn" (spawned "researcher")
+                _ <- hook world "bind" (spawnResult "researcher")
+                drained world
+                _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
+                fixes <-
+                    fixesOf
+                        world
+                        [ "handover"
+                        , "--reason"
+                        , "context"
+                        , "--summary"
+                        , "s"
+                        , "--next"
+                        , "go on"
+                        , "--reviewed"
+                        ]
+                fixes
+                    `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "researcher"])
+                [ ()
+                  | Just found <- map segments fixes
+                  , segment <- found
+                  , take 1 segment.tokens == ["state"]
+                  ]
+                    `shouldBe` [()]
                 for_ fixes (ranAsWritten world)
 
         it
@@ -698,24 +728,6 @@ refusedWithIn world code input argv = do
         `shouldSatisfy` \(inLog, what) -> inLog == Just code || (": " <> code <> " ") `Text.isInfixOf` what
     pure fixes
 
--- | The fix lines of a refused call, each as written: one at least.
-fixesOf :: IORef World -> [Text] -> IO [Text]
-fixesOf world = fmap snd . refusal world ""
-
--- | A call's refusal, fed this on stdin: its first line, what it refused and why, then its fix lines.
-refusal :: IORef World -> ByteString -> [Text] -> IO (Text, [Text])
-refusal world input argv = do
-    ran <- stateIn world input argv
-    case (ran.code, ran.err) of
-        (2, said : printed)
-            | fixes@(_ : _) <-
-                [fix | line <- printed, Just fix <- [Text.stripPrefix "fix: " line]] ->
-                pure (said, fixes)
-        _ ->
-            ("", [])
-                <$ expectationFailure
-                    ("not refused with a fix: " <> show (argv, ran.code, ran.err))
-
 -- | The code of the refusal the worktree's run logged last, if its last line is one.
 loggedCode :: IORef World -> IO (Maybe Text)
 loggedCode world = do
@@ -739,20 +751,6 @@ runShown world =
             | Just named' <- Text.stripPrefix "run: " shown ->
                 pure (Text.takeWhile (/= ' ') named')
         other -> "" <$ expectationFailure ("no run shown: " <> show other)
-
-ranAsWritten :: IORef World -> Text -> IO ()
-ranAsWritten world = ranFilled world filler
-
-{- | The fix line run as a shell runs it, the agent's own slots filled so:
-each command in turn must exit 0, and a @cd@ moves the commands after it.
--}
-ranFilled :: IORef World -> (Slot -> Text) -> Text -> IO ()
-ranFilled world value fix = case segments (fillWith (Just . value) fix) of
-    Just found@(_ : _) -> for_ found $ \segment -> case segment.tokens of
-        ["cd", dir] -> cdInto world (Text.unpack dir)
-        "state" : argv -> void (succeeded =<< state world argv)
-        _ -> expectationFailure ("neither cd nor state: " <> show segment.written)
-    _ -> expectationFailure ("no command in " <> show fix)
 
 {- | A command an uncoded fix names by its first words, which a placeholder
 outside the 'Slot's keeps from running as written: it succeeds.

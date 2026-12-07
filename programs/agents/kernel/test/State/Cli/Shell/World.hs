@@ -16,6 +16,10 @@ module State.Cli.Shell.World (
     succeeded,
     askedQId,
     askedWithAdvice,
+    fixesOf,
+    refusal,
+    ranAsWritten,
+    ranFilled,
     startedRun,
     startedIn,
     addRequirements,
@@ -63,6 +67,12 @@ module State.Cli.Shell.World (
     notes,
     boundRun,
     sessionExported,
+    exported,
+    drained,
+    limited,
+    limitedAt,
+    contextAt,
+    calledAt,
     sessionStart,
     sessionStartIn,
     asSession,
@@ -113,7 +123,7 @@ module State.Cli.Shell.World (
     hookEvent,
 ) where
 
-import Control.Monad ((<=<))
+import Control.Monad (void, (<=<))
 import Data.Aeson (Value (..), decode, decodeStrictText, encode, object, (.=))
 import Data.Aeson.Key (fromText)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -123,6 +133,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
+import Data.Foldable (for_)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.List (find, isPrefixOf)
 import Data.Map.Strict (Map)
@@ -161,9 +172,13 @@ import Effectful (Eff, runPureEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Effectful.State.Static.Local (runState)
 import Effects.Store.Connection (OpenRefusal)
+import Numeric.Natural (Natural)
 import State.Category.Flow (roleText)
+import State.Cli.Route (Segment (..), segments)
 import State.Cli.Shell qualified as Shell
 import State.Protocol.Advice (PrView (..), PullRequest (..), Readiness (..))
+import State.Protocol.Record (Slot, fillWith)
+import State.Protocol.SlotFill (filler)
 import State.Review.Reviewer (parseReviewerId)
 import State.Run.Codec (eventType)
 import State.Run.Event (
@@ -367,6 +382,38 @@ askedWithAdvice world argv =
     (succeeded =<< state world ("ask" : argv)) >>= \case
         asked : advice | Just qid <- Text.stripPrefix "asked " asked -> pure (qid, advice)
         out -> ("", []) <$ expectationFailure ("no asked line: " <> show out)
+
+-- | The fix lines of a refused call, each as written: one at least.
+fixesOf :: IORef World -> [Text] -> IO [Text]
+fixesOf world = fmap snd . refusal world ""
+
+-- | A call's refusal, fed this on stdin: its first line, what it refused and why, then its fix lines.
+refusal :: IORef World -> ByteString -> [Text] -> IO (Text, [Text])
+refusal world input argv = do
+    ran <- stateIn world input argv
+    case (ran.code, ran.err) of
+        (2, said : printed)
+            | fixes@(_ : _) <-
+                [fix | line <- printed, Just fix <- [Text.stripPrefix "fix: " line]] ->
+                pure (said, fixes)
+        _ ->
+            ("", [])
+                <$ expectationFailure
+                    ("not refused with a fix: " <> show (argv, ran.code, ran.err))
+
+ranAsWritten :: IORef World -> Text -> IO ()
+ranAsWritten world = ranFilled world filler
+
+{- | The fix line run as a shell runs it, the agent's own slots filled so:
+each command in turn must exit 0, and a @cd@ moves the commands after it.
+-}
+ranFilled :: IORef World -> (Slot -> Text) -> Text -> IO ()
+ranFilled world value fix = case segments (fillWith (Just . value) fix) of
+    Just found@(_ : _) -> for_ found $ \segment -> case segment.tokens of
+        ["cd", dir] -> cdInto world (Text.unpack dir)
+        "state" : argv -> void (succeeded =<< state world argv)
+        _ -> expectationFailure ("neither cd nor state: " <> show segment.written)
+    _ -> expectationFailure ("no command in " <> show fix)
 
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: IORef World -> IO Text
@@ -789,6 +836,52 @@ boundRun world = do
 -- | The lead's shell names its session @s1@, as the SessionStart hook exports it.
 sessionExported :: IORef World -> IO ()
 sessionExported world = modifyIORef' world (\w -> w {env = Map.insert "STATE_SESSION" "s1" w.env})
+
+-- | An environment variable the commands and hooks the test runs next see.
+exported :: IORef World -> String -> String -> IO ()
+exported world name value = modifyIORef' world (\w -> w {env = Map.insert name value w.env})
+
+-- | The lead's context past its warn limit alone: the run drains.
+drained :: IORef World -> IO ()
+drained world = do
+    limited world
+    _ <- succeeded =<< hook world "context" (contextAt 90 150)
+    pure ()
+
+-- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
+limited :: IORef World -> IO ()
+limited world = limitedAt world 100 200
+
+-- | These limits for every caller: hand over from the first, the hard stop at the second.
+limitedAt :: IORef World -> Natural -> Natural -> IO ()
+limitedAt world warn stop = do
+    putBytes
+        world
+        limitsFile
+        ( LBS.toStrict
+            (encode (object ["main" .= own, "roles" .= object [], "other" .= own]))
+        )
+    exported world "AGENT_CONTEXT_LIMITS" limitsFile
+  where
+    own = object ["warn" .= warn, "stop" .= stop]
+    limitsFile = "/etc/context.json"
+
+-- | The lead's tool call done, its context grown from these tokens to these.
+contextAt :: Natural -> Natural -> LBS.ByteString
+contextAt = calledAt Null "read" (object ["file_path" .= String "/work/a.hs"])
+
+-- | This agent's call of this tool with this input done, its context grown from these tokens to these.
+calledAt :: Value -> Text -> Value -> Natural -> Natural -> LBS.ByteString
+calledAt agent tool input previous tokens =
+    hookEvent
+        agent
+        [ "event" .= String "afterTool"
+        , "tool" .= tool
+        , "call" .= Null
+        , "input" .= input
+        , "output" .= object []
+        , "context" .= object ["tokens" .= tokens, "previous" .= previous]
+        ]
 
 sessionStart :: LBS.ByteString
 sessionStart = sessionStartIn "/work"
