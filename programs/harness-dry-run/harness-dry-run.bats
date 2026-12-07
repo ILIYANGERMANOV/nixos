@@ -719,7 +719,7 @@ haiku
   grep -qx 'Fuel: Low' "$t/argv.1"
   grep -qxF 'RESUME c1 with the answer to c1:1: postgres' "$t/argv.1"
   grep -qxF "The run is initialized and past fuel. Run its init line alone first, as written: it resumes the run and binds this session: state init --notes $run/notes/1 --flow 10x" "$t/argv.1"
-  grep -qx 'Then act on the advice line .state next. just printed:' "$t/argv.1"
+  grep -qx '.state next. already printed the advice line below. Act on it now, without running .state next. again:' "$t/argv.1"
   run -1 grep -q 'spawned you' "$t/argv.1"
   grep -qx 'HANDBACK READY https://pr/1' "$t/argv.2"
   grep -q '^A 10x-engineer spawned you' "$t/argv.2"

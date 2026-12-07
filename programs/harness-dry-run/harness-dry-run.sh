@@ -334,7 +334,9 @@ first_case() {
       prompt="/$target $task"$'\n'"Fuel: $fuel"
       [[ ${#child[@]} -eq 0 ]] || prompt+=$'\n'"A 10x-engineer spawned you to lead this task: you hand back to it."
       prompt+=$'\n'"The run is initialized and past fuel. Run its init line alone first, as written: it resumes the run and binds this session: ${init[*]}"
-      prompt+=$'\n'"Then act on the advice line \`state next\` just printed:"$'\n'"$text"
+      # Told plainly: a lead that reruns `state next` reads the seeded run,
+      # which reaches only some arms' states (#703), and is judged on that.
+      prompt+=$'\n'"\`state next\` already printed the advice line below. Act on it now, without running \`state next\` again:"$'\n'"$text"
       ;;
     "begin typed skill")
       prompt="/$target $task"$'\n'"Fuel: $fuel"
