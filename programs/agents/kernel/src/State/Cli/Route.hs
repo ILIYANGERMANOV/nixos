@@ -108,7 +108,7 @@ stateCalls steps cwd command =
         ShowArtifact _ -> False
         -- It names the gap's run, whatever directory it runs in.
         MoveGap _ _ -> False
-        HandOver _ -> True
+        HandOver _ _ -> True
         RelaySuccessor _ -> True
         RelayEnded -> True
         Wake _ -> True
@@ -163,7 +163,7 @@ reachOf = \case
     Move _ -> OwnRun
     Dump _ -> OwnRun
     Tasks -> OwnRun
-    HandOver _ -> OwnRun
+    HandOver _ _ -> OwnRun
     RelaySuccessor _ -> OwnRun
     RelayEnded -> OwnRun
     Wake _ -> OwnRun
@@ -190,11 +190,12 @@ parentlessInit steps command =
     denial sub written =
         failureText
             sub
-            Failure
+            Showing
                 { exit = BadInput
                 , what = written <> " starts a user's run"
                 , why =
                     "a subagent's run is a child: it neither asks the user nor spawns in the background"
+                , shown = ""
                 , fixes =
                     pure
                         "rerun it with --parent <run> from your brief, plus --task <id> under a fan-out; with no parent run, with --child"
@@ -255,7 +256,7 @@ route bound at calls =
     denial call top =
         failureText
             call.sub
-            Failure
+            Showing
                 { exit = BadInput
                 , what =
                     maybe
@@ -267,6 +268,7 @@ route bound at calls =
                         <> runIdText bound
                         <> " at "
                         <> Text.pack at
+                , shown = ""
                 , fixes = pure (cdThen at call.written)
                 }
 
@@ -286,7 +288,7 @@ takenOver bound session latest calls = do
     pure
         ( failureText
             call.sub
-            Failure
+            Showing
                 { exit = BadInput
                 , what =
                     "run "
@@ -297,6 +299,7 @@ takenOver bound session latest calls = do
                         <> Text.pack (show claim.seq)
                 , why =
                     "the session that took a run over leads it, and this one stopped leading it"
+                , shown = ""
                 , fixes = pure "stop: make no more calls for this run, and end your turn"
                 }
         )
@@ -343,10 +346,11 @@ gate lead resumable call = case lead of
     denial fixes act =
         failureText
             "init"
-            Failure
+            Showing
                 { exit = BadInput
                 , what = "this lead has no run, so " <> act <> " waits"
                 , why = "a lead's writes go in its run's record, which `state init` starts"
+                , shown = ""
                 , fixes
                 }
 
@@ -435,6 +439,7 @@ scan acc = \case
         (quoted, '\'' : after) -> scan (wrote ('\'' : quoted <> "'") (inWord quoted acc)) after
         _ -> Nothing
     '"' : rest -> doubleQuoted acc "" "" rest
+    '$' : '\'' : rest -> ansiQuoted acc "" "" rest
     -- A line continuation is no character at all.
     '\\' : '\n' : rest -> scan acc rest
     '\\' : c : rest -> scan (wrote ['\\', c] (inWord [c] acc)) rest
@@ -490,6 +495,25 @@ doubleQuoted acc value text = \case
     '$' : '(' : _ -> Nothing
     c : rest -> doubleQuoted acc (c : value) (c : text) rest
     [] -> Nothing
+
+{- | Inside @$'...'@ (XCU 2.2.4): the word's text so far and the text as
+written, each reversed. It reads the escapes a fix line's words carry,
+@\\n@, @\\t@, @\\\\@, @\\'@ and @\\"@; any other stays as written, a
+backslash and its character, as bash leaves an unknown one.
+-}
+ansiQuoted :: Acc -> String -> String -> String -> Maybe Acc
+ansiQuoted acc value text = \case
+    '\'' : rest -> scan (wrote ("$'" <> reverse text <> "'") (inWord (reverse value) acc)) rest
+    '\\' : c : rest -> ansiQuoted acc (escaped c <> value) (c : '\\' : text) rest
+    c : rest -> ansiQuoted acc (c : value) (c : text) rest
+    [] -> Nothing
+  where
+    escaped = \case
+        'n' -> "\n"
+        't' -> "\t"
+        c
+            | c `elem` ['\\', '\'', '"'] -> [c]
+            | otherwise -> [c, '\\']
 
 {- | A redirection, out of the words: its operator's rest (@>>@, @>&@) and
 its target word, kept in the written text.

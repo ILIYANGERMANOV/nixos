@@ -313,6 +313,23 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
 
     describe "an uncoded refusal: each command its fix names runs" $ do
         it
+            "an unreviewed context handover: its own command with --reviewed, a two-line summary kept one line"
+            $ \world -> do
+                _ <- startedIn world ["--goal", "ship the fix"]
+                fixes <-
+                    fixesOf
+                        world
+                        [ "handover"
+                        , "--reason"
+                        , "context"
+                        , "--summary"
+                        , "it's half\ndone"
+                        , "--next"
+                        , "finish"
+                        ]
+                for_ fixes (ranAsWritten world)
+
+        it
             "a spent retry: the stopped child's Stuck question, forwarded to the user, then a new spawn"
             $ \world -> do
                 parent <- tenXAtFanOut world

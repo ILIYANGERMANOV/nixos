@@ -79,10 +79,12 @@ import State.Artifact (
     FileArtifact (..),
     FileKind (Transcript),
     FileRef (..),
+    Sha256,
     Size (..),
     Snapshot (..),
     absPath,
     absPathText,
+    blobsByKey,
     blobsOf,
     digestText,
     fileKindText,
@@ -110,6 +112,7 @@ import State.Cli.Command (
     Origin (..),
     Raise (..),
     Retrying (..),
+    Review (..),
     RunCommand (..),
     Until (..),
     Usage (..),
@@ -137,6 +140,7 @@ import State.Cli.Command (
     refusedNote,
     reopenInit,
     reopenedAlready,
+    rerunWith,
     resumeInit,
     retryOf,
     reviewInitFix,
@@ -1847,7 +1851,7 @@ execute steps = \case
     InitResume run reopen -> saying $ inWorktree (takeOverRun run reopen)
     Move target -> saying $ inWorktree (`moveRun` target)
     Tasks -> saying tasks
-    HandOver handover -> saying $ handOver steps handover
+    HandOver handover review -> saying $ handOver steps handover review
     RelaySuccessor successor -> saying $ relaySuccessor steps successor
     RelayEnded -> saying relayEnded
     ShowArtifact ref -> saying $ showArtifact ref
@@ -2424,13 +2428,29 @@ ending ::
     Either Unplanned Plan ->
     (Appending, Either Failure Output)
 ending again bytesRead stamp run plan =
-    withBlobs
-        (bytesRead <> readBytes again.files)
-        (record stamp run (repeat Cli) (resnapshotted <$> plan))
-  where
-    resnapshotted planned =
-        let (events, skipped) = resnapshotting stamp again run planned.events
-         in Plan events (\after written -> printed skipped <> planned.say after written)
+    recordedWithBlobs
+        again
+        bytesRead
+        stamp
+        run
+        (resnapshotted stamp again run <$> plan)
+
+-- | 'record' with the blobs of the files it registers, from the files read before the lock.
+recordedWithBlobs ::
+    Reread ->
+    [ByteString] ->
+    Stamp ->
+    Loaded ->
+    Either Unplanned Plan ->
+    (Appending, Either Failure Output)
+recordedWithBlobs again bytesRead stamp run =
+    withBlobs (bytesRead <> readBytes again.files) . record stamp run (repeat Cli)
+
+-- | The plan, its events 'resnapshotting' first, saying the files skipped first.
+resnapshotted :: Stamp -> Reread -> Loaded -> Plan -> Plan
+resnapshotted stamp again run planned =
+    let (events, skipped) = resnapshotting stamp again run planned.events
+     in Plan events (\after written -> printed skipped <> planned.say after written)
 
 {- | The events a command writes, the run's changed files registered again,
 and its sessions' new transcripts registered, ahead of them when they hand the run over or end it, as it leaves its flow
@@ -2458,11 +2478,14 @@ resnapshotting stamp again run events
 registered file whose bytes changed is registered again first, in the same
 append; one gone or unreadable is skipped and named, and never refuses the
 handover (R7). A packet that lacks what a fresh agent needs ('missingOf') is
-refused first, one fix line per item.
+refused first, one fix line per item. A context handover not yet reviewed is
+refused last, showing the index its successor would load ('unreviewed').
 -}
-handOver :: (Shell es) => Steps -> Handover -> Eff es (Either Failure Text)
-handOver steps handover = do
+handOver ::
+    (Shell es) => Steps -> Handover -> Review -> Eff es (Either Failure Text)
+handOver steps handover review = do
     again <- rereadable
+    (beside, rows) <- besideHere
     launcher <- relayLauncher
     fmap (.text) . orNoRun
         <$> appendingOn
@@ -2488,25 +2511,67 @@ handOver steps handover = do
                         | Relay.draining (keptEvents run)
                         , drain == Relay.Drained
                         ]
-                 in case (missingOf run.state run.logged, handover.reason, drain) of
+                    -- Computed once: the review shows the log these events make, and the accept appends them.
+                    plan =
+                        resnapshotted
+                            stamp
+                            again
+                            run
+                            ( Plan
+                                (drained <> [HandedOver handover])
+                                (\after written -> printed (said after written))
+                            )
+                 in case (missingOf run.state run.logged, handover.reason, drain, review) of
                         -- A fresh session would lose the agents at work: the run drains first (#649).
-                        ([], Event.Context, Relay.Busy) -> (eventsOnly [], Left stillAtWork)
-                        ([], _, _) ->
-                            ending
-                                again
-                                []
-                                stamp
-                                run
-                                ( Right
-                                    ( Plan
-                                        (drained <> [HandedOver handover])
-                                        (\after written -> printed (said after written))
+                        ([], Event.Context, Relay.Busy, _) -> (eventsOnly [], Left stillAtWork)
+                        -- No Refused event, as for 'incomplete'. A handover the fold
+                        -- refuses is refused as the accept does, logged.
+                        ([], Event.Context, _, Unreviewed fix)
+                            | Right (written, after) <- commit stamp run (map (Cli,) plan.events) ->
+                                ( eventsOnly []
+                                , Left
+                                    ( unreviewed
+                                        (reviewIndex beside rows again written after)
+                                        fix
                                     )
                                 )
+                        ([], _, _, _) -> recordedWithBlobs again [] stamp run (Right plan)
                         -- No Refused event: the check guards no edge of the run's flow,
                         -- so the log has nothing to warn of; the agent fills and reruns.
-                        (missing : more, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
+                        (missing : more, _, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
             )
+
+{- | The index a context handover shows before it is taken: the packet's
+tiers over the log with the handover's own events written, from what was
+read before the lock, so it is what the successor loads. A file registered
+again prints the bytes just read.
+-}
+reviewIndex :: Beside -> [Text] -> Reread -> [Written] -> Loaded -> Text
+reviewIndex beside rows again written after =
+    Text.unlines
+        ( Resume.tieredIndex
+            ( packetInput
+                (Beside beside.notesDirs (beside.blobs <> blobsByKey (readBytes again.files)))
+                (rows <> map (Log.dumpedRow . (.envelope)) written)
+                after.state
+                after.logged
+            )
+        )
+
+{- | A context handover refused until its caller saw the index its successor
+loads, shown above the fix: exit 2. The fix is its own command line, with
+@--reviewed@.
+-}
+unreviewed :: Text -> Text -> Failure
+unreviewed index fix =
+    Showing
+        { exit = BadInput
+        , what = "your successor loads the index below"
+        , why =
+            "promote what it must read and demote what went stale, with state retier <seq> --tier <tier>, then hand over"
+        , shown = index
+        , fixes = pure fix
+        }
 
 {- | What a handover says to run next. A context handover whose launcher
 starts the successor ends with the launch line @state next@ prints, so the
@@ -2530,10 +2595,11 @@ handedOverAdvice run start ending' = \case
 -- | A context handover refused while agents are at work: exit 2.
 stillAtWork :: Failure
 stillAtWork =
-    Failure
+    Showing
         { exit = BadInput
         , what = "agents are at work"
         , why = "a fresh session would lose them, so the run drains first"
+        , shown = ""
         , fixes =
             pure
                 "wait for their hand-backs and record them, as state next tells, then rerun this handover"
@@ -2690,12 +2756,13 @@ wake step =
 -- | A handover refused for what its packet lacks: exit 2, a fix line per item.
 incomplete :: NonEmpty Missing -> Failure
 incomplete missing =
-    Failure
+    Showing
         { exit = BadInput
         , what =
             "the packet lacks "
                 <> Text.intercalate " and " (toList (missingName <$> missing))
         , why = "a fresh agent resumes from the packet alone"
+        , shown = ""
         , fixes = missingFix <$> missing
         }
   where
@@ -2844,36 +2911,57 @@ resumePacket named k =
                     Left failure -> pure (Left failure)
                     Right (_, state) -> do
                         let logged = first :| rest
-                        notesDirs <-
-                            Map.fromList . catMaybes
-                                <$> traverse
-                                    notesDirOf
-                                    [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
-                        bodies <- coreBodies state logged
+                        beside <- besideOf state logged
                         dumped <- maybe id (take . fromIntegral . (.seq)) k <$> Log.rows run
-                        pure
-                            ( Right
-                                ( Resume.packet
-                                    Resume.Input
-                                        { state
-                                        , logged
-                                        , notesDirs
-                                        , bodies
-                                        , logBytes = Packet.utf8Bytes (dumpText dumped)
-                                        }
-                                )
-                            )
-  where
-    notesDirOf child = fmap ((child,) . (.notes)) <$> startedAs child
+                        pure (Right (Resume.packet (packetInput beside dumped state logged)))
 
--- | The stored bytes of each file 'Resume.coreFiles' names, by its seq.
-coreBodies ::
-    (Shell es) => RunState -> NonEmpty Envelope -> Eff es (Map Natural Blob)
-coreBodies state logged =
-    Map.fromList . catMaybes
-        <$> traverse
-            (\(n, file) -> fmap (n,) <$> Log.blob file.ref.sha256)
+{- | What a packet reads beside its log: each child run's notes dir, from its
+first line, and the stored bytes of the core files, under their keys.
+-}
+data Beside = Beside {notesDirs :: Map RunId FilePath, blobs :: Map Sha256 Blob}
+
+besideOf :: (Shell es) => RunState -> NonEmpty Envelope -> Eff es Beside
+besideOf state logged = do
+    notesDirs <-
+        found
+            (\child -> fmap ((child,) . (.notes)) <$> startedAs child)
+            [c.child.run | fan <- Map.elems state.fans, c <- fan.children]
+    blobs <-
+        found
+            (\(_, file) -> fmap (file.ref.sha256,) <$> Log.blob file.ref.sha256)
             (Resume.coreFiles state logged)
+    pure Beside {notesDirs, blobs}
+  where
+    found read' = fmap (Map.fromList . catMaybes) . traverse read'
+
+{- | 'besideOf' the worktree's run, and its rows as @state dump@ prints them,
+read before the lock: none with no run, whose handover the lock refuses.
+-}
+besideHere :: (Shell es) => Eff es (Beside, [Text])
+besideHere =
+    onRun (\_ run -> ([], Right run)) >>= \case
+        Ran (Right run) ->
+            (,) <$> besideOf run.state run.logged <*> Log.rows run.state.run
+        Ran (Left _) -> pure (Beside mempty mempty, [])
+        NoRun -> pure (Beside mempty mempty, [])
+
+{- | The packet's input over this log and these rows: each core file prints
+the bytes stored under its key, if read.
+-}
+packetInput :: Beside -> [Text] -> RunState -> NonEmpty Envelope -> Resume.Input
+packetInput beside rows state logged =
+    Resume.Input
+        { state
+        , logged
+        , notesDirs = beside.notesDirs
+        , bodies =
+            Map.fromList
+                [ (n, blob)
+                | (n, file) <- Resume.coreFiles state logged
+                , Just blob <- [Map.lookup file.ref.sha256 beside.blobs]
+                ]
+        , logBytes = Packet.utf8Bytes (dumpText rows)
+        }
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))
@@ -4437,7 +4525,7 @@ noRunAware argv act =
         Left failure
             | failure == noRun ->
                 Left . (\unbound -> failure {fixes = Route.initFixes unbound})
-                    <$> unboundHere ("state " <> Text.unwords (map shellWord argv))
+                    <$> unboundHere (rerunWith [] argv)
         result -> pure result
 
 -- | What the session knows with no run here, for this command ('Route.Unbound').
