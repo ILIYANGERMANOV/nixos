@@ -14,6 +14,7 @@
   ctx,
   state,
   vale-house,
+  pr-ci-wait,
   ast-grep,
 }:
 
@@ -29,6 +30,7 @@ lib.mapAttrs (
         ctx
         state
         vale-house
+        pr-ci-wait
         ast-grep
         ;
     }

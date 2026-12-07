@@ -172,6 +172,8 @@ parse_flags() {
       --branch) on_branch=$2 ;;
       --commit) on_commit=$2 ;;
       --limit | -L) limit=$2 ;;
+      # CI answers at once, so --watch's poll interval changes nothing.
+      --interval | -i) ;;
       --draft | -d) draft=true && shift && continue ;;
       --log | --log-failed) log=true && shift && continue ;;
       --squash | -s) squash=true && shift && continue ;;

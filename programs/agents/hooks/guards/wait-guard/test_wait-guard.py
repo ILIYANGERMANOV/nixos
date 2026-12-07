@@ -517,6 +517,21 @@ AGENT_CASES: list[Case[tuple[Caller, str, bool]]] = [
         ("lead", "gh pr checks 7 --watch", True),
     ),
     (ALLOWED, "the lead may run gh run watch", ("lead", "gh run watch 12", False)),
+    (
+        BLOCKED,
+        "pr-ci-wait is blocked",
+        ("fresh", "pr-ci-wait https://github.com/o/r/pull/7", False),
+    ),
+    (
+        BLOCKED,
+        "pr-ci-wait in the background is blocked",
+        ("fresh", "pr-ci-wait https://github.com/o/r/pull/7", True),
+    ),
+    (
+        ALLOWED,
+        "the lead may run pr-ci-wait in the background",
+        ("lead", "pr-ci-wait https://github.com/o/r/pull/7", True),
+    ),
 ]
 
 

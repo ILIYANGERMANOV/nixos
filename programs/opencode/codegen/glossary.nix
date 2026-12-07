@@ -26,7 +26,7 @@ pkgs.writeText "opencode-glossary.md" ''
   | `Bash` with `run_in_background` | ${name "shell"} in the foreground, with a timeout |
   | `SubagentHandback` | none: your last reply is your hand-back |
   | `TaskStop` | none: no agent can stop another |
-  | `PushNotification`, `add_repo`, `subscribe_pr_activity` | none: skip that step |
+  | `PushNotification` | none: skip that step |
 
-  A wait such as `gh pr checks --watch` runs in the foreground, with a timeout.
+  A wait such as `pr-ci-wait` runs in the foreground, with a timeout.
 ''

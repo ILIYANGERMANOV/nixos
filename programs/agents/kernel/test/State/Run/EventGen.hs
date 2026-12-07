@@ -1088,7 +1088,12 @@ genAction =
             <*> Gen.element [RulesOrForwards, RulesOnly, ForwardsOnly]
         , Advice.AwaitAnswer <$> genQuestion
         , Advice.OnHold <$> genQuestion <*> genOneLine
-        , Advice.AwaitOn <$> Gen.enumBounded <*> genText
+        , Advice.AwaitOn
+            <$> Gen.choice
+                [ Advice.CiOn . Advice.PrsKnown <$> Gen.nonEmpty (Range.linear 1 3) genUrl
+                , pure (Advice.CiOn Advice.PrUnknown)
+                , Advice.MergeOf <$> genText
+                ]
         , Advice.Resume <$> genRunId <*> genText
         , Advice.TriageStop <$> genRunId <*> Gen.maybe genTaskId <*> genStop
         , Advice.TriageHandback <$> genAgentRole <*> genOneLine

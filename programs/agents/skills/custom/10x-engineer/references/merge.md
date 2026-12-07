@@ -10,7 +10,7 @@ the child runs `state record task <id> merged <PR>`, then `state next`.
 
 ```sh
 gh pr view <n> --repo <owner>/<repo> \
-  --json state,isDraft,baseRefName,headRefOid,mergeable,reviews
+  --json state,isDraft,baseRefName,headRefOid,mergeable,reviews,comments
 gh pr checks <n> --repo <owner>/<repo>
 gh api repos/<owner>/<repo>/compare/<base>...<headRefOid> --jq .behind_by
 gh api 'repos/<owner>/<repo>/commits/HEAD/check-runs?per_page=100' \
@@ -100,8 +100,12 @@ yourself:
 
 ## Wakes
 
+GitHub sends no wake for a review or a comment. The loop runs at each wake
+you get: a CI result, a hand-back or the user's message, such as
+"approved". The Read finds:
+
 - `APPROVED`: this loop for a task in review. One in CI gets here once green.
-- `CHANGES_REQUESTED` or a comment from the user: triage it like a hand-back.
+- `CHANGES_REQUESTED` or a new comment from the user: triage it like a hand-back.
   What it needs goes to a fresh fixer, then SKILL.md's CI, then a new
   approval.
 - PR merged by hand: After each merge. Closed unmerged:

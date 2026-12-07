@@ -13,7 +13,8 @@ prints nothing, including any input this script does not understand: the guard
 fails open.
 
 A subagent never waits on CI: its caller does. In a subagent, backgrounded or
-not, the guard also blocks `gh pr checks --watch`, `gh run watch`, `watch` over
+not, the guard also blocks `gh pr checks --watch`, `gh run watch`, `pr-ci-wait`
+(the lead's CI wait), `watch` over
 a CI read, a status read (`gh pr checks`, `gh run view`, `gh run list`) in a
 `while`, `until` or `for` loop, and a status read the agent already made, in
 this command or an earlier one of the event's `history`. One status read stays
@@ -168,7 +169,7 @@ def is_one_shot_pr_checks(statuses: list[tuple[str, ...]]) -> bool:
 
 def ci_read(words: list[str]) -> CiRead:
     match words:
-        case ["gh", "run", "watch", *_]:
+        case ["gh", "run", "watch", *_] | ["pr-ci-wait", *_]:
             return CiRead.WATCH
         case ["gh", "pr", "checks", *args]:
             return CiRead.WATCH if any(map(is_watch_flag, args)) else CiRead.STATUS
