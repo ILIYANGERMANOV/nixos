@@ -12,6 +12,7 @@ lists: a new one is one more entry there. The items and their costs are
 module State.Cli.Resume (
     Input (..),
     coreFiles,
+    ContextCall (..),
     contextCalls,
     contextObserved,
     itemLoad,

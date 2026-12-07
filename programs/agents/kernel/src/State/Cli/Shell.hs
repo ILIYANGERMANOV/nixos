@@ -1665,7 +1665,8 @@ runAnswer steps call found want = case want of
     ('Resume.contextCalls'), or once the context reached a limit: the hook
     runs after every tool. What a call tells is logged with no limits set.
     The lead sees its context under a @state@ call, and at each crossing
-    before its notice: first, before what logging the call told says.
+    before its notice. That line comes first, before any failure to log what
+    the call told.
     -}
     ContextGrew toolCall called tokens -> do
         observed <- case Resume.contextCalls steps called of
