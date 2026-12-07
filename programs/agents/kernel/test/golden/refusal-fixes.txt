@@ -66,7 +66,7 @@ child_over
   fix: state next
 at_work
   fix: state next  # until its child hands back
-  fix: state retry t1 --why "<why>"  # if its child died: once its stop is recorded in the child's worktree
+  fix: state retry t1 --why "<why>"  # if its child's run cannot go on: once its stop is recorded in the child's worktree
 stop_untriaged
   fix: state ask --kind Stuck --from r7f2 "<question>"
 awaits_user
@@ -199,7 +199,7 @@ re_review_left
 at_work
   fix: state next  # until its child hands back
   fix: state record gone r7f2 "<why>"  # if its agent ended without a hand-back
-  fix: state retry t1 --why "<why>"  # if its child died: once its stop is recorded in the child's worktree
+  fix: state retry t1 --why "<why>"  # if its child's run cannot go on: once its stop is recorded in the child's worktree
 unsettled
   fix: state next
 plan_full

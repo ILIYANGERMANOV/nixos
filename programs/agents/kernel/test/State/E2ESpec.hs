@@ -4137,14 +4137,20 @@ spec = describe "the state binary" $ do
                 it
                     "record a child engineer's handover in its parent's log, whose next resumes it as a fresh engineer"
                     $ \repo -> do
-                        (_, w1) <- childEngineer bin hookBin repo
+                        (engineer, w1) <- childEngineer bin hookBin repo
 
-                        _ <-
+                        said <-
                             succeeded
                                 =<< state
                                     bin
                                     w1
                                     ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]
+                        -- The hand-back the handover prints, recorded by the parent's hook.
+                        let handback =
+                                take 2 (drop 1 (dropWhile (not . Text.isPrefixOf "hand back these lines") said))
+                        _ <-
+                            succeeded
+                                =<< hook hookBin repo "handback" (reportedBy repo engineer (Text.unlines handback))
                         advised <- succeeded =<< state bin repo ["next"]
 
                         loggedTypes bin repo `shouldReturnContaining` ["gone"]

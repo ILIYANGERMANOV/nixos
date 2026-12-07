@@ -21,7 +21,8 @@ transcript, so the hooks may miss it. If a hook missed: after the spawn, if
 once; at its hand-back, if you recorded its spawn by hand or `state next`
 still counts it running, pipe it into `state handback <role>`, or `echo
 FAILED "<why>" | state handback <role>` if it died with none; a child run's
-init records its own spawn.
+init records its own spawn, and a child run whose agent died with none takes
+`state record gone <child run> "<why>"`, never FAILED.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who
 decides; you make their intent real. Every task ends merged, kept (a round on
@@ -298,7 +299,8 @@ hour a fresh `engineer` with its spawn prompt, saying "Answer to `<qid>`:
 handover` shows handed over: its run is live, its agent gone. `state next`
 prints `RESUME` for it, and it costs no try. A line naming a fresh agent
 (lost at a restart, handed over, released) never takes `SendMessage`: the
-fresh agent's `state init` line rejoins the child's run in its worktree. A ruling also goes into its PR
+fresh agent gets its spawn prompt and that message, without the answer when
+the line names none. Its `state init` line rejoins the child's run in its worktree. A ruling also goes into its PR
 body's "Decided without you". A child whose run stopped is resumed only by
 a reopen: Failures.
 

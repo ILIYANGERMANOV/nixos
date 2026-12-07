@@ -2688,7 +2688,7 @@ explain g fuel at = \case
     namesState name state = state == name || ("/" <> name) `Text.isSuffixOf` state
     fanState scoped = stateNameText (qualify scoped.scope (namedState scoped.fan))
     override state = "state override " <> state <> " " <> slot WhySlot
-    -- Likeliest first: its child hands back, its agent ended without one, its child died.
+    -- Likeliest first: its child hands back, its agent ended without one, its child's run cannot go on.
     atWork task gone =
         choose
             ("an agent for task " <> Codec.taskIdText task)
@@ -2699,7 +2699,7 @@ explain g fuel at = \case
                         <> Codec.taskIdText task
                         <> " --why "
                         <> slot WhySlot
-                            `commented` "if its child died: once its stop is recorded in the child's worktree"
+                            `commented` "if its child's run cannot go on: once its stop is recorded in the child's worktree"
                    ]
             )
     answer qid = "state answer " <> qidText qid <> " " <> slot AnswerSlot

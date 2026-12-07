@@ -301,7 +301,8 @@ transcript, so the hooks may miss it. If a hook missed: after the spawn, if
 once; at its hand-back, if you recorded its spawn by hand or `state next`
 still counts it running, pipe it into `state handback <role>`, or `echo
 FAILED "<why>" | state handback <role>` if it died with none; a child run's
-init records its own spawn.
+init records its own spawn, and a child run whose agent died with none takes
+`state record gone <child run> "<why>"`, never FAILED.
 
 ## Fuel rows
 

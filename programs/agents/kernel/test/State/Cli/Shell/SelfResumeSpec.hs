@@ -12,6 +12,7 @@ import Data.IORef (IORef)
 import Data.Maybe (isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Numeric.Natural (Natural)
 import State.Cli.Shell.World
 import State.Run.RunGen (breakdownArgs, plainTask, resumeTail)
@@ -483,6 +484,30 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
             passed.code `shouldBe` 0
 
     it
+        "prints a tasked child's hand-back after its handover, which its parent takes as held, still resuming it"
+        $ \world -> do
+            parent <- tenXAtFanOut world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            child <- childRun world parent "/child" "t1"
+            said <- succeeded =<< state world userHandover
+            atWorktree world "/work"
+            let handback =
+                    take 2 (drop 1 (dropWhile (not . Text.isPrefixOf "hand back these lines") said))
+
+            piped <-
+                stateIn world (encodeUtf8 (Text.unlines handback)) ["handback", "engineer"]
+            advised <- succeeded =<< state world ["next"]
+
+            handback `shouldBe` ["AWAIT handover user", "Run: " <> child]
+            piped.code `shouldBe` 0
+            take 1 advised
+                `shouldBe` [ "RESUME "
+                                <> child
+                                <> " handed over (user): a fresh engineer with its spawn prompt"
+                                <> resumeTail child
+                           ]
+
+    it
         "records a child's repeated handover in its parent as its latest, resuming it once"
         $ \world -> do
             parent <- tenXAtFanOut world
@@ -517,7 +542,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         said
             `shouldSatisfy` any
-                ( ( "fix: hand back as printed, with this line for your lead to run: state record gone "
+                ( ( "fix: hand back the lines above, with this line for your lead to run: state record gone "
                         <> child
                   )
                     `Text.isPrefixOf`

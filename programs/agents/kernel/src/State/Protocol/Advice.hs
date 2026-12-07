@@ -144,6 +144,7 @@ import State.Protocol.Record (
     failedCommand,
     fillWith,
     goes,
+    goneCommand,
     recordCommand,
     recordOption,
     sliceAddUsage,
@@ -1493,11 +1494,7 @@ closingWidth = 120
 
 -- | The command that pipes a slice's worker's hand-back in by hand.
 pipeHandback :: SliceId -> Text
-pipeHandback slice =
-    "state handback "
-        <> roleText Slice.kind.worker
-        <> " --slice "
-        <> sliceIdText slice
+pipeHandback slice = handbackCommand Slice.kind.worker (OnSlice slice)
 
 {- | A slice as the lead reads it: at @slice@ (@drawing@), what it waits
 on; past it, where it stands, in words. A version shows only once a change
@@ -1920,8 +1917,12 @@ atWorkName = \case
 
 -- | The command that pipes a worker's hand-back in by hand: its role, and the node its brief names.
 workerHandback :: Worker -> Text
-workerHandback worker =
-    "state handback " <> roleText worker.role <> case worker.node of
+workerHandback worker = handbackCommand worker.role worker.node
+
+-- | The command that pipes a role's hand-back in by hand, for the node its brief names.
+handbackCommand :: AgentRole -> WorkerNode -> Text
+handbackCommand role node =
+    "state handback " <> roleText role <> case node of
         OnSlice slice -> " --slice " <> sliceIdText slice
         OnReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
         OnNoNode -> ""
@@ -2476,11 +2477,16 @@ missedHook code spawn role =
             <> " if it died with none"
     handback = "state handback " <> role
 
--- | 'missedHook' for any step's worker, where a child run's own init records its spawn.
+{- | 'missedHook' for any step's worker, where a child run's own init records
+its spawn. A child run's dead agent is released, not failed: a FAILED line
+would record a hand-back, so the child gets no RESUME and a retry spends a try.
+-}
 missedStepHook :: (Text -> Text) -> Text
 missedStepHook code =
     missedHook code (Just "state record <step>.spawned") "<role>"
-        <> "; a child run's init records its own spawn"
+        <> "; a child run's init records its own spawn, and a child run whose agent died with none takes "
+        <> code (goneCommand "<child run>")
+        <> ", never FAILED"
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text

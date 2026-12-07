@@ -24,7 +24,9 @@ module State.Protocol.Handback (
     handbackEnding,
     handbackWord,
     typeDirectHandback,
+    childGone,
     childOver,
+    handoverHandback,
     stepHere,
 ) where
 
@@ -81,6 +83,7 @@ import State.Run.Ask (
  )
 import State.Run.Codec (
     areaText,
+    handoverReasonText,
     parseStopLine,
     shaText,
     stopToken,
@@ -768,3 +771,28 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
     commit unstated = (\sha -> Commit sha (fromMaybe unstated handback.touches)) <$> atHead
     required :: Text -> Maybe a -> Either Refusal a
     required what = maybe (Left (Why ("no " <> what))) Right
+
+{- | A tasked child whose agent is gone already, its run live: its own
+handover, or the lead, recorded it, so a fresh agent resumes it.
+-}
+childGone :: RunState -> RunId -> Bool
+childGone state child =
+    any
+        (any (agentGone . (.agent)) . (`Work.lookupChild` child) . fanIn state.fans)
+        (childFan state child)
+  where
+    agentGone = \case
+        Work.Gone _ -> True
+        Work.InSession -> False
+        Work.LostAtRestart -> False
+
+{- | A tasked child's hand-back once it handed its run over: an @AWAIT@ of
+its handover, which no parent waits on, so its parent records nothing
+('childGone') and resumes it with a fresh agent.
+-}
+handoverHandback :: RunId -> Event.HandoverReason -> Text
+handoverHandback child reason =
+    Text.unlines
+        [ tokenWordText AwaitWord <> " handover " <> handoverReasonText reason
+        , "Run: " <> runIdText child
+        ]

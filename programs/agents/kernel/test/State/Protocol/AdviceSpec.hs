@@ -1,6 +1,6 @@
 module State.Protocol.AdviceSpec (spec) where
 
-import Data.Foldable (for_, toList)
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
@@ -8,7 +8,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.Gh (printedPr)
-import Hedgehog (Gen, assert, cover, forAll, (===))
+import Hedgehog (Gen, assert, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
@@ -1096,7 +1096,10 @@ spec = describe "State.Protocol.Advice" $ do
             "gone_keeps_tries_frees_its_task_and_resumes_a_fresh_agent_until_resumed"
             . hedgehog
             $ do
-                let tasks = t1 :| [t2]
+                -- The generator never names t3 nor c5: c5 is a live child that never
+                -- handed back, at an unsettled task, whatever ran before it.
+                let tasks = t1 :| [t2, plainTask "t3" []]
+                    gone = runId "c5"
                     triesOf state =
                         [ Work.tries Task.kind fan task
                         | fan <- Map.elems state.fans
@@ -1109,33 +1112,23 @@ spec = describe "State.Protocol.Advice" $ do
                         , resumed == run'
                         , "a fresh engineer" `Text.isInfixOf` why
                         ]
-                events <- forAll (genFanOutEvents tasks)
-                gone <- forAll (runId <$> Gen.element ["c1", "c2", "c3", "c4"])
+                events <- (<> [Spawned (childOf "c5" "t3")]) <$> forAll (genFanOutEvents tasks)
                 cause <- forAll genAgentGone
-                let before = tenXAt tasks events
-                case tenXReplay tasks (events <> [Gone gone cause]) of
-                    -- Refused: no live tasked child of that run.
-                    Left _ -> cover 5 "refused" True
-                    Right after -> do
-                        let found =
-                                [ (fan, c, task)
-                                | fan <- Map.elems after.fans
-                                , Just c <- [Work.lookupChild fan gone]
-                                , Tasked ref <- [c.child.task]
-                                , let task = ref.task
-                                ]
-                        cover 10 "never handed back" (any (\(_, c, _) -> null (Work.latest c)) found)
-                        triesOf after === triesOf before
-                        [Set.member task fan.atWork | (fan, _, task) <- found] === [False]
-                        -- What a caller sees: a child that never handed back, at an unsettled task, takes a fresh agent.
-                        for_ found $ \(fan, c, _) -> case Work.standing Task.kind fan c of
-                            Work.Orphaned -> do
-                                assert (not (null (freshFor gone after)))
-                                for_
-                                    (tenXReplay tasks (events <> [Gone gone cause, Resumed gone Nothing]))
-                                    (\resumed -> freshFor gone resumed === [])
-                            Work.Running -> pure ()
-                            Work.HandedBack _ -> pure ()
+                before <- evalEither (tenXReplay tasks events)
+                after <- evalEither (tenXReplay tasks (events <> [Gone gone cause]))
+                let standings =
+                        [ (Set.member ref.task fan.atWork, Work.standing Task.kind fan c)
+                        | fan <- Map.elems after.fans
+                        , Just c <- [Work.lookupChild fan gone]
+                        , Tasked ref <- [c.child.task]
+                        ]
+                triesOf after === triesOf before
+                standings === [(False, Work.Orphaned)]
+                assert (not (null (freshFor gone after)))
+                resumed <-
+                    evalEither
+                        (tenXReplay tasks (events <> [Gone gone cause, Resumed gone Nothing]))
+                freshFor gone resumed === []
 
     describe "expected" $ do
         it "never has a lead under a parent run or a caller ask the user" . hedgehog $ do

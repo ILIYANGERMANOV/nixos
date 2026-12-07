@@ -2623,10 +2623,13 @@ notice the agent gone.
 goneUp :: (Shell es) => GoneUp -> Eff es Text
 goneUp up =
     try (onLog append up.parent) <&> \case
-        Right (Right ()) -> ""
-        Right (Left failure) -> told (failure.what <> " - " <> failure.why)
-        Left (e :: IOException) -> told (tshow e)
+        Right (Right ()) -> handback
+        Right (Left failure) -> handback <> told (failure.what <> " - " <> failure.why)
+        Left (e :: IOException) -> handback <> told (tshow e)
   where
+    handback =
+        "hand back these lines as written: your parent resumes the task with a fresh agent\n"
+            <> Handback.handoverHandback up.child up.reason
     source = Hook (digestOf [runIdText up.child, tshow up.at, "gone"])
     append stamp run
         | loggedAlready run.logged [source] = ([], Right ())
@@ -2642,7 +2645,7 @@ goneUp up =
     told why =
         "parent: "
             <> why
-            <> "\nfix: hand back as printed, with this line for your lead to run: "
+            <> "\nfix: hand back the lines above, with this line for your lead to run: "
             <> recordGone up.child
             <> "\n"
 
@@ -3862,6 +3865,11 @@ handbackPlan ::
     Maybe SliceId ->
     Text ->
     Either Failure Plan
+-- A tasked child's AWAIT of its own handover, which already told this run its agent is gone.
+handbackPlan _ _ _ state _ _ _ child _ message
+    | Left (NotAwaitable _ named) <- parseHandback message
+    , Just gone <- find (Handback.childGone state) (named <|> child) =
+        Right (heldAlready ("child " <> runIdText gone <> "'s agent gone"))
 handbackPlan steps worktreeHead g state next role agent child slice message = do
     parsed <- Bifunctor.first refused (parseHandback message)
     let run = parsed.run <|> child
