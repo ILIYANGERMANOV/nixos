@@ -293,10 +293,11 @@ verbatim.
 
 **Resume.** On `RESUME`: `SendMessage` the child, or past about an idle
 hour a fresh `engineer` with its spawn prompt, saying "Answer to `<qid>`:
-`<a>`, in your run already. Run `state next`." A line naming a fresh agent
-(its agent died with an old session, as after a handover) never takes
-`SendMessage`: the fresh agent's `state init` line rejoins the child's run
-in its worktree. A ruling also goes into its PR
+`<a>`, in your run already. Run `state next`." A child that ran `state
+handover` shows handed over: its run is live, its agent gone. `state next`
+prints `RESUME` for it, and it costs no try. A line naming a fresh agent
+(lost at a restart, handed over, released) never takes `SendMessage`: the
+fresh agent's `state init` line rejoins the child's run in its worktree. A ruling also goes into its PR
 body's "Decided without you". A child whose run stopped is resumed only by
 a reopen: Failures.
 
@@ -452,9 +453,11 @@ child does. Follow these steps in order:
    <child>`, then a fresh engineer with that brief head (Resume). Its init
    line rejoins the child in its worktree.
 
-A child that died without a hand-back: `state stop failed <why>` in its
-worktree records its stop here, then `state retry` as above. It counts as a
-try. A lost session is none: its child keeps its run (Resume).
+A child whose agent ended without a hand-back, its run live: `state record
+gone <child run> "<why>"`, then Resume. It costs no try, nor does a lost
+session: the child keeps its run. A child whose run cannot go on: `state
+stop failed <why>` in its worktree records its stop here, then `state
+retry` as above. It counts as a try.
 
 A child's `plan wrong` stop (its `NEEDS_DECISION plan wrong: <q>`) asks a
 question: of the options `state next` prints, take `state ask`, not
