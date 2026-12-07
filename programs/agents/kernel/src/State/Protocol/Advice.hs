@@ -1759,9 +1759,7 @@ heldBy start workers advice = case workers of
   where
     stillAtWork worker =
         [ "state handback: "
-            <> roleText worker.role
-            <> " "
-            <> workerName worker
+            <> workerNamed worker
             <> " is still at work - its hand-back is not recorded"
         , "fix: wait for it, or state handback "
             <> roleText worker.role
@@ -1898,8 +1896,12 @@ inBackground = \case
 -- | An agent at work as the advice names it: a worker after its role, a child lead by its task.
 atWorkName :: Relay.AtWork -> Text
 atWorkName = \case
-    Relay.WorkerAtWork worker -> roleText worker.role <> " " <> workerName worker
+    Relay.WorkerAtWork worker -> workerNamed worker
     Relay.ChildLeadAtWork task -> "task " <> taskIdText task
+
+-- | A worker as the advice names it: its role, then 'workerName'.
+workerNamed :: Worker -> Text
+workerNamed worker = roleText worker.role <> " " <> workerName worker
 
 {- | A worker as the advice names it, after its role: by the slice or
 reviewer its brief names, else by the event that spawned it, as a span
@@ -1969,9 +1971,7 @@ deliver start = \case
     AwaitWorker worker ->
         await
             <> " worker "
-            <> roleText worker.role
-            <> " "
-            <> workerName worker
+            <> workerNamed worker
             <> " - end your turn; its hand-back wakes you"
     AwaitChildren tasks ->
         await
