@@ -269,6 +269,16 @@ spec = describe "the engineer's slices over the doubles" $ before newWorld $ do
             take 1 piped `shouldBe` ["RUN state slice merged s1 <sha>"]
             filter ("no hand-back recorded" `Text.isInfixOf`) piped `shouldBe` []
 
+        it "keeps its pipe ahead of the handover while the run drains" $ \world -> do
+            _ <- drive world drawnOnly
+            sentByHook world
+            _ <- succeeded =<< hook world "stop" (agentStop "implementer" "a1" [])
+            drained world
+
+            flagged <- succeeded =<< state world ["next"]
+
+            take 1 flagged `shouldBe` ["RUN state handback implementer --slice s1"]
+
         it "has its piped hand-back end its own span, never another slice's" $ \world -> do
             _ <-
                 drive

@@ -448,6 +448,17 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
 
+    it "hands over before the new work it keeps while no agent is at work" $ \world -> do
+        _ <- drive world (Record ["fuel.set", "balanced"] : toSliceStep)
+        leading <- succeeded =<< state world ["next"]
+        drained world
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+        filter ("state slice add" `Text.isInfixOf`) advised `shouldSatisfy` (not . null)
+        take 1 leading `shouldSatisfy` all ("RUN state slice add" `Text.isPrefixOf`)
+
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch
         _ <- succeeded =<< hook world "spawn" (spawned "researcher")
