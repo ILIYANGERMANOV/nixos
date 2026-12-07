@@ -141,6 +141,7 @@ import State.Protocol.Record (
     capRecords,
     commandOption,
     extendOption,
+    failedCommand,
     fillWith,
     goes,
     recordCommand,
@@ -1213,12 +1214,9 @@ atOnce at ended state =
         ]
             <> lost
     -- A message reaches only a living agent of this session: one lost or gone takes a fresh agent.
-    answered c task reply = case c.agent of
-        Work.InSession -> Resume c.child.run ("with " <> reply)
-        Work.LostAtRestart -> fresh "lost at a restart"
-        Work.Gone cause -> fresh (goneText cause)
-      where
-        fresh why =
+    answered c task reply = case agentLost c.agent of
+        Nothing -> Resume c.child.run ("with " <> reply)
+        Just why ->
             resumeFresh
                 c.child.run
                 why
@@ -1247,19 +1245,20 @@ atOnce at ended state =
 restart lost its own, or its own is gone.
 -}
 orphanedText :: Work.ChildRun -> Text
-orphanedText c = case (Work.reopened c, c.agent) of
+orphanedText c = case (Work.reopened c, agentLost c.agent) of
     (True, _) -> "reopened"
-    (False, Work.LostAtRestart) -> "lost at a restart"
-    (False, Work.Gone cause) -> goneText cause
+    (False, Just why) -> why
     {- An agent of this session at a node no worker holds: its task was set
     aside, then moved on. Its agent may live, so a fresh one is the safe resume. -}
-    (False, Work.InSession) -> "lost at a restart"
+    (False, Nothing) -> "lost at a restart"
 
--- | Why a child's agent is gone, as its fresh agent's line says.
-goneText :: AgentGone -> Text
-goneText = \case
-    HandoverBy reason -> "handed over (" <> handoverReasonText reason <> ")"
-    Released why -> "released: " <> oneLineText why
+-- | Why a child's agent no longer lives, as its fresh agent's line says; none while it does.
+agentLost :: Work.ChildAgent -> Maybe Text
+agentLost = \case
+    Work.InSession -> Nothing
+    Work.LostAtRestart -> Just "lost at a restart"
+    Work.Gone (HandoverBy reason) -> Just ("handed over (" <> handoverReasonText reason <> ")")
+    Work.Gone (Released why) -> Just ("released: " <> oneLineText why)
 
 -- | The role whose agent works on the task: its flow's lead.
 taskRole :: Task -> AgentRole
@@ -2445,7 +2444,8 @@ seededLines fuel = \case
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its
-hand-back, piped into @state handback@ with its role as given. Each command
+hand-back, piped into @state handback@ with its role as given, or a FAILED
+line piped there for a worker that died with none. Each command
 goes through @code@: the advice prints it bare, a skill as a code span
 ('State.Cli.Render.hooksRule').
 
@@ -2470,7 +2470,11 @@ missedHook code spawn role =
         "at its hand-back, if you recorded its spawn by hand or "
             <> code "state next"
             <> " still counts it running, pipe it into "
-            <> code ("state handback " <> role)
+            <> code handback
+            <> ", or "
+            <> code (failedCommand handback)
+            <> " if it died with none"
+    handback = "state handback " <> role
 
 -- | 'missedHook' for any step's worker, where a child run's own init records its spawn.
 missedStepHook :: (Text -> Text) -> Text

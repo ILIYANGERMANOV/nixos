@@ -19,7 +19,8 @@ or ask the user; never `resume <run>`.
 transcript, so the hooks may miss it. If a hook missed: after the spawn, if
 `state next` does not count it running, run `state record <step>.spawned`
 once; at its hand-back, if you recorded its spawn by hand or `state next`
-still counts it running, pipe it into `state handback <role>`; a child run's
+still counts it running, pipe it into `state handback <role>`, or `echo
+FAILED "<why>" | state handback <role>` if it died with none; a child run's
 init records its own spawn.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who

@@ -1021,10 +1021,9 @@ applyArm g state n = \case
                 >>= reopened g n holder.fan
         Nothing -> inFanOf (fanAt state.at) (Task.resumed (fuelOf state) (Stamp n) child)
     -- A child's agent gone: refused for an untasked child, as for a child no fan-out holds.
-    Gone child cause -> going $ case (untaskedFan state child, childHolder state child) of
-        (Just fan, _) -> inFanAt fan (Task.gone child cause) state
-        (Nothing, Just holder) -> inFanAt holder.fan (Task.gone child cause) state
-        (Nothing, Nothing) -> inFanOf (fanAt state.at) (Task.gone child cause)
+    Gone child cause -> going $ case childFan state child of
+        Just fan -> inFanAt fan (Task.gone child cause) state
+        Nothing -> inFanOf (fanAt state.at) (Task.gone child cause)
     -- An untasked child hands back wherever the run is, as an agent child does.
     HandedBack child _ said -> going $ case (untaskedFan state child, childHolder state child) of
         (Just fan, _) -> inFanAt fan (Task.handedBack child said) state

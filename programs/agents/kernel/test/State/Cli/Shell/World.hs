@@ -70,6 +70,8 @@ module State.Cli.Shell.World (
     sessionExported,
     exported,
     drained,
+    unreviewedHandover,
+    reviewedHandover,
     limited,
     limitedAt,
     contextAt,
@@ -865,6 +867,15 @@ drained world = do
     limited world
     _ <- succeeded =<< hook world "context" (contextAt 90 150)
     pure ()
+
+-- | A context handover with this summary, its next step "go on", its index not yet reviewed.
+unreviewedHandover :: Text -> [Text]
+unreviewedHandover summary =
+    ["handover", "--reason", "context", "--summary", summary, "--next", "go on"]
+
+-- | 'unreviewedHandover', its index reviewed.
+reviewedHandover :: Text -> [Text]
+reviewedHandover summary = unreviewedHandover summary <> ["--reviewed"]
 
 -- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
 limited :: IORef World -> IO ()

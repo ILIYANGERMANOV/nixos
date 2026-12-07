@@ -5,13 +5,13 @@ fuel: balanced
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn
 
 == state next
 SPAWN pr-describer background: yes
   at describe: a step a pr-describer subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback pr-describer, or echo FAILED "<why>" | state handback pr-describer if it died with none
   outcomes:
     done - on to visual
   fuel: balanced

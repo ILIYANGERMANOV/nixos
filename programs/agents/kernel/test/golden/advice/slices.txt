@@ -25,7 +25,7 @@ Build: cut the plan into slices, each one implementer's brief: `state slice add 
 SPAWN implementer --slice S2 background: no
   at implementers: 1 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned S2 once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice S2
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned S2 once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice S2, or echo FAILED "<why>" | state handback implementer --slice S2 if it died with none
   fuel: max
   slice S1: merged at 0123456
   slice S2: ready, spawn it now
@@ -37,7 +37,7 @@ Build: one implementer per ready slice, each on its own branch and worktree off 
 RUN state slice merged S2 <sha>
   at implementers: 2 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>, or echo FAILED "<why>" | state handback implementer --slice <id> if it died with none
   options:
     state slice merged S2 <sha> - its implementer is done: merge its branch into the PR branch, then record the merge commit
   fuel: max
@@ -52,7 +52,7 @@ SPAWN implementer --slice S1 background: no
 SPAWN implementer --slice S3 background: no
   at implementers: 0 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>, or echo FAILED "<why>" | state handback implementer --slice <id> if it died with none
   fuel: max
   slice S1: its brief changed to v2 after its worker took an older one: spawn a successor now, from that worker's commit
   slice S2: waits on S1
@@ -65,7 +65,7 @@ SPAWN implementer --slice S1 background: no
 SPAWN implementer --slice S3 background: no
   at implementers: 0 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>, or echo FAILED "<why>" | state handback implementer --slice <id> if it died with none
   fuel: max
   slice S1: its worker handed it back unfinished: spawn successor 1 of 20 now, from its commit
   slice S2: waits on S1
@@ -78,7 +78,7 @@ SPAWN implementer --slice S3 background: no
 ASK Stuck slice S1 is out of retries, all 1 used at this Fuel: change its brief, drop it, or stop?
   at implementers: 0 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned S3 once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice S3
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned S3 once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice S3, or echo FAILED "<why>" | state handback implementer --slice S3 if it died with none
   fuel: low
   slice S1: out of retries, all 1 used at this Fuel; ask the user, then change its brief or drop it
   slice S2: waits on S1
@@ -90,7 +90,7 @@ Build: one implementer per ready slice, each on its own branch and worktree off 
 RUN end your turn
   at implementers: 0 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>, or echo FAILED "<why>" | state handback implementer --slice <id> if it died with none
   options:
     end your turn - until a running slice's implementer hands back: its hand-back is recorded, then state next
   fuel: max
@@ -104,7 +104,7 @@ Build: one implementer per ready slice, each on its own branch and worktree off 
 RUN state handback implementer --slice S1
   at implementers: 0 of 4 slices merged
   next: the await ends by itself once every live slice is merged or dropped
-  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>
+  if a hook missed: after the spawn, if state next does not count it running, run state slice spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback implementer --slice <id>, or echo FAILED "<why>" | state handback implementer --slice <id> if it died with none
   options:
     state handback implementer --slice S1 - slice S1's worker ended with no hand-back recorded: pipe it in
   fuel: max

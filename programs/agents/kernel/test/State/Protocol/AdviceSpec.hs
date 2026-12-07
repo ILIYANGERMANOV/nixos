@@ -215,7 +215,7 @@ spec = describe "State.Protocol.Advice" $ do
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
                     `shouldBe` [ "at gather/research: a step a researcher subagent runs"
                                , "next: spawn it with the task below, then state next"
-                               , "if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher"
+                               , "if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED \"<why>\" | state handback researcher if it died with none"
                                , "outcomes:"
                                , "  spawned - back to gather, the gather loop's next round"
                                ]
@@ -300,7 +300,7 @@ spec = describe "State.Protocol.Advice" $ do
             )
             `shouldBe` [ "at re_review: a step a review-lead subagent runs"
                        , "next: spawn it with the task below, then state next"
-                       , "if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead"
+                       , "if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead, or echo FAILED \"<why>\" | state handback review-lead if it died with none"
                        , "outcomes:"
                        , "  clean - on to describe"
                        , "  rows - back to pick, the fix loop's next round"

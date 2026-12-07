@@ -299,7 +299,8 @@ and the child's PR, each if there is one. End your last message with them.
 transcript, so the hooks may miss it. If a hook missed: after the spawn, if
 `state next` does not count it running, run `state record <step>.spawned`
 once; at its hand-back, if you recorded its spawn by hand or `state next`
-still counts it running, pipe it into `state handback <role>`; a child run's
+still counts it running, pipe it into `state handback <role>`, or `echo
+FAILED "<why>" | state handback <role>` if it died with none; a child run's
 init records its own spawn.
 
 ## Fuel rows

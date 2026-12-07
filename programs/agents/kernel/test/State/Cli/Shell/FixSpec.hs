@@ -371,16 +371,7 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 _ <- hook world "bind" (spawnResult "researcher")
                 drained world
                 _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
-                let handover =
-                        [ "handover"
-                        , "--reason"
-                        , "context"
-                        , "--summary"
-                        , "s"
-                        , "--next"
-                        , "go on"
-                        , "--reviewed"
-                        ]
+                let handover = reviewedHandover "s"
                 fixes <- fixesOf world handover
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "researcher"])
@@ -403,37 +394,13 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 atWorktree world "/work"
                 drained world
                 _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
-                fixes <-
-                    fixesOf
-                        world
-                        [ "handover"
-                        , "--reason"
-                        , "context"
-                        , "--summary"
-                        , "s"
-                        , "--next"
-                        , "go on"
-                        , "--reviewed"
-                        ]
+                fixes <- fixesOf world (reviewedHandover "s")
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "task t1"])
                 fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
                 for_ fixes (ranAsWritten world)
                 -- Its child released, the handover drains past it.
-                void
-                    ( succeeded
-                        =<< state
-                            world
-                            [ "handover"
-                            , "--reason"
-                            , "context"
-                            , "--summary"
-                            , "s"
-                            , "--next"
-                            , "go on"
-                            , "--reviewed"
-                            ]
-                    )
+                void (succeeded =<< state world (reviewedHandover "s"))
 
         it
             "an AWAIT of what no parent waits on, from a tasked child: its agent released"
