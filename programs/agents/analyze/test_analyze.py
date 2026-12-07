@@ -2509,6 +2509,42 @@ class TestStateCtx:
         ]
         assert row(report, "state-ctx", "state next")[1:3] == ["1", "0"]
 
+    def test_a_refusal_showing_an_index_above_its_fix_fails_only_its_step(
+        self, home: Home
+    ) -> None:
+        # Given: the handover refusal prints the index between its line and fix
+        main = Transcript().human(0, "go")
+        _ = main.bash(
+            1,
+            "state next; state handover --reason context 2>&1 | cat",
+            2,
+            outcome=Outcome(
+                "\n".join(
+                    [
+                        "state handover: your successor loads the index below - retier",
+                        "",
+                        "core [1.0]: printed below, ~262k tok",
+                        "goal: ship the packet",
+                        "  state sql 'select 1'",
+                        "",
+                        "archive [0.0]: 3 items and 13 events, ~1.0k tok",
+                        "fix: state handover --reviewed --reason context",
+                        "SPAWN fixer",
+                    ]
+                )
+            ),
+        )
+        home.session("s1", main)
+        # When
+        report = home.report()
+        # Then
+        assert row(report, "state-ctx", "state handover")[1:] == [
+            "1",
+            "1",
+            "state handover: your successor loads the index below - retier",
+        ]
+        assert row(report, "state-ctx", "state next")[1:3] == ["1", "0"]
+
     def test_a_usage_error_in_a_piped_call_fails_the_step_it_names(
         self, home: Home
     ) -> None:
