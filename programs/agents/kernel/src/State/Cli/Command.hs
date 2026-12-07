@@ -2636,6 +2636,17 @@ explain g fuel at = \case
                 "unknown_epic"
                 ("the run never opened epic " <> epicNameText epic)
                 (epicOpen (epicNameText epic))
+        Epic.EpicUnmerged epic ->
+            refused
+                "epic_unmerged"
+                ( "epic "
+                    <> epicNameText epic
+                    <> " has not merged: its final PR takes the merge loop as its own task, and the run ends after it merges"
+                )
+                ( "state epic merged "
+                    <> epicNameText epic
+                        `commented` "once its final PR merged, then merge.done again"
+                )
     NoActiveInstruction n kind inForce ->
         choose
             ("the replaced instruction " <> tshow n)
@@ -3053,6 +3064,7 @@ refusalCode =
                 Epic.EpicNotOpen {} -> "epic_not_open"
                 Epic.EpicNotReady {} -> "epic_not_ready"
                 Epic.UnknownEpic {} -> "unknown_epic"
+                Epic.EpicUnmerged {} -> "epic_unmerged"
             NoActiveInstruction {} -> "no_active_instruction"
             NoOpenNeed {} -> "no_open_need"
             UnknownItem {} -> "unknown_item"

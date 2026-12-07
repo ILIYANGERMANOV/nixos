@@ -1586,6 +1586,9 @@ walked g state n scope outcome@(AnyOutcome _ some) = do
     let effect = effects n scope outcome
     maybe (Right ()) (skipped state scope) effect.skip
     epicsOf effect.bases state
+    if effect.ends
+        then Bifunctor.first EpicRefused (Epic.allMerged state.epics)
+        else Right ()
     traverse_ (sliced state.slices) effect.slicing
     case requirementsAt state.start of
         OwnLog -> heldAgainst state.requirements state name effect
@@ -1683,6 +1686,8 @@ data Effect = Effect
     -- ^ The outcome skips a block, which the run's Fuel or its shape must allow.
     , bases :: [Base]
     -- ^ The bases of the tasks a breakdown lists: each epic they name, the run opened.
+    , ends :: Bool
+    -- ^ The outcome ends the run's work: each epic it opened merged first.
     , corrected :: Maybe Correction
     -- ^ The user's correction the next plan round is for.
     , staged :: Maybe Agreed
@@ -1736,7 +1741,13 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
         let (found, url) = shipped o
          in none {problems = found, pr = url, skip = keeps o}
     TicketLayer -> none {written = ticketOf o, staged = briefed o}
-    FanLayer -> none {fanned = fanOutcome n scope o, bases = basesOf o, staged = replans o}
+    FanLayer ->
+        none
+            { fanned = fanOutcome n scope o
+            , bases = basesOf o
+            , staged = replans o
+            , ends = endsWork o
+            }
     PickLayer -> none
     FuelLayer -> none {level = fuelOutcome o, skip = skipOutcome o}
   where
@@ -1750,6 +1761,7 @@ effects n scope (AnyOutcome l (SomeOutcome _ _ o)) = case l of
             , level = Nothing
             , skip = Nothing
             , bases = []
+            , ends = False
             , corrected = Nothing
             , staged = Nothing
             , slicing = Nothing
@@ -2017,6 +2029,15 @@ replans = \case
     MergeNextRound _ -> Just NothingAgreed
     BreakdownDone _ _ -> Nothing
     MergeDone _ _ -> Nothing
+
+{- | The run's work ends: @merge.done@. A next round goes on, its epics
+still open for it.
+-}
+endsWork :: Outcome (s :: FanStep) l -> Bool
+endsWork = \case
+    MergeDone _ _ -> True
+    MergeNextRound _ -> False
+    BreakdownDone _ _ -> False
 
 -- | The bases a breakdown's tasks name.
 basesOf :: Outcome (s :: FanStep) l -> [Base]

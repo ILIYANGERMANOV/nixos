@@ -17,6 +17,7 @@ module State.Run.Epic (
     merge,
     moved,
     opened,
+    allMerged,
     stageName,
     epicRepo,
     epicBranch,
@@ -58,6 +59,8 @@ data Refusal
       EpicNotReady EpicName
     | -- | The run never opened an epic of this name.
       UnknownEpic EpicName
+    | -- | The run's work ends while this epic's final PR has not merged.
+      EpicUnmerged EpicName
     deriving stock (Eq, Show)
 
 -- | The run's epics after the move, by name, or why the table refuses it.
@@ -94,6 +97,20 @@ opened epics = \case
     OnEpic name
         | Map.member name epics -> Right ()
         | otherwise -> Left (UnknownEpic name)
+
+{- | The run's work ends only once every epic it opened merged: an epic's
+final PR waits on the user's approval, and a run that ends first leaves it
+open with nobody to merge it.
+-}
+allMerged :: Map EpicName Epic -> Either Refusal ()
+allMerged epics = case [name | (name, epic) <- Map.toList epics, unmerged epic] of
+    name : _ -> Left (EpicUnmerged name)
+    [] -> Right ()
+  where
+    unmerged = \case
+        Open _ -> True
+        Ready _ -> True
+        Merged _ -> False
 
 -- | The stage as the log's projection and the resume packet spell it.
 stageName :: Epic -> Text
