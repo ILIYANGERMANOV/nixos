@@ -1018,12 +1018,13 @@ def recorder(log: Path) -> JsonObject:
 
 def comparable(line: str) -> JsonObject:
     """An event as the kernel reads it, but for what differs by harness alone:
-    the harness, the transcript (OpenCode writes none), a spawn's output but
+    the harness, the transcript (OpenCode writes none), the launch dir
+    (OpenCode's adapter reports none), a spawn's output but
     for `agentId` (Claude's has its own fields), a hand-back's call
     (OpenCode's is no tool call, so it names none) and a usage's context peak
     (OpenCode's plugin sums a child's calls, so it knows none)."""
     event = cast("JsonObject", json.loads(line))
-    del event["harness"], event["transcript_path"]
+    del event["harness"], event["transcript_path"], event["launch_dir"]
     match event:
         case {"usage": dict() as usage}:
             event["usage"] = {

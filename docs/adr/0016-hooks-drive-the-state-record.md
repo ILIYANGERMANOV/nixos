@@ -87,8 +87,10 @@ tool call.
   places the run at its worktree (its start's, then its last
   `worktree_moved`), so no pointer file and no binding holds a worktree.
   An agent binds itself by its own `state init`, or by
-  `state init --resume <run>`, which takes a run over in this worktree
-  from any other, even a deleted one. A worker, which never inits, is
+  `state init --resume <run>`, which takes a run over from any worktree.
+  The run stays in its worktree while that still is one, and the output
+  prints `cd <it>`. Only once that folder is gone does the run move to
+  this one. A worker, which never inits, is
   bound by its spawner's after-spawn hook. A hand-back seen before that
   binding is stashed and recorded once it exists. Only the main session
   falls back to its cwd: the live run the store places at its worktree.

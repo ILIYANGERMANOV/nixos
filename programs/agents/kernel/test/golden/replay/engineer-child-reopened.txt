@@ -27,7 +27,7 @@ Gather: spawn a researcher per open fact group, in the background or not as its 
 
 == state resume
 resume run 57eb3f34 (engineer), active at gather, fuel balanced
-take over: state init --resume 57eb3f34   (takes run 57eb3f34 over in this worktree, binds this session)
+take over: state init --resume 57eb3f34   (takes run 57eb3f34 over, binds this session)
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /tmp/state-e2e/w-t1   repo: none

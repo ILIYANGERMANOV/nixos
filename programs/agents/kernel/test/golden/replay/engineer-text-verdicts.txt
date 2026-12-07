@@ -17,7 +17,7 @@ Describe: the final fixer, briefed with `state brief fixer`. Fix row R0, writing
 
 == state resume
 resume run 00010203 (engineer), active at describe, fuel balanced
-take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+take over: state init --resume 00010203   (takes run 00010203 over, binds this session)
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none

@@ -465,6 +465,12 @@ data Session = Session
     {- ^ The session's transcript file. Optional, unlike #552's Appendix B:
     a harness that writes none (OpenCode) leaves the key out.
     -}
+    , launchDir :: Maybe AbsPath
+    {- ^ The directory the session was launched in, which stays put when its
+    shell changes directory: OpenTelemetry's @process.working_directory@ of
+    the harness. A harness that names none leaves the key out. The run's
+    first one is its origin ('State.Protocol.Relay.origin').
+    -}
     , trigger :: Trigger
     -- ^ Why the session started on this run. Not @source@: an envelope's is who wrote it.
     , model :: Maybe Text

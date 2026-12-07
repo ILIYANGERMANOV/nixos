@@ -341,7 +341,7 @@ takeOver input = case standingOf input.state of
             <> resumeInit run
             <> "   (takes run "
             <> runIdText run
-            <> " over in this worktree, binds this session)"
+            <> " over, binds this session)"
         ]
     RunStopped _ ->
         [ "reopen: "

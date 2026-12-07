@@ -303,7 +303,7 @@ contextRun =
                ,
                    ( s1
                    , SessionStarted
-                        (Session (Harness "claude-code") Nothing (ByHarness Startup) Nothing)
+                        (Session (Harness "claude-code") Nothing Nothing (ByHarness Startup) Nothing)
                    )
                , (s1, Noted "traps" "cold cache" mempty)
                ,

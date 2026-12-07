@@ -1,5 +1,5 @@
 resume run 04050607 (engineer), active at gather, fuel balanced
-take over: state init --resume 04050607   (takes run 04050607 over in this worktree, binds this session)
+take over: state init --resume 04050607   (takes run 04050607 over, binds this session)
 goal: Work as the engineer.
 where:
   worktree: /child-work   repo: none

@@ -1,5 +1,5 @@
 resume run 00010203 (engineer), active at plan, fuel balanced
-take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+take over: state init --resume 00010203   (takes run 00010203 over, binds this session)
 goal: fix the build
 handover 00010203:4 (context):
   researched
