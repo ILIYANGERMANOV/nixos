@@ -1,7 +1,7 @@
 {- | The rule that seeds a review run's locked reviewers: from the run's
 Fuel, the tier and the diff's facts the review-lead records at @tier@, and
 how many requirement groups it draws. The one place it lives:
-pragmatic-review reads the set off the run, never this rule.
+the review-lead reads the set off the run, never this rule.
 -}
 module State.Review.Seed (
     Tier (..),

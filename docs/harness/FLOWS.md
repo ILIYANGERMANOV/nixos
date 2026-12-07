@@ -261,7 +261,7 @@ It runs three ways:
 - as a worker: a review-lead spawned with no run runs no review run, and
   `state reviewers` prints the same rule's set for it.
 
-[`pragmatic-review`](../../programs/agents/skills/custom/pragmatic-review/SKILL.md)
+The [review-lead role](../../programs/agents/roles/review-lead/role.md)
 says when it leads a run.
 
 ```mermaid
@@ -307,7 +307,7 @@ stateDiagram-v2
 
 The lead is the agent that ran the flow's skill (`/engineer`,
 `/10x-engineer`, `/architect`), or the review-lead that leads a
-review run (`/pragmatic-review`); every other runner is a subagent
+review run (the `review-lead` role); every other runner is a subagent
 with a narrow role. Each step's runner is one row of
 [`flows/steps.nix`](../../programs/agents/flows/steps.nix),
 and each role's tools are derived from the rows it runs

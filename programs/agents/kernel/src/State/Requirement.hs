@@ -4,7 +4,7 @@ text versioned, a change of it its next version. A dropped requirement is a
 tombstone, so its id stays taken.
 
 @state requirement add|change|drop@ edit them, and @state requirements@
-prints the live ones as the file pragmatic-review reads ('markdown').
+prints the live ones as the file the review-lead reads ('markdown').
 -}
 module State.Requirement (
     RequirementId,
@@ -247,7 +247,7 @@ liveAt rid (Requirements entries) = case Map.lookup rid entries of
     Just Tombstone -> Left (Dropped rid)
     Nothing -> Left (Unknown rid)
 
-{- | The file pragmatic-review reads: a line per live requirement, @- R1
+{- | The file the review-lead reads: a line per live requirement, @- R1
 (v2): <text>@; with none, @no requirements@, which it reads as none.
 -}
 markdown :: Requirements -> Text

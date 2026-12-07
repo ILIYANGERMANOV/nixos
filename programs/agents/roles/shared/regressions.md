@@ -1,11 +1,11 @@
-# Regressions
+## Regressions
 
 Does the diff break its first run, or break something that worked? Read one
 hop out from the diff and no further: a deeper trace spends the bar's budget
 on code the diff does not drive. Security holes and destructive statements
 belong to the blockers agent.
 
-## Steps
+### Steps
 
 1. **List what changed.** From `index`, name every changed function, type,
    schema, route, config key, CLI flag, file format and event or wire field.
@@ -38,7 +38,7 @@ belong to the blockers agent.
    the caller the diff updated, the test that proves it. Keep only a concrete
    input that leads to a wrong outcome.
 
-## What counts
+### What counts
 
 A regression is a caller, consumer, stored row or user flow that worked before
 and now fails or returns a different observable result. Undocumented behaviour
@@ -47,7 +47,7 @@ counts when a real caller relies on it (Hyrum's law): name that caller.
 Not a regression: a category of risk, a caller you did not find, or a refactor
 whose observable output stays the same.
 
-## Severity and evidence
+### Severity and evidence
 
 - **major**: it breaks a live caller, stored data or the stated intent.
 - **minor**: it breaks only a path no current caller uses but the diff's own

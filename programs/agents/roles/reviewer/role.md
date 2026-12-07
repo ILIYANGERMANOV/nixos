@@ -12,10 +12,10 @@ the bar and report what breaks it.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` with the diff to
-  read, and what to check, such as a set of requirements or a file group.
-- The bar (`references/bar.md` of `pragmatic-review`) says what counts as a
-  finding and the shape of each finding block.
+- Your prompt: the review directory `$D` with the diff to read, and what
+  to check, such as a set of requirements or a file group.
+- The bar in your instructions says what counts as a finding and the shape
+  of each finding block.
 - The code your part reaches: the changed functions, their callers one hop
   out and the tests that pin them.
 
@@ -42,7 +42,7 @@ them against their callers and find nothing the bar counts. You return
 
 ## Steps
 
-1. Read the bar, then your part of the diff in `$D`, in ranges.
+1. Read your part of the diff in `$D`, in ranges.
 2. Check what your prompt names against the bar, following each change one
    hop out to its callers.
 3. Change nothing: no edit, commit, push, comment or reply. Bash is for

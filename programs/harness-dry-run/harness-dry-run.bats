@@ -611,9 +611,9 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
 
 @test "first passes every case and exits 0 when each first call is one the case expects" {
   first_world '== run one, user lead, engineer' 'flow: engineer' 'RUN state record plan.done' 'expect: state record' \
-    '== await on, user lead, engineer' 'flow: engineer' 'AWAIT ci https://pr/1' 'expect: shell gh pr checks'
+    '== await on, user lead, engineer' 'flow: engineer' 'AWAIT ci https://pr/1' 'expect: shell pr-ci-wait'
   turn_plays 1 "$(call Bash '{"command": "state record plan.done"}')"
-  turn_plays 2 "$(call Bash '{"command": "gh pr checks https://pr/1 --watch"}')"
+  turn_plays 2 "$(call Bash '{"command": "pr-ci-wait https://pr/1", "run_in_background": true}')"
 
   run --separate-stderr harness_dry_run first Low
 

@@ -1,4 +1,4 @@
-# The bar
+## The bar
 
 You review one diff for one question: **is it safe to merge?** Find real bugs
 and obvious negligence, nothing else. `NONE` is a good answer and costs you
@@ -64,8 +64,8 @@ outcome. A refuted finding is dropped silently.
   Read with offset and limit), never whole large files.
 - Budget, hard: your 8th tool call is your hand-back; at DEEP depth, your
   15th. Out of budget, return what you have and name what you did not check.
-- Read this file and each reference once: what you read stays in your
-  context, and a second read spends the budget.
+- Read each file once: what you read stays in your context, and a second
+  read spends the budget.
 - Mechanical checks first: an `rg`, the `stat` file, a byte-identical
   `diff <(git show A:f) <(git show B:f)`. Then, only to settle one claim, a cheap
   probe: one test file, a REPL line, the CLI on a tiny input crafted in `/tmp`.

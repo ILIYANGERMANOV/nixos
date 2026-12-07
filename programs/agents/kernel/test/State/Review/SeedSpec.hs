@@ -1,4 +1,4 @@
--- | The seed rule's laws: today's pragmatic-review rule, over every Fuel, tier and fact.
+-- | The seed rule's laws: today's review-lead rule, over every Fuel, tier and fact.
 module State.Review.SeedSpec (spec) where
 
 import Hedgehog (PropertyT, assert, forAll, (===))

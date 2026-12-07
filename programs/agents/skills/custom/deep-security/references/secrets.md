@@ -1,16 +1,18 @@
 # Secrets handling - the DEEP blockers checklist
 
-Read by the blockers agent at DEEP depth when its prompt names this file,
-after the step-1 sweep of `blockers.md`. The sweep already hunts
+Read at DEEP depth when the routing table names this file, after the
+Blockers step 1 sweep in your instructions. The sweep already hunts
 literal credentials and committed secret files; this checklist hunts the paths
 a secret travels at runtime. Run the greps at the bottom on `$D/diff` first,
 then walk the checklist against every place the diff reads, passes, stores,
 prints or builds a secret. A hit you cannot refute is a blocker: name the
-attacker, the entry point and the gain, as `blockers.md` says.
+attacker, the entry point and the gain, as Blockers says.
+
+Contents: Trigger; Checklist (Logs, errors, telemetry, URLs and client bundles, Build artefacts and images, Files, permissions, processes, Repository rules and sops, Exposure response); Grep, on the diff; Sources.
 
 ## Trigger
 
-The `secrets.md` row of the routing table in `first-pass.md` Phase 1.
+The `secrets.md` row of the routing table in the review-lead's role.
 
 ## Checklist
 

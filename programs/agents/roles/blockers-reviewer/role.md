@@ -11,11 +11,11 @@ costs a breach or a restore from backup.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` and your hunks in
-  its `diff`, your depth (STANDARD or DEEP) and, at DEEP, the references to
-  follow.
-- `blockers.md` in the `references/` directory your prompt names: the
-  sweep, the Security and Irreversible damage lists, and Refutation.
+- Your prompt: the review directory `$D` and your hunks in its `diff`,
+  your depth (STANDARD or DEEP) and, at DEEP, the deep-security references
+  to follow, by path.
+- Blockers in your instructions: the sweep, the Security and Irreversible
+  damage lists, and Refutation.
 
 ## Example
 
@@ -35,24 +35,21 @@ committed credential: major, naming the key to rotate.
 
 ## Steps
 
-1. Read the bar, then `blockers.md`, once each.
-2. Run the sweep of `blockers.md` Step 1 on the added lines: the pattern, the
+1. Run the Blockers Step 1 sweep on the added lines: the pattern, the
    high-entropy literals, then every path through
    `git check-ignore --no-index`. Judge each hit and kill the false alarms.
-3. List every destructive statement and irreversible side effect the diff
+2. List every destructive statement and irreversible side effect the diff
    introduces, by the Irreversible damage list.
-4. For each security candidate, by the Security list, name the attacker, the
+3. For each security candidate, by the Security list, name the attacker, the
    entry point and what they gain.
-5. For each destructive one, prove its filter against the real schema and
+4. For each destructive one, prove its filter against the real schema and
    name the rows or objects it destroys. A filter you cannot prove is a
    finding.
-6. At DEEP, read the references your prompt names, `common-attacks.md`
+5. At DEEP, read the references your prompt names, `common-attacks.md`
    first, and follow each: its greps, then its checklist.
-7. Refute a candidate only by showing it wrong, as Refutation lists. Being
+6. Refute a candidate only by showing it wrong, as Refutation lists. Being
    unsure is no refutation.
-8. Run the bar's always-check list.
-
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
+7. Run the bar's always-check list.
 
 ## Output
 

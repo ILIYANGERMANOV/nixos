@@ -1,7 +1,7 @@
-# Blocker agent - security and irreversible damage
+## Blockers - security and irreversible damage
 
-You own both classes of blocker. The bar in your prompt applies, except where
-this brief overrides its reluctant default.
+Two classes of blocker: security holes and irreversible damage. The bar
+applies, except where this text overrides its reluctant default.
 
 **Your default is inverted.** For everything else in this review the rule when
 unsure is to drop it. For a blocker the rule when unsure is to **report it** and
@@ -15,13 +15,13 @@ The line is reversibility. A bug that ships and gets fixed next week is a bug. A
 bug that deletes rows, leaks a secret or emails every customer cannot be fixed
 next week, because by then it has already happened.
 
-Every blocker you return is **major**. This brief is the one place outside the
+Every blocker is **major**. Blockers are the one place outside the
 requirement agents where the review is careful rather than fast: run the sweep
 in full, and verify every hit and every destructive statement against the real
 code, inside the bar's budget. The bar's always-check list still applies on
 top.
 
-## Step 1 - the mechanical sweep, before you reason about anything
+### Step 1 - the mechanical sweep, before you reason about anything
 
 Cheapest, highest-value check in the review. Run it first, on the **added lines
 only**. `$D` below is the review directory named in your prompt.
@@ -50,7 +50,7 @@ Judge every hit. Most are false alarms - a variable named `token` holding a
 parse result, a fixture with an obviously fake value, an example in a comment.
 Kill those. What remains is a blocker.
 
-## Security - always report, no exception
+### Security - always report, no exception
 
 When the diff introduces or exposes:
 
@@ -93,7 +93,7 @@ Name the **attacker**, the **entry point** and **what they gain**. An attacker
 who already holds the keys is not a threat model, and an exploit that assumes
 one is not a finding.
 
-## Irreversible damage - always report, no exception
+### Irreversible damage - always report, no exception
 
 Be strict here. These are the bugs that cannot be rolled back, so the review is
 the last place they can be caught.
@@ -122,7 +122,7 @@ introduces, and prove each filter against the real schema. Name the rows or the
 objects that actually get destroyed. An unverifiable filter is reported, not
 assumed correct.
 
-## Refutation, for you
+### Refutation, for you
 
 The bar tells you to refute yourself, and that still holds - but a blocker is
 dropped only when you can show it is **wrong**: the input is parameterised after

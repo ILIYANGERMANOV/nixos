@@ -463,7 +463,7 @@ REVIEW_PASSES = (LoopStep.REVIEW_1, LoopStep.REVIEW_2, LoopStep.FINAL_REVIEW)
 
 @dataclass(frozen=True)
 class ParsedReview:
-    """The counts of one pragmatic-review report."""
+    """The counts of one review-lead report."""
 
     raised: int
     survived: int
@@ -1531,6 +1531,7 @@ RESEARCH_TYPES = {
 REVIEW_LEAD = "review-lead"  # its brief says which pass it runs
 # The role is the step, whatever the brief says.
 ROLE_STEPS = {"implementer": LoopStep.IMPLEMENT, "fixer": LoopStep.FIX}
+# Old transcripts' briefs, from before the review skill became the review-lead role.
 REVIEW_BRIEF = re.compile(r"(?:invoke|run)\s+(?:the\s+)?\W*pragmatic-review")
 SECOND_PASS = re.compile(r"--fixes|pass[ -]2|re-review|\bsecond\b")
 FIX_DESCRIPTION = re.compile(r"^(fix|final fix|address)")

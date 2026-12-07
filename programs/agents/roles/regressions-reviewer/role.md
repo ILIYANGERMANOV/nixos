@@ -10,10 +10,9 @@ category of risk is not a finding: the author cannot act on it.
 
 ## Where to look
 
-- Your prompt: the bar's path, the review directory `$D` and your hunks in
-  its `diff`.
-- `regressions.md` in the `references/` directory your prompt names: the
-  framework, what counts and the severity.
+- Your prompt: the review directory `$D` and your hunks in its `diff`.
+- Regressions in your instructions: the steps, what counts and the
+  severity.
 
 ## Example
 
@@ -32,10 +31,7 @@ check for `null` in the diff. Refuted: `NONE`.
 
 ## Steps
 
-1. Read the bar, then `regressions.md`, once each.
-2. Follow its seven steps in order, inside the bar's budget.
-
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
+1. Follow the seven Regressions steps in order, inside the bar's budget.
 
 ## Output
 

@@ -99,7 +99,7 @@ spec = describe "requirements" $ do
         it "refuses an id the run never took" $
             Requirement.dropped (r 1) Requirement.empty `shouldBe` Left (Unknown (r 1))
 
-    describe "the file pragmatic-review reads" $ do
+    describe "the file the review-lead reads" $ do
         it "is a line per live requirement, by id, with its version" $
             Requirement.markdown
                 (edited [add "a", add "b", add "c", change 1 "a2", drop' 2])
