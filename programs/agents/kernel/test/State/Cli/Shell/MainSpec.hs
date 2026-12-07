@@ -1698,29 +1698,14 @@ spec = describe "state over the doubles" $ do
                                    )
                     loggedEvents world `shouldReturn` before'
 
+            -- Both refine the plan; a decided one is then neither presented nor confirmed.
             for_
-                [
-                    ( ChildConfirms
-                    ,
-                        [ "artifact -> plan"
-                        , "plan.done -> skip_refine"
-                        , "skip_refine.run -> simplify_plan"
-                        ]
-                    )
-                ,
-                    ( ParentDecided
-                    ,
-                        [ "artifact -> plan"
-                        , "plan.done -> skip_refine"
-                        , "skip_refine.skip -> present"
-                        , "present.done -> confirm"
-                        , "confirm.confirmed -> draft"
-                        ]
-                    )
+                [ (ChildConfirms, init refinedTranscript)
+                , (ParentDecided, refinedTranscript <> ["confirm.confirmed -> draft"])
                 ]
                 $ \(plan, transcript) ->
                     it
-                        ( "passes a child's plan per its task's plan call, asking its parent nothing: "
+                        ( "refines a child's plan, then passes it per its task's plan call, asking its parent nothing: "
                             <> show plan
                         )
                         $ \world -> do
@@ -1733,8 +1718,9 @@ spec = describe "state over the doubles" $ do
                             putFile world "/child/plan.md" "the plan"
                             planned <- succeeded =<< state world ["record", "plan.done", "/child/plan.md"]
                             advised <- succeeded =<< state world ["next"]
+                            passed <- driveOn world (take 4 refinePasses)
 
-                            recorded (planned <> advised) `shouldBe` transcript
+                            recorded (planned <> advised <> concat passed) `shouldBe` transcript
                             filter (== "asked") <$> loggedEvents world `shouldReturn` []
 
             it

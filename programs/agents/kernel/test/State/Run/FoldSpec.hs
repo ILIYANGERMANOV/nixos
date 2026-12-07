@@ -77,6 +77,7 @@ import State.Flow.Block qualified as Block
 import State.Flow.Collect (Sing (Collect))
 import State.Flow.Combinator qualified as Combinator
 import State.Flow.Role.Engineer (engineer)
+import State.Protocol.Advice (due, nothingRead)
 import State.Review.Reviewer (Reviewer (Grouped), ReviewerId (GroupId))
 import State.Role (drawnOutcomes, fuelTakes)
 import State.Role qualified as Role
@@ -158,6 +159,7 @@ import State.Run.RunGen (
     researchedIn,
     reviewGraph,
     roundTask,
+    runOf,
     securityGraph,
     securityScope,
     sha,
@@ -2203,8 +2205,8 @@ taskIds = describe "a run's task ids" $ do
         ]
 
 {- | A written plan's way to confirm: its refine passes in order, which Low
-alone may skip, and a plan settled without the user skips at every Fuel,
-then its presentation.
+alone may skip, on a plan settled without the user too, then its
+presentation. An old settled plan's stored skip still folds.
 -}
 proposeWalk :: Spec
 proposeWalk = describe "the propose block" $ do
@@ -2258,9 +2260,30 @@ proposeWalk = describe "the propose block" $ do
 
     for_ [minBound .. maxBound] $ \fuel ->
         it
-            ("skips a settled plan's refine block, straight to present, at " <> show fuel)
+            ( "still folds an old settled plan's stored refine skip, straight to present, at "
+                <> show fuel
+            )
             $ atName <$> planned settled fuel [skipOf "refine"]
                 `shouldBe` Right (Just (StateName "present"))
+
+    it
+        "runs a settled plan's refine passes at Balanced, for an architect's and a 10x's child"
+        $ [ ( due nothingRead <$> planned principal Balanced []
+            , atName <$> planned principal Balanced [runOf "refine"]
+            )
+          | principal <- [forked, settled]
+          ]
+            `shouldBe` replicate
+                2
+                ( Right (Just (Took mempty (runOf "refine")))
+                , Right (Just (StateName "simplify_plan"))
+                )
+
+    it "refuses a new refine skip of a settled plan above Low, and takes it at Low" $
+        [ planned settled fuel [] >>= \state -> skipRefused state 9 (Took mempty (skipOf "refine"))
+        | fuel <- [minBound .. maxBound]
+        ]
+            `shouldBe` [Right (), Left (NotSkippable "refine"), Left (NotSkippable "refine")]
   where
     toConfirm = take 14 happyPath
     -- The engineer's run at its 11th confirm, ten plans adjusted, then these events.
@@ -2276,6 +2299,8 @@ proposeWalk = describe "the propose block" $ do
     adjustedOnce = [stepTook ConfirmAdjusted, stepTook (AdjustDone (corrected "fewer files"))]
     settled =
         ByRole (Parent (runId "p1") (InFan (Tasked (TaskId "t1")))) OwnPr ParentDecided
+    -- An architect's forked engineer: untasked, its plan always decided by its parent.
+    forked = ByRole (Parent (runId "p1") (InFan Untasked)) OwnPr ParentDecided
     -- The engineer's run past its plan's done, then these outcomes.
     planned principal fuel outcomes =
         replay

@@ -162,8 +162,8 @@ instance StepSet PlanStep where
         ]
 
 {- | The block of passes that refine a plan, its skip @skip_refine@. Named
-here, as a plan settled without the user skips it at any Fuel
-('State.Run.Fold.settledSkips'), which matches its skip by this name.
+here, as the fold still takes an old @skip_refine.skip@ of a plan settled
+without the user ('State.Run.Fold.skipRefused'), which it matches by this name.
 -}
 refineName :: Name
 refineName = "refine"

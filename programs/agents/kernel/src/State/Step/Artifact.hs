@@ -465,7 +465,8 @@ runFlowName = \case
     Reviews _ -> ReviewFlow
 
 {- | Who settles the task's plan: its child confirms it with its parent, or
-the parent decided it already, so the child neither simplifies nor confirms it.
+the parent decided it already, so the child refines it but neither presents
+nor confirms it.
 -}
 data PlanCall = ChildConfirms | ParentDecided
     deriving stock (Eq, Show, Enum, Bounded)

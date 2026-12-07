@@ -3361,6 +3361,7 @@ planOf steps worktreeHead file unstoredEvidence reviewing judged g state kept mo
         event <-
             unlogged (recordedEvent g state reviewed judged worktreeHead n recording)
         unlogged (heldInHandover mode event)
+        Bifunctor.first (Refusing . FoldRefused) (Fold.skipRefused state n event)
         -- The fold checks a run's own requirements as it appends; a parent's, the shell here.
         case reviewing of
             OwnLog -> Right ()
