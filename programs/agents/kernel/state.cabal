@@ -220,10 +220,10 @@ test-suite state-test
     State.Category.PathSpec
     State.Cli.CodeSpec
     State.Cli.CommandSpec
+    State.Cli.PacketSpec
     State.Cli.QuerySpec
     State.Cli.Render.MermaidSpec
     State.Cli.RenderSpec
-    State.Cli.PacketSpec
     State.Cli.ResumeSpec
     State.Cli.RouteSpec
     State.Cli.Shell.ChildReviewSpec

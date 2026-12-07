@@ -42,8 +42,8 @@ import State.Artifact (
     FileArtifact (..),
     FileRef (..),
     Size (..),
-    UrlKind,
     Uri,
+    UrlKind,
     newest,
  )
 import State.Category.Flow (AgentRole)
@@ -87,7 +87,8 @@ data Note = Note {topic :: Text, text :: Text}
     deriving stock (Eq, Show)
 
 -- | A subagent's span: its role, the seq of the last line that ended it, and its brief and hand-back bytes.
-data Span = Span {spanId :: SpanId, role :: AgentRole, ended :: Maybe Natural, bytes :: Natural}
+data Span = Span
+    {spanId :: SpanId, role :: AgentRole, ended :: Maybe Natural, bytes :: Natural}
     deriving stock (Eq, Show)
 
 -- | What an item costs to load: a URL has no bytes the run kept.
@@ -151,7 +152,8 @@ big tokens = tokens > bigCutoff
 tokensText :: Tokens -> Text
 tokensText (Tokens n)
     | n < 1000 = "~" <> tshow n
-    | n < 10000 = "~" <> tshow (n `div` 1000) <> "." <> tshow ((n `div` 100) `mod` 10) <> "k"
+    | n < 10000 =
+        "~" <> tshow (n `div` 1000) <> "." <> tshow ((n `div` 100) `mod` 10) <> "k"
     | otherwise = "~" <> tshow (n `div` 1000) <> "k"
 
 {- | A span's tier, from the seq of the run's latest handover: useful if it
@@ -172,7 +174,9 @@ holds every live one); a span's is 'spanTier''s.
 -}
 index :: Map Natural Tier -> [Envelope] -> [Item]
 index tiers kept =
-    sortOn (\item -> (item.tier, itemSeq item.ref)) (notes <> files <> urls <> spans)
+    sortOn
+        (\item -> (item.tier, itemSeq item.ref))
+        (notes <> files <> urls <> spans)
   where
     tiered n = Map.lookup n tiers
     notes =
@@ -209,7 +213,11 @@ spansIn kept =
     | (spanId, started) <- spansOf kept
     , let end =
             lastMaybe
-                [(line.seq, ending) | line <- kept, SpanEnded s ending _ <- [line.event], s == spanId]
+                [ (line.seq, ending)
+                | line <- kept
+                , SpanEnded s ending _ <- [line.event]
+                , s == spanId
+                ]
     ]
   where
     handedBack = \case

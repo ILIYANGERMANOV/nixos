@@ -146,9 +146,9 @@ import State.Cli.Command (
     unknownEvent,
     untargetedReview,
  )
+import State.Cli.Packet qualified as Packet
 import State.Cli.Render qualified as Render
 import State.Cli.Render.Mermaid (mermaid)
-import State.Cli.Packet qualified as Packet
 import State.Cli.Resume (Missing (..), missingFix, missingOf)
 import State.Cli.Resume qualified as Resume
 import State.Cli.Route (
@@ -2865,7 +2865,8 @@ resumePacket named k =
 {- | The stored bytes of each core file the packet prints in full, by its
 seq: none for one whose bytes the run never stored.
 -}
-coreBodies :: (Shell es) => RunState -> NonEmpty Envelope -> Eff es (Map Natural Blob)
+coreBodies ::
+    (Shell es) => RunState -> NonEmpty Envelope -> Eff es (Map Natural Blob)
 coreBodies state logged =
     Map.fromList . catMaybes
         <$> traverse

@@ -579,19 +579,11 @@ spec = describe "the state binary" $ do
                 resumed <- succeeded =<< state bin repo ["resume"]
                 shown <-
                     succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":3"]
-                ( filter (Text.isInfixOf "load: state artifact show") resumed
+                ( filter (Text.isInfixOf "state artifact show") resumed
                     , filter (Text.isPrefixOf "  1. ") resumed
                     , shown
                     )
-                    `shouldBe` (
-                                   [ "  notes "
-                                        <> run
-                                        <> ":3 "
-                                        <> Text.pack notes
-                                        <> " 3 bytes   load: state artifact show "
-                                        <> run
-                                        <> ":3"
-                                   ]
+                    `shouldBe` ( ["  notes.md  ~1  state artifact show " <> run <> ":3"]
                                , ["  1. go on"]
                                , ["v1"]
                                )
@@ -2716,7 +2708,7 @@ spec = describe "the state binary" $ do
                         (succeeded <=< state bin repo)
                     resumed <- succeeded =<< state bin repo ["resume"]
                     takeWhile
-                        (not . Text.isPrefixOf "context map")
+                        (not . Text.isPrefixOf "child runs:")
                         (dropWhile (/= "owed to the user:") resumed)
                         `shouldBe` [ "owed to the user:"
                                    , "  - merge epic limits (ready_for_review, " <> Text.pack epicPr <> ")"
@@ -2731,7 +2723,6 @@ spec = describe "the state binary" $ do
                                         <> "  "
                                         <> c1
                                    , "  t2  planned    no       on_task:t1      -                              -        -          after t1"
-                                   , ""
                                    ]
 
         {- The reviewer's probes p2, p3 and p10: a 10x re-plans with its
@@ -3619,7 +3610,7 @@ spec = describe "the state binary" $ do
                                 (reportedBy repo (worker "e7" "Explore") (ready ""))
                     _ <-
                         succeeded
-                            =<< state bin repo ["note", "--topic", "traps", "--tier", "core", "it's \"cold\""]
+                            =<< state bin repo ["note", "--topic", "traps", "--tier", "useful", "it's \"cold\""]
                     for_ ["v1\n", "v2\n"] $ \text -> do
                         writeFile (repo.work </> "plan $1.md") text
                         succeeded

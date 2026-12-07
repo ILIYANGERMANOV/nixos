@@ -27,9 +27,8 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Numeric.Natural (Natural)
-import System.FilePath (takeFileName)
 import Data.Text.Encoding (decodeUtf8Lenient)
+import Numeric.Natural (Natural)
 import State.Artifact (
     Artifact (..),
     Blob (..),
@@ -142,8 +141,8 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
-import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
 import State.Run.SelfResume (Tokens (..))
+import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
 import State.Run.Tier (Tier (..), tierPriority, tierText)
 import State.Run.Work (
     Breakdown (..),
@@ -159,6 +158,7 @@ import State.Show (jsonText, timeText, tshow)
 import State.Step.Artifact (baseText, epicNameText, nonBlankText)
 import State.Step.Catalog (AnyOutcome (..), Layer (..))
 import State.Step.Plan (Outcome (..))
+import System.FilePath (takeFileName)
 
 {- | A run's log as the packet reads it. The shell cuts the log at
 @--until@ before it replays it, so this one log feeds every section.
@@ -256,11 +256,11 @@ packet input =
     Text.unlines
         ( "Your context size prints right below this packet."
             : header input
-            <> takeOver input
-            <> coreTier input items facts
-            <> usefulTier input items
-            <> archiveTier input items
-            <> loadingRule (coreTokens facts items)
+                <> takeOver input
+                <> coreTier input items facts
+                <> usefulTier input items
+                <> archiveTier input items
+                <> loadingRule (coreTokens facts items)
         )
   where
     items = Packet.index input.state.tiers (kept input)
@@ -307,7 +307,10 @@ soft budget, the items to demote, each with the command that does.
 coreTier :: Input -> [Item] -> [Text] -> [Text]
 coreTier input items facts =
     [ ""
-    , tierTitle Core <> ": printed below, " <> tokensText (coreTokens facts items) <> " tok"
+    , tierTitle Core
+        <> ": printed below, "
+        <> tokensText (coreTokens facts items)
+        <> " tok"
     ]
         <> facts
         <> concatMap (coreItem input) [item | item <- items, item.tier == Core]
@@ -374,7 +377,10 @@ archiveTier input items =
         <> " items and "
         <> tshow (length input.logged)
         <> " events, "
-        <> tokensText (Tokens (logCost + sum [costTokens i.cost | i <- archived, FileItem {} <- [i.ref]]))
+        <> tokensText
+            ( Tokens
+                (logCost + sum [costTokens i.cost | i <- archived, FileItem {} <- [i.ref]])
+            )
         <> " tok"
     , "  state dump " <> runIdText input.state.run
     ]
@@ -437,7 +443,9 @@ is read at its path, a URL fetched.
 -}
 itemLoad :: Input -> ItemRef -> Text
 itemLoad input = \case
-    NoteItem n _ -> sqlLoad ("select text from notes where run_id = " <> run <> " and id = " <> tshow n)
+    NoteItem n _ ->
+        sqlLoad
+            ("select text from notes where run_id = " <> run <> " and id = " <> tshow n)
     FileItem n file
         | snapshotted file.kind file.ref.size -> "state artifact show " <> here input n
         | otherwise -> "read " <> pathWord (absPathText file.ref.path)

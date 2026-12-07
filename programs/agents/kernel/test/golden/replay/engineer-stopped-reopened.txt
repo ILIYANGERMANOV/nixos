@@ -25,8 +25,11 @@ RUN state rule 00010203:3 --answer <answer> --why <why> --cost <cost> | state fo
   Interview questions: 0 of 200 used, 200 left
 
 == state resume
+Your context size prints right below this packet.
 resume run 00010203 (engineer), active at gather, fuel max
 take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+
+core [1.0]: printed below, ~115 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'
 where:
   worktree: /work   repo: none
@@ -39,6 +42,14 @@ open questions (3):
   00010203:4 Scope forwarded from this run: Does the slice cover the docs too?
   00010203:3 Fact to triage from this run: Which branch is the base?
 
-context map (load on demand, or in a subagent):
-  raw log: state dump 00010203
+useful [0.5]: none
+
+archive [0.0]: 0 items and 15 events, ~1.0k tok
+  state dump 00010203
+
+How to load:
+- Read every core item now: ~115 tok, against a soft budget of ~10k tok.
+- Load a useful item when your task touches its topic.
+- BIG = over ~10k tok: read its digest, or have a researcher make one
+  and register it with `state artifact <path> --kind research --label digest --from <seq> --tier useful`.
 
