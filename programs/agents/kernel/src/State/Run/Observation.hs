@@ -45,7 +45,7 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Numeric.Natural (Natural)
 import State.Run.Id (AgentId (..), Key (..))
-import State.Show (timeText)
+import State.Show (timeText, tshow)
 
 data Observation
     = {- | An agent's request failed for good, of this kind, with the
@@ -131,8 +131,6 @@ observationLine = \case
     ItemLoaded item tokens ->
         "loaded the item at seq " <> tshow item <> ", ~" <> tshow tokens <> " tokens"
   where
-    tshow :: Natural -> Text
-    tshow = Text.pack . show
     agentKeyText = \case
         Main -> "main agent"
         AgentKey agent -> "subagent " <> agent.agentIdText

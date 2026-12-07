@@ -160,7 +160,7 @@ import State.Run.Gap (
  )
 import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
-import State.Run.Observation (Observation (..))
+import State.Run.Observation (Observation (..), observationType)
 import State.Run.SelfResume (Tokens (..))
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
 import State.Run.Tier (Tier (..), tierFlag, tierPriority, tierText)
@@ -252,23 +252,13 @@ contextObserved steps session state logged called (Tokens tokens) =
     | HandoverCall `elem` calls
     , Just handedOver <-
         [lastMaybe [line.seq | line <- logged, HandedOver _ <- [line.event]]]
-    , null
-        [ ()
-        | line <- logged
-        , line.seq > handedOver
-        , Observed (HandoverContext _) <- [line.event]
-        ]
+    , noneSince handedOver (HandoverContext tokens)
     ]
         <> [ ResumeContext tokens
            | ResumeCall `elem` calls
            , Just claim <- [latestClaim logged]
            , Just claim.session == session
-           , null
-                [ ()
-                | line <- logged
-                , line.seq > claim.seq
-                , Observed (ResumeContext _) <- [line.event]
-                ]
+           , noneSince claim.seq (ResumeContext tokens)
            ]
         <> [ ItemLoaded (itemSeq item.ref) cost.tokenCount
            | LoadCall `elem` calls
@@ -277,6 +267,15 @@ contextObserved steps session state logged called (Tokens tokens) =
            ]
   where
     calls = contextCalls steps called
+    -- No observation of this one's type was logged after this seq.
+    noneSince from seen =
+        null
+            [ ()
+            | line <- logged
+            , line.seq > from
+            , Observed other <- [line.event]
+            , observationType other == observationType seen
+            ]
 
 {- | The indexed items a tool's call loaded, matched against the command the
 packet prints for each ('itemLoad'), both parsed as a shell runs them: a

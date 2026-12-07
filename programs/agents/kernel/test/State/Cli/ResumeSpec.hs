@@ -131,7 +131,7 @@ loadedSpec = describe "loadedItems" $ do
         Unsized -> False
 
 {- | The call a lead makes to load an item as the packet prints it: a read
-of a file whose bytes the EventGen.run never stored, else the printed command.
+of a file whose bytes the run never stored, else the printed command.
 -}
 loadCall :: Item -> Called
 loadCall item = case (item.ref, Text.isPrefixOf "state " printed) of
