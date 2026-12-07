@@ -492,15 +492,14 @@ data Failure = Showing
     }
     deriving stock (Eq, Show)
 
-{- | A failure that shows nothing before its fixes, as nearly all do; as a
-match, any failure, whatever it shows.
+{- | A failure that shows nothing before its fixes, as nearly all do. No
+COMPLETE pragma: a match on it drops what a 'Showing' shows, so match
+'Showing'.
 -}
 pattern Failure :: Exit -> Text -> Text -> NonEmpty Text -> Failure
 pattern Failure exit what why fixes <- Showing exit what why _ fixes
     where
         Failure exit what why fixes = Showing exit what why "" fixes
-
-{-# COMPLETE Failure #-}
 
 {- | Exit 2 for bad usage, a bad log line or a refused event; exit 1 for git
 or disk; for @state artifact show@, exit 3 for an artifact whose bytes were

@@ -2531,7 +2531,7 @@ handOver steps handover review = do
                                 ( eventsOnly []
                                 , Left
                                     ( unreviewed
-                                        (reviewIndex beside rows again written after)
+                                        (reviewIndex beside rows (readBytes again.files) written after)
                                         fix
                                     )
                                 )
@@ -2546,12 +2546,12 @@ tiers over the log with the handover's own events written, from what was
 read before the lock, so it is what the successor loads. A file registered
 again prints the bytes just read.
 -}
-reviewIndex :: Beside -> [Text] -> Reread -> [Written] -> Loaded -> Text
-reviewIndex beside rows again written after =
+reviewIndex :: Beside -> [Text] -> [ByteString] -> [Written] -> Loaded -> Text
+reviewIndex beside rows bytesRead written after =
     Text.unlines
         ( Resume.tieredIndex
             ( packetInput
-                (Beside beside.notesDirs (beside.blobs <> blobsByKey (readBytes again.files)))
+                (Beside beside.notesDirs (beside.blobs <> blobsByKey bytesRead))
                 (rows <> map (Log.dumpedRow . (.envelope)) written)
                 after.state
                 after.logged

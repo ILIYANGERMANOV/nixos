@@ -161,14 +161,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             ran <-
                 state
                     world
-                    [ "handover"
-                    , "--reason"
-                    , "context"
-                    , "--summary"
-                    , "it's half\ndone"
-                    , "--next"
-                    , "go on"
-                    ]
+                    (unreviewedHandover "it's half\ndone")
             pure (golden "handover/review.txt" (Text.unlines ran.err))
 
     it
@@ -601,7 +594,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             (world, _) <- evalIO (loggedRun ops)
             -- A plan registered before is registered again by the handover.
             evalIO (when changed (putFile world "/work/plan.md" "changed"))
-            refused <- evalIO (state world (filter (/= "--reviewed") handover))
+            refused <- evalIO (state world (unreviewedHandover "s"))
             _ <- evalIO (succeeded =<< state world handover)
             resumed <- evalIO (succeeded =<< state world ["resume"])
             (refused.code, indexOf refused.err) === (2, indexOf resumed)
@@ -613,16 +606,7 @@ spec = describe "state resume over the doubles" . before newWorld $ do
             . dropWhile (not . Text.isPrefixOf "core [")
     runOfHeader = map (Text.takeWhile (/= ',')) . take 1 . drop 1
     noteLines = filter ("note \"traps\"" `Text.isInfixOf`)
-    handover =
-        [ "handover"
-        , "--reason"
-        , "context"
-        , "--summary"
-        , "s"
-        , "--next"
-        , "go on"
-        , "--reviewed"
-        ]
+    handover = reviewedHandover "s"
     sinceLines =
         takeWhile
             (\line -> "  " `Text.isPrefixOf` line || "since" `Text.isPrefixOf` line)
@@ -675,15 +659,7 @@ loggedRun ops = do
             HandOver ->
                 state
                     world
-                    [ "handover"
-                    , "--reason"
-                    , "context"
-                    , "--summary"
-                    , "s"
-                    , "--next"
-                    , "go on"
-                    , "--reviewed"
-                    ]
+                    (reviewedHandover "s")
             Gap -> state world ["record", "gap", "a", "gap"]
             Later -> do
                 modifyIORef' world (\w -> w {clock = addUTCTime 61 w.clock})
@@ -854,17 +830,7 @@ tieredRun world = do
     run <- tieredUntilHandover world
     _ <-
         succeeded
-            =<< state
-                world
-                [ "handover"
-                , "--reason"
-                , "context"
-                , "--summary"
-                , "half"
-                , "--next"
-                , "go on"
-                , "--reviewed"
-                ]
+            =<< state world (reviewedHandover "half")
     researched world
     pure run
 
@@ -956,18 +922,17 @@ digestRun world = do
     putFile world "/work/plan-digest.md" "a newer digest of plan.md\n"
     _ <-
         succeeded
-            =<< state
-                world
-                [ "handover"
-                , "--reason"
-                , "context"
-                , "--summary"
-                , "half"
-                , "--next"
-                , "go on"
-                , "--reviewed"
-                ]
+            =<< state world (reviewedHandover "half")
     pure run
+
+-- | A context handover with this summary, its next step "go on", its index not yet reviewed.
+unreviewedHandover :: Text -> [Text]
+unreviewedHandover summary =
+    ["handover", "--reason", "context", "--summary", summary, "--next", "go on"]
+
+-- | 'unreviewedHandover', its index reviewed.
+reviewedHandover :: Text -> [Text]
+reviewedHandover summary = unreviewedHandover summary <> ["--reviewed"]
 
 -- | The seq the command logs at, once it succeeded.
 registered :: IORef World -> [Text] -> IO Int
