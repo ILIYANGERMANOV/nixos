@@ -2862,21 +2862,14 @@ resumePacket named k =
   where
     notesDirOf child = fmap ((child,) . (.notes)) <$> startedAs child
 
-{- | The stored bytes of each core file the packet prints in full, by its
-seq: none for one whose bytes the run never stored.
--}
+-- | The stored bytes of each file 'Resume.coreFiles' names, by its seq.
 coreBodies ::
     (Shell es) => RunState -> NonEmpty Envelope -> Eff es (Map Natural Blob)
 coreBodies state logged =
     Map.fromList . catMaybes
         <$> traverse
             (\(n, file) -> fmap (n,) <$> Log.blob file.ref.sha256)
-            [ (n, file)
-            | item <- Packet.index state.tiers (fst (Fold.unvoided (toList logged)))
-            , item.tier == Core
-            , Packet.FileItem n file <- [item.ref]
-            , snapshotted file.kind file.ref.size
-            ]
+            (Resume.coreFiles state logged)
 
 -- | The run the session is bound to, else the worktree's run, if any.
 resumedRun :: (Shell es) => Eff es (Either Failure (Maybe RunId))

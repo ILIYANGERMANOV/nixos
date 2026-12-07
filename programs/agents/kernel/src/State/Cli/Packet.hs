@@ -27,6 +27,7 @@ module State.Cli.Packet (
     coreTokens,
     overBudget,
     digestLabel,
+    lastMaybe,
 ) where
 
 import Data.ByteString qualified as ByteString

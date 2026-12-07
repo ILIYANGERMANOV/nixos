@@ -11,6 +11,7 @@ lists: a new one is one more entry there. The items and their costs are
 -}
 module State.Cli.Resume (
     Input (..),
+    coreFiles,
     packet,
     Missing (..),
     missingOf,
@@ -60,6 +61,7 @@ import State.Cli.Packet (
     costTokens,
     digestLabel,
     itemSeq,
+    lastMaybe,
     overBudget,
     tokensText,
  )
@@ -178,6 +180,18 @@ data Input = Input
     , logBytes :: Natural
     -- ^ The bytes @state dump@ prints of the log: what the archive costs to load.
     }
+
+{- | The core files whose stored bytes the packet prints in full, by seq:
+the shell loads their bytes into 'bodies'.
+-}
+coreFiles :: RunState -> NonEmpty Envelope -> [(Natural, FileArtifact)]
+coreFiles state logged =
+    [ (n, file)
+    | item <- Packet.index state.tiers (fst (unvoided (toList logged)))
+    , item.tier == Core
+    , FileItem n file <- [item.ref]
+    , snapshotted file.kind file.ref.size
+    ]
 
 {- | What a handover's packet lacks for a fresh agent to go on, each filled
 by the command 'missingFix' names.
@@ -1031,6 +1045,3 @@ table rows =
         ]
     cell i row = fromMaybe "" (lookup i (zip [0 ..] row))
     pad width = Text.justifyLeft width ' '
-
-lastMaybe :: [a] -> Maybe a
-lastMaybe = listToMaybe . reverse
