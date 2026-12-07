@@ -47,7 +47,7 @@ Notes: merge every researcher's hand-back into your notes, each fact once, then 
 SPAWN researcher background: no
   at gather/research: a step a researcher subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher
+  if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
   outcomes:
     spawned - back to gather, the gather loop's next round
   fuel: balanced
@@ -89,7 +89,7 @@ RUN state record skip_refine.run
 SPAWN simplify-plan background: no
   at simplify_plan: a step a simplify-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback simplify-plan, or echo FAILED "<why>" | state handback simplify-plan if it died with none
   outcomes:
     done - on to standards_plan
   fuel: balanced
@@ -100,7 +100,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN standards-plan background: no
   at standards_plan: a step a standards-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback standards-plan, or echo FAILED "<why>" | state handback standards-plan if it died with none
   outcomes:
     done - on to align_plan
   fuel: balanced
@@ -111,7 +111,7 @@ Propose: one agent as the SPAWN line says, naming the plan, the research notes p
 SPAWN align-plan background: no
   at align_plan: a step an align-plan subagent runs
   next: spawn it with the task below, then state next
-  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback align-plan, or echo FAILED "<why>" | state handback align-plan if it died with none
   outcomes:
     done - on to present
   fuel: balanced

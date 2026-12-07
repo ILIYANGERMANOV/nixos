@@ -222,6 +222,7 @@ continues =
     , "unknown_child"
     , "child_over"
     , "at_work"
+    , "untasked_child"
     , "awaits_user"
     , "busy"
     , "unmerged"
@@ -342,7 +343,18 @@ genIds = do
 slice shares, then those with nothing open to name.
 -}
 samplesWith :: Ids -> [CommandRefusal]
-samplesWith given = constructorSamples given <> reviewerVariants given <> noneOpen given
+samplesWith given =
+    constructorSamples given
+        <> childVariants given
+        <> reviewerVariants given
+        <> noneOpen given
+
+-- | The refusals that share a code with a constructor sample: a child's agent at work is @at_work@.
+childVariants :: Ids -> [CommandRefusal]
+childVariants given =
+    [ FoldRefused
+        (FanRefused (Task.WorkRefused (Work.ChildAtWork given.task given.run)))
+    ]
 
 {- | One refusal per constructor, in declaration order, but a fan-out's in
 the order the golden first listed them, each new one after them. A constructor added
@@ -410,6 +422,7 @@ constructorSamples given =
         , FanRefused (Task.TaskMerged task (Url "https://github.com/o/r/pull/7"))
         , FanRefused Task.NoTaskAdded
         , FanRefused (Task.Taken task 3)
+        , FanRefused (Task.WorkRefused (Work.NotTasked run))
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Cycle (task :| []))))
         , FanRefused (Task.WorkRefused (Work.ChildGraph (Work.Dropped task)))
         , FanRefused

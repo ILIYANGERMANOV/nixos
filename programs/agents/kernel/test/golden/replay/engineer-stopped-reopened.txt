@@ -14,7 +14,7 @@ gaps:
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
-  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>; a child run's init records its own spawn
+  if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
 RUN state rule 00010203:3 --answer <answer> --why <why> --cost <cost> | state forward 00010203:3 - Fact 00010203:3: Which branch is the base?

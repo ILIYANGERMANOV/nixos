@@ -70,6 +70,8 @@ module State.Cli.Shell.World (
     sessionExported,
     exported,
     drained,
+    unreviewedHandover,
+    reviewedHandover,
     limited,
     limitedAt,
     contextAt,
@@ -136,7 +138,6 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Entity.Event (EventRow (..))
 import Data.Entity.Event qualified as Row
-import Data.Foldable (for_)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Data.List (find, isPrefixOf)
 import Data.Map.Strict (Map)
@@ -410,15 +411,27 @@ ranAsWritten :: IORef World -> Text -> IO ()
 ranAsWritten world = ranFilled world filler
 
 {- | The fix line run as a shell runs it, the agent's own slots filled so:
-each command in turn must exit 0, and a @cd@ moves the commands after it.
+each command in turn must exit 0, a @cd@ moves the commands after it, and
+an @echo@ piped into a state command is its stdin.
 -}
 ranFilled :: IORef World -> (Slot -> Text) -> Text -> IO ()
-ranFilled world value fix = case segments (fillWith (Just . value) fix) of
-    Just found@(_ : _) -> for_ found $ \segment -> case segment.tokens of
-        ["cd", dir] -> cdInto world (Text.unpack dir)
-        "state" : argv -> void (succeeded =<< state world argv)
-        _ -> expectationFailure ("neither cd nor state: " <> show segment.written)
+ranFilled world value fix = case segments filled of
+    Just found@(_ : _) -> ran found
     _ -> expectationFailure ("no command in " <> show fix)
+  where
+    filled = fillWith (Just . value) fix
+    ran = \case
+        [] -> pure ()
+        Segment _ ("echo" : said) : Segment _ ("state" : argv) : rest
+            | " | state " `Text.isInfixOf` filled -> do
+                void (succeeded =<< stateIn world (encodeUtf8 (Text.unwords said <> "\n")) argv)
+                ran rest
+        segment : rest -> do
+            case segment.tokens of
+                ["cd", dir] -> cdInto world (Text.unpack dir)
+                "state" : argv -> void (succeeded =<< state world argv)
+                _ -> expectationFailure ("neither cd nor state: " <> show segment.written)
+            ran rest
 
 -- | @init@ in the worktree's notes; the run's id.
 startedRun :: IORef World -> IO Text
@@ -858,6 +871,15 @@ drained world = do
     limited world
     _ <- succeeded =<< hook world "context" (contextAt 90 150)
     pure ()
+
+-- | A context handover with this summary, its next step "go on", its index not yet reviewed.
+unreviewedHandover :: Text -> [Text]
+unreviewedHandover summary =
+    ["handover", "--reason", "context", "--summary", summary, "--next", "go on"]
+
+-- | 'unreviewedHandover', its index reviewed.
+reviewedHandover :: Text -> [Text]
+reviewedHandover summary = unreviewedHandover summary <> ["--reviewed"]
 
 -- | Test-sized limits for every caller: hand over from 100 tokens, the hard stop at 200.
 limited :: IORef World -> IO ()

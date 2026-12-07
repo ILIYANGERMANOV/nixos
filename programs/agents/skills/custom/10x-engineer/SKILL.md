@@ -19,8 +19,10 @@ or ask the user; never `resume <run>`.
 transcript, so the hooks may miss it. If a hook missed: after the spawn, if
 `state next` does not count it running, run `state record <step>.spawned`
 once; at its hand-back, if you recorded its spawn by hand or `state next`
-still counts it running, pipe it into `state handback <role>`; a child run's
-init records its own spawn.
+still counts it running, pipe it into `state handback <role>`, or `echo
+FAILED "<why>" | state handback <role>` if it died with none; a child run's
+init records its own spawn, and a child run whose agent died with none takes
+`state record gone <child run> "<why>"`, never FAILED.
 
 You are the principal engineer for `$ARGUMENTS`. The user is the captain who
 decides; you make their intent real. Every task ends merged, kept (a round on
@@ -294,12 +296,15 @@ verbatim.
 
 **Resume.** On `RESUME`: `SendMessage` the child, or past about an idle
 hour a fresh `engineer` with its spawn prompt, saying "Answer to `<qid>`:
-`<a>`, in your run already. Run `state next`." A line naming a fresh agent
-(its agent died with an old session, as after a handover) never takes
-`SendMessage`: the fresh agent's `state init` line rejoins the child's run
-in its worktree. A resumed child's reply with no token on line 1 records
-nothing: pipe it into `state handback engineer` with the token its words
-name as line 1 and `Run: <child>` as line 2. A ruling also goes into its PR
+`<a>`, in your run already. Run `state next`." A child that ran `state
+handover` shows handed over: its run is live, its agent gone. `state next`
+prints `RESUME` for it, and it costs no try. A line naming a fresh agent
+(lost at a restart, handed over, released) never takes `SendMessage`: the
+fresh agent gets its spawn prompt and that message, without the answer when
+the line names none. Its `state init` line rejoins the child's run in its
+worktree. A resumed child's reply with no token on line 1 records nothing:
+pipe it into `state handback engineer` with the token its words name as
+line 1 and `Run: <child>` as line 2. A ruling also goes into its PR
 body's "Decided without you". A child whose run stopped is resumed only by
 a reopen: Failures.
 
@@ -459,9 +464,11 @@ child does. Follow these steps in order:
    <child>`, then a fresh engineer with that brief head (Resume). Its init
    line rejoins the child in its worktree.
 
-A child that died without a hand-back: `state stop failed <why>` in its
-worktree records its stop here, then `state retry` as above. It counts as a
-try. A lost session is none: its child keeps its run (Resume).
+A child whose agent is gone with no `RESUME` for it, its run live: `state record
+gone <child run> "<why>"`, then Resume. It costs no try, nor does a lost
+session: the child keeps its run. A child whose run cannot go on: `state
+stop failed <why>` in its worktree records its stop here, then `state
+retry` as above. It counts as a try.
 
 A child's `plan wrong` stop (its `NEEDS_DECISION plan wrong: <q>`) asks a
 question: of the options `state next` prints, take `state ask`, not

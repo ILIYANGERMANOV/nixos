@@ -89,6 +89,7 @@ import State.Run.Codec (
     waitingText,
  )
 import State.Run.Event (
+    AgentGone (..),
     AgentId (..),
     AgentRole (..),
     AnyOutcome,
@@ -1039,6 +1040,11 @@ eventGoldens =
     , Spawned (Child child (Tasked t1) "/wt/t1")
         :| [Spawned (Child child Untasked "/wt/c1")]
     , Resumed child (Just t1) :| [Resumed child Nothing]
+    , Gone child (HandoverBy User)
+        :| [ Gone child (HandoverBy Context)
+           , Gone child (HandoverBy Crash)
+           , Gone child (Released (oneLine "its session closed"))
+           ]
     , HandedBack
         child
         (Just t1)

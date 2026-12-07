@@ -81,10 +81,11 @@ who owns each decision.
   the run relies on: the notes file is `--kind notes`, a researcher's file
   `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> --tier core|useful|archive "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did. Then run the whole
+  "<step>"`; refused, run each `fix:` line whose `#` comment applies, then rerun it if no fix line did. Then run the whole
   `RUN` line the handover ends with in Bash, as written: it launches the
-  successor. Only when it ends with no launch line, hand back, or with no
-  parent tell the user `/engineer resume <run>`.
+  successor. Only when it ends with no launch line: under a parent hand
+  back the lines it prints; with no parent
+  tell the user `/engineer resume <run>`.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
@@ -177,8 +178,10 @@ describe's fix of the final rows.
 transcript, so the hooks may miss it. If a hook missed: after the spawn, if
 `state next` does not count it running, run `state record <step>.spawned`
 once; at its hand-back, if you recorded its spawn by hand or `state next`
-still counts it running, pipe it into `state handback <role>`; a child run's
-init records its own spawn.
+still counts it running, pipe it into `state handback <role>`, or `echo
+FAILED "<why>" | state handback <role>` if it died with none; a child run's
+init records its own spawn, and a child run whose agent died with none takes
+`state record gone <child run> "<why>"`, never FAILED.
 
 Under a parent, your `state` records your own hand-back in the parent's
 run. `state next`, `state show` and every hook read the PR from GitHub

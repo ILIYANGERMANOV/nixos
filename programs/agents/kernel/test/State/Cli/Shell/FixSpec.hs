@@ -223,20 +223,21 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
 
     describe "at a 10x's fan-out, the 10x's own refusals" $ do
         it
-            "at_work: its child running, the run goes on; its child stopped, its task retried"
+            "at_work: its child running, the run goes on; its agent gone, released; its child stopped, its task retried"
             $ \world -> do
                 parent <- tenXAtFanOut world
                 _ <- succeeded =<< state world ["record", "spawning", "t1"]
-                _ <- childRun world parent "/child" "t1"
+                child <- childRun world parent "/child" "t1"
                 atWorktree world "/work"
                 fixes <- refusedWith world "at_work" ["record", "spawning", "t1"]
-                length fixes `shouldBe` 2
-                for_ (take 1 fixes) (ranAsWritten world)
+                length fixes `shouldBe` 3
+                fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
+                for_ (take 2 fixes) (ranAsWritten world)
                 -- Its condition: the child's stop, recorded in the child's worktree.
                 atWorktree world childWorktree
                 _ <- succeeded =<< state world ["stop", "failed", "the", "agent", "died"]
                 atWorktree world "/work"
-                for_ (drop 1 fixes) (ranAsWritten world)
+                for_ (drop 2 fixes) (ranAsWritten world)
 
         it "busy: back to engineers, then the breakdown edited in place" $ \world -> do
             _ <- tenXAtFanOut world
@@ -378,59 +379,65 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 for_ fixes (ranAsWritten world)
 
         it
-            "a context handover while the run drains, an agent at work: one state command, naming handover mode and the agent"
+            "a context handover while the run drains, an agent at work: state next naming handover mode and the agent, then its FAILED hand-back"
             $ \world -> do
                 _ <- drive world atResearch
                 _ <- succeeded =<< hook world "spawn" (spawned "researcher")
                 _ <- hook world "bind" (spawnResult "researcher")
                 drained world
                 _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
-                fixes <-
-                    fixesOf
-                        world
-                        [ "handover"
-                        , "--reason"
-                        , "context"
-                        , "--summary"
-                        , "s"
-                        , "--next"
-                        , "go on"
-                        , "--reviewed"
-                        ]
+                let handover = reviewedHandover "s"
+                fixes <- fixesOf world handover
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "researcher"])
-                [ ()
+                [ take 3 segment.tokens
                   | Just found <- map segments fixes
                   , segment <- found
                   , take 1 segment.tokens == ["state"]
                   ]
-                    `shouldBe` [()]
+                    `shouldBe` [["state", "next"], ["state", "handback", "researcher"]]
                 for_ fixes (ranAsWritten world)
+                -- Its worker's hand-back piped in, the handover drains past it.
+                void (succeeded =<< state world handover)
 
         it
             "a context handover while the run drains, a child lead at work: naming handover mode and its task"
             $ \world -> do
                 parent <- tenXAtFanOut world
                 _ <- succeeded =<< state world ["record", "spawning", "t1"]
-                _ <- childRun world parent "/child" "t1"
+                child <- childRun world parent "/child" "t1"
                 atWorktree world "/work"
                 drained world
                 _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
-                fixes <-
-                    fixesOf
-                        world
-                        [ "handover"
-                        , "--reason"
-                        , "context"
-                        , "--summary"
-                        , "s"
-                        , "--next"
-                        , "go on"
-                        , "--reviewed"
-                        ]
+                fixes <- fixesOf world (reviewedHandover "s")
                 fixes
                     `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "task t1"])
+                fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
                 for_ fixes (ranAsWritten world)
+                -- Its child released, the handover drains past it.
+                void (succeeded =<< state world (reviewedHandover "s"))
+
+        it
+            "an AWAIT of what no parent waits on, from a tasked child: its agent released"
+            $ \world -> do
+                parent <- tenXAtFanOut world
+                _ <- succeeded =<< state world ["record", "spawning", "t1"]
+                child <- childRun world parent "/child" "t1"
+                atWorktree world "/work"
+                -- Its own handover, not yet heard here, and an AWAIT of nothing known.
+                refused <-
+                    traverse
+                        ( \line1 ->
+                            refusal
+                                world
+                                (encodeUtf8 (Text.unlines [line1, "Run: " <> child]))
+                                ["handback", "engineer"]
+                        )
+                        ["AWAIT handover context", "AWAIT handover context full"]
+                for_ refused $ \(said, fixes) -> do
+                    said `shouldSatisfy` Text.isInfixOf "only ci or merge is awaited"
+                    fixes `shouldSatisfy` any (Text.isPrefixOf ("state record gone " <> child))
+                for_ (take 1 refused) $ \(_, fixes) -> for_ fixes (ranAsWritten world)
 
         it
             "a spent retry: the stopped child's Stuck question, forwarded to the user, then a new spawn"
@@ -582,6 +589,14 @@ goingOn =
         , \code world -> do
             _ <- tenXAtFanOut world
             fixedAfter world code ["record", "resumed", "deadbeef"]
+        )
+    ,
+        ( "untasked_child"
+        , \code world -> do
+            parent <- delegating world
+            child <- untaskedChild world parent
+            atWorktree world "/work"
+            fixedAfter world code ["record", "gone", child, "it", "ended"]
         )
     ,
         ( "child_over"

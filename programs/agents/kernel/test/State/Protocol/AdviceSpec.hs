@@ -8,7 +8,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Doubles.Gh (printedPr)
-import Hedgehog (Gen, cover, forAll, (===))
+import Hedgehog (Gen, assert, cover, evalEither, forAll, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import State.Category.Fuel (Fuel (..))
@@ -34,6 +34,7 @@ import State.Run.EventGen (
     corrected,
     fuelSet,
     genAction,
+    genAgentGone,
     genRunFlow,
     genSaid,
     genShape,
@@ -83,6 +84,8 @@ import State.Run.RunGen (
     ticketUrl,
     ticketWritten,
  )
+import State.Run.Work qualified as Work
+import State.Run.Work.Task qualified as Task
 import State.Step.Build (Outcome (..))
 import State.Step.Gather (Outcome (..))
 import State.Step.Plan (Outcome (..))
@@ -212,7 +215,7 @@ spec = describe "State.Protocol.Advice" $ do
                     (advise steps g noFacts (runAt (knobs Balanced <> [pickResearch])))
                     `shouldBe` [ "at gather/research: a step a researcher subagent runs"
                                , "next: spawn it with the task below, then state next"
-                               , "if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher"
+                               , "if a hook missed: after the spawn, if state next does not count it running, run state record gather/research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED \"<why>\" | state handback researcher if it died with none"
                                , "outcomes:"
                                , "  spawned - back to gather, the gather loop's next round"
                                ]
@@ -297,7 +300,7 @@ spec = describe "State.Protocol.Advice" $ do
             )
             `shouldBe` [ "at re_review: a step a review-lead subagent runs"
                        , "next: spawn it with the task below, then state next"
-                       , "if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead"
+                       , "if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback review-lead, or echo FAILED \"<why>\" | state handback review-lead if it died with none"
                        , "outcomes:"
                        , "  clean - on to describe"
                        , "  rows - back to pick, the fix loop's next round"
@@ -722,6 +725,22 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` [ Resume (runId "c1") "lost at a restart: a fresh engineer with its spawn prompt"
                            , AwaitChildren (TaskId "t1" :| [])
                            ]
+        it
+            "sends a child whose agent is gone a fresh agent, saying why, and waits on it once resumed"
+            $ do
+                let spawned = [Spawned (childOf "c1" "t1")]
+                map
+                    (next noFacts . tenXAt (t1 :| []))
+                    [ spawned <> [Gone (runId "c1") (HandoverBy User)]
+                    , spawned <> [Gone (runId "c1") (Released (oneLine "its session closed"))]
+                    , spawned <> [Gone (runId "c1") (HandoverBy User), Resumed (runId "c1") Nothing]
+                    ]
+                    `shouldBe` [ Resume (runId "c1") "handed over (user): a fresh engineer with its spawn prompt"
+                               , Resume
+                                    (runId "c1")
+                                    "released: its session closed: a fresh engineer with its spawn prompt"
+                               , AwaitChildren (TaskId "t1" :| [])
+                               ]
         it "spawns a task added mid-run" $
             next
                 noFacts
@@ -916,6 +935,22 @@ spec = describe "State.Protocol.Advice" $ do
                         (runId "c1")
                         "lost at a restart: a fresh engineer with its spawn prompt and the answer to c1:1: confirmed"
                     )
+        it
+            "resumes a child that asked, was resumed, then handed over as a fresh agent, with the answer"
+            $ next
+                noFacts
+                ( tenXAt
+                    (t1 :| [])
+                    ( fromChild
+                        <> [ RuledOn asks.qid ruling
+                           , Resumed (runId "c1") Nothing
+                           , Gone (runId "c1") (HandoverBy Context)
+                           ]
+                    )
+                )
+                `shouldBe` Resume
+                    (runId "c1")
+                    "handed over (context): a fresh engineer with its spawn prompt and the answer to c1:1: confirmed"
         it "resumes by message a child that asked again after its fresh agent started" $ do
             let asks2 = Question (QId (runId "c1") 2) Design (oneLine "which queue?")
             next
@@ -1057,6 +1092,43 @@ spec = describe "State.Protocol.Advice" $ do
                         ]
                 cover 10 "a child lost at a restart" (not (null shown))
                 Set.fromList shown === Set.fromList resumed
+        it
+            "gone_keeps_tries_frees_its_task_and_resumes_a_fresh_agent_until_resumed"
+            . hedgehog
+            $ do
+                -- The generator never names t3 nor c5: c5 is a live child that never
+                -- handed back, at an unsettled task, whatever ran before it.
+                let tasks = t1 :| [t2, plainTask "t3" []]
+                    gone = runId "c5"
+                    triesOf state =
+                        [ Work.tries Task.kind fan task
+                        | fan <- Map.elems state.fans
+                        , task <- map (.id) (toList tasks)
+                        ]
+                    freshFor run' state =
+                        [ why
+                        | Resume resumed why <-
+                            let advice = advise steps tenXGraph noFacts state in advice.action : advice.more
+                        , resumed == run'
+                        , "a fresh engineer" `Text.isInfixOf` why
+                        ]
+                events <- (<> [Spawned (childOf "c5" "t3")]) <$> forAll (genFanOutEvents tasks)
+                cause <- forAll genAgentGone
+                before <- evalEither (tenXReplay tasks events)
+                after <- evalEither (tenXReplay tasks (events <> [Gone gone cause]))
+                let standings =
+                        [ (Set.member ref.task fan.atWork, Work.standing Task.kind fan c)
+                        | fan <- Map.elems after.fans
+                        , Just c <- [Work.lookupChild fan gone]
+                        , Tasked ref <- [c.child.task]
+                        ]
+                triesOf after === triesOf before
+                standings === [(False, Work.Orphaned)]
+                assert (not (null (freshFor gone after)))
+                resumed <-
+                    evalEither
+                        (tenXReplay tasks (events <> [Gone gone cause, Resumed gone Nothing]))
+                freshFor gone resumed === []
 
     describe "expected" $ do
         it "never has a lead under a parent run or a caller ask the user" . hedgehog $ do

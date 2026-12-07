@@ -3,7 +3,7 @@ places it. A step's outcome is an 'AnyOutcome' of its layer, named by the
 step it ends ("State.Step.Catalog"), so a log is read off the flow's graph. A question is an
 'Asking' and the events on its id that close it. The 10x's fan-out logs its
 children ('Spawned', 'HandedBack'), the agents it sends ('Spawning',
-'Resumed', 'Restarted') and its tasks ('TaskAdded', 'TaskMoved', 'Held',
+'Resumed', 'Gone', 'Restarted') and its tasks ('TaskAdded', 'TaskMoved', 'Held',
 'ActedOn') as stay events. A lead logs each subagent it spawns as a span
 ('SpanStarted', 'SpanEnded'), and hands back after those at work; a child
 run, the agent leading it that ended with no hand-back ('AgentEnded'). A line
@@ -25,6 +25,7 @@ module State.Run.Event (
     Start (..),
     Handover (..),
     HandoverReason (..),
+    AgentGone (..),
     Session (..),
     Harness (..),
     parseHarness,
@@ -311,6 +312,11 @@ data Event
       user's stop, its spawner's, a crash (written by the stop hook).
       -}
       AgentEnded AgentId
+    | {- | The agent of this tasked child run is gone, the run itself live
+      (@prov:wasEndedBy@, W3C PROV-DM 5.1.7): no agent is at work on its
+      task until the lead resumes it with a fresh one. No try is spent.
+      -}
+      Gone RunId AgentGone
     | {- | The line of this seq is void, and why: replay drops it and this
       line, as if neither was logged ("State.Run.Fold").
       -}
@@ -443,6 +449,14 @@ data Handover = Handover
 -- | Why the agent hands over: its context is full, the user asked, or it crashed.
 data HandoverReason = Context | User | Crash
     deriving stock (Eq, Show, Enum, Bounded)
+
+{- | Why a child run's agent is gone: the child ran @state handover@ for
+this reason, or the lead released it (@state record gone@), and why.
+-}
+data AgentGone
+    = HandoverBy HandoverReason
+    | Released OneLine
+    deriving stock (Eq, Show)
 
 -- | A harness session as its session-start hook saw it.
 data Session = Session
@@ -706,6 +720,7 @@ labelsOf = \case
     Restarted -> mempty
     WorkerHandedBack {} -> mempty
     AgentEnded {} -> mempty
+    Gone {} -> mempty
     Voided {} -> mempty
     WorktreeMoved {} -> mempty
     HandedOver {} -> mempty
@@ -769,6 +784,7 @@ isObservation = \case
     Restarted -> False
     WorkerHandedBack {} -> False
     AgentEnded {} -> False
+    Gone {} -> False
     Voided {} -> False
     WorktreeMoved {} -> False
     HandedOver {} -> False

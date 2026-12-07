@@ -38,6 +38,7 @@ module State.Protocol.Advice (
     deliverMore,
     handsBack,
     atWorkName,
+    workerHandback,
     resumeFresh,
     deliverPrompt,
     ownAsk,
@@ -140,8 +141,10 @@ import State.Protocol.Record (
     capRecords,
     commandOption,
     extendOption,
+    failedCommand,
     fillWith,
     goes,
+    goneCommand,
     recordCommand,
     recordOption,
     sliceAddUsage,
@@ -189,6 +192,7 @@ import State.Run.Ask (
  )
 import State.Run.Ask qualified as Ask
 import State.Run.Codec (
+    handoverReasonText,
     reasonText,
     stopText,
     stopToken,
@@ -199,6 +203,7 @@ import State.Run.Codec (
     waitingText,
  )
 import State.Run.Event (
+    AgentGone (..),
     AgentRole (..),
     Asker (Itself, Subagent),
     Asking (..),
@@ -1213,19 +1218,19 @@ atOnce at ended state =
         , Just task <- [Task.childTask here c.child.run]
         ]
             <> lost
-    -- A message reaches only an agent of this session: one a restart lost takes a fresh agent.
-    answered c task reply = case c.agent of
-        Work.InSession -> Resume c.child.run ("with " <> reply)
-        Work.LostAtRestart ->
+    -- A message reaches only a living agent of this session: one lost or gone takes a fresh agent.
+    answered c task reply = case agentLost c.agent of
+        Nothing -> Resume c.child.run ("with " <> reply)
+        Just why ->
             resumeFresh
                 c.child.run
-                "lost at a restart"
+                why
                 (taskRole task)
                 ("with its spawn prompt and " <> reply)
     here = fanIn state.fans at
     waiting = Work.waiting Task.kind here
     {- A child that never handed back and has no agent lost it at a restart,
-    or was reopened: a fresh one resumes its run. -}
+    its agent is gone, or it was reopened: a fresh one resumes its run. -}
     lost =
         [ ( task.id
           , resumeFresh
@@ -1241,9 +1246,24 @@ atOnce at ended state =
     retryable task =
         if Work.retryLeft Task.kind (fuelOf state) here task then Just task else Nothing
 
--- | Why an orphaned child takes a fresh agent: its lead reopened it, or a restart lost its own.
+{- | Why an orphaned child takes a fresh agent: its lead reopened it, a
+restart lost its own, or its own is gone.
+-}
 orphanedText :: Work.ChildRun -> Text
-orphanedText c = if Work.reopened c then "reopened" else "lost at a restart"
+orphanedText c = case (Work.reopened c, agentLost c.agent) of
+    (True, _) -> "reopened"
+    (False, Just why) -> why
+    {- An agent of this session at a node no worker holds: its task was set
+    aside, then moved on. Its agent may live, so a fresh one is the safe resume. -}
+    (False, Nothing) -> "lost at a restart"
+
+-- | Why a child's agent no longer lives, as its fresh agent's line says; none while it does.
+agentLost :: Work.ChildAgent -> Maybe Text
+agentLost = \case
+    Work.InSession -> Nothing
+    Work.LostAtRestart -> Just "lost at a restart"
+    Work.Gone (HandoverBy reason) -> Just ("handed over (" <> handoverReasonText reason <> ")")
+    Work.Gone (Released why) -> Just ("released: " <> oneLineText why)
 
 -- | The role whose agent works on the task: its flow's lead.
 taskRole :: Task -> AgentRole
@@ -1478,11 +1498,7 @@ closingWidth = 120
 
 -- | The command that pipes a slice's worker's hand-back in by hand.
 pipeHandback :: SliceId -> Text
-pipeHandback slice =
-    "state handback "
-        <> roleText Slice.kind.worker
-        <> " --slice "
-        <> sliceIdText slice
+pipeHandback slice = handbackCommand Slice.kind.worker (OnSlice slice)
 
 {- | A slice as the lead reads it: at @slice@ (@drawing@), what it waits
 on; past it, where it stands, in words. A version shows only once a change
@@ -1937,6 +1953,18 @@ atWorkName :: Relay.AtWork -> Text
 atWorkName = \case
     Relay.WorkerAtWork worker -> workerNamed worker
     Relay.ChildLeadAtWork task -> "task " <> taskIdText task
+
+-- | The command that pipes a worker's hand-back in by hand: its role, and the node its brief names.
+workerHandback :: Worker -> Text
+workerHandback worker = handbackCommand worker.role worker.node
+
+-- | The command that pipes a role's hand-back in by hand, for the node its brief names.
+handbackCommand :: AgentRole -> WorkerNode -> Text
+handbackCommand role node =
+    "state handback " <> roleText role <> case node of
+        OnSlice slice -> " --slice " <> sliceIdText slice
+        OnReviewer reviewer -> " --reviewer " <> reviewerIdText reviewer
+        OnNoNode -> ""
 
 -- | A worker as the advice names it: its role, then 'workerName'.
 workerNamed :: Worker -> Text
@@ -2456,7 +2484,8 @@ seededLines fuel = \case
 
 {- | The one line that says how to record by hand what a hook missed: the
 worker's spawn when the step names the command that records it, then its
-hand-back, piped into @state handback@ with its role as given. Each command
+hand-back, piped into @state handback@ with its role as given, or a FAILED
+line piped there for a worker that died with none. Each command
 goes through @code@: the advice prints it bare, a skill as a code span
 ('State.Cli.Render.hooksRule').
 
@@ -2481,13 +2510,22 @@ missedHook code spawn role =
         "at its hand-back, if you recorded its spawn by hand or "
             <> code "state next"
             <> " still counts it running, pipe it into "
-            <> code ("state handback " <> role)
+            <> code handback
+            <> ", or "
+            <> code (failedCommand handback)
+            <> " if it died with none"
+    handback = "state handback " <> role
 
--- | 'missedHook' for any step's worker, where a child run's own init records its spawn.
+{- | 'missedHook' for any step's worker, where a child run's own init records
+its spawn. A child run's dead agent is released, not failed: a FAILED line
+would record a hand-back, so the child gets no RESUME and a retry spends a try.
+-}
 missedStepHook :: (Text -> Text) -> Text
 missedStepHook code =
     missedHook code (Just "state record <step>.spawned") "<role>"
-        <> "; a child run's init records its own spawn"
+        <> "; a child run's init records its own spawn, and a child run whose agent died with none takes "
+        <> code (goneCommand "<child run>")
+        <> ", never FAILED"
 
 -- | A role after its indefinite article, by the role's first letter: @an implementer@, @a fixer@.
 withArticle :: Text -> Text

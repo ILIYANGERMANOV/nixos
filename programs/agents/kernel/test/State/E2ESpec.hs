@@ -4133,6 +4133,29 @@ spec = describe "the state binary" $ do
                         loggedTypes bin repo `shouldReturnContaining` ["handed_back"]
                         (hooked, after) `shouldBe` ([], once)
 
+                it
+                    "record a child engineer's handover in its parent's log, whose next resumes it as a fresh engineer"
+                    $ \repo -> do
+                        (engineer, w1) <- childEngineer bin hookBin repo
+
+                        said <-
+                            succeeded
+                                =<< state
+                                    bin
+                                    w1
+                                    ["handover", "--reason", "user", "--summary", "s", "--next", "go on"]
+                        -- The hand-back the handover prints, recorded by the parent's hook.
+                        let handback =
+                                take 2 (drop 1 (dropWhile (not . Text.isPrefixOf "hand back these lines") said))
+                        _ <-
+                            succeeded
+                                =<< hook hookBin repo "handback" (reportedBy repo engineer (Text.unlines handback))
+                        advised <- succeeded =<< state bin repo ["next"]
+
+                        loggedTypes bin repo `shouldReturnContaining` ["gone"]
+                        take 1 advised
+                            `shouldSatisfy` mentions "handed over (user): a fresh engineer with its spawn prompt"
+
             describe "route each agent's state calls to its run" $ do
                 it
                     "deny a child engineer's state call from its parent's checkout, naming the cd to its own worktree"

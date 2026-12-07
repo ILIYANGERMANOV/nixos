@@ -779,6 +779,7 @@ runStart = \case
     Spawning _ -> Nothing
     Spawned _ -> Nothing
     Resumed _ _ -> Nothing
+    Gone _ _ -> Nothing
     HandedBack {} -> Nothing
     TaskMoved _ _ -> Nothing
     Held _ _ -> Nothing
@@ -841,6 +842,7 @@ outcomeOf = \case
     Spawning _ -> Nothing
     Spawned _ -> Nothing
     Resumed _ _ -> Nothing
+    Gone _ _ -> Nothing
     HandedBack {} -> Nothing
     TaskMoved _ _ -> Nothing
     Held _ _ -> Nothing
@@ -1018,6 +1020,10 @@ applyArm g state n = \case
             inFanAt holder.fan (Task.resumed (fuelOf state) (Stamp n) child) state
                 >>= reopened g n holder.fan
         Nothing -> inFanOf (fanAt state.at) (Task.resumed (fuelOf state) (Stamp n) child)
+    -- A child's agent gone: refused for an untasked child, as for a child no fan-out holds.
+    Gone child cause -> going $ case childFan state child of
+        Just fan -> inFanAt fan (Task.gone child cause) state
+        Nothing -> inFanOf (fanAt state.at) (Task.gone child cause)
     -- An untasked child hands back wherever the run is, as an agent child does.
     HandedBack child _ said -> going $ case (untaskedFan state child, childHolder state child) of
         (Just fan, _) -> inFanAt fan (Task.handedBack child said) state

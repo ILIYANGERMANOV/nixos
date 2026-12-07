@@ -21,7 +21,8 @@ lead's part of that log.
 - From the warning you are in handover mode. A `state handover` refused
   while agents are at work is expected, not a gap: follow the drain line
   `state next` prints, let the agents at work hand back and record them,
-  then rerun it.
+  or release one that ended without a hand-back by its fix line, then rerun
+  it.
 
 At a context handover, `state handover` first prints the index your successor
 loads. A user or crash handover does not. Promote what it must read and demote

@@ -122,6 +122,7 @@ import State.Run.Codec (
     watchdogWaitOf,
  )
 import State.Run.Event (
+    AgentGone (..),
     AgentId (..),
     AgentRole (..),
     AnyOutcome,
@@ -425,6 +426,7 @@ eventData = \case
     Spawned child -> spawnedData child
     Spawning ref -> taskRefData ref
     Resumed child ref -> "child" .= runIdText child <> foldMap taskRefData ref
+    Gone child cause -> "child" .= runIdText child <> goneData cause
     HandedBack child ref said -> "child" .= runIdText child <> foldMap taskRefData ref <> saidData said
     TaskMoved ref moved -> taskRefData ref <> pair "state" (taskStateEncoding moved)
     Held ref url -> taskRefData ref <> urlData url
@@ -566,6 +568,7 @@ eventOf kind obj = case kind of
     "spawned" -> Spawned <$> spawnedOf obj
     "spawning" -> Spawning <$> taskRefOf obj
     "resumed" -> Resumed <$> childOf obj <*> childTaskRefOf obj
+    "gone" -> Gone <$> childOf obj <*> goneOf obj
     "handed_back" -> HandedBack <$> childOf obj <*> childTaskRefOf obj <*> saidOf obj
     "task" -> TaskMoved <$> taskRefOf obj <*> (obj .: "state" >>= taskStateOf)
     "held" -> Held <$> taskRefOf obj <*> urlOf obj
@@ -1024,6 +1027,21 @@ spawnedOf obj =
                 other -> unknownCase "spawned kind" other
             )
         <*> obj .: "worktree"
+
+-- | The event is the union, by what ended the child's agent: each kind its own key.
+goneData :: AgentGone -> Series
+goneData = \case
+    HandoverBy reason -> tag "handed_over" <> "handover" .= handoverReasonText reason
+    Released why -> tag "released" <> "why" .= oneLineText why
+
+goneOf :: Object -> Parser AgentGone
+goneOf obj =
+    obj .: "kind" >>= \case
+        "handed_over" ->
+            HandoverBy
+                <$> (obj .: "handover" >>= named "handover reason" (parseByName handoverReasonText))
+        "released" -> Released <$> oneLineAt "why" obj
+        other -> unknownCase "gone kind" other
 
 -- | The event is the union, by how the child's hand-back ended its work.
 saidData :: Said -> Series
