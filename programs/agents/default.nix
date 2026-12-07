@@ -72,13 +72,7 @@ let
       ./profiles
       ./flows/steps.nix
     ];
-    allowed = [
-      {
-        file = ./skills/custom/10x-engineer/references/brief.md;
-        phrase = "the stop rule paragraph from `## The stop rule` in ~/.claude/skills/engineer/references/blockers.md";
-        task = "p14";
-      }
-    ];
+    allowed = [ ];
   };
   # Each profile's readers may read base's skills and its own. The shared
   # prose runs in every flavor, so it is base's reader: its fragments,
@@ -211,14 +205,6 @@ let
       # Restatements in files a later #612 task rewrites; that task drops its
       # entries, and a stale one throws.
       allowed = [
-        {
-          file = ./skills/custom/10x-engineer/references/brief.md;
-          phrases = [
-            phrase.handbackWords
-            phrase.handbackCap
-          ];
-          task = "p14";
-        }
         {
           file = ./skills/custom/android/SKILL.md;
           phrases = [ phrase.longCheck ];

@@ -16,6 +16,13 @@ lead's part of that log.
 
 ## Handover
 
+- Hand over for context only at the context guard's warning: before it,
+  keep leading and never run `state handover --reason context`.
+- From the warning you are in handover mode. A `state handover` refused
+  while agents are at work is expected, not a gap: spawn no new work (a
+  researcher at most), let the agents at work hand back and record them,
+  then rerun it.
+
 At a context handover, `state handover` first prints the index your successor
 loads. A user or crash handover does not. Promote what it must read and demote
 what went stale: `state retier <seq> --tier <t>`. `<seq>` is the bare number

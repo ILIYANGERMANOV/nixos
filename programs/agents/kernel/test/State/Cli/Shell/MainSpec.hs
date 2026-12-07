@@ -364,13 +364,13 @@ spec = describe "state over the doubles" $ do
                 editLog
                     world
                     (appendEventAfter 60 (Observed (AgentErrored Main RateLimited "limit")))
-                [limited] <- map (.ts) . take 1 . reverse <$> logged world
+                [stoppedAt] <- map (.ts) . take 1 . reverse <$> logged world
 
                 advice <- succeeded =<< state world ["next"]
 
                 filter ("usage limit" `Text.isInfixOf`) advice
                     `shouldBe` [ "  a usage limit stopped the lead at "
-                                    <> timeText limited
+                                    <> timeText stoppedAt
                                     <> "; go on with the step below"
                                ]
 
