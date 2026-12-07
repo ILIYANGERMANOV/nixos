@@ -97,11 +97,7 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                             <> " && state next"
                         )
                     )
-            let fixes =
-                    [ fix
-                    | line <- maybe [] Text.lines (denialOf said)
-                    , Just fix <- [Text.stripPrefix "fix: " line]
-                    ]
+            let fixes = fixLines (maybe [] Text.lines (denialOf said))
             fixes
                 `shouldBe` [ "cd /elsewhere && state init --notes /notes  # run state init alone: it binds you only when its call succeeds; then follow the lines it prints"
                            ]

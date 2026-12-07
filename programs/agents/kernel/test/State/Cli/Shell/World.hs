@@ -17,6 +17,7 @@ module State.Cli.Shell.World (
     askedQId,
     askedWithAdvice,
     fixesOf,
+    fixLines,
     refusal,
     ranAsWritten,
     ranFilled,
@@ -395,13 +396,15 @@ refusal world input argv = do
     ran <- stateIn world input argv
     case (ran.code, ran.err) of
         (2, said : printed)
-            | fixes@(_ : _) <-
-                [fix | line <- printed, Just fix <- [Text.stripPrefix "fix: " line]] ->
-                pure (said, fixes)
+            | fixes@(_ : _) <- fixLines printed -> pure (said, fixes)
         _ ->
             ("", [])
                 <$ expectationFailure
                     ("not refused with a fix: " <> show (argv, ran.code, ran.err))
+
+-- | The fix lines among a refusal's lines, each as written.
+fixLines :: [Text] -> [Text]
+fixLines printed = [fix | line <- printed, Just fix <- [Text.stripPrefix "fix: " line]]
 
 ranAsWritten :: IORef World -> Text -> IO ()
 ranAsWritten world = ranFilled world filler
