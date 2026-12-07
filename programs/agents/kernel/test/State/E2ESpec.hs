@@ -5707,7 +5707,8 @@ withRepo test = withSystemTempDirectory "state-e2e" $ \root -> do
             , ("GIT_COMMITTER_NAME", "e2e")
             , ("GIT_COMMITTER_EMAIL", "e2e@example.com")
             ]
-        -- An agent session running the suite exports these; a test needing one sets it with `exporting`.
+        -- An agent session running the suite exports these; a test needing
+        -- one sets it with `exporting`.
         outer = ["AGENT_RELAY", "STATE_SESSION", "AGENT_CONTEXT_LIMITS"]
         repo =
             Repo
