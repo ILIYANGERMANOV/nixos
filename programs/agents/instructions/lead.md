@@ -84,15 +84,18 @@ costs rework, tech debt and bugs.
 - Never send new scope to a large agent: start a fresh one.
 - The prompt cache expires after about 5 minutes idle. Never resume a large
   agent after a gap; spawn a fresh one from a summary.
-- Wait on a pull request's CI without blocking: after your final push, call
-  `subscribe_pr_activity` if not yet subscribed and end your turn, so CI
-  results wake you. An event
-  for a commit that is not the branch head, or for your own action (your
-  push, `ready_for_review`), needs nothing: end the turn without a tool call.
-  Where subscribing is unavailable or refused, run `gh pr checks <n> --watch`
-  as a background Bash command (`run_in_background`) instead, with no `sleep`
-  in front, even right after a push; it exits 8 while checks are pending,
-  which is not a failure.
+- Wait on a pull request's CI without blocking, as a top-level lead only: a
+  subagent hands back and its caller waits. After your final push, run
+  `pr-ci-wait <url>` as a background shell task, with no `sleep` in front,
+  and end your turn. A backend without background tasks runs it in the
+  foreground. It always ends, and its last line `ci: <outcome> <url>` says
+  what to do:
+  - `green` or `red`: record it as your flow says.
+  - `conflicting`: no CI runs. Bring the base in, push, and wait again.
+  - `no-checks`: going on without CI needs a recorded answer or ruling, else
+    ask.
+  - `timeout`, or no `ci:` line: run it again.
+  - `merged` or `closed`: the PR is done; go on as your flow says.
 - Fanning out in parallel, launch one agent first and the rest after it, so
   they share its cached prefix.
 - `CLAUDE.md` is already in your context: read it only to edit it. For

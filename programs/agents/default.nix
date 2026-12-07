@@ -7,6 +7,9 @@
   # programs/haskell, whose mkPackage gives the kernel its dev tooling. An
   # argument: its scripts' shell-check is not the agent frontend's to reach.
   haskell,
+  # programs/shell-check, which builds the agents' own scripts. An argument for
+  # the same reason as `haskell`.
+  shellCheck,
   # name -> decrypted-file path, for the secrets THIS host provides. Paths only,
   # never values. A server or secret file whose secret is absent is dropped.
   secrets ? { },
@@ -142,7 +145,7 @@ let
         gitShow = "`git show <ref>:";
         readCap = "up to ${toString (limits.readBytes / 1024)}KB";
         recordGap = "state record gap";
-        subscribe = "`subscribe_pr_activity`";
+        ciWait = "`pr-ci-wait <url>`";
         blocksMerge = "blocks the merge";
         fakeProof = "fake proof";
         delegated = "delegated";
@@ -183,7 +186,7 @@ let
         }
         {
           owner = ./instructions/lead.md;
-          phrases = [ phrase.subscribe ];
+          phrases = [ phrase.ciWait ];
         }
         {
           owner = ./skills/custom/pragmatic-review/references/bar.md;
@@ -204,11 +207,6 @@ let
       # entries, and a stale one throws.
       allowed = [
         {
-          file = ./skills/custom/10x-engineer/SKILL.md;
-          phrases = [ phrase.subscribe ];
-          task = "p14";
-        }
-        {
           file = ./skills/custom/10x-engineer/references/brief.md;
           phrases = [
             phrase.handbackWords
@@ -225,11 +223,6 @@ let
           file = ./skills/custom/architect/SKILL.md;
           phrases = [ phrase.gitShow ];
           task = "p12";
-        }
-        {
-          file = ./skills/custom/engineer/SKILL.md;
-          phrases = [ phrase.subscribe ];
-          task = "p13";
         }
         {
           file = ./skills/custom/pragmatic-review/SKILL.md;
@@ -341,6 +334,8 @@ let
   };
   # `vale-house`: vale with the house style for agent prose, on PATH beside `ctx`.
   vale-house = import ./vale { inherit pkgs; };
+  # `pr-ci-wait`: the lead's CI wait on a PR, on PATH beside `ctx`.
+  pr-ci-wait = import ./pr-ci-wait { inherit pkgs shellCheck; };
   profiles = import ./profiles {
     inherit (profileLib) mkProfile;
     inherit
@@ -352,6 +347,7 @@ let
       ctx
       state
       vale-house
+      pr-ci-wait
       ;
     inherit (pkgs) ast-grep;
   };

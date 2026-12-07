@@ -257,8 +257,8 @@ the user's yes: at the Engineers cap, `state next` asks to extend.
      only `state rule`, with its why and cost, `--important` on a dangerous
      one, as `~/.claude/skills/engineer/references/blockers.md` lists. Your
      own `discuss` questions still go to the user.
-   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Run the
-     one CI matches as printed, from your worktree (`cd <its worktree> &&
+   - **CI.** Its `AWAIT ci` hand-back prints `Parent runs:` lines. Wait on
+     its PR as your instructions' CI wait says, then run the one CI matches as printed, from your worktree (`cd <its worktree> &&
      state record await_ci.green`, or `await_ci.red <check>...`), then `cd`
      back. Then resume the child: SendMessage it, or past about an idle
      hour a fresh `engineer` agent with its spawn prompt, saying "CI
