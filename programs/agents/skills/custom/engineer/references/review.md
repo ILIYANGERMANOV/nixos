@@ -58,9 +58,9 @@ action. Choose the rows worth fixing, and record each live requirement's
 verdict, `--verdict R<n>=met|not-met|unverified`, or the pick is refused.
 
 **At every pick**, every surviving house-rule row is fixed, or the reason for
-leaving it goes in the PR body. When your Re-reviews row fixes only blockers
-(security, irreversible damage, broken code), the first pick's `--row`
-keeps only those. Final rows says where every other row goes. A Not met
+leaving it goes in the PR body. When your Re-reviews row says blockers and Not
+met fixed only, the first pick's `--row` keeps only the blockers (security,
+irreversible damage, broken code). Final rows says where every other row goes. A Not met
 verdict never goes there: `Not met always` below.
 
 A row's `--row <label>` is a short slug you give its finding, such as
@@ -75,8 +75,8 @@ record no row, security included. A re-plan's round 1 finds the rows again.
 
 The loop's one exit, at every Fuel. At describe, one pr-describer gets R0
 and the last review's chosen rows, and nothing reviews it. Of those rows it fixes what is safe and
-small. Security rows are always fixed. When your Re-reviews row fixes
-blockers and Not met only, it fixes only those. Every other surviving
+small. Security rows are always fixed. Under a limited Re-reviews row,
+it fixes only what Picking rows keeps. Every other surviving
 house-rule or Major row left for later becomes a follow-up issue, linked in `## Follow-ups`. One ruled won't-fix goes in
 `Known gaps`, with the reason. The fix's size
 decides fix or record, never drop. A row that blocks the feature is a question.
