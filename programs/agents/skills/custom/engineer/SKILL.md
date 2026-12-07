@@ -83,8 +83,9 @@ who owns each decision.
   what matters, then `state handover --reason context --summary "<s>" --next
   "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did. Then run the whole
   `RUN` line the handover ends with in Bash, as written: it launches the
-  successor. Only when it ends with no launch line, hand back, or with no
-  parent tell the user `/engineer resume <run>`.
+  successor. Only when it ends with no launch line: under a parent the
+  kernel records the handover in the parent, so hand back; with no parent
+  tell the user `/engineer resume <run>`.
 - **Stuck guard.** The same failing check or the same review row in 2 rounds
   in a row, whatever the commit, is stuck: `state ask --kind Stuck "<check or
   row>"`. It covers the review loop, the CI fix, refactor in this PR and a
