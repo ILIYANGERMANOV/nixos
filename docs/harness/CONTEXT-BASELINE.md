@@ -1,8 +1,14 @@
 # Context baseline: first-turn tokens per job
 
-The "before" numbers for issue #612: how large each agent's context is
-on its first API call, per job. A later change to briefs, roles or
-instructions is measured against this table.
+The "before" numbers for issue [#612][i612]: how large each agent's
+context is on its first API call, per job. A later change to briefs,
+roles or instructions is measured against this table.
+
+- [Static start context, before and after](#static-start-context-before-and-after)
+  compares the files each agent loads at start, before and after the
+  prose epic.
+- [PROSE-GAPS-612.md](PROSE-GAPS-612.md) is the epic's prose gaps
+  ledger: what happened to each gap.
 
 ## How it was taken
 
@@ -99,3 +105,115 @@ before and after a date.
 | `probe-stopped` | 1 | 3k | 3k | 0 | 0 | 3k |
 | `unknown` | 1 | 25k | 25k | 0 | 2k | 23k |
 | `web-fetch` | 1 | 4k | 4k | 0 | 0 | 4k |
+
+## Static start context, before and after
+
+The size of the files each agent loads at start, built from the config
+at two revs. Measured on `2026-12-07` (ISO 8601).
+
+| | |
+|---|---|
+| Before | `aaf67e57`, the config m1's table above ran |
+| After | epic/prose `288336d6`, the prose epic with every task merged but m2; m2's own edits change no row |
+| Source | `.#checks.x86_64-linux.claude-config.report` at each rev, the report `just skill-budget` prints |
+
+- **Unit**: tokens as `ceil(bytes / 4)` of the built files. Bytes / 4
+  undercounts Claude's tokenizer, more so on code and tables. Read the
+  deltas, not the absolute values.
+- **Role**: what one subagent role loads: the instructions every role
+  shares, its own role file and the SKILL.md of each skill it preloads.
+- **Lead flavor**: a lead's `~/.claude/CLAUDE.md` plus its skill
+  listing.
+- Left out: tool schemas, the base system prompt, the brief and the
+  agent frontmatter (75 tokens or less each). Tool schema cuts, such as
+  [t1][p629], do not show here.
+
+Method change in [`639c2c35`][c639]: the report split the instructions
+every role shares into its own `shared` line.
+
+- Before, a role's row was shared instructions + role file + preloaded
+  skills + the references it reads. Only `reviewer` and `review-lead`
+  had reads, so their before rows count more than their after rows.
+- After, a role's row is role file + preloaded skills. The table below
+  adds `shared` (1905) back.
+- So: before `<role>` against after `<role>` + `shared`.
+
+Not comparable with m1's transcript table above. That table is
+first-turn tokens from real sessions: it holds what this one leaves
+out. The transcript numbers after the epic deploys are
+[#757][i757]. A static snapshot checked in CI is [#755][i755].
+
+### Per role
+
+`new` is a role the epic added: it has no before row.
+
+| role | before | after | delta | change |
+|---|--:|--:|--:|--:|
+| `align-plan` | new | 7527 | | |
+| `blockers-reviewer` | new | 10649 | | |
+| `checker` | 1658 | 2211 | +553 | +33% |
+| `ci-fixer` | new | 7554 | | |
+| `data-model-reviewer` | new | 8984 | | |
+| `engineer` | 9702 | 11530 | +1828 | +19% |
+| `fixer` | 5200 | 7423 | +2223 | +43% |
+| `house-rules-reviewer` | new | 8795 | | |
+| `implementer` | 5361 | 7585 | +2224 | +41% |
+| `pr-describer` | new | 9751 | | |
+| `pr-simplifier` | new | 9600 | | |
+| `pr-visualizer` | new | 9509 | | |
+| `qa-evidence` | new | 7549 | | |
+| `qa-planner` | new | 8274 | | |
+| `qa-runner` | 4914 | 5523 | +609 | +12% |
+| `refactorer` | 7701 | 8679 | +978 | +13% |
+| `regressions-reviewer` | new | 9094 | | |
+| `requirement-reviewer` | new | 9595 | | |
+| `researcher` | 6257 | 7871 | +1614 | +26% |
+| `review-lead` | 13150 | 16589 | +3439 | +26% |
+| `reviewer` | 8801 | 8628 | -173 | -2% |
+| `scream-reviewer` | new | 8622 | | |
+| `simplify-plan` | new | 7511 | | |
+| `skill-dry-run` | new | 7639 | | |
+| `spike` | new | 7724 | | |
+| `standards-plan` | new | 8624 | | |
+| `tenx-audit` | new | 7535 | | |
+| `tests-reviewer` | new | 9460 | | |
+
+The repository's own `CLAUDE.md`, which every agent here loads: 1823
+before, 1816 after.
+
+### Per lead flavor
+
+| flavor | before | after | delta | change |
+|---|--:|--:|--:|--:|
+| `claude` | 8062 | 8754 | +692 | +9% |
+| `claude-all` | 8062 | 8754 | +692 | +9% |
+| `claude-factory` | 8549 | 9099 | +550 | +6% |
+| `claude-ts` | 8062 | 8754 | +692 | +9% |
+| `claude-web-ui` | 8062 | 8754 | +692 | +9% |
+
+Parts, before to after:
+
+- Instructions: 6621 to 8021; `claude-factory` 7019 to 8366.
+- Skill listing: 1441 to 733; `claude-factory` 1530 to 733.
+
+### Reading it
+
+- Static start context grew for every role that existed before, except
+  `reviewer`. Leads grew 6-9%: the skill listing halved, the
+  instructions grew more.
+- These are files, not sessions. Whether an agent's first turn got
+  smaller overall is [#757][i757]'s question.
+
+### Regenerate
+
+```sh
+nix build --no-link --print-out-paths \
+  "git+file://$PWD?rev=<rev>#checks.x86_64-linux.claude-config.report" |
+  xargs cat
+```
+
+[i612]: https://github.com/ILIYANGERMANOV/nixos/issues/612
+[i755]: https://github.com/ILIYANGERMANOV/nixos/issues/755
+[i757]: https://github.com/ILIYANGERMANOV/nixos/issues/757
+[p629]: https://github.com/ILIYANGERMANOV/nixos/pull/629
+[c639]: https://github.com/ILIYANGERMANOV/nixos/commit/639c2c35
