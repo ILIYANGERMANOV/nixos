@@ -746,7 +746,7 @@ eventOf kind obj = case kind of
         fmap Observed $
             ItemLoaded
                 <$> (obj .: "seq" >>= ijsonNatural)
-                <*> (obj .: "tokens" >>= ijsonNatural)
+                <*> tokensAt
     "hard_stop_crossed" -> SelfResumed . HardStopCrossed <$> tokensAt
     "drain_started" -> SelfResumed . DrainStarted <$> tokensAt
     "spawn_refused" ->
@@ -779,7 +779,7 @@ eventOf kind obj = case kind of
     nonBlankAt key = obj .: key >>= named "non-blank line" Artifact.parseNonBlank
     prUri = obj .: "pr_url" >>= named "absolute URI" parseUri
     tokensAt = Tokens <$> (obj .: "tokens" >>= ijsonNatural)
-    inputTokensAt = obj .: "input_tokens" >>= ijsonNatural
+    inputTokensAt = Tokens <$> (obj .: "input_tokens" >>= ijsonNatural)
 
 {- | Keyed by the event names the layers give each outcome, so a renamed
 outcome changes the wire with it. A step inside a scope logs its outcome
@@ -860,9 +860,9 @@ observationData = \case
         "decision" .= decisionText decision
             <> "reason" .= decisionReasonText decision
             <> "quiet_seconds" .= quiet.quietSeconds
-    HandoverContext tokens -> "input_tokens" .= tokens
-    ResumeContext tokens -> "input_tokens" .= tokens
-    ItemLoaded item tokens -> "seq" .= item <> "tokens" .= tokens
+    HandoverContext tokens -> "input_tokens" .= tokens.tokenCount
+    ResumeContext tokens -> "input_tokens" .= tokens.tokenCount
+    ItemLoaded item tokens -> "seq" .= item <> "tokens" .= tokens.tokenCount
   where
     agentData = \case
         Main -> mempty

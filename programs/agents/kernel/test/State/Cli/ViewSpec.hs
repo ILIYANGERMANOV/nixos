@@ -61,6 +61,7 @@ import State.Run.Observation (
     SessionEndReason (..),
  )
 import State.Run.RunGen (forkGraph, g, happyPath, loadSteps, runAt, toSlice)
+import State.Run.SelfResume (Tokens (..))
 import State.Run.Tier (Tier (..))
 import State.Step.Build (Outcome (SliceDone))
 import State.Step.Catalog (outcome)
@@ -202,9 +203,9 @@ spec = describe "the texts that need no run" $ do
         it "lists the context sizes and the loaded items it observed" $ do
             let events =
                     [ fuelSet Balanced
-                    , Observed (HandoverContext 312480)
-                    , Observed (ResumeContext 41210)
-                    , Observed (ItemLoaded 2 2304)
+                    , Observed (HandoverContext (Tokens 312480))
+                    , Observed (ResumeContext (Tokens 41210))
+                    , Observed (ItemLoaded 2 (Tokens 2304))
                     ]
             showRun steps g (runAt events) (toList (logOf (started :| events)))
                 `shouldSatisfy` Text.isInfixOf

@@ -234,10 +234,12 @@ contextCalls steps = \case
 run's kept lines: the context it handed over at, its successor's when it
 took the run up, and the indexed items it loaded.
 
-The handover's is logged once after a @handed_over@, so a refused handover
-logs nothing. A resume's is logged once after the session's own claim of
-the run: the size at session start, before the packet lands, as the call
-that prints it was sent without it.
+Both are told only to the session whose claim of the run is the latest.
+The handover's is logged once after a @handed_over@ since that claim, so a
+refused handover logs nothing, nor a predecessor's handover read as the
+caller's. A resume's is logged once after the claim: the size at session
+start, before the packet lands, as the call that prints it was sent
+without it.
 -}
 contextObserved ::
     Steps ->
@@ -247,26 +249,33 @@ contextObserved ::
     Called ->
     Tokens ->
     [Observation]
-contextObserved steps session state logged called (Tokens tokens) =
+contextObserved steps session state logged called tokens =
     [ HandoverContext tokens
     | HandoverCall `elem` calls
+    , claim <- own
     , Just handedOver <-
-        [lastMaybe [line.seq | line <- logged, HandedOver _ <- [line.event]]]
+        [ lastMaybe
+            [ line.seq
+            | line <- logged
+            , line.seq > claim.seq
+            , HandedOver _ <- [line.event]
+            ]
+        ]
     , noneSince handedOver (HandoverContext tokens)
     ]
         <> [ ResumeContext tokens
            | ResumeCall `elem` calls
-           , Just claim <- [latestClaim logged]
-           , Just claim.session == session
+           , claim <- own
            , noneSince claim.seq (ResumeContext tokens)
            ]
-        <> [ ItemLoaded (itemSeq item.ref) cost.tokenCount
+        <> [ ItemLoaded (itemSeq item.ref) cost
            | LoadCall `elem` calls
            , item <- loadedItems steps state.run (Packet.index state.tiers logged) called
            , Sized cost <- [item.cost]
            ]
   where
     calls = contextCalls steps called
+    own = [claim | Just claim <- [latestClaim logged], Just claim.session == session]
     -- No observation of this one's type was logged after this seq.
     noneSince from seen =
         null

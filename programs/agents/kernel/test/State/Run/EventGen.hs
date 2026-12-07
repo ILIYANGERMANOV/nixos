@@ -356,9 +356,9 @@ genObservation =
         , WatchdogWaited <$> genWatchdogWait
         , WakeArmed <$> genQuiet
         , WakeChecked <$> genWakeDecision <*> genQuiet
-        , HandoverContext <$> genIJsonNatural
-        , ResumeContext <$> genIJsonNatural
-        , ItemLoaded <$> genIJsonNatural <*> genIJsonNatural
+        , HandoverContext <$> genTokens
+        , ResumeContext <$> genTokens
+        , ItemLoaded <$> genIJsonNatural <*> genTokens
         ]
 
 -- | Any wake decision, of every case.
@@ -384,8 +384,10 @@ genSelfResume =
         , RelayRefused <$> Gen.enumBounded
         , pure PredecessorEnded
         ]
-  where
-    genTokens = Tokens <$> Gen.integral (Range.linear 0 2000000)
+
+-- | Any context size, up to two million tokens.
+genTokens :: Gen Tokens
+genTokens = Tokens <$> Gen.integral (Range.linear 0 2000000)
 
 {- | A wait from and to these times, of this many failed attempts, the last
 with this HTTP status: a test's own, so a bad one is the test's bug.

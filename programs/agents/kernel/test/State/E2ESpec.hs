@@ -3287,7 +3287,7 @@ spec = describe "the state binary" $ do
             it
                 "log the lead's context at its handover and its successor's at its resume, once each, with no limits set"
                 $ \repo -> do
-                    run <- goalRun bin repo
+                    run <- boundGoalRun bin hookBin repo
                     let handover = "state handover --reason context --summary s --next \"go on\""
                         resume = "state init --resume " <> Text.unpack run
                     -- As a refused handover's would: no handed_over logged yet.
@@ -3304,24 +3304,22 @@ spec = describe "the state binary" $ do
                                 bin
                                 repo
                                 ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
-                    for_ [1, 2 :: Int] $ \_ ->
+                    -- A call told twice, then a new call of the same command.
+                    for_ ["h1", "h1", "h2"] $ \call ->
                         succeeded
                             =<< hook
                                 hookBin
                                 repo
                                 "context"
-                                (leadCalled "s1" repo "h1" "shell" (commandInput handover) 150000)
-                    printed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
-                    _ <-
-                        succeeded
-                            =<< hook hookBin repo "bind" (ranShellIn "s2" repo Null resume printed)
-                    for_ [1, 2 :: Int] $ \_ ->
+                                (leadCalled "s1" repo call "shell" (commandInput handover) 150000)
+                    _ <- resumedBy "s2" bin hookBin repo run
+                    for_ ["r1", "r1", "r2"] $ \call ->
                         succeeded
                             =<< hook
                                 hookBin
                                 repo
                                 "context"
-                                (leadCalled "s2" repo "r1" "shell" (commandInput resume) 20000)
+                                (leadCalled "s2" repo call "shell" (commandInput resume) 20000)
                     shown <- succeeded =<< state bin repo ["show"]
                     rows <-
                         succeeded
@@ -3333,11 +3331,76 @@ spec = describe "the state binary" $ do
                                 ]
                     (filter (Text.isInfixOf "context at ") shown, rows)
                         `shouldBe` (
-                                       [ "  4 context at handover: 150000 tokens"
-                                       , "  6 context at resume: 20000 tokens"
+                                       [ "  5 context at handover: 150000 tokens"
+                                       , "  7 context at resume: 20000 tokens"
                                        ]
                                    , ["type\ttokens", "handover_context\t150000", "resume_context\t20000"]
                                    )
+
+            it
+                "log no context at a successor's handover when only its predecessor's handover logged"
+                $ \repo -> do
+                    run <- boundGoalRun bin hookBin repo
+                    let handover = "state handover --reason context --summary s --next \"go on\""
+                    -- s1 hands over, its context hook missed.
+                    _ <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    _ <- resumedBy "s2" bin hookBin repo run
+                    -- As s2's refused handover would: no handed_over of its own.
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "context"
+                                (leadCalled "s2" repo "h1" "shell" (commandInput handover) 90000)
+                    eventsOf ["handover_context"] repo run `shouldReturn` []
+
+            it
+                "log a successor's context at a plain state resume"
+                $ \repo -> do
+                    run <- boundGoalRun bin hookBin repo
+                    _ <-
+                        succeeded
+                            =<< state
+                                bin
+                                repo
+                                ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    _ <- resumedBy "s2" bin hookBin repo run
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "context"
+                                (leadCalled "s2" repo "r1" "shell" (commandInput "state resume") 20000)
+                    eventsOf ["resume_context"] repo run
+                        `shouldReturn` [("resume_context", object ["input_tokens" .= (20000 :: Int)])]
+
+            it
+                "log an artifact show of a stored file's seq as its load"
+                $ \repo -> do
+                    run <- goalRun bin repo
+                    let plan = repo.notes </> "plan.md"
+                    writeFile plan (replicate 400 'p')
+                    seq' <- (+ 1) <$> logLines bin repo
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["artifact", plan, "--kind", "notes", "--tier", "useful"]
+                    let shown = "state artifact show " <> Text.unpack run <> ":" <> show seq'
+                    _ <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                repo
+                                "context"
+                                (leadCalled "s1" repo "a1" "shell" (commandInput shown) 90000)
+                    eventsOf ["item_loaded"] repo run
+                        `shouldReturn` [("item_loaded", object ["seq" .= seq', "tokens" .= (100 :: Int)])]
 
             it
                 "log a read of an indexed file as its load, and nothing for a file no item indexes"
@@ -4527,6 +4590,29 @@ leadCalled session repo call tool input tokens =
         , "output" .= object []
         , "context" .= object ["tokens" .= tokens]
         ]
+
+-- | 'goalRun', its @state init@ bound to the lead's session @s1@: the run's id.
+boundGoalRun :: FilePath -> FilePath -> Repo -> IO Text
+boundGoalRun bin hookBin repo =
+    initBound
+        bin
+        hookBin
+        repo
+        Null
+        repo
+        ["--notes", repo.notes, "--goal", "ship the fix"]
+
+{- | @state init --resume@ of this run by this session, bound to it by its
+hook: what it printed.
+-}
+resumedBy :: Text -> FilePath -> FilePath -> Repo -> Text -> IO [Text]
+resumedBy session bin hookBin repo run = do
+    printed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
+    let command = "state init --resume " <> Text.unpack run
+    _ <-
+        succeeded
+            =<< hook hookBin repo "bind" (ranShellIn session repo Null command printed)
+    pure printed
 
 -- | A shell call's input: its command.
 commandInput :: String -> Value
