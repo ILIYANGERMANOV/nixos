@@ -273,7 +273,7 @@ rec {
     inherit pkgs lib claude-code;
     mkTarget = seconds: (mkCodegen seconds).mkTarget;
     inherit wakeSleep;
-    inherit (agents) foldTargets;
+    inherit (agents) foldTargets homePathPattern;
     profile = factoryProfile;
     settings = lib.recursiveUpdate settings.base factoryExtraSettings;
     roleSources = factoryAgentSources;

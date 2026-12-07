@@ -3,6 +3,8 @@
 
 load ../../shell-check/test_helper
 
+# LEFTOVER stands in for programs/agents' homePathPattern, whose own hit and
+# miss cases are its check there: these tests pin the rewrite around it.
 setup() {
   export WORK="$BATS_TEST_TMPDIR"
   tree="$WORK/tree" out="$WORK/out"
@@ -10,7 +12,7 @@ setup() {
 }
 
 relocate() {
-  bash "$BATS_TEST_DIRNAME/relocate.sh" "$tree" "$out" .claude-kategory
+  bash "$BATS_TEST_DIRNAME/relocate.sh" "$tree" "$out" .claude-kategory LEFTOVER
 }
 
 @test "every known form of a ~/.claude path names the new dir" {
@@ -44,13 +46,13 @@ cat $HOME/.claude-kategory/agents/y.md' ]
   [ -w "$out/skills/a/scripts/run.sh" ]
 }
 
-@test "a form the rewrite does not know fails" {
-  echo 'cat ${HOME}/.claude/skills/x/SKILL.md' >"$tree/skills/a/SKILL.md"
+@test "a line the pattern hits fails and is shown" {
+  echo 'cat LEFTOVER/skills/x/SKILL.md' >"$tree/skills/a/SKILL.md"
 
   run relocate
 
   [ "$status" -eq 1 ]
-  [[ "$output" == *'${HOME}/.claude/skills'*'still name ~/.claude'* ]]
+  [[ "$output" == *'LEFTOVER/skills'*'still name ~/.claude'* ]]
 }
 
 @test "a tree naming no ~/.claude path is copied as it is" {
@@ -59,15 +61,6 @@ cat $HOME/.claude-kategory/agents/y.md' ]
   relocate
 
   [ "$(cat "$out/skills/a/SKILL.md")" = plain ]
-}
-
-@test "a Python home join naming .claude fails" {
-  echo 'root = os.path.join(os.environ["HOME"], ".claude", "projects")' >"$tree/skills/a/scripts/analyze.py"
-
-  run relocate
-
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'still name ~/.claude'* ]]
 }
 
 @test "a link that leads nowhere fails" {
