@@ -2808,7 +2808,11 @@ dump :: (Log :> es) => RunId -> Eff es (Either Failure Text)
 dump run =
     Log.rows run <&> \case
         [] -> Left (noSuchRun run)
-        lines' -> Right (foldMap (<> "\n") lines')
+        lines' -> Right (dumpText lines')
+
+-- | The rows as @state dump@ prints them: one line each.
+dumpText :: [Text] -> Text
+dumpText = foldMap (<> "\n")
 
 noSuchRun :: RunId -> Failure
 noSuchRun run =
@@ -2855,7 +2859,7 @@ resumePacket named k =
                                         , logged
                                         , notesDirs
                                         , bodies
-                                        , logBytes = sum (map (Packet.utf8Bytes . (<> "\n")) dumped)
+                                        , logBytes = Packet.utf8Bytes (dumpText dumped)
                                         }
                                 )
                             )

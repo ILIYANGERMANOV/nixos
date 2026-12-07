@@ -148,7 +148,7 @@ import State.Run.IJson (ijsonValue)
 import State.Run.Id (TaskRef (..), numberedText)
 import State.Run.SelfResume (Tokens (..))
 import State.Run.Stopgap (Stopgap (..), StopgapAt (..), stopgapKeyText)
-import State.Run.Tier (Tier (..), tierPriority, tierText)
+import State.Run.Tier (Tier (..), tierFlag, tierPriority, tierText)
 import State.Run.Work (
     Breakdown (..),
     ChildRun (..),
@@ -261,8 +261,8 @@ missingFix = \case
             <> pathWord path
             <> " --kind "
             <> fileKindText Artifact.Plan
-            <> " --tier "
-            <> tierText Core
+            <> " "
+            <> tierFlag Core
 
 {- | The packet's lines, as @state resume@ prints them: the line the context
 size prints under, who and where the run is, then each tier, most important
@@ -355,14 +355,22 @@ coreItem input item = coreBody input item <> table (map (digestRow input) item.d
 coreBody :: Input -> Item -> [Text]
 coreBody input item = case item.ref of
     NoteItem n note ->
-        block ("note " <> quoted note.topic <> " " <> here input n <> ":") note.text
+        block
+            ( "note "
+                <> quoted note.topic
+                <> bigMark item.cost
+                <> " "
+                <> here input n
+                <> ":"
+            )
+            note.text
     FileItem n file -> case Map.lookup n input.bodies of
         Just (Blob bytes) ->
             block
                 ( Text.unwords
                     [ fileKindText file.kind
                     , here input n
-                    , Text.pack (absPathText file.ref.path)
+                    , Text.pack (absPathText file.ref.path) <> bigMark item.cost
                     , costText item.cost
                     , "tok:"
                     ]
@@ -440,30 +448,37 @@ loadingRule core =
 tierTitle :: Tier -> Text
 tierTitle tier = tierText tier <> " [" <> tierPriority tier <> "]"
 
-tierFlag :: Tier -> Text
-tierFlag tier = "--tier " <> tierText tier
-
 -- | An item's line: its name, BIG when it is, its cost and the command that loads it.
 itemRow :: Input -> Item -> [Text]
 itemRow input item =
-    [ itemName item.ref <> bigMark
+    [ itemName item.ref <> bigMark item.cost
     , costText item.cost
     , itemLoad input item.ref
     ]
-  where
-    bigMark = case item.cost of
-        Sized tokens | big tokens -> "  BIG"
-        _ -> ""
 
--- | A digest's line under its item: stale when its source has a newer snapshot.
+{- | A digest's line under its item: BIG when it is, stale when its source
+has a newer snapshot.
+-}
 digestRow :: Input -> Digest -> [Text]
 digestRow input d =
-    [ "  digest" <> case d.freshness of
-        Fresh -> ""
-        Stale -> "  stale"
-    , tokensText (Packet.fileCost d.file)
+    [ "  "
+        <> runLabelText digestLabel
+        <> bigMark (Sized tokens)
+        <> case d.freshness of
+            Fresh -> ""
+            Stale -> "  stale"
+    , tokensText tokens
     , fileLoad input d.seq d.file
     ]
+  where
+    tokens = Packet.fileCost d.file
+
+-- | The mark after a name that costs over 'bigCutoff', else nothing.
+bigMark :: Cost -> Text
+bigMark = \case
+    Sized tokens | big tokens -> "  BIG"
+    Sized _ -> ""
+    Unsized -> ""
 
 -- | What an item is, in a few words.
 itemName :: ItemRef -> Text

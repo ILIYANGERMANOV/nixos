@@ -195,6 +195,45 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                                    ]
                 other -> fail ("one register line, not " <> show other)
 
+    it "marks BIG on a core item printed in full and on a digest's line" $ \world -> do
+        _ <- startedIn world ["--goal", "digest the logs"]
+        putFile world "/work/big.md" (Text.replicate 48000 "b")
+        putFile world "/work/ci-logs.txt" "the logs\n"
+        putFile world "/work/ci-digest.md" (Text.replicate 48000 "d")
+        _ <-
+            succeeded
+                =<< state
+                    world
+                    ["note", "--tier", "core", "--topic", "big", Text.replicate 48000 "n"]
+        _ <-
+            registered world ["artifact", "big.md", "--kind", "research", "--tier", "core"]
+        logs <-
+            registered
+                world
+                ["artifact", "ci-logs.txt", "--kind", "research", "--tier", "useful"]
+        _ <-
+            registered
+                world
+                [ "artifact"
+                , "ci-digest.md"
+                , "--kind"
+                , "research"
+                , "--label"
+                , "digest"
+                , "--from"
+                , Text.pack (show logs)
+                , "--tier"
+                , "useful"
+                ]
+        out <- succeeded =<< state world ["resume"]
+        let marked section' =
+                [ last (takeWhile (/= "BIG") ws)
+                | ws <- map Text.words (tierOf section' out)
+                , "BIG" `elem` ws
+                ]
+        (marked "core", marked "useful")
+            `shouldBe` (["\"big\"", "/work/big.md"], ["digest"])
+
     it
         "lists each note in its tier's section alone: a core one's text in core, a useful one's load line, an archived one's text nowhere"
         $ \_ -> hedgehog $ do
