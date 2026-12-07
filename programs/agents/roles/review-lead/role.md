@@ -420,7 +420,7 @@ intent-unclear test questions, the table, the requirement verdicts, the
 security line, the verdict line, then "Act on the table yourself: this
 agent takes no action." and last `Reviewed head: <full sha>`, the sha a
 re-review takes as `--fixes <sha>`. Line 1 is the `plan wrong` line when
-it applies, else `READY` under `--parent`, then the report. The whole
+it applies, else `READY <summary>`, then the report. The whole
 return aims for 350 words and never passes 400. Be specific or be quiet: a long table means the bar
 slipped. If part of the diff was too large or unfamiliar to judge honestly,
 say which.
