@@ -5,6 +5,8 @@ fuel: balanced
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back
+  derisk/derisk_research.spawned: the spawn hook, as the lead spawns a researcher
+  derisk/derisk_research.handed_back: the handback hook, at its hand-back
   if a hook missed: after the spawn, if state next does not count it running, run state record <step>.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role>, or echo FAILED "<why>" | state handback <role> if it died with none; a child run's init records its own spawn, and a child run whose agent died with none takes state record gone <child run> "<why>", never FAILED
 
 == state next
@@ -31,9 +33,9 @@ where:
 live state (not in the log): gh pr checks https://github.com/o/r/pull/1; gh pr view https://github.com/o/r/pull/1 --json mergeable
 
 useful [0.5]: load on demand
-  plan.md  ~2  state artifact show 00010203:8
+  plan.md  ~2  state artifact show 00010203:10
 
-archive [0.0]: 0 items and 32 events, ~2.0k tok
+archive [0.0]: 0 items and 34 events, ~2.1k tok
   state dump 00010203
 
 How to load:

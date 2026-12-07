@@ -926,6 +926,9 @@ templates =
     , outcome ResearchSpawned
     , outcome ResearchHandedBack
     , outcome InterviewAsked
+    , outcome DeriskResearchSpawned
+    , outcome DeriskResearchHandedBack
+    , outcome DeriskInterviewAsked
     , outcome DiscussAsked
     , outcome NotesDone
     , outcome (PlanDone "")
@@ -1015,6 +1018,9 @@ likeIn = \case
         ResearchSpawned -> pure ResearchSpawned
         ResearchHandedBack -> pure ResearchHandedBack
         InterviewAsked -> pure InterviewAsked
+        DeriskResearchSpawned -> pure DeriskResearchSpawned
+        DeriskResearchHandedBack -> pure DeriskResearchHandedBack
+        DeriskInterviewAsked -> pure DeriskInterviewAsked
         DiscussAsked -> pure DiscussAsked
         NotesDone -> pure NotesDone
     PlanLayer -> \case

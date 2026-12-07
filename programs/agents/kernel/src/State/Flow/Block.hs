@@ -8,6 +8,9 @@ module State.Flow.Block (
     gather,
     gatherName,
     GatherS,
+    derisk,
+    deriskName,
+    DeriskS,
     researchLoop,
     ResearchLoopS,
     discuss,
@@ -28,6 +31,7 @@ module State.Flow.Block (
 
 import Data.Typeable (Typeable)
 import GHC.TypeLits (Symbol)
+import Numeric.Natural (Natural)
 import State.Category.Flow (
     Branch (..),
     Branches (..),
@@ -39,7 +43,8 @@ import State.Category.Flow (
     Shape (..),
  )
 import State.Category.Fuel (PerFuel (..), SkipWhen (..))
-import State.Category.Meter (AtCap (..), Limit (..))
+import State.Category.Meter (AtCap (..), Limit (..), Meter)
+import State.Category.Step (Sig)
 import State.Category.Ty (Summands, Ty, TyOf (..))
 import State.Flow.Combinator (
     ChoiceLoopS,
@@ -62,14 +67,15 @@ import State.Step.Plan (PlanStep (..), Sing (..), refineName)
 import State.Step.Review (ReviewStep (..), Sing (..))
 import State.Step.Ship (ShipStep (..), Sing (..))
 
-{- | Gather and propose until a plan is confirmed: both flows open with it.
+{- | Gather, derisk and propose until a plan is confirmed: both flows open
+with it. An adjusted plan goes back round, so derisk reruns on it.
 'settle' caps the adjusted plans by Fuel, then a stop: a plan that never
 settles needs the user.
 -}
 agree :: Flow AgreeS 'Ctx 'Nothing 'Plan
-agree = Loop "plan" (gather :> propose)
+agree = Loop "plan" (gather :> derisk :> propose)
 
-type AgreeS = LoopS (GatherS :>> ProposeS)
+type AgreeS = LoopS (GatherS :>> DeriskS :>> ProposeS)
 
 {- | The agent's choice, until it has enough: spawn a researcher on a fact
 gap, or interview the user. More researchers may follow any answer;
@@ -81,19 +87,58 @@ gather :: Flow GatherS 'Ctx 'Nothing 'Ctx
 gather =
     researchLoop
         gatherName
-        researcherLimit
+        Research
+        gatherResearchers
         (#interview :-> Capped questionLimit Extend (Step Interview) :& End)
   where
-    -- The researchers a gathering spawns, by Fuel: one at Low, one per open fact group at Max.
-    researcherLimit = PerFuel (UpTo 1) (UpTo 10) PerGroup
     -- The questions the user is asked in an interview, by Fuel.
     questionLimit = upToByFuel 15 60 200
+
+-- | The researchers a gathering spawns, by Fuel: one at Low, one per open fact group at Max.
+gatherResearchers :: PerFuel Limit
+gatherResearchers = PerFuel (UpTo 1) (UpTo 10) PerGroup
 
 -- | The gathering's loop and pick state.
 gatherName :: Name
 gatherName = "gather"
 
-type GatherS = ResearchLoopS '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
+type GatherS =
+    ResearchLoopS Research '[ '("interview", 'Ctx)] '[CappedS (DoS Interview)]
+
+{- | The gathering's pre-mortem: assume the plan failed and ask why. Its
+first spawn is a skeptic, then researchers for the facts it opens; its
+interview asks what the gathering's interview skipped. It never skips,
+and its caps are half the gathering's researchers and half the plan
+questions ('halved'), so neither can drift from its source.
+-}
+derisk :: Flow DeriskS 'Ctx 'Nothing 'Ctx
+derisk =
+    researchLoop
+        deriskName
+        DeriskResearch
+        (halved 1 gatherResearchers)
+        ( #interview
+            :-> Capped (halved 5 planQuestions) Extend (Step DeriskInterview)
+            :& End
+        )
+
+-- | Derisk's loop and pick state.
+deriskName :: Name
+deriskName = "derisk"
+
+type DeriskS =
+    ResearchLoopS
+        DeriskResearch
+        '[ '("interview", 'Ctx)]
+        '[CappedS (DoS DeriskInterview)]
+
+{- | Half of each level's cap, never below @least@. A per-group cap stays
+per group: the kernel counts no groups, so its row's prose says the half.
+-}
+halved :: Natural -> PerFuel Limit -> PerFuel Limit
+halved least = fmap $ \case
+    UpTo most -> UpTo (max least (most `div` 2))
+    PerGroup -> PerGroup
 
 {- | The design discussion named @name@: spawn a researcher on a fact gap, or
 ask the user design questions, each explained before it is asked, then the
@@ -113,6 +158,7 @@ discuss ::
 discuss name actions =
     researchLoop
         name
+        Research
         designResearcherLimit
         (#discuss :-> Capped designQuestionLimit Extend (Step Discuss) :& actions)
   where
@@ -123,15 +169,17 @@ discuss name actions =
 
 type DiscussS :: [(Symbol, Ty)] -> [Shape] -> Shape
 type DiscussS ss bs =
-    ResearchLoopS ('("discuss", 'Ctx) ': ss) (CappedS (DoS Discuss) ': bs)
+    ResearchLoopS Research ('("discuss", 'Ctx) ': ss) (CappedS (DoS Discuss) ': bs)
 
 {- | A 'choiceLoop' named @name@ whose first action, @research@, spawns
-researchers up to the cap and whose @enough@ merges their notes, both in its
-scope, then the other actions. The name is the pick's state and the
-researchers' scope.
+researchers by the step @r@ up to the cap and whose @enough@ merges their
+notes, both in its scope, then the other actions. The name is the pick's
+state and the researchers' scope; @r@ names the prose and the meter.
 -}
 researchLoop ::
-    ( Summands ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
+    ( Meter r
+    , Sig r ~ '( 'Ctx, 'Nothing, 'Ctx)
+    , Summands ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
     , Over 'Ctx ss
     , PickLabels
         ('("enough", 'Ctx) ': '("research", 'Ctx) ': ss)
@@ -139,25 +187,26 @@ researchLoop ::
     , Typeable ss
     ) =>
     Name ->
+    Sing (r :: GatherStep) ->
     PerFuel Limit ->
     Branches bs ss 'Nothing 'Ctx ->
-    Flow (ResearchLoopS ss bs) 'Ctx 'Nothing 'Ctx
-researchLoop name cap actions = choiceLoop name merged (#research :-> researchersOf :& actions)
+    Flow (ResearchLoopS r ss bs) 'Ctx 'Nothing 'Ctx
+researchLoop name research cap actions = choiceLoop name merged (#research :-> researchersOf :& actions)
   where
     -- Researchers up to the cap: each spawn starts a child of the group. In
     -- the choice's scope, as one flow may hold two choices that research.
-    researchersOf = Scope name (Capped cap Extend (ForkOf researchers Research))
+    researchersOf = Scope name (Capped cap Extend (ForkOf researchers research))
     -- Every researcher's hand-back, awaited, then merged into the notes: a choice's @enough@.
     merged = Scope name (Await researchers :> Do Notes)
     -- The researchers a choice spawns, each handing back its facts: the group's state is its 'Await'.
     -- Run by @flows/steps.nix@'s runner of @research@, which "State.Table" checks.
     researchers = Group "researchers" (Agents Fan.researcher)
 
-type ResearchLoopS :: [(Symbol, Ty)] -> [Shape] -> Shape
-type ResearchLoopS ss bs =
-    ChoiceLoopS 'Ctx ('("research", 'Ctx) ': ss) MergedS (ResearchersS ': bs)
+type ResearchLoopS :: GatherStep -> [(Symbol, Ty)] -> [Shape] -> Shape
+type ResearchLoopS r ss bs =
+    ChoiceLoopS 'Ctx ('("research", 'Ctx) ': ss) MergedS (ResearchersS r ': bs)
 
-type ResearchersS = ScopeS (CappedS (ForkS (DoS Research)))
+type ResearchersS r = ScopeS (CappedS (ForkS (DoS r)))
 
 type MergedS = ScopeS (AwaitS :>> DoS Notes)
 
@@ -175,12 +224,15 @@ then a stop.
 -}
 settle :: Flow SettleS 'Plan ('Just 'Plan) 'Ctx
 settle =
-    Loop "questions" (Do Present :> Capped questionLimit Extend (Step Confirm))
+    Loop "questions" (Do Present :> Capped planQuestions Extend (Step Confirm))
         :> Case
             (#confirmed :-> Exit :& #adjusted :-> Capped roundLimit Stop (Step Adjust) :& End)
   where
-    questionLimit = upToByFuel 10 20 50
     roundLimit = upToByFuel 5 10 30
+
+-- | The questions about a plan, per plan round, by Fuel.
+planQuestions :: PerFuel Limit
+planQuestions = upToByFuel 10 20 50
 
 type SettleS =
     LoopS (DoS Present :>> CappedS (DoS Confirm))

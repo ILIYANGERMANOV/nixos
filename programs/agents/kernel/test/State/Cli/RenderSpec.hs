@@ -54,6 +54,8 @@ spec = describe "State.Cli.Render" $ do
                                ,
                                    [ "Researchers"
                                    , "Interview questions"
+                                   , "Derisk researchers"
+                                   , "Derisk questions"
                                    , "Questions"
                                    , "Plan rounds"
                                    , "Re-reviews"
@@ -71,6 +73,8 @@ spec = describe "State.Cli.Render" $ do
                                ,
                                    [ "Researchers"
                                    , "Interview questions"
+                                   , "Derisk researchers"
+                                   , "Derisk questions"
                                    , "Questions"
                                    , "Plan rounds"
                                    , "Rounds"
@@ -102,6 +106,8 @@ spec = describe "State.Cli.Render" $ do
                     , "|---|---|---|---|"
                     , "| Researchers | 1 for all | up to 10 | one per group |"
                     , "| Interview questions | up to 15 | up to 60 | up to 200 |"
+                    , "| Derisk researchers | the skeptic alone | up to 5 | half the open groups |"
+                    , "| Derisk questions | up to 5 | up to 10 | up to 25 |"
                     , "| Questions | up to 10 | up to 20 | up to 50 |"
                     , "| Plan rounds | up to 5 | up to 10 | up to 30 |"
                     , "| Re-reviews | up to 1, blockers and Not met fixed only | up to 6 | up to 8 |"

@@ -123,7 +123,7 @@ module State.Cli.Shell.World (
     oneSlice,
     oneSliceTranscript,
     refinePasses,
-    gathered,
+    throughDerisk,
     atResearch,
     hookEvent,
 ) where
@@ -1272,7 +1272,7 @@ toSliceStep =
     , Record ["gather/research.spawned"]
     , Handback "researcher" ready
     ]
-        <> gathered
+        <> throughDerisk
         <> [Planned]
         <> refinePasses
         <> [Record ["confirm.confirmed"], OpenPr, Commit]
@@ -1291,6 +1291,11 @@ refinePasses =
 atResearch :: [Act]
 atResearch = [Record ["fuel.set", "balanced"], Record ["gather.research"]]
 
--- | The gather ended with no researcher open: its await goes on by itself to the notes.
-gathered :: [Act]
-gathered = [Record ["gather.enough"], Record ["gather/notes.done"]]
+-- | The gather, then derisk, ended with no researcher open: each await goes on by itself to its notes, then on to @plan@.
+throughDerisk :: [Act]
+throughDerisk =
+    [ Record ["gather.enough"]
+    , Record ["gather/notes.done"]
+    , Record ["derisk.enough"]
+    , Record ["derisk/notes.done"]
+    ]

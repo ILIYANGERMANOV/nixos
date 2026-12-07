@@ -107,7 +107,8 @@ spec = describe "the state binary" $ do
         it
             "takes questions on the plan, then an adjust that gathers again, then a confirm on to draft"
             $ \repo -> do
-                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                let proposed =
+                        throughDerisk <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                 adjusted <-
                     drive
                         bin
@@ -126,7 +127,9 @@ spec = describe "the state binary" $ do
                     `shouldBe` (
                                    [ "fuel.set -> gather"
                                    , "gather.enough -> gather/notes"
-                                   , "gather/notes.done -> plan"
+                                   , "gather/notes.done -> derisk"
+                                   , "derisk.enough -> derisk/notes"
+                                   , "derisk/notes.done -> plan"
                                    , "artifact -> plan"
                                    , "plan.done -> skip_refine"
                                    , "skip_refine.skip -> present"
@@ -139,7 +142,9 @@ spec = describe "the state binary" $ do
                                , ["  Re-plan for: one module, not two"]
                                ,
                                    [ "gather.enough -> gather/notes"
-                                   , "gather/notes.done -> plan"
+                                   , "gather/notes.done -> derisk"
+                                   , "derisk.enough -> derisk/notes"
+                                   , "derisk/notes.done -> plan"
                                    , "artifact -> plan"
                                    , "plan.done -> skip_refine"
                                    , "skip_refine.skip -> present"
@@ -154,7 +159,7 @@ spec = describe "the state binary" $ do
                     bin
                     repo
                     ( Record ["fuel.set", "low"]
-                        : gathered
+                        : throughDerisk
                             <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                             <> concat (replicate 10 [Record ["confirm.questions"], Record ["present.done"]])
                     )
@@ -473,7 +478,8 @@ spec = describe "the state binary" $ do
         it
             "asks the user a Design question before the plan is confirmed, and rules on one after"
             $ \repo -> do
-                let proposed = gathered <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
+                let proposed =
+                        throughDerisk <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                     askDesign what = succeeded =<< state bin repo ["ask", "--kind", "Design", "which", what]
                 _ <- drive bin repo (Record ["fuel.set", "low"] : proposed)
                 _ : planning <- askDesign "store?"
@@ -783,7 +789,7 @@ spec = describe "the state binary" $ do
         it
             "logs a plan.done whose plan may not be read, with no artifact, and names the path"
             $ \repo -> do
-                _ <- drive bin repo (Record ["fuel.set", "balanced"] : gathered)
+                _ <- drive bin repo (Record ["fuel.set", "balanced"] : throughDerisk)
                 let plan = repo.work </> "plan.md"
                 writeFile plan "the plan"
                 setPermissions plan emptyPermissions
@@ -794,7 +800,7 @@ spec = describe "the state binary" $ do
                                         <> Text.pack plan
                                         <> ": gone or unreadable, no artifact logged"
                                    ]
-                               , ["recorded 5 plan.done -> skip_refine"]
+                               , ["recorded 7 plan.done -> skip_refine"]
                                )
 
         it
@@ -822,7 +828,7 @@ spec = describe "the state binary" $ do
                     _ -> False
 
         it "prints each record it advises with its arguments" $ \repo -> do
-            _ <- drive bin repo (Record ["fuel.set", "balanced"] : gathered)
+            _ <- drive bin repo (Record ["fuel.set", "balanced"] : throughDerisk)
             advice <- succeeded =<< state bin repo ["next"]
             take 1 advice `shouldBe` ["RUN state record plan.done <path>"]
 
@@ -914,7 +920,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -1860,7 +1866,7 @@ spec = describe "the state binary" $ do
                 "logs a plan.done's plan as core, and a handover's re-snapshot of it at its tier, with no --tier"
                 $ \repo -> do
                     _ <- goalRun bin repo
-                    _ <- driveOn bin repo (Record ["fuel.set", "balanced"] : gathered)
+                    _ <- driveOn bin repo (Record ["fuel.set", "balanced"] : throughDerisk)
                     plan <- writtenPlan repo
                     _ <- succeeded =<< state bin repo ["record", "plan.done", plan]
                     writeFile plan "a newer plan"
@@ -2679,6 +2685,8 @@ spec = describe "the state binary" $ do
                 for_
                     [ ["gather.enough"]
                     , ["gather/notes.done"]
+                    , ["derisk.enough"]
+                    , ["derisk/notes.done"]
                     , ["plan.done", plan]
                     , ["skip_refine.run"]
                     , ["simplify_plan.done"]
@@ -2721,6 +2729,8 @@ spec = describe "the state binary" $ do
                         questioned =
                             [ ["gather.enough"]
                             , ["gather/notes.done"]
+                            , ["derisk.enough"]
+                            , ["derisk/notes.done"]
                             , ["plan.done", plan]
                             , ["skip_refine.run"]
                             , ["simplify_plan.done"]
@@ -5678,7 +5688,7 @@ toSliceStep =
     , Record ["interview.asked"]
     , HandsBack "researcher" researched
     ]
-        <> gathered
+        <> throughDerisk
         <> [Planned]
         <> refinePasses
         <> [Record ["confirm.confirmed"], OpenPr, Commit]
@@ -5693,9 +5703,14 @@ refinePasses =
     , Record ["present.done"]
     ]
 
--- | The gather ended with no researcher open: its await goes on by itself to the notes.
-gathered :: [Act]
-gathered = [Record ["gather.enough"], Record ["gather/notes.done"]]
+-- | The gather, then derisk, ended with no researcher open: each await goes on by itself to its notes, then on to @plan@.
+throughDerisk :: [Act]
+throughDerisk =
+    [ Record ["gather.enough"]
+    , Record ["gather/notes.done"]
+    , Record ["derisk.enough"]
+    , Record ["derisk/notes.done"]
+    ]
 
 -- | A Balanced run to its first Simplify of the PR.
 toSimplifyPr :: [Act]
@@ -5727,7 +5742,9 @@ balancedTranscript =
     , "gather/research.handed_back -> gather"
     , "span_ended -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
@@ -5767,7 +5784,9 @@ cleanTranscript =
     , "gather/research.handed_back -> gather"
     , "span_ended -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
@@ -5786,7 +5805,7 @@ cleanTranscript =
 trivialPath :: [Act]
 trivialPath =
     Record ["fuel.set", "low"]
-        : gathered
+        : throughDerisk
             <> [ Planned
                , Record ["skip_refine.skip"]
                , Record ["present.done"]
@@ -5810,7 +5829,9 @@ trivialTranscript :: [Text]
 trivialTranscript =
     [ "fuel.set -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     , "artifact -> plan"
     , "plan.done -> skip_refine"
     , "skip_refine.skip -> present"
@@ -5833,8 +5854,8 @@ GitHub has the round's, and no ready, which the round skips, then its gaps.
 -}
 roundPath :: [Act]
 roundPath =
-    take 7 trivialPath
-        <> drop 8 (take (length trivialPath - 2) trivialPath)
+    take 9 trivialPath
+        <> drop 10 (take (length trivialPath - 2) trivialPath)
         <> [Record ["gaps.done"]]
 
 -- | The PR a user's round names, which the scripted @gh@ reports by URL alone.

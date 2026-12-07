@@ -26,7 +26,7 @@ still_open
 nothing_to_extend
   fix: state next
 no_single_state
-  fix: state override "<state>" "<why>"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps
+  fix: state override "<state>" "<why>"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps
 asked_twice
   fix: state next  # its answer is awaited
 not_pending

@@ -14,6 +14,7 @@ import State.Category.Meter (AtCap (..), Limit (..), someMeterName)
 import State.Flow.Block (
     agree,
     build,
+    derisk,
     describe,
     fixReReview,
     gather,
@@ -33,6 +34,7 @@ spec = Hspec.describe "State.Flow.Block" $ do
         | (name, Left _) <-
             [ ("agree", graph agree)
             , ("gather", graph gather)
+            , ("derisk", graph derisk)
             , ("propose", graph propose)
             , ("build", graph build)
             , ("fixReReview", graph fixReReview)
@@ -56,6 +58,9 @@ spec = Hspec.describe "State.Flow.Block" $ do
                 ( Map.fromList
                     [ ("Researchers", (PerFuel (UpTo 1) (UpTo 10) PerGroup, Extend))
                     , ("Interview questions", (UpTo <$> PerFuel 15 60 200, Extend))
+                    , -- Half the gather's researchers and the plan's questions, at least 1 and 5.
+                      ("Derisk researchers", (PerFuel (UpTo 1) (UpTo 5) PerGroup, Extend))
+                    , ("Derisk questions", (UpTo <$> PerFuel 5 10 25, Extend))
                     , ("Plan rounds", (UpTo <$> PerFuel 5 10 30, Stop))
                     , ("Questions", (UpTo <$> PerFuel 10 20 50, Extend))
                     , ("Re-reviews", (UpTo <$> PerFuel 1 6 8, Refuse))
