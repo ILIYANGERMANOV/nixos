@@ -272,6 +272,7 @@ import State.Protocol.Hook (
     leadSkill,
     leadSkillName,
     loggedAlready,
+    observedSource,
     offAdvice,
     parseHookEvent,
     replyOf,
@@ -1664,42 +1665,68 @@ runAnswer steps call found want = case want of
                     (False, Nothing, False, back) -> said <$> told (Plan (maybeToList back) (\_ _ -> mempty))
     -- Recorded at its span alone ('wantAt'): no run's flow reads it.
     SpanHandback _ _ -> pure ""
-    {- The log is read only once the context reached a limit: the hook runs
-    after every tool. The lead sees its context under a @state@ call, and at
-    each crossing before its notice.
+    {- The log is read only for a call that may tell of the context
+    ('Resume.contextCalls'), or once the context reached a limit: the hook
+    runs after every tool. What a call tells is logged with no limits set.
+    The lead sees its context under a @state@ call, and at each crossing
+    before its notice. That line comes first, before any failure to log what
+    the call told.
     -}
     ContextGrew toolCall called tokens ->
         contextLimits >>= \case
-            Left why -> pure why
-            Right Nothing -> pure ""
+            Left why -> (why <>) <$> grownAt toolCall called tokens Nothing
+            Right Nothing -> grownAt toolCall called tokens Nothing
             Right (Just limits) ->
                 let own = Relay.limitsFor limits ((.role) =<< call.agent)
                     line = Relay.contextLine own.stop tokens
                     shown = if calledState called then line else ""
                  in case Relay.reached own tokens of
-                        [] -> pure shown
+                        [] -> (shown <>) <$> grownAt toolCall called tokens Nothing
                         -- The run says something only at a crossing: its notice or refusal follows the line.
                         _ ->
                             (\said -> (if Text.null said then shown else line) <> said)
-                                <$> onHook Nothing (crossedAt toolCall own tokens)
+                                <$> grownAt toolCall called tokens (Just own)
   where
-    -- The limits a lead's context crossed, logged once each, and what they tell it.
-    crossedAt toolCall own tokens stamp run =
-        case Relay.crossings own tokens call.session (keptLines run) of
-            [] -> ([], "")
-            crossed ->
-                let logged =
-                        [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
-                        | step <- Relay.crossedStep tokens <$> crossed
-                        ]
-                 in case commit stamp run logged of
-                        Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                        Right (written, _) ->
-                            ( map (.envelope) written
-                            , recordedLines written <> foldMap Relay.crossingText crossed
-                            )
+    -- One write, so one failure to read the log is told once.
+    grownAt toolCall called tokens reached = case (Resume.contextCalls steps called, reached) of
+        ([], Nothing) -> pure ""
+        _ -> onHook Nothing (contextAt toolCall called tokens reached)
+    {- What the lead's call told of its context, then the limits it crossed,
+    each logged once in its own run (a seq is per run), and what the
+    crossings tell it.
+    -}
+    contextAt toolCall called tokens reached stamp run =
+        let seen =
+                [ (observedSource run.state.run toolCall o, Observed o)
+                | o <-
+                    Resume.contextObserved
+                        steps
+                        call.session
+                        run.state
+                        (keptLines run)
+                        called
+                        tokens
+                ]
+            crossed =
+                foldMap
+                    (\own -> Relay.crossings own tokens call.session (keptLines run))
+                    reached
+            logged =
+                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                | step <- Relay.crossedStep tokens <$> crossed
+                ]
+            written = do
+                (observed, after) <- commit stamp run seen
+                (\(selfResumed, _) -> (observed, selfResumed)) <$> commit stamp after logged
+         in case written of
+                Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
+                Right (observed, selfResumed) ->
+                    ( map (.envelope) (observed <> selfResumed)
+                    , recordedLines selfResumed <> foldMap Relay.crossingText crossed
+                    )
     calledState = \case
         CalledShell command -> Route.callsState command
+        CalledRead _ -> False
         CalledTool _ -> False
     {- An implementer briefed for a slice is its worker sent, at the version
     its brief names, as @state slice spawned@ records it: a spawn the lead

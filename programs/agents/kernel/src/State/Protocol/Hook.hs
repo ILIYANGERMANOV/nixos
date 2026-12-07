@@ -87,6 +87,7 @@ module State.Protocol.Hook (
     spanReplacedSource,
     sliceSentSource,
     selfResumeSource,
+    observedSource,
     sliceStoppedSource,
     spanOfCall,
     spanStartOf,
@@ -182,9 +183,12 @@ import State.Run.Fold (
 import State.Run.Id (digestOf)
 import State.Run.Observation (
     ErrorKind,
+    Observation,
     SessionEndReason,
     WatchdogWait,
     errorKindText,
+    observationLine,
+    observationType,
     sessionEndReasonText,
  )
 import State.Run.SelfResume (SelfResume, Tokens (..), selfResumeType)
@@ -196,7 +200,7 @@ import State.Step.Fan qualified as Fan
 import State.Step.Gather qualified as Gather
 import State.Step.Ticket qualified as Ticket
 import State.Table (Steps, agentRoles, checker, familyOf, stepsRunBy)
-import System.FilePath ((</>))
+import System.FilePath (normalise, (</>))
 
 data HookName
     = ResumeHook
@@ -528,8 +532,10 @@ data Want
       ContextGrew (Maybe ToolCallId) Called Tokens
     deriving stock (Eq, Show)
 
--- | What a tool's call ran: a shell call's command, else only its tool.
-data Called = CalledShell Text | CalledTool Tool
+{- | What a tool's call ran: a shell call's command, a read's file, else
+only its tool.
+-}
+data Called = CalledShell Text | CalledRead AbsPath | CalledTool Tool
     deriving stock (Eq, Show)
 
 {- | A subagent spawned, as its spawn call names it: the call, its role, its
@@ -699,7 +705,7 @@ wants steps hook event = case hook of
         PromptExpansion {} -> undeclared
     ContextHook -> case event of
         AfterTool call tool toolCall input _ size ->
-            Right (lead call . ContextGrew toolCall (calledOf tool input) =<< size)
+            Right (lead call . ContextGrew toolCall (calledOf call tool input) =<< size)
         SessionStart {} -> undeclared
         BeforeTool {} -> undeclared
         AgentStart _ -> undeclared
@@ -849,15 +855,19 @@ aboutRun run said
 aboutKnown :: Maybe RunId -> Text -> Text
 aboutKnown = maybe id aboutRun
 
--- | The file an edit or write names, joined to the caller's directory: an absolute one stays as it is.
+-- | The file a read, edit or write names, joined to the caller's directory: an absolute one stays as it is.
 fileOf :: Call -> Object -> Maybe FilePath
 fileOf call input = (call.cwd </>) . Text.unpack <$> textAt "file_path" input
 
--- | What a call of this tool with this input ran.
-calledOf :: Tool -> Object -> Called
-calledOf tool input = case tool of
+{- | What a call of this tool with this input ran. A read's file is
+normalised, so it equals an artifact's path ('AbsPath'); a @..@ or a
+symlink stays as written.
+-}
+calledOf :: Call -> Tool -> Object -> Called
+calledOf call tool input = case tool of
     Shell -> maybe (CalledTool Shell) CalledShell (textAt "command" input)
-    Read -> CalledTool tool
+    Read ->
+        maybe (CalledTool Read) CalledRead (absPath . normalise =<< fileOf call input)
     Edit -> CalledTool tool
     Write -> CalledTool tool
     Delegate -> CalledTool tool
@@ -1123,6 +1133,17 @@ however often its hook fires. A call with no id logs it as the CLI does.
 selfResumeSource :: RunId -> Maybe ToolCallId -> SelfResume -> Source
 selfResumeSource run toolCall step = case toolCall of
     Just (ToolCallId made) -> Hook (digestOf [runIdText run, made, selfResumeType step])
+    Nothing -> Cli
+
+{- | The id of an observation a tool's call logged, by what it observed:
+logged once, however often its hook fires. A call with no id logs it as the
+CLI does.
+-}
+observedSource :: RunId -> Maybe ToolCallId -> Observation -> Source
+observedSource run toolCall seen = case toolCall of
+    Just (ToolCallId made) ->
+        Hook
+            (digestOf [runIdText run, made, observationType seen, observationLine seen])
     Nothing -> Cli
 
 -- | The id of a slice's worker sent by a spawn call: logged once, however often the spawn hook fires.
