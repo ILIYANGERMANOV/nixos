@@ -330,6 +330,21 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
                 for_ fixes (ranAsWritten world)
 
         it
+            "a context handover before the warn limit, an agent at work: state next, naming the agent, keeps leading"
+            $ \world -> do
+                _ <- drive world atResearch
+                _ <- succeeded =<< hook world "spawn" (spawned "researcher")
+                _ <- hook world "bind" (spawnResult "researcher")
+                _ <- succeeded =<< state world ["record", "instructed", "goal", "build it"]
+                fixes <-
+                    fixesOf
+                        world
+                        ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                fixes
+                    `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["keep leading", "researcher"])
+                for_ fixes (ranAsWritten world)
+
+        it
             "a spent retry: the stopped child's Stuck question, forwarded to the user, then a new spawn"
             $ \world -> do
                 parent <- tenXAtFanOut world

@@ -42,6 +42,7 @@ import State.Protocol.AdviceLint (firstLineProblems, lint)
 import State.Protocol.Hook (Begin (..), flowSkill, leadSkillName)
 import State.Protocol.Printed (printed)
 import State.Protocol.Record (commandOption)
+import State.Protocol.Relay (Crossing (..), crossingText)
 import State.Review.Reviewer (Depth (..), LockedReviewer (..), Reviewer (..))
 import State.Review.Seed (
     DiffFacts (..),
@@ -160,7 +161,10 @@ spec = describe "the advice at every state" $ do
         $ golden
             "advice/arms.txt"
             ( Text.unlines
-                (concatMap (armLines steps) arms <> concatMap (beginLines steps) begins)
+                ( concatMap (armLines steps) arms
+                    <> concatMap (beginLines steps) begins
+                    <> concatMap (probeLines steps) probes
+                )
             )
   where
     -- A Balanced review of a diff from main, tiered code: blockers and a group of R1 planted.
@@ -406,6 +410,37 @@ armOf = \case
     Run (_ :| _ : _) -> ("run several", Engineer)
     Advice.Stopped {} -> ("stopped", Engineer)
     Done {} -> ("done", Engineer)
+
+{- | A user's 10x lead told a notice on the line before an action's, as a
+case of its own: the notice, its newline dropped, and the action's line
+join into one, as the dry run's first flow reads a case's last plain line
+alone. Its @expect:@ lines are the action's.
+-}
+probeLines :: Steps -> (Text, Text, Action) -> [Text]
+probeLines steps (name, notice, action) =
+    [ Text.intercalate
+        "\n"
+        ( ("== " <> name <> ", user lead, " <> whoName who)
+            : flowLines who
+                <> ( Text.stripEnd notice <> " " <> deliver userLead action
+                        : expectLines (toList (expected steps userLead action))
+                   )
+        )
+    ]
+  where
+    who = Skill TenX
+
+{- | Each notice a lead meets with an action: at the context guard's
+warning, child leads still at work, the lead spawns nothing and waits.
+-}
+probes :: [(Text, Text, Action)]
+probes =
+    [
+        ( "handover mode, await children"
+        , crossingText WarnCrossed
+        , AwaitChildren (TaskId "t1" :| [TaskId "t2"])
+        )
+    ]
 
 {- | Who a case is for: any lead skill, any worker role, or one lead skill,
 named by the flow it runs. The harness's first flow reads the skill's flow

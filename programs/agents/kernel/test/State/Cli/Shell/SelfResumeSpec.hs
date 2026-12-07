@@ -10,10 +10,11 @@ import Data.Aeson (Value (..), encode, object, (.=))
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (IORef, modifyIORef')
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Numeric.Natural (Natural)
+import State.Cli.Route (Segment (..), segments)
 import State.Cli.Shell.World
 import State.Run.RunGen (breakdownArgs, plainTask)
 import Test.Hspec (Spec, before, describe, it, shouldBe, shouldSatisfy)
@@ -432,6 +433,31 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         advised <- succeeded =<< state world ["next"]
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
+
+    it
+        "refuses a context handover while it drains, its fix naming handover mode and the agent at work"
+        $ \world -> do
+            _ <- drive world atResearch
+            _ <- succeeded =<< hook world "spawn" (spawned "researcher")
+            _ <- hook world "bind" (spawnResult "researcher")
+            drained world
+            _ <- succeeded =<< state world goal
+
+            refused <- state world handover
+            let fixes = mapMaybe (Text.stripPrefix "fix: ") refused.err
+            ran <-
+                traverse
+                    (state world)
+                    [ argv
+                    | fix <- fixes
+                    , segment <- fromMaybe [] (segments fix)
+                    , "state" : argv <- [segment.tokens]
+                    ]
+
+            refused.code `shouldBe` 2
+            fixes
+                `shouldSatisfy` any (\fix -> all (`Text.isInfixOf` fix) ["handover mode", "researcher"])
+            map (.code) ran `shouldBe` [0]
 
     it "refuses the relay while a worker runs, and relays once it handed back" $ \world -> do
         _ <- drive world atResearch

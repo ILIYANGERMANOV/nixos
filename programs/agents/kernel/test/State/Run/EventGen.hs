@@ -39,6 +39,7 @@ module State.Run.EventGen (
     genTasks,
     genTaskAt,
     genTaskId,
+    genWorker,
     genTaskRef,
     genSliceId,
     genSlice,
@@ -626,6 +627,19 @@ genTaskState =
 genTaskId :: Gen TaskId
 genTaskId = TaskId <$> Gen.element ["t1", "t2", "t3", "t4", "t5"]
 
+genAgentRole :: Gen AgentRole
+genAgentRole =
+    AgentRole
+        <$> Gen.element ["implementer", "researcher", "fixer", "engineer", "reviewer"]
+
+genWorker :: Gen Worker
+genWorker =
+    Worker
+        <$> genAgentRole
+        <*> genAgentRole
+        <*> Gen.integral (Range.linear 1 99)
+        <*> pure OnNoNode
+
 genSliceId :: Gen SliceId
 genSliceId = sliceId <$> Gen.element ["s1", "s2", "s3", "s4", "s5"]
 
@@ -1102,13 +1116,7 @@ genAction =
         , Advice.Resume <$> genRunId <*> genText
         , Advice.TriageStop <$> genRunId <*> Gen.maybe genTaskId <*> genStop
         , Advice.TriageHandback <$> genAgentRole <*> genOneLine
-        , Advice.AwaitWorker
-            <$> ( Worker
-                    <$> genAgentRole
-                    <*> genAgentRole
-                    <*> Gen.integral (Range.linear 1 99)
-                    <*> pure OnNoNode
-                )
+        , Advice.AwaitWorker <$> genWorker
         , Advice.AwaitChildren <$> Gen.nonEmpty (Range.linear 1 3) genTaskId
         , Advice.AwaitMerge
             <$> Gen.nonEmpty (Range.linear 1 3) ((,) <$> genTaskId <*> Gen.maybe genUrl)
@@ -1124,9 +1132,6 @@ genAction =
                 ]
         ]
   where
-    genAgentRole =
-        AgentRole
-            <$> Gen.element ["implementer", "researcher", "fixer", "engineer", "reviewer"]
     genAssignment =
         Gen.choice [ForTask <$> genTaskId, ForSlice <$> genSliceId]
     genUrl = Url <$> Gen.element ["https://pr/1", "https://pr/2"]

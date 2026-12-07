@@ -34,6 +34,7 @@ module State.Protocol.Relay (
     restarts,
     maxRestarts,
     Drain (..),
+    AtWork (..),
     draining,
     Mode (..),
     Handing (..),
@@ -47,6 +48,7 @@ module State.Protocol.Relay (
     handoverCommand,
     maxChildLeads,
     childLeadsAtWork,
+    childLeadTasks,
     childLeadRoom,
     Limits (..),
     ContextLimits (..),
@@ -61,7 +63,7 @@ module State.Protocol.Relay (
 
 import Data.Aeson (FromJSON (..), withObject, (.:))
 import Data.Aeson.Types (Parser)
-import Data.List (find)
+import Data.List (find, genericLength)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -79,7 +81,7 @@ import State.Run.Event (
     TaskId,
     TaskRef (..),
  )
-import State.Run.Fold (RunState (..), Standing (..))
+import State.Run.Fold (RunState (..), Standing (..), Worker)
 import State.Run.SelfResume (
     Launch (..),
     RelayRefusal (..),
@@ -96,10 +98,15 @@ import State.Show (tshow)
 data Relay = Relay Natural | Refuse RelayRefusal | NothingToRelay
     deriving stock (Eq, Show)
 
-{- | Whether an agent of the run is at work: the 10x's child leads, or a
-step's workers. A successor would lose them, so the lead waits for them.
+{- | Whether an agent of the run is at work, and which: the 10x's child
+leads, or a step's workers. A successor would lose them, so the lead waits
+for them.
 -}
-data Drain = Drained | Busy
+data Drain = Drained | Busy (NonEmpty AtWork)
+    deriving stock (Eq, Show)
+
+-- | An agent of the run at work: a step's worker, or a child lead on its task.
+data AtWork = WorkerAtWork Worker | ChildLeadAtWork TaskId
     deriving stock (Eq, Show)
 
 {- | How a session that handed its run over ends: a launcher (@AGENT_RELAY@)
@@ -129,7 +136,11 @@ maxChildLeads = 10
 
 -- | The child leads (the 10x's engineers) at work across the run's fan-outs.
 childLeadsAtWork :: RunState -> Natural
-childLeadsAtWork state = sum (fromIntegral . Set.size . (.atWork) <$> state.fans)
+childLeadsAtWork = genericLength . childLeadTasks
+
+-- | The tasks of the child leads at work across the run's fan-outs.
+childLeadTasks :: RunState -> [TaskId]
+childLeadTasks state = [task | fan <- Map.elems state.fans, task <- Set.toList fan.atWork]
 
 -- | How many more child leads may start now, under 'maxChildLeads'.
 childLeadRoom :: RunState -> Natural
@@ -146,7 +157,7 @@ relay standing drain events = case (standing, unrelayed, drain) of
     (RunFinished, _, _) -> Refuse FinishedRun
     (RunActive, False, _) -> NothingToRelay
     (RunActive, True, _) | count > maxRestarts -> Refuse RestartCap
-    (RunActive, True, Busy) -> Refuse AgentsAtWork
+    (RunActive, True, Busy _) -> Refuse AgentsAtWork
     (RunActive, True, Drained) -> Relay count
   where
     count = restarts events

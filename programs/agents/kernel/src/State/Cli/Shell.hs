@@ -2532,11 +2532,12 @@ handOver steps handover review = do
                                 )
                                 handover.reason
                     drain = drainOf steps run.state
+                    draining = Relay.draining (keptEvents run)
                     -- The drain finished only once no agent is at work, whatever the reason.
                     drained =
                         [ SelfResumed DrainFinished
-                        | Relay.draining (keptEvents run)
-                        , drain == Relay.Drained
+                        | draining
+                        , Relay.Drained <- [drain]
                         ]
                     -- Computed once: the review shows the log these events make, and the accept appends them.
                     plan =
@@ -2548,12 +2549,16 @@ handOver steps handover review = do
                                 (drained <> [HandedOver handover])
                                 (\after written -> printed (said after written))
                             )
-                 in case (missingOf run.state run.logged, handover.reason, drain, review) of
+                 in case (missingOf run.state run.logged, handover.reason, drain, draining, review) of
                         -- A fresh session would lose the agents at work: the run drains first (#649).
-                        ([], Event.Context, Relay.Busy, _) -> (eventsOnly [], Left stillAtWork)
+                        ([], Event.Context, Relay.Busy agents, True, _) ->
+                            (eventsOnly [], Left (drainsWhileAtWork agents))
+                        -- Called before the warn limit: no drain to finish, the lead leads on.
+                        ([], Event.Context, Relay.Busy agents, False, _) ->
+                            (eventsOnly [], Left (leadsWhileAtWork agents))
                         -- No Refused event, as for 'incomplete'. A handover the fold
                         -- refuses is refused as the accept does, logged.
-                        ([], Event.Context, _, Unreviewed fix)
+                        ([], Event.Context, _, _, Unreviewed fix)
                             | Right (written, after) <- commit stamp run (map (Cli,) plan.events) ->
                                 ( eventsOnly []
                                 , Left
@@ -2562,10 +2567,10 @@ handOver steps handover review = do
                                         fix
                                     )
                                 )
-                        ([], _, _, _) -> recordedWithBlobs again [] stamp run (Right plan)
+                        ([], _, _, _, _) -> recordedWithBlobs again [] stamp run (Right plan)
                         -- No Refused event: the check guards no edge of the run's flow,
                         -- so the log has nothing to warn of; the agent fills and reruns.
-                        (missing : more, _, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
+                        (missing : more, _, _, _, _) -> (eventsOnly [], Left (incomplete (missing :| more)))
             )
 
 {- | The index a context handover shows before it is taken: the packet's
@@ -2619,18 +2624,41 @@ handedOverAdvice run start ending' = \case
   where
     resumeLine = "resume with: " <> resumeInit run <> "\n"
 
--- | A context handover refused while agents are at work: exit 2.
-stillAtWork :: Failure
-stillAtWork =
+{- | A context handover refused in handover mode while agents are at work:
+exit 2. The lead spawns nothing new and hands over once they hand back.
+-}
+drainsWhileAtWork :: NonEmpty Relay.AtWork -> Failure
+drainsWhileAtWork agents =
+    stillAtWork
+        "a fresh session would lose them, so the run drains first"
+        ( "you are in handover mode: spawn nothing new; rerun state handover once these agents hand back: "
+            <> agentsNamed agents
+        )
+
+{- | A context handover refused before the context guard's warning, while
+agents are at work: exit 2. Nothing drains yet, so the lead leads on.
+-}
+leadsWhileAtWork :: NonEmpty Relay.AtWork -> Failure
+leadsWhileAtWork agents =
+    stillAtWork
+        "a fresh session would lose them, and the context is under its warn limit"
+        ( "hand over only at the context guard's warning; keep leading. At work: "
+            <> agentsNamed agents
+        )
+
+-- | A context handover refused while agents are at work, why so, and the @state next@ its fix runs.
+stillAtWork :: Text -> Text -> Failure
+stillAtWork why prose =
     Showing
         { exit = BadInput
         , what = "agents are at work"
-        , why = "a fresh session would lose them, so the run drains first"
+        , why = why
         , shown = ""
-        , fixes =
-            pure
-                "wait for their hand-backs and record them, as state next tells, then rerun this handover"
+        , fixes = pure ("state next" `commented` prose)
         }
+
+agentsNamed :: NonEmpty Relay.AtWork -> Text
+agentsNamed = Text.intercalate ", " . map Advice.atWorkName . toList
 
 {- | @state relay successor@: whether a successor session may take the
 worktree's run on ("State.Protocol.Relay"), and the launch or refusal
