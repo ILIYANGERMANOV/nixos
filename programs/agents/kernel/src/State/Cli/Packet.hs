@@ -16,6 +16,7 @@ module State.Cli.Packet (
     bytesPerToken,
     cost,
     textCost,
+    fileCost,
     utf8Bytes,
     costTokens,
     bigCutoff,
@@ -34,10 +35,12 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (listToMaybe)
 import Data.Ord (Down (..))
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text.Encoding (encodeUtf8)
 import Numeric.Natural (Natural)
 import State.Artifact (
+    AbsPath,
     Artifact (..),
     FileArtifact (..),
     FileRef (..),
@@ -95,8 +98,8 @@ data Span = Span
 data Cost = Sized Tokens | Unsized
     deriving stock (Eq, Show)
 
--- | A digest of an item: the seq that registered it, its own cost, and whether its source moved on.
-data Digest = Digest {seq :: Natural, cost :: Tokens, freshness :: Freshness}
+-- | A digest of an item: its newest snapshot, by seq, and whether its source moved on.
+data Digest = Digest {seq :: Natural, file :: FileArtifact, freshness :: Freshness}
     deriving stock (Eq, Show)
 
 -- | 'Stale': the source's path has a snapshot newer than the one the digest derives from.
@@ -125,6 +128,10 @@ cost bytes = Tokens ((bytes + bytesPerToken - 1) `div` bytesPerToken)
 -- | Tokens of a text's UTF-8 bytes.
 textCost :: Text -> Tokens
 textCost = cost . utf8Bytes
+
+-- | Tokens of a file's logged size.
+fileCost :: FileArtifact -> Tokens
+fileCost file = cost file.ref.size.bytes
 
 -- | An item's tokens, none for an unsized one.
 costTokens :: Cost -> Natural
@@ -170,7 +177,8 @@ spanTier handedOver s = case (handedOver, s.ended) of
 
 {- | Every item of the run's kept lines (voided ones out), by tier, then by
 seq. A note's and an artifact's tier is the fold's ('State.Run.Fold.tiers'
-holds every live one); a span's is 'spanTier''s.
+holds every live one); a span's is 'spanTier''s. A digest lists under its
+source, whatever its own tier, and not again on its own ('digestsOf').
 -}
 index :: Map Natural Tier -> [Envelope] -> [Item]
 index tiers kept =
@@ -185,9 +193,15 @@ index tiers kept =
         , Noted topic text _ _ <- [line.event]
         , Just tier <- [tiered line.seq]
         ]
+    digested = digestsOf tiers kept
     files =
-        [ Item (FileItem n file) tier (Sized (cost file.ref.size.bytes)) []
-        | (n, file) <- Map.elems (newest (artifactsOf kept))
+        [ Item
+            (FileItem n file)
+            tier
+            (Sized (fileCost file))
+            (sortOn (Down . (.seq)) [d | (source, d) <- Map.elems digested, source == path])
+        | (path, (n, file)) <- Map.toList (newest (artifactsOf kept))
+        , Map.notMember path digested
         , Just tier <- [tiered n]
         ]
     urls =
@@ -200,6 +214,43 @@ index tiers kept =
         | s <- spansIn kept
         ]
     handedOver = lastMaybe [line.seq | line <- kept, HandedOver _ <- [line.event]]
+
+{- | Each digest path, with its source's path and the digest it lists as.
+
+In PROV-O terms a snapshot @--from@ the same path is a revision of it
+(@prov:wasRevisionOf@): a re-snapshot, which keeps the labels. One @--from@
+a different path derives from it (@prov:wasDerivedFrom@). So a path is a
+digest when a snapshot of it carries 'digestLabel' and derives from a
+different path; the latest such snapshot names the source seq. It is
+'Stale' when the source path has a newer snapshot than that seq.
+
+It lists under its source only while the source is an item of its own: a
+file the fold tiers and no digest itself, so a digest of a digest, or a
+cycle, lists on its own and every item stays in exactly one place.
+-}
+digestsOf :: Map Natural Tier -> [Envelope] -> Map AbsPath (AbsPath, Digest)
+digestsOf tiers kept =
+    Map.fromList
+        [ (path, (source, Digest n file freshness))
+        | (path, (from, source)) <- Map.toList derived
+        , Map.notMember source derived
+        , Just (sourceNewest, _) <- [Map.lookup source latest]
+        , Map.member sourceNewest tiers
+        , let freshness = if sourceNewest > from then Stale else Fresh
+        , Just (n, file) <- [Map.lookup path latest]
+        ]
+  where
+    latest = newest (artifactsOf kept)
+    pathAt = Map.fromList [(n, file.ref.path) | (n, File file) <- artifactsOf kept]
+    derived =
+        Map.fromList
+            [ (file.ref.path, (from, source))
+            | line <- kept
+            , ArtifactLogged (File file) (Just from) _ labels _ <- [line.event]
+            , Set.member digestLabel labels
+            , Just source <- [Map.lookup from pathAt]
+            , source /= file.ref.path
+            ]
 
 -- | Each span these lines start, ended by the last line that names it, if any.
 spansIn :: [Envelope] -> [Span]
@@ -242,7 +293,7 @@ overBudget facts items = demote (facts.tokenCount + sum (map tokensOf core)) lar
         _ -> []
 
 {- | The label that marks an artifact a digest of the one it is @--from@: a
-summary (@prov:wasDerivedFrom@ a different path), never a hash.
+summary (@prov:wasDerivedFrom@ a different path, see 'digestsOf'), never a hash.
 -}
 digestLabel :: RunLabel
 digestLabel = case parseRunLabel "digest" of

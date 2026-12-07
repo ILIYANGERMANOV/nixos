@@ -47,6 +47,8 @@ import State.Category.Step (SomeOutcome (..), stateNameText)
 import State.Cli.Command (pathWord, reopenInit, resumeInit, sqlLoad, sqlText)
 import State.Cli.Packet (
     Cost (..),
+    Digest (..),
+    Freshness (..),
     Item (..),
     ItemRef (..),
     Note (..),
@@ -337,9 +339,13 @@ coreTier input items facts =
 
 {- | A core item in full: a note's text, a file's stored bytes, a URL. A file
 whose bytes the run never stored prints its line and the command that loads it.
+Its digests follow, a line each.
 -}
 coreItem :: Input -> Item -> [Text]
-coreItem input item = case item.ref of
+coreItem input item = coreBody input item <> table (map (digestRow input) item.digests)
+
+coreBody :: Input -> Item -> [Text]
+coreBody input item = case item.ref of
     NoteItem n note ->
         block ("note " <> quoted note.topic <> " " <> here input n <> ":") note.text
     FileItem n file -> case Map.lookup n input.bodies of
@@ -358,34 +364,45 @@ coreItem input item = case item.ref of
     UrlItem n kind uri -> [Text.unwords [urlKindText kind, here input n, uriText uri]]
     SpanItem _ -> table [itemRow input item]
 
--- | Each useful item, one line each, with its cost and the command that loads it.
+{- | Each useful item, one line each, with its cost and the command that
+loads it, and its digests indented under it.
+-}
 usefulTier :: Input -> [Item] -> [Text]
-usefulTier input items = case [itemRow input item | item <- items, item.tier == Useful] of
+usefulTier input items = case concat
+    [ itemRow input item : map (digestRow input) item.digests
+    | item <- items
+    , item.tier == Useful
+    ] of
     [] -> ["", tierTitle Useful <> ": none"]
     rows -> "" : (tierTitle Useful <> ": load on demand") : map ("  " <>) (table rows)
 
 {- | The archive: how many items and log lines, what they cost and the one
 command that loads the log. Archived notes and spans are in the log; an
-archived file's bytes are not, so its cost adds to the log's.
+archived file's bytes are not, so its cost adds to the log's. An archived
+item's digests count as items too.
 -}
 archiveTier :: Input -> [Item] -> [Text]
 archiveTier input items =
     [ ""
     , tierTitle Archive
         <> ": "
-        <> tshow (length archived)
+        <> tshow (length archived + length digests)
         <> " items and "
         <> tshow (length input.logged)
         <> " events, "
         <> tokensText
             ( Tokens
-                (logCost + sum [costTokens i.cost | i <- archived, FileItem {} <- [i.ref]])
+                ( logCost
+                    + sum [costTokens i.cost | i <- archived, FileItem {} <- [i.ref]]
+                    + sum [(Packet.fileCost d.file).tokenCount | d <- digests]
+                )
             )
         <> " tok"
     , "  state dump " <> runIdText input.state.run
     ]
   where
     archived = [item | item <- items, item.tier == Archive]
+    digests = concatMap (.digests) archived
     logCost = (Packet.cost input.logBytes).tokenCount
 
 -- | How to load the tiers, with this run's core cost, budget and BIG cutoff.
@@ -430,6 +447,16 @@ itemRow input item =
         Sized tokens | big tokens -> "  BIG"
         _ -> ""
 
+-- | A digest's line under its item: stale when its source has a newer snapshot.
+digestRow :: Input -> Digest -> [Text]
+digestRow input d =
+    [ "  digest" <> case d.freshness of
+        Fresh -> ""
+        Stale -> "  stale"
+    , tokensText (Packet.fileCost d.file)
+    , fileLoad input d.seq d.file
+    ]
+
 -- | What an item is, in a few words.
 itemName :: ItemRef -> Text
 itemName = \case
@@ -446,9 +473,7 @@ itemLoad input = \case
     NoteItem n _ ->
         sqlLoad
             ("select text from notes where run_id = " <> run <> " and id = " <> tshow n)
-    FileItem n file
-        | snapshotted file.kind file.ref.size -> "state artifact show " <> here input n
-        | otherwise -> "read " <> pathWord (absPathText file.ref.path)
+    FileItem n file -> fileLoad input n file
     UrlItem _ _ uri -> uriText uri
     SpanItem s ->
         sqlLoad
@@ -459,6 +484,12 @@ itemLoad input = \case
             )
   where
     run = sqlText (runIdText input.state.run)
+
+-- | The command that loads a file: its stored bytes, else its path.
+fileLoad :: Input -> Natural -> FileArtifact -> Text
+fileLoad input n file
+    | snapshotted file.kind file.ref.size = "state artifact show " <> here input n
+    | otherwise = "read " <> pathWord (absPathText file.ref.path)
 
 costText :: Cost -> Text
 costText = \case

@@ -152,6 +152,50 @@ spec = describe "state resume over the doubles" . before newWorld $ do
                 other -> fail ("one demote line, not " <> show other)
 
     it
+        "lists each digest under its source: a fresh one, a re-snapshotted one still fresh, a stale one whose source moved on, and an archived one counted"
+        $ \world -> do
+            _ <- digestRun world
+            ran <- state world ["resume"]
+            pure (golden "resume/digest.txt" (decodeUtf8Lenient ran.stdout))
+
+    it
+        "runs the digest register line as printed, and the next packet lists the digest under its source"
+        $ \world -> do
+            _ <- startedIn world ["--goal", "digest the logs"]
+            putFile world "/work/ci-logs.txt" (Text.replicate 48000 "l")
+            putFile world "/work/ci-digest.md" "the cause is the cache\n"
+            source <-
+                registered
+                    world
+                    ["artifact", "ci-logs.txt", "--kind", "research", "--tier", "useful"]
+            out <- succeeded =<< state world ["resume"]
+            let fill =
+                    Text.replace "<path>" "ci-digest.md"
+                        . Text.replace "<seq>" (Text.pack (show source))
+            case [ Text.words (fill (Text.takeWhile (/= '`') command))
+                 | row <- out
+                 , let command = Text.drop 1 (snd (Text.breakOn "`" row))
+                 , "state artifact" `Text.isPrefixOf` command
+                 ] of
+                ["state" : argv] -> do
+                    n <- registered world argv
+                    after <- succeeded =<< state world ["resume"]
+                    map Text.words (drop 1 (tierOf "useful" after))
+                        `shouldBe` [
+                                       [ "ci-logs.txt"
+                                       , "BIG"
+                                       , "~12k"
+                                       , "state"
+                                       , "artifact"
+                                       , "show"
+                                       , "00010203:" <> Text.pack (show source)
+                                       ]
+                                   , ["digest", "~6", "state", "artifact", "show", "00010203:" <> Text.pack (show n)]
+                                   , []
+                                   ]
+                other -> fail ("one register line, not " <> show other)
+
+    it
         "lists each note in its tier's section alone: a core one's text in core, a useful one's load line, an archived one's text nowhere"
         $ \_ -> hedgehog $ do
             tiers <-
@@ -754,6 +798,64 @@ tieredRun world = do
                 )
                 . appendSpan "researcher"
             )
+
+{- | A run with digests of a core plan, a useful log and an archived one:
+one fresh, one re-snapshotted at the handover and still fresh, one stale, as
+the log was snapshotted again at the handover, and one the archive counts.
+-}
+digestRun :: IORef World -> IO Text
+digestRun world = do
+    run <- startedIn world ["--goal", "digest the logs"]
+    putFile world "/work/plan.md" "the plan\n"
+    putFile world "/work/ci-logs.txt" (Text.replicate 48000 "l")
+    putFile world "/work/old.log" "an old log\n"
+    for_ ["plan-summary.md", "plan-digest.md", "ci-digest.md", "old-digest.md"] $ \path ->
+        putFile world ("/work/" <> path) ("a digest of " <> Text.pack path <> "\n")
+    plan <-
+        registered world ["artifact", "plan.md", "--kind", "plan", "--tier", "core"]
+    logs <-
+        registered
+            world
+            ["artifact", "ci-logs.txt", "--kind", "research", "--tier", "useful"]
+    old <-
+        registered
+            world
+            ["artifact", "old.log", "--kind", "research", "--tier", "archive"]
+    for_
+        [ ("plan-summary.md", plan, "useful")
+        , ("plan-digest.md", plan, "archive")
+        , ("ci-digest.md", logs, "useful")
+        , ("old-digest.md", old, "useful")
+        ]
+        $ \(path, from, tier) ->
+            registered
+                world
+                [ "artifact"
+                , path
+                , "--kind"
+                , "research"
+                , "--label"
+                , "digest"
+                , "--from"
+                , Text.pack (show from)
+                , "--tier"
+                , tier
+                ]
+    putFile world "/work/ci-logs.txt" (Text.replicate 48000 "m")
+    putFile world "/work/plan-digest.md" "a newer digest of plan.md\n"
+    _ <-
+        succeeded
+            =<< state
+                world
+                ["handover", "--reason", "context", "--summary", "half", "--next", "go on"]
+    pure run
+
+-- | The seq the command logs at, once it succeeded.
+registered :: IORef World -> [Text] -> IO Int
+registered world argv = do
+    n <- (+ 1) . length <$> logRows world
+    _ <- succeeded =<< state world argv
+    pure n
 
 -- | A tier's section of a packet: its title line, up to the next title.
 tierOf :: Text -> [Text] -> [Text]
