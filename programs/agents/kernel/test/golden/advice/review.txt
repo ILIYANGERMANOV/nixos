@@ -31,14 +31,14 @@ Review: add each requirement with `state requirement add --source plan` (under `
 
 == review_agents
 SPAWN blockers-reviewer --reviewer blockers background: no
-SPAWN reviewer --reviewer G1 background: no
+SPAWN requirement-reviewer --reviewer G1 background: no
   at review_agents: 0 of 2 reviewers done
   next: the await ends by itself once every reviewer is done
   spawn every reviewer SPAWN names, each as the role it names, in the foreground, and wait for each: a background child dies when you hand back
   each reviewer's brief holds, after the shared block, the line Reviewer: <id>, the id SPAWN names: its spawn and hand-back move that reviewer
   if a hook missed: after the spawn, if state next does not count it running, run state reviewer spawned <id> once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback <role> --reviewer <id>
   fuel: balanced
-Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.
+Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task: Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.
 
 == judge
 RUN state record judge.done [--row <label>]... [--verdict R<number>=<met|not-met|unverified>]...

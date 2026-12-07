@@ -34,8 +34,9 @@ let
     "topics/glossary.md"
   ];
 
-  # A review agent under a review-lead, a review brief, a skill dry run, QA
-  # evidence or the 10x audit.
+  # A role that reads and reports, changing nothing: the large-fixes
+  # re-review's `reviewer`, a review-lead's lanes and requirement groups, the
+  # skill dry run, the QA evidence check and the 10x audit.
   inspect = {
     role = "reviewer";
     tools = [
@@ -47,11 +48,12 @@ let
     ops = [ ];
   };
 
-  # The roles of the kernel's locked review lanes, `<lane>-reviewer`
-  # (`laneRole` in State/Review/Reviewer.hs). The review-lead spawns the one
-  # each SPAWN line names; a requirement group stays a `reviewer`. Read from
-  # the `roles/<lane>-reviewer` folders, so each lane's role is named once.
-  laneRoles = builtins.filter (name: builtins.match ".+-reviewer" name != null) (
+  # The roles a review-lead's reviewers run as, `<lane>-reviewer` for a
+  # locked lane and `requirement-reviewer` for a requirement group (`roleOf`
+  # in State/Run/Work/Reviewer.hs). The review-lead spawns the one each SPAWN
+  # line names. Read from the `roles/*-reviewer` folders, so each is named
+  # once.
+  reviewerRoles = builtins.filter (name: builtins.match ".+-reviewer" name != null) (
     builtins.attrNames (builtins.readDir ../roles)
   );
 
@@ -209,7 +211,7 @@ let
         runner = "reviewer";
         # A reviewer loads no skill: its start context and the lead's prompt carry its brief.
         skills = [ ];
-        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground, as pragmatic-review's spawn phase says. The await moves on by itself once each handed back. Each reviewer's task:";
+        lead = "Review: spawn the role each SPAWN names, one per locked reviewer and per requirement group, each in the foreground. The await moves on by itself once each handed back. Each reviewer's task:";
         task = "Review the diff for the lane or requirement group your prompt names, as your role and prompt say, and hand back your finding blocks as the bar's Return says.";
       };
       judge = reviewStep {
@@ -317,9 +319,9 @@ in
       ];
     };
     align_plan = {
-      runner = "reviewer";
-      lead = "Propose: one reviewer, naming the plan and the notes directory.";
-      task = "Check the plan your prompt names against the engineering instructions in your context: each place it breaks one. ${refineRules "align"} ${findingFormat}";
+      runner = "align-plan";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan and the notes directory.";
+      task = "Check the plan your prompt names against the engineering instructions in your context, as your role says. ${refineRules "align"} ${findingFormat}";
       tools = [
         "read"
         "shell"
@@ -570,16 +572,27 @@ in
   // architectSteps
   // reviewSteps;
 
-  # Role work outside the flows: only lib/derive.nix reads it. A locked review
-  # lane's role (the kernel's `laneRole`) reads a diff as `inspect` does.
+  # Role work outside the flows: only lib/derive.nix reads it. Each role here
+  # reads and reports as `inspect` does: a review-lead's reviewers, and the
+  # skill dry run, the 10x audit and the QA evidence check, each its own
+  # family so the hooks leave its spawn and hand-back alone.
   offFlow =
     builtins.listToAttrs (
-      map (role: {
-        name = role;
-        value = inspect // {
-          inherit role;
-        };
-      }) laneRoles
+      map
+        (role: {
+          name = role;
+          value = inspect // {
+            inherit role;
+          };
+        })
+        (
+          reviewerRoles
+          ++ [
+            "skill-dry-run"
+            "tenx-audit"
+            "qa-evidence"
+          ]
+        )
     )
     // {
       # The full check, inside `ready` and wherever lead.md's Checks send it.

@@ -143,19 +143,22 @@ spec = describe "the texts that need no run" $ do
 
         it "is the role's sections, for every section, in order" $
             mapM
-                (briefSection steps reviewer)
-                [StateName "align_plan", StateName "review_group"]
+                (briefSection steps (AgentRole "review-lead"))
+                [StateName "review_code", StateName "re_review"]
                 `shouldSatisfy` either
                     (const False)
                     ( \texts ->
                         concatMap headings texts
-                            == ["## align_plan", "## review_group"]
+                            == ["## review_code", "## re_review"]
                     )
+
+        it "gives a review lane role only the review_group section" $
+            briefSection steps (AgentRole "blockers-reviewer") (StateName "align_plan")
+                `shouldBe` Left [StateName "review_group"]
 
         it "names the role's sections when it runs no such step" $
             briefSection steps reviewer (StateName "implement")
-                `shouldBe` Left
-                    [StateName "align_plan", StateName "review_group"]
+                `shouldBe` Left [StateName "review_group"]
 
     describe "state show" $ do
         it
@@ -201,6 +204,7 @@ spec = describe "the texts that need no run" $ do
 
     describe "how work begins" $ do
         let reviewer = AgentRole "reviewer"
+            alignPlan = AgentRole "align-plan"
             implementer = AgentRole "implementer"
             selfLine = Text.isInfixOf "`state brief --self`"
 
@@ -210,13 +214,13 @@ spec = describe "the texts that need no run" $ do
             $ \role ->
                 beginText steps Nothing (SpawnedWorker role) `shouldBe` ""
 
-        it "gives a reviewer spawned alone at align_plan that step's brief" $ do
-            let state = spawned atAlignPlanEvents [(reviewer, "Check the plan.")]
+        it "gives an align-plan spawned alone at align_plan that step's brief" $ do
+            let state = spawned atAlignPlanEvents [(alignPlan, "Check the plan.")]
             beginText
                 steps
-                (begun steps state reviewer (Unlinked mempty))
-                (SpawnedWorker reviewer)
-                `shouldBe` fromRight "" (briefSection steps reviewer (StateName "align_plan"))
+                (begun steps state alignPlan (Unlinked mempty))
+                (SpawnedWorker alignPlan)
+                `shouldBe` fromRight "" (briefSection steps alignPlan (StateName "align_plan"))
 
         it
             "gives a reviewer spawned beside the advice, at a step it does not run, no brief"
@@ -235,8 +239,8 @@ spec = describe "the texts that need no run" $ do
             "gives a worker with no open span of its role the line naming state brief --self"
             $ beginText
                 steps
-                (begun steps (runAt atAlignPlanEvents) reviewer (Unlinked mempty))
-                (SpawnedWorker reviewer)
+                (begun steps (runAt atAlignPlanEvents) alignPlan (Unlinked mempty))
+                (SpawnedWorker alignPlan)
                 `shouldSatisfy` selfLine
 
         it
