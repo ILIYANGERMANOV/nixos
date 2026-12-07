@@ -288,7 +288,7 @@ data Event
       ActedOn TaskRef Url
     | {- | A task joins the fan-out's plan (@state task add@): at the breakdown
       step, before @breakdown.done@ closes the plan, or after it, as a base
-      fix or an epic's final PR. It joins the breakdown logged at this seq; at
+      fix. It joins the breakdown logged at this seq; at
       its own seq, it starts one.
       -}
       TaskAdded Natural Task

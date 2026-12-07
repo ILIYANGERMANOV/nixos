@@ -51,10 +51,11 @@ HAND_BACK = (
 # A `state` run's lead hands over through the kernel, which keeps what a fresh
 # agent needs and refuses a packet that lacks it, one fix line per item. From
 # its warn limit the run is in handover mode: the kernel refuses any spawn but a
-# researcher's and any context handover while agents are at work. It holds no
-# braces: the texts it joins are format strings.
+# researcher's or one recorded before the drain, and any context handover while
+# agents are at work. `state next` states that rule, so this text points to it.
+# It holds no braces: the texts it joins are format strings.
 HANDOVER = (
-    "enter handover mode: spawn no new work (a researcher at most), let the "
+    "enter handover mode: follow the drain line `state next` prints, let the "
     "agents at work hand back and record them, "
     '`state note --topic <t> --tier core|useful|archive "<text>"` for what '
     'matters, then `state handover --reason context --summary "<s>" '

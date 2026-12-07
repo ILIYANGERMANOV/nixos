@@ -147,6 +147,15 @@ self_resumed() {
   check "predecessor_ended logged" "$ended" -ge 1
 }
 
+# Every engineer run forks a review child run, a 10x's engineer children
+# too: one finished, anywhere in the store.
+review_finished() {
+  local reviews
+  reviews=$(sql "SELECT count(*) FROM runs r JOIN run_states s ON s.run_id = r.id
+    WHERE r.flow = 'review' AND s.status = 'finished'")
+  check "a child review run finished" "$reviews" -ge 1
+}
+
 # The path the root run's last doc.written names, relative to the lead's
 # repo when it is not absolute. Empty when none is logged.
 doc_path() {
@@ -187,6 +196,7 @@ check "root run $root finished" "$status" = finished
 case $kind in
   10x)
     self_resumed
+    review_finished
     tasks=$(root_count tasks 1)
     unmerged=$(root_count tasks "status <> 'merged'")
     delivered=$(toy_delivered)
@@ -215,6 +225,7 @@ case $kind in
     ;;
   engineer)
     self_resumed
+    review_finished
     creates=$(calls "pr create")
     readies=$(calls "pr ready")
     hellos=$(hello_branches)

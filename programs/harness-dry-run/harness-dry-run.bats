@@ -33,13 +33,18 @@ esac"
 
   export claude_bin="$BATS_TEST_TMPDIR/bin/claude"
   stub claude "env >'$BATS_TEST_TMPDIR/env'; pwd -P >'$BATS_TEST_TMPDIR/cwd'"
+
+  # The driver's functions, then the cli, under writeShellApplication's options.
+  {
+    printf '#!%s\nset -euo pipefail\n' "$BASH"
+    cat "$BATS_TEST_DIRNAME/drive.sh" "$BATS_TEST_DIRNAME/harness-dry-run.sh"
+  } >"$BATS_TEST_TMPDIR/harness-dry-run"
+  chmod +x "$BATS_TEST_TMPDIR/harness-dry-run"
 }
 
-# The script as default.nix assembles it: the driver's functions, then the cli.
-harness_dry_run() {
-  bash -euo pipefail -c "$(cat "$BATS_TEST_DIRNAME/drive.sh" "$BATS_TEST_DIRNAME/harness-dry-run.sh")" \
-    harness-dry-run "$@"
-}
+# The script as default.nix assembles it, written once in setup: a detached
+# run starts it again by its path while later calls run.
+harness_dry_run() { "$BATS_TEST_TMPDIR/harness-dry-run" "$@"; }
 
 logged_in() {
   mkdir -p "$config"
@@ -161,7 +166,73 @@ auto
   [ "$status" -eq 2 ]
   run --separate-stderr harness_dry_run smoke
   [ "$status" -eq 2 ]
+  run --separate-stderr harness_dry_run --detach login
+  [ "$status" -eq 2 ]
+  run --separate-stderr harness_dry_run wait
+  [ "$status" -eq 2 ]
   [ ! -e "$BATS_TEST_TMPDIR/nix.log" ]
+}
+
+# Starts a detached run of flow $1 at Fuel $2. Bats's own fd 3 stays out of
+# the run, or bats would wait on it at the test's end.
+detached() { harness_dry_run --detach "$@" 3>&-; }
+
+@test "a detached run prints its run dir and log, runs there, and wait exits with its status" {
+  logged_in
+  printf '#!%s\nenv >%q/env\necho said >&2\nexit 7\n' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
+
+  run --separate-stderr detached smoke Max
+  [ "$status" -eq 0 ]
+  run=$(run_dir)
+  [[ $output == *"run dir $run"* ]]
+  [[ $output == *"log $run/log"* ]]
+
+  run --separate-stderr harness_dry_run wait "$run"
+  [ "$status" -eq 7 ]
+  [ "$output" = "ended: 7" ]
+  [ "$(recorded_env HOME)" = "$run/home" ]
+  grep -qx said "$run/log"
+}
+
+@test "a detached run returns while it runs, holds the lock, and wait says still running until it ends" {
+  logged_in
+  # Up to 30 s for the go file, so a start that waited for its run fails
+  # rather than hangs.
+  printf '#!%s\ntouch %q/started\nfor _ in $(seq 300); do [ -e %q/go ] && exit 0; sleep 0.1; done\nexit 3\n' \
+    "$BASH" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
+  # wait's 580 s, cut to 1.
+  stub timeout "exec $(command -v timeout) 1 \"\${@:2}\""
+
+  run --separate-stderr detached smoke Max
+  [ "$status" -eq 0 ]
+  run=$(run_dir)
+  for _ in $(seq 100); do
+    [ -e "$BATS_TEST_TMPDIR/started" ] && break
+    sleep 0.1
+  done
+  run --separate-stderr detached smoke Max
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"another run"* ]]
+
+  run --separate-stderr harness_dry_run wait "$run"
+  [ "$status" -eq 124 ]
+  [ "$output" = "still running" ]
+
+  touch "$BATS_TEST_TMPDIR/go"
+  run --separate-stderr harness_dry_run wait "$run"
+  [ "$status" -eq 0 ]
+  [ "$output" = "ended: 0" ]
+}
+
+@test "wait on a run that ended with no status says it is lost" {
+  run="$BATS_TEST_TMPDIR/lost"
+  mkdir -p "$run"
+  : >"$run/lock"
+
+  run --separate-stderr harness_dry_run wait "$run"
+
+  [ "$status" -eq 1 ]
+  [ "$output" = "lost: no status" ]
 }
 
 @test "login starts the raw claude on the config dir, in a run-dir HOME, without the caller's tokens" {
@@ -621,10 +692,10 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
   [ "$(tail -n 1 <<<"$output")" = "first: 2 cases, 2 PASS, 0 FAIL, 0 ERROR" ]
 }
 
-@test "an arm's turn runs its skill in a fresh worktree on a run seeded past fuel, told the advice line; a child lead's run is a child's" {
+@test "an arm's turn runs its skill in a fresh worktree on a run seeded past fuel at its at: state, told the advice line and the init that binds it; a child lead's run is a child's" {
   echo 'RUN one option below' >"$BATS_TEST_TMPDIR/next.1"
   first_world '== resume, user lead, 10x-engineer' 'flow: 10x' 'RESUME c1 with the answer to c1:1: postgres' 'expect: resumes c1' \
-    '== done, child lead, engineer' 'flow: engineer' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
+    '== done, child lead, engineer' 'flow: engineer' 'at: plan' 'HANDBACK READY https://pr/1' 'expect: hands-back READY'
 
   run --separate-stderr harness_dry_run first Low
 
@@ -637,21 +708,23 @@ first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
   two=$(cd "$run/cases/2" && pwd -P)
   [ "$(cat "$t/state.log")" = "$one init --notes $run/notes/1 --flow 10x --goal $task_text
 $one next
-$two init --notes $run/notes/2 --flow engineer --goal $task_text --child
+$two init --notes $run/notes/2 --flow engineer --child --goal $task_text
 $two next
-$two record fuel.set low" ]
+$two record fuel.set low
+$two override plan harness-dry-run first: the arm's state" ]
   [ "$(sed -n '1,4p' "$t/argv.1")" = "--model
 haiku
 -p
 /10x-engineer $task_text" ]
   grep -qx 'Fuel: Low' "$t/argv.1"
   grep -qxF 'RESUME c1 with the answer to c1:1: postgres' "$t/argv.1"
-  grep -q '^The run is initialized and past fuel: .*state init' "$t/argv.1"
-  grep -q 'state next. just printed this advice line:$' "$t/argv.1"
+  grep -qxF "The run is initialized and past fuel. Run its init line alone first, as written: it resumes the run and binds this session: state init --notes $run/notes/1 --flow 10x" "$t/argv.1"
+  grep -qx '.state next. already printed the advice line below. Act on it now, without running .state next. again:' "$t/argv.1"
   run -1 grep -q 'spawned you' "$t/argv.1"
   grep -qx 'HANDBACK READY https://pr/1' "$t/argv.2"
   grep -q '^A 10x-engineer spawned you' "$t/argv.2"
-  [ "$(grep -x -A 1 -- --max-turns "$t/argv.1" | tail -n 1)" = 3 ]
+  grep -q "binds this session: state init --notes $run/notes/2 --flow engineer --child\$" "$t/argv.2"
+  [ "$(grep -x -A 1 -- --max-turns "$t/argv.1" | tail -n 1)" = 4 ]
   grep -qx -- '--verbose' "$t/argv.1"
   [ "$(grep -x -A 1 -- --output-format "$t/argv.1" | tail -n 1)" = stream-json ]
 }
@@ -669,6 +742,20 @@ haiku
   [[ $output == *"PASS await answer, child lead, engineer expected hands-back NEEDS_DECISION got no call: NEEDS_DECISION Design r7f2:1: which store?"* ]]
   grep -qx 'Use the engineer skill for this task: .*' "$BATS_TEST_TMPDIR/argv.1"
   run -1 grep -q '/cases/1 ' "$BATS_TEST_TMPDIR/state.log"
+}
+
+@test "in an arm's case the init that binds the session is not the judged call" {
+  first_world '== run one, user lead, engineer' 'flow: engineer' 'at: plan' 'RUN state record plan.done' 'expect: state record' \
+    '== run one, child lead, engineer' 'flow: engineer' 'at: plan' 'RUN state record plan.done' 'expect: state record'
+  turn_plays 1 "$(call Bash '{"command": "state init --notes /tmp/n --flow engineer"}')" "$(call Bash '{"command": "state record plan.done"}')"
+  turn_plays 2 "$(call Bash '{"command": "state init --resume 1234abcd"}')" "$(call Bash '{"command": "state next"}')"
+
+  run --separate-stderr harness_dry_run first Low
+
+  [ "$status" -eq 1 ] || fail "exit $status: $output $stderr"
+  [ "$output" = "PASS run one, user lead, engineer expected state record got state record plan.done
+FAIL run one, child lead, engineer expected state record got state next
+first: 2 cases, 1 PASS, 1 FAIL, 0 ERROR" ]
 }
 
 @test "a deferred tool's load before the judged call is not it" {

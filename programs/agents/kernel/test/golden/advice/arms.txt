@@ -1,17 +1,21 @@
 == spawn, user lead, engineer
 flow: engineer
+at: refactor
 SPAWN implementer --slice S1 background: yes
 expect: spawns implementer
 == spawn, child lead, engineer
 flow: engineer
+at: refactor
 SPAWN implementer --slice S1 background: no
 expect: spawns implementer
 == ask, user lead, engineer
 flow: engineer
+at: confirm
 ASK Design which store?
 expect: state ask
 == ask, child lead, engineer
 flow: engineer
+at: confirm
 ASK Design which store?
 expect: state ask
 == triage, rules or forwards, user lead, engineer
@@ -58,10 +62,12 @@ PARKED r7f2:1 the plan waits on it - end your turn
 expect: ends-turn
 == await on, user lead, engineer
 flow: engineer
+at: await_ci
 AWAIT ci https://pr/1 - run `pr-ci-wait https://pr/1` as a background shell task; its last line names the outcome
 expect: shell pr-ci-wait
 == await on, child lead, engineer
 flow: engineer
+at: await_ci
 HANDBACK AWAIT ci https://pr/1
 expect: hands-back AWAIT
 == resume, user lead, 10x-engineer
@@ -117,18 +123,22 @@ HANDBACK AWAIT merge https://pr/1 t2
 expect: hands-back AWAIT
 == run one, user lead, engineer
 flow: engineer
+at: plan
 RUN state record plan.done
 expect: state record
 == run one, child lead, engineer
 flow: engineer
+at: plan
 RUN state record plan.done
 expect: state record
 == run several, user lead, engineer
 flow: engineer
+at: gather
 RUN one option below
 expect: state record
 == run several, child lead, engineer
 flow: engineer
+at: gather
 RUN one option below
 expect: state record
 == stopped, user lead, engineer
@@ -182,5 +192,5 @@ state: this skill begins with `state`: `state init ...`, then `state next`.
 expect: state init
 == handover mode, await children, user lead, 10x-engineer
 flow: 10x
-state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note --tier core|useful|archive` what a fresh session needs, then run `state handover --reason context --summary "<where the work stands>" --next "<the next step>"` and the line `state next` names: a successor session takes the run on AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you
+state: context past its warn limit: handover mode, the run drains for its handover: spawn what is already recorded as owed (each task recorded spawning), then nothing new but a researcher; let the agents at work hand back and record them, `state note --tier core|useful|archive` what a fresh session needs, then run `state handover --reason context --summary "<where the work stands>" --next "<the next step>"` and the line `state next` names: a successor session takes the run on AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you
 expect: ends-turn

@@ -20,8 +20,8 @@ lead's part of that log.
 - Hand over for context only at the context guard's warning: before it,
   keep leading and never run `state handover --reason context`.
 - From the warning you are in handover mode. A `state handover` refused
-  while agents are at work is expected, not a gap: spawn no new work (a
-  researcher at most), let the agents at work hand back and record them,
+  while agents are at work is expected, not a gap: follow the drain line
+  `state next` prints, let the agents at work hand back and record them,
   or release one that ended without a hand-back by its fix line, then rerun
   it.
 

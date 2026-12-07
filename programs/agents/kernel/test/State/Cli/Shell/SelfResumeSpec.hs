@@ -209,6 +209,22 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                            )
 
     it
+        "tells a drain that owes a spawn to make it, in its advice and its handover refusal, forbidding it nowhere"
+        $ \world -> do
+            _ <- boundTenX world
+            _ <- succeeded =<< state world ["record", "spawning", "t1"]
+            limited world
+            warned <- hook world "context" (contextAt 90 150)
+
+            owed <- succeeded =<< state world ["next"]
+            _ <- succeeded =<< state world goal
+            refused <- state world handover
+
+            let said = maybe [] Text.lines (contextOf warned) <> owed <> refused.err
+            filter (owedSpawn `Text.isInfixOf`) said `shouldSatisfy` ((== 3) . length)
+            filter ("no new work" `Text.isInfixOf`) said `shouldBe` []
+
+    it
         "refuses to record a task spawning once the drain started, naming the handover"
         $ \world -> do
             _ <- boundTenX world
@@ -253,7 +269,7 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
                     ( \said ->
                         all
                             (`Text.isInfixOf` said)
-                            ["unless it is recorded", "what `state next` prints"]
+                            [owedSpawn, "unless it is recorded", "what `state next` prints"]
                     )
 
     it
@@ -432,6 +448,33 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         advised <- succeeded =<< state world ["next"]
 
         take 1 advised `shouldBe` ["RUN " <> handoverLine]
+
+    it "hands over before the new work it keeps while no agent is at work" $ \world -> do
+        _ <- drive world (Record ["fuel.set", "balanced"] : toSliceStep)
+        leading <- succeeded =<< state world ["next"]
+        drained world
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+        filter ("state slice add" `Text.isInfixOf`) advised `shouldSatisfy` (not . null)
+        take 1 leading `shouldSatisfy` all ("RUN state slice add" `Text.isPrefixOf`)
+
+    it "hands over before a recorded hand-back's triage while no agent is at work" $ \world -> do
+        _ <- drive world (Record ["fuel.set", "balanced"] : atImplement)
+        _ <-
+            succeeded
+                =<< stateIn world "BLOCKED no access\n" ["handback", "implementer", "--slice", "s1"]
+        leading <- succeeded =<< state world ["next"]
+        drained world
+
+        advised <- succeeded =<< state world ["next"]
+
+        take 1 advised `shouldBe` ["RUN " <> handoverLine]
+        filter ("triage: BLOCKED no access" `Text.isInfixOf`) advised
+            `shouldSatisfy` (not . null)
+        take 1 leading
+            `shouldSatisfy` all ("triage: BLOCKED no access" `Text.isInfixOf`)
 
     it
         "drains past a child lead whose agent ended without a hand-back once the lead records it gone, spending no try"
@@ -630,6 +673,10 @@ spec = describe "self-resume over the doubles" $ before newWorld $ do
         , "relay_refused"
         , "predecessor_ended"
         ]
+
+-- | What every drain text says of a spawn recorded before the drain (#669): make it.
+owedSpawn :: Text
+owedSpawn = "spawn what is already recorded as owed"
 
 -- | The roles that do new work: handover mode refuses each.
 bigWork :: [Text]

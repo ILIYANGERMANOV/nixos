@@ -202,15 +202,7 @@ let
           phrases = [ phrase.delegated ];
         }
       ];
-      # Restatements in files a later #612 task rewrites; that task drops its
-      # entries, and a stale one throws.
-      allowed = [
-        {
-          file = ./skills/custom/android/SKILL.md;
-          phrases = [ phrase.longCheck ];
-          task = "p10";
-        }
-      ];
+      allowed = [ ];
     };
   budget = import ./lib/passes/budget.nix {
     inherit pkgs lib roles;
