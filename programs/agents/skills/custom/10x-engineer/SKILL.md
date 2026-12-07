@@ -32,7 +32,7 @@ the user, not merged), or parked with a reason.
 ```text
 Intake -> Gather -> Propose the breakdown -> user confirms
   -> an engineer per task, each Gather to Ship -> queue -> user approves
-  -> merge loop -> audit -> report, or the next round
+  -> merge loop -> audit -> report, or the next round -> gaps
 ```
 
 ## Rules
@@ -172,7 +172,7 @@ gave, else the one the run's other repos share, else ask: `gh repo view` alone
 resolves it to the bot. A clone there of another owner's repo is a blocker:
 leave that repo out and tell the user.
 
-### Gather: research, interview
+### Gather: research, interview, derisk
 
 Research the standards that apply too. Give each researcher each repo's
 clone path.
@@ -194,6 +194,9 @@ questions`), from the user or `/architect`,
 has settled its Decisions: interview only its Open questions and new gaps,
 and carry its Decisions, Trade-offs & gaps and Acceptance criteria into the
 task's brief as they stand.
+
+Derisk runs after the notes, as the engineer's does: the skeptic's
+pre-mortem first, then researchers for what it opens.
 
 ### Propose: plan, refine, present, confirm
 
@@ -221,10 +224,11 @@ starts once its dependency is merged.
 Use an epic when children depend on each other or must ship together;
 otherwise independent PRs.
 
-The refine passes run, each handing back findings, never a plan. You alone
-edit `plan.md`: apply a row where the Rule test holds, as a ruling; a real
-open choice is the user's. Log every row, taken or not and why, in the plan's
-`## Considered options` table, `| Pass | Finding | Taken? | Why |`.
+The refine passes (simplify, generalize, standards, align) run, each
+handing back findings, never a plan. You alone edit `plan.md`: apply a row
+where the Rule test holds, as a ruling; a real open choice is the user's.
+Log every row, taken or not and why, in the plan's `## Considered options`
+table, `| Pass | Finding | Taken? | Why |`.
 
 `present` uses the breakdown layout of
 `~/.claude/skills/engineer/references/present.md`. No engineer starts before
@@ -374,7 +378,7 @@ to paste. Only the user runs it. Never offer to run the app. Run it only
 when the user asks, on a port in 3000-3099, and give the URL. A QA
 Fail the user reports is a comment from the user.
 
-### Merge: review queue, merge loop, finish
+### Merge: review queue, merge loop, finish, gaps
 
 These run from the first `review` task on, during `engineers` too; the
 `merge` step is what is left once every task settled.
@@ -409,6 +413,11 @@ then run it again. Then `state record merge.done <url>`, the epic's final PR
 or the last PR merged, kept or delivered, and send the final report: merged,
 kept, delivered, parked and why, follow-up issues, and every decision,
 yours and the children's, IMPORTANT ones first, each in bold.
+
+**Gaps.** `merge.done` leads to `gaps`, over the whole run: every child
+engineer run's gaps are in `state report gaps --run <run>`. Each child ran
+its own `gaps` step. Log a gap only the children together show, such as one
+friction three of them hit, and fix each wrong source. Fix or close none.
 
 ## Epics
 

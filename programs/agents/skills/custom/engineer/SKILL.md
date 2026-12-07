@@ -1,6 +1,6 @@
 ---
 name: engineer
-description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Follows the grilling skill, spawns the refactorer, the review-lead and the pr-describer, pr-visualizer and pr-simplifier roles, and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
+description: Delivers a feature end to end as a senior software engineer - plans its own research, interviews, confirms the plan, opens a draft PR with it, implements through subagents, refactors and reviews as its Fuel says, and delivers a ready PR with green CI. Driven by the `state` kernel. Follows the grilling skill, spawns the skeptic, the cleaner, the refactorer, the review-lead and the pr-describer, pr-visualizer and pr-simplifier roles, and sends every question through `state ask`. Use when asked to build, fix or change something end to end and deliver it as a PR.
 argument-hint: "[feature or task] | resume <run>"
 ---
 
@@ -179,8 +179,8 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | ready | you | done: gaps; skipped: gaps |
 | gaps | you | done: end |
 
-Every Fuel keeps Confirm, the security review, fact-gap research and
-describe's fix of the final rows.
+Every Fuel keeps Confirm, derisk, cleanup, the security review, fact-gap
+research and describe's fix of the final rows.
 
 ## State hooks
 
@@ -205,7 +205,7 @@ its branch, on a merged or closed PR, or on an older `state`'s log; there
 Your flow is small reusable flows in a row: Gather, Propose, Build, Review,
 Describe, Ship. Here is what only you decide.
 
-### Gather: research, interview
+### Gather: research, interview, derisk
 
 Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
@@ -224,6 +224,11 @@ is the only one.
 Never re-ask a brief's or design issue's `## Decisions`: interview only its
 open questions and the gaps research opens.
 
+**Derisk.** After the notes, a second research loop on its own meters. Spawn
+the skeptic first: it runs a pre-mortem on the notes. Then spawn researchers
+for the fact groups it opens. Its interview asks what gather's skipped. Note
+each fact no one can settle now as a known unknown for the plan.
+
 ### Propose: plan, refine, present, confirm
 
 Write the plan, one `plan.md`: goals, the approach and the standards it
@@ -232,8 +237,9 @@ tests per layer, and a file tree of the files it adds or changes. A brief or
 design issue's Goal, Decisions, Trade-offs & gaps (or an older issue's Out of
 scope) and Acceptance criteria carry over as they stand.
 
-The refine passes run unless Low skips them: each hands back findings, never
-a plan. You alone edit `plan.md`: apply the rows you accept, never against a
+The refine passes (simplify, generalize, standards, align) run unless Low
+skips them: each hands back findings, never a plan. A plan with no clean
+generalization stays as it is. You alone edit `plan.md`: apply the rows you accept, never against a
 settled decision, and log every row, taken or not, in the plan's
 `## Considered options` table, `| Pass | Finding | Taken? | Why |`. It stays
 in the plan, never in the PR body.
@@ -241,7 +247,7 @@ in the plan, never in the PR body.
 On the user's yes at `confirm`, add the requirements as
 `references/review.md` says. An adjust keeps all you learned and the Fuel.
 
-### Build: draft, slice, implement, refactor
+### Build: draft, slice, implement, cleanup, refactor
 
 **Draft.** Open it as `state next` says; `<base>` is `main` unless your
 brief names one. The draft PR's body is the agreed plan: goals, decisions,
@@ -265,6 +271,9 @@ dependents' `--after`, then `state slice drop`. A respawn spends a retry,
 unless for a new brief version. Add a security-sensitive topic a worker
 reports to the plan's line.
 
+**Cleanup.** At every Fuel, one cleaner cuts the merged diff to what
+`plan.md` asks, before refactor polishes it.
+
 **Refactor.** Keep only the refactorer's hand-back. Its `Scope` question
 offers each bigger refactor in this PR, as a follow-up, or dropped.
 
@@ -278,7 +287,7 @@ then the fix loop until `pick.final`.
 `ready` waits for the pr-simplifier's `Simplified: <sha>` line. Then, in a
 run with no parent, notify: the draft is complete and CI runs.
 
-### Ship: await_ci, fix_pr, ready
+### Ship: await_ci, fix_pr, ready, gaps
 
 - The final state gets one full check when your instructions' Checks rules
   call for it: brief the pr-describer to run it before its push, or run it in a
@@ -295,3 +304,6 @@ run with no parent, notify: the draft is complete and CI runs.
   user runs it.
 - A round leaves its PR as is: `state` records `ready.skipped <url>`;
   never `gh pr ready`.
+- Gaps, after ready: log each gap the run hit, your review runs' included,
+  with its source, and fix each wrong source, as `state next` says. Fix or
+  close none: `close-gaps` does that.
