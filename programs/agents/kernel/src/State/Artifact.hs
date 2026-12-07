@@ -38,6 +38,7 @@ module State.Artifact (
     newest,
     resnapshot,
     blobsOf,
+    blobsByKey,
     originRepo,
 ) where
 
@@ -285,7 +286,11 @@ blobsOf bytesRead artifacts =
     , Just blob <- [Map.lookup file.ref.sha256 byKey]
     ]
   where
-    byKey = Map.fromList [(blobKey blob, blob) | blob <- map Blob bytesRead]
+    byKey = blobsByKey bytesRead
+
+-- | The bytes read, each a blob under its key.
+blobsByKey :: [ByteString] -> Map Sha256 Blob
+blobsByKey bytesRead = Map.fromList [(blobKey blob, blob) | blob <- map Blob bytesRead]
 
 {- | The GitHub repo of a git remote's URL, as @git remote get-url@ prints
 it: @ssh://@, @http://@ or @https://@ (a port allowed), or scp's

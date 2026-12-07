@@ -83,11 +83,11 @@ who owns each decision.
   the plan, a plan file you were given, else `plan.md` in the notes directory.
   Never write a second plan beside one. Every brief and review prompt names
   its path and never inlines it; the PR body is the reader's copy.
-- **Register a file once.** `state artifact <path> --kind <kind>` logs a file
+- **Register a file once.** `state artifact <path> --kind <kind> --tier core|useful|archive` logs a file
   the run relies on: the notes file is `--kind notes`, a researcher's file
-  `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> "<text>"` for
+  `--kind research`, a report its own kind. A `plan.done` path registers itself. At the context budget, run `state note --topic <t> --tier core|useful|archive "<text>"` for
   what matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line and rerun it. Then run the whole
+  "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did. Then run the whole
   `RUN` line the handover ends with in Bash, as written: it launches the
   successor. Only when it ends with no launch line, hand back, or with no
   parent tell the user `/engineer resume <run>`.

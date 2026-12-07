@@ -122,7 +122,7 @@ Each answer is an `explain` round, so the talk replays from the kernel:
 
 1. `state record architect.explain`.
 2. Note what the answer settled, one note per finding:
-   `state note --topic <topic> --label <level> "<finding>"`. The topic is
+   `state note --topic <topic> --label <level> --tier core|useful|archive "<finding>"`. The topic is
    the note's subject, a short name. The level label is one of `idea`,
    `principles`, `design`, `architecture`, `code`: exactly these, so a
    filter finds them. `--label` repeats, once per level the finding spans.
@@ -224,7 +224,7 @@ user's yes.
   `origin/main`, then a PR. Never commit on `main`. Code changes go through
   the child engineer, never your own edits. Then
   `state record doc.written <path>` and
-  `state artifact <path> --kind notes --label <level>`.
+  `state artifact <path> --kind notes --label <level> --tier core`.
 
 Write the issue so `/engineer <url>` plans from its Decisions without
 asking them again.
@@ -318,9 +318,9 @@ whether to go on: yes is `state record extend <why>`, no is
   researcher, in a `/tmp` worktree, its outputs under `/tmp`.
 - **Your notes.** Your research and the merged hand-backs go in
   `<notes>/notes.md`: the run ends naming it.
-- **Context budget.** At it, run `state note --topic <t> "<text>"` for what
+- **Context budget.** At it, run `state note --topic <t> --tier core|useful|archive "<text>"` for what
   matters, then `state handover --reason context --summary "<s>" --next
-  "<step>"`; refused, run each `fix:` line and rerun it. Then run the whole
+  "<step>"`; refused, run each `fix:` line, then rerun it if no fix line did. Then run the whole
   `RUN` line the handover ends with in Bash, as written: it launches the
   successor. Only when it ends with no launch line, tell the user
   `/architect resume <run>`.

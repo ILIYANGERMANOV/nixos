@@ -1108,10 +1108,16 @@ def record_result(
 
 # What `state` prints on stderr when it refuses a step, failureText in
 # programs/agents/kernel/src/State/Cli/Command.hs:
-# `state <sub>: what - why`, then one `fix: ...` line per alternative, all one
-# refusal. A `| tail -1` keeps only the last fix line.
+# `state <sub>: what - why`, then what it shows (the handover's index, any
+# lines), then one `fix: ...` line per alternative, all one refusal. A
+# `| tail -1` keeps only the last fix line.
 STATE_REFUSAL = re.compile(
-    r"^(?:(state [a-z-]+: .*)\n)?fix: (.*)(?:\nfix: .*)*$", re.MULTILINE
+    r"""
+    ^(?:(state\ [a-z-]+:\ .*)\n
+    (?:(?!state\ [a-z-]+:\ |fix:\ ).*\n)*?)?
+    fix:\ (.*)(?:\nfix:\ .*)*$
+    """,
+    re.MULTILINE | re.VERBOSE,
 )
 
 # What `state` prints on stderr when optparse rejects argv (runCli in

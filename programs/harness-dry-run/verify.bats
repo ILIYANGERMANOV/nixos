@@ -26,7 +26,7 @@ setup() {
 verify() { bash -euo pipefail "$BATS_TEST_DIRNAME/verify.sh" "$@"; }
 
 handed_over_and_relayed() {
-  state handover --reason context --summary "where it stands" --next "go on" >/dev/null
+  state handover --reason context --summary "where it stands" --next "go on" --reviewed >/dev/null
   state relay successor --session-name s --tmux-session none --platform linux >/dev/null
   state relay ended >/dev/null
 }

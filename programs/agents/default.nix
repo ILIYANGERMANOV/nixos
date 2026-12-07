@@ -272,6 +272,10 @@ let
   # do not match. Wider than any rewrite of those paths, so a form the rewrite
   # misses still hits.
   homePathPattern = ''(~|HOME\}?|home\(\))[]/", ]{1,5}\.claude([^-.[:alnum:]_]|$)'';
+  # A check's shell function: `none <msg> <grep|rg> <args>` fails with <msg>
+  # when the search prints a match. grep and rg exit 1 on no match and 2 on
+  # an error, which must not pass either.
+  noneSh = ''none() { msg=$1; shift; "$@" >&2 && { echo "$msg" >&2; exit 1; }; [ $? -eq 1 ] || exit 2; }'';
   deriveLib = import ./lib/derive.nix {
     inherit pkgs lib;
     inherit (roleLib) capabilities;
@@ -590,12 +594,25 @@ in
           );
         in
         pkgs.runCommand "home-paths" { } ''
-          none() { msg=$1; shift; grep "$@" >&2 && { echo "home-paths: $msg" >&2; exit 1; }; [ $? -eq 1 ] || exit 2; }
-          none "the lines above miss the home path pattern" -vE ${pattern} ${hits}
-          none "the lines above hit the home path pattern" -E ${pattern} ${misses}
-          none "the kernel prints the ~/.claude paths above" -rnoIE ${pattern} ${flows.steps} ${./kernel/src} ${./kernel/app} ${./kernel/hooks.nix}
+          ${noneSh}
+          none "home-paths: the lines above miss the home path pattern" grep -vE ${pattern} ${hits}
+          none "home-paths: the lines above hit the home path pattern" grep -E ${pattern} ${misses}
+          none "home-paths: the kernel prints the ~/.claude paths above" grep -rnoIE ${pattern} ${flows.steps} ${./kernel/src} ${./kernel/app} ${./kernel/hooks.nix}
           touch "$out"
         '';
+    }
+    {
+      # Every `state note ...` or `state artifact ...` example in a code span
+      # passes --tier, so an agent copying it never logs an untiered item. A
+      # bare name (`state artifact`, `state note|ask`) has no argument and
+      # misses. Multiline (-U), so a span wrapped onto the next line counts.
+      name = "tier-examples";
+      path = pkgs.runCommand "tier-examples" { nativeBuildInputs = [ pkgs.ripgrep ]; } ''
+        ${noneSh}
+        none "tier-examples: add --tier to the examples above" \
+          rg -nUP '`state (note|artifact)\s(?!show)((?!--tier)[^`])*`' ${./skills} ${./instructions} ${./roles} ${./flows}
+        touch "$out"
+      '';
     }
   ];
 }

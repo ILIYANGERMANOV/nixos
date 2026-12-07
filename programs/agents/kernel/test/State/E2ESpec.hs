@@ -547,7 +547,7 @@ spec = describe "the state binary" $ do
                         =<< state
                             bin
                             repo
-                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                            contextHandover
                 removeFile (repo.work </> "notes.md")
                 newer <- succeeded =<< state bin repo ["artifact", "show", run <> ":5"]
                 original <- succeeded =<< state bin repo ["artifact", "show", run <> ":4"]
@@ -575,7 +575,7 @@ spec = describe "the state binary" $ do
                         =<< state
                             bin
                             repo
-                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                            contextHandover
                 resumed <- succeeded =<< state bin repo ["resume"]
                 shown <-
                     succeeded =<< state bin repo ["artifact", "show", Text.unpack run <> ":3"]
@@ -612,7 +612,7 @@ spec = describe "the state binary" $ do
                         =<< state
                             bin
                             old
-                            ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                            contextHandover
                 git repo ["worktree", "remove", "--force", old.work]
                 removeFile plan
                 new <- worktree repo "new"
@@ -1743,7 +1743,7 @@ spec = describe "the state binary" $ do
                             =<< state
                                 bin
                                 repo
-                                ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                                contextHandover
                     tiers <-
                         succeeded
                             =<< state bin repo ["sql", "select kind, tier from artifacts order by id"]
@@ -3640,7 +3640,7 @@ spec = describe "the state binary" $ do
                                 =<< state
                                     bin
                                     repo
-                                    ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                                    contextHandover
 
                         logged <- eventsOf ["session_started", "artifact"] repo run
                         ( [field "source" payload | ("session_started", payload) <- logged]
@@ -3682,7 +3682,7 @@ spec = describe "the state binary" $ do
                             =<< state
                                 bin
                                 session
-                                ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                                contextHandover
 
                     rows <- storedRows repo run
                     ( length rows > 5
@@ -3972,14 +3972,13 @@ spec = describe "the state binary" $ do
 
                 it "refuse a handover with no goal, then take it once the goal is logged" $ \repo -> do
                     _ <- startedRun bin repo
-                    let handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
                     before' <- logLines bin repo
 
-                    refused <- state bin repo handover
+                    refused <- state bin repo contextHandover
                     after <- logLines bin repo
                     _ <-
                         succeeded =<< state bin repo ["record", "instructed", "goal", "fix the build"]
-                    taken <- succeeded =<< state bin repo handover
+                    taken <- succeeded =<< state bin repo contextHandover
 
                     ( refused.code
                         , filter (Text.isPrefixOf "fix: ") refused.err
@@ -3991,6 +3990,38 @@ spec = describe "the state binary" $ do
                                    , before'
                                    , ["next: state next"]
                                    )
+
+                it
+                    "refuse an unreviewed context handover, showing the index, then take it by its fix line as written"
+                    $ \repo -> do
+                        _ <- drive bin repo []
+                        _ <-
+                            succeeded =<< state bin repo ["record", "instructed", "goal", "fix the build"]
+                        before' <- logLines bin repo
+
+                        refused <-
+                            state
+                                bin
+                                repo
+                                [ "handover"
+                                , "--reason"
+                                , "context"
+                                , "--summary"
+                                , "it's half done"
+                                , "--next"
+                                , "go on"
+                                ]
+                        after <- logLines bin repo
+                        taken <- case [fix | line <- refused.err, Just fix <- [Text.stripPrefix "fix: " line]] of
+                            [fix] -> succeeded =<< shellLine bin repo fix
+                            fixes -> fail ("not one fix line: " <> show fixes)
+
+                        ( refused.code
+                            , any (Text.isPrefixOf "core [") refused.err
+                            , after
+                            , any (Text.isPrefixOf "handover ") taken
+                            )
+                            `shouldBe` (2, True, before', True)
 
                 it "let a typed /engineer edit and commit once its state init bound it" $ \repo -> do
                     _ <- succeeded =<< hook hookBin repo "begin" (typed repo "engineer")
@@ -5103,6 +5134,19 @@ aboutNoRun line = case Text.stripPrefix "run " line of
         , not (Text.null after) ->
             Text.drop 2 after
     _ -> line
+
+-- | A context handover, its index reviewed.
+contextHandover :: [String]
+contextHandover =
+    [ "handover"
+    , "--reason"
+    , "context"
+    , "--summary"
+    , "s"
+    , "--next"
+    , "go on"
+    , "--reviewed"
+    ]
 
 {- | The @recorded <seq> <event> -> <state>@ lines of an output, and a hook's
 @recorded event <seq> ...@ of a child's spawn or hand-back, without their

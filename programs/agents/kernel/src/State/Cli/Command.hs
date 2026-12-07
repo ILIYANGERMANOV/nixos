@@ -1,3 +1,5 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 {- | The @state@ command line (#360's CLI contract): argv parsed into a
 'Command' before any effect, the usage text generated from the same tables,
 and every failure in the shape the session analyzer (@programs/agents/analyze/analyze.py@) parses:
@@ -13,12 +15,13 @@ module State.Cli.Command (
     locationOf,
     BriefPart (..),
     Worked (..),
+    Review (..),
     InitArgs (..),
     Origin (..),
     defaultFlow,
     Raise (..),
     Block (..),
-    Failure (..),
+    Failure (.., Failure),
     Exit (..),
     Usage (..),
     argvText,
@@ -32,6 +35,7 @@ module State.Cli.Command (
     sqlText,
     resumeInit,
     reopenInit,
+    rerunWith,
     tenXInitFix,
     architectInitFix,
     reviewInitFix,
@@ -322,7 +326,7 @@ data Command
     | -- | The run's reviewers, and a line per child run.
       Tasks
     | -- | The worktree's run hands over to a fresh agent, its changed files registered again first.
-      HandOver Handover
+      HandOver Handover Review
     | -- | Whether a successor session, as the launcher names it, may take the worktree's run on after its handover.
       RelaySuccessor Successor
     | -- | The predecessor session of the worktree's run ended, after its successor started.
@@ -413,6 +417,16 @@ path, as typed until the shell reads it.
 data Location path = AtUrl UrlKind Uri | AtPath FileKind path
     deriving stock (Eq, Show, Functor, Foldable, Traversable)
 
+{- | Whether a handover's caller saw the index its successor loads, which a
+context handover prints first: a confirmation of the command, no fact of the
+run, so no event stores it.
+-}
+data Review
+    = -- | Not seen yet: the command line that confirms it, this argv with @--reviewed@.
+      Unreviewed Text
+    | Reviewed
+    deriving stock (Eq, Show)
+
 -- | The plan's node a worker's hand-back ends: an implementer's slice, or a reviewer's reviewer.
 data Worked = WorkedSlice SliceId | WorkedReviewer ReviewerId
     deriving stock (Eq, Show)
@@ -468,8 +482,24 @@ line naming the command to run instead.
 as written, the likeliest first, a choice between them in its @# when@
 comment.
 -}
-data Failure = Failure {exit :: Exit, what :: Text, why :: Text, fixes :: NonEmpty Text}
+data Failure = Showing
+    { exit :: Exit
+    , what :: Text
+    , why :: Text
+    , shown :: Text
+    -- ^ What the agent reads before it runs a fix, printed between the why and the fixes: none on most.
+    , fixes :: NonEmpty Text
+    }
     deriving stock (Eq, Show)
+
+{- | A failure that shows nothing before its fixes, as nearly all do. No
+COMPLETE pragma: a match on it drops what a 'Showing' shows, so match
+'Showing'.
+-}
+pattern Failure :: Exit -> Text -> Text -> NonEmpty Text -> Failure
+pattern Failure exit what why fixes <- Showing exit what why _ fixes
+    where
+        Failure exit what why fixes = Showing exit what why "" fixes
 
 {- | Exit 2 for bad usage, a bad log line or a refused event; exit 1 for git
 or disk; for @state artifact show@, exit 3 for an artifact whose bytes were
@@ -487,6 +517,7 @@ failureText sub failure =
         <> " - "
         <> failure.why
         <> "\n"
+        <> failure.shown
         <> foldMap (<> "\n") (fixLines failure.fixes)
 
 -- | The fix where a run is missing: start one, its notes dir as the skills name it.
@@ -961,8 +992,8 @@ commandInfo steps scope argv =
                         )
                 )
             , sub "handover" "Hand the run over to a fresh agent" $
-                ( \reason summary first' rest ->
-                    HandOver
+                ( \reason summary first' rest review ->
+                    (`HandOver` review)
                         <$> ( Handover
                                 <$> named "handover reason" (parseByName handoverReasonText) reason
                                 <*> said "--summary" summary
@@ -973,6 +1004,13 @@ commandInfo steps scope argv =
                     <*> textOption "summary" "<s>" "where the work stands"
                     <*> nextStep mempty
                     <*> many (nextStep Optparse.hidden)
+                    <*> Optparse.flag
+                        (Unreviewed (rerunWith ["--reviewed"] argv))
+                        Reviewed
+                        ( Optparse.long "reviewed"
+                            <> Optparse.help
+                                "a context handover's index, which it prints first, was seen; a user's or crash handover ignores it"
+                        )
             , sub
                 "relay"
                 "Let a fresh session take the run on after its handover, or record its predecessor ended"
@@ -1881,12 +1919,15 @@ tierOf argv = \case
                 (fmap fix (minBound :| [succ minBound ..]))
             )
   where
-    -- Right after the subcommand word: past a @--@ it would be text.
-    fix tier =
-        "state "
-            <> Text.unwords
-                (map Artifact.shellWord (subcommand <> ["--tier", tierText tier] <> rest))
-                `commented` tierMeaning tier
+    fix tier = rerunWith ["--tier", tierText tier] argv `commented` tierMeaning tier
+
+{- | This argv again as one shell line, these words added right after its
+subcommand word: past a @--@ they would be text.
+-}
+rerunWith :: [Text] -> [Text] -> Text
+rerunWith added argv =
+    "state " <> Text.unwords (map Artifact.shellWord (subcommand <> added <> rest))
+  where
     (subcommand, rest) = splitAt 1 argv
 
 -- | A parse's value, else the usage failure: what is wrong, and why.
