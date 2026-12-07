@@ -34,14 +34,26 @@ hurt.
 - `slowdown`: it cost time or tokens.
 - `papercut`: an annoyance.
 
+## Repo rules
+
+A repository's written rules win over ours on each point they cover. They
+are its `CLAUDE.md` or `AGENTS.md` and the rule files they load, its
+`CONTRIBUTING.md`, its PR template and its lint config. Such a rule may run
+the full check on the final state of every change. Ours fill the gaps.
+
+- A consistent unwritten repo pattern is followed where ours are silent. It
+  never overrides ours.
+- On a clash between such a pattern and ours, an agent that can ask asks.
+  One that cannot follows ours and logs the clash under "Decided without
+  you".
+- Security and data safety never yield.
+
 ## Checks
 
 A full check (`just check`, the whole test suite) takes minutes. Spend it once.
 
 - While iterating, run the narrowest check that covers the edit: one test, a
   typecheck, a single `nix build .#checks.<system>.<name>`.
-- A project's own instructions win where they are stricter, such as one
-  that runs its full check on the final state of every change.
 - Never chain steps the full check already runs: no build, test or lint in
   front of a `just check` that runs them.
 - Foreground Bash caps at 10 minutes. A check that may pass that runs under
