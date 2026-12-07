@@ -1,10 +1,11 @@
 -- | @state resume@ over the doubles: the packet a fresh agent takes a run up from.
 module State.Cli.ResumeSpec (spec) where
 
-import Control.Monad (void, (<=<))
+import Control.Monad (void, when, (<=<))
 import Data.Entity.Event (EventRow)
 import Data.Foldable (for_)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (dropWhileEnd)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Payload.Event (Decoded (..), decodeRow, eventRow)
@@ -219,6 +220,7 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
                         , "researched\nthe cache is cold"
                         , "--next"
                         , "plan the fix"
+                        , "--reviewed"
                         ]
             for_
                 [ ["record", "gather.research"]
@@ -261,6 +263,17 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
                         )
                         `shouldSatisfy` (\(useful, over) -> length useful == 1 && null over)
                 other -> fail ("one demote line, not " <> show other)
+
+    it
+        "refuses an unreviewed context handover, showing the index its successor loads: a changed file's new bytes, the span before it archived, and its own command with --reviewed"
+        $ \world -> do
+            _ <- tieredUntilHandover world
+            putFile world "/work/plan.md" "the plan\nstep two, revised\n"
+            ran <-
+                state
+                    world
+                    (unreviewedHandover "it's half\ndone")
+            pure (golden "handover/review.txt" (Text.unlines ran.err))
 
     it
         "lists each digest under its source: a fresh one, a re-snapshotted one still fresh, a stale one whose source moved on, and an archived one counted"
@@ -683,10 +696,28 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
                 editLog other (const [eventRow e | Known e <- map (decodeRow shipped) rows])
                 state other ["resume", run]
             (first.code, again.stdout) === (0, first.stdout)
+
+    it
+        "shows, refusing an unreviewed context handover, the index state resume prints once it is taken"
+        $ \_ -> hedgehog $ do
+            ops <- forAll genOps
+            changed <- forAll Gen.bool
+            (world, _) <- evalIO (loggedRun ops)
+            -- A plan registered before is registered again by the handover.
+            evalIO (when changed (putFile world "/work/plan.md" "changed"))
+            refused <- evalIO (state world (unreviewedHandover "s"))
+            _ <- evalIO (succeeded =<< state world handover)
+            resumed <- evalIO (succeeded =<< state world ["resume"])
+            (refused.code, indexOf refused.err) === (2, indexOf resumed)
   where
+    indexOf =
+        dropWhileEnd Text.null
+            . takeWhile
+                (\line -> not (any (`Text.isPrefixOf` line) ["fix: ", "How to load:"]))
+            . dropWhile (not . Text.isPrefixOf "core [")
     runOfHeader = map (Text.takeWhile (/= ',')) . take 1 . drop 1
     noteLines = filter ("note \"traps\"" `Text.isInfixOf`)
-    handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+    handover = reviewedHandover "s"
     sinceLines =
         takeWhile
             (\line -> "  " `Text.isPrefixOf` line || "since" `Text.isPrefixOf` line)
@@ -739,7 +770,7 @@ loggedRun ops = do
             HandOver ->
                 state
                     world
-                    ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+                    (reviewedHandover "s")
             Gap -> state world ["record", "gap", "a", "gap"]
             Later -> do
                 modifyIORef' world (\w -> w {clock = addUTCTime 61 w.clock})
@@ -893,6 +924,7 @@ packedRun world = do
                 , "merge t1"
                 , "--next"
                 , "spawn t2"
+                , "--reviewed"
                 ]
     editLog world (appendSpan "Explore" . appendSpan "engineer")
     pure tenX
@@ -906,6 +938,16 @@ the handover and one after it.
 -}
 tieredRun :: IORef World -> IO Text
 tieredRun world = do
+    run <- tieredUntilHandover world
+    _ <-
+        succeeded
+            =<< state world (reviewedHandover "half")
+    researched world
+    pure run
+
+-- | 'tieredRun' up to its handover; the run's id.
+tieredUntilHandover :: IORef World -> IO Text
+tieredUntilHandover world = do
     run <- startedIn world ["--goal", "ship the packet"]
     putFile world "/work/plan.md" "the plan\nstep two\n"
     putFile world "/work/dump.bin" (Text.replicate 1048577 "x")
@@ -927,27 +969,23 @@ tieredRun world = do
             ]
         ]
         (succeeded <=< state world)
-    researched
-    _ <-
-        succeeded
-            =<< state
-                world
-                ["handover", "--reason", "context", "--summary", "half", "--next", "go on"]
-    researched
+    researched world
     pure run
-  where
-    researched = do
-        n <- (+ 1) . length <$> logRows world
-        editLog
-            world
-            ( appendEvent
-                ( SpanEnded
-                    (SpanId (fromIntegral n))
-                    (WithHandback ReadyWord "found the cause")
-                    unreported
-                )
-                . appendSpan "researcher"
+
+-- | A researcher's span, started and ended with its hand-back.
+researched :: IORef World -> IO ()
+researched world = do
+    n <- (+ 1) . length <$> logRows world
+    editLog
+        world
+        ( appendEvent
+            ( SpanEnded
+                (SpanId (fromIntegral n))
+                (WithHandback ReadyWord "found the cause")
+                unreported
             )
+            . appendSpan "researcher"
+        )
 
 {- | A run with digests of a core plan, a useful log and an archived one:
 one fresh, one re-snapshotted at the handover and still fresh, one stale, as
@@ -995,10 +1033,17 @@ digestRun world = do
     putFile world "/work/plan-digest.md" "a newer digest of plan.md\n"
     _ <-
         succeeded
-            =<< state
-                world
-                ["handover", "--reason", "context", "--summary", "half", "--next", "go on"]
+            =<< state world (reviewedHandover "half")
     pure run
+
+-- | A context handover with this summary, its next step "go on", its index not yet reviewed.
+unreviewedHandover :: Text -> [Text]
+unreviewedHandover summary =
+    ["handover", "--reason", "context", "--summary", summary, "--next", "go on"]
+
+-- | 'unreviewedHandover', its index reviewed.
+reviewedHandover :: Text -> [Text]
+reviewedHandover summary = unreviewedHandover summary <> ["--reviewed"]
 
 -- | The seq the command logs at, once it succeeded.
 registered :: IORef World -> [Text] -> IO Int

@@ -401,6 +401,22 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
             (refused.code, ran.code, drop 1 ran.out)
                 `shouldBe` (2, 0, ["next: state next"])
 
+        it "refuses an unreviewed context handover, exit 2, and logs nothing" $ \world -> do
+            _ <- goalRun world
+            before' <- loggedEvents world
+
+            ran <- handoverFor "context" world
+
+            after <- loggedEvents world
+            (ran.code, after) `shouldBe` (2, before')
+
+        it "takes a user's or a crash handover in one call, with no review" $ \world -> do
+            _ <- goalRun world
+
+            ran <- traverse (`handoverFor` world) ["user", "crash"]
+
+            map (.code) ran `shouldBe` [0, 0]
+
         it "names the init that takes the run over on a user's handover" $ \world -> do
             run <- goalRun world
 
@@ -581,21 +597,23 @@ atPlan world =
 goalRun :: IORef World -> IO Text
 goalRun world = startedIn world ["--goal", "ship the fix"]
 
+-- | A context handover, its index reviewed.
 handover :: IORef World -> IO Ran
-handover = handoverFor "context"
+handover world = state world (handoverArgs "context" <> ["--reviewed"])
 
 handoverFor :: Text -> IORef World -> IO Ran
-handoverFor reason world =
-    state
-        world
-        [ "handover"
-        , "--reason"
-        , reason
-        , "--summary"
-        , "half done"
-        , "--next"
-        , "finish"
-        ]
+handoverFor reason world = state world (handoverArgs reason)
+
+handoverArgs :: Text -> [Text]
+handoverArgs reason =
+    [ "handover"
+    , "--reason"
+    , reason
+    , "--summary"
+    , "half done"
+    , "--next"
+    , "finish"
+    ]
 
 digest :: Text -> Text
 digest = sha256Text . sha256Of . encodeUtf8

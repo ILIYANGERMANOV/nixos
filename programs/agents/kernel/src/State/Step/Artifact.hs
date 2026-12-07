@@ -425,12 +425,21 @@ slugChar :: Char -> Bool
 slugChar c = isAsciiLower c || isAsciiUpper c || isDigit c || c `elem` ("._-" :: String)
 
 {- | Text as one shell word: as it is when all 'slugChar's, else single-quoted
-with each @'@ written @'\\''@, so a printed line runs as it reads.
+with each @'@ written @'\\''@ (POSIX XCU 2.2.2), so a printed line runs as it
+reads. A word with a line break is @$'...'@ (XCU 2.2.4, bash), its break
+written @\\n@, so the line it is printed on stays one line.
 -}
 shellWord :: Text -> Text
 shellWord text
     | not (Text.null text), Text.all slugChar text = text
+    | Text.elem '\n' text = "$'" <> Text.concatMap escaped text <> "'"
     | otherwise = "'" <> Text.replace "'" "'\\''" text <> "'"
+  where
+    escaped = \case
+        '\\' -> "\\\\"
+        '\'' -> "\\'"
+        '\n' -> "\\n"
+        c -> Text.singleton c
 
 {- | What the task's engineer does to its PR. A round on a PR that already
 exists leaves it open: its run skips @ready@, and the task settles kept.

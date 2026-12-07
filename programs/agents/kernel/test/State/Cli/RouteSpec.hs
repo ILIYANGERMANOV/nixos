@@ -9,6 +9,7 @@ import State.Protocol.Hook (Gate (..), LeadSkill (..))
 import State.Run.Event (AgentRole (..))
 import State.Run.EventGen (runId)
 import State.Run.RunGen (loadSteps)
+import State.Step.Artifact (shellWord)
 import Test.Hspec (Spec, describe, it, runIO, shouldBe, shouldSatisfy)
 import Test.Hspec.Hedgehog (hedgehog)
 
@@ -124,6 +125,17 @@ spec = describe "routing a shell command's state calls" $ do
                 (.dir)
                 (stateCalls steps "/" ("cd '/" <> Text.pack dir <> "' && state next"))
                 === ["/" <> dir]
+
+        it "a_shell_word_reads_back_whole_line_breaks_and_quotes_included" . hedgehog $ do
+            word <-
+                forAll
+                    ( Text.pack
+                        <$> Gen.string
+                            (Range.linear 0 20)
+                            (Gen.frequency [(3, Gen.element ("\n'\"\\$ " :: String)), (7, Gen.unicode)])
+                    )
+            fmap (map (.tokens)) (segments ("state " <> shellWord word))
+                === Just [["state", word]]
 
     describe "whether a command calls state"
         $ it

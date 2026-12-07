@@ -42,8 +42,8 @@ A refusal's remedy, one shell line that runs as written: a `state` command,
 or steps joined by ` && ` that run in order. A trailing `# ...` comment says
 when it applies. Fill only its `<...>` placeholders, the values you decide.
 Several `fix:` lines are alternatives, the likeliest first: run the one that
-fits, then rerun what was refused. A refused handover instead prints one per
-missing item: run each.
+fits. A refused handover instead prints one per missing item: run each. Then
+rerun what was refused, unless a fix line already did.
 
 **Packet**:
 The text `state resume` prints so a fresh agent can take a run over, by

@@ -19,9 +19,8 @@ rule, say so and why: the plan then stays as it is.
 - The engineering instructions in your context: Simplicity, Engineering
   principles, Domain modeling, Coding style, Structuring code, Testing, Ask,
   do not guess.
-- The repository's root `CLAUDE.md` or `AGENTS.md` and the rule files that
-  load for the paths the plan touches. Where the repository is stricter, its
-  rule wins.
+- The repository's written rules, as your instructions' Repo rules list
+  them, for the paths the plan touches.
 
 ## Example
 
@@ -52,8 +51,7 @@ test and changes no data, type or module boundary".
 ## Steps
 
 1. Read the plan, then the research notes sections it cites.
-2. Read the repository's root instructions and the rule files for the paths
-   the plan touches.
+2. Read the repository's written rules for the paths the plan touches.
 3. Walk the plan's goals, decisions, files and tests against each section of
    the engineering instructions and each repository rule.
 4. For each break, give the smallest change that keeps every goal and

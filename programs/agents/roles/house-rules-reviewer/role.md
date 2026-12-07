@@ -9,16 +9,14 @@ quoted verbatim. DRY is the rule diffs break most: the same concept
 implemented again, a helper written where one exists, or knowledge duplicated
 so two places must be kept in sync by hand.
 
-Where the repo writes its own rule on a point, that rule wins; ours fill the
-gaps; security and data safety never yield.
+When a repo rule and ours clash, your instructions' Repo rules decide.
 
 ## Where to look
 
 - Your prompt: the review directory `$D` and your hunks in its `diff`.
 - The house rules the bar names: the engineering instructions in your
   context, the `ui-coding` skill at `~/.claude/skills/ui-coding/SKILL.md`
-  when the diff touches UI, and the repository's root `CLAUDE.md` or
-  `AGENTS.md`.
+  when the diff touches UI, and the repo's written rules.
 
 ## Example
 
@@ -39,9 +37,8 @@ and returns an error value. The repo rule wins and the diff follows it:
 
 ## Steps
 
-1. Load `ui-coding` if the diff touches UI, and the repo's
-   root `CLAUDE.md` or `AGENTS.md` if it has one: you judge no rule you have
-   not loaded.
+1. Load `ui-coding` if the diff touches UI, and the repo's written rules
+   that bear on the hunks: you judge no rule you have not loaded.
 2. For each hunk, ask DRY first: `rg` for an existing helper, constant, type
    or token of the same concept, and name it in the fix.
 3. Walk the written rules against the hunk. A finding needs both: the rule is

@@ -32,6 +32,7 @@ import State.Cli.Command (
     InitArgs (..),
     Location (..),
     Origin (..),
+    Review (..),
     RunCommand (..),
     Until (..),
     Usage (..),
@@ -743,6 +744,37 @@ spec = describe "State.Cli.Command" $ do
                 )
                 `shouldBe` Right (Handover Context (verbatim "half done") (verbatim "a" :| [verbatim "b"]))
 
+        it
+            "takes --reviewed, else names the same command with it, a multi-line word one $'...' word"
+            $ map
+                (reviewOf . parse)
+                [
+                    [ "handover"
+                    , "--reason"
+                    , "context"
+                    , "--summary"
+                    , "it's\nhalf done"
+                    , "--next"
+                    , "a"
+                    ]
+                ,
+                    [ "handover"
+                    , "--reason"
+                    , "context"
+                    , "--summary"
+                    , "s"
+                    , "--next"
+                    , "a"
+                    , "--reviewed"
+                    ]
+                ]
+                `shouldBe` [ Right
+                                ( Unreviewed
+                                    "state handover --reviewed --reason context --summary $'it\\'s\\nhalf done' --next a"
+                                )
+                           , Right Reviewed
+                           ]
+
         it "refuses a handover with no next step" $
             handedOver (parse ["handover", "--reason", "context", "--summary", "half done"])
                 `shouldBe` Left "Missing: --next <step>"
@@ -1400,7 +1432,12 @@ spec = describe "State.Cli.Command" $ do
         Left why -> Left why
     handedOver :: Either Text Command -> Either Text Handover
     handedOver = \case
-        Right (HandOver handover) -> Right handover
+        Right (HandOver handover _) -> Right handover
+        Right _ -> Left "not a handover"
+        Left why -> Left why
+    reviewOf :: Either Text Command -> Either Text Review
+    reviewOf = \case
+        Right (HandOver _ review) -> Right review
         Right _ -> Left "not a handover"
         Left why -> Left why
     flowOf :: Command -> Maybe (Maybe RunFlow)

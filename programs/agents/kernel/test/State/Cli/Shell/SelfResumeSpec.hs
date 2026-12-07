@@ -605,7 +605,16 @@ goal :: [Text]
 goal = ["record", "instructed", "goal", "build it"]
 
 handover :: [Text]
-handover = ["handover", "--reason", "context", "--summary", "s", "--next", "go on"]
+handover =
+    [ "handover"
+    , "--reason"
+    , "context"
+    , "--summary"
+    , "s"
+    , "--next"
+    , "go on"
+    , "--reviewed"
+    ]
 
 -- | The run moved to the engineer's fork of its child review run.
 spawnReview :: [Text]

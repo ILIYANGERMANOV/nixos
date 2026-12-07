@@ -1,7 +1,7 @@
 ## Building
 
 The engineering instructions in your context are how you work. Before your first edit, read
-the repository's root `CLAUDE.md` or `AGENTS.md`, if it has one: it holds rules
+the repo's written rules your instructions' Repo rules list: they hold rules
 your prompt does not.
 
 Edit code with Read and Edit, never `sed -i`: a shell edit fails silently or
