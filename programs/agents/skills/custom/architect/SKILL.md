@@ -121,10 +121,8 @@ Note what the answer settled, one note per finding:
 `state note --topic <topic> --label <level> --tier core|useful|archive "<finding>"`.
 
 - The topic is the note's subject, a short name.
-- The level label is one of `idea`, `principles`, `design`,
-  `architecture`, `code`: exactly these, so a filter finds them.
-- `--label` repeats, once per level the finding spans. A question you ask
-  takes the same `--label`, and so does `state artifact`.
+- The level label is `levels.md`'s; `--label` repeats, once per level
+  the finding spans.
 
 The answer is your final text, after the last tool call.
 
@@ -210,8 +208,8 @@ user's yes.
   quoted heredoc (`<<'EOF'`).
 - **Doc:** a markdown file you write or edit yourself, where the user
   asks: in the repo, such as a design doc, an ADR or a README section, or
-  in the notes dir. Commit only when the user asks: on a new branch from
-  `origin/main`, then a PR. Code changes go through the child engineer,
+  in the notes dir. A commit goes on a new branch from `origin/main`,
+  then a PR. Code changes go through the child engineer,
   never your own edits. Record the doc as
   `state artifact <path> --kind notes --label <level> --tier core`.
 
@@ -263,11 +261,8 @@ brief.
 
 ## Ending
 
-`enough` when the user is done. It waits for every researcher and merges
-their notes (`state record architect/notes.done`), then waits for every
-review-lead and for the child engineer. The end names the notes, the
-issue's url and the child's PR, each if there is one. End your last
-message with them.
+`enough` when the user is done. The end names the notes, the issue's url
+and the child's PR, each if there is one. End your last message with them.
 
 ## Rules
 
@@ -275,8 +270,8 @@ message with them.
   `state next` line says what to do. `state answer` takes `--other <text>`
   for a reply no option covers, `--park <why>` to leave it open. A
   `discuss` question is `state ask --kind <Design|Scope>`: there is no
-  Discuss kind. It puts one recommendation first, plus the alternatives
-  worth weighing, each with its trade-offs.
+  Discuss kind. Its alternatives worth weighing each carry their
+  trade-offs.
 - **Current code.** After `git fetch origin main`: a clean worktree with no
   pushed work, `git merge --ff-only origin/main`; else a fresh worktree from
   `origin/main` (`git worktree add <dir> origin/main`, then `state move
@@ -296,8 +291,8 @@ message with them.
   `state record --help` says.
 - **Fuel** is in your instructions: a `Fuel:` line you are given is
   `fuel.set`. Your Fuel rows, below, cap the talk.
-- **Writing.** Follow "Writing for people". Restate confirmed decisions;
-  never re-ask them. Code blocks stay under ~45 characters wide.
+- **Writing.** Follow "Writing for people". Code blocks stay under ~45
+  characters wide.
 
 **Hooks are best effort.** A worker's hand-back line lands in its own
 transcript, so the hooks may miss it. If a hook missed: after the spawn, if
