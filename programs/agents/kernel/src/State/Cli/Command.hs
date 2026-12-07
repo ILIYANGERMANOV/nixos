@@ -537,7 +537,8 @@ notesInit role =
 {- | The init that takes the run over from any worktree and binds the session
 that runs it: only init's output binds (the @bind@ hook). The run goes on in
 its own worktree while that stands, and init prints the @cd@ there; one
-whose worktree is gone moves to the caller's (#719).
+whose worktree is gone moves to the caller's (#719), save a child's own
+worktree under the state home: init refuses it and says how to add it back.
 -}
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run
