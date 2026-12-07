@@ -1793,7 +1793,7 @@ handedOn :: Relay.Ending -> Action
 handedOn = Run . uncurry one . Relay.endingCommand
 
 {- | The advice in handover mode ("State.Protocol.Relay"): the lead starts
-no new work, a researcher alone. While the lead drains, a spawn of any other
+no new work but what its drain owes, a researcher alone. While the lead drains, a spawn of any other
 role, a resume or an option that starts work (a spawn, a child run's brief)
 is held: the run waits on a worker or the child leads at work, and once none
 is, hands over. Its other lines stand; with no agent at work, they follow

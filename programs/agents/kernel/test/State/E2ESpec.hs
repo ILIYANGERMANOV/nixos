@@ -17,7 +17,7 @@ import Data.Foldable (for_)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.List (isSuffixOf, sort)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import Data.Payload.Upcast (shipped)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -34,7 +34,7 @@ import State.Category.Flow (AgentRole, qualify)
 import State.Category.Fuel (Fuel (Low))
 import State.Category.Graph (Node (At), OpenGraph (..), Place (..), placeName)
 import State.Category.Step (stateNameText)
-import State.Cli.Shell.World (reviewerRole)
+import State.Cli.Shell.World (nextIn, ownWorktreeNamed, reviewerRole)
 import State.Cli.View qualified as View
 import State.Golden (golden)
 import State.Role (flowText, graphOf, roleText, runnerRole)
@@ -687,7 +687,7 @@ spec = describe "the state binary" $ do
                                , ["\"reopened\""]
                                , take 1 going
                                )
-                printed `shouldContain` ["next: cd " <> Text.pack old.work <> " && state next"]
+                printed `shouldContain` [nextIn old.work]
 
         it
             "keeps a 10x run in its run directory when its relayed lead resumes it from the worktree it was launched in, and routes its state calls there"
@@ -711,7 +711,7 @@ spec = describe "the state binary" $ do
                 said <- succeeded =<< hook hookBin repo "route" (ranIn repo Null "state next")
                 moved <- filter ("\"worktree_moved\"" `Text.isInfixOf`) <$> dumpOf bin repo run
 
-                printed `shouldContain` ["next: cd " <> Text.pack tenX <> " && state next"]
+                printed `shouldContain` [nextIn tenX]
                 replyField "decision" said `shouldBe` Just "deny"
                 replyField "reason" said
                     `shouldSatisfy` maybe
@@ -754,10 +754,10 @@ spec = describe "the state binary" $ do
                         )
                         [(repo, tenXRun), (w1, engineerRun), (lead, reviewRun)]
 
-                [ [line | line <- printed, "next: cd " `Text.isPrefixOf` line]
+                [ [line | line <- printed, isJust (ownWorktreeNamed line)]
                   | printed <- resumed
                   ]
-                    `shouldBe` [ ["next: cd " <> Text.pack at <> " && state next"]
+                    `shouldBe` [ [nextIn at]
                                | at <- [repo.work, w1.work, lead.work]
                                ]
                 moved `shouldBe` [[], [], []]
@@ -3063,7 +3063,7 @@ spec = describe "the state binary" $ do
                         parentHead <- gitOut repo ["rev-parse", "HEAD"]
                         gitOut own ["rev-parse", "HEAD"] `shouldReturn` parentHead
                         resumed <- succeeded =<< state bin repo ["init", "--resume", Text.unpack run]
-                        resumed `shouldContain` ["next: cd " <> Text.pack own.work <> " && state next"]
+                        resumed `shouldContain` [nextIn own.work]
                         _ <- succeeded =<< state bin own ["stop", "failed", "the", "test", "ends", "it"]
                         doesDirectoryExist own.work `shouldReturn` False
 
@@ -5206,8 +5206,7 @@ briefedChild bin parent briefArgs from notes =
     briefedInit bin parent briefArgs from notes >>= \case
         [line, _, next]
             | Just run <- Text.stripPrefix "started " line
-            , Just top <-
-                Text.stripPrefix "next: cd " next >>= Text.stripSuffix " && state next" ->
+            , Just top <- ownWorktreeNamed next ->
                 pure (run, parent {work = Text.unpack top, notes})
         other -> fail ("not started in a worktree of its own: " <> show other)
 

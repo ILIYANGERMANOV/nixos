@@ -380,7 +380,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             again
                 `shouldBe` [ "resumed " <> child
                            , "run " <> child
-                           , "next: cd " <> Text.pack (ownWorktreeOf child) <> " && state next"
+                           , nextIn (ownWorktreeOf child)
                            ]
             w.others `shouldBe` [ownWorktreeOf child]
 
@@ -392,7 +392,7 @@ spec = describe "a review run under an engineer run" $ before newWorld $ do
             take 3 resumed
                 `shouldBe` [ "resumed " <> child
                            , "run " <> child
-                           , "next: cd " <> Text.pack (ownWorktreeOf child) <> " && state next"
+                           , nextIn (ownWorktreeOf child)
                            ]
 
         it "is told how to add its worktree back when it was removed by hand" $ \world -> do

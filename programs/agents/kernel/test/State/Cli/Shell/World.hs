@@ -126,6 +126,8 @@ module State.Cli.Shell.World (
     gathered,
     atResearch,
     hookEvent,
+    nextIn,
+    ownWorktreeNamed,
 ) where
 
 import Control.Monad (void, (<=<), (>=>))
@@ -458,6 +460,10 @@ startedIn world argv =
                     cdInto world (Text.unpack top)
                     pure runId
             other -> fail ("not started: " <> show other)
+
+-- | The next line of a child run in its own worktree at this path.
+nextIn :: FilePath -> Text
+nextIn top = "next: cd " <> Text.pack top <> " && state next"
 
 -- | The worktree a child's next line names: @next: cd <path> && state next@.
 ownWorktreeNamed :: Text -> Maybe Text
