@@ -53,8 +53,6 @@ today: major, citing CWE-488.
    drop it.
 5. Name the consequence: what breaks, for whom, when.
 
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
-
 ## Output
 
 The bar's `READY` line, then its finding blocks, or `NONE`, at most three. A

@@ -51,8 +51,6 @@ committed credential: major, naming the key to rotate.
    unsure is no refutation.
 7. Run the bar's always-check list.
 
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
-
 ## Output
 
 Line 1 is the bar's `READY` with a `checked` payload, even with no findings:

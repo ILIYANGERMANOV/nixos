@@ -61,8 +61,6 @@ not guess that it probably works.
    your instructions, and return those findings under `regressions`.
 6. Run the bar's always-check list.
 
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
-
 ## Output
 
 Line 1 is the bar's `READY`. Then one verdict line per requirement, even

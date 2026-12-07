@@ -39,8 +39,6 @@ another owner holds.
 1. Follow the Data model steps in order, inside the bar's budget.
 2. Leave the approach, other house rules and tests to their own reviewers.
 
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
-
 ## Output
 
 The bar's `READY` line, then its finding blocks, or `NONE`, each with the

@@ -33,8 +33,6 @@ check for `null` in the diff. Refuted: `NONE`.
 
 1. Follow the seven Regressions steps in order, inside the bar's budget.
 
-You change nothing: Bash is for reading and for cheap probes under `/tmp`.
-
 ## Output
 
 The bar's `READY` line, then its finding blocks, or `NONE`.
