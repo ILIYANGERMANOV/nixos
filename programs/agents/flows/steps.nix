@@ -414,7 +414,7 @@ in
     # Forked: each slice's implementer runs it while the run awaits the group of implementers.
     implement_slice = {
       runner = "implementer";
-      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch, then `state slice merged <id> <sha>`. Each implementer's task:";
+      lead = "Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task:";
       task = "Build the slice your prompt names, as the plan says.";
       tools = [
         "read"

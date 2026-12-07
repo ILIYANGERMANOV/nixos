@@ -1,10 +1,7 @@
 # Present
 
 The `present` step composes the whole plan as one message, read on a phone,
-and writes it to `<notes>/present.md`. It asks nothing: `confirm` sends that
-message with the Confirm question as its final text. Back from questions it
-writes `<notes>/answers.md` instead (below). The user decides from it
-alone, so it carries what they need and nothing else. The Slices and the
+and writes it to `<notes>/present.md`. The user decides from it alone, so it carries what they need and nothing else. The Slices and the
 file tree carry the most weight: give them the most care.
 
 Write it as "Writing for people" in your instructions says.
@@ -65,12 +62,3 @@ task, in the plan's order: its goal, Fuel, its file tree, its Slices, and any
 open choice left to the user, with its options. Then the pre-flight table.
 Item 3 holds each task's three lists under its task id. Items 2, 7 and 8
 cover the whole breakdown.
-
-## Back from questions
-
-The user chose "Ask questions first". Write `<notes>/answers.md`:
-
-- Each question answered in a line or two.
-- Then only the plan lines that changed, or "no change".
-
-Never re-send the whole plan: they still have it.
