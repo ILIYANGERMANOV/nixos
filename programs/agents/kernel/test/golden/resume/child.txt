@@ -1,6 +1,6 @@
 Your context size prints right below this packet.
 resume run 04050607 (engineer), active at gather, fuel balanced
-take over: state init --resume 04050607   (takes run 04050607 over in this worktree, binds this session)
+take over: state init --resume 04050607   (takes run 04050607 over, binds this session)
 
 core [1.0]: printed below, ~59 tok
 goal: Work as the engineer.
@@ -13,7 +13,7 @@ sessions:
 
 useful [0.5]: none
 
-archive [0.0]: 0 items and 4 events, ~300 tok
+archive [0.0]: 0 items and 4 events, ~305 tok
   state dump 04050607
 
 How to load:

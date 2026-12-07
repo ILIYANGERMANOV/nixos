@@ -303,7 +303,8 @@ import Text.Read (readMaybe)
 
 data Command
     = Init InitArgs
-    | {- | The run takes over at this worktree, moving here if it is elsewhere,
+    | {- | The caller takes the run over: it stays in its logged worktree while
+      that folder is still a worktree, and moves here only once it is gone;
       its lost notes restored, and binds the caller; a stopped run reopened
       first, saying why (@--reopen@).
       -}
@@ -533,9 +534,11 @@ notesInit role =
         <> Text.intercalate "-" (role : map slotName [OwnerSlot, RepoSlot, SlugSlot])
         <> "/\""
 
-{- | The init that takes the run over in the worktree it runs in, from any
-worktree, and binds the session that runs it: only init's output binds (the
-@bind@ hook).
+{- | The init that takes the run over from any worktree and binds the session
+that runs it: only init's output binds (the @bind@ hook). The run goes on in
+its own worktree while that stands, and init prints the @cd@ there; one
+whose worktree is gone moves to the caller's (#719), save a child's own
+worktree under the state home: init refuses it and says how to add it back.
 -}
 resumeInit :: RunId -> Text
 resumeInit run = "state init --resume " <> runIdText run
@@ -1300,7 +1303,7 @@ commandInfo steps scope argv =
     relaySuccessor =
         sub
             "successor"
-            "Whether a successor session may start, recorded: exit 0 lets the launcher start it"
+            "Whether a successor session may start, recorded: exit 0 lets the launcher start it, in the directory its successor dir: line names"
             ( ( \name tmux platform -> RelaySuccessor <$> (Successor <$> name <*> tmux <*> platform)
               )
                 <$> launcherField
@@ -1683,7 +1686,7 @@ resumeArgs =
         <$> textOption
             "resume"
             "<run>"
-            "the run to take over in this worktree, from any other, with its notes restored"
+            "the run to take over, with its notes restored: it stays in its worktree while that is one, else moves here"
         <*> optional
             ( textOption
                 "reopen"

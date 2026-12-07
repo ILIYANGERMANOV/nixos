@@ -56,6 +56,7 @@ from claude_adapter import (
     TAIL_BYTES,
     ReadLines,
     Reads,
+    launched_in,
     lines_backwards,
     note_to_claude,
     parse_claude,
@@ -1190,7 +1191,9 @@ def adapter(
         capture_output=True,
         text=True,
         check=False,
-        env=None if env is None else os.environ | env,
+        # Claude's own CLAUDE_PROJECT_DIR, when the tests run under it, stays out.
+        env={k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        | (env or {}),
     )
 
 
@@ -1353,6 +1356,35 @@ def test_the_built_adapter_exports_the_session_to_claudes_env_file(
     assert env_file.read_text() == "export A=1\nexport STATE_SESSION=abc123\n"
 
 
+def test_the_built_adapter_names_claudes_project_dir_as_the_launch_dir(
+    tmp_path: Path,
+) -> None:
+    # The shell has moved on to a subdirectory: the launch dir stays put.
+    moved = SHELL_CALL | {"cwd": "/work/repo/sub"}
+
+    done = adapter(
+        tmp_path,
+        {"beforeTool": [echo("launch_dir")]},
+        moved,
+        {"CLAUDE_PROJECT_DIR": "/work/repo"},
+    )
+
+    assert echoed(done) == "/work/repo"
+
+
+@pytest.mark.parametrize("project_dir", [None, ""])
+def test_no_project_dir_names_no_launch_dir(project_dir: str | None) -> None:
+    event = parse_claude(SHELL_CALL, TOOLS, NO_TRANSCRIPT)
+
+    assert launched_in(event, project_dir).launch_dir is None
+
+
+def test_a_project_dir_is_normalised_as_the_contract_takes_it() -> None:
+    event = parse_claude(SHELL_CALL, TOOLS, NO_TRANSCRIPT)
+
+    assert launched_in(event, "/work//repo/./").launch_dir == Path("/work/repo")
+
+
 def test_the_built_adapter_hands_a_hook_the_context_after_any_tool(
     tmp_path: Path,
 ) -> None:
@@ -1421,6 +1453,7 @@ def test_the_built_adapter_runs_an_agent_stops_hook_and_lets_the_agent_stop(
         "agent": None,
         "harness": "claude-code",
         "transcript_path": "/home/u/.claude/projects/p/abc123.jsonl",
+        "launch_dir": None,
         "running": ["b1"],
         "usage": None,
         "final_message": None,
@@ -1631,6 +1664,7 @@ def test_the_built_adapter_runs_an_end_events_hook_and_prints_nothing_for_claude
             "cwd": "/work/probe",
             "harness": "claude-code",
             "transcript_path": "/home/u/.claude/projects/p/d603f942-1831-4d8a-96c9-4c6bb0af1d7f.jsonl",
+            "launch_dir": None,
         }
         | wire
     )

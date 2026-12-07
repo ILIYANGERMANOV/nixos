@@ -249,15 +249,16 @@ pending_record() {
   done
 }
 
-# Ends the predecessor in the kernel, then starts the successor, both in the
-# worktree record $1 names, on its prompt. It sets drive's cwd there, so later
-# wakes resume in it. See relay.sh for the record.
+# Ends the predecessor in the kernel, in the run's worktree record $1 names,
+# then starts the successor in the successor's dir it names, on its prompt. It
+# sets drive's cwd there, so later wakes resume in it. See relay.sh for the
+# record.
 successor() {
   local lines
   mapfile -t lines <"$1"
   (cd "${lines[3]}" && in_world state relay ended)
   mv "$1" "$run/relay/ended/"
-  cwd=${lines[3]}
+  cwd=${lines[4]}
   session "$cwd" "${lines[2]}"
 }
 

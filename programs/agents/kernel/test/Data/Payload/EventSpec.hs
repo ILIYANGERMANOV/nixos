@@ -658,7 +658,7 @@ spec = describe "Data.Payload.Event" $ do
                 reviewRows
                     { event =
                         SessionStarted
-                            (Session (Harness "opencode") Nothing (ByHarness Trigger.Resumed) Nothing)
+                            (Session (Harness "opencode") Nothing Nothing (ByHarness Trigger.Resumed) Nothing)
                     }
                 `replacing` ("\"harness\":\"opencode\"", "\"harness\":\"\"")
             )
@@ -1117,11 +1117,12 @@ eventGoldens =
         ( Session
             (Harness "claude-code")
             (Just (absolutePath "/home/u/t.jsonl"))
+            (Just (absolutePath "/home/u/repo"))
             (ByHarness Startup)
             (Just "opus")
         )
         :| [ SessionStarted
-                (Session (Harness "opencode") Nothing (ByHarness Trigger.Resumed) Nothing)
+                (Session (Harness "opencode") Nothing Nothing (ByHarness Trigger.Resumed) Nothing)
            ]
     , SpanStarted
         ( SpanStart

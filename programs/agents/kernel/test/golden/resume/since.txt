@@ -1,6 +1,6 @@
 Your context size prints right below this packet.
 resume run 00010203 (engineer), active at plan, fuel balanced
-take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+take over: state init --resume 00010203   (takes run 00010203 over, binds this session)
 
 core [1.0]: printed below, ~139 tok
 goal: fix the build

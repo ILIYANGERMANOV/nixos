@@ -27,7 +27,7 @@ RUN state rule 00010203:3 --answer <answer> --why <why> --cost <cost> | state fo
 == state resume
 Your context size prints right below this packet.
 resume run 00010203 (engineer), active at gather, fuel max
-take over: state init --resume 00010203   (takes run 00010203 over in this worktree, binds this session)
+take over: state init --resume 00010203   (takes run 00010203 over, binds this session)
 
 core [1.0]: printed below, ~115 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'

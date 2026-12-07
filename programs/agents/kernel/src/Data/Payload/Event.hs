@@ -454,6 +454,7 @@ eventData = \case
     SessionStarted session ->
         "harness" .= (\(Harness name) -> name) session.harness
             <> foldMap (("transcript_path" .=) . absPathText) session.transcript
+            <> foldMap (("launch_dir" .=) . absPathText) session.launchDir
             <> "source" .= triggerText session.trigger
             <> foldMap ("request_model" .=) session.model
     -- The gap is its line's seq in this run, as a void names its line.
@@ -601,6 +602,7 @@ eventOf kind obj = case kind of
             <$> ( Session
                     <$> (obj .: "harness" >>= named "harness" parseHarness)
                     <*> (obj .:? "transcript_path" >>= traverse pathOf)
+                    <*> (obj .:? "launch_dir" >>= traverse pathOf)
                     <*> (obj .: "source" >>= named "source" parseTrigger)
                     <*> obj .:? "request_model"
                 )

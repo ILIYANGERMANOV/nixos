@@ -27,7 +27,7 @@ Gather: spawn a researcher per open fact group, in the background or not as its 
 == state resume
 Your context size prints right below this packet.
 resume run 57eb3f34 (engineer), active at gather, fuel balanced
-take over: state init --resume 57eb3f34   (takes run 57eb3f34 over in this worktree, binds this session)
+take over: state init --resume 57eb3f34   (takes run 57eb3f34 over, binds this session)
 
 core [1.0]: printed below, ~68 tok
 goal: none - log it: state record instructed goal '<the user's request, word for word>'

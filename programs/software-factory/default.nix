@@ -38,12 +38,26 @@ let
   # which the classifier's default "Git Destructive" rule blocks. The autoMode
   # allow entry is an exception to that rule only, so the classifier still
   # judges where the push goes. "$defaults" keeps the built-in exceptions.
+  #
+  # harness-dry-run must always run. The classifier would deny it as
+  # self-replication, since it starts another Claude Code with the account's
+  # login. It runs the current checkout's harness on Haiku in a throwaway
+  # world under $TMPDIR (its own HOME, kernel store, fake gh and bare remote),
+  # and only its own login under $XDG_STATE_HOME/harness-dry-run/config lasts.
+  # Two layers on purpose: the permissions.allow rule skips the classifier,
+  # and the autoMode.allow entry still passes the command if Claude Code ever
+  # drops or narrows explicit allow rules in auto mode. Both match that
+  # command only, never a plain `claude` or `claude-factory` launch.
   managedSettingsValue = {
     forceLoginMethod = "claudeai";
     allowedProviders = [ "anthropic" ];
     permissions = {
       defaultMode = "auto";
       disableBypassPermissionsMode = "disable";
+      allow = [
+        "Bash(harness-dry-run)"
+        "Bash(harness-dry-run *)"
+      ];
       deny = [
         "Bash(git push * main)"
         # `main:<dst>`. Not `main:*`, which never matches (check.nix says
@@ -61,6 +75,7 @@ let
     autoMode.allow = [
       "$defaults"
       "Git Force-With-Lease: `git push --force-with-lease` in any form, `--force-with-lease=<branch>:<sha>` included, to a feature branch of the working repository's own remote is allowed: the factory's workflow rebases its own pull request branches and the lease refuses to overwrite work it has not seen. It never covers the default branch (`main`), plain `--force` or `-f`, a `+<refspec>`, deleting a branch, or any other remote."
+      "Harness Dry Run: `harness-dry-run <flow> <fuel>` and `harness-dry-run login` are allowed, though they start another Claude Code with the account's login: the command runs the current checkout's harness on Haiku in a throwaway world under $TMPDIR, with its own HOME, kernel store, fake gh and bare remote, and only its own login under `$XDG_STATE_HOME/harness-dry-run/config` lasts between runs. It never covers a plain `claude` or `claude-factory` launch, a session using the real ~/.claude config dir, or a write to the real state store."
     ];
   };
 

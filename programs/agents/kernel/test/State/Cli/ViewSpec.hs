@@ -388,7 +388,12 @@ spec = describe "the texts that need no run" $ do
                             <$> briefAt steps kids run (AgentRole "review-lead") Nothing
                     fuelSetBefore = any ("fuel.set" `Text.isInfixOf`)
                 (bimap fuelSetBefore (drop 1) <$> split)
-                    `shouldBe` Right (False, ["Then record the Fuel line: state record fuel.set <level>."])
+                    `shouldBe` Right
+                        ( False
+                        ,
+                            [ "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
+                            ]
+                        )
 
         it
             "tells a worker at a fork of agents of a role that leads no flow no lead's start"

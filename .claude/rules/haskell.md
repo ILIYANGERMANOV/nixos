@@ -32,7 +32,8 @@ Caveats:
   default shell, since the kernel has no flake of its own. The
   `nix run .#kernel-*` runners carry their own toolchain.
 - An E2E spec in `quick-test` runs the executable from the last cabal build.
-  After an `app/` edit, run `kernel-build` (or `kernel-test`) first.
+  After an `app/` edit, or in a fresh worktree, run `kernel-build` (or
+  `kernel-test`) first.
 - fourmolu formats at 80 columns, and a multi-line operand before
   `>>= \case` takes two `kernel-format` passes to settle. When `kernel-lint`
   fails right after `kernel-format`, run `kernel-format` once more.

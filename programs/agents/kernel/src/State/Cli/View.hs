@@ -597,7 +597,8 @@ named above the line on the parent run, before the child's existed.
 -}
 fuelStep :: FlowName -> Text
 fuelStep flow = case fixedFuel flow of
-    Nothing -> "Then record the Fuel line: state record fuel.set <level>."
+    Nothing ->
+        "Once init succeeds, record the Fuel line in a new call: state record fuel.set <level>."
     Just fuel ->
         "Your run starts past fuel, at " <> fuelLabel fuel <> ": record no fuel.set."
 
