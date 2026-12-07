@@ -405,7 +405,8 @@ yours and the children's, IMPORTANT ones first, each in bold.
   and a `--worktree`, so a ci-fixer can rebase it. Join the merged children's
   requirements files into its `reports/<epic>-requirements.md`. It then takes
   CI, the queue and the merge loop like any PR: the user reviews it and
-  approves. Its queue entry summarises per child: PR link, what, rulings.
+  approves. It is never `delivered`: it waits in review until it merges.
+  Its queue entry summarises per child: PR link, what, rulings.
   Once it opens, `state epic ready <name> --pr <url>`, again for a
   replacement final PR; once it merges, `state epic merged <name>`.
 - A parked child holds the final PR. `state ask --kind <K>` once: retry it, ship the rest as a
