@@ -254,7 +254,7 @@ import State.Run.Event (
     unreported,
  )
 import State.Run.Event qualified as Event
-import State.Run.Gap (Closure, GapMove, Tracked (..))
+import State.Run.Gap (Closure, GapMove, GapSource, Tracked (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..))
 import State.Run.Lifecycle (
@@ -574,12 +574,14 @@ data Refusal
       NotVoidable Natural
     | -- | A void of this seq leaves a log that does not replay, so.
       VoidBreaks Natural Break
-    | {- | A gap's status event naming a seq whose line is no gap of the run:
-      the seq, the move, and the run's open gaps.
+    | {- | A gap's status or source event naming a seq whose line is no gap
+      of the run: the seq, the change, and the run's open gaps.
       -}
-      UnknownGap Natural GapMove [EventRef]
-    | -- | A status event for the gap of this seq, which closed already so.
-      GapClosed EventRef Closure
+      UnknownGap Natural Gap.GapChange [EventRef]
+    | {- | A status event for the gap of this seq, which closed already so:
+      its source, which a gap that came back keeps.
+      -}
+      GapClosed EventRef GapSource Closure
     | -- | The end of a span that is not open: never started, ended already, or lost to a restart.
       SpanNotOpen SpanId
     | EpicRefused Epic.Refusal
@@ -798,6 +800,7 @@ runStart = \case
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
+    GapSourced _ _ -> Nothing
     SpanStarted _ -> Nothing
     SpanEnded {} -> Nothing
     EpicMoved _ _ -> Nothing
@@ -861,6 +864,7 @@ outcomeOf = \case
     HandedOver _ -> Nothing
     SessionStarted _ -> Nothing
     GapMoved _ _ -> Nothing
+    GapSourced _ _ -> Nothing
     SpanStarted _ -> Nothing
     SpanEnded {} -> Nothing
     EpicMoved _ _ -> Nothing
@@ -1078,6 +1082,7 @@ applyArm g state n = \case
     SessionStarted _ -> going (Right state)
     -- A gap's fix may land after its run stopped or finished: taken in any state.
     GapMoved target move -> (\after -> after {refused = Nothing}) <$> gapMoved state target move
+    GapSourced target source -> (\after -> after {refused = Nothing}) <$> gapSourced state target source
     -- A reviewer's worker moves it by its span, its brief naming it, or by the lead's record ('ReviewerMoved').
     SpanStarted start ->
         let worker = Worker start.role start.family n (briefedNode start.family start.brief)
@@ -1228,18 +1233,29 @@ is no line at all ('append'), so it never reaches here; met, it changes nothing.
 -}
 gapMoved :: RunState -> Natural -> GapMove -> Either Refusal RunState
 gapMoved state target move = case lookup target state.gaps of
-    Nothing -> Left (UnknownGap target move (openGaps state))
+    Nothing -> Left (UnknownGap target (Gap.Moves move) (openGaps state))
     Just tracked -> case Gap.transition tracked.status move of
-        Gap.To status ->
-            Right
-                state
-                    { gaps =
-                        [ (n, if n == target then Tracked tracked.gap status else other)
-                        | (n, other) <- state.gaps
-                        ]
-                    }
+        Gap.To status -> Right (trackedAs state target (Tracked tracked.gap status))
         Gap.Again -> Right state
-        Gap.Shut closure -> Left (GapClosed (EventRef state.run target) closure)
+        Gap.Shut closure -> Left (GapClosed (EventRef state.run target) tracked.gap.source closure)
+
+-- | Who owns the fix of the gap of this seq, from here on: the newest wins, whatever its status.
+gapSourced :: RunState -> Natural -> GapSource -> Either Refusal RunState
+gapSourced state target source = case lookup target state.gaps of
+    Nothing -> Left (UnknownGap target (Gap.Sources source) (openGaps state))
+    Just tracked ->
+        Right (trackedAs state target (Tracked (sourced tracked.gap) tracked.status))
+  where
+    -- Built whole: an update of @source@ is ambiguous with GapDraft's.
+    sourced gap =
+        Gap.Gap source gap.kind gap.severity gap.area gap.text gap.reporter gap.evidence
+
+-- | The run with the gap of this seq tracked so.
+trackedAs :: RunState -> Natural -> Tracked -> RunState
+trackedAs state target tracked =
+    state
+        { gaps = [(n, if n == target then tracked else other) | (n, other) <- state.gaps]
+        }
 
 {- | What the parent records when the agent leading its child run ended with
 no hand-back: an untasked child's stop, which closes it in the 'ledger'.

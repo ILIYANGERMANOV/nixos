@@ -101,7 +101,7 @@ stateCalls steps cwd command =
         Dump _ -> False
         ShowArtifact _ -> False
         -- It names the gap's run, whatever directory it runs in.
-        MoveGap _ _ -> False
+        ChangeGap _ _ -> False
         HandOver _ _ -> True
         RelaySuccessor _ -> True
         RelayEnded -> True

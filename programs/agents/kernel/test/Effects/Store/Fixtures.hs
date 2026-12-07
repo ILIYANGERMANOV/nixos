@@ -61,6 +61,7 @@ import State.Run.Event (
         FedBack,
         Forwarded,
         GapMoved,
+        GapSourced,
         Gapped,
         HandedOver,
         Noted,
@@ -222,6 +223,9 @@ asking events = do
                    ]
                 <> [ GapMoved gap <$> genGapMove
                    | (gap, _) <- take 1 (reverse state.gaps)
+                   ]
+                <> [ GapSourced gap <$> Gen.enumBounded
+                   | (gap, _) <- take 1 state.gaps
                    ]
                 <> [ StopgapUnset place <$> genNonBlank
                    | place <- take 1 (Map.keys state.stopgaps)

@@ -165,10 +165,15 @@ spec = describe "State.Cli.Render" $ do
                 , "| Stuck | forwards | forwards | answers if no retry was spent on it yet | answers |"
                 ]
 
-    it "renders the Gap: line's words, then when each severity fits" $
-        gaps
+    it
+        "renders the Gap: line's words, then whose fix each source names, then when each severity fits"
+        $ gaps
             `shouldBe` Text.unlines
-                [ "`Gap: <kind> <severity> <text>, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`"
+                [ "`Gap: <source> <kind> <severity> <text>, source harness|code|setup, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut`"
+                , ""
+                , "- `harness`: the agent harness: its flow, prose, tools and hooks."
+                , "- `code`: the project's own code."
+                , "- `setup`: the project's tooling, CI and environment."
                 , ""
                 , "- `blocker`: the run could not go on."
                 , "- `slowdown`: it cost time or tokens."

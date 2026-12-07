@@ -82,7 +82,15 @@ import State.Role (
 import State.Role qualified as Role
 import State.Run.Ask (Cond (..), Kind, Rule (..), authority, kindName)
 import State.Run.Codec (areaText)
-import State.Run.Gap (Severity, gapLineRule, severityMeaning, severityText)
+import State.Run.Gap (
+    GapSource,
+    Severity,
+    gapLineRule,
+    gapSourceMeaning,
+    gapSourceText,
+    severityMeaning,
+    severityText,
+ )
 import State.Run.Work qualified as Work
 import State.Run.Work.Reviewer qualified as Reviewer
 import State.Run.Work.Slice qualified as Slice
@@ -385,12 +393,16 @@ hooksRule =
         Nothing -> text
 
 {- | The @Gap:@ line every agent hands back, as a malformed one is told
-('gapLineRule'), then when each severity fits.
+('gapLineRule'), then whose fix each source names and when each severity fits.
 -}
 gaps :: Text
 gaps =
     Text.unlines $
         ["`" <> gapLineRule <> "`", ""]
+            <> [ "- `" <> gapSourceText s <> "`: " <> gapSourceMeaning s <> "."
+               | s <- [minBound .. maxBound :: GapSource]
+               ]
+            <> [""]
             <> [ "- `" <> severityText s <> "`: " <> severityMeaning s <> "."
                | s <- [minBound .. maxBound :: Severity]
                ]

@@ -1278,7 +1278,7 @@ epoch = UTCTime (fromGregorian 2026 11 13) 0
 tenXRun :: NonEmpty Envelope
 tenXRun =
     NonEmpty.zipWith
-        (\n (source, event) -> (line n event) {source})
+        (\n (source, event) -> (line n event) {Event.source = source})
         (1 :| [2 ..])
         ( (Cli, Started start {Started.flow = Event.Leads Event.TenX})
             :| map

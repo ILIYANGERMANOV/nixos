@@ -85,6 +85,7 @@ module State.Run.EventGen (
     aWait,
     genSelfResume,
     genGap,
+    genGapLine,
     genGapMove,
     genNonBlank,
     genFileArtifact,
@@ -161,12 +162,14 @@ import State.Run.Fold (Triaging (..), Worker (..), WorkerNode (OnNoNode))
 import State.Run.Gap (
     Closure (..),
     Evidence (..),
-    Gap (..),
+    Gap (Gap),
     GapArea (..),
+    GapLine (..),
     GapMove (..),
     GapText,
     draft,
     filed,
+    gapTextText,
     parseGapText,
  )
 import State.Run.IJson (IJson, ijsonOf, parseIJson)
@@ -282,6 +285,7 @@ genEvent =
                     <*> Gen.maybe genText
                 )
         , GapMoved <$> genIJsonNatural <*> genGapMove
+        , GapSourced <$> genIJsonNatural <*> Gen.enumBounded
         , do
             role <- AgentRole <$> genText
             -- Its own family, which the line leaves out, or another's.
@@ -499,10 +503,30 @@ genGap =
     Gap
         <$> Gen.enumBounded
         <*> Gen.enumBounded
+        <*> Gen.enumBounded
         <*> (GapArea <$> genOneLine)
         <*> Gen.mapMaybe parseGapText genText
         <*> (AgentRole <$> genText)
         <*> Gen.list (Range.linear 0 3) genEvidence
+
+{- | A @Gap:@ line of either form: a malformed one's first word is no gap
+source or kind; a well-formed one's text holds no blank word, as a line
+reads it back.
+-}
+genGapLine :: Gen GapLine
+genGapLine =
+    Gen.choice
+        [ WellFormed
+            <$> Gen.enumBounded
+            <*> Gen.enumBounded
+            <*> Gen.enumBounded
+            <*> words'
+        , Malformed . gapText . ("about " <>) . gapTextText <$> words'
+        ]
+  where
+    words' =
+        gapText . Text.unwords
+            <$> Gen.list (Range.linear 1 4) (Gen.text (Range.linear 1 8) Gen.alphaNum)
 
 genEvidence :: Gen Evidence
 genEvidence =

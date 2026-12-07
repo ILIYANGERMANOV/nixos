@@ -56,7 +56,8 @@ Available commands:
   wake                     Arm a sleeper as the lead's turn ends, poll for a
                            child's end, or check whether it wakes the lead
   resume                   Print the packet a fresh agent resumes the run from
-  gap                      Move a gap on: a fix proposed, fixed, or won't fix
+  gap                      Move a gap on: a fix proposed, fixed, or won't fix;
+                           or name who owns its fix
   retier                   Move a note or artifact, by its seq, to another tier
   report                   Print a fixed report over every run, as TSV
   sql                      Run one read-only SELECT on the run store, as TSV

@@ -611,7 +611,7 @@ spec = describe "the state binary" $ do
                 let command = "state init --resume " <> Text.unpack run
                 _ <- succeeded =<< hook hookBin new "bind" (ranShell new Null command printed)
                 routed <- succeeded =<< hook hookBin new "route" (edited new Null)
-                gap <- state bin new ["record", "gap", "a gap"]
+                gap <- state bin new ["record", "gap", "--source", "harness", "a gap"]
                 restored <- readFile plan
 
                 ( take 2 printed
@@ -1094,7 +1094,8 @@ spec = describe "the state binary" $ do
             createDirectoryIfMissing True (takeDirectory old)
             LBS8.writeFile old bytes
             _ <- drive bin repo []
-            _ <- succeeded =<< state bin repo ["record", "gap", "a gap"]
+            _ <-
+                succeeded =<< state bin repo ["record", "gap", "--source", "harness", "a gap"]
             _ <- succeeded =<< state bin repo ["void", "2", "logged", "in", "error"]
             types <- loggedTypes bin repo
             stored <- doesFileExist (storeOf repo)
@@ -1122,7 +1123,7 @@ spec = describe "the state binary" $ do
                                 repo
                                 "researcher"
                                 ( researched
-                                    <> "Gap: tool papercut slow grep\nGap: kernel blocker the fold drops a line\nGap: odd words\n"
+                                    <> "Gap: setup tool papercut slow grep\nGap: kernel blocker the fold drops a line\nGap: odd words\n"
                                 )
                             )
                 shown <- Text.unlines <$> (succeeded =<< state bin repo ["show"])
@@ -1130,15 +1131,15 @@ spec = describe "the state binary" $ do
                 ( any ("gap -> " `Text.isInfixOf`) back
                     , any
                         ( Text.isInfixOf
-                            ( "gap logged as other slowdown, its words not Gap: <kind> <severity> <text>, "
-                                <> "kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut"
+                            ( "gap logged as harness other slowdown, its words not Gap: <source> <kind> <severity> <text>, "
+                                <> "source harness|code|setup, kind kernel|prose|tool|permission|ci|process|other, severity blocker|slowdown|papercut"
                             )
                         )
                         back
                     , all
                         (`Text.isInfixOf` shown)
-                        [ "tool papercut \"slow grep\""
-                        , "kernel blocker \"the fold drops a line\""
+                        [ "setup tool papercut \"slow grep\""
+                        , "harness kernel blocker \"the fold drops a line\""
                         , "by researcher"
                         ]
                     , drop
@@ -1295,7 +1296,8 @@ spec = describe "the state binary" $ do
 
         it "fixes a gap in a run that stopped, and refuses a closed gap gap_closed" $ \repo -> do
             _ <- drive bin repo []
-            _ <- succeeded =<< state bin repo ["record", "gap", "a gap"]
+            _ <-
+                succeeded =<< state bin repo ["record", "gap", "--source", "harness", "a gap"]
             _ <- succeeded =<< state bin repo ["stop", "failed", "no", "access"]
             run <- runOf bin repo
             let gap = Text.unpack run <> ":2"
@@ -1316,7 +1318,8 @@ spec = describe "the state binary" $ do
             "fixes a gap of another run from this worktree, logging the move in that run only"
             $ \repo -> do
                 _ <- drive bin repo []
-                _ <- succeeded =<< state bin repo ["record", "gap", "a gap"]
+                _ <-
+                    succeeded =<< state bin repo ["record", "gap", "--source", "harness", "a gap"]
                 filer <- runOf bin repo
                 w1 <- worktree repo "w1"
                 mover <- startedIn bin w1 ["--notes", repo.root </> "w1-notes"]
@@ -1354,7 +1357,11 @@ spec = describe "the state binary" $ do
 
         it "refuses a gap whose evidence names no stored line unknown_event" $ \repo -> do
             _ <- drive bin repo []
-            refused <- state bin repo ["record", "gap", "--evidence", "nope:9", "a", "gap"]
+            refused <-
+                state
+                    bin
+                    repo
+                    ["record", "gap", "--source", "harness", "--evidence", "nope:9", "a", "gap"]
             rows <- dumped bin repo
             (refused.code, any ("\"code\":\"unknown_event\"" `Text.isInfixOf`) rows)
                 `shouldBe` (2, True)
@@ -1364,7 +1371,10 @@ spec = describe "the state binary" $ do
                 _ <- drive bin repo []
                 _ <-
                     succeeded
-                        =<< state bin (cLocale repo) ["record", "gap", "--severity", "blocker", "café ✓ 日本"]
+                        =<< state
+                            bin
+                            (cLocale repo)
+                            ["record", "gap", "--source", "harness", "--severity", "blocker", "café ✓ 日本"]
                 shown <- succeeded =<< state bin (cLocale repo) ["show"]
                 resumed <- succeeded =<< state bin (cLocale repo) ["resume"]
                 ( any ("\"café ✓ 日本\"" `Text.isInfixOf`) shown
@@ -1383,7 +1393,7 @@ spec = describe "the state binary" $ do
                         readCreateProcessWithExitCode
                             ( proc
                                 sh
-                                ["-c", "exec \"$0\" record gap \"$(printf 'a\\377b')\"", bin]
+                                ["-c", "exec \"$0\" record gap \"$(printf 'a\\377b')\" --source harness", bin]
                             )
                                 { cwd = Just repo.work
                                 , env = Just (cLocale repo).env
@@ -1461,7 +1471,10 @@ spec = describe "the state binary" $ do
             before <- logLines bin repo
             let perProcess = 10
                 -- Each call appends one event: a gap never moves the run.
-                appending = replicateM_ perProcess (void (state bin repo ["record", "gap", "a gap"]))
+                appending =
+                    replicateM_
+                        perProcess
+                        (void (state bin repo ["record", "gap", "--source", "harness", "a gap"]))
             bothAtOnce appending appending
             seqs <- mapMaybe (column "seq") <$> dumped bin repo
             seqs `shouldBe` map (Number . fromIntegral) [1 .. before + 2 * perProcess]
@@ -1582,7 +1595,12 @@ spec = describe "the state binary" $ do
             it "prints each report of a scripted run, a fixed header first" $ \repo -> do
                 transcript <- drive bin repo balancedPath
                 transcript `shouldBe` balancedTranscript
-                _ <- succeeded =<< state bin repo ["record", "gap", "the plan step was slow"]
+                _ <-
+                    succeeded
+                        =<< state
+                            bin
+                            repo
+                            ["record", "gap", "--source", "harness", "the plan step was slow"]
                 heads <-
                     traverse
                         (\name -> take 1 <$> (succeeded =<< state bin repo ["report", name]))
@@ -1617,6 +1635,7 @@ spec = describe "the state binary" $ do
                         , ["run_id", "seq", "time", "session_id", "signal", "code", "detail"]
                         ,
                             [ "gap"
+                            , "source"
                             , "kind"
                             , "severity"
                             , "area"
@@ -1644,6 +1663,44 @@ spec = describe "the state binary" $ do
                     succeeded
                         =<< state bin repo ["report", "runs", "--since", "2999-01-01T00:00:00Z"]
                 length runs `shouldBe` 1
+
+            it
+                "reports a run's tree by --run: its gaps and its child's, each with the source the newest event names"
+                $ \repo -> do
+                    parent <- startedIn bin repo ["--notes", repo.notes, "--flow", "architect"]
+                    w1 <- worktree repo "w1"
+                    child <- directChild bin w1 parent "n1"
+                    _ <-
+                        succeeded
+                            =<< state bin repo ["record", "gap", "--source", "setup", "no", "ci", "cache"]
+                    _ <-
+                        succeeded
+                            =<< state bin w1 ["record", "gap", "--source", "harness", "a", "flaky", "test"]
+                    childGap <-
+                        (succeeded =<< state bin repo ["report", "gaps", "--run", Text.unpack child]) >>= \case
+                            [_, row] -> pure (Text.takeWhile (/= '\t') row)
+                            other -> fail ("not one gap: " <> show other)
+                    -- From the parent's worktree: the correction lands in the gap's own run.
+                    _ <-
+                        succeeded =<< state bin repo ["gap", "source", Text.unpack childGap, "code"]
+                    tree <-
+                        succeeded =<< state bin repo ["report", "gaps", "--run", Text.unpack parent]
+                    runs <-
+                        succeeded =<< state bin repo ["report", "runs", "--run", Text.unpack parent]
+                    alone <-
+                        succeeded =<< state bin repo ["report", "runs", "--run", Text.unpack child]
+                    ( sort
+                            [ (source, text)
+                            | _ : source : rest <- map (Text.splitOn "\t") (drop 1 tree)
+                            , text <- take 1 (reverse rest)
+                            ]
+                        , sort (map (Text.takeWhile (/= '\t')) (drop 1 runs))
+                        , map (Text.takeWhile (/= '\t')) (drop 1 alone)
+                        )
+                        `shouldBe` ( [("code", "a flaky test"), ("setup", "no ci cache")]
+                                   , sort [parent, child]
+                                   , [child]
+                                   )
 
             it "prints a SELECT as TSV, the schema with its comments" $ \repo -> do
                 _ <- succeeded =<< state bin repo ["init", "--notes", repo.notes]
@@ -5052,7 +5109,13 @@ lawRuns =
                     bin
                     repo
                     (Record ["stopgap", "a.b", "\"x\"", "--reason", "r"] : balancedPath)
-            void (succeeded =<< state bin repo ["record", "gap", "the plan step was slow"])
+            void
+                ( succeeded
+                    =<< state
+                        bin
+                        repo
+                        ["record", "gap", "--source", "harness", "the plan step was slow"]
+                )
         )
     , ("a 10x run at its fan-out", \bin repo -> void (tenXAtFanOut bin repo))
     ]

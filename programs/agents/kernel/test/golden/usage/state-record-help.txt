@@ -6,7 +6,7 @@ Available options:
   -h,--help                Show this help text
 
 Available commands:
-  gap                      <text> [--kind
+  gap                      <text> --source <harness|code|setup> [--kind
                            <kernel|prose|tool|permission|ci|process|other>]
                            [--severity <blocker|slowdown|papercut>] [--area
                            <area>] [--evidence <run:seq|url>]...

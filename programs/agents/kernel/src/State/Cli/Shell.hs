@@ -387,7 +387,7 @@ import State.Run.Fold (
     replay,
  )
 import State.Run.Fold qualified as Fold
-import State.Run.Gap (Evidence (..), GapArea (..), GapMove)
+import State.Run.Gap (Evidence (..), GapArea (..))
 import State.Run.Gap qualified as Gap
 import State.Run.Id (EventRef (..), digestOf, eventRefText, numberedText)
 import State.Run.Job (Found (..))
@@ -1890,7 +1890,7 @@ execute steps = \case
     RelaySuccessor successor -> saying $ relaySuccessor steps successor
     RelayEnded -> saying relayEnded
     ShowArtifact ref -> saying $ showArtifact ref
-    MoveGap ref move -> saying $ moveGap ref move
+    ChangeGap ref change -> saying $ changeGap ref change
     OnRun (Record (NeedDone ref note)) -> saying $ closeNeed ref note
     Register location from by labels tier -> saying $ registerArtifact location from by labels tier
     Dump run -> saying $ dump run
@@ -2128,17 +2128,21 @@ storedLine ref =
         [] -> NoSuchRun
         events -> maybe NoSuchLine StoredLine (find ((== ref.seq) . (.seq)) events)
 
-{- | @state gap proposed|fixed|wontfix <run:seq>@: the gap's status event,
-appended to the gap's own run under its lock, in any state the run is in. A
-seq that is no gap, or a gap closed already, is refused there and logged; a
-run the store lacks is only told.
+{- | @state gap proposed|fixed|wontfix|source <run:seq>@: the gap's status
+or source event, appended to the gap's own run under its lock, in any state
+the run is in. A seq that is no gap, or a gap closed already, is refused
+there and logged; a run the store lacks is only told.
 -}
-moveGap :: (Shell es) => EventRef -> GapMove -> Eff es (Either Failure Text)
-moveGap ref move =
+changeGap ::
+    (Shell es) => EventRef -> Gap.GapChange -> Eff es (Either Failure Text)
+changeGap ref change =
     inRunOf
         ref
-        (GapMoved ref.seq move)
-        (Fold.UnknownGap ref.seq move [])
+        ( case change of
+            Gap.Moves move -> GapMoved ref.seq move
+            Gap.Sources source -> GapSourced ref.seq source
+        )
+        (Fold.UnknownGap ref.seq change [])
         ("state resume" `commented` "it names the open gaps, each as run:seq")
 
 {- | @state record user_needed <run:seq> --done@: the need's close,
@@ -3899,6 +3903,8 @@ handbackPlan steps worktreeHead g state next role agent child slice message = do
         -- A malformed Gap: line is logged with the defaults, never refused: say how it reads.
         untyped =
             [ "gap logged as "
+                <> Gap.gapSourceText defaults.source
+                <> " "
                 <> Gap.gapKindText defaults.kind
                 <> " "
                 <> Gap.severityText defaults.severity

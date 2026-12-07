@@ -206,13 +206,15 @@ spec = describe "a refusal's fix line, run as written" $ before newWorld $ do
         it "unknown_gap: the run's open gap moved on" $ \world -> do
             _ <- tenXAtFanOut world
             run <- runOf world
-            _ <- succeeded =<< state world ["record", "gap", "a", "gap"]
+            _ <-
+                succeeded =<< state world ["record", "gap", "--source", "harness", "a", "gap"]
             fixedAfter world "unknown_gap" ["gap", "wontfix", run <> ":2", "out of scope"]
 
         it "unknown_gap: a PR URL holding ; and & still moves the gap as one command" $ \world -> do
             _ <- tenXAtFanOut world
             run <- runOf world
-            _ <- succeeded =<< state world ["record", "gap", "a", "gap"]
+            _ <-
+                succeeded =<< state world ["record", "gap", "--source", "harness", "a", "gap"]
             fixes <-
                 refusedWith
                     world

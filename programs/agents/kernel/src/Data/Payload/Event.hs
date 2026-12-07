@@ -186,12 +186,15 @@ import State.Run.Gap (
     Gap (..),
     GapArea (..),
     GapMove (..),
+    GapSource,
     gapAreaText,
     gapKindText,
+    gapSourceText,
     gapTextText,
     parseGapText,
     severityText,
  )
+import State.Run.Gap qualified as Gap
 import State.Run.IJson (ijsonOf, ijsonValue)
 import State.Run.Id (
     Key (..),
@@ -392,7 +395,8 @@ eventData = \case
             <> "interface" .= map opText (Set.toList start.interface)
     Extended why -> "reason" .= why
     Gapped gap ->
-        "gap_kind" .= gapKindText gap.kind
+        "source" .= gapSourceText gap.source
+            <> "gap_kind" .= gapKindText gap.kind
             <> "severity" .= severityText gap.severity
             <> "area" .= gapAreaText gap.area
             <> "text" .= gapTextText gap.text
@@ -465,6 +469,7 @@ eventData = \case
             Propose pr -> "pr_url" .= uriText pr
             Close (Fixed pr) -> "pr_url" .= uriText pr
             Close (WontFix why) -> "reason" .= oneLineText why
+    GapSourced n source -> "gap" .= n <> "source" .= gapSourceText source
     -- The family only when it is not the role itself, as a line without it reads.
     SpanStarted start ->
         "agent_role" .= roleText start.role
@@ -612,6 +617,7 @@ eventOf kind obj = case kind of
     "gap_fix_proposed" -> GapMoved <$> gapSeq <*> (Propose <$> prUri)
     "gap_fixed" -> GapMoved <$> gapSeq <*> (Close . Fixed <$> prUri)
     "gap_wont_fix" -> GapMoved <$> gapSeq <*> (Close . WontFix <$> oneLineAt "reason" obj)
+    "gap_sourced" -> GapSourced <$> gapSeq <*> (obj .: "source" >>= gapSourceOf)
     -- A line without a family, as every line before families, is its role's own.
     "span_started" -> do
         role <- AgentRole <$> obj .: "agent_role"
@@ -1194,17 +1200,23 @@ artifactOf obj = do
             )
 
 {- | A gap's payload. Its keys are required and v1 changed in place, as
-@refused@'s @code@ did: no store holds the older bare @text@.
+@refused@'s @code@ did: no store holds the older bare @text@. The one
+exception is @source@, added later as an optional key: a gap logged
+before it is 'Harness'.
 -}
 gapOf :: Object -> Parser Gap
 gapOf obj =
     Gap
-        <$> (obj .: "gap_kind" >>= named "gap kind" (parseByName gapKindText))
+        <$> (obj .:? "source" >>= maybe (pure Gap.Harness) gapSourceOf)
+        <*> (obj .: "gap_kind" >>= named "gap kind" (parseByName gapKindText))
         <*> (obj .: "severity" >>= named "severity" (parseByName severityText))
         <*> (GapArea <$> oneLineAt "area" obj)
         <*> (obj .: "text" >>= named "gap text, one line" parseGapText)
         <*> (AgentRole <$> obj .: "reporter")
         <*> (obj .: "evidence" >>= traverse evidenceOf)
+
+gapSourceOf :: Text -> Parser GapSource
+gapSourceOf = named "gap source" (parseByName gapSourceText)
 
 -- | Evidence is the union by @kind@: a line of a run, @<run>:<seq>@, or a URL.
 evidenceEncoding :: Evidence -> Encoding

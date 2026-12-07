@@ -10,8 +10,8 @@ pending:
   00010203:4 Scope forwarded from this run: Does the slice cover the docs too?
   00010203:6 Design parked (waits on the store research) from this run: One table or two?
 gaps:
-  9 kernel blocker "The take-over cannot bind its session" (area gather, by engineer): fixed https://github.com/o/r/pull/2
-  10 kernel slowdown "The old flow graph cannot replay" (area gather, by engineer): won't fix: the flow graph is unversioned by design
+  9 harness kernel blocker "The take-over cannot bind its session" (area gather, by engineer): fixed https://github.com/o/r/pull/2
+  10 harness kernel slowdown "The old flow graph cannot replay" (area gather, by engineer): won't fix: the flow graph is unversioned by design
 hooks:
   gather/research.spawned: the spawn hook, as the lead spawns a researcher
   gather/research.handed_back: the handback hook, at its hand-back

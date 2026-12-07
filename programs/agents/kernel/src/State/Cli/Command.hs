@@ -251,7 +251,7 @@ import State.Run.Fold (
     RunState (..),
  )
 import State.Run.Fold qualified as Fold
-import State.Run.Gap (GapMove)
+import State.Run.Gap (GapChange, GapMove)
 import State.Run.Gap qualified as Gap
 import State.Run.Id (
     EventRef (..),
@@ -346,10 +346,10 @@ data Command
       session's or the worktree's, as it was after this line, if one is given.
       -}
       Resume (Maybe RunId) (Maybe Until)
-    | {- | The gap logged at this line moves on, in its own run: a fix
-      proposed, fixed, or not to be fixed.
+    | {- | The gap logged at this line changes, in its own run: a fix
+      proposed, fixed, or not to be fixed; or who owns its fix.
       -}
-      MoveGap EventRef GapMove
+      ChangeGap EventRef GapChange
     | OnRun RunCommand
     | -- | A fixed report over every run, its rows in this window, as TSV.
       Report Report Window
@@ -1041,13 +1041,22 @@ commandInfo steps scope argv =
                             <> freeText
                                 "wontfix"
                                 "A gap is left as it is, saying why"
-                                ( (\raw why -> MoveGap <$> gapAt raw <*> (Gap.Close . Gap.WontFix <$> oneLine why))
+                                ( (\raw why -> moved <$> gapAt raw <*> (Gap.Close . Gap.WontFix <$> oneLine why))
                                     <$> textArgument "<run:seq>"
                                     <*> sentence "<reason>"
                                 )
+                            <> sub
+                                "source"
+                                "Who owns a gap's fix: the newest source wins"
+                                ( (\raw source -> ChangeGap <$> gapAt raw <*> (Gap.Sources <$> gapSourceOf source))
+                                    <$> textArgument "<run:seq>"
+                                    <*> textArgument ("<" <> choices Gap.gapSourceText <> ">")
+                                )
                         )
                     )
-                    (Optparse.progDesc "Move a gap on: a fix proposed, fixed, or won't fix")
+                    ( Optparse.progDesc
+                        "Move a gap on: a fix proposed, fixed, or won't fix; or name who owns its fix"
+                    )
                 )
             , sub "retier" "Move a note or artifact, by its seq, to another tier" $
                 ( \n tier -> fmap (OnRun . Record . Plain) . Retiered <$> seqOf n <*> tierOf argv tier
@@ -1079,13 +1088,18 @@ commandInfo steps scope argv =
                         "<time>"
                         "only rows at or after this RFC 3339 time, by each row's own time"
                     )
-                <*> optional (textOption "run" "<run>" "only this run's rows")
+                <*> optional
+                    ( textOption
+                        "run"
+                        "<run>"
+                        "only the rows of this run's tree: it and every run below it"
+                    )
     reportAbout = \case
         RunsReport -> "One row per run: its status, counts, tokens, open gaps and signals"
         StepsReport -> "Each step visit: its length and the agent time in it (v_steps)"
         SignalsReport ->
             "Each refusal, stop, override, void, extension and stuck question (v_signals)"
-        GapsReport -> "Each gap: where its fix stands, and who reported it"
+        GapsReport -> "Each gap: who owns its fix, where it stands, and who reported it"
         FeedbackReport -> "Each recorded feedback: its sentiment, words, and where the run stood"
         WaitsReport -> "Per run and step: visits, time, agent time and time with no agent"
     sinceOf raw =
@@ -1100,8 +1114,9 @@ commandInfo steps scope argv =
             )
             Right
             (parseSince raw)
+    moved ref move = ChangeGap ref (Gap.Moves move)
     byPr move =
-        (\raw pr -> MoveGap <$> gapAt raw <*> (move <$> prUri pr))
+        (\raw pr -> moved <$> gapAt raw <*> (move <$> prUri pr))
             <$> textArgument "<run:seq>"
             <*> textOption "pr" "<url>" "the PR"
     gapAt raw =
@@ -1110,6 +1125,11 @@ commandInfo steps scope argv =
             "a gap is named <run:seq>, as state resume prints it"
             (parseEventRef raw)
     prUri raw = parsedOr ("--pr " <> raw) uriRule (parseUri raw)
+    gapSourceOf raw =
+        parsedOr
+            ("gap source " <> raw)
+            ("a gap's source is one of " <> choices Gap.gapSourceText)
+            (parseByName Gap.gapSourceText raw)
     artifactShow =
         Optparse.hsubparser
             ( Optparse.command
@@ -1806,7 +1826,8 @@ recordEvent scope = Optparse.hsubparser (Optparse.metavar "EVENT" <> foldMap eve
         | otherwise = many (textArgument r.positional)
     flags r = concat <$> traverse flag r.flags
     flag f = case f.arity of
-        Required -> pure <$> valued f
+        -- The event's parse refuses it missing, with a fix line optparse's own "Missing:" lacks.
+        Required -> toList <$> optional (valued f)
         Optional -> toList <$> optional (valued f)
         Repeated -> many (valued f)
         -- A switch given is an option with no value, as 'State.Protocol.Record.switched' reads it.
@@ -2579,12 +2600,12 @@ explain g fuel at = \case
                         <> " && "
                         <> voidLine (tshow n) `commented` "the later line that needs it first"
                     )
-    UnknownGap n move open ->
+    UnknownGap n change open ->
         choose
             ("gap " <> tshow n)
             "the run logged no gap at this seq"
-            (orNext "the run has no open gap" (map (`gapMoveLine` move) open))
-    GapClosed ref closure ->
+            (orNext "the run has no open gap" (map (`gapChangeLine` change) open))
+    GapClosed ref source closure ->
         refused
             ("gap " <> eventRefText ref)
             ( "it closed already, "
@@ -2594,6 +2615,8 @@ explain g fuel at = \case
             )
             ( "state record gap "
                 <> slot TextSlot
+                <> " --source "
+                <> Gap.gapSourceText source
                 <> " --evidence "
                 <> eventRefText ref
                     `commented` "only if it came back"
@@ -2979,6 +3002,13 @@ needCloses open =
     orNext
         "the run has no open need"
         ["state record user_needed " <> eventRefText ref <> " --done" | ref <- open]
+
+-- | The gap command that changes the gap of this @run:seq@ so.
+gapChangeLine :: EventRef -> GapChange -> Text
+gapChangeLine ref = \case
+    Gap.Moves move -> gapMoveLine ref move
+    Gap.Sources source ->
+        Text.unwords ["state gap source", eventRefText ref, Gap.gapSourceText source]
 
 -- | The gap command that moves the gap of this @run:seq@ so.
 gapMoveLine :: EventRef -> GapMove -> Text

@@ -177,7 +177,7 @@ spec = describe "the texts that need no run" $ do
         it "lists the run's gaps, oldest first, each after its seq" $
             showRun steps g (runAt [Gapped (bareGap "one"), Gapped (bareGap "two")]) []
                 `shouldSatisfy` Text.isInfixOf
-                    "gaps:\n  1 other slowdown \"one\" (area plan, by engineer): open\n  2 other slowdown \"two\" (area plan, by engineer): open\n"
+                    "gaps:\n  1 harness other slowdown \"one\" (area plan, by engineer): open\n  2 harness other slowdown \"two\" (area plan, by engineer): open\n"
 
         it "lists the lines each label is on, oldest first, by label" $ do
             let events =

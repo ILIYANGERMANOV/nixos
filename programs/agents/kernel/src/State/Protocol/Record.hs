@@ -118,6 +118,7 @@ import State.Run.Gap (
     GapArea (..),
     GapDraft (..),
     gapKindText,
+    gapSourceText,
     parseGapText,
     severityText,
  )
@@ -518,7 +519,10 @@ data Recordable = Recordable
 -- | A flag an event takes, its value's usage, and how often it is given.
 data Flag = Flag {name :: Text, value :: Text, arity :: Arity}
 
--- | A 'Switch' takes no value: its 'Flag' value is empty.
+{- | A 'Switch' takes no value: its 'Flag' value is empty. A 'Required' flag
+is required by the event's own parse, which refuses it missing, so the
+refusal carries its fix line.
+-}
 data Arity = Required | Optional | Repeated | Switch
 
 -- | An event's arguments as its usage line shows them, positionals first.
@@ -543,7 +547,8 @@ recordables =
             "gap"
             "<text>"
             []
-            [ Flag "kind" ("<" <> choices gapKindText <> ">") Optional
+            [ Flag "source" sourceUsage Required
+            , Flag "kind" ("<" <> choices gapKindText <> ">") Optional
             , Flag "severity" ("<" <> choices severityText <> ">") Optional
             , Flag "area" "<area>" Optional
             , Flag "evidence" "<run:seq|url>" Repeated
@@ -821,19 +826,26 @@ recordables =
     known what parse raw = maybe (Left ("no " <> what <> " " <> raw)) Right (parse raw)
 
 {- | A gap's draft from its text and flags: the defaults where a flag is not
-given. An unknown kind or severity is refused with the allowed words;
-evidence is read as @<run>:<seq>@ first, as @abc:5@ is an absolute URI too.
+given, but its source, which the reporter must name. An unknown source, kind
+or severity is refused with the allowed words; evidence is read as
+@<run>:<seq>@ first, as @abc:5@ is an absolute URI too.
 -}
 draftOf :: Text -> Args -> Either Text GapDraft
 draftOf words' a = do
     text <- maybe (Left "the gap, one line") Right (parseGapText words')
     let bare = Gap.draft text
+    source <-
+        maybe
+            (Left ("who owns the fix, as --source " <> sourceUsage))
+            (allowed "gap source" gapSourceText)
+            (option "source" a)
     kind <- traverse (allowed "gap kind" gapKindText) (option "kind" a)
     severity <- traverse (allowed "severity" severityText) (option "severity" a)
     area <- traverse areaOf (option "area" a)
     evidence <- traverse evidenceOf (options "evidence" a)
     Right
         ( GapDraft
+            source
             (fromMaybe bare.kind kind)
             (fromMaybe bare.severity severity)
             area
@@ -853,6 +865,10 @@ draftOf words' a = do
         (Just ref, _) -> Right (OfEvent ref)
         (Nothing, Just uri) -> Right (OfUrl uri)
         (Nothing, Nothing) -> Left (raw <> " is no <run>:<seq>, nor " <> uriRule)
+
+-- | The value @--source@ takes on a gap.
+sourceUsage :: Text
+sourceUsage = "<" <> choices gapSourceText <> ">"
 
 -- | @--after@: the tasks a task waits on, or @none@ ('parseNamesOrNone').
 depsOf :: Text -> Either Text (Set TaskId)
