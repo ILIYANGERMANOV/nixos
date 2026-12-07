@@ -720,6 +720,8 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
         GatherLayer -> case s of
             Gather.Research -> tokened (took Gather.ResearchHandedBack)
             Gather.Interview -> inline s
+            Gather.DeriskResearch -> tokened (took Gather.DeriskResearchHandedBack)
+            Gather.DeriskInterview -> inline s
             Gather.Discuss -> inline s
             Gather.Notes -> inline s
         PlanLayer -> case s of

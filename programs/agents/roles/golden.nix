@@ -387,6 +387,21 @@
       "topics/glossary.md"
     ];
   };
+  skeptic = {
+    capabilities = [
+      "read"
+      "shell"
+      "web"
+    ];
+    skills = [ ];
+    operations = [ ];
+    prose = [
+      "shared/researching.md"
+      "topics/engineering.md"
+      "topics/fuel.md"
+      "topics/glossary.md"
+    ];
+  };
   spike = {
     capabilities = [
       "read"

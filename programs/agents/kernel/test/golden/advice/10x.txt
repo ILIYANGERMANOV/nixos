@@ -37,7 +37,7 @@ RUN state record gather/notes.done
   at gather/notes: a step you run
   next: do the task below, run the option that fits its result, then state next
   options:
-    state record gather/notes.done - on to plan
+    state record gather/notes.done - on to derisk
   fuel: balanced
   Researchers: 0 of 10 used, 10 left
   Interview questions: 0 of 60 used, 60 left
@@ -65,6 +65,64 @@ RUN state record interview.asked
   Researchers: 0 of 10 used, 10 left
   Interview questions: 0 of 60 used, 60 left
 Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record interview.asked` takes you back to the gather. There `state record gather.research` spawns a researcher for any fact an answer opens, and `state record gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record gather.enough`.
+
+== derisk
+RUN one option below
+  at derisk: a branch you pick
+  next: take one option below, then state next
+  options:
+    state record derisk.enough - on to derisk/researchers
+    state record derisk.interview - on to derisk_interview
+    state record derisk.research - on to derisk/derisk_research, which spawns a researcher in the foreground
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk/researchers
+RUN end your turn
+  at derisk/researchers: children at work
+  next: each runs on its own; do what each unindented line says, then state next
+  options:
+    end your turn - until the 0 open hand back: each hand-back is recorded, and the last moves the run on
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+
+== derisk/notes
+RUN state record derisk/notes.done
+  at derisk/notes: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk/notes.done - on to plan
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Notes: merge every researcher's hand-back into your notes, each fact once, then run its `done` option.
+
+== derisk/derisk_research
+SPAWN researcher background: no
+  at derisk/derisk_research: a step a researcher subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: after the spawn, if state next does not count it running, run state record derisk/derisk_research.spawned once; at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback researcher, or echo FAILED "<why>" | state handback researcher if it died with none
+  outcomes:
+    spawned - back to derisk, the derisk loop's next round
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Derisk: spawn one skeptic first, in the background or not as its SPAWN line says, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task: Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and the gather's notes paths.
+
+== derisk_interview
+RUN state record derisk_interview.asked
+  at derisk_interview: a step you run
+  next: do the task below, run the option that fits its result, then state next
+  options:
+    state record derisk_interview.asked - back to derisk, the derisk loop's next round
+  fuel: balanced
+  Derisk researchers: 0 of 5 used, 5 left
+  Derisk questions: 0 of 10 used, 10 left
+Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record derisk_interview.asked` takes you back to the derisk. There `state record derisk.research` spawns a researcher for any fact an answer opens, and `state record derisk.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record derisk.enough`.
 
 == plan
 RUN state record plan.done <path>

@@ -35,6 +35,7 @@ module State.Run.RunGen (
     researchedIn,
     spawnedIn,
     enoughIn,
+    toPlan,
     skipOf,
     runOf,
     pickOf,
@@ -360,7 +361,7 @@ happyPath =
 toSlice :: [Event]
 toSlice =
     researchedIn "gather"
-        <> enoughIn "gather"
+        <> toPlan
         <> map
             (Took mempty)
             ( [outcome (PlanDone "plan.md")]
@@ -422,6 +423,10 @@ enoughIn choice =
     [ Took mempty (pickOf choice "enough")
     , tookIn (scopePath (Name choice)) NotesDone
     ]
+
+-- | The gather's then derisk's enough, no researcher open: from the gather's pick to @plan@.
+toPlan :: [Event]
+toPlan = enoughIn "gather" <> enoughIn "derisk"
 
 -- | The outcome that skips the flows' optional block of this name.
 skipOf :: Text -> AnyOutcome

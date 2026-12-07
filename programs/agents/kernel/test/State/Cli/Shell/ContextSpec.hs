@@ -590,8 +590,15 @@ spec = describe "state's context facts over the doubles" . before newWorld $ do
 -- | The run started, recorded to its plan step.
 atPlan :: IORef World -> IO ()
 atPlan world =
-    for_ [["fuel.set", "balanced"], ["gather.enough"], ["gather/notes.done"]] $ \argv ->
-        succeeded =<< state world ("record" : argv)
+    for_
+        [ ["fuel.set", "balanced"]
+        , ["gather.enough"]
+        , ["gather/notes.done"]
+        , ["derisk.enough"]
+        , ["derisk/notes.done"]
+        ]
+        $ \argv ->
+            succeeded =<< state world ("record" : argv)
 
 -- | @init@ with the user's goal, as a handover needs one; the run's id.
 goalRun :: IORef World -> IO Text

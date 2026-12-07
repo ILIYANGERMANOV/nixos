@@ -111,6 +111,8 @@ which steps a trivial task skips, by your run's Fuel.
 |---|---|---|---|
 | Researchers | 1 for all | up to 10 | one per group |
 | Interview questions | up to 15 | up to 60 | up to 200 |
+| Derisk researchers | the skeptic alone | up to 5 | half the open groups |
+| Derisk questions | up to 5 | up to 10 | up to 25 |
 | Questions | up to 10 | up to 20 | up to 50 |
 | Plan rounds | up to 5 | up to 10 | up to 30 |
 | Rounds | up to 9 | up to 15 | up to 50 |
@@ -123,9 +125,14 @@ which steps a trivial task skips, by your run's Fuel.
 | fuel | you | set: gather |
 | gather | you | enough: gather/researchers; interview: interview; research: gather/research |
 | gather/researchers | await | done: gather/notes; handed_back: gather/researchers |
-| gather/notes | you | done: plan |
+| gather/notes | you | done: derisk |
 | gather/research | researcher | spawned: gather |
 | interview | you | asked: gather |
+| derisk | you | enough: derisk/researchers; interview: derisk_interview; research: derisk/derisk_research |
+| derisk/researchers | await | done: derisk/notes; handed_back: derisk/researchers |
+| derisk/notes | you | done: plan |
+| derisk/derisk_research | researcher | spawned: derisk |
+| derisk_interview | you | asked: derisk |
 | plan | you | done: skip_refine |
 | skip_refine | you | run: simplify_plan; skip: present |
 | simplify_plan | simplify-plan | done: generalize_plan |

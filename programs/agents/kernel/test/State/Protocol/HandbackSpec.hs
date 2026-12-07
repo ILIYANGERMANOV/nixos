@@ -311,10 +311,10 @@ typing = describe "typeHandback" $ do
         "records each refine pass done on its runner's findings, which open with no token"
         $ [ typed (runAt (fuelSet Balanced : take n happyPath)) role findings
           | (n, role) <-
-                [ (7, "simplify-plan")
-                , (8, "generalizer")
-                , (9, "standards-plan")
-                , (10, "align-plan")
+                [ (9, "simplify-plan")
+                , (10, "generalizer")
+                , (11, "standards-plan")
+                , (12, "align-plan")
                 ]
           ]
             `shouldBe` [ Right (Typed [stepTook SimplifyPlanDone] Nothing)
@@ -325,7 +325,7 @@ typing = describe "typeHandback" $ do
 
     it "records a refine pass done on a NEEDS_DECISION, then triages its decision" $
         typed
-            (runAt (fuelSet Balanced : take 9 happyPath))
+            (runAt (fuelSet Balanced : take 11 happyPath))
             "standards-plan"
             "NEEDS_DECISION keep both?"
             `shouldBe` Right
@@ -351,7 +351,7 @@ typing = describe "typeHandback" $ do
 
     it "leaves a refine pass's BLOCKED to triage alone" $
         typed
-            (runAt (fuelSet Balanced : take 9 happyPath))
+            (runAt (fuelSet Balanced : take 11 happyPath))
             "standards-plan"
             "BLOCKED no access"
             `shouldBe` Right
@@ -364,7 +364,7 @@ typing = describe "typeHandback" $ do
                 )
 
     it "refuses a refine pass's findings from a role that does not run it" $
-        typed (runAt (fuelSet Balanced : take 10 happyPath)) "researcher" findings
+        typed (runAt (fuelSet Balanced : take 12 happyPath)) "researcher" findings
             `shouldSatisfy` isLeft
 
     it "asks a stuck question under the id of the line that asks it" $
@@ -553,18 +553,18 @@ typing = describe "typeHandback" $ do
     atGather = runAt (fuelSet Balanced : take 2 happyPath)
     findings = "| Concern | Finding | Change | Source | Confidence |"
     -- At the slices' await, slice s1's implementer at work.
-    atImplement = runAt (fuelSet Balanced : take 17 happyPath)
+    atImplement = runAt (fuelSet Balanced : take 19 happyPath)
     -- At the slices' await, s1's brief changed while its implementer works on version 1.
     atImplementV2 =
         runAt
             ( fuelSet Balanced
-                : take 17 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
+                : take 19 happyPath <> [SliceChanged (Slice s1 [] (titled "a new brief"))]
             )
     -- At the slices' await, two implementers at work, one per slice of the plan.
     twoImplementing =
         runAt
             ( fuelSet Balanced
-                : take 14 happyPath
+                : take 16 happyPath
                     <> [ SliceAdded (sliceOf "s1" [])
                        , SliceAdded (sliceOf "s2" [])
                        , stepTook SliceDone
@@ -595,7 +595,7 @@ typing = describe "typeHandback" $ do
             )
     fixEvents =
         fuelSet Balanced
-            : take 21 happyPath
+            : take 23 happyPath
                 <> map
                     (Took mempty)
                     [outcome (ReviewRows sha), outcome (PickLoop (Picks Set.empty Map.empty))]

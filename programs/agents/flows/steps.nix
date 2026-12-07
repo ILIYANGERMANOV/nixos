@@ -85,6 +85,21 @@ let
   # facts follows, on top of the engineering instructions.
   researchProse = [ "shared/researching.md" ] ++ engProse;
 
+  # What a research step's prompt holds, `notes` the earlier notes it names.
+  researchPrompt =
+    notes:
+    "Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and ${notes}.";
+
+  # A research loop's interview, gather's or derisk's: `what` opens it, and
+  # `loop` and `step` name its events, as `State.Flow.Block.researchLoop` makes them.
+  researchInterview =
+    {
+      loop,
+      step,
+      what,
+    }:
+    "${what} as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record ${step}.asked` takes you back to the ${loop}. There `state record ${loop}.research` spawns a researcher for any fact an answer opens, and `state record ${loop}.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record ${loop}.enough`.";
+
   # The kernel picks the spawn mode per interface (`Advice.inBackground`): a
   # subagent's run spawns in the foreground. A lead's text defers to it.
   spawnMode = "in the background or not as its SPAWN line says";
@@ -250,7 +265,7 @@ in
     research = {
       runner = "researcher";
       lead = "Gather: spawn a researcher per open fact group, ${spawnMode}, merging groups to fit your Researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each researcher's task:";
-      task = "Research the open fact group your prompt names, as your role says. Your prompt holds `Fuel: <level>`; the topic; `notes`, a unique directory under `/tmp`; `roots`, absolute worktree or clone paths and URLs, code as `<path> at origin/main <sha>` with the area's rule files; `questions`, each with the decision it feeds; and `known`, the facts already settled and earlier notes paths.";
+      task = "Research the open fact group your prompt names, as your role says. ${researchPrompt "earlier notes paths"}";
       tools = [
         "read"
         "shell"
@@ -267,9 +282,46 @@ in
     };
     interview = {
       runner = "inline";
-      task = "Gather: interview as the `grilling` skill says - read its SKILL.md first; one question at a time, each through `state ask`; once this round's are answered, `state record interview.asked` takes you back to the gather. There `state record gather.research` spawns a researcher for any fact an answer opens, and `state record gather.enough`, when nothing is open, waits for every researcher a hook recorded: pipe the hand-back of one you recorded by hand into `state handback researcher` first. At either Fuel budget's end, asked whether to go on: yes is `state record extend <why>`, no is `state record gather.enough`.";
+      task = researchInterview {
+        loop = "gather";
+        step = "interview";
+        what = "Gather: interview";
+      };
       # The task reads grilling's SKILL.md (agent.md says where skills live),
       # so grilling must stay installed in every profile the engineer runs in.
+      tools = [ "read" ];
+      skills = [ "engineer" ];
+      prose = leadProse;
+      ops = [ "ask" ];
+      flows = [
+        "engineer"
+        "10x"
+      ];
+    };
+    derisk_research = {
+      runner = "researcher";
+      lead = "Derisk: spawn one skeptic first, ${spawnMode}, naming the gather's notes; then a researcher per fact group it opens, merging groups to fit your Derisk researchers Fuel row and spawning none when no decision depends on the answer; the hooks record each spawn and hand-back. Each one's task:";
+      task = "Derisk the research before the plan is written, as your role says: a skeptic runs a pre-mortem on the notes, a researcher answers the fact group your prompt names. ${researchPrompt "the gather's notes paths"}";
+      tools = [
+        "read"
+        "shell"
+        "web"
+      ];
+      skills = [ ];
+      prose = researchProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+      ];
+    };
+    derisk_interview = {
+      runner = "inline";
+      task = researchInterview {
+        loop = "derisk";
+        step = "derisk_interview";
+        what = "Derisk: ask the user what the gather's interview skipped - the product, the approach, missing information - and turn each unknown that costs a lot to find out into a question; note each fact no one can settle now as a known unknown for the plan. Interview";
+      };
       tools = [ "read" ];
       skills = [ "engineer" ];
       prose = leadProse;
@@ -677,6 +729,19 @@ in
       # The /qa skill's planner.
       qa_plan = {
         role = "qa-planner";
+        tools = [
+          "read"
+          "shell"
+          "web"
+        ];
+        skills = [ ];
+        prose = researchProse;
+        ops = [ ];
+      };
+      # Derisk's pre-mortem, which `derisk_research`'s lead text spawns: in
+      # the researcher family, so the hooks track it as that step's researcher.
+      skeptic = {
+        role = "skeptic";
         tools = [
           "read"
           "shell"

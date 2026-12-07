@@ -50,6 +50,9 @@ stateDiagram-v2
   state "gather/researchers" as gather__researchers
   state "gather/notes" as gather__notes
   state "gather/research" as gather__research
+  state "derisk/researchers" as derisk__researchers
+  state "derisk/notes" as derisk__notes
+  state "derisk/derisk_research" as derisk__derisk_research
   [*] --> fuel
   fuel --> gather: set
   gather --> gather__researchers: enough
@@ -57,9 +60,17 @@ stateDiagram-v2
   gather --> gather__research: research
   gather__researchers --> gather__notes: done
   gather__researchers --> gather__researchers: handed_back
-  gather__notes --> plan: done
+  gather__notes --> derisk: done
   gather__research --> gather: spawned
   interview --> gather: asked
+  derisk --> derisk__researchers: enough
+  derisk --> derisk_interview: interview
+  derisk --> derisk__derisk_research: research
+  derisk__researchers --> derisk__notes: done
+  derisk__researchers --> derisk__researchers: handed_back
+  derisk__notes --> plan: done
+  derisk__derisk_research --> derisk: spawned
+  derisk_interview --> derisk: asked
   plan --> skip_refine: done
   skip_refine --> simplify_plan: run
   skip_refine --> present: skip
@@ -144,6 +155,9 @@ stateDiagram-v2
   state "gather/researchers" as gather__researchers
   state "gather/notes" as gather__notes
   state "gather/research" as gather__research
+  state "derisk/researchers" as derisk__researchers
+  state "derisk/notes" as derisk__notes
+  state "derisk/derisk_research" as derisk__derisk_research
   [*] --> fuel
   fuel --> gather: set
   gather --> gather__researchers: enough
@@ -151,9 +165,17 @@ stateDiagram-v2
   gather --> gather__research: research
   gather__researchers --> gather__notes: done
   gather__researchers --> gather__researchers: handed_back
-  gather__notes --> plan: done
+  gather__notes --> derisk: done
   gather__research --> gather: spawned
   interview --> gather: asked
+  derisk --> derisk__researchers: enough
+  derisk --> derisk_interview: interview
+  derisk --> derisk__derisk_research: research
+  derisk__researchers --> derisk__notes: done
+  derisk__researchers --> derisk__researchers: handed_back
+  derisk__notes --> plan: done
+  derisk__derisk_research --> derisk: spawned
+  derisk_interview --> derisk: asked
   plan --> skip_refine: done
   skip_refine --> simplify_plan: run
   skip_refine --> present: skip

@@ -196,7 +196,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 22 slice_handed_back -> implementers\nstate: recorded 23 span_ended -> implementers\n"
+                            <> ": state: recorded 24 slice_handed_back -> implementers\nstate: recorded 25 span_ended -> implementers\n"
                         )
                 first.out `shouldSatisfy` not . any (Text.isInfixOf "updatedInput")
                 length once `shouldSatisfy` (> length before')
@@ -205,7 +205,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "records a simplify-plan's hand-back at the step it runs, the plan simplification"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : gathered <> [Planned])
+                    _ <- drive world (Record ["fuel.set", "balanced"] : throughDerisk <> [Planned])
                     _ <- hook world "bind" (spawnResult "simplify-plan")
 
                     said <- hook world "handback" (handedBack "simplify-plan")
@@ -701,7 +701,8 @@ spec = describe "state-hook over the doubles" $ do
                         `shouldSatisfy` maybe False ("state handback <role>" `Text.isInfixOf`)
 
             it "warns the lead spawning a role off the advice" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
+                _ <-
+                    drive world ([Record ["fuel.set", "balanced"]] <> throughDerisk <> [Planned])
 
                 said <- hook world "spawn" (spawned "implementer")
 
@@ -893,7 +894,7 @@ spec = describe "state-hook over the doubles" $ do
             it
                 "leaves a researcher's hand-back off the gather to the lead, logging only its span"
                 $ \world -> do
-                    _ <- drive world (Record ["fuel.set", "balanced"] : gathered)
+                    _ <- drive world (Record ["fuel.set", "balanced"] : throughDerisk)
                     _ <- hook world "spawn" (spawned "researcher")
                     _ <- hook world "bind" (spawnResult "researcher")
 
@@ -905,6 +906,8 @@ spec = describe "state-hook over the doubles" $ do
                                        , "fuel.set"
                                        , "gather.enough"
                                        , "gather/notes.done"
+                                       , "derisk.enough"
+                                       , "derisk/notes.done"
                                        , "span_started"
                                        , "span_ended"
                                        ]
@@ -928,7 +931,7 @@ spec = describe "state-hook over the doubles" $ do
                     contextOf bound
                         `shouldSatisfy` maybe
                             False
-                            ( "state: recorded 22 slice_handed_back -> implementers\nstate: recorded 23 span_ended -> implementers"
+                            ( "state: recorded 24 slice_handed_back -> implementers\nstate: recorded 25 span_ended -> implementers"
                                 `Text.isInfixOf`
                             )
                     (length once, length twice) `shouldBe` (length before' + 2, length once)
@@ -1005,7 +1008,7 @@ spec = describe "state-hook over the doubles" $ do
                     `shouldBe` Just
                         ( "run "
                             <> run
-                            <> ": state: recorded 22 slice_handed_back -> implementers\nstate: recorded 23 span_ended -> implementers\n"
+                            <> ": state: recorded 24 slice_handed_back -> implementers\nstate: recorded 25 span_ended -> implementers\n"
                         )
 
             it "binds no subagent no flow knows, whose hand-back stays its own" $ \world -> do

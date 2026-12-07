@@ -274,9 +274,9 @@ spec = describe "state over the doubles" $ do
                     transcript <-
                         drive
                             world
-                            ([Record ["fuel.set", fuel]] <> gathered <> [Planned] <> refinePasses)
+                            ([Record ["fuel.set", fuel]] <> throughDerisk <> [Planned] <> refinePasses)
 
-                    drop 3 transcript `shouldBe` refinedTranscript
+                    drop 5 transcript `shouldBe` refinedTranscript
 
             -- The agent's call, a fact line of next: never recorded for it, so at Low the agent runs the proposal, and Confirm is asked all the same.
             -- A Confirm asked once the plan is confirmed stays with the run.
@@ -306,7 +306,7 @@ spec = describe "state over the doubles" $ do
                                            )
 
             it "prints each record it advises with its arguments" $ \world -> do
-                _ <- drive world (Record ["fuel.set", "balanced"] : gathered)
+                _ <- drive world (Record ["fuel.set", "balanced"] : throughDerisk)
 
                 advice <- succeeded =<< state world ["next"]
 
@@ -572,7 +572,8 @@ spec = describe "state over the doubles" $ do
 
         describe "handback" $ do
             it "records a role's hand-back from stdin" $ \world -> do
-                _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
+                _ <-
+                    drive world ([Record ["fuel.set", "balanced"]] <> throughDerisk <> [Planned])
 
                 ran <- stateIn world "READY\nDone.\n" ["handback", "simplify-plan"]
 
@@ -582,7 +583,8 @@ spec = describe "state over the doubles" $ do
             it
                 "records a simplify-plan's report from stdin, which opens with no token"
                 $ \world -> do
-                    _ <- drive world ([Record ["fuel.set", "balanced"]] <> gathered <> [Planned])
+                    _ <-
+                        drive world ([Record ["fuel.set", "balanced"]] <> throughDerisk <> [Planned])
 
                     ran <-
                         stateIn
@@ -745,7 +747,7 @@ spec = describe "state over the doubles" $ do
                     `shouldBe` ( 2
                                ,
                                    [ "state override: override to nowhere - the flow has no single state of that name"
-                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                                   , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                    ]
                                )
 
@@ -1726,6 +1728,8 @@ spec = describe "state over the doubles" $ do
                             _ <- childRun world parent "/child" "t1"
                             _ <- succeeded =<< state world ["record", "gather.enough"]
                             _ <- succeeded =<< state world ["record", "gather/notes.done"]
+                            _ <- succeeded =<< state world ["record", "derisk.enough"]
+                            _ <- succeeded =<< state world ["record", "derisk/notes.done"]
                             putFile world "/child/plan.md" "the plan"
                             planned <- succeeded =<< state world ["record", "plan.done", "/child/plan.md"]
                             advised <- succeeded =<< state world ["next"]
@@ -2641,7 +2645,9 @@ balancedTranscript =
     , "gather/research.spawned -> gather"
     , "gather/research.handed_back -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     ]
         <> refinedTranscript
         <> ["confirm.confirmed -> draft"]
@@ -2660,7 +2666,7 @@ balancedTranscript =
 trivialPath :: [Act]
 trivialPath =
     Record ["fuel.set", "low"]
-        : gathered
+        : throughDerisk
             <> [ Planned
                , Record ["skip_refine.skip"]
                , Record ["present.done"]
@@ -2684,7 +2690,9 @@ trivialTranscript :: [Text]
 trivialTranscript =
     [ "fuel.set -> gather"
     , "gather.enough -> gather/notes"
-    , "gather/notes.done -> plan"
+    , "gather/notes.done -> derisk"
+    , "derisk.enough -> derisk/notes"
+    , "derisk/notes.done -> plan"
     , "artifact -> plan"
     , "plan.done -> skip_refine"
     , "skip_refine.skip -> present"
@@ -2719,7 +2727,7 @@ afterInit brief = (any ("fuel.set" `Text.isInfixOf`) heading, drop 1 rest)
 ranProposal :: [Act]
 ranProposal = planned <> [Record ["skip_refine.run"]] <> proposed
   where
-    (planned, proposed) = splitAt 6 toImplement
+    (planned, proposed) = splitAt 8 toImplement
 
 {- | The child review run's round: it judges this row, and the lead's
 pick, typing none, takes its judgement: a loop on the row.

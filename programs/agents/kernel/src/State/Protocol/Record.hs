@@ -604,6 +604,9 @@ recordables =
     , nothing ResearchSpawned
     , nothing ResearchHandedBack
     , nothing InterviewAsked
+    , nothing DeriskResearchSpawned
+    , nothing DeriskResearchHandedBack
+    , nothing DeriskInterviewAsked
     , nothing DiscussAsked
     , nothing NotesDone
     ]

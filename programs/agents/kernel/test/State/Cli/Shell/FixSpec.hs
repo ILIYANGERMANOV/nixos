@@ -554,7 +554,7 @@ goingOn =
                 driveOut
                     world
                     ( Record ["fuel.set", "low"]
-                        : gathered
+                        : throughDerisk
                             <> [Planned, Record ["skip_refine.skip"], Record ["present.done"]]
                             <> concat (replicate 10 [Record ["confirm.questions"], Record ["present.done"]])
                     )

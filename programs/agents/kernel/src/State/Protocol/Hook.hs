@@ -986,6 +986,8 @@ opening scope l s = case l of
     GatherLayer -> case s of
         Gather.Research -> Just (tookIn scope Gather.ResearchSpawned)
         Gather.Interview -> Nothing
+        Gather.DeriskResearch -> Just (tookIn scope Gather.DeriskResearchSpawned)
+        Gather.DeriskInterview -> Nothing
         Gather.Discuss -> Nothing
         Gather.Notes -> Nothing
     PlanLayer -> Nothing

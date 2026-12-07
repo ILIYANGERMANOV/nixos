@@ -124,7 +124,7 @@ import State.Category.Step (
     stateNameText,
  )
 import State.Category.Ty (TyOf (..), TyVal)
-import State.Flow.Block (gatherName)
+import State.Flow.Block (deriskName, gatherName)
 import State.FlowName (LedFlow (..))
 import State.Protocol.Handback (
     Need (Asks),
@@ -1649,7 +1649,7 @@ factLines g facts state =
     ["fuel: " <> fuelName (fuelOf state)]
         <> [ "Re-plan for: " <> correctionText c
            | At place <- [state.at]
-           , place.name `elem` [namedState gatherName, stepName PlanS]
+           , place.name `elem` [namedState gatherName, namedState deriskName, stepName PlanS]
            , Just c <- [correction state]
            ]
         <> [ spentText budget

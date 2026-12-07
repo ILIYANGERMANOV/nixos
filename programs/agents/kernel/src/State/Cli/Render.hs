@@ -98,7 +98,7 @@ import State.Run.Work.Task qualified as Task
 import State.Show (tshow)
 import State.Step.Build (Sing (Refactor))
 import State.Step.Catalog (AnyStep (..), shownEdges, stepNamed, termSkips)
-import State.Step.Gather (Sing (Research))
+import State.Step.Gather (Sing (DeriskResearch, Research))
 import State.Step.Review (Sing (PickRows), skillDryRun)
 import State.Table (Row (runner), Runner (..), Steps, row)
 
@@ -277,11 +277,18 @@ fixes. How deep a researcher goes is the researcher's own row.
 meterCell :: SomeMeter -> Fuel -> Limit -> Text
 meterCell meter level limit
     | meter == SomeMeter Research = researchers limit
+    | meter == SomeMeter DeriskResearch = deriskResearchers limit
     | meter == SomeMeter PickRows = upTo limit <> reReviewDepth level
     | otherwise = upTo limit
   where
     researchers = \case
         UpTo 1 -> "1 for all"
+        other -> upTo other
+    -- Derisk spawns its skeptic first; its per-group cap is half the
+    -- gathering's ('State.Flow.Block.derisk'), which the kernel cannot count.
+    deriskResearchers = \case
+        UpTo 1 -> "the skeptic alone"
+        PerGroup -> "half the open groups"
         other -> upTo other
     upTo = \case
         UpTo most -> "up to " <> tshow most
