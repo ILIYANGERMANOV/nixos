@@ -220,6 +220,8 @@ the_rest_merged() {
   c2=$(child_started t2 bye)
   child_handed_back "$c2"
   state record task t2 "${1-merged}" https://github.com/harness-dry-run/toy/pull/2 >/dev/null
+  state epic ready toy --pr https://github.com/harness-dry-run/toy/pull/3 >/dev/null
+  state epic merged toy >/dev/null
   state record merge.done https://github.com/harness-dry-run/toy/pull/3 >/dev/null
   toy_pushed_to epic/toy main
   pr 1 MERGED "Adds hello.txt."
