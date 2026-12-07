@@ -16,7 +16,8 @@ stateDiagram-v2
   plan --> skip_refine: done
   skip_refine --> simplify_plan: run
   skip_refine --> present: skip
-  simplify_plan --> standards_plan: done
+  simplify_plan --> generalize_plan: done
+  generalize_plan --> standards_plan: done
   standards_plan --> align_plan: done
   align_plan --> present: done
   present --> confirm: done

@@ -386,6 +386,7 @@ refined :: [AnyOutcome]
 refined =
     [ runOf "refine"
     , outcome SimplifyPlanDone
+    , outcome GeneralizePlanDone
     , outcome StandardsPlanDone
     , outcome AlignPlanDone
     , outcome PresentDone
@@ -397,7 +398,8 @@ refinedTranscript =
     [ "artifact -> plan"
     , "plan.done -> skip_refine"
     , "skip_refine.run -> simplify_plan"
-    , "simplify_plan.done -> standards_plan"
+    , "simplify_plan.done -> generalize_plan"
+    , "generalize_plan.done -> standards_plan"
     , "standards_plan.done -> align_plan"
     , "align_plan.done -> present"
     , "present.done -> confirm"

@@ -23,11 +23,20 @@ import State.Category.Step
 import State.Category.Ty (TyOf (..))
 import State.Step.Artifact (NonBlank, nonBlankText, parseNonBlank)
 
-type data PlanStep = PlanS | SimplifyP | StandardsP | AlignP | Present | Confirm | Adjust
+type data PlanStep
+    = PlanS
+    | SimplifyP
+    | GeneralizeP
+    | StandardsP
+    | AlignP
+    | Present
+    | Confirm
+    | Adjust
 
 instance StepSet PlanStep where
     type Raises PlanS = '[]
     type Raises SimplifyP = '[]
+    type Raises GeneralizeP = '[]
     type Raises StandardsP = '[]
     type Raises AlignP = '[]
     type Raises Present = '[]
@@ -36,6 +45,7 @@ instance StepSet PlanStep where
 
     type Sig PlanS = '( 'Ctx, 'Nothing, 'Plan)
     type Sig SimplifyP = '( 'Plan, 'Nothing, 'Plan)
+    type Sig GeneralizeP = '( 'Plan, 'Nothing, 'Plan)
     type Sig StandardsP = '( 'Plan, 'Nothing, 'Plan)
     type Sig AlignP = '( 'Plan, 'Nothing, 'Plan)
     type Sig Present = '( 'Plan, 'Nothing, 'Plan)
@@ -49,6 +59,7 @@ instance StepSet PlanStep where
     data Sing s where
         PlanS :: Sing PlanS
         SimplifyP :: Sing SimplifyP
+        GeneralizeP :: Sing GeneralizeP
         StandardsP :: Sing StandardsP
         AlignP :: Sing AlignP
         Present :: Sing Present
@@ -59,6 +70,7 @@ instance StepSet PlanStep where
         -- \| The plan file.
         PlanDone :: FilePath -> Outcome PlanS 'Continued
         SimplifyPlanDone :: Outcome SimplifyP 'Continued
+        GeneralizePlanDone :: Outcome GeneralizeP 'Continued
         StandardsPlanDone :: Outcome StandardsP 'Continued
         AlignPlanDone :: Outcome AlignP 'Continued
         PresentDone :: Outcome Present 'Continued
@@ -72,6 +84,7 @@ instance StepSet PlanStep where
     layerSteps =
         [ SomeStep PlanS
         , SomeStep SimplifyP
+        , SomeStep GeneralizeP
         , SomeStep StandardsP
         , SomeStep AlignP
         , SomeStep Present
@@ -83,6 +96,7 @@ instance StepSet PlanStep where
         _listsEvery = \case
             PlanS -> ()
             SimplifyP -> ()
+            GeneralizeP -> ()
             StandardsP -> ()
             AlignP -> ()
             Present -> ()
@@ -93,6 +107,7 @@ instance StepSet PlanStep where
         StateName . \case
             PlanS -> "plan"
             SimplifyP -> "simplify_plan"
+            GeneralizeP -> "generalize_plan"
             StandardsP -> "standards_plan"
             AlignP -> "align_plan"
             Present -> "present"
@@ -102,6 +117,7 @@ instance StepSet PlanStep where
     outcomes = \case
         PlanS -> Continues (OutcomeName "done")
         SimplifyP -> Continues (OutcomeName "done")
+        GeneralizeP -> Continues (OutcomeName "done")
         StandardsP -> Continues (OutcomeName "done")
         AlignP -> Continues (OutcomeName "done")
         Present -> Continues (OutcomeName "done")
@@ -111,6 +127,7 @@ instance StepSet PlanStep where
     pack = \case
         o@(PlanDone _) -> packed PlanS o
         o@SimplifyPlanDone -> packed SimplifyP o
+        o@GeneralizePlanDone -> packed GeneralizeP o
         o@StandardsPlanDone -> packed StandardsP o
         o@AlignPlanDone -> packed AlignP o
         o@PresentDone -> packed Present o
@@ -122,6 +139,7 @@ instance StepSet PlanStep where
     encodeOutcome = \case
         PlanDone path -> "path" .= path
         SimplifyPlanDone -> mempty
+        GeneralizePlanDone -> mempty
         StandardsPlanDone -> mempty
         AlignPlanDone -> mempty
         PresentDone -> mempty
@@ -133,6 +151,7 @@ instance StepSet PlanStep where
     decoders =
         [ Decoder PlanS (\obj -> PlanDone <$> obj .: "path")
         , Decoder SimplifyP (const (pure SimplifyPlanDone))
+        , Decoder GeneralizeP (const (pure GeneralizePlanDone))
         , Decoder StandardsP (const (pure StandardsPlanDone))
         , Decoder AlignP (const (pure AlignPlanDone))
         , Decoder Present (const (pure PresentDone))

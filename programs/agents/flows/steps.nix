@@ -324,6 +324,23 @@ in
         "10x"
       ];
     };
+    generalize_plan = {
+      runner = "generalizer";
+      lead = "Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory.";
+      task = "Review the plan your prompt names for special cases one clean concept could cover, as your role says. ${refineRules "generalize"} ${findingFormat}";
+      tools = [
+        "read"
+        "shell"
+        "web"
+      ];
+      skills = [ ];
+      prose = researchProse;
+      ops = [ ];
+      flows = [
+        "engineer"
+        "10x"
+      ];
+    };
     standards_plan = {
       runner = "standards-plan";
       lead = "Propose: one agent as the SPAWN line says, naming the plan, the research notes paths and the notes directory.";

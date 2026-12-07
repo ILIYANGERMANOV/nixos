@@ -194,9 +194,10 @@ settled without the user skips it ('refineName').
 refine :: Flow (SkippableS 'Plan RefineS) 'Plan 'Nothing 'Plan
 refine =
     skippableBlock refineName (PerFuel Skippable Never Never) $
-        Do SimplifyP :> Do StandardsP :> Do AlignP
+        Do SimplifyP :> Do GeneralizeP :> Do StandardsP :> Do AlignP
 
-type RefineS = DoS SimplifyP :>> DoS StandardsP :>> DoS AlignP
+type RefineS =
+    DoS SimplifyP :>> DoS GeneralizeP :>> DoS StandardsP :>> DoS AlignP
 
 {- | @draft@ opens the draft PR before the first commit, so each slice's
 branch starts off the PR branch. At @slice@ the lead draws the plan as a

@@ -66,7 +66,7 @@ Available commands:
 
 kinds: Fact|Pick|Design|Scope|Confirm|Security|Stuck
 stop reasons: blocked|failed|replan|rounds
-roles: researcher simplify-plan standards-plan align-plan implementer refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
+roles: researcher simplify-plan generalizer standards-plan align-plan implementer refactorer fixer review-lead reviewer pr-describer pr-visualizer pr-simplifier ci-fixer
 areas (--touches): interface|data-model|auth
 
 Exit 0 ok; 2 bad usage, a bad log line or a refused event; 1 a git or disk failure.
