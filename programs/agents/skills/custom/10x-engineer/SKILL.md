@@ -386,8 +386,8 @@ The user approves on GitHub and tells you here. Push one line saying how
 many PRs wait.
 
 **Merge loop.** At each wake, or at once for an epic child, read and follow
-`${CLAUDE_SKILL_DIR}/references/merge.md`. It merges only with `gh pr merge
-<n> --repo <owner>/<repo> --squash --match-head-commit <sha>`.
+`${CLAUDE_SKILL_DIR}/references/merge.md`. It merges only with the exact
+`gh pr merge` command merge.md names.
 
 **Next round.** The user wants another round on a task's PR: Round on a PR.
 Work that needs a new plan: `state record merge.next_round` takes the run back
