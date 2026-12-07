@@ -276,6 +276,18 @@ doubles = describe "state resume over the doubles" . before newWorld $ do
             pure (golden "handover/review.txt" (Text.unlines ran.err))
 
     it
+        "says on an unreviewed context handover's first line that the run is not handed over until --reviewed"
+        $ \world -> do
+            _ <- tieredUntilHandover world
+
+            ran <- state world (unreviewedHandover "half done")
+
+            take 1 ran.err
+                `shouldSatisfy` \case
+                    [line] -> all (`Text.isInfixOf` line) ["not handed over yet", "--reviewed"]
+                    _ -> False
+
+    it
         "lists each digest under its source: a fresh one, a re-snapshotted one still fresh, a stale one whose source moved on, and an archived one counted"
         $ \world -> do
             _ <- digestRun world

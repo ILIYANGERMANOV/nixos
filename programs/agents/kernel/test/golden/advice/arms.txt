@@ -182,5 +182,5 @@ state: this skill begins with `state`: `state init ...`, then `state next`.
 expect: state init
 == handover mode, await children, user lead, 10x-engineer
 flow: 10x
-state: context past its warn limit: handover mode, the run drains for its handover. Spawn no new work (a researcher at most), let the agents at work hand back and record them, `state note --tier core|useful|archive` what a fresh session needs, then run `state handover --reason context --summary "<where the work stands>" --next "<the next step>"` and the line `state next` names: a successor session takes the run on AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you
+state: context past its warn limit: handover mode, the run drains for its handover: spawn what is already recorded as owed (each task recorded spawning), then nothing new but a researcher; let the agents at work hand back and record them, `state note --tier core|useful|archive` what a fresh session needs, then run `state handover --reason context --summary "<where the work stands>" --next "<the next step>"` and the line `state next` names: a successor session takes the run on AWAIT children: tasks t1 t2 - end your turn; each hand-back wakes you
 expect: ends-turn
