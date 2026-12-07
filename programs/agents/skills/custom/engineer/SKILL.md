@@ -40,7 +40,7 @@ who owns each decision.
   commands, labels); mechanical internal names are yours.
   Once your plan is confirmed, or told to use your judgment, decide, never
   ask the user; `--important` flags a dangerous ruling (blockers.md). Each
-  ruling goes in the PR body's "Decided without you", IMPORTANT ones first, each in bold.
+  ruling goes in the PR body's "Decided without you".
 - **Facts are yours.** Research facts with researchers.
 - **Workers stop on a blocker.** The brief a worker gets at its start holds
   its stop rule (blockers.md).
@@ -198,14 +198,13 @@ Before the first question, list what you need to know and group it into
 research topics: the code the task touches, how similar things work today,
 the external systems, the standards that apply. Plan the topics from the
 prompt and file names (`rg -l`, `ls`), never by reading the files. One researcher per group, in parallel, as many as your
-Researchers Fuel row allows. An answer that opens a new fact
-gap gets research too.
+Researchers Fuel row allows.
 
 Interview as `~/.claude/skills/grilling/SKILL.md` says. When the task changes
 the domain language or the architecture - your call - read
 `~/.claude/skills/domain-modeling/SKILL.md` too. It covers the
 technical design questions a PRD would settle: interfaces, data model,
-failure modes, what is out of scope. Each question goes through Ask. Fold in
+failure modes, what is out of scope. Fold in
 research results as they land. Skip grilling's last confirmation: `confirm`
 is the only one.
 

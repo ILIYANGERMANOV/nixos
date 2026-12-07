@@ -55,8 +55,7 @@ ask` prints `ANSWER yourself` and a forward to the user is refused
 (`confirmed_rules`). Decide it with `state rule`, its why and its cost. A
 Security ruling still takes `--basis`: the confirm event's id or
 `obvious:<why>`. Add `--important` to a dangerous one: an irreversible data
-or stored-format change, auth, secrets or deploy. The PR body lists it first, in
-bold (pr-description). It never blocks a merge. A question for a parent run or your caller still goes up.
+or stored-format change, auth, secrets or deploy. It never blocks a merge. A question for a parent run or your caller still goes up.
 
 ## Answers
 
