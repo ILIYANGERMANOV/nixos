@@ -296,7 +296,9 @@ hour a fresh `engineer` with its spawn prompt, saying "Answer to `<qid>`:
 `<a>`, in your run already. Run `state next`." A line naming a fresh agent
 (its agent died with an old session, as after a handover) never takes
 `SendMessage`: the fresh agent's `state init` line rejoins the child's run
-in its worktree. A ruling also goes into its PR
+in its worktree. A resumed child's reply with no token on line 1 records
+nothing: pipe it into `state handback engineer` with the token its words
+name as line 1 and `Run: <child>` as line 2. A ruling also goes into its PR
 body's "Decided without you". A child whose run stopped is resumed only by
 a reopen: Failures.
 
