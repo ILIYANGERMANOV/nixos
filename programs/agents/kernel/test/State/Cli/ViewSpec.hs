@@ -414,7 +414,7 @@ spec = describe "the texts that need no run" $ do
     briefAt steps graph run = brief steps graph run run.start.worktree
     -- The plan done and refined to align_plan; the run past refactor, at review.
     atAlignPlanEvents = fuelSet Balanced : take 12 happyPath
-    atReviewEvents = fuelSet Balanced : take 23 happyPath
+    atReviewEvents = fuelSet Balanced : take 24 happyPath
     -- Two slices drawn, s1 and s2, their implementers spawned in that order.
     twoSlices =
         sliced

@@ -255,8 +255,9 @@ type RefineS =
 branch starts off the PR branch. At @slice@ the lead draws the plan as a
 graph of slices; an implementer builds each, and the group's await is left
 by itself once every live slice is settled: merged or dropped. @implement@
-joins the slices' diffs at once. Balanced skips the refactor at or below
-100 changed lines, Low on a trivial task.
+joins the slices' diffs at once. @cleanup@ then cuts the diff to what the
+plan asks, at every level, before the refactor polishes it. Balanced skips
+the refactor at or below 100 changed lines, Low on a trivial task.
 -}
 build :: Flow BuildS 'Plan 'Nothing 'Diff
 build =
@@ -264,6 +265,7 @@ build =
         :> Do SliceS
         :> parallel implementers (Do ImplementSlice)
         :> Do Implement
+        :> Do Cleanup
         :> skippable Refactor (PerFuel Skippable (AtOrBelow 100) Never)
   where
     -- The slices' workers: the await waits on the slices too ('Fan.awaitedNamed').
@@ -274,6 +276,7 @@ type BuildS =
         :>> DoS SliceS
         :>> ParallelS (DoS ImplementSlice)
         :>> DoS Implement
+        :>> DoS Cleanup
         :>> SkippableS 'Diff (DoS Refactor)
 
 {- | The review block, one 'Diff' in and one out, so another flow can glue it

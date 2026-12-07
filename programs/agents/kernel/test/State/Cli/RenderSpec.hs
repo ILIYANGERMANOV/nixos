@@ -38,7 +38,8 @@ spec = describe "State.Cli.Render" $ do
                                 , "| slice | you | done: implement_slice |"
                                 , "| implement_slice | implementer | each_done: implementers; spawned: implement_slice |"
                                 , "| implementers | await | done: implement; handed_back: implementers |"
-                                , "| implement | join | done: skip_refactor |"
+                                , "| implement | join | done: cleanup |"
+                                , "| cleanup | cleaner | done: skip_refactor |"
                                 ]
 
         it "names a route's hub as the lead's own, each pick going into its branch" $

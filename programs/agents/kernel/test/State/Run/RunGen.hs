@@ -344,7 +344,8 @@ happyPath =
         <> oneSliceMerged
         <> map
             (Took mempty)
-            ( [ runOf "refactor"
+            ( [ outcome (CleanupDone sha)
+              , runOf "refactor"
               , outcome (RefactorDone sha)
               , outcome (ReviewClean sha)
               ]

@@ -595,7 +595,7 @@ typing = describe "typeHandback" $ do
             )
     fixEvents =
         fuelSet Balanced
-            : take 23 happyPath
+            : take 24 happyPath
                 <> map
                     (Took mempty)
                     [outcome (ReviewRows sha), outcome (PickLoop (Picks Set.empty Map.empty))]

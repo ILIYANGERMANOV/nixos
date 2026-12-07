@@ -37,6 +37,7 @@ Available commands:
   adjust.done              <correction>
   draft.done               <pr-url> <base> <branch>
   slice.done               no arguments
+  cleanup.done             no arguments
   refactor.done            no arguments
   pick.final               [--row <label>]... [--verdict
                            R<number>=<met|not-met|unverified>]...

@@ -3,6 +3,7 @@
   "blockers-reviewer": 9770,
   "checker": 345,
   "ci-fixer": 6290,
+  "cleaner": 6900,
   "data-model-reviewer": 7890,
   "engineer": 10735,
   "fixer": 6140,

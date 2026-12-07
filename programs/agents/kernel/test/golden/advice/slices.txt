@@ -124,10 +124,12 @@ RUN one option below
 Build: one implementer per ready slice, each on its own branch and worktree off the PR branch, its prompt naming the slice on a `Slice: <id>` line. Merge each done slice into the PR branch and push it, then `state slice merged <id> <sha>`. Each implementer's task: Build the slice your prompt names, as the plan says.
 
 == implementers, every slice dropped and no implementer running: the await is left
-RUN state record skip_refactor.run
-  at skip_refactor: an optional block
-  next: take one option below, then state next
-  options:
-    state record skip_refactor.run - on to refactor
+SPAWN cleaner background: no
+  at cleanup: a step a cleaner subagent runs
+  next: spawn it with the task below, then state next
+  if a hook missed: at its hand-back, if you recorded its spawn by hand or state next still counts it running, pipe it into state handback cleaner, or echo FAILED "<why>" | state handback cleaner if it died with none
+  outcomes:
+    done - on to skip_refactor
   fuel: max
+Build: one cleaner in your worktree, its prompt naming that worktree, the base ref and the plan's path. Delete from the branch's diff what the plan and the run's requirements do not ask for, as your role says. Read the requirements with `state requirements` in your worktree.
 

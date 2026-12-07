@@ -945,6 +945,7 @@ templates =
     , outcome SliceDone
     , outcome ImplementSliceDone
     , outcome (ImplementDone (Commit (Sha "") Set.empty))
+    , outcome (CleanupDone (Sha ""))
     , outcome (RefactorDone (Sha ""))
     , outcome (ReviewClean (Sha ""))
     , outcome (ReviewRows (Sha ""))
@@ -1041,6 +1042,7 @@ likeIn = \case
         SliceDone -> pure SliceDone
         ImplementSliceDone -> pure ImplementSliceDone
         ImplementDone _ -> ImplementDone <$> genCommit
+        CleanupDone _ -> CleanupDone <$> genSha
         RefactorDone _ -> RefactorDone <$> genSha
     ReviewLayer -> \case
         ReviewClean _ -> ReviewClean <$> genSha

@@ -505,6 +505,20 @@ in
       ops = [ ];
       flows = [ "engineer" ];
     };
+    cleanup = {
+      runner = "cleaner";
+      lead = "Build: one cleaner in your worktree, its prompt naming that worktree, the base ref and the plan's path.";
+      task = "Delete from the branch's diff what the plan and the run's requirements do not ask for, as your role says. Read the requirements with `state requirements` in your worktree.";
+      tools = [
+        "read"
+        "edit"
+        "shell"
+      ];
+      skills = [ ];
+      prose = buildingProse;
+      ops = [ ];
+      flows = [ "engineer" ];
+    };
     refactor = {
       runner = "refactorer";
       lead = "Build: one refactorer.";

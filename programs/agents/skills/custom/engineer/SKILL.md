@@ -161,7 +161,8 @@ in its await: `slice.done` lands at `implementers`, which prints the `SPAWN`s.
 | slice | you | done: implement_slice |
 | implement_slice | implementer | each_done: implementers; spawned: implement_slice |
 | implementers | await | done: implement; handed_back: implementers |
-| implement | join | done: skip_refactor |
+| implement | join | done: cleanup |
+| cleanup | cleaner | done: skip_refactor |
 | skip_refactor | you | run: refactor; skip: spawn_review |
 | refactor | refactorer | done: spawn_review |
 | spawn_review | fan-out | spawned: review |

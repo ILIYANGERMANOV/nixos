@@ -1161,6 +1161,24 @@ spec = describe "state-hook over the doubles" $ do
 
                         map (.out) said `shouldBe` map (const []) (editCall : map stateCall writing)
 
+            it
+                "lets the cleaner, bound to the lead's run, read the run's requirements from its worktree"
+                $ \world -> do
+                    _ <- drive world (Record ["fuel.set", "balanced"] : atImplement <> built)
+                    addRequirements world
+                    _ <- succeeded =<< hook world "spawn" (spawned "cleaner")
+                    _ <- succeeded =<< hook world "bind" (spawnResult "cleaner")
+
+                    routed <-
+                        hook
+                            world
+                            "route"
+                            (stateCallFrom (subagentOf "cleaner" "a1") "state requirements")
+                    listed <- succeeded =<< state world ["requirements"]
+
+                    (routed.code, routed.out, listed)
+                        `shouldBe` (0, [], ["- R1 (v1): One", "- R2 (v1): Two"])
+
             it "denies a bound session's state call at another run, naming its own" $ \world -> do
                 atWorktree world "/other"
                 run <- startedIn world ["--notes", "/other-notes"]

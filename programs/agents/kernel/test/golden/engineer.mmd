@@ -42,7 +42,8 @@ stateDiagram-v2
   implement_slice --> implement_slice: spawned
   implementers --> implement: done
   implementers --> implementers: handed_back
-  implement --> skip_refactor: done
+  implement --> cleanup: done
+  cleanup --> skip_refactor: done
   skip_refactor --> refactor: run
   skip_refactor --> spawn_review: skip
   refactor --> spawn_review: done

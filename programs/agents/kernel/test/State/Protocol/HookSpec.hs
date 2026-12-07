@@ -82,7 +82,7 @@ import State.Run.RunGen (
     tenXAt,
  )
 import State.Run.Trigger (Trigger (..))
-import State.Step.Build (Outcome (..), Sing (Refactor))
+import State.Step.Build (Outcome (..), Sing (Cleanup, Refactor))
 import State.Step.Review (Outcome (..))
 import State.Table (Steps, agentRoles)
 import System.Environment (getEnv)
@@ -797,6 +797,14 @@ spec = describe "the hooks" $ do
                 (offAdvice steps refactor (role "refactorer") . role)
                 ["refactorer", "reviewer", "checker", "implementer", "Explore"]
                 `shouldBe` replicate 5 Nothing
+
+        it "takes a later implementer slice at the cleanup, and warns on a fixer there" $
+            map
+                ( offAdvice steps (At (Place [] mempty (stepName Cleanup))) (role "cleaner")
+                    . role
+                )
+                ["implementer", "fixer"]
+                `shouldBe` [Nothing, Just "state: the advice is SPAWN cleaner, not fixer"]
 
         it
             "takes a lane's reviewer role for the lane advised, and warns on another family"

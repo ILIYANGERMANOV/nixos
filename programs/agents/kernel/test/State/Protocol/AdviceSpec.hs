@@ -291,7 +291,7 @@ spec = describe "State.Protocol.Advice" $ do
         explainedAt
             ( runAt
                 ( knobs Balanced
-                    <> take 23 happyPath
+                    <> take 24 happyPath
                     <> [ stepTook (ReviewRows sha)
                        , stepTook (PickLoop (Picks Set.empty Map.empty))
                        , stepTook (FixDone commit)
@@ -308,12 +308,12 @@ spec = describe "State.Protocol.Advice" $ do
 
     it
         "advises spawning the child review run at the review fork, its init moving the run on"
-        $ next noFacts (runAt (knobs Balanced <> take 23 happyPath))
+        $ next noFacts (runAt (knobs Balanced <> take 24 happyPath))
             `shouldSatisfy` offers (== ["state brief review-lead"])
 
     it
         "says the review fork's child spawns in the foreground where the interface has no background"
-        $ explainedAt (runAt (knobs Balanced <> take 23 happyPath))
+        $ explainedAt (runAt (knobs Balanced <> take 24 happyPath))
             `shouldSatisfy` any
                 ( \line ->
                     "  state brief review-lead - " `Text.isPrefixOf` line
@@ -552,7 +552,7 @@ spec = describe "State.Protocol.Advice" $ do
     it "names a subagent's role with its article" $
         map
             (Text.isPrefixOf "at refactor: a step a refactorer subagent runs")
-            (take 1 (explainedAt (runAt (knobs Balanced <> take 22 happyPath))))
+            (take 1 (explainedAt (runAt (knobs Balanced <> take 23 happyPath))))
             `shouldBe` [True]
 
     it "advises a scoped step's outcomes under their qualified names" $ do
@@ -603,7 +603,7 @@ spec = describe "State.Protocol.Advice" $ do
                 `shouldBe` [Nothing, Nothing]
 
         it "waits on CI on the engineer's own PR, by its url" $
-            next withPr (runAt (knobs Balanced <> take 27 happyPath))
+            next withPr (runAt (knobs Balanced <> take 28 happyPath))
                 `shouldBe` AwaitOn (CiOn (PrsKnown (prUrl :| [])))
 
         it "records ready once GitHub says the PR is ready" $
@@ -622,7 +622,7 @@ spec = describe "State.Protocol.Advice" $ do
             $ [ due
                     withPr {pr = Just (PullRequest draftPr IsReady)}
                     (runUnder userRound (knobs Balanced <> take n happyPath))
-              | n <- [15, 28]
+              | n <- [15, 29]
               ]
                 `shouldBe` [Just (stepTook (DraftDone draftPr)), Just (stepTook (ReadySkipped prUrl))]
 
@@ -1435,7 +1435,7 @@ spec = describe "State.Protocol.Advice" $ do
     spentOf meter state =
         [ line | line <- factLines g noFacts state, (meter <> ": ") `Text.isPrefixOf` line
         ]
-    atRefactor = runAt (knobs Balanced <> take 21 happyPath)
+    atRefactor = runAt (knobs Balanced <> take 22 happyPath)
     -- This many question rounds on the presented plan, each back through present.
     questioned n = concat (replicate n [stepTook ConfirmQuestions, stepTook PresentDone])
     tenXRun events =
@@ -1493,7 +1493,7 @@ spec = describe "State.Protocol.Advice" $ do
             , "state record gather.interview"
             , "state record gather.research"
             ]
-    atReady = runAt (knobs Balanced <> take 28 happyPath)
+    atReady = runAt (knobs Balanced <> take 29 happyPath)
     -- One review round with a row, fixed, and the next round's rows.
     looped =
         [ stepTook (PickLoop (Picks (Set.singleton (Label "A")) Map.empty))
@@ -1501,7 +1501,7 @@ spec = describe "State.Protocol.Advice" $ do
         , stepTook (ReReviewRows sha)
         ]
     atPick fuel rest =
-        runAt (knobs fuel <> take 23 happyPath <> [stepTook (ReviewRows sha)] <> rest)
+        runAt (knobs fuel <> take 24 happyPath <> [stepTook (ReviewRows sha)] <> rest)
     picked rows = stepTook (PickLoop (Picks (Set.fromList (map Label rows)) Map.empty))
     fixDone = stepTook (FixDone commit)
     fixed = [fixDone, stepTook (ReReviewRows sha)]

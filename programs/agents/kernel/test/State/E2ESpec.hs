@@ -919,7 +919,7 @@ spec = describe "the state binary" $ do
                 `shouldBe` ( 2
                            ,
                                [ "state override: override to nowhere - the flow has no single state of that name"
-                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
+                               , "fix: state override \"<state>\" \"<why>\"  # one of: fuel gather gather/researchers gather/notes gather/research interview derisk derisk/researchers derisk/notes derisk/derisk_research derisk_interview plan skip_refine simplify_plan generalize_plan standards_plan align_plan present confirm adjust draft slice implement_slice implementers implement cleanup skip_refactor refactor spawn_review review judged pick fix re_review describe visual simplify_pr await_ci fix_pr ready gaps"
                                ]
                            )
 
@@ -5640,16 +5640,16 @@ ready _ = "READY\nDone.\n"
 reviewed sha = "| # | Finding |\n|---|---|\nReviewed head: " <> sha <> "\n"
 simplified sha = "READY\nSimplified: " <> sha <> "\n"
 
--- | From the start through the draft PR, a first commit on it and one slice built and merged.
+-- | From the start through the draft PR, a first commit on it, one slice built and merged, and the diff cleaned.
 toImplement :: [Act]
-toImplement = atImplement <> built
+toImplement = atImplement <> built <> cleaned
 
 -- | One slice drawn, its implementer sent, done and merged: from @slice@ past the slices' await.
 oneSlice :: [Act]
-oneSlice = drawn <> built
+oneSlice = drawn <> built <> cleaned
 
 {- | 'oneSlice''s path from the draft PR's done, the merge leaving the
-slices' await and its join by itself.
+slices' await and its join by itself, then the cleanup.
 -}
 oneSliceTranscript :: [Text]
 oneSliceTranscript =
@@ -5658,7 +5658,8 @@ oneSliceTranscript =
     , "slice.done -> implementers"
     , "slice_spawned -> implementers"
     , "slice_handed_back -> implementers"
-    , "slice_merged -> skip_refactor"
+    , "slice_merged -> cleanup"
+    , "cleanup.done -> skip_refactor"
     ]
 
 -- | Slice s1 drawn and its implementer sent: from @slice@ to the slices' await.
@@ -5672,6 +5673,10 @@ drawn =
 -- | Slice s1's implementer done and its branch merged.
 built :: [Act]
 built = [SliceHandback "s1" ready, Merged "s1"]
+
+-- | The cleaner's hand-back: the diff cut to what the plan asks.
+cleaned :: [Act]
+cleaned = [Handback "cleaner" ready]
 
 -- | From the start to the slices' await: the draft PR, a first commit, one slice drawn and its implementer sent.
 atImplement :: [Act]

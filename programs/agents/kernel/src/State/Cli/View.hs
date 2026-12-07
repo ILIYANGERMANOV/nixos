@@ -180,6 +180,7 @@ import State.Table (
     Steps,
     agentRoles,
     ciFixer,
+    cleaner,
     familyOf,
     fixer,
     prDescriber,
@@ -782,7 +783,14 @@ rulesOf steps agent = Render.handbackRule <> "\n" <> ruleOf (familyOf steps agen
 ruleOf :: AgentRole -> Text
 ruleOf family
     | family
-        `elem` [Fan.implementer, refactorer, prDescriber, prVisualizer, prSimplifier, ciFixer] =
+        `elem` [ Fan.implementer
+               , cleaner
+               , refactorer
+               , prDescriber
+               , prVisualizer
+               , prSimplifier
+               , ciFixer
+               ] =
         Render.stopRule
     | family == fixer = Render.stopRule <> Render.touchesRule
     | family == Fan.reviewLead = Render.planWrong

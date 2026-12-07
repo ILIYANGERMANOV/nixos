@@ -1390,7 +1390,7 @@ spec = describe "State.Cli.Command" $ do
     skipping = fueled <> take 8 happyPath
     simplifying = fueled <> take 9 happyPath
     planned = fueled <> take 14 happyPath
-    picking = fueled <> take 23 happyPath <> [stepTook (ReviewRows sha)]
+    picking = fueled <> take 24 happyPath <> [stepTook (ReviewRows sha)]
     -- The engineer's cap of this meter.
     capOf :: Text -> Cap
     capOf meter = case [cap | cap <- Map.elems g.caps, someMeterName cap.meter == meter] of

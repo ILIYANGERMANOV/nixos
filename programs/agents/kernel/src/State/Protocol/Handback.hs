@@ -737,6 +737,7 @@ fromWorker steps g state worktreeHead next agent handback = case handback.token 
             -- A forked child: a hand-back ends its slice's worker alone ('sliceEnded'), and the slices' await moves on by itself.
             Build.ImplementSlice -> tokened (Right [])
             Build.Implement -> inline s
+            Build.Cleanup -> tokened (took . CleanupDone =<< atHead)
             Build.Refactor -> tokened (took . RefactorDone =<< atHead)
             Build.Draft -> inline s
             Build.SliceS -> inline s
