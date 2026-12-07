@@ -1,6 +1,6 @@
 ---
 name: pr-description
-description: The pull request body format - what and why with an optional focus visual, and everything else (how, proof, decisions made without the user, known gaps, QA) in collapsed sections, within a visible-line budget a script measures. Simple words, short sentences, no file-by-file walkthrough. Fills the repository's own PR template when it has one. Use when writing or editing a PR body, before `gh pr create` or `gh pr edit`.
+description: The pull request body format - what and why with an optional focus visual, and everything else (how, proof, decisions made without the user, known gaps, QA) in collapsed sections, within a visible-line budget a script measures. Simple words, short sentences, no file-by-file walkthrough. Fills the repository's own PR template or written PR format when it has one. Use when writing or editing a PR body, before `gh pr create` or `gh pr edit`.
 ---
 
 # PR description
@@ -15,17 +15,21 @@ Read the diff against the merge-base, not a moving `main`: line 1 of
 `ctx diff origin/<base>` is a folder, `<base>` the PR's base branch. Read its
 `index`, then each file's range of `diff`. The commits are in its `log`.
 
-## Rule 1: the repository's template wins
+## Rule 1: the repository's format wins
 
-Look for a PR template: `.github/pull_request_template.md`,
-`.github/PULL_REQUEST_TEMPLATE.md`, the same names at the repository root or in
-`docs/`, or a `PULL_REQUEST_TEMPLATE/` directory. If one exists, fill in its
-sections in its order and ignore the default format below, except that the How
-paragraph and the focus visual open the template's "how" section if it has
-one, and the collapsed blocks and the bottom line close the body. The Style
-rules and the budget still apply inside a template. Leave a section that asks
-for secrets, credentials, tokens or what CI already shows as the template has
-it: the body is public, and CI shows its own results.
+The repository's format is its PR template or a PR format its written rules
+set. Your instructions' Repo rules list those rules. Look for a PR template:
+`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, the
+same names at the repository root or in `docs/`, or a
+`PULL_REQUEST_TEMPLATE/` directory.
+
+If the repository has a format, fill in its sections in its order and ignore
+the default format below. Map our parts into it: the How paragraph and the
+focus visual open its "how" section if it has one. The collapsed blocks and
+the bottom line close the body. The Style rules and the budget still apply
+inside it. A section may ask for secrets, credentials, tokens or what CI
+already shows. Leave it as the format has it: the body is public, and CI
+shows its own results.
 
 ## Otherwise, the default format
 
