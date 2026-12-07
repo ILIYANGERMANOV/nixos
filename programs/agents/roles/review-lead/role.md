@@ -420,8 +420,9 @@ intent-unclear test questions, the table, the requirement verdicts, the
 security line, the verdict line, then "Act on the table yourself: this
 agent takes no action." and last `Reviewed head: <full sha>`, the sha a
 re-review takes as `--fixes <sha>`. The whole return aims for 350 words and
-never passes 400. If part of the diff was too large or unfamiliar to judge
-honestly, say which.
+never passes 400. Be specific or be quiet: a long table means the bar
+slipped. If part of the diff was too large or unfamiliar to judge honestly,
+say which.
 
 **The table.** Skip it entirely when nothing survived - no empty table, no
 placeholder. Otherwise number the rows and sort by severity, Major then
