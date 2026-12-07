@@ -3257,6 +3257,34 @@ spec = describe "the state binary" $ do
                     `shouldBe` Just "context 189k · stop 400k · room 211k\n"
 
             it
+                "tell once that the log does not read, at a call that tells its context and crosses a limit"
+                $ \repo -> do
+                    run <- goalRun bin repo
+                    seq' <- (+ 1) <$> logLines bin repo
+                    appendByHand repo run seq' olderEvent
+                    let limitsFile = repo.root </> "context.json"
+                        limited = exporting "AGENT_CONTEXT_LIMITS" limitsFile repo
+                    writeFile
+                        limitsFile
+                        "{\"main\":{\"warn\":300000,\"stop\":400000},\"roles\":{},\"other\":{\"warn\":300000,\"stop\":400000}}"
+                    said <-
+                        succeeded
+                            =<< hook
+                                hookBin
+                                limited
+                                "context"
+                                ( leadCalled
+                                    "s1"
+                                    repo
+                                    "h1"
+                                    "shell"
+                                    (commandInput "state handover --reason context --summary s --next \"go on\"")
+                                    410000
+                                )
+                    fmap (Text.count "cannot read") (replyField "context" said)
+                        `shouldBe` Just 1
+
+            it
                 "log the lead's context at its handover and its successor's at its resume, once each, with no limits set"
                 $ \repo -> do
                     run <- goalRun bin repo

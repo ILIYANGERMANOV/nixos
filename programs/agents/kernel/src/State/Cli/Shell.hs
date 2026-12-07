@@ -1668,28 +1668,30 @@ runAnswer steps call found want = case want of
     before its notice. That line comes first, before any failure to log what
     the call told.
     -}
-    ContextGrew toolCall called tokens -> do
-        observed <- case Resume.contextCalls steps called of
-            [] -> pure ""
-            _ -> onHook Nothing (contextAt toolCall called tokens)
-        (<> observed) <$> limitedAt toolCall called tokens
-  where
-    limitedAt toolCall called tokens =
+    ContextGrew toolCall called tokens ->
         contextLimits >>= \case
-            Left why -> pure why
-            Right Nothing -> pure ""
+            Left why -> (why <>) <$> grownAt toolCall called tokens Nothing
+            Right Nothing -> grownAt toolCall called tokens Nothing
             Right (Just limits) ->
                 let own = Relay.limitsFor limits ((.role) =<< call.agent)
                     line = Relay.contextLine own.stop tokens
                     shown = if calledState called then line else ""
                  in case Relay.reached own tokens of
-                        [] -> pure shown
+                        [] -> (shown <>) <$> grownAt toolCall called tokens Nothing
                         -- The run says something only at a crossing: its notice or refusal follows the line.
                         _ ->
                             (\said -> (if Text.null said then shown else line) <> said)
-                                <$> onHook Nothing (crossedAt toolCall own tokens)
-    -- What the lead's call told of its context, logged once each in its own run: a seq is per run.
-    contextAt toolCall called tokens stamp run =
+                                <$> grownAt toolCall called tokens (Just own)
+  where
+    -- One write, so one failure to read the log is told once.
+    grownAt toolCall called tokens reached = case (Resume.contextCalls steps called, reached) of
+        ([], Nothing) -> pure ""
+        _ -> onHook Nothing (contextAt toolCall called tokens reached)
+    {- What the lead's call told of its context, then the limits it crossed,
+    each logged once in its own run (a seq is per run), and what the
+    crossings tell it.
+    -}
+    contextAt toolCall called tokens reached stamp run =
         let seen =
                 [ (observedSource run.state.run toolCall o, Observed o)
                 | o <-
@@ -1701,24 +1703,23 @@ runAnswer steps call found want = case want of
                         called
                         tokens
                 ]
-         in case commit stamp run seen of
+            crossed =
+                foldMap
+                    (\own -> Relay.crossings own tokens call.session (keptLines run))
+                    reached
+            logged =
+                [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
+                | step <- Relay.crossedStep tokens <$> crossed
+                ]
+            written = do
+                (observed, after) <- commit stamp run seen
+                (\(selfResumed, _) -> (observed, selfResumed)) <$> commit stamp after logged
+         in case written of
                 Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                Right (written, _) -> (map (.envelope) written, "")
-    -- The limits a lead's context crossed, logged once each, and what they tell it.
-    crossedAt toolCall own tokens stamp run =
-        case Relay.crossings own tokens call.session (keptLines run) of
-            [] -> ([], "")
-            crossed ->
-                let logged =
-                        [ (selfResumeSource run.state.run toolCall step, SelfResumed step)
-                        | step <- Relay.crossedStep tokens <$> crossed
-                        ]
-                 in case commit stamp run logged of
-                        Left refusal -> ([], failureText "context" (explainIn run.g run.state refusal))
-                        Right (written, _) ->
-                            ( map (.envelope) written
-                            , recordedLines written <> foldMap Relay.crossingText crossed
-                            )
+                Right (observed, selfResumed) ->
+                    ( map (.envelope) (observed <> selfResumed)
+                    , recordedLines selfResumed <> foldMap Relay.crossingText crossed
+                    )
     calledState = \case
         CalledShell command -> Route.callsState command
         CalledRead _ -> False
