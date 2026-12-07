@@ -33,13 +33,18 @@ esac"
 
   export claude_bin="$BATS_TEST_TMPDIR/bin/claude"
   stub claude "env >'$BATS_TEST_TMPDIR/env'; pwd -P >'$BATS_TEST_TMPDIR/cwd'"
+
+  # The driver's functions, then the cli, under writeShellApplication's options.
+  {
+    printf '#!%s\nset -euo pipefail\n' "$BASH"
+    cat "$BATS_TEST_DIRNAME/drive.sh" "$BATS_TEST_DIRNAME/harness-dry-run.sh"
+  } >"$BATS_TEST_TMPDIR/harness-dry-run"
+  chmod +x "$BATS_TEST_TMPDIR/harness-dry-run"
 }
 
-# The script as default.nix assembles it: the driver's functions, then the cli.
-harness_dry_run() {
-  bash -euo pipefail -c "$(cat "$BATS_TEST_DIRNAME/drive.sh" "$BATS_TEST_DIRNAME/harness-dry-run.sh")" \
-    harness-dry-run "$@"
-}
+# The script as default.nix assembles it, written once in setup: a detached
+# run starts it again by its path while later calls run.
+harness_dry_run() { "$BATS_TEST_TMPDIR/harness-dry-run" "$@"; }
 
 logged_in() {
   mkdir -p "$config"
@@ -161,7 +166,73 @@ auto
   [ "$status" -eq 2 ]
   run --separate-stderr harness_dry_run smoke
   [ "$status" -eq 2 ]
+  run --separate-stderr harness_dry_run --detach login
+  [ "$status" -eq 2 ]
+  run --separate-stderr harness_dry_run wait
+  [ "$status" -eq 2 ]
   [ ! -e "$BATS_TEST_TMPDIR/nix.log" ]
+}
+
+# Starts a detached run of flow $1 at Fuel $2. Bats's own fd 3 stays out of
+# the run, or bats would wait on it at the test's end.
+detached() { harness_dry_run --detach "$@" 3>&-; }
+
+@test "a detached run prints its run dir and log, runs there, and wait exits with its status" {
+  logged_in
+  printf '#!%s\nenv >%q/env\necho said >&2\nexit 7\n' "$BASH" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
+
+  run --separate-stderr detached smoke Max
+  [ "$status" -eq 0 ]
+  run=$(run_dir)
+  [[ $output == *"run dir $run"* ]]
+  [[ $output == *"log $run/log"* ]]
+
+  run --separate-stderr harness_dry_run wait "$run"
+  [ "$status" -eq 7 ]
+  [ "$output" = "ended: 7" ]
+  [ "$(recorded_env HOME)" = "$run/home" ]
+  grep -qx said "$run/log"
+}
+
+@test "a detached run returns while it runs, holds the lock, and wait says still running until it ends" {
+  logged_in
+  # Up to 30 s for the go file, so a start that waited for its run fails
+  # rather than hangs.
+  printf '#!%s\ntouch %q/started\nfor _ in $(seq 300); do [ -e %q/go ] && exit 0; sleep 0.1; done\nexit 3\n' \
+    "$BASH" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$harness/bin/claude-kategory"
+  # wait's 580 s, cut to 1.
+  stub timeout "exec $(command -v timeout) 1 \"\${@:2}\""
+
+  run --separate-stderr detached smoke Max
+  [ "$status" -eq 0 ]
+  run=$(run_dir)
+  for _ in $(seq 100); do
+    [ -e "$BATS_TEST_TMPDIR/started" ] && break
+    sleep 0.1
+  done
+  run --separate-stderr detached smoke Max
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"another run"* ]]
+
+  run --separate-stderr harness_dry_run wait "$run"
+  [ "$status" -eq 124 ]
+  [ "$output" = "still running" ]
+
+  touch "$BATS_TEST_TMPDIR/go"
+  run --separate-stderr harness_dry_run wait "$run"
+  [ "$status" -eq 0 ]
+  [ "$output" = "ended: 0" ]
+}
+
+@test "wait on a run that ended with no status says it is lost" {
+  run="$BATS_TEST_TMPDIR/lost"
+  mkdir -p "$run"
+  : >"$run/lock"
+
+  run --separate-stderr harness_dry_run wait "$run"
+
+  [ "$status" -eq 1 ]
+  [ "$output" = "lost: no status" ]
 }
 
 @test "login starts the raw claude on the config dir, in a run-dir HOME, without the caller's tokens" {

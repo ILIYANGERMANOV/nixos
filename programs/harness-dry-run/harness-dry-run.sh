@@ -16,8 +16,11 @@
 
 usage() {
   cat >&2 <<'EOF'
-usage: harness-dry-run <flow> <fuel>   run a flow on the current checkout's harness
-       harness-dry-run login           log in once, for every later run
+usage: harness-dry-run <flow> <fuel>            run a flow on the current checkout's harness
+       harness-dry-run --detach <flow> <fuel>   start it in the background: prints its run dir and log
+       harness-dry-run wait <run-dir>           wait up to 580 s on a detached run: exits its status,
+                                                124 while it still runs (rerun to wait on)
+       harness-dry-run login                    log in once, for every later run
 flows: smoke | happy | unhappy | 10x | 10x-unhappy | architect | first
 fuel:  Low | Balanced | Max (a 10x's tasks': the 10x itself runs at Max)
 EOF
@@ -38,11 +41,62 @@ lock_config() {
   }
 }
 
-# A fresh run dir, its home's ~/.claude-kategory pointing at
-# $config, so link.sh and the relocated prose find the config dir unchanged.
-# $1 is the world's PATH.
-make_world() {
+# Starts the run of flow $1 at Fuel $2 detached from the caller, so a tool
+# call that starts it returns at once and a run longer than the call lives on:
+# its own session (setsid), no stdin, its output in <run>/log (daemon(7)).
+# The run dir is made here and handed down in HARNESS_DRY_RUN_DIR. The run
+# holds <run>/lock all its life, locked before this returns, so `wait` never
+# sees a run not yet started as ended. Its exit code lands in <run>/status by
+# a rename, so `wait` never reads half a file. The global lock is only probed
+# here: the run takes it itself, so a second start in the instant between
+# fails in its own log and status.
+detach() {
+  lock_config
   run=$(mktemp -d)
+  exec 8>"$run/lock"
+  flock 8
+  # shellcheck disable=SC2016 # the wrapper expands its own variables
+  HARNESS_DRY_RUN_DIR=$run setsid nohup "$BASH" -c '"$@" 8>&-
+    echo "$?" >"$HARNESS_DRY_RUN_DIR/status.tmp"
+    mv "$HARNESS_DRY_RUN_DIR/status.tmp" "$HARNESS_DRY_RUN_DIR/status"' \
+    harness-dry-run-detached "$0" "$1" "$2" </dev/null >"$run/log" 2>&1 9>&- &
+  echo "harness-dry-run: run dir $run"
+  echo "harness-dry-run: log $run/log"
+  echo "harness-dry-run: wait with \`harness-dry-run wait $run\`"
+  exit 0
+}
+
+# Waits on the detached run at $1 up to 580 s, under the 590 s a foreground
+# tool call may take, and prints how it stands: `ended: <code>` and exits
+# that code, `still running` and exits 124 as timeout(1) does, or `lost: no
+# status` and exits 1 when the run's wrapper died with no status (a signal).
+# The status is read again after the lock frees, since it lands before.
+wait_run() {
+  local run=$1 waited=0
+  [[ -f $run/status ]] || timeout 580 flock "$run/lock" true || waited=$?
+  case $waited in
+    0) ;;
+    124)
+      echo "still running"
+      exit 124
+      ;;
+    # flock's own failure, such as no such run dir: its message says why.
+    *) exit "$waited" ;;
+  esac
+  if [[ -f $run/status ]]; then
+    waited=$(<"$run/status")
+    echo "ended: $waited"
+    exit "$waited"
+  fi
+  echo "lost: no status"
+  exit 1
+}
+
+# The run dir, fresh unless `--detach` made it, its home's ~/.claude-kategory
+# pointing at $config, so link.sh and the relocated prose find the config dir
+# unchanged. $1 is the world's PATH.
+make_world() {
+  run=${HARNESS_DRY_RUN_DIR:-$(mktemp -d)}
   mkdir -p "$run/home" "$run/state" "$run/gh"
   ln -s "$config" "$run/home/.claude-kategory"
   # Everything else the caller's environment holds stays out: GH_TOKEN,
@@ -392,9 +446,23 @@ stop_tokens=60000
 forced_warn_tokens=1
 unreachable_tokens=100000000
 
+detached=false
+case ${1-} in
+  wait)
+    [[ $# -eq 2 ]] || usage
+    wait_run "$2"
+    ;;
+  --detach)
+    detached=true
+    shift
+    ;;
+  *) ;;
+esac
+
 # shellcheck disable=SC2034 # drive.sh reads max_wakes
 case "$#:${1-}" in
   1:login)
+    if $detached; then usage; fi
     lock_config
     make_world "$PATH"
     echo "harness-dry-run: type /login, then /exit. The login is saved in $config" >&2
@@ -421,6 +489,7 @@ if [[ ! -f "$config/.credentials.json" ]]; then
   echo "harness-dry-run: no login in $config. Run \`harness-dry-run login\` once." >&2
   exit 1
 fi
+if $detached; then detach "$flow" "$fuel"; fi
 
 toplevel=$(git rev-parse --show-toplevel)
 lock_config
